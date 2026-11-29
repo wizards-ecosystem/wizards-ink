@@ -3,6 +3,7 @@
 
 import std.crypto
 import std.fs
+import derive
 import lexer
 import lowering
 import outline
@@ -16,31 +17,123 @@ import syntax
 import toml
 import toml.Section
 import toml.Value
+import token.Tokens
+import view
+import wrappers
 
 /// One module's source made into its outline.
 pub struct Outlined {
     text: String
+    syntax: view.Syntax
+    /// The items of its own text, then the wrappers generated for its foreign declarations.
     outline: Outline
     /// The syntax diagnostics, or the lowering ones when there are none, as a check shows them.
     shown: List<report.Diagnostic>
+    /// The source generated after its own text: wrappers, then derived JSON codecs.
+    derived: view.Syntax?
+    /// Where each declaration's wrappers are in the generated source, which its diagnostics show at.
+    blocks: List<wrappers.Block>
 }
 
 pub fn outlined(text: String) -> Outlined {
     let source = text.encode_utf8()
     let lexed = lexer.lex(text)
     let parsed = parser.parse(source, lexed.tokens)
+    let own = view.of(source, lexed.tokens, parsed.tree)
+    let written = outline.outline(own)
+    let wrapped = wrappers.source(own, written)
     let complaints = syntax.diagnostics(lexed, parsed)
-    let shown = if complaints.len() > 0 {
-        complaints
-    } else {
-        lowering.diagnostics(source, lexed.tokens, parsed.tree)
+    var shown = complaints
+    if complaints.len() == 0 {
+        shown = lowering.diagnostics(source, lexed.tokens, parsed.tree)
+        shown.extend(wrapped.diagnostics)
     }
-    Outlined(text, outline: outline.outline(source, lexed.tokens, parsed.tree), shown)
+    var generated = wrapped.text()
+    if imports_json(written) {
+        generated = "{generated}{derive.codecs(own, written)}"
+    }
+    if generated == "" {
+        return Outlined(
+            text,
+            syntax: own,
+            outline: written,
+            shown,
+            derived: None,
+            blocks: [],
+        )
+    }
+    let base = source.len() + 1
+    let derived = appended(own, generated)
+    let blocks = wrapped
+        .blocks
+        .map(
+            fn(block) {
+                wrappers.Block(..block, start: block.start + base, end: block.end + base)
+            },
+        )
+    Outlined(
+        text,
+        syntax: own,
+        outline: outline.extended(written, derived),
+        shown,
+        derived: Some(derived),
+        blocks,
+    )
 }
 
-/// Adds every standard module that a module of `program` imports and `program` lacks, until none
-/// is missing.
-pub fn add_standard(standard: fs.Dir, program: inout Program) -> Result<(), fs.Error>
+fn imports_json(found: Outline) -> Bool {
+    found
+        .imports
+        .any(
+            fn(entry) {
+                entry.path.len() >= 2 && entry.path[0].text == "std"
+                    && entry.path[1].text == "json"
+            },
+        )
+}
+
+/// Generated source read as a region after a module's own text: its tokens are shifted past the
+/// module's text and one line break, so every generated node has a span of its own.
+fn appended(own: view.Syntax, text: String) -> view.Syntax {
+    let bytes = text.encode_utf8()
+    let lexed = lexer.lex(text)
+    let parsed = parser.parse(bytes, lexed.tokens)
+    let base = own.source.len() + 1
+    var combined = own.source
+    combined.push(0x0a)
+    combined.extend(bytes)
+    let shifted = Tokens(
+        kinds: lexed.tokens.kinds,
+        starts: lexed.tokens.starts.map(fn(at) { at + base }),
+    )
+    view.of(combined, shifted, parsed.tree)
+}
+
+/// A diagnostic where a check shows it: one inside a declaration's generated wrappers at the
+/// declaration's name, and any other inside generated source where that source starts.
+pub fn shown_at(found: Outlined, diagnostic: report.Diagnostic) -> report.Diagnostic {
+    let base = found.syntax.source.len() + 1
+    if found.derived.is_none() || diagnostic.start < base {
+        return diagnostic
+    }
+    for block in found.blocks {
+        if block.start <= diagnostic.start && diagnostic.end <= block.end {
+            return report.Diagnostic(
+                ..diagnostic,
+                start: block.name_start,
+                end: block.name_end,
+            )
+        }
+    }
+    report.Diagnostic(..diagnostic, start: base, end: base)
+}
+
+/// Adds every standard module that a module of `program` imports and `program` lacks, and
+/// answers them in the order they were added.
+pub fn add_standard(
+    standard: fs.Dir,
+    program: inout Program,
+) -> Result<List<Module>, fs.Error>
     uses fs.read
 {
     var wanted = List<String>()
@@ -49,19 +142,51 @@ pub fn add_standard(standard: fs.Dir, program: inout Program) -> Result<(), fs.E
             if entry.path.len() >= 2 && entry.path[0].text == "std" {
                 let name = entry.path[1].text
                 let key = ModuleKey(package: "std", name)
-                if resolve.written_modules().contains(name)
-                    && !program.outlines.contains_key(key)
+                if program.written.contains(name) && !program.outlines.contains_key(key)
                     && !wanted.contains(name) {
                     wanted.push(name)
                 }
             }
         }
     }
+    var added = List<Module>()
     for name in wanted {
-        let text = try fs.read_text(standard, "{name}.wzi")
-        program.outlines[ModuleKey(package: "std", name)] = outlined(text).outline
+        added.push(try standard_module(standard, name, &program))
     }
-    Ok(())
+    Ok(added)
+}
+
+/// The standard modules written in Wizzy: every source in `standard` but the prelude, by the name
+/// an import writes after `std.`, sorted.
+pub fn written(standard: fs.Dir) -> Result<List<String>, fs.Error> uses fs.read {
+    let names = try fs.list_dir(standard, ".")
+    Ok(
+        names
+            .filter(fn(name) { name.ends_with(".wzi") && name != "prelude.wzi" })
+            .map(stem)
+            .sorted(),
+    )
+}
+
+/// The prelude, which every program reads without importing it.
+pub fn add_prelude(standard: fs.Dir, program: inout Program) -> Result<Module, fs.Error>
+    uses fs.read
+{
+    standard_module(standard, "prelude", &program)
+}
+
+fn standard_module(
+    standard: fs.Dir,
+    name: String,
+    program: inout Program,
+) -> Result<Module, fs.Error>
+    uses fs.read
+{
+    let text = try fs.read_text(standard, "{name}.wzi")
+    let key = ModuleKey(package: "std", name)
+    let found = outlined(text)
+    program.outlines[key] = found.outline
+    Ok(Module(key, path: "std/{name}.wzi", outlined: found))
 }
 
 /// Why a project did not load: stage 0's load error, with the path it names.
@@ -84,6 +209,7 @@ pub struct Module {
 
 pub struct Loaded {
     modules: List<Module>
+    standard: List<Module>
     program: Program
 }
 
@@ -128,17 +254,26 @@ pub fn load_project(
         }
         packages[""] = root_scope
     }
+    let known = match written(standard) {
+        Ok(known) => known
+        Err(error) => return Err(unreadable(error))
+    }
     var program = Program(
         outlines: Map<ModuleKey, Outline>(),
         packages: if members.is_some() { Some(packages) } else { None },
+        written: known,
     )
     for module in modules {
         program.outlines[module.key] = module.outlined.outline
     }
     match add_standard(standard, &program) {
-        Ok(_) => Ok(Loaded(modules, program))
-        Err(error) => Err(refused("cannot-read", "<std>", "{error}"))
+        Ok(added) => Ok(Loaded(modules, standard: added, program))
+        Err(error) => Err(unreadable(error))
     }
+}
+
+fn unreadable(error: fs.Error) -> LoadError {
+    refused("cannot-read", "<std>", "{error}")
 }
 
 /// The `.wzi` files directly in `directory`, in path order, as modules of the package `label`.

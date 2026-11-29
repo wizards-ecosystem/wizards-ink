@@ -5,8 +5,11 @@ use std::sync::Arc;
 
 use crate::ast;
 use crate::check;
+use crate::check::effects::EffectSet;
+use crate::check::traits::TraitSet;
 use crate::check::types::ModuleId;
-use crate::check::world::{self, TypeDef, World};
+use crate::check::types::{self, TypeNames, WithParams};
+use crate::check::world::{self, BoundWitness, ParamSig, TypeDef, World};
 use crate::compiler_control::{CompilerError, publish_default};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::package::Packages;
@@ -68,8 +71,68 @@ pub fn formatted(text: Option<&str>) -> String {
 /// import resolution, by span with repeats removed. Standard modules are the same in every program and are
 /// left out, though an import may bind one.
 pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerError> {
+    let (world, outlined) = declared(modules, check::outline)?;
+    let mut text = String::new();
+    for (index, (module, mut outlined)) in modules.iter().zip(outlined).enumerate() {
+        if module.is_standard() {
+            continue;
+        }
+        let path = module.path.strip_prefix(root).unwrap_or(&module.path);
+        line(
+            &mut text,
+            format_args!(
+                "module {} {}",
+                module.name,
+                quoted(path.trim_start_matches(['/', '\\']))
+            ),
+        );
+        let ast = module.ast();
+        for item in ast.written_items() {
+            if (item_span(item).start as usize) < module.source.len() {
+                write_item(&mut text, item);
+            }
+        }
+        let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
+        write_bindings(&mut text, &world, id);
+        let mut diagnostics = module.syntax_diagnostics();
+        diagnostics.append(&mut outlined);
+        write_shown(&mut text, ast, diagnostics);
+    }
+    Ok(text)
+}
+
+/// Each program module's resolved signatures, in declaration order: every struct with its fields,
+/// enum with its variants, function, constant, interface with its requirements, and conformance,
+/// each type written as diagnostics write it, then the diagnostics a check shows for the module once
+/// its signatures are resolved, by span with repeats removed.
+pub fn signatures(modules: &[ModuleData]) -> Result<String, CompilerError> {
+    let (world, declared) = declared(modules, check::signatures)?;
+    let mut text = String::new();
+    for (index, (module, mut found)) in modules.iter().zip(declared).enumerate() {
+        if module.is_standard() {
+            continue;
+        }
+        line(&mut text, format_args!("module {}", module.name));
+        let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
+        write_signatures(&mut text, &world, id);
+        let mut diagnostics = module.syntax_diagnostics();
+        diagnostics.append(&mut found);
+        write_shown(&mut text, module.ast(), diagnostics);
+    }
+    Ok(text)
+}
+
+/// A declaration phase of stage 0's checker run over `modules`, with the prelude and the standard
+/// modules where the loader placed them.
+fn declared<T>(
+    modules: &[ModuleData],
+    phase: impl FnOnce(
+        &dyn crate::compiler_control::budget::Budget,
+        &[(String, &ast::Module)],
+        check::StandardModules<'_>,
+    ) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
     publish_default(|request| {
-        let budget = request.control();
         let named: Vec<(String, &ast::Module)> = modules
             .iter()
             .map(|module| (module.name.clone(), module.ast()))
@@ -94,44 +157,293 @@ pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerErr
             modules: standard_modules,
             packages: packages.as_ref(),
         };
-        let (world, outlined) = check::outline(budget, &named, standard)?;
-        let mut text = String::new();
-        for (index, (module, mut outlined)) in modules.iter().zip(outlined).enumerate() {
-            if module.is_standard() {
-                continue;
-            }
-            let path = module.path.strip_prefix(root).unwrap_or(&module.path);
+        phase(request.control(), &named, standard)
+    })
+}
+
+/// The diagnostics a check shows for a module: spans mapped out of derived text, sorted by span,
+/// with a diagnostic equal to the one before it removed.
+fn write_shown(text: &mut String, ast: &ast::Module, mut diagnostics: Vec<Diagnostic>) {
+    for diagnostic in &mut diagnostics {
+        diagnostic.span = ast.shown_span(diagnostic.span);
+    }
+    diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
+    diagnostics.dedup_by(|later, kept| {
+        later.code == kept.code && later.span == kept.span && later.message == kept.message
+    });
+    for diagnostic in &diagnostics {
+        write_diagnostic(text, diagnostic);
+    }
+}
+
+fn write_signatures(text: &mut String, world: &World, module: ModuleId) {
+    write_structs(text, world, module);
+    write_enums(text, world, module);
+    write_fns(text, world, module);
+    write_consts(text, world, module);
+    write_interfaces(text, world, module);
+    write_conformances(text, world, module);
+}
+
+fn visibility(public: bool) -> &'static str {
+    if public { "pub" } else { "private" }
+}
+
+fn write_structs(text: &mut String, world: &World, module: ModuleId) {
+    for info in world.structs.iter().filter(|info| info.module == module) {
+        let names = WithParams {
+            names: world,
+            params: &info.generic_names,
+        };
+        let kind = if info.resource { "resource" } else { "struct" };
+        let hidden = if info.opaque { " opaque" } else { "" };
+        line(
+            text,
+            format_args!(
+                "{kind} {}{} {}{hidden}",
+                info.name,
+                generics(world, &info.generic_names, &info.bounds, &[]),
+                visibility(info.public)
+            ),
+        );
+        for (name, ty) in &info.fields {
             line(
-                &mut text,
-                format_args!(
-                    "module {} {}",
-                    module.name,
-                    quoted(path.trim_start_matches(['/', '\\']))
-                ),
+                text,
+                format_args!("  field {name} {}", types::display(ty, &names)),
             );
-            let ast = module.ast();
-            for item in ast.written_items() {
-                if (item_span(item).start as usize) < module.source.len() {
-                    write_item(&mut text, item);
-                }
-            }
-            let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
-            write_bindings(&mut text, &world, id);
-            let mut diagnostics = module.syntax_diagnostics();
-            diagnostics.append(&mut outlined);
-            for diagnostic in &mut diagnostics {
-                diagnostic.span = ast.shown_span(diagnostic.span);
-            }
-            diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
-            diagnostics.dedup_by(|later, kept| {
-                later.code == kept.code && later.span == kept.span && later.message == kept.message
-            });
-            for diagnostic in &diagnostics {
-                write_diagnostic(&mut text, diagnostic);
+        }
+    }
+}
+
+fn write_enums(text: &mut String, world: &World, module: ModuleId) {
+    for info in world.enums.iter().filter(|info| info.module == module) {
+        let names = WithParams {
+            names: world,
+            params: &info.generic_names,
+        };
+        let hidden = if info.opaque { " opaque" } else { "" };
+        line(
+            text,
+            format_args!(
+                "enum {}{} {}{hidden}",
+                info.name,
+                generics(world, &info.generic_names, &info.bounds, &[]),
+                visibility(info.public)
+            ),
+        );
+        for (index, (name, payload)) in info.variants.iter().enumerate() {
+            let labels = info.labels.get(index).map_or(&[][..], Vec::as_slice);
+            let parts: Vec<String> = payload
+                .iter()
+                .enumerate()
+                .map(|(at, ty)| match labels.get(at) {
+                    Some(label) => format!("{label}: {}", types::display(ty, &names)),
+                    None => types::display(ty, &names),
+                })
+                .collect();
+            if parts.is_empty() {
+                line(text, format_args!("  variant {name}"));
+            } else {
+                line(text, format_args!("  variant {name}({})", parts.join(", ")));
             }
         }
-        Ok(text)
-    })
+    }
+}
+
+fn write_fns(text: &mut String, world: &World, module: ModuleId) {
+    for info in world.fns.iter().filter(|info| info.module == module) {
+        let names = WithParams {
+            names: world,
+            params: &info.generic_names,
+        };
+        let kind = if info.conformance.is_some() {
+            "member"
+        } else {
+            "fn"
+        };
+        line(
+            text,
+            format_args!(
+                "{kind} {}{}({}) -> {}{} {}",
+                info.name,
+                generics(world, &info.generic_names, &info.bounds, &info.witnesses),
+                params(&info.params, &names),
+                types::display(&info.return_type, &names),
+                uses(world, &info.declared_effects),
+                visibility(info.public)
+            ),
+        );
+    }
+}
+
+fn write_consts(text: &mut String, world: &World, module: ModuleId) {
+    for info in world.consts.iter().filter(|info| info.module == module) {
+        let ty = info
+            .annotation
+            .as_ref()
+            .map_or_else(|| "-".to_string(), |ty| types::display(ty, world));
+        line(
+            text,
+            format_args!("let {} {ty} {}", info.name, visibility(info.public)),
+        );
+    }
+}
+
+fn write_interfaces(text: &mut String, world: &World, module: ModuleId) {
+    for info in world.interfaces.iter().filter(|info| info.module == module) {
+        // A requirement reads `Self` as the parameter after the interface's own.
+        let receiver: Vec<String> = info
+            .generic_names
+            .iter()
+            .cloned()
+            .chain(std::iter::once("Self".to_string()))
+            .collect();
+        let names = WithParams {
+            names: world,
+            params: &receiver,
+        };
+        line(
+            text,
+            format_args!(
+                "interface {}{} {}",
+                info.name,
+                generics(world, &info.generic_names, &info.bounds, &[]),
+                visibility(info.public)
+            ),
+        );
+        for requirement in &info.requirements {
+            line(
+                text,
+                format_args!(
+                    "  requires {}({}) -> {}{}",
+                    requirement.name,
+                    params(&requirement.params, &names),
+                    types::display(&requirement.return_type, &names),
+                    uses(world, &requirement.declared_effects)
+                ),
+            );
+        }
+    }
+}
+
+fn write_conformances(text: &mut String, world: &World, module: ModuleId) {
+    for info in world
+        .conformances
+        .iter()
+        .filter(|info| info.module == module)
+    {
+        let names = WithParams {
+            names: world,
+            params: &info.generic_names,
+        };
+        let interface = info
+            .interface
+            .map_or("-", |id| world.interface_info(id).name.as_str());
+        let target = info
+            .conforming_type()
+            .map_or_else(|| "-".to_string(), |ty| types::display(&ty, &names));
+        let args: Vec<String> = info
+            .args
+            .iter()
+            .map(|ty| types::display(ty, &names))
+            .collect();
+        let args = if args.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", args.join(", "))
+        };
+        line(
+            text,
+            format_args!(
+                "conform{} {target} to {interface}{args} {} {}",
+                generics(world, &info.generic_names, &info.bounds, &info.witnesses),
+                info.span.start,
+                info.span.end
+            ),
+        );
+    }
+}
+
+fn generics(
+    world: &World,
+    names: &[String],
+    bounds: &[TraitSet],
+    witnesses: &[BoundWitness],
+) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let shown = WithParams {
+        names: world,
+        params: names,
+    };
+    let parts: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mut bound: Vec<String> = bounds
+                .get(index)
+                .map(|set| set.iter().map(|value| format!("{value:?}")).collect())
+                .unwrap_or_default();
+            for witness in witnesses
+                .iter()
+                .filter(|witness| witness.param as usize == index)
+            {
+                let interface = &world.interface_info(witness.interface).name;
+                if witness.args.is_empty() {
+                    bound.push(interface.clone());
+                } else {
+                    let args: Vec<String> = witness
+                        .args
+                        .iter()
+                        .map(|ty| types::display(ty, &shown))
+                        .collect();
+                    bound.push(format!("{interface}<{}>", args.join(", ")));
+                }
+            }
+            if bound.is_empty() {
+                name.clone()
+            } else {
+                format!("{name}: {}", bound.join(" + "))
+            }
+        })
+        .collect();
+    format!("<{}>", parts.join(", "))
+}
+
+fn params(params: &[ParamSig], names: &dyn TypeNames) -> String {
+    let parts: Vec<String> = params
+        .iter()
+        .map(|param| {
+            let mode = if param.inout {
+                "inout "
+            } else if param.read {
+                "read "
+            } else {
+                ""
+            };
+            let label = param.label.as_deref().unwrap_or("_");
+            let default = if param.default.is_some() {
+                " = default"
+            } else {
+                ""
+            };
+            format!(
+                "{label}: {mode}{}{default}",
+                types::display(&param.ty, names)
+            )
+        })
+        .collect();
+    parts.join(", ")
+}
+
+fn uses(world: &World, effects: &EffectSet) -> String {
+    let paths: Vec<&str> = effects.iter().map(|id| world.effect_path(id)).collect();
+    if paths.is_empty() {
+        String::new()
+    } else {
+        format!(" uses {}", paths.join(", "))
+    }
 }
 
 /// A program that did not load, as the outline dump writes it in place of its modules.

@@ -1,0 +1,216 @@
+// Types as interned ids: two equal types are one id, and a type's parts are a run of one shared
+// column, so every `Type` is a small value and comparing types compares integers.
+
+pub struct TypeId {
+    index: Int
+}
+
+/// A type's parts: `count` ids of `Types.parts` from `start`; equal part lists share one run.
+pub struct Run {
+    start: Int
+    count: Int
+}
+
+/// What a call of a function type may exercise: whatever its argument does, at the top of a
+/// parameter, or at most the listed effects, by id; none listed is authority-free.
+pub enum Row {
+    Forwarded
+    Uses(List<Int>)
+}
+
+/// `Scalar` and `Container` hold the name a type is written and shown by; `Nominal` names a
+/// declared struct or enum by its index in the program's definitions.
+pub enum Type {
+    Scalar(String)
+    Never
+    Failed
+    Generic(Int)
+    Tuple(Run)
+    Container(String, Run)
+    Nominal(Int, Run)
+    Callable(Run, TypeId, Row)
+}
+
+pub struct Types {
+    kinds: List<Type>
+    parts: List<TypeId>
+    index: Map<Type, TypeId>
+    runs: Map<List<TypeId>, Run>
+}
+
+pub fn new() -> Types {
+    Types(
+        kinds: [],
+        parts: [],
+        index: Map<Type, TypeId>(),
+        runs: Map<List<TypeId>, Run>(),
+    )
+}
+
+pub fn intern(types: inout Types, ty: Type) -> TypeId {
+    if let Some(found) = types.index[ty] {
+        return found
+    }
+    let id = TypeId(index: types.kinds.len())
+    types.kinds.push(ty)
+    types.index[ty] = id
+    id
+}
+
+pub fn run(types: inout Types, items: List<TypeId>) -> Run {
+    if let Some(found) = types.runs[items] {
+        return found
+    }
+    let found = Run(start: types.parts.len(), count: items.len())
+    types.parts.extend(items)
+    types.runs[items] = found
+    found
+}
+
+pub fn kind(types: Types, ty: TypeId) -> Type {
+    types.kinds[ty.index]
+}
+
+pub fn items(types: Types, parts: Run) -> List<TypeId> {
+    var found = List<TypeId>()
+    for at in parts.start..parts.start + parts.count {
+        found.push(types.parts[at])
+    }
+    found
+}
+
+pub fn scalar(types: inout Types, name: String) -> TypeId {
+    types.intern(Scalar(name))
+}
+
+pub fn failed(types: inout Types) -> TypeId {
+    types.intern(Failed)
+}
+
+pub fn unit(types: inout Types) -> TypeId {
+    let empty = types.run([])
+    types.intern(Tuple(empty))
+}
+
+pub fn tuple(types: inout Types, items: List<TypeId>) -> TypeId {
+    let parts = types.run(items)
+    types.intern(Tuple(parts))
+}
+
+pub fn container(types: inout Types, name: String, items: List<TypeId>) -> TypeId {
+    let parts = types.run(items)
+    types.intern(Container(name, parts))
+}
+
+pub fn nominal(types: inout Types, def: Int, args: List<TypeId>) -> TypeId {
+    let parts = types.run(args)
+    types.intern(Nominal(def, parts))
+}
+
+pub fn function(
+    types: inout Types,
+    params: List<TypeId>,
+    result: TypeId,
+    row: Row,
+) -> TypeId {
+    let parts = types.run(params)
+    types.intern(Callable(parts, result, row))
+}
+
+pub fn is_unit(types: Types, ty: TypeId) -> Bool {
+    match types.kind(ty) {
+        Tuple(parts) => parts.count == 0
+        _ => false
+    }
+}
+
+/// The type with every parameter replaced by its argument; a parameter beyond them fails.
+pub fn instantiate(types: inout Types, ty: TypeId, args: List<TypeId>) -> TypeId {
+    match types.kind(ty) {
+        Generic(index) => args.get(index) ?? types.failed()
+        Tuple(parts) => {
+            let items = instantiate_all(&types, parts, args)
+            types.tuple(items)
+        }
+        Container(name, parts) => {
+            let items = instantiate_all(&types, parts, args)
+            types.container(name, items)
+        }
+        Nominal(def, parts) => {
+            let items = instantiate_all(&types, parts, args)
+            types.nominal(def, items)
+        }
+        Callable(parts, result, row) => {
+            let params = instantiate_all(&types, parts, args)
+            let returned = instantiate(&types, result, args)
+            types.function(params, returned, row)
+        }
+        _ => ty
+    }
+}
+
+fn instantiate_all(types: inout Types, parts: Run, args: List<TypeId>) -> List<TypeId> {
+    var found = List<TypeId>()
+    for item in types.items(parts) {
+        found.push(instantiate(&types, item, args))
+    }
+    found
+}
+
+/// What a type's text needs besides the type: definition names, the parameter names of the
+/// definition it appears in, and effect paths by id.
+pub struct Names {
+    defs: List<String>
+    params: List<String>
+    effects: List<String>
+}
+
+/// A type as diagnostics write it.
+pub fn display(types: Types, names: Names, ty: TypeId) -> String {
+    match types.kind(ty) {
+        Scalar(name) => name
+        Never => "Never"
+        Failed => "{{error}}"
+        Generic(index) => names.params.get(index) ?? anonymous(index)
+        Tuple(parts) => "({listed(types, names, parts)})"
+        Container(name, parts) => "{name}<{listed(types, names, parts)}>"
+        Nominal(def, parts) => {
+            let name = names.defs[def]
+            if parts.count == 0 { name } else { "{name}<{listed(types, names, parts)}>" }
+        }
+        Callable(parts, result, row) => {
+            let returned = if types.is_unit(result) {
+                ""
+            } else {
+                " -> {display(types, names, result)}"
+            }
+            "fn({listed(types, names, parts)}){returned}{row_text(names, row)}"
+        }
+    }
+}
+
+fn listed(types: Types, names: Names, parts: Run) -> String {
+    types.items(parts).map(fn(item) { display(types, names, item) }).join(", ")
+}
+
+/// ` uses io`, or ` uses (fs, io)` for more than one, sorted by path; nothing when free.
+pub fn row_text(names: Names, row: Row) -> String {
+    match row {
+        Forwarded => ""
+        Uses(effects) => {
+            if effects.len() == 0 {
+                return ""
+            }
+            let paths = effects.map(fn(id) { names.effects[id] }).sorted()
+            if paths.len() == 1 {
+                " uses {paths[0]}"
+            } else {
+                " uses ({paths.join(", ")})"
+            }
+        }
+    }
+}
+
+fn anonymous(index: Int) -> String {
+    ["T", "U", "V", "W", "X", "Y", "Z"].get(index) ?? "T{index}"
+}

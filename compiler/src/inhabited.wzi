@@ -1,0 +1,175 @@
+// Which types can hold a value at all: per definition, a monotone function of whether its
+// arguments can, kept as minimal disjunctive normal form, solved once from below and once from
+// above; a definition empty from below and not from above contains itself with no way out.
+
+import report
+import report.Diagnostic
+import types.Type
+import types.TypeId
+import world
+import world.DefKind
+import world.World
+
+/// Clauses of parameters, each sorted, the formula sorted and minimal; no clause is never.
+struct Formula {
+    clauses: List<List<Int>>
+}
+
+/// Past this many clauses a formula is read as always, which only ever says less.
+let max_clauses = 32
+
+fn never() -> Formula {
+    Formula(clauses: [])
+}
+
+fn always() -> Formula {
+    Formula(clauses: [[]])
+}
+
+fn subset(small: List<Int>, large: List<Int>) -> Bool {
+    small.all(fn(param) { large.contains(param) })
+}
+
+fn minimal(clauses: List<List<Int>>) -> Formula {
+    if clauses.len() > max_clauses {
+        return always()
+    }
+    var kept = List<List<Int>>()
+    for index in 0..clauses.len() {
+        var implied = false
+        for other in 0..clauses.len() {
+            if index != other && subset(clauses[other], clauses[index]) {
+                implied = true
+            }
+        }
+        if !implied {
+            kept.push(clauses[index])
+        }
+    }
+    Formula(clauses: kept)
+}
+
+fn either(left: Formula, right: Formula) -> Formula {
+    var clauses = left.clauses
+    for clause in right.clauses {
+        if !clauses.contains(clause) {
+            clauses.push(clause)
+        }
+    }
+    minimal(clauses.sorted())
+}
+
+fn both(left: Formula, right: Formula) -> Formula {
+    if left.clauses.len() * right.clauses.len() > max_clauses {
+        return always()
+    }
+    var clauses = List<List<Int>>()
+    for a in left.clauses {
+        for b in right.clauses {
+            var union = a
+            for param in b {
+                if !union.contains(param) {
+                    union.push(param)
+                }
+            }
+            let sorted = union.sorted()
+            if !clauses.contains(sorted) {
+                clauses.push(sorted)
+            }
+        }
+    }
+    minimal(clauses.sorted())
+}
+
+fn apply(formula: Formula, args: List<Formula>) -> Formula {
+    var applied = never()
+    for clause in formula.clauses {
+        var conjunction = always()
+        for param in clause {
+            conjunction = both(conjunction, args.get(param) ?? always())
+        }
+        applied = either(applied, conjunction)
+    }
+    applied
+}
+
+fn solve(found: World, seed: Formula) -> List<Formula> {
+    var table = found.defs.map(fn(_) { seed })
+    loop {
+        var changed = false
+        for index in 0..found.defs.len() {
+            let def = found.defs[index]
+            var next = if def.kind == EnumDef { never() } else { always() }
+            if def.module < found.hosts && def.variants.len() == 0 {
+                next = always()
+            }
+            for field in def.fields {
+                next = both(next, of(found, table, field.ty))
+            }
+            for variant in def.variants {
+                var case = always()
+                for ty in variant.payload {
+                    case = both(case, of(found, table, ty))
+                }
+                next = either(next, case)
+            }
+            if next != table[index] {
+                table[index] = next
+                changed = true
+            }
+        }
+        if !changed {
+            return table
+        }
+    }
+}
+
+fn of(found: World, table: List<Formula>, ty: TypeId) -> Formula {
+    match found.types.kind(ty) {
+        Never => never()
+        Generic(index) => Formula(clauses: [[index]])
+        Tuple(parts) => {
+            var conjunction = always()
+            for part in found.types.items(parts) {
+                conjunction = both(conjunction, of(found, table, part))
+            }
+            conjunction
+        }
+        Nominal(def, parts) => {
+            let args = found.types.items(parts).map(fn(arg) { of(found, table, arg) })
+            apply(table[def], args)
+        }
+        _ => always()
+    }
+}
+
+/// The diagnostics for the types whose recursion cannot bottom out, each with its module.
+pub fn check(found: World) -> List<(Int, Diagnostic)> {
+    let least = solve(found, never())
+    let greatest = solve(found, always())
+    var out = List<(Int, Diagnostic)>()
+    for index in 0..found.defs.len() {
+        let def = found.defs[index]
+        if def.module < found.hosts || least[index].clauses.len() > 0
+            || greatest[index].clauses.len() == 0 {
+            continue
+        }
+        let name = def.name
+        let (message, help) = if def.kind == EnumDef {
+            (
+                "every variant of `{name}` leads back to `{name}`, so no value of it can ever be built",
+                "give it a variant that does not, since that variant is where a `{name}` starts",
+            )
+        } else {
+            (
+                "`{name}` contains itself, so no value of it can ever be built",
+                "hold it behind something that can be empty: `List<{name}>`, `Map<K, {name}>`, or `Option<{name}>`",
+            )
+        }
+        let diagnostic = report
+            .error("unconstructible-type", def.name_start, def.name_end, message)
+            .with_fix(report.suggest(help, []))
+        out.push((def.module, diagnostic))
+    }
+    out
+}

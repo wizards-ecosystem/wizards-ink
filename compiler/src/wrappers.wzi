@@ -1,0 +1,871 @@
+// The wrappers of a module's `component` and `binding` declarations, written as Wizzy source and
+// read after the module's own text as items like any written ones (ADR-0195, ADR-0196).
+
+import foreign
+import foreign.Foreign
+import foreign.Member
+import outline
+import outline.ItemKind
+import outline.Outline
+import report
+import report.Diagnostic
+import token
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+
+/// One declaration's wrappers: where their text is, and the name every diagnostic inside it shows
+/// at.
+pub struct Block {
+    start: Int
+    end: Int
+    name_start: Int
+    name_end: Int
+}
+
+pub struct Wrappers {
+    lines: List<String>
+    /// The bytes the lines take so far.
+    length: Int
+    blocks: List<Block>
+    diagnostics: List<Diagnostic>
+}
+
+pub fn text(wrappers: Wrappers) -> String {
+    wrappers.lines.join("")
+}
+
+/// Every component's wrappers, then every binding's, each declaration in item order; a
+/// declaration the checker refuses, or whose names would not read back, has none.
+pub fn source(s: Syntax, found: Outline) -> Wrappers {
+    var out = Wrappers(lines: [], length: 0, blocks: [], diagnostics: [])
+    var declarations = List<(Int, Foreign)>()
+    var position = 0
+    let items = found.items
+    for index in 0..items.kinds.len() {
+        match items.kinds[index] {
+            MemberDecl => continue
+            BindingDecl | ComponentDecl =>
+                declarations.push((position, foreign.read(s, items.nodes[index])))
+            _ => {}
+        }
+        position += 1
+    }
+    let resources = component_resources(declarations)
+    for (item, def) in declarations {
+        if def.isolated && plain(def) && foreign.findings(s, def.node).len() == 0
+            && readable_component(s, def) {
+            if let Some(finding) = misplaced_self(s, def) {
+                out.diagnostics.push(finding)
+                continue
+            }
+            let start = out.length
+            isolated(&out, s, def, item, resources)
+            close_block(&out, start, def)
+        }
+    }
+    for (item, def) in declarations {
+        if def.isolated || !plain(def) {
+            continue
+        }
+        if let Some(name) = reserved(def) {
+            let message =
+                "`{name.text}` is reserved, and a binding's functions are Wizzy functions named by it"
+            out
+                .diagnostics
+                .push(report.error("reserved-word", name.start, name.end, message))
+            continue
+        }
+        if let Some(binding) = read_binding(s, def) {
+            let start = out.length
+            wrap(&out, s, found, def, binding, item)
+            close_block(&out, start, def)
+        }
+    }
+    out
+}
+
+fn close_block(out: inout Wrappers, start: Int, def: Foreign) {
+    out
+        .blocks
+        .push(
+            Block(
+                start,
+                end: out.length,
+                name_start: def.name.start,
+                name_end: def.name.end,
+            ),
+        )
+}
+
+fn line(out: inout Wrappers, indent: Int, text: String) {
+    let written = "{"    ".repeat(indent)}{text}\n"
+    out.length += written.encode_utf8().len()
+    out.lines.push(written)
+}
+
+/// Whether every name the wrappers are written from is a plain word.
+fn plain(def: Foreign) -> Bool {
+    if !word(def.name.text) {
+        return false
+    }
+    for member in def.members {
+        if !word(member.name.text) {
+            return false
+        }
+        for method in member.methods {
+            if !word(method.name.text) {
+                return false
+            }
+        }
+    }
+    resource_clauses(def).all(fn(name) { word(name) })
+}
+
+fn word(text: String) -> Bool {
+    let bytes = text.encode_utf8()
+    for byte in bytes {
+        let plain =
+            0x61 <= byte <= 0x7a || 0x41 <= byte <= 0x5a || 0x30 <= byte <= 0x39
+                || byte == 0x5f
+        if !plain {
+            return false
+        }
+    }
+    bytes.len() > 0
+}
+
+/// The resources a binding's header clauses declare, by name, in clause order.
+fn resource_clauses(def: Foreign) -> List<String> {
+    var found = List<String>()
+    for clause in def.clauses {
+        if clause.key.text == "resource" {
+            found.push(
+                match clause.words.get(0) {
+                    Some(first) => first.text
+                    None => ""
+                },
+            )
+        }
+    }
+    found
+}
+
+/// `snake_name` as `SnakeName`.
+fn camel(name: String) -> String {
+    var parts = List<String>()
+    for part in name.split("_") {
+        let characters = part.chars()
+        if characters.len() > 0 {
+            parts.push(characters[0].to_upper())
+            for index in 1..characters.len() {
+                parts.push(characters[index])
+            }
+        }
+    }
+    parts.join("")
+}
+
+fn visibility(def: Foreign) -> (String, String) {
+    if def.public { ("pub ", "pub opaque ") } else { ("", "") }
+}
+
+fn component_resources(declarations: List<(Int, Foreign)>) -> List<String> {
+    var found = List<String>()
+    for (_, def) in declarations {
+        if def.isolated {
+            for member in def.members {
+                if member.kind == Resource {
+                    found.push(member.name.text)
+                }
+            }
+        }
+    }
+    found
+}
+
+/// A whole path type with no arguments: its last segment.
+fn bare_name(s: Syntax, ty: NodeId?) -> String? {
+    let node = match ty {
+        Some(node) => node
+        None => return None
+    }
+    if view.kind(s, node) != PathType || foreign.type_children(s, node).len() > 0 {
+        return None
+    }
+    foreign.words_of(s, node).last()
+}
+
+/// Whether every type of a component's members has a canonical ABI form, as the declaration
+/// the artifact is checked against reads it.
+fn readable_component(s: Syntax, def: Foreign) -> Bool {
+    let has_world = def
+        .clauses
+        .any(fn(clause) { clause.key.text == "world" && clause.words.len() > 0 })
+    if !has_world {
+        return false
+    }
+    var resources = List<String>()
+    for member in def.members {
+        if member.kind == Resource {
+            resources.push(member.name.text)
+        }
+    }
+    for member in def.members {
+        let functions = if member.kind == Resource { member.methods } else { [member] }
+        for function in functions {
+            for param in foreign.params(s, function.node) {
+                if !canonical(s, foreign.param_type(s, param), resources, true) {
+                    return false
+                }
+            }
+            if let Some(result) = foreign.result_type(s, function.node) {
+                if !canonical(s, Some(result), resources, true) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+fn canonical(s: Syntax, ty: NodeId?, resources: List<String>, top: Bool) -> Bool {
+    let node = match ty {
+        Some(node) => node
+        None => return false
+    }
+    let args = foreign.type_children(s, node)
+    match view.kind(s, node) {
+        PathType => {
+            let name = foreign.words_of(s, node).last() ?? ""
+            let nested = args.all(fn(arg) { canonical(s, Some(arg), resources, false) })
+            match args.len() {
+                0 => foreign.is_canonical_scalar(name) || top && resources.contains(name)
+                1 => (name == "List" || name == "Option") && nested
+                2 => name == "Result" && nested
+                _ => false
+            }
+        }
+        TupleType => args.all(fn(arg) { canonical(s, Some(arg), resources, false) })
+        OptionalType => canonical(s, foreign.first_type(s, node), resources, false)
+        _ => false
+    }
+}
+
+/// A resource method's first parameter is the resource, `read`.
+fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
+    for owner in def.members {
+        if owner.kind != Resource {
+            continue
+        }
+        let name = owner.name.text
+        for method in owner.methods {
+            let first = foreign.params(s, method.node).get(0)
+            let borrowed = match first {
+                Some(param) => {
+                    foreign.is_read(s, param)
+                        && bare_name(s, foreign.param_type(s, param)) == Some(name)
+                }
+                None => false
+            }
+            if !borrowed {
+                let message =
+                    "`{name}.{method.name.text}` has a shape the boundary cannot reach (reason `shape`): a resource method takes the resource as `read {name}` first"
+                return Some(
+                    report.error(
+                        "unsupported-boundary",
+                        view.start(s, method.node),
+                        view.end(s, method.node),
+                        message,
+                    ),
+                )
+            }
+        }
+    }
+    None
+}
+
+fn isolated(
+    out: inout Wrappers,
+    s: Syntax,
+    def: Foreign,
+    item: Int,
+    resources: List<String>,
+) {
+    let name = def.name.text
+    let kind = camel(name)
+    let (public, sealed) = visibility(def)
+    let instance = "{kind}Instance"
+    line(&out, 0, "{public}struct {kind} {{")
+    line(&out, 1, "tag: Int")
+    line(&out, 0, "}}")
+    line(&out, 0, "{public}let {name} = {kind}(tag: 0)")
+    line(&out, 0, "{sealed}resource {instance} {{")
+    line(&out, 1, "id: Int")
+    line(&out, 0, "}}")
+    instantiate(&out, s, def, kind, instance, item)
+    line(&out, 0, "{public}fn close(instance: {instance}) {{")
+    line(&out, 1, "match instance {{")
+    line(&out, 2, "{instance}(id: id) => component_close(({item}, 0, id))")
+    line(&out, 1, "}}")
+    line(&out, 0, "}}")
+    for at in 0..def.members.len() {
+        let member = def.members[at]
+        match member.kind {
+            Resource => {
+                let shown = member.name.text
+                line(&out, 0, "{sealed}resource {shown} {{")
+                line(&out, 1, "handle: Int")
+                line(&out, 0, "}}")
+                line(&out, 0, "{public}fn close(owner: {shown}) {{")
+                line(&out, 1, "match owner {{")
+                line(
+                    &out,
+                    2,
+                    "{shown}(handle: handle) => component_close(({item}, {at + 1}, handle))",
+                )
+                line(&out, 1, "}}")
+                line(&out, 0, "}}")
+                for index in 0..member.methods.len() {
+                    let method = member.methods[index]
+                    let receiver = match foreign.params(s, method.node).get(0) {
+                        Some(param) => parameter(s, param, 0).argument
+                        None => ""
+                    }
+                    let call = "{item}, {at}, {index + 1}, {receiver}.handle"
+                    wrapped(&out, s, method, public, None, call, resources)
+                }
+            }
+            Fn => {
+                let call = "{item}, {at}, 0, instance.id"
+                wrapped(&out, s, member, public, Some(instance), call, resources)
+            }
+            _ => {}
+        }
+    }
+}
+
+fn instantiate(
+    out: inout Wrappers,
+    s: Syntax,
+    def: Foreign,
+    kind: String,
+    instance: String,
+    item: Int,
+) {
+    let (public, _) = visibility(def)
+    var params = "_component: {kind}"
+    var operands = "{item}"
+    for entry in def.members {
+        if entry.kind != Import {
+            continue
+        }
+        let holder = "{kind}{camel(entry.name.text)}Import"
+        let callable = callable_text(s, entry)
+        line(&out, 0, "{public}struct {holder} {{")
+        line(&out, 1, "call: {callable}")
+        line(&out, 0, "}}")
+        params = "{params}, {entry.name.text}: {callable}"
+        operands = "{operands}, {holder}(call: {entry.name.text})"
+    }
+    line(&out, 0, "{public}fn instantiate({params}) -> {instance} {{")
+    line(&out, 1, "let id: Int = component_instantiate(({operands}))")
+    line(&out, 1, "{instance}(id: id)")
+    line(&out, 0, "}}")
+}
+
+fn callable_text(s: Syntax, entry: Member) -> String {
+    let params = foreign
+        .params(s, entry.node)
+        .map(fn(param) { foreign.describe(s, foreign.param_type(s, param)) })
+    var text = "fn({params.join(", ")})"
+    if let Some(result) = foreign.result_type(s, entry.node) {
+        text = "{text} -> {foreign.describe(s, Some(result))}"
+    }
+    match entry.effects {
+        Some(clause) => "{text} uses {effect_paths(s, clause).join(", ")}"
+        None => "{text} uses ()"
+    }
+}
+
+fn effect_paths(s: Syntax, clause: NodeId) -> List<String> {
+    view
+        .children_of(s, clause, EffectPath)
+        .map(fn(path) { view.words(s, path).map(fn(segment) { segment.text }).join(".") })
+}
+
+/// A parameter as a wrapper declares it, and the name its body passes it by.
+struct Parameter {
+    declared: String
+    argument: String
+}
+
+fn parameter(s: Syntax, param: NodeId, index: Int) -> Parameter {
+    let argument = foreign.param_name(s, param) ?? "argument{index}"
+    let mode = if foreign.is_read(s, param) { "read " } else { "" }
+    Parameter(
+        declared: "{argument}: {mode}{foreign.describe(s, foreign.param_type(s, param))}",
+        argument,
+    )
+}
+
+/// One component function: each resource it consumes taken apart for its handle, then one
+/// primitive call.
+fn wrapped(
+    out: inout Wrappers,
+    s: Syntax,
+    member: Member,
+    public: String,
+    instance: String?,
+    call: String,
+    resources: List<String>,
+) {
+    let skip = if instance.is_none() { 1 } else { 0 }
+    var params = List<String>()
+    if let Some(receiver) = instance {
+        params.push("instance: read {receiver}")
+    }
+    var operands = ""
+    var consumed = List<(String, String, String)>()
+    let written = foreign.params(s, member.node)
+    for index in 0..written.len() {
+        let param = written[index]
+        let shown = parameter(s, param, index)
+        params.push(shown.declared)
+        if index < skip {
+            continue
+        }
+        let ty = foreign.param_type(s, param)
+        let handle = match bare_name(s, ty) {
+            Some(name) => resources.contains(name)
+            None => false
+        }
+        if handle && !foreign.is_read(s, param) {
+            let bound = "{shown.argument}_handle"
+            operands = "{operands}, {bound}"
+            consumed.push((shown.argument, bound, foreign.describe(s, ty)))
+        } else if handle {
+            operands = "{operands}, {shown.argument}.handle"
+        } else {
+            operands = "{operands}, {shown.argument}"
+        }
+    }
+    let result = foreign.result_type(s, member.node)
+    let signature = match result {
+        Some(ty) => " -> {foreign.describe(s, Some(ty))}"
+        None => ""
+    }
+    let result_type = match result {
+        Some(ty) => foreign.describe(s, Some(ty))
+        None => "()"
+    }
+    let returns_resource = match bare_name(s, result) {
+        Some(name) => resources.contains(name)
+        None => false
+    }
+    line(&out, 0, "{public}fn {member.name.text}({params.join(", ")}){signature} {{")
+    var depth = 1
+    for (argument, bound, ty) in consumed {
+        line(&out, depth, "match {argument} {{")
+        line(&out, depth + 1, "{ty}(handle: {bound}) => {{")
+        depth += 2
+    }
+    if returns_resource {
+        line(&out, depth, "let handle: Int = component_call(({call}{operands}))")
+        line(&out, depth, "{result_type}(handle: handle)")
+    } else {
+        line(
+            &out,
+            depth,
+            "let result: {result_type} = component_call(({call}{operands}))",
+        )
+        line(&out, depth, "result")
+    }
+    for _ in consumed {
+        depth -= 2
+        line(&out, depth + 1, "}}")
+        line(&out, depth, "}}")
+    }
+    line(&out, 0, "}}")
+}
+
+/// The first of a binding's member names, then its own, that the lexer reads as a keyword.
+fn reserved(def: Foreign) -> outline.Name? {
+    let keywords = token.keywords()
+    for member in def.members {
+        if keywords.contains_key(member.name.text.encode_utf8()) {
+            return Some(member.name)
+        }
+    }
+    if keywords.contains_key(def.name.text.encode_utf8()) {
+        return Some(def.name)
+    }
+    None
+}
+
+/// How a binding function's C result becomes its Wizzy result.
+enum Returns {
+    Value
+    Status
+    SizeOrError
+    Handle
+    NullableHandle
+}
+
+/// What the wrappers of a binding read from it: its twin, its resources, and how each function
+/// returns.
+struct Binding {
+    twin: String?
+    resources: List<String>
+    returns: List<Returns>
+}
+
+/// The binding as the runtime calls through it, or None for one the checker refuses.
+fn read_binding(s: Syntax, def: Foreign) -> Binding? {
+    if foreign.findings(s, def.node).len() > 0
+        || def.members.any(fn(member) { member.kind != Fn }) {
+        return None
+    }
+    let resources = resource_clauses(def)
+    var returns = List<Returns>()
+    for member in def.members {
+        match crossing(s, member, resources) {
+            Some(found) => returns.push(found)
+            None => return None
+        }
+    }
+    let affinity = foreign.header_word(def, "affinity")
+    let twin = foreign.header_word(def, "twin")
+    if affinity.is_none() || twin.is_none() {
+        return None
+    }
+    Some(
+        Binding(twin: if twin == Some("none") { None } else { twin }, resources, returns),
+    )
+}
+
+/// How one binding function returns, when every part of it crosses.
+fn crossing(s: Syntax, member: Member, resources: List<String>) -> Returns? {
+    if first_word(member, "symbol").is_none() {
+        return None
+    }
+    let callback = match foreign.find_clause(member.clauses, "callbacks") {
+        Some(found) if found.words.len() == 5 && found.words[0].text != "none" =>
+            Some(found.words[0].text)
+        _ => None
+    }
+    for param in foreign.params(s, member.node) {
+        let ty = foreign.param_type(s, param)
+        let named = foreign.param_name(s, param)
+        let crosses = if callback.is_some() && named == callback {
+            callback_crosses(s, ty)
+        } else {
+            scalar(s, ty) || ["Bytes", "String"].contains(bare_name(s, ty) ?? "")
+                || resources.contains(bare_name(s, ty) ?? "")
+        }
+        if !crosses {
+            return None
+        }
+    }
+    let kind = match first_word(member, "returns") {
+        Some(kind) => kind
+        None => return None
+    }
+    match kind {
+        "status" => Some(Status)
+        "size-or-error" => Some(SizeOrError)
+        "handle" => Some(Handle)
+        "nullable-handle" => Some(NullableHandle)
+        _ => {
+            match foreign.result_type(s, member.node) {
+                Some(ty) if !scalar(s, Some(ty)) => None
+                _ => Some(Value)
+            }
+        }
+    }
+}
+
+fn scalar(s: Syntax, ty: NodeId?) -> Bool {
+    foreign.is_native_scalar(bare_name(s, ty) ?? "")
+}
+
+fn callback_crosses(s: Syntax, ty: NodeId?) -> Bool {
+    let node = match ty {
+        Some(node) if view.kind(s, node) == FnType => node
+        _ => return false
+    }
+    let (inputs, output) = foreign.fn_parts(s, node)
+    if !inputs.all(fn(input) { scalar(s, Some(input)) }) {
+        return false
+    }
+    match output {
+        Some(result) => is_unit(s, result) || scalar(s, Some(result))
+        None => true
+    }
+}
+
+fn is_unit(s: Syntax, node: NodeId) -> Bool {
+    view.kind(s, node) == TupleType && foreign.type_children(s, node).len() == 0
+}
+
+fn first_word(member: Member, key: String) -> String? {
+    match foreign.find_clause(member.clauses, key) {
+        Some(clause) => match clause.words.get(0) {
+            Some(first) => Some(first.text)
+            None => None
+        }
+        None => None
+    }
+}
+
+fn wrap(
+    out: inout Wrappers,
+    s: Syntax,
+    found: Outline,
+    def: Foreign,
+    binding: Binding,
+    item: Int,
+) {
+    let name = def.name.text
+    let kind = camel(name)
+    let (public, sealed) = visibility(def)
+    line(&out, 0, "{public}struct {kind} {{")
+    line(&out, 1, "tag: Int")
+    line(&out, 0, "}}")
+    line(&out, 0, "{public}let {name} = {kind}(tag: 0)")
+    for index in 0..binding.resources.len() {
+        let owned = binding.resources[index]
+        let operands = "({item}, {def.members.len() + index}, handle)"
+        line(&out, 0, "{sealed}resource {owned} {{")
+        line(&out, 1, "handle: Int")
+        line(&out, 0, "}}")
+        line(&out, 0, "{public}fn close(owner: {owned}) {{")
+        line(&out, 1, "match owner {{")
+        line(&out, 2, "{owned}(handle: handle) => {{")
+        line(&out, 3, "if native_twin({operands}) {{")
+        line(&out, 4, "()")
+        line(&out, 3, "}} else {{")
+        line(&out, 4, "let _status: Int = native_call({operands})")
+        line(&out, 4, "()")
+        line(&out, 3, "}}")
+        line(&out, 2, "}}")
+        line(&out, 1, "}}")
+        line(&out, 0, "}}")
+    }
+    for at in 0..def.members.len() {
+        native(&out, s, found, def, binding, at, item, kind, public)
+    }
+}
+
+/// One binding function: a guarded primitive call, or its twin under simulation, and the
+/// mapping of its result.
+fn native(
+    out: inout Wrappers,
+    s: Syntax,
+    found: Outline,
+    def: Foreign,
+    binding: Binding,
+    at: Int,
+    item: Int,
+    kind: String,
+    public: String,
+) {
+    let member = def.members[at]
+    let name = member.name.text
+    var params = "_binding: read {kind}"
+    var operands = "{item}, {at}"
+    var passed = List<String>()
+    var rows = match member.effects {
+        Some(clause) => effect_paths(s, clause)
+        None => []
+    }
+    var views = List<String>()
+    let written = foreign.params(s, member.node)
+    for index in 0..written.len() {
+        let param = written[index]
+        let argument = foreign.param_name(s, param) ?? "argument{index}"
+        let writable = foreign.is_inout(s, param)
+        let mode = if writable {
+            "inout "
+        } else if foreign.is_read(s, param) {
+            "read "
+        } else {
+            ""
+        }
+        let ty = foreign.param_type(s, param)
+        let declared = type_text(s, ty, &rows)
+        params = "{params}, {argument}: {mode}{declared}"
+        let callback = match ty {
+            Some(node) => view.kind(s, node) == FnType
+            None => false
+        }
+        if callback {
+            let holder = "{kind}{camel(name)}Callback"
+            line(&out, 0, "{public}struct {holder} {{")
+            line(&out, 1, "call: {declared}")
+            line(&out, 0, "}}")
+            operands = "{operands}, {holder}(call: {argument})"
+        } else {
+            let handle = binding.resources.contains(bare_name(s, ty) ?? "")
+            operands = "{operands}, {argument}{if handle { ".handle" } else { "" }}"
+        }
+        passed.push(if writable { "&{argument}" } else { argument })
+        if writable {
+            views.push(argument)
+        }
+    }
+    rows = rows.sorted()
+    var distinct = List<String>()
+    for row in rows {
+        if distinct.last() != Some(row) {
+            distinct.push(row)
+        }
+    }
+    let result = foreign.result_type(s, member.node)
+    let declared = match result {
+        Some(ty) => Some(foreign.describe(s, Some(ty)))
+        None => None
+    }
+    let signature = match declared {
+        Some(ty) => " -> {ty}"
+        None => ""
+    }
+    let row = if distinct.len() == 0 { "" } else { " uses {distinct.join(", ")}" }
+    line(&out, 0, "{public}fn {name}({params}){signature}{row} {{")
+    let (raw, mapped) = mapping(
+        s,
+        found,
+        def,
+        binding,
+        member,
+        binding.returns[at],
+        declared,
+    )
+    let call = "native_call(({operands}))"
+    var real = List<String>()
+    if views.len() == 0 {
+        real.push("let raw: {raw} = {call}")
+    } else {
+        var shape = raw
+        var pattern = "raw"
+        for index in 0..views.len() {
+            shape = "{shape}, Bytes"
+            pattern = "{pattern}, region{index}"
+        }
+        real.push("let ({pattern}): ({shape}) = {call}")
+        for index in 0..views.len() {
+            real.push("{views[index]} = region{index}")
+        }
+    }
+    real.push(mapped)
+    let simulated = "native_twin(({operands}))"
+    match binding.twin {
+        Some(twin) => {
+            line(&out, 1, "if {simulated} {{")
+            line(&out, 2, "{twin}.{name}({passed.join(", ")})")
+            line(&out, 1, "}} else {{")
+            for text in real {
+                line(&out, 2, text)
+            }
+            line(&out, 1, "}}")
+        }
+        None => {
+            line(&out, 1, "let _simulated: Bool = {simulated}")
+            for text in real {
+                line(&out, 1, text)
+            }
+        }
+    }
+    line(&out, 0, "}}")
+}
+
+/// The type the primitive hands back for the C result, and the expression that makes the
+/// function's result from it.
+fn mapping(
+    s: Syntax,
+    found: Outline,
+    def: Foreign,
+    binding: Binding,
+    member: Member,
+    returns: Returns,
+    declared: String?,
+) -> (String, String) {
+    let failure = "{from_code(found, def)}(raw)"
+    match returns {
+        Value => (declared ?? "()", "raw")
+        Status => ("Int", "if raw == 0 {{ Ok(()) }} else {{ Err({failure}) }}")
+        SizeOrError => ("Int", "if raw < 0 {{ Err({failure}) }} else {{ Ok(raw) }}")
+        Handle => ("Int", "{declared ?? ""}(handle: raw)")
+        NullableHandle => {
+            let handle = match optional_inner(s, foreign.result_type(s, member.node)) {
+                Some(inner) => inner
+                None => binding.resources.get(0) ?? ""
+            }
+            ("Int", "if raw == 0 {{ None }} else {{ Some({handle}(handle: raw)) }}")
+        }
+    }
+}
+
+fn optional_inner(s: Syntax, ty: NodeId?) -> String? {
+    let node = match ty {
+        Some(node) => node
+        None => return None
+    }
+    match view.kind(s, node) {
+        OptionalType => Some(foreign.describe(s, foreign.first_type(s, node)))
+        PathType => {
+            let args = foreign.type_children(s, node)
+            if foreign.words_of(s, node).last() == Some("Option") && args.len() == 1 {
+                Some(foreign.describe(s, Some(args[0])))
+            } else {
+                None
+            }
+        }
+        _ => None
+    }
+}
+
+/// The `from_code` of the binding's `error` enum: local, or behind the module an import of the
+/// enum names.
+fn from_code(found: Outline, def: Foreign) -> String {
+    let error = foreign.header_word(def, "error") ?? ""
+    for entry in found.imports {
+        let bound = match entry.binding {
+            Some(binding) => binding.text
+            None => match entry.path.last() {
+                Some(last) => last.text
+                None => ""
+            }
+        }
+        if bound == error && entry.path.len() >= 2 {
+            return "{entry.path[entry.path.len() - 2].text}.from_code"
+        }
+    }
+    "from_code"
+}
+
+/// A type as written; a callback type with no row is authority-free, and its row joins the
+/// wrapper's.
+fn type_text(s: Syntax, ty: NodeId?, rows: inout List<String>) -> String {
+    let node = match ty {
+        Some(node) if view.kind(s, node) == FnType => node
+        _ => return foreign.describe(s, ty)
+    }
+    let (inputs, output) = foreign.fn_parts(s, node)
+    var text =
+        "fn({inputs.map(fn(input) { foreign.describe(s, Some(input)) }).join(", ")})"
+    if let Some(result) = output {
+        text = "{text} -> {foreign.describe(s, Some(result))}"
+    }
+    let effects = match view.child(s, node, UsesClause) {
+        Some(clause) => effect_paths(s, clause)
+        None => []
+    }
+    if effects.len() == 0 {
+        return "{text} uses ()"
+    }
+    rows.extend(effects)
+    "{text} uses {effects.join(", ")}"
+}

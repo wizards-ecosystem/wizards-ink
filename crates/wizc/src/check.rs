@@ -1132,6 +1132,23 @@ fn declare_modules(
     Ok(Declarations { world, slots })
 }
 
+/// The world once every module's signatures are resolved, which the Wizzy checker's signature stage is
+/// compared on, with each module's diagnostics so far.
+pub(super) fn signatures(
+    budget: &dyn Budget,
+    modules: &[(String, &ast::Module)],
+    standard: StandardModules<'_>,
+) -> Result<(Arc<World>, Vec<Vec<Diagnostic>>), CompilerError> {
+    let Declarations { world, slots } = declare_modules(budget, modules, standard)?;
+    let diagnostics = slots
+        .tables
+        .as_slice()
+        .iter()
+        .map(|table| table.diagnostics.clone())
+        .collect();
+    Ok((world, diagnostics))
+}
+
 /// The world once every module's names are registered and its imports resolved, which is the outline the
 /// Wizzy compiler is compared on, with each module's diagnostics so far.
 pub(super) fn outline(

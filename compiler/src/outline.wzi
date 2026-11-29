@@ -12,8 +12,10 @@ import token.Tokens
 import tree
 import tree.NodeId
 import tree.NodeKind
-import tree.Spans
 import tree.Tree
+import view
+import view.Syntax
+import world
 
 pub struct Name {
     text: String
@@ -37,7 +39,8 @@ pub enum ItemKind {
     ComponentDecl
 }
 
-/// One row per written item, in source order; `nodes` is where each one is in the module's tree.
+/// One row per item, in source order; `nodes` is where each one is in the tree of its region:
+/// 0 for the module's own text, 1 for the source generated after it.
 pub struct Items {
     kinds: List<ItemKind>
     names: List<String>
@@ -46,6 +49,7 @@ pub struct Items {
     starts: List<Int>
     ends: List<Int>
     nodes: List<NodeId>
+    regions: List<Int>
 }
 
 pub struct Import {
@@ -71,10 +75,8 @@ pub struct Outline {
 }
 
 struct Outliner {
-    source: Bytes
-    tokens: Tokens
-    tree: Tree
-    spans: Spans
+    s: Syntax
+    region: Int
     items: Items
     imports: List<Import>
     declared: Declared
@@ -83,12 +85,10 @@ struct Outliner {
     registering: List<Diagnostic>
 }
 
-pub fn outline(source: Bytes, tokens: Tokens, syntax: Tree) -> Outline {
+pub fn outline(s: Syntax) -> Outline {
     var o = Outliner(
-        source,
-        tokens,
-        tree: syntax,
-        spans: syntax.spans(tokens),
+        s,
+        region: 0,
         items: Items(
             kinds: [],
             names: [],
@@ -97,6 +97,7 @@ pub fn outline(source: Bytes, tokens: Tokens, syntax: Tree) -> Outline {
             starts: [],
             ends: [],
             nodes: [],
+            regions: [],
         ),
         imports: [],
         declared: Declared(
@@ -108,7 +109,7 @@ pub fn outline(source: Bytes, tokens: Tokens, syntax: Tree) -> Outline {
         naming: [],
         registering: [],
     )
-    for node in o.tree.children(o.tree.root()) {
+    for node in o.s.tree.children(o.s.tree.root()) {
         item(&o, node)
     }
     binders(&o)
@@ -117,8 +118,35 @@ pub fn outline(source: Bytes, tokens: Tokens, syntax: Tree) -> Outline {
     Outline(items: o.items, imports: o.imports, declared: o.declared, diagnostics)
 }
 
+/// The outline with the items of the source generated after the module's own text, up to its
+/// first `conform` block, named and registered as written ones are; the blocks after them are
+/// derived, and declaration reads them apart.
+pub fn extended(found: Outline, generated: Syntax) -> Outline {
+    var o = Outliner(
+        s: generated,
+        region: 1,
+        items: found.items,
+        imports: found.imports,
+        declared: found.declared,
+        effects: Set<String>(),
+        naming: [],
+        registering: [],
+    )
+    for node in o.s.tree.children(o.s.tree.root()) {
+        if o.s.tree.kind(node) == ConformItem {
+            break
+        }
+        item(&o, node)
+    }
+    binders(&o)
+    var diagnostics = found.diagnostics
+    diagnostics.extend(o.naming)
+    diagnostics.extend(o.registering)
+    Outline(..found, items: o.items, declared: o.declared, diagnostics)
+}
+
 fn item(o: inout Outliner, node: NodeId) {
-    match o.tree.kind(node) {
+    match o.s.tree.kind(node) {
         ImportItem => import_item(&o, node)
         StructItem => struct_item(&o, node)
         EnumItem => enum_item(&o, node)
@@ -145,19 +173,21 @@ fn push_item(
     o.items.names.push(name)
     o.items.public.push(public)
     o.items.hidden.push(hidden)
-    o.items.starts.push(o.spans.starts[node.index])
-    o.items.ends.push(o.spans.ends[node.index])
+    o.items.starts.push(o.s.spans.starts[node.index])
+    o.items.ends.push(o.s.spans.ends[node.index])
     o.items.nodes.push(node)
+    o.items.regions.push(o.region)
 }
 
 fn import_item(o: inout Outliner, node: NodeId) {
     let declaration_end = match token_of(o, node, Import) {
         Some(at) => end_of(o, at)
-        None => o.spans.starts[node.index]
+        None => o.s.spans.starts[node.index]
     }
     var path = List<Name>()
     for at in token_children(o, node) {
-        if parser.is_word(o.tokens.kinds[at]) && o.tokens.starts[at] >= declaration_end {
+        if parser.is_word(o.s.tokens.kinds[at])
+            && o.s.tokens.starts[at] >= declaration_end {
             path.push(name_of(o, at))
         }
     }
@@ -170,8 +200,8 @@ fn import_item(o: inout Outliner, node: NodeId) {
             Import(
                 path,
                 binding,
-                start: o.spans.starts[node.index],
-                end: o.spans.ends[node.index],
+                start: o.s.spans.starts[node.index],
+                end: o.s.spans.ends[node.index],
             ),
         )
 }
@@ -181,7 +211,8 @@ fn import_binding(o: Outliner, node: NodeId) -> Name? {
         if let Some(marker) = token_of(o, binding, As) {
             let after = end_of(o, marker)
             for at in token_children(o, binding) {
-                if o.tokens.starts[at] >= after && parser.is_word(o.tokens.kinds[at]) {
+                if o.s.tokens.starts[at] >= after
+                    && parser.is_word(o.s.tokens.kinds[at]) {
                     return Some(name_of(o, at))
                 }
             }
@@ -200,7 +231,7 @@ fn struct_item(o: inout Outliner, node: NodeId) {
         }
     }
     let linear = match item_declaration(o, node) {
-        Some(at) => o.tokens.kinds[at] == Resource
+        Some(at) => o.s.tokens.kinds[at] == Resource
         None => false
     }
     let index = o.items.kinds.len()
@@ -243,8 +274,8 @@ fn enum_item(o: inout Outliner, node: NodeId) {
 fn variant_labels(o: Outliner, variant: NodeId) -> List<Name> {
     var labels = List<Name>()
     var positional = false
-    for child in o.tree.children(variant) {
-        let kind = o.tree.kind(child)
+    for child in o.s.tree.children(variant) {
+        let kind = o.s.tree.kind(child)
         if kind == FieldDef {
             if let Some(label) = first_ident(o, child) {
                 labels.push(label)
@@ -291,7 +322,7 @@ fn const_item(o: inout Outliner, node: NodeId) {
 
 fn test_item(o: inout Outliner, node: NodeId) {
     let text = match node_of(o, node, StringExpr) {
-        Some(string) => plain_text(o.source, o.tokens, o.tree, string)
+        Some(string) => plain_text(o.s.source, o.s.tokens, o.s.tree, string)
         None => ""
     }
     push_item(&o, TestDecl, text, false, false, node)
@@ -316,16 +347,16 @@ fn effect_item(o: inout Outliner, node: NodeId) {
 /// An effect and every namespace above it; one already declared, here or by the standard
 /// library, is a duplicate.
 fn declare_effect(o: inout Outliner, path: String, node: NodeId) {
-    if is_standard_effect(path) || o.effects.contains(path) {
+    if world.is_standard_effect(path) || o.effects.contains(path) {
         let message = "effect `{path}` is already declared"
-        let start = o.spans.starts[node.index]
+        let start = o.s.spans.starts[node.index]
         o
             .registering
             .push(
                 report.error(
                     "duplicate-effect",
                     start,
-                    o.spans.ends[node.index],
+                    o.s.spans.ends[node.index],
                     message,
                 ),
             )
@@ -336,24 +367,6 @@ fn declare_effect(o: inout Outliner, path: String, node: NodeId) {
         prefix.push(part)
         o.effects.add(prefix.join("."))
     }
-}
-
-fn is_standard_effect(path: String) -> Bool {
-    let standard = [
-        "io",
-        "fs",
-        "fs.read",
-        "fs.write",
-        "env",
-        "time",
-        "random",
-        "secrets",
-        "net",
-        "net.connect",
-        "net.listen",
-        "process",
-    ]
-    standard.contains(path)
 }
 
 fn interface_item(o: inout Outliner, node: NodeId) {
@@ -375,7 +388,7 @@ fn interface_item(o: inout Outliner, node: NodeId) {
             .push(report.error("reserved-interface-name", name.start, name.end, message))
         return
     }
-    if is_trait(name.text) {
+    if world.trait_bit(name.text) != 0 {
         let message =
             "`{name.text}` is a derived trait, so no interface takes its name: a bound `T: {name.text}` always means the trait"
         o
@@ -424,13 +437,13 @@ fn foreign_item(o: inout Outliner, node: NodeId) {
     members(&o, node)
     let kind = if has_token(o, node, Reserved) { ComponentDecl } else { BindingDecl }
     push_item(&o, kind, name.text, has_prefix(o, node, Pub), false, node)
-    o.registering.extend(foreign.findings(o.source, o.tokens, o.tree, o.spans, node))
+    o.registering.extend(foreign.findings(o.s, node))
 }
 
 fn members(o: inout Outliner, node: NodeId) {
     for member in nodes_of(o, node, ForeignMember) {
         let linear = match item_declaration(o, member) {
-            Some(at) => o.tokens.kinds[at] == Resource
+            Some(at) => o.s.tokens.kinds[at] == Resource
             None => false
         }
         check(
@@ -452,7 +465,7 @@ fn register_type(o: inout Outliner, name: Name, index: Int) {
 }
 
 fn type_name_free(o: inout Outliner, name: Name) -> Bool {
-    if is_reserved_type_name(name.text) {
+    if world.is_reserved_type_name(name.text) {
         let message = "`{name.text}` is a built-in type name"
         o
             .registering
@@ -470,56 +483,6 @@ fn type_name_free(o: inout Outliner, name: Name) -> Bool {
         return false
     }
     true
-}
-
-pub fn is_reserved_type_name(name: String) -> Bool {
-    let reserved = [
-        "Int",
-        "Float",
-        "Int8",
-        "Int16",
-        "Int32",
-        "Int64",
-        "Int128",
-        "Uint8",
-        "Uint16",
-        "Uint32",
-        "Uint64",
-        "Uint128",
-        "Byte",
-        "Float32",
-        "Float64",
-        "Bool",
-        "String",
-        "Bytes",
-        "List",
-        "Map",
-        "Set",
-        "Deque",
-        "Heap",
-        "Option",
-        "Result",
-        "ParseError",
-        "Utf8Error",
-        "Desc",
-        "FaultKind",
-        "Task",
-        "Channel",
-        "Range",
-        "Caps",
-        "Fault",
-        "Secret",
-        "Denial",
-        "Delegated",
-        "Revoker",
-        "Enforcer",
-        "Never",
-    ]
-    reserved.contains(name)
-}
-
-pub fn is_trait(name: String) -> Bool {
-    ["Show", "Eq", "Ord", "Hash", "Transfer", "Copy"].contains(name)
 }
 
 fn generics(o: inout Outliner, node: NodeId) {
@@ -569,9 +532,9 @@ fn check_import_names(o: inout Outliner, path: List<Name>, binding: Name?) {
 
 /// Every pattern that binds a single lowercase name, wherever it is in the module.
 fn binders(o: inout Outliner) {
-    for index in 0..o.tree.kinds.len() {
+    for index in 0..o.s.tree.kinds.len() {
         let node = NodeId(index)
-        if o.tree.kind(node) != PathPat || node_of(o, node, PatArgList).is_some() {
+        if o.s.tree.kind(node) != PathPat || node_of(o, node, PatArgList).is_some() {
             continue
         }
         let segments = idents(o, node)
@@ -701,12 +664,12 @@ fn is_type(kind: NodeKind) -> Bool {
 }
 
 fn token_children(o: Outliner, node: NodeId) -> List<Int> {
-    tree.token_children(o.tree, o.tokens, node)
+    tree.token_children(o.s.tree, o.s.tokens, node)
 }
 
 fn token_of(o: Outliner, node: NodeId, kind: TokenKind) -> Int? {
     for at in token_children(o, node) {
-        if o.tokens.kinds[at] == kind {
+        if o.s.tokens.kinds[at] == kind {
             return Some(at)
         }
     }
@@ -718,8 +681,8 @@ fn has_token(o: Outliner, node: NodeId, kind: TokenKind) -> Bool {
 }
 
 fn node_of(o: Outliner, node: NodeId, kind: NodeKind) -> NodeId? {
-    for child in o.tree.children(node) {
-        if o.tree.kind(child) == kind {
+    for child in o.s.tree.children(node) {
+        if o.s.tree.kind(child) == kind {
             return Some(child)
         }
     }
@@ -727,28 +690,28 @@ fn node_of(o: Outliner, node: NodeId, kind: NodeKind) -> NodeId? {
 }
 
 fn nodes_of(o: Outliner, node: NodeId, kind: NodeKind) -> List<NodeId> {
-    o.tree.children(node).filter(fn(child) { o.tree.kind(child) == kind })
+    o.s.tree.children(node).filter(fn(child) { o.s.tree.kind(child) == kind })
 }
 
 fn end_of(o: Outliner, at: Int) -> Int {
-    o.tokens.starts[at + 1]
+    o.s.tokens.starts[at + 1]
 }
 
 fn text_of(o: Outliner, at: Int) -> String {
-    match o.source[o.tokens.starts[at]..o.tokens.starts[at + 1]].decode_utf8() {
+    match o.s.source[o.s.tokens.starts[at]..o.s.tokens.starts[at + 1]].decode_utf8() {
         Ok(text) => text
         Err(_) => ""
     }
 }
 
 fn name_of(o: Outliner, at: Int) -> Name {
-    Name(text: text_of(o, at), start: o.tokens.starts[at], end: end_of(o, at))
+    Name(text: text_of(o, at), start: o.s.tokens.starts[at], end: end_of(o, at))
 }
 
 fn idents(o: Outliner, node: NodeId) -> List<Name> {
     var found = List<Name>()
     for at in token_children(o, node) {
-        if parser.is_word(o.tokens.kinds[at]) {
+        if parser.is_word(o.s.tokens.kinds[at]) {
             found.push(name_of(o, at))
         }
     }
@@ -761,9 +724,9 @@ fn first_ident(o: Outliner, node: NodeId) -> Name? {
 
 /// The keyword that declares an item, or for a foreign declaration the word that names its kind.
 fn item_declaration(o: Outliner, node: NodeId) -> Int? {
-    let kind = o.tree.kind(node)
+    let kind = o.s.tree.kind(node)
     for at in token_children(o, node) {
-        let declares = match (kind, o.tokens.kinds[at]) {
+        let declares = match (kind, o.s.tokens.kinds[at]) {
             (StructItem, Struct) | (StructItem, Resource) => true
             (EnumItem, Enum) => true
             (FnItem, Fn) | (RequirementItem, Fn) | (RejectedFunction, Fn) => true
@@ -788,12 +751,12 @@ fn item_name(o: Outliner, node: NodeId) -> Name {
     if let Some(declaration) = item_declaration(o, node) {
         let after = end_of(o, declaration)
         for at in token_children(o, node) {
-            if o.tokens.starts[at] >= after && parser.is_word(o.tokens.kinds[at]) {
+            if o.s.tokens.starts[at] >= after && parser.is_word(o.s.tokens.kinds[at]) {
                 return name_of(o, at)
             }
         }
     }
-    let start = o.spans.starts[node.index]
+    let start = o.s.spans.starts[node.index]
     Name(text: "", start, end: start)
 }
 
@@ -802,9 +765,9 @@ fn has_prefix(o: Outliner, node: NodeId, kind: TokenKind) -> Bool {
         Some(at) => at
         None => return false
     }
-    let before = o.tokens.starts[declaration]
+    let before = o.s.tokens.starts[declaration]
     for at in token_children(o, node) {
-        if end_of(o, at) <= before && o.tokens.kinds[at] == kind {
+        if end_of(o, at) <= before && o.s.tokens.kinds[at] == kind {
             return true
         }
     }

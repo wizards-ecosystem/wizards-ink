@@ -14,6 +14,13 @@ pub struct FixIt {
     edits: List<Edit>
 }
 
+/// Another place a diagnostic points at, with what it says there.
+pub struct Label {
+    start: Int
+    end: Int
+    message: String
+}
+
 pub struct Diagnostic {
     /// A warning leaves the program valid; every other diagnostic is an error.
     warning: Bool
@@ -21,17 +28,47 @@ pub struct Diagnostic {
     start: Int
     end: Int
     message: String
+    labels: List<Label>
     fixits: List<FixIt>
     /// The brace of the interpolation hole it was made in: it stands only if the parser keeps that hole.
     hole: Int?
 }
 
 pub fn error(code: String, start: Int, end: Int, message: String) -> Diagnostic {
-    Diagnostic(warning: false, code, start, end, message, fixits: [], hole: None)
+    Diagnostic(
+        warning: false,
+        code,
+        start,
+        end,
+        message,
+        labels: [],
+        fixits: [],
+        hole: None,
+    )
 }
 
 pub fn warning(code: String, start: Int, end: Int, message: String) -> Diagnostic {
-    Diagnostic(warning: true, code, start, end, message, fixits: [], hole: None)
+    Diagnostic(
+        warning: true,
+        code,
+        start,
+        end,
+        message,
+        labels: [],
+        fixits: [],
+        hole: None,
+    )
+}
+
+pub fn with_label(
+    diagnostic: Diagnostic,
+    start: Int,
+    end: Int,
+    message: String,
+) -> Diagnostic {
+    var labeled = diagnostic
+    labeled.labels.push(Label(start, end, message))
+    labeled
 }
 
 pub fn with_fix(diagnostic: Diagnostic, fix: FixIt) -> Diagnostic {

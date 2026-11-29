@@ -3,16 +3,21 @@
 import std.env
 import std.fs
 import std.io
+import declare
+import declare.Unit
 import dump
 import format
 import lexer
 import loader
+import loader.Module
 import parser
+import report
 import resolve
 import resolve.ModuleKey
 import resolve.Program
 import syntax
 import tree
+import view
 
 /// Standard input read to its end, a chunk at a time.
 fn read_all() -> Bytes uses io {
@@ -27,31 +32,38 @@ fn read_all() -> Bytes uses io {
     }
 }
 
+/// The arguments after the program's own path.
+fn arguments() -> List<String> uses env {
+    let all = env.args()
+    var found = List<String>()
+    for at in 1..all.len() {
+        found.push(all[at])
+    }
+    found
+}
+
 fn main(caps: Caps) uses env, fs.read, io {
     let source = read_all()
-    let args = env.args()
+    let args = arguments()
+    let mode = args.get(0) ?? ""
     match source.decode_utf8() {
-        Ok(text) if args.len() == 2 && args[0] == "outline" => {
-            match outline_source(caps, args[1], text) {
-                Ok(lines) => {
-                    for line in lines {
-                        io.write("{line}\n")
-                    }
-                    io.flush()
-                }
-                Err(error) => io.eprint("cannot read the standard sources: {error}\n")
+        Ok(text) if args.len() == 1 && mode == "lex" => {
+            for line in dump.lexed(lexer.lex(text)) {
+                io.write("{line}\n")
             }
+            io.flush()
         }
-        Ok(_) if args.len() == 3 && args[0] == "project" => {
-            match outline_project(caps, args[1], args[2]) {
-                Ok(lines) => {
-                    for line in lines {
-                        io.write("{line}\n")
-                    }
-                    io.flush()
-                }
-                Err(error) => io.eprint("cannot open the workspace: {error}\n")
-            }
+        Ok(text) if args.len() == 2 && mode == "outline" => {
+            write_lines(outline_source(caps, args[1], text), "the standard sources")
+        }
+        Ok(_) if args.len() == 3 && mode == "project" => {
+            write_lines(outline_project(caps, args[1], args[2]), "the workspace")
+        }
+        Ok(text) if args.len() == 2 && mode == "signatures" => {
+            write_lines(signatures_source(caps, args[1], text), "the standard sources")
+        }
+        Ok(_) if args.len() == 3 && mode == "project-signatures" => {
+            write_lines(signatures_project(caps, args[1], args[2]), "the workspace")
         }
         Ok(text) => {
             let lexed = lexer.lex(text)
@@ -76,6 +88,18 @@ fn main(caps: Caps) uses env, fs.read, io {
             io.flush()
         }
         Err(_) => io.eprint("the source is not UTF-8\n")
+    }
+}
+
+fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io {
+    match found {
+        Ok(lines) => {
+            for line in lines {
+                io.write("{line}\n")
+            }
+            io.flush()
+        }
+        Err(error) => io.eprint("cannot read {read}: {error}\n")
     }
 }
 
@@ -106,10 +130,28 @@ fn outline_source(
     let sources = try fs.read_only(caps, standard)
     let key = ModuleKey(package: "", name: "main")
     let main = loader.outlined(text)
-    var program = Program(outlines: [key: main.outline], packages: None)
-    try loader.add_standard(sources, &program)
+    var program = Program(
+        outlines: [key: main.outline],
+        packages: None,
+        written: try loader.written(sources),
+    )
+    let _ = try loader.add_standard(sources, &program)
     let resolution = resolve.resolve(program, key)
-    Ok(dump.outline("main", "main.wzi", main.outline, resolution, main.shown, program))
+    let diagnostics = shown_diagnostics(main, resolution, [])
+    Ok(dump.outline("main", "main.wzi", main.outline, resolution, diagnostics, program))
+}
+
+/// Every diagnostic of a module up to `declared`, where a check shows it.
+fn shown_diagnostics(
+    found: loader.Outlined,
+    resolution: resolve.Resolution,
+    declared: List<report.Diagnostic>,
+) -> List<report.Diagnostic> {
+    var all = found.shown
+    all.extend(found.outline.diagnostics)
+    all.extend(resolution.diagnostics)
+    all.extend(declared)
+    all.map(fn(diagnostic) { loader.shown_at(found, diagnostic) })
 }
 
 /// The outline of every program module of the project at `root`, read from the simulated host's
@@ -136,7 +178,7 @@ fn outline_project(
                         module.path,
                         found.outline,
                         resolution,
-                        found.shown,
+                        shown_diagnostics(found, resolution, []),
                         loaded.program,
                     ),
                 )
@@ -144,5 +186,98 @@ fn outline_project(
             Ok(lines)
         }
         Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+    }
+}
+
+/// The resolved signatures of one source read as module `main` of a program of its own.
+fn signatures_source(
+    caps: Caps,
+    standard: String,
+    text: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let key = ModuleKey(package: "", name: "main")
+    let main = loader.outlined(text)
+    var program = Program(
+        outlines: [key: main.outline],
+        packages: None,
+        written: try loader.written(sources),
+    )
+    let added = try loader.add_standard(sources, &program)
+    let prelude = try loader.add_prelude(sources, &program)
+    var modules = [Module(key, path: "main.wzi", outlined: main)]
+    modules.push(prelude)
+    modules.extend(added)
+    Ok(signature_lines(modules, 1, program))
+}
+
+/// The resolved signatures of every program module of the project at `root`.
+fn signatures_project(
+    caps: Caps,
+    root: String,
+    standard: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let workspace = try fs.read_only(caps, "/")
+    let sources = try fs.read_only(caps, standard)
+    match loader.load_project(workspace, root, sources) {
+        Ok(loaded) => {
+            var program = loaded.program
+            let prelude = try loader.add_prelude(sources, &program)
+            var modules = loaded.modules
+            let count = modules.len()
+            modules.push(prelude)
+            modules.extend(loaded.standard)
+            Ok(signature_lines(modules, count, program))
+        }
+        Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+    }
+}
+
+/// The signature dump of the first `shown` of `modules`, declared together.
+fn signature_lines(modules: List<Module>, shown: Int, program: Program) -> List<String> {
+    var units = List<Unit>()
+    var resolutions = List<resolve.Resolution>()
+    for module in modules {
+        let resolution = resolve.resolve(program, module.key)
+        resolutions.push(resolution)
+        units.push(
+            Unit(
+                key: module.key,
+                name: resolve.qualified(module.key),
+                outline: module.outlined.outline,
+                bound: resolution.bound,
+                regions: regions(module.outlined),
+            ),
+        )
+    }
+    let declared = declare.declare(units)
+    var lines = List<String>()
+    for index in 0..shown {
+        let diagnostics = shown_diagnostics(
+            modules[index].outlined,
+            resolutions[index],
+            declared.diagnostics[index],
+        )
+        lines.extend(
+            dump.signatures(
+                units[index].name,
+                declared.world.hosts + index,
+                declared.world,
+                diagnostics,
+            ),
+        )
+    }
+    lines
+}
+
+/// A module's syntax by region: its own text, then the source generated after it.
+fn regions(found: loader.Outlined) -> List<view.Syntax> {
+    match found.derived {
+        Some(derived) => [found.syntax, derived]
+        None => [found.syntax]
     }
 }

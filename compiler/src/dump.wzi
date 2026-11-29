@@ -14,6 +14,12 @@ import token.Tokens
 import tree.NodeId
 import tree.Spans
 import tree.Tree
+import world
+import world.DefKind
+import world.Generics
+import world.Passing
+import world.Signature
+import world.World
 
 /// The lexer's tokens, its diagnostics, and which of them were made inside which hole.
 pub fn lexed(lexed: Lexed) -> List<String> {
@@ -86,13 +92,16 @@ pub fn outline(
     path: String,
     found: Outline,
     resolution: Resolution,
-    shown: List<Diagnostic>,
+    diagnostics: List<Diagnostic>,
     program: Program,
 ) -> List<String> {
     var lines = ["module {name} {quoted(path)}"]
     var next_import = 0
     let items = found.items
     for at in 0..items.kinds.len() {
+        if items.regions[at] != 0 {
+            continue
+        }
         if items.kinds[at] == ImportDecl {
             let entry = found.imports[next_import]
             next_import += 1
@@ -122,12 +131,16 @@ pub fn outline(
     }
     binds.sort()
     lines.extend(binds)
-    var diagnostics = shown
-    diagnostics.extend(found.diagnostics)
-    diagnostics.extend(resolution.diagnostics)
-    diagnostics.sort_by_key(fn(diagnostic) { (diagnostic.start, diagnostic.end) })
+    shown_lines(&lines, diagnostics)
+    lines
+}
+
+/// Diagnostics as a check shows them: by span, each equal to the one before it left out.
+fn shown_lines(lines: inout List<String>, diagnostics: List<Diagnostic>) {
+    var sorted = diagnostics
+    sorted.sort_by_key(fn(diagnostic) { (diagnostic.start, diagnostic.end) })
     var kept = List<Diagnostic>()
-    for diagnostic in diagnostics {
+    for diagnostic in sorted {
         let repeated = match kept.last() {
             Some(previous) => {
                 previous.code == diagnostic.code && previous.start == diagnostic.start
@@ -143,7 +156,166 @@ pub fn outline(
     for diagnostic in kept {
         diagnostic_lines(&lines, diagnostic)
     }
+}
+
+/// A module's resolved signatures, table by table in declaration order, each type as diagnostics
+/// write it, then the diagnostics a check shows for it once its signatures are resolved.
+pub fn signatures(
+    name: String,
+    module: Int,
+    found: World,
+    diagnostics: List<Diagnostic>,
+) -> List<String> {
+    var lines = ["module {name}"]
+    for def in found.defs {
+        if def.module != module || def.kind == EnumDef {
+            continue
+        }
+        let kind = if def.kind == ResourceDef { "resource" } else { "struct" }
+        let sealed = if def.sealed { " opaque" } else { "" }
+        lines.push(
+            "{kind} {def.name}{generics(found, def.generics)} {visibility(def.public)}{sealed}",
+        )
+        for field in def.fields {
+            lines.push(
+                "  field {field.name} {found.display(def.generics.names, field.ty)}",
+            )
+        }
+    }
+    for def in found.defs {
+        if def.module != module || def.kind != EnumDef {
+            continue
+        }
+        let sealed = if def.sealed { " opaque" } else { "" }
+        lines.push(
+            "enum {def.name}{generics(found, def.generics)} {visibility(def.public)}{sealed}",
+        )
+        for variant in def.variants {
+            var parts = List<String>()
+            for at in 0..variant.payload.len() {
+                let shown = found.display(def.generics.names, variant.payload[at])
+                parts.push(
+                    match variant.labels.get(at) {
+                        Some(label) => "{label}: {shown}"
+                        None => shown
+                    },
+                )
+            }
+            if parts.len() == 0 {
+                lines.push("  variant {variant.name}")
+            } else {
+                lines.push("  variant {variant.name}({parts.join(", ")})")
+            }
+        }
+    }
+    for function in found.fns {
+        if function.module != module {
+            continue
+        }
+        let kind = if function.conformance.is_some() { "member" } else { "fn" }
+        let shown = signature_text(found, function.generics.names, function.signature)
+        lines.push(
+            "{kind} {function.name}{generics(found, function.generics)}{shown} {visibility(function.public)}",
+        )
+    }
+    for constant in found.consts {
+        if constant.module != module {
+            continue
+        }
+        let ty = match constant.annotation {
+            Some(ty) => found.display([], ty)
+            None => "-"
+        }
+        lines.push("let {constant.name} {ty} {visibility(constant.public)}")
+    }
+    for contract in found.interfaces {
+        if contract.module != module {
+            continue
+        }
+        lines.push(
+            "interface {contract.name}{generics(found, contract.generics)} {visibility(contract.public)}",
+        )
+        var names = contract.generics.names
+        names.push("Self")
+        for requirement in contract.requirements {
+            lines.push(
+                "  requires {requirement.name}{signature_text(found, names, requirement.signature)}",
+            )
+        }
+    }
+    for conformance in found.conformances {
+        if conformance.module != module {
+            continue
+        }
+        let names = conformance.generics.names
+        let target = match conformance.target {
+            Some(ty) => found.display(names, ty)
+            None => "-"
+        }
+        let contract = match conformance.conformed {
+            Some(id) => found.interfaces[id].name
+            None => "-"
+        }
+        let args = if conformance.args.len() == 0 {
+            ""
+        } else {
+            "<{conformance.args.map(fn(arg) { found.display(names, arg) }).join(", ")}>"
+        }
+        lines.push(
+            "conform{generics(found, conformance.generics)} {target} to {contract}{args} {conformance.start} {conformance.end}",
+        )
+    }
+    shown_lines(&lines, diagnostics)
     lines
+}
+
+fn visibility(public: Bool) -> String {
+    if public { "pub" } else { "private" }
+}
+
+fn generics(found: World, generics: Generics) -> String {
+    if generics.names.len() == 0 {
+        return ""
+    }
+    var parts = List<String>()
+    for index in 0..generics.names.len() {
+        var bound = world.trait_names(generics.bounds.get(index) ?? 0)
+        for witness in generics.witnesses {
+            if witness.param == index {
+                let name = found.interfaces[witness.wanted].name
+                if witness.args.len() == 0 {
+                    bound.push(name)
+                } else {
+                    let args = witness
+                        .args
+                        .map(fn(arg) { found.display(generics.names, arg) })
+                    bound.push("{name}<{args.join(", ")}>")
+                }
+            }
+        }
+        let name = generics.names[index]
+        parts.push(if bound.len() == 0 { name } else { "{name}: {bound.join(" + ")}" })
+    }
+    "<{parts.join(", ")}>"
+}
+
+/// `(label: inout Type = default, ...) -> Type uses e, f`, as the dump writes a signature.
+fn signature_text(found: World, names: List<String>, signature: Signature) -> String {
+    var params = List<String>()
+    for param in signature.params {
+        let mode = match param.passing {
+            Passing.Inout => "inout "
+            Read => "read "
+            ByValue => ""
+        }
+        let default = if param.default { " = default" } else { "" }
+        params.push(
+            "{param.label ?? "_"}: {mode}{found.display(names, param.ty)}{default}",
+        )
+    }
+    let effects = signature.effects.map(fn(id) { found.effects[id].path })
+    let clause = if effects.len() == 0 { "" } else { " uses {effects.join(", ")}" }
+    "({params.join(", ")}) -> {found.display(names, signature.result)}{clause}"
 }
 
 fn item_kind_name(kind: ItemKind) -> String {
@@ -198,6 +370,9 @@ fn diagnostic_lines(lines: inout List<String>, diagnostic: Diagnostic) {
     lines.push(
         "diagnostic {if diagnostic.warning { "warning" } else { "error" }} {diagnostic.code} {diagnostic.start} {diagnostic.end} {quoted(diagnostic.message)}",
     )
+    for label in diagnostic.labels {
+        lines.push("label {label.start} {label.end} {quoted(label.message)}")
+    }
     for fixit in diagnostic.fixits {
         let applicability = if fixit.machine { "machine" } else { "maybe" }
         lines.push("fixit {applicability} {quoted(fixit.message)}")

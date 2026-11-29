@@ -6,42 +6,51 @@ import parser
 import report
 import report.Diagnostic
 import token.TokenKind
-import token.Tokens
 import tree
 import tree.NodeId
 import tree.NodeKind
-import tree.Spans
-import tree.Tree
+import view
+import view.Syntax
 
 struct Contract {
-    source: Bytes
-    tokens: Tokens
-    tree: Tree
-    spans: Spans
+    s: Syntax
     found: List<Diagnostic>
 }
 
 /// One word of a clause: a bare word, or a plain string.
-struct Word {
+pub struct Word {
     text: String
     string: Bool
     start: Int
     end: Int
 }
 
-struct Clause {
+pub struct Clause {
     key: outline.Name
     words: List<Word>
     start: Int
     end: Int
 }
 
-struct Member {
+/// A function, import or resource a foreign declaration lists, with the clauses and the `uses`
+/// written below it.
+pub struct Member {
     kind: TokenKind
     name: outline.Name
     node: NodeId
     clauses: List<Clause>
-    methods: List<NodeId>
+    methods: List<Member>
+    effects: NodeId?
+}
+
+/// A `binding` or `component` declaration as written.
+pub struct Foreign {
+    name: outline.Name
+    node: NodeId
+    isolated: Bool
+    public: Bool
+    clauses: List<Clause>
+    members: List<Member>
 }
 
 enum Shape {
@@ -55,39 +64,86 @@ enum Shape {
     Named
 }
 
-/// What a foreign declaration's contract gets wrong, in the order stage 0 finds it.
-pub fn findings(
-    source: Bytes,
-    tokens: Tokens,
-    syntax: Tree,
-    spans: Spans,
-    node: NodeId,
-) -> List<Diagnostic> {
-    var c = Contract(source, tokens, tree: syntax, spans, found: [])
-    let name = word_name(c, node)
+pub fn read(s: Syntax, node: NodeId) -> Foreign {
     var clauses = List<Clause>()
     var members = List<Member>()
-    for child in c.tree.children(node) {
-        match c.tree.kind(child) {
-            ForeignClause => clauses.push(clause_of(c, child))
-            ForeignMember => members.push(member_of(c, child))
+    for child in s.tree.children(node) {
+        match s.tree.kind(child) {
+            ForeignClause => clauses.push(clause_of(s, child))
+            ForeignMember => members.push(member_of(s, child))
             MemberClause => {
-                let found = clause_of(c, child)
+                let found = clause_of(s, child)
                 if members.len() > 0 {
                     members[members.len() - 1].clauses.push(found)
                 } else {
                     clauses.push(found)
                 }
             }
+            UsesClause => {
+                if members.len() > 0 && members[members.len() - 1].effects.is_none() {
+                    members[members.len() - 1].effects = Some(child)
+                }
+            }
             _ => {}
         }
     }
-    if has_token(c, node, Reserved) {
-        component_contract(&c, name, clauses, members)
+    let public = tree
+        .token_children(s.tree, s.tokens, node)
+        .any(fn(at) { s.tokens.kinds[at] == Pub })
+    Foreign(
+        name: word_name(s, node),
+        node,
+        isolated: has_token(s, node, Reserved),
+        public,
+        clauses,
+        members,
+    )
+}
+
+/// What a foreign declaration's contract gets wrong, in the order stage 0 finds it.
+pub fn findings(s: Syntax, node: NodeId) -> List<Diagnostic> {
+    var c = Contract(s, found: [])
+    let def = read(s, node)
+    if def.isolated {
+        component_contract(&c, def.name, def.clauses, def.members)
     } else {
-        binding(&c, name, clauses, members)
+        binding(&c, def.name, def.clauses, def.members)
     }
     c.found
+}
+
+/// The first word of the header clause `key`.
+pub fn header_word(def: Foreign, key: String) -> String? {
+    match find_clause(def.clauses, key) {
+        Some(clause) => match clause.words.get(0) {
+            Some(word) => Some(word.text)
+            None => None
+        }
+        None => None
+    }
+}
+
+/// Whether a named type crosses a binding as a number or a flag.
+pub fn is_native_scalar(name: String) -> Bool {
+    scalars.contains(name) || floats.contains(name)
+}
+
+/// Whether a named type with no arguments has a canonical ABI form of its own.
+pub fn is_canonical_scalar(name: String) -> Bool {
+    is_native_scalar(name) || name == "String" || name == "Bytes"
+}
+
+/// The result type a member writes after `->`.
+pub fn result_type(s: Syntax, node: NodeId) -> NodeId? {
+    if has_token(s, node, Arrow) { first_type(s, node) } else { None }
+}
+
+pub fn is_read(s: Syntax, param: NodeId) -> Bool {
+    has_token(s, param, Ident)
+}
+
+pub fn is_inout(s: Syntax, param: NodeId) -> Bool {
+    has_token(s, param, Inout)
 }
 
 let header = ["abi", "trust", "affinity", "twin", "error", "resource"]
@@ -316,8 +372,8 @@ fn native_params(
     callback: String?,
 ) -> Signature {
     var signature = Signature(names: [], arguments: 0, floating: 0, callback_at: None)
-    for param in params(c, member.node) {
-        let name = param_name(c, param)
+    for param in params(c.s, member.node) {
+        let name = param_name(c.s, param)
         signature
             .names
             .push(
@@ -326,11 +382,11 @@ fn native_params(
                     None => ""
                 },
             )
-        let written = param_type(c, param)
-        let (shape, text) = classify(c, written)
-        let (start, end) = span(c, written)
-        let writable = has_token(c, param, Inout)
-        let read = has_token(c, param, Ident)
+        let written = param_type(c.s, param)
+        let (shape, text) = classify(c.s, written)
+        let (start, end) = span(c.s, written)
+        let writable = is_inout(c.s, param)
+        let read = is_read(c.s, param)
         if writable && shape != View {
             let message =
                 "`inout {text}` has no place in the shape table: only `inout Bytes` crosses, as a writable region"
@@ -400,14 +456,14 @@ fn callback_shape(c: inout Contract, written: NodeId?) {
         Some(node) => node
         None => return
     }
-    if c.tree.kind(node) != FnType {
+    if c.s.tree.kind(node) != FnType {
         return
     }
-    let (inputs, output) = fn_parts(c, node)
+    let (inputs, output) = fn_parts(c.s, node)
     var floating = 0
     for param in inputs {
-        let (shape, text) = classify(c, Some(param))
-        let (start, end) = span(c, Some(param))
+        let (shape, text) = classify(c.s, Some(param))
+        let (start, end) = span(c.s, Some(param))
         match shape {
             Integer => {}
             Floating => {
@@ -430,18 +486,19 @@ fn callback_shape(c: inout Contract, written: NodeId?) {
         }
     }
     if inputs.len() >= 8 || floating > 2 {
-        let (start, end) = span(c, Some(node))
+        let (start, end) = span(c.s, Some(node))
         let message =
             "a callback takes at most 7 parameters, 2 of them floating, beside its context"
         unsupported(&c, "shape", start, end, message)
     }
     if let Some(result) = output {
-        let unit = c.tree.kind(result) == TupleType && type_children(c, result).len() == 0
-        let (shape, text) = classify(c, Some(result))
+        let unit =
+            c.s.tree.kind(result) == TupleType && type_children(c.s, result).len() == 0
+        let (shape, text) = classify(c.s, Some(result))
         let scalar = shape == Integer || shape == Floating
         if !unit && !scalar {
             let reason = if shape == Aggregate { "aggregate-by-value" } else { "shape" }
-            let (start, end) = span(c, Some(result))
+            let (start, end) = span(c.s, Some(result))
             let message =
                 "a callback result of type `{text}` has no place in the shape table: it returns nothing or a scalar"
             unsupported(&c, reason, start, end, message)
@@ -468,10 +525,10 @@ fn native_callbacks(
     let position = words[2]
     let value = words[4]
     var named = false
-    let written = params(c, member.node)
+    let written = params(c.s, member.node)
     for index in 0..written.len() {
-        let typed = match param_type(c, written[index]) {
-            Some(node) => c.tree.kind(node) == FnType
+        let typed = match param_type(c.s, written[index]) {
+            Some(node) => c.s.tree.kind(node) == FnType
             None => false
         }
         if signature.names.get(index) == Some(callback.text) && typed {
@@ -508,11 +565,7 @@ fn native_return(
         Some(kind) => kind
         None => return
     }
-    let result = if has_token(c, member.node, Arrow) {
-        first_type(c, member.node)
-    } else {
-        None
-    }
+    let result = result_type(c.s, member.node)
     let node = match result {
         Some(node) => node
         None => {
@@ -530,8 +583,8 @@ fn native_return(
             return
         }
     }
-    let (start, end) = span(c, Some(node))
-    let (shape, text) = classify(c, Some(node))
+    let (start, end) = span(c.s, Some(node))
+    let (shape, text) = classify(c.s, Some(node))
     let fine = match kind {
         "value" => shape == Integer || shape == Floating
         "handle" => shape == Named && resources.contains(text)
@@ -542,7 +595,7 @@ fn native_return(
             }
         }
         _ => {
-            let parts = result_parts(c, node)
+            let parts = result_parts(c.s, node)
             let (ok, failure) = match parts {
                 Some(found) => found
                 None => {
@@ -557,9 +610,9 @@ fn native_return(
                     "the error type `{failure}` is not the binding's `error` enum"
                 push(&c, "foreign-return-mismatch", start, end, message)
             }
-            let (ok_shape, _) = classify(c, Some(ok))
+            let (ok_shape, _) = classify(c.s, Some(ok))
             let wanted = if kind == "status" {
-                c.tree.kind(ok) == TupleType && type_children(c, ok).len() == 0
+                c.s.tree.kind(ok) == TupleType && type_children(c.s, ok).len() == 0
             } else {
                 ok_shape == Integer
             }
@@ -656,7 +709,7 @@ fn component_contract(
         names.add(key)
         component_member(&c, member.node, member.kind, resources)
         for method in member.methods {
-            component_member(&c, method, member_kind(c, method), resources)
+            component_member(&c, method.node, method.kind, resources)
         }
     }
 }
@@ -668,13 +721,11 @@ fn component_member(
     resources: List<String>,
 ) {
     let whole = if kind == Import { [] } else { resources }
-    for param in params(c, node) {
-        canonical(&c, param_type(c, param), whole, resources)
+    for param in params(c.s, node) {
+        canonical(&c, param_type(c.s, param), whole, resources)
     }
-    if has_token(c, node, Arrow) {
-        if let Some(result) = first_type(c, node) {
-            canonical(&c, Some(result), whole, resources)
-        }
+    if let Some(result) = result_type(c.s, node) {
+        canonical(&c, Some(result), whole, resources)
     }
 }
 
@@ -690,12 +741,12 @@ fn canonical(
         Some(node) => node
         None => return
     }
-    let (start, end) = span(c, written)
-    match c.tree.kind(node) {
+    let (start, end) = span(c.s, written)
+    match c.s.tree.kind(node) {
         PathType => {
-            let segments = words_of(c, node)
+            let segments = words_of(c.s, node)
             let name = segments.last() ?? ""
-            let args = type_children(c, node)
+            let args = type_children(c.s, node)
             if args.len() == 0 && resources.contains(name) && !whole.contains(name) {
                 let message =
                     "resource `{name}` crosses only as a whole parameter or result of an export"
@@ -711,7 +762,7 @@ fn canonical(
                     || name == "Result" && args.len() == 2
             if !(known && args.len() == 0 || generic) {
                 let message =
-                    "`{describe(c, written)}` has no canonical ABI form: values cross as numbers, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and this component's resources"
+                    "`{describe(c.s, written)}` has no canonical ABI form: values cross as numbers, `String`, `Bytes`, `List`, `Option`, `Result`, tuples and this component's resources"
                 unsupported(&c, "shape", start, end, message)
                 return
             }
@@ -720,11 +771,11 @@ fn canonical(
             }
         }
         TupleType => {
-            for item in type_children(c, node) {
+            for item in type_children(c.s, node) {
                 canonical(&c, Some(item), [], resources)
             }
         }
-        OptionalType => canonical(&c, first_type(c, node), [], resources)
+        OptionalType => canonical(&c, first_type(c.s, node), [], resources)
         FnType => {
             let message =
                 "a function value does not cross the canonical ABI: a component calls only the imports its declaration lists"
@@ -832,16 +883,16 @@ fn part(text: String) -> Bool {
     true
 }
 
-fn classify(c: Contract, written: NodeId?) -> (Shape, String) {
-    let text = describe(c, written)
+fn classify(s: Syntax, written: NodeId?) -> (Shape, String) {
+    let text = describe(s, written)
     let node = match written {
         Some(node) => node
         None => return (Named, text)
     }
-    let shape = match c.tree.kind(node) {
+    let shape = match s.tree.kind(node) {
         PathType => {
-            let name = words_of(c, node).last() ?? ""
-            let args = type_children(c, node)
+            let name = words_of(s, node).last() ?? ""
+            let args = type_children(s, node)
             if args.len() == 0 && scalars.contains(name) {
                 Integer
             } else if args.len() == 0 && floats.contains(name) {
@@ -851,79 +902,79 @@ fn classify(c: Contract, written: NodeId?) -> (Shape, String) {
             } else if args.len() == 0 && name == "Bytes" {
                 View
             } else if args.len() == 1 && name == "Option" {
-                Optional(describe(c, Some(args[0])))
+                Optional(describe(s, Some(args[0])))
             } else if ["List", "Map", "Set", "Deque"].contains(name) {
                 Aggregate
             } else {
                 Named
             }
         }
-        OptionalType => Optional(describe(c, first_type(c, node)))
-        TupleType => if type_children(c, node).len() > 0 { Aggregate } else { Named }
+        OptionalType => Optional(describe(s, first_type(s, node)))
+        TupleType => if type_children(s, node).len() > 0 { Aggregate } else { Named }
         FnType => Function
         _ => Named
     }
     (shape, text)
 }
 
-fn result_parts(c: Contract, node: NodeId) -> (NodeId, String)? {
-    if c.tree.kind(node) != PathType || words_of(c, node).last() != Some("Result") {
+fn result_parts(s: Syntax, node: NodeId) -> (NodeId, String)? {
+    if s.tree.kind(node) != PathType || words_of(s, node).last() != Some("Result") {
         return None
     }
-    let args = type_children(c, node)
+    let args = type_children(s, node)
     if args.len() != 2 {
         return None
     }
-    Some((args[0], describe(c, Some(args[1]))))
+    Some((args[0], describe(s, Some(args[1]))))
 }
 
 /// A type as stage 0 writes it in a message.
-fn describe(c: Contract, written: NodeId?) -> String {
+pub fn describe(s: Syntax, written: NodeId?) -> String {
     let node = match written {
         Some(node) => node
         None => return "?"
     }
-    match c.tree.kind(node) {
+    match s.tree.kind(node) {
         PathType => {
-            let path = words_of(c, node).join(".")
-            let args = type_children(c, node)
+            let path = words_of(s, node).join(".")
+            let args = type_children(s, node)
             if args.len() == 0 {
                 path
             } else {
-                "{path}<{args.map(fn(arg) { describe(c, Some(arg)) }).join(", ")}>"
+                "{path}<{args.map(fn(arg) { describe(s, Some(arg)) }).join(", ")}>"
             }
         }
         TupleType =>
-            "({type_children(c, node).map(fn(item) { describe(c, Some(item)) }).join(", ")})"
-        OptionalType => "{describe(c, first_type(c, node))}?"
+            "({type_children(s, node).map(fn(item) { describe(s, Some(item)) }).join(", ")})"
+        OptionalType => "{describe(s, first_type(s, node))}?"
         FnType => "fn(..)"
         _ => "?"
     }
 }
 
 /// A function type's parameters, and its result when it writes `->`.
-fn fn_parts(c: Contract, node: NodeId) -> (List<NodeId>, NodeId?) {
-    var inputs = type_children(c, node)
-    let output = if has_token(c, node, Arrow) { inputs.pop() } else { None }
+pub fn fn_parts(s: Syntax, node: NodeId) -> (List<NodeId>, NodeId?) {
+    var inputs = type_children(s, node)
+    let output = if has_token(s, node, Arrow) { inputs.pop() } else { None }
     (inputs, output)
 }
 
-fn type_children(c: Contract, node: NodeId) -> List<NodeId> {
-    let parent = if c.tree.kind(node) == PathType {
-        match node_of(c, node, TypeArgList) {
+pub fn type_children(s: Syntax, node: NodeId) -> List<NodeId> {
+    let parent = if s.tree.kind(node) == PathType {
+        match node_of(s, node, TypeArgList) {
             Some(list) => list
             None => return []
         }
     } else {
         node
     }
-    let found = c.tree.children(parent).filter(fn(child) { is_type(c.tree.kind(child)) })
-    if c.tree.kind(node) == OptionalType && found.len() > 1 { [found[0]] } else { found }
+    let found = s.tree.children(parent).filter(fn(child) { is_type(s.tree.kind(child)) })
+    if s.tree.kind(node) == OptionalType && found.len() > 1 { [found[0]] } else { found }
 }
 
-fn first_type(c: Contract, node: NodeId) -> NodeId? {
-    for child in c.tree.children(node) {
-        if is_type(c.tree.kind(child)) {
+pub fn first_type(s: Syntax, node: NodeId) -> NodeId? {
+    for child in s.tree.children(node) {
+        if is_type(s.tree.kind(child)) {
             return Some(child)
         }
     }
@@ -937,79 +988,81 @@ fn is_type(kind: NodeKind) -> Bool {
     }
 }
 
-fn params(c: Contract, node: NodeId) -> List<NodeId> {
-    match node_of(c, node, ParamList) {
+pub fn params(s: Syntax, node: NodeId) -> List<NodeId> {
+    match node_of(s, node, ParamList) {
         Some(list) =>
-            c.tree.children(list).filter(fn(child) { c.tree.kind(child) == Param })
+            s.tree.children(list).filter(fn(child) { s.tree.kind(child) == Param })
         None => []
     }
 }
 
-fn param_type(c: Contract, param: NodeId) -> NodeId? {
-    first_type(c, param)
+pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
+    first_type(s, param)
 }
 
 /// A parameter's name when its pattern is one plain name.
-fn param_name(c: Contract, param: NodeId) -> String? {
-    for child in c.tree.children(param) {
-        if c.tree.kind(child) == PathPat {
-            let words = words_of(c, child)
-            if words.len() == 1 && node_of(c, child, PatArgList) == None {
+pub fn param_name(s: Syntax, param: NodeId) -> String? {
+    for child in s.tree.children(param) {
+        if s.tree.kind(child) == PathPat {
+            let words = words_of(s, child)
+            if words.len() == 1 && node_of(s, child, PatArgList) == None {
                 return Some(words[0])
             }
             return None
         }
-        if c.tree.kind(child) == TuplePat || c.tree.kind(child) == LiteralPat
-            || c.tree.kind(child) == RangePat {
+        if s.tree.kind(child) == TuplePat || s.tree.kind(child) == LiteralPat
+            || s.tree.kind(child) == RangePat {
             return None
         }
     }
     None
 }
 
-fn clause_of(c: Contract, node: NodeId) -> Clause {
-    let key = match first_word(c, node) {
-        Some(token) => name_at(c, token)
+fn clause_of(s: Syntax, node: NodeId) -> Clause {
+    let key = match first_word(s, node) {
+        Some(token) => name_at(s, token)
         None =>
             outline.Name(
                 text: "",
-                start: c.spans.starts[node.index],
-                end: c.spans.starts[node.index],
+                start: s.spans.starts[node.index],
+                end: s.spans.starts[node.index],
             )
     }
     var words = List<Word>()
-    for child in c.tree.children(node) {
-        let kind = c.tree.kind(child)
-        let (start, end) = span(c, Some(child))
+    for child in s.tree.children(node) {
+        let kind = s.tree.kind(child)
+        let (start, end) = span(s, Some(child))
         if kind == ClauseWord {
             words.push(
-                Word(text: bytes_text(c.source[start..end]), string: false, start, end),
+                Word(text: bytes_text(s.source[start..end]), string: false, start, end),
             )
         } else if kind == StringExpr || kind == RejectedStringExpr {
-            let text = outline.plain_text(c.source, c.tokens, c.tree, child)
+            let text = outline.plain_text(s.source, s.tokens, s.tree, child)
             words.push(Word(text, string: true, start, end))
         }
     }
-    Clause(key, words, start: c.spans.starts[node.index], end: c.spans.ends[node.index])
+    Clause(key, words, start: s.spans.starts[node.index], end: s.spans.ends[node.index])
 }
 
-fn member_of(c: Contract, node: NodeId) -> Member {
-    let methods = c
+pub fn member_of(s: Syntax, node: NodeId) -> Member {
+    let methods = s
         .tree
         .children(node)
-        .filter(fn(child) { c.tree.kind(child) == ForeignMember })
+        .filter(fn(child) { s.tree.kind(child) == ForeignMember })
+        .map(fn(child) { member_of(s, child) })
     Member(
-        kind: member_kind(c, node),
-        name: word_name(c, node),
+        kind: member_kind(s, node),
+        name: word_name(s, node),
         node,
         clauses: [],
         methods,
+        effects: view.child(s, node, UsesClause),
     )
 }
 
-fn member_kind(c: Contract, node: NodeId) -> TokenKind {
-    for token in tree.token_children(c.tree, c.tokens, node) {
-        let kind = c.tokens.kinds[token]
+fn member_kind(s: Syntax, node: NodeId) -> TokenKind {
+    for token in tree.token_children(s.tree, s.tokens, node) {
+        let kind = s.tokens.kinds[token]
         if kind == Fn || kind == Import || kind == Resource {
             return kind
         }
@@ -1019,46 +1072,46 @@ fn member_kind(c: Contract, node: NodeId) -> TokenKind {
 
 /// The name after the declaring word of a foreign declaration or member, as stage 0's `item_name`
 /// reads it.
-fn word_name(c: Contract, node: NodeId) -> outline.Name {
-    let foreign = c.tree.kind(node) == ForeignItem
+fn word_name(s: Syntax, node: NodeId) -> outline.Name {
+    let foreign = s.tree.kind(node) == ForeignItem
     var declared = false
-    for token in tree.token_children(c.tree, c.tokens, node) {
-        let kind = c.tokens.kinds[token]
+    for token in tree.token_children(s.tree, s.tokens, node) {
+        let kind = s.tokens.kinds[token]
         if declared && parser.is_word(kind) {
-            return name_at(c, token)
+            return name_at(s, token)
         }
         if foreign && (kind == Ident || kind == Reserved)
             || !foreign && (kind == Fn || kind == Import || kind == Resource) {
             declared = true
         }
     }
-    let start = c.spans.starts[node.index]
+    let start = s.spans.starts[node.index]
     outline.Name(text: "", start, end: start)
 }
 
-fn words_of(c: Contract, node: NodeId) -> List<String> {
+pub fn words_of(s: Syntax, node: NodeId) -> List<String> {
     var found = List<String>()
-    for token in tree.token_children(c.tree, c.tokens, node) {
-        if parser.is_word(c.tokens.kinds[token]) {
-            found.push(name_at(c, token).text)
+    for token in tree.token_children(s.tree, s.tokens, node) {
+        if parser.is_word(s.tokens.kinds[token]) {
+            found.push(name_at(s, token).text)
         }
     }
     found
 }
 
-fn first_word(c: Contract, node: NodeId) -> Int? {
-    for token in tree.token_children(c.tree, c.tokens, node) {
-        if parser.is_word(c.tokens.kinds[token]) {
+fn first_word(s: Syntax, node: NodeId) -> Int? {
+    for token in tree.token_children(s.tree, s.tokens, node) {
+        if parser.is_word(s.tokens.kinds[token]) {
             return Some(token)
         }
     }
     None
 }
 
-fn name_at(c: Contract, token: Int) -> outline.Name {
-    let start = c.tokens.starts[token]
-    let end = c.tokens.starts[token + 1]
-    outline.Name(text: bytes_text(c.source[start..end]), start, end)
+fn name_at(s: Syntax, token: Int) -> outline.Name {
+    let start = s.tokens.starts[token]
+    let end = s.tokens.starts[token + 1]
+    outline.Name(text: bytes_text(s.source[start..end]), start, end)
 }
 
 fn bytes_text(bytes: Bytes) -> String {
@@ -1068,25 +1121,25 @@ fn bytes_text(bytes: Bytes) -> String {
     }
 }
 
-fn node_of(c: Contract, node: NodeId, kind: NodeKind) -> NodeId? {
-    for child in c.tree.children(node) {
-        if c.tree.kind(child) == kind {
+fn node_of(s: Syntax, node: NodeId, kind: NodeKind) -> NodeId? {
+    for child in s.tree.children(node) {
+        if s.tree.kind(child) == kind {
             return Some(child)
         }
     }
     None
 }
 
-fn has_token(c: Contract, node: NodeId, kind: TokenKind) -> Bool {
-    for token in tree.token_children(c.tree, c.tokens, node) {
-        if c.tokens.kinds[token] == kind {
+pub fn has_token(s: Syntax, node: NodeId, kind: TokenKind) -> Bool {
+    for token in tree.token_children(s.tree, s.tokens, node) {
+        if s.tokens.kinds[token] == kind {
             return true
         }
     }
     false
 }
 
-fn find_clause(clauses: List<Clause>, key: String) -> Clause? {
+pub fn find_clause(clauses: List<Clause>, key: String) -> Clause? {
     for clause in clauses {
         if clause.key.text == key {
             return Some(clause)
@@ -1095,9 +1148,9 @@ fn find_clause(clauses: List<Clause>, key: String) -> Clause? {
     None
 }
 
-fn span(c: Contract, written: NodeId?) -> (Int, Int) {
+fn span(s: Syntax, written: NodeId?) -> (Int, Int) {
     match written {
-        Some(node) => (c.spans.starts[node.index], c.spans.ends[node.index])
+        Some(node) => (s.spans.starts[node.index], s.spans.ends[node.index])
         None => (0, 0)
     }
 }

@@ -1,0 +1,815 @@
+// What declaration checks once every signature is resolved, module by module: an opaque type's
+// promise to be copyable, functions sharing a name, private types in a public surface, and
+// each conformance against its interface and every other conformance.
+
+import report
+import report.Diagnostic
+import traits
+import types
+import types.Row
+import types.Type
+import types.TypeId
+import world
+import world.Conformance
+import world.DefKind
+import world.Function
+import world.Passing
+import world.World
+
+/// Every finding of these checks for `module`, in the order stage 0 makes them; `packages` gives
+/// each module's package, by world index, and `json` the world index of `std.json` or -1.
+pub fn check(
+    found: inout World,
+    module: Int,
+    packages: List<String>,
+    json: Int,
+) -> List<Diagnostic> {
+    var out = List<Diagnostic>()
+    opaque_contracts(found, module, &out)
+    overloads(found, module, json, &out)
+    public_surface(found, module, &out)
+    conformances(&found, module, packages, json, &out)
+    cleanups(found, module, json, &out)
+    out
+}
+
+/// Each resource's `close`: one in its module that takes it by value, run by cleanup for every
+/// instance, so over exactly the resource's own parameters, with no interface bound.
+fn cleanups(found: World, module: Int, json: Int, out: inout List<Diagnostic>) {
+    var candidates = List<Function>()
+    for function in found.fns {
+        if function.module == module && function.name == "close"
+            && !(module == json && function.conformance.is_some()) {
+            candidates.push(function)
+        }
+    }
+    for index in 0..found.defs.len() {
+        let info = found.defs[index]
+        if info.kind != ResourceDef || info.module != module {
+            continue
+        }
+        let named = candidates.filter(
+            fn(close) {
+                let params = close.signature.params
+                params.len() == 1 && params[0].passing == ByValue
+                    && match found.types.kind(params[0].ty) {
+                        Nominal(def, _) => def == index
+                        _ => false
+                    }
+            },
+        )
+        match named.get(0) {
+            Some(close) => close_contract(found, info, close, &out)
+            None => {
+                let (message, help) = if candidates.len() == 0 {
+                    (
+                        "`{info.name}` is a resource, so this module needs a `close`",
+                        "write `fn close(r: {info.name})`: a `return` or a failing `try` abandons the value to it",
+                    )
+                } else {
+                    (
+                        "no `close` in this module takes a `{info.name}`",
+                        "write `fn close(r: {info.name})`: one parameter, by value; a name carries one `close` per resource",
+                    )
+                }
+                out.push(
+                    report
+                        .error("resource-without-close", info.start, info.end, message)
+                        .with_fix(report.suggest(help, [])),
+                )
+            }
+        }
+    }
+}
+
+fn close_contract(
+    found: World,
+    info: world.Def,
+    close: Function,
+    out: inout List<Diagnostic>,
+) {
+    if close.generics.witnesses.len() > 0 {
+        let message =
+            "this `close` for `{info.name}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound"
+        out.push(report.error("bounded-close", close.start, close.end, message))
+    }
+    if let Nominal(_, parts) = found.types.kind(close.signature.params[0].ty) {
+        if !takes_every_instance(found, close, info, found.types.items(parts)) {
+            let message =
+                "cleanup runs this `close` for every `{info.name}`, whatever its type arguments hold, so it takes the resource over exactly the resource's parameters, each its own and used once, asking no more than the resource's do"
+            out.push(
+                report
+                    .error("close-signature", close.name_start, close.name_end, message)
+                    .with_fix(report.suggest("write `{close_shape(info)}`", [])),
+            )
+        }
+    }
+    if info.public && !close.public {
+        out.push(
+            report
+                .error(
+                    "resource-close-private",
+                    close.start,
+                    close.end,
+                    "`{info.name}` is `pub`, so its `close` has to be too",
+                )
+                .with_fix(
+                    report.suggest(
+                        "another module can hold this resource, and needs a way to end it",
+                        [],
+                    ),
+                ),
+        )
+    }
+}
+
+fn takes_every_instance(
+    found: World,
+    close: Function,
+    info: world.Def,
+    args: List<TypeId>,
+) -> Bool {
+    if close.generics.names.len() != args.len() {
+        return false
+    }
+    var seen = List<Int>()
+    for field in 0..args.len() {
+        let index = match found.types.kind(args[field]) {
+            Generic(index) => index
+            _ => return false
+        }
+        if seen.contains(index) {
+            return false
+        }
+        seen.push(index)
+        let allowed = info.generics.bounds.get(field) ?? 0
+        let demanded = close.generics.bounds.get(index) ?? 0
+        if demanded & allowed != demanded {
+            return false
+        }
+    }
+    true
+}
+
+/// The `close` signature cleanup can run for every instance of a resource.
+fn close_shape(info: world.Def) -> String {
+    var params = List<String>()
+    for index in 0..info.generics.names.len() {
+        let bits = info.generics.bounds.get(index) ?? 0
+        let marker = if bits & world.copy == 0 { "resource " } else { "" }
+        var implied = world.copy
+        if bits & (world.show | world.eq) != 0 {
+            implied = implied | world.copy
+        }
+        if bits & (world.ord | world.hash) != 0 {
+            implied = implied | world.eq
+        }
+        let written = world.trait_names(bits & ~implied)
+        let bound = if written.len() == 0 { "" } else { ": {written.join(" + ")}" }
+        params.push("{marker}{info.generics.names[index]}{bound}")
+    }
+    "fn close<{params.join(", ")}>(value: {info.name}<{info.generics.names.join(", ")}>)"
+}
+
+fn opaque_contracts(found: World, module: Int, out: inout List<Diagnostic>) {
+    let table = traits.solve(found, world.copy, module)
+    for index in 0..found.defs.len() {
+        let def = found.defs[index]
+        if def.module != module || !def.public || !def.sealed || def.kind == ResourceDef {
+            continue
+        }
+        if table.defs[index].never {
+            let message =
+                "ordinary opaque type `{def.name}` promises `Copy`, but its hidden representation is not copyable"
+            let fix = report.suggest(
+                "represent linear state with an `opaque resource` and public operations",
+                [],
+            )
+            out.push(
+                report
+                    .error("opaque-copy-contract", def.name_start, def.name_end, message)
+                    .with_fix(fix),
+            )
+        }
+    }
+}
+
+fn overloads(found: World, module: Int, json: Int, out: inout List<Diagnostic>) {
+    var groups = Map<String, List<Int>>()
+    for index in 0..found.fns.len() {
+        let function = found.fns[index]
+        if function.module != module || function.name == ""
+            || (module == json && function.conformance.is_some()) {
+            continue
+        }
+        var group = groups[function.name] ?? []
+        group.push(index)
+        groups[function.name] = group
+    }
+    for (_, group) in groups {
+        for later in 1..group.len() {
+            for earlier in 0..later {
+                overload_pair(
+                    found,
+                    found.fns[group[earlier]],
+                    found.fns[group[later]],
+                    &out,
+                )
+            }
+        }
+    }
+}
+
+fn overload_pair(
+    found: World,
+    earlier: Function,
+    later: Function,
+    out: inout List<Diagnostic>,
+) {
+    if earlier.conformance.is_some() && earlier.conformance == later.conformance {
+        return
+    }
+    let mine = earlier.signature.params.get(0)
+    let theirs = later.signature.params.get(0)
+    let clash = match (mine, theirs) {
+        (Some(left), Some(right)) => overlaps(found.types, left.ty, right.ty)
+        _ => true
+    }
+    if !clash {
+        return
+    }
+    let why = match (mine, theirs) {
+        (Some(_), Some(_)) =>
+            "`{later.name}` already takes a first parameter this one could also match"
+        _ => "`{later.name}` is already defined, and takes no parameters"
+    }
+    let note = match (mine, theirs) {
+        (Some(left), Some(right)) => {
+            let shown = found.display(earlier.generics.names, left.ty)
+            let other = found.display(later.generics.names, right.ty)
+            if shown == other {
+                "this one takes {shown} too"
+            } else {
+                "this one takes {shown}, which {other} also matches"
+            }
+        }
+        _ =>
+            "this one: a name carries several functions only when a first parameter tells them apart"
+    }
+    let fix = report.suggest(
+        "two functions share a name only when no single argument fits both",
+        [],
+    )
+    out.push(
+        report
+            .error("duplicate-name", later.name_start, later.name_end, why)
+            .with_label(earlier.name_start, earlier.name_end, note)
+            .with_fix(fix),
+    )
+}
+
+/// Whether some one type could be both `left` and `right`, each type parameter standing for
+/// any type on its own side.
+pub fn overlaps(types: types.Types, left: TypeId, right: TypeId) -> Bool {
+    var bound = Map<(Bool, Int), (Bool, TypeId)>()
+    var pending = [((false, left), (true, right))]
+    while let Some((first, second)) = pending.pop() {
+        let (left_side, left_ty) = settle(types, first, bound)
+        let (right_side, right_ty) = settle(types, second, bound)
+        match (types.kind(left_ty), types.kind(right_ty)) {
+            (Generic(a), Generic(b)) if left_side == right_side && a == b => {}
+            (Generic(a), _) => {
+                if occurs(types, (left_side, a), (right_side, right_ty), bound) {
+                    return false
+                }
+                bound[(left_side, a)] = (right_side, right_ty)
+            }
+            (_, Generic(b)) => {
+                if occurs(types, (right_side, b), (left_side, left_ty), bound) {
+                    return false
+                }
+                bound[(right_side, b)] = (left_side, left_ty)
+            }
+            (Failed, _) | (_, Failed) => {}
+            (Container(a, lp), Container(b, rp)) if a == b => {
+                pair_up(types, left_side, lp, right_side, rp, &pending)
+            }
+            (Tuple(lp), Tuple(rp)) if lp.count == rp.count => {
+                pair_up(types, left_side, lp, right_side, rp, &pending)
+            }
+            (Nominal(a, lp), Nominal(b, rp)) if a == b && lp.count == rp.count => {
+                pair_up(types, left_side, lp, right_side, rp, &pending)
+            }
+            (Callable(lp, lr, lrow), Callable(rp, rr, rrow)) if lp.count == rp.count
+                && lrow == rrow => {
+                pending.push(((left_side, lr), (right_side, rr)))
+                pair_up(types, left_side, lp, right_side, rp, &pending)
+            }
+            _ => {
+                if left_ty != right_ty {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Each pair of parts, pushed so the first pair is taken first.
+fn pair_up(
+    types: types.Types,
+    left_side: Bool,
+    left: types.Run,
+    right_side: Bool,
+    right: types.Run,
+    pending: inout List<((Bool, TypeId), (Bool, TypeId))>,
+) {
+    let lefts = types.items(left)
+    let rights = types.items(right)
+    for at in (0..lefts.len()).reversed() {
+        pending.push(((left_side, lefts[at]), (right_side, rights[at])))
+    }
+}
+
+fn settle(
+    types: types.Types,
+    here: (Bool, TypeId),
+    bound: Map<(Bool, Int), (Bool, TypeId)>,
+) -> (Bool, TypeId) {
+    var at = here
+    loop {
+        let (side, ty) = at
+        match types.kind(ty) {
+            Generic(index) => {
+                match bound[(side, index)] {
+                    Some(next) => {
+                        at = next
+                    }
+                    None => return at
+                }
+            }
+            _ => return at
+        }
+    }
+}
+
+fn occurs(
+    types: types.Types,
+    key: (Bool, Int),
+    within: (Bool, TypeId),
+    bound: Map<(Bool, Int), (Bool, TypeId)>,
+) -> Bool {
+    var pending = [within]
+    while let Some(next) = pending.pop() {
+        let (side, ty) = settle(types, next, bound)
+        match types.kind(ty) {
+            Generic(index) => {
+                if (side, index) == key {
+                    return true
+                }
+            }
+            Tuple(parts) | Container(_, parts) | Nominal(_, parts) => {
+                for item in types.items(parts) {
+                    pending.push((side, item))
+                }
+            }
+            Callable(parts, result, _) => {
+                pending.push((side, result))
+                for item in types.items(parts) {
+                    pending.push((side, item))
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn public_surface(found: World, module: Int, out: inout List<Diagnostic>) {
+    for function in found.fns {
+        if function.module != module || !function.public {
+            continue
+        }
+        let what = "the signature of `pub fn {function.name}`"
+        for param in function.signature.params {
+            private_types(found, module, param.ty, param.start, param.end, what, &out)
+        }
+        private_types(
+            found,
+            module,
+            function.signature.result,
+            function.start,
+            function.end,
+            what,
+            &out,
+        )
+    }
+    for constant in found.consts {
+        if constant.module != module || !constant.public {
+            continue
+        }
+        if let Some(ty) = constant.annotation {
+            let what = "the type of `pub let {constant.name}`"
+            private_types(found, module, ty, constant.start, constant.end, what, &out)
+        }
+    }
+    for contract in found.interfaces {
+        if contract.module != module || !contract.public {
+            continue
+        }
+        let what = "the requirements of `pub interface {contract.name}`"
+        for requirement in contract.requirements {
+            for param in requirement.signature.params {
+                private_types(found, module, param.ty, param.start, param.end, what, &out)
+            }
+            private_types(
+                found,
+                module,
+                requirement.signature.result,
+                requirement.start,
+                requirement.end,
+                what,
+                &out,
+            )
+        }
+    }
+    for def in found.defs {
+        if def.module != module || !def.public || def.sealed {
+            continue
+        }
+        let what = if def.kind == EnumDef {
+            "the payloads of `pub enum {def.name}`"
+        } else {
+            "the fields of `pub struct {def.name}`"
+        }
+        for field in def.fields {
+            private_types(found, module, field.ty, def.start, def.end, what, &out)
+        }
+        for variant in def.variants {
+            for ty in variant.payload {
+                private_types(found, module, ty, def.start, def.end, what, &out)
+            }
+        }
+    }
+}
+
+fn private_types(
+    found: World,
+    module: Int,
+    ty: TypeId,
+    start: Int,
+    end: Int,
+    what: String,
+    out: inout List<Diagnostic>,
+) {
+    var names = List<String>()
+    var pending = [ty]
+    while let Some(next) = pending.pop() {
+        match found.types.kind(next) {
+            Nominal(def, parts) => {
+                let info = found.defs[def]
+                if info.module == module && !info.public && !names.contains(info.name) {
+                    names.push(info.name)
+                }
+                pending.extend(found.types.items(parts).reversed())
+            }
+            Tuple(parts) | Container(_, parts) =>
+                pending.extend(found.types.items(parts).reversed())
+            Callable(parts, result, _) => {
+                pending.push(result)
+                pending.extend(found.types.items(parts).reversed())
+            }
+            _ => {}
+        }
+    }
+    for name in names {
+        let message =
+            "`{name}` is private to this module, so it cannot appear in {what}: mark `{name}` `pub`, or keep this out of the module's surface"
+        out.push(report.error("private-in-public", start, end, message))
+    }
+}
+
+fn conformances(
+    found: inout World,
+    module: Int,
+    packages: List<String>,
+    json: Int,
+    out: inout List<Diagnostic>,
+) {
+    for index in 0..found.conformances.len() {
+        let info = found.conformances[index]
+        if info.module != module {
+            continue
+        }
+        let (target, contract) = match (info.target, info.conformed) {
+            (Some(target), Some(contract)) => (target, contract)
+            _ => continue
+        }
+        let interface_module = found.interfaces[contract].module
+        if json >= 0 && interface_module == json
+            && found.interfaces[contract].name == "Json"
+            && module != json {
+            let message =
+                "`{found.display(info.generics.names, target)}` cannot be conformed to `Json` by hand: the compiler derives each type's one JSON encoding from its declaration, so convert to a type whose encoding is the one you need, such as `json.Value`"
+            out.push(report.error("derived-conformance", info.start, info.end, message))
+            continue
+        }
+        let owns_type = match head_owner(found, target) {
+            Some(owner) => same_package(packages, owner, module)
+            None => false
+        }
+        let owns_interface =
+            same_package(packages, interface_module, module)
+                || (!owns_type && owns_an_argument(found, packages, module, info.args))
+        let first = first_overlap(&found, index)
+        if !owns_type || !owns_interface || first.is_some() {
+            let conforming = found.display(info.generics.names, target)
+            let instance = instance_text(found, info, contract)
+            if !owns_type && !owns_interface {
+                let message =
+                    "neither `{conforming}` nor `{instance}` is declared by this program, and neither is a type written directly as one of its arguments, so this conformance belongs with one of them: wrap the type in a struct this program declares and conform that"
+                out.push(
+                    report.error("foreign-conformance", info.start, info.end, message),
+                )
+            }
+            if let Some(earlier) = first {
+                let place = found.modules[found.conformances[earlier].module].name
+                let message =
+                    "`{conforming}` already conforms to `{instance}` in module `{place}`: a type conforms to an interface in one place, so the answer is the same in every module"
+                out.push(
+                    report.error("duplicate-conformance", info.start, info.end, message),
+                )
+            }
+        }
+        let requirements = found.interfaces[contract].requirements
+        for at in 0..requirements.len() {
+            if let Some(Some(implementation)) = info.implementations.get(at) {
+                mismatch(&found, info, target, contract, at, implementation, &out)
+            }
+        }
+    }
+}
+
+fn instance_text(found: World, info: Conformance, contract: Int) -> String {
+    let name = found.interfaces[contract].name
+    if info.args.len() == 0 {
+        return name
+    }
+    "{name}<{info.args.map(fn(arg) { found.display(info.generics.names, arg) }).join(", ")}>"
+}
+
+/// The module that declares a conformance target's head; a built-in head has none.
+fn head_owner(found: World, target: TypeId) -> Int? {
+    match found.types.kind(target) {
+        Nominal(def, _) => Some(found.defs[def].module)
+        _ => None
+    }
+}
+
+fn same_package(packages: List<String>, owner: Int, module: Int) -> Bool {
+    match (packages.get(owner), packages.get(module)) {
+        (Some(left), Some(right)) => left == right && left != "std"
+        _ => false
+    }
+}
+
+fn owns_an_argument(
+    found: World,
+    packages: List<String>,
+    module: Int,
+    args: List<TypeId>,
+) -> Bool {
+    for arg in args {
+        if let Nominal(def, _) = found.types.kind(arg) {
+            if same_package(packages, found.defs[def].module, module) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+pub fn head_of(found: World, target: TypeId) -> Type {
+    match found.types.kind(target) {
+        Container(name, _) => Container(name, types.Run(start: 0, count: 0))
+        Nominal(def, _) => Nominal(def, types.Run(start: 0, count: 0))
+        kind => kind
+    }
+}
+
+/// The conformance before `index` for the same type and interface: one in a module this one
+/// imports from first, then module and source order.
+fn first_overlap(found: inout World, index: Int) -> Int? {
+    let info = found.conformances[index]
+    let (target, contract) = match (info.target, info.conformed) {
+        (Some(target), Some(contract)) => (target, contract)
+        _ => return None
+    }
+    let head = head_of(found, target)
+    for other_index in 0..found.conformances.len() {
+        let other = found.conformances[other_index]
+        if other_index == index || other.conformed != Some(contract) {
+            continue
+        }
+        let same_head = match other.target {
+            Some(ty) => head_of(found, ty) == head
+            None => false
+        }
+        if !same_head {
+            continue
+        }
+        let first = if other.module == info.module {
+            other_index < index
+        } else if imports_from(found, info.module, other.module) {
+            true
+        } else if imports_from(found, other.module, info.module) {
+            false
+        } else {
+            other_index < index
+        }
+        if !first {
+            continue
+        }
+        let left = applied(&found, info.generics.names.len(), info.args)
+        let right = applied(&found, other.generics.names.len(), other.args)
+        if overlaps(found.types, left, right) {
+            return Some(other_index)
+        }
+    }
+    None
+}
+
+/// The conformance's parameters, then the interface's arguments, as one tuple to compare.
+fn applied(found: inout World, generics: Int, args: List<TypeId>) -> TypeId {
+    var items = List<TypeId>()
+    for index in 0..generics {
+        items.push(found.types.intern(Generic(index)))
+    }
+    items.extend(args)
+    found.types.tuple(items)
+}
+
+fn imports_from(found: World, from: Int, to: Int) -> Bool {
+    let held = found.modules[from]
+    for (_, target) in held.imports {
+        if target == to {
+            return true
+        }
+    }
+    for (_, def) in held.types {
+        if found.defs[def].module == to {
+            return true
+        }
+    }
+    for (_, id) in held.interfaces {
+        if found.interfaces[id].module == to {
+            return true
+        }
+    }
+    false
+}
+
+/// Where an implementation parts from its requirement, read with `Self` as the conforming type
+/// and the interface's parameters as the conformance's arguments.
+fn mismatch(
+    found: inout World,
+    info: Conformance,
+    target: TypeId,
+    contract: Int,
+    at: Int,
+    implementation: Int,
+    out: inout List<Diagnostic>,
+) {
+    let requirement = found.interfaces[contract].requirements[at]
+    let function = found.fns[implementation]
+    let owner = found.interfaces[contract].name
+    let name = requirement.name
+    let wanted = requirement.signature
+    let given = function.signature
+    let lead = "`{name}` does not match `{owner}.{name}`"
+    let message = if function.generics.names.len() != info.generics.names.len() {
+        Some(
+            "{lead}: an implementation declares no type parameters of its own, only its conformance's",
+        )
+    } else if given.params.len() != wanted.params.len() {
+        let plural = if given.params.len() == 1 { "" } else { "s" }
+        Some(
+            "{lead}: it takes {given.params.len()} parameter{plural}, and the requirement takes {wanted.params.len()}",
+        )
+    } else {
+        var substitution = info.args
+        substitution.push(target)
+        var found_message: String? = None
+        for index in 0..wanted.params.len() {
+            let expected = wanted.params[index]
+            let param = given.params[index]
+            let label = param.label ?? "the receiver"
+
+            if (expected.passing == Passing.Inout) != (param.passing == Passing.Inout) {
+                found_message = Some(
+                    "{lead}: its parameter `{label}` is `inout` in only one of them",
+                )
+            } else if (expected.passing == Read) != (param.passing == Read) {
+                found_message = Some(
+                    "{lead}: its parameter `{label}` is `read` in only one of them",
+                )
+            } else if index > 0 && expected.label != param.label {
+                found_message = Some(
+                    "{lead}: its parameter `{label}` is `{expected.label ?? "unnamed"}` in the requirement, so a labelled call reads the same through a bound",
+                )
+            } else if param.default {
+                found_message = Some(
+                    "{lead}: its parameter `{label}` has a default, and a requirement's parameters have none",
+                )
+            } else {
+                let read = found.types.instantiate(expected.ty, substitution)
+                if !agrees_param(found.types, read, param.ty) {
+                    let shown_wanted = found.display(function.generics.names, read)
+                    let shown_given = found.display(function.generics.names, param.ty)
+                    found_message = Some(
+                        "{lead}: its parameter `{label}` is `{shown_given}`, and the requirement's, read for this conformance, is `{shown_wanted}`",
+                    )
+                }
+            }
+
+            if found_message.is_some() {
+                break
+            }
+        }
+        if found_message.is_none() {
+            let read = found.types.instantiate(wanted.result, substitution)
+            if !agrees(found.types, read, given.result) {
+                let shown_wanted = found.display(function.generics.names, read)
+                let shown_given = found.display(function.generics.names, given.result)
+                found_message = Some(
+                    "{lead}: it returns `{shown_given}`, and the requirement, read for this conformance, returns `{shown_wanted}`",
+                )
+            }
+        }
+        found_message
+    }
+    if let Some(text) = message {
+        out.push(
+            report.error(
+                "requirement-mismatch",
+                function.name_start,
+                function.name_end,
+                text,
+            ),
+        )
+    }
+}
+
+/// A bare function parameter forwards whatever it is passed, so it accepts any row.
+fn agrees_param(types: types.Types, wanted: TypeId, given: TypeId) -> Bool {
+    match (types.kind(wanted), types.kind(given)) {
+        (Callable(wp, wr, _), Callable(gp, gr, Forwarded)) if wp.count == gp.count => {
+            let wanted_parts = wp
+            let given_parts = gp
+            let wanted_result = wr
+            let given_result = gr
+            if !agrees(types, wanted_result, given_result) {
+                return false
+            }
+            let lefts = types.items(wanted_parts)
+            let rights = types.items(given_parts)
+            for at in 0..lefts.len() {
+                if !agrees(types, lefts[at], rights[at]) {
+                    return false
+                }
+            }
+            true
+        }
+        _ => agrees(types, wanted, given)
+    }
+}
+
+/// Equality where a type that failed matches anything.
+fn agrees(types: types.Types, left: TypeId, right: TypeId) -> Bool {
+    if left == right {
+        return true
+    }
+    match (types.kind(left), types.kind(right)) {
+        (Failed, _) | (_, Failed) => true
+        (Tuple(a), Tuple(b)) => all_agree(types, a, b)
+        (Container(x, a), Container(y, b)) => x == y && all_agree(types, a, b)
+        (Nominal(x, a), Nominal(y, b)) => x == y && all_agree(types, a, b)
+        (Callable(a, x, left_row), Callable(b, y, right_row)) =>
+            left_row == right_row && agrees(types, x, y) && all_agree(types, a, b)
+        _ => false
+    }
+}
+
+fn all_agree(types: types.Types, left: types.Run, right: types.Run) -> Bool {
+    if left.count != right.count {
+        return false
+    }
+    let lefts = types.items(left)
+    let rights = types.items(right)
+    for at in 0..lefts.len() {
+        if !agrees(types, lefts[at], rights[at]) {
+            return false
+        }
+    }
+    true
+}

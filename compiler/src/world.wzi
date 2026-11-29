@@ -1,0 +1,513 @@
+// The program's declarations once their signatures are resolved: one table per kind of item, each
+// row typed by the index it is reached by, beside the types they share and the effect forest.
+
+import types
+import types.TypeId
+import types.Type
+import types.Types
+
+pub enum DefKind {
+    StructDef
+    ResourceDef
+    EnumDef
+}
+
+pub struct Field {
+    name: String
+    ty: TypeId
+}
+
+pub struct Variant {
+    name: String
+    payload: List<TypeId>
+    labels: List<String>
+}
+
+/// Type parameters by name, each with its derived traits as bits (`Trait` order) and the
+/// interface bounds a call is given dictionaries for.
+pub struct Generics {
+    names: List<String>
+    bounds: List<Int>
+    witnesses: List<Witness>
+}
+
+pub struct Witness {
+    param: Int
+    wanted: Int
+    args: List<TypeId>
+}
+
+/// A struct, resource or enum; a compiler-owned one has module -1 and no span.
+pub struct Def {
+    name: String
+    module: Int
+    kind: DefKind
+    public: Bool
+    sealed: Bool
+    /// The traits a sealed compiler-owned type keeps outside its module, and whether it is
+    /// moved though it is no resource.
+    outside: Int
+    affine: Bool
+    generics: Generics
+    fields: List<Field>
+    variants: List<Variant>
+    name_start: Int
+    name_end: Int
+    start: Int
+    end: Int
+}
+
+pub enum Passing {
+    ByValue
+    Inout
+    Read
+}
+
+pub struct Param {
+    label: String?
+    passing: Passing
+    ty: TypeId
+    default: Bool
+    start: Int
+    end: Int
+}
+
+pub struct Signature {
+    params: List<Param>
+    result: TypeId
+    effects: List<Int>
+}
+
+pub struct Function {
+    name: String
+    module: Int
+    name_start: Int
+    name_end: Int
+    start: Int
+    end: Int
+    conformance: Int?
+    generics: Generics
+    signature: Signature
+    public: Bool
+}
+
+pub struct Constant {
+    name: String
+    module: Int
+    annotation: TypeId?
+    public: Bool
+    start: Int
+    end: Int
+}
+
+pub struct Requirement {
+    name: String
+    signature: Signature
+    start: Int
+    end: Int
+}
+
+pub struct Interface {
+    name: String
+    module: Int
+    public: Bool
+    generics: Generics
+    requirements: List<Requirement>
+}
+
+pub struct Conformance {
+    module: Int
+    start: Int
+    end: Int
+    generics: Generics
+    target: TypeId?
+    conformed: Int?
+    args: List<TypeId>
+    implementations: List<Int?>
+}
+
+/// An effect by its dotted path; the standard library's have owner -1 and are public.
+pub struct Effect {
+    path: String
+    owner: Int
+    public: Bool
+}
+
+/// What one module's names mean in signatures: its types and interfaces, its own and imported,
+/// the modules its imports bind, and the aliases of imports that failed, which stay quiet.
+pub struct Scope {
+    name: String
+    types: Map<String, Int>
+    interfaces: Map<String, Int>
+    imports: Map<String, Int>
+    failed: Set<String>
+}
+
+pub struct World {
+    types: Types
+    defs: List<Def>
+    fns: List<Function>
+    consts: List<Constant>
+    interfaces: List<Interface>
+    conformances: List<Conformance>
+    effects: List<Effect>
+    modules: List<Scope>
+    /// Each definition's name and each effect's path, by index, as type text reads them.
+    labels: types.Names
+    /// How many modules the host provides before the program's own: `std` and each host module.
+    hosts: Int
+    prelude: Int
+}
+
+pub let show = 1
+
+pub let eq = 2
+
+pub let ord = 4
+
+pub let hash = 8
+
+pub let transfer = 16
+
+pub let copy = 32
+
+/// A written trait name's bit, or 0 for a name that is no trait.
+pub fn trait_bit(name: String) -> Int {
+    match name {
+        "Show" => show
+        "Eq" => eq
+        "Ord" => ord
+        "Hash" => hash
+        "Transfer" => transfer
+        "Copy" => copy
+        _ => 0
+    }
+}
+
+/// A bound set with what its traits imply.
+pub fn closed(bits: Int) -> Int {
+    var found = bits
+    if found & (show | eq) != 0 {
+        found = found | copy
+    }
+    if found & (ord | hash) != 0 {
+        found = found | eq | copy
+    }
+    found
+}
+
+/// A bound set as the dump writes it, in trait order.
+pub fn trait_names(bits: Int) -> List<String> {
+    var found = List<String>()
+    for (bit, name) in [
+        (show, "Show"),
+        (eq, "Eq"),
+        (ord, "Ord"),
+        (hash, "Hash"),
+        (transfer, "Transfer"),
+        (copy, "Copy"),
+    ] {
+        if bits & bit != 0 {
+            found.push(name)
+        }
+    }
+    found
+}
+
+pub fn no_generics() -> Generics {
+    Generics(names: [], bounds: [], witnesses: [])
+}
+
+/// The world before any program module: the compiler-owned types, the host modules with theirs,
+/// and the standard effect forest.
+pub fn new() -> World {
+    var world = World(
+        types: types.new(),
+        defs: [],
+        fns: [],
+        consts: [],
+        interfaces: [],
+        conformances: [],
+        effects: [],
+        modules: [],
+        labels: types.Names(defs: [], params: [], effects: []),
+        hosts: 0,
+        prelude: -1,
+    )
+    for (name, kind, generics, shape) in owned_types() {
+        add_owned(&world, name, kind, generics, shape, -1)
+    }
+    world.modules.push(scope_named("std"))
+    for (module, names) in host_types() {
+        let index = world.modules.len()
+        var named = scope_named(module)
+        for (name, kind, shape) in names {
+            named.types[name] = world.defs.len()
+            add_owned(&world, name, kind, [], shape, index)
+        }
+        world.modules.push(named)
+    }
+    for (name, payloads) in [
+        ("Option", [("Some", [0]), ("None", [])]),
+        ("Result", [("Ok", [0]), ("Err", [1])]),
+        ("Desc", [("Desc", [0])]),
+    ] {
+        let def = owned_type(world, name) ?? 0
+        var variants = List<Variant>()
+        for (variant, params) in payloads {
+            let payload = params.map(fn(index) { world.types.intern(Generic(index)) })
+            variants.push(Variant(name: variant, payload, labels: []))
+        }
+        world.defs[def].variants = variants
+    }
+    world.hosts = world.modules.len()
+    for path in standard_effects() {
+        let _ = declare_effect(&world, path, -1, true)
+    }
+    world
+}
+
+/// Every effect the standard library declares, so a program that imports nothing sees the whole
+/// forest.
+pub fn standard_effects() -> List<String> {
+    [
+        "ambient",
+        "env",
+        "fs.read",
+        "fs.write",
+        "io",
+        "net.connect",
+        "net.listen",
+        "proc",
+        "process",
+        "random",
+        "secrets",
+        "time",
+    ]
+}
+
+/// Whether the standard library declares `path`, as an effect or a namespace above one.
+pub fn is_standard_effect(path: String) -> Bool {
+    standard_effects().any(fn(known) { known == path || known.starts_with("{path}.") })
+}
+
+/// The type a scalar name means, by the name it is shown by: `Int64` is `Int`, `Byte` is `Uint8`.
+pub fn scalar(name: String) -> String? {
+    match name {
+        "Int" | "Int64" => Some("Int")
+        "Byte" | "Uint8" => Some("Uint8")
+        "Float" |
+            "Bool" |
+            "String" |
+            "Bytes" |
+            "Int8" |
+            "Int16" |
+            "Int32" |
+            "Int128" |
+            "Uint16" |
+            "Uint32" |
+            "Uint64" |
+            "Uint128" |
+            "Float32" |
+            "Float64" => Some(name)
+        _ => None
+    }
+}
+
+/// How many type arguments a built-in container takes, for a name that is one.
+pub fn container_arity(name: String) -> Int? {
+    match name {
+        "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => Some(1)
+        "Map" => Some(2)
+        _ => None
+    }
+}
+
+/// A name no program type, interface or import binding takes: a scalar, a container, a
+/// compiler-owned type, or `Never`.
+pub fn is_reserved_type_name(name: String) -> Bool {
+    scalar(name).is_some() || container_arity(name).is_some() || name == "Never"
+        || owned_types().any(
+            fn(owned) {
+                let (owned_name, _, _, _) = owned
+                owned_name == name
+            },
+        )
+}
+
+pub fn scope_named(name: String) -> Scope {
+    Scope(
+        name,
+        types: Map<String, Int>(),
+        interfaces: Map<String, Int>(),
+        imports: Map<String, Int>(),
+        failed: Set<String>(),
+    )
+}
+
+/// How a compiler-owned type shows outside its module: through its parts, or sealed, keeping
+/// only the listed traits, and moved though it is no resource where `affine`.
+pub enum Shape {
+    Plain
+    Opaque(Int, Bool)
+}
+
+fn add_owned(
+    world: inout World,
+    name: String,
+    kind: DefKind,
+    generics: List<String>,
+    shape: Shape,
+    module: Int,
+) {
+    let bounds = generics.map(fn(_) { 0 })
+    let (sealed, outside, affine) = match shape {
+        Plain => (false, 0, false)
+        Opaque(outside, affine) => (true, outside, affine)
+    }
+    let _ = add_def(
+        &world,
+        Def(
+            name,
+            module,
+            kind,
+            public: true,
+            sealed,
+            outside,
+            affine,
+            generics: Generics(names: generics, bounds, witnesses: []),
+            fields: [],
+            variants: [],
+            name_start: 0,
+            name_end: 0,
+            start: 0,
+            end: 0,
+        ),
+    )
+}
+
+pub fn add_def(world: inout World, def: Def) -> Int {
+    world.defs.push(def)
+    world.labels.defs.push(def.name)
+    world.defs.len() - 1
+}
+
+fn value() -> Shape {
+    Opaque(0, false)
+}
+
+fn moved() -> Shape {
+    Opaque(transfer, false)
+}
+
+/// The compiler-owned nominal types a bare name means in every module. A plain one's parts all
+/// have every trait, so only its parameters decide.
+pub fn owned_types() -> List<(String, DefKind, List<String>, Shape)> {
+    [
+        ("Range", StructDef, [], Plain),
+        ("Caps", StructDef, [], value()),
+        ("Utf8Error", StructDef, [], Plain),
+        ("Fault", StructDef, [], moved()),
+        ("Denial", StructDef, [], Plain),
+        ("Delegated", StructDef, ["C"], Opaque(transfer, true)),
+        ("Revoker", ResourceDef, [], value()),
+        ("Secret", StructDef, [], Opaque(show | transfer, false)),
+        ("Option", EnumDef, ["T"], Plain),
+        ("Result", EnumDef, ["T", "E"], Plain),
+        ("ParseError", EnumDef, [], Plain),
+        ("Desc", EnumDef, ["T"], Plain),
+        ("FaultKind", EnumDef, [], Plain),
+        ("Enforcer", EnumDef, [], Plain),
+    ]
+}
+
+/// The modules the host provides under `std`, each with the types it declares, in the order
+/// `std has ...` lists them.
+pub fn host_types() -> List<(String, List<(String, DefKind, Shape)>)> {
+    [
+        (
+            "fs",
+            [
+                ("Error", EnumDef, Plain),
+                ("Dir", StructDef, value()),
+                ("File", ResourceDef, moved()),
+                ("Metadata", StructDef, Plain),
+            ],
+        ),
+        ("env", [("Vars", StructDef, value())]),
+        ("io", [("Console", StructDef, value())]),
+        ("time", [("Clock", StructDef, value())]),
+        ("random", [("Source", StructDef, value())]),
+        ("bytes", []),
+        ("num", []),
+        (
+            "process",
+            [
+                ("Runner", StructDef, value()),
+                ("Command", StructDef, Plain),
+                ("Child", ResourceDef, moved()),
+                ("Pipe", ResourceDef, moved()),
+                ("Identity", StructDef, Plain),
+                ("Stdio", EnumDef, Plain),
+                ("Status", EnumDef, Plain),
+                ("Liveness", EnumDef, Plain),
+                ("Error", EnumDef, Plain),
+            ],
+        ),
+        ("secrets", [("Source", StructDef, value())]),
+        (
+            "net",
+            [
+                ("Host", StructDef, value()),
+                ("Listener", ResourceDef, moved()),
+                ("Socket", ResourceDef, moved()),
+                ("Error", EnumDef, Plain),
+            ],
+        ),
+    ]
+}
+
+/// The compiler-owned type a bare name means, if any.
+pub fn owned_type(world: World, name: String) -> Int? {
+    for at in 0..owned_types().len() {
+        if world.defs[at].name == name {
+            return Some(at)
+        }
+    }
+    None
+}
+
+/// Declares an effect and every namespace above it that is not declared yet; the id is the
+/// effect's.
+pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool) -> Int {
+    var prefix = List<String>()
+    var found = -1
+    for part in path.split(".") {
+        prefix.push(part)
+        let partial = prefix.join(".")
+        found = match effect_named(world, partial, owner) {
+            Some(known) => known
+            None => {
+                world.effects.push(Effect(path: partial, owner, public))
+                world.labels.effects.push(partial)
+                world.effects.len() - 1
+            }
+        }
+    }
+    found
+}
+
+/// The effect `path` declared by `owner`, -1 for the standard library.
+pub fn effect_named(world: World, path: String, owner: Int) -> Int? {
+    for at in 0..world.effects.len() {
+        let known = world.effects[at]
+        if known.path == path && known.owner == owner {
+            return Some(at)
+        }
+    }
+    None
+}
+
+pub fn display(world: World, generics: List<String>, ty: TypeId) -> String {
+    types.display(world.types, types.Names(..world.labels, params: generics), ty)
+}

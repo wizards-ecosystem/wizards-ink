@@ -1,0 +1,100 @@
+// A module's syntax as later passes read it: the source, its tokens, its tree and the tree's spans,
+// with the reads that name a node's parts.
+
+import parser
+import token.TokenKind
+import token.Tokens
+import tree
+import tree.NodeId
+import tree.NodeKind
+import tree.Spans
+import tree.Tree
+
+pub struct Syntax {
+    source: Bytes
+    tokens: Tokens
+    tree: Tree
+    spans: Spans
+}
+
+/// A word of the source and where it is.
+pub struct Word {
+    text: String
+    start: Int
+    end: Int
+}
+
+pub fn of(source: Bytes, tokens: Tokens, syntax: Tree) -> Syntax {
+    Syntax(source, tokens, tree: syntax, spans: syntax.spans(tokens))
+}
+
+pub fn kind(s: Syntax, node: NodeId) -> NodeKind {
+    s.tree.kinds[node.index]
+}
+
+pub fn start(s: Syntax, node: NodeId) -> Int {
+    s.spans.starts[node.index]
+}
+
+pub fn end(s: Syntax, node: NodeId) -> Int {
+    s.spans.ends[node.index]
+}
+
+pub fn children(s: Syntax, node: NodeId) -> List<NodeId> {
+    s.tree.children(node)
+}
+
+pub fn child(s: Syntax, node: NodeId, kind: NodeKind) -> NodeId? {
+    for found in s.tree.children(node) {
+        if s.tree.kinds[found.index] == kind {
+            return Some(found)
+        }
+    }
+    None
+}
+
+pub fn children_of(s: Syntax, node: NodeId, kind: NodeKind) -> List<NodeId> {
+    s.tree.children(node).filter(fn(found) { s.tree.kinds[found.index] == kind })
+}
+
+pub fn tokens_of(s: Syntax, node: NodeId) -> List<Int> {
+    tree.token_children(s.tree, s.tokens, node)
+}
+
+pub fn has_token(s: Syntax, node: NodeId, kind: TokenKind) -> Bool {
+    for at in tokens_of(s, node) {
+        if s.tokens.kinds[at] == kind {
+            return true
+        }
+    }
+    false
+}
+
+pub fn word_at(s: Syntax, at: Int) -> Word {
+    let start = s.tokens.starts[at]
+    let end = s.tokens.starts[at + 1]
+    let text = match s.source[start..end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+    Word(text, start, end)
+}
+
+/// The words a node holds itself, in order.
+pub fn words(s: Syntax, node: NodeId) -> List<Word> {
+    var found = List<Word>()
+    for at in tokens_of(s, node) {
+        if parser.is_word(s.tokens.kinds[at]) {
+            found.push(word_at(s, at))
+        }
+    }
+    found
+}
+
+/// The source text of a node's span.
+pub fn text(s: Syntax, node: NodeId) -> String {
+    match s.source[start(s, node)..end(s, node)].decode_utf8() {
+        Ok(text) => text
+        Err(_) => ""
+    }
+}

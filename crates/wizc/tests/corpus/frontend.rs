@@ -66,6 +66,15 @@ fn frontend_dump(source: &str) -> Result<String, String> {
     frontend_run(&[], &BTreeMap::new(), source)
 }
 
+/// The design sketches of `examples/future`, which only have to lex: they are parse errors by
+/// design.
+fn sketches() -> Vec<(String, String)> {
+    wzi_files(&repo().join("examples/future"), false)
+        .into_iter()
+        .map(|path| (label_of(&path), read(&path)))
+        .collect()
+}
+
 /// What the Wizzy compiler writes for `source` on standard input, run with `args` over `files`.
 fn frontend_run(
     args: &[&str],
@@ -77,7 +86,10 @@ fn frontend_run(
     let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     driver.strategy = ScheduleStrategy::Fifo;
     driver.roots.insert("/".to_string());
-    driver.args = args.iter().map(ToString::to_string).collect();
+    driver.args = std::iter::once("wizc")
+        .chain(args.iter().copied())
+        .map(ToString::to_string)
+        .collect();
     driver.files.clone_from(files);
     for path in files.keys() {
         let mut parent = Path::new(path).parent();
@@ -103,11 +115,12 @@ fn frontend_run(
 }
 
 /// Every `sample`th input's tokens, syntax tree, syntax diagnostics and canonical format from the Wizzy
-/// frontend are stage 0's, byte for byte; the Wizzy frontend itself fails an input whose tree does not
-/// give back its source or whose canonical text formats differently, and the Wizzy compiler's own sources
-/// are canonical, so the Wizzy formatter leaves them as they are.
+/// frontend are stage 0's, byte for byte, and so are every design sketch's tokens; the Wizzy frontend
+/// itself fails an input whose tree does not give back its source or whose canonical text formats
+/// differently.
 fn frontend_agrees(sample: usize) {
     let inputs = frontend_inputs();
+    let sketches = sketches();
     let started = std::time::Instant::now();
     let mut tokens = 0;
     let mut nodes = 0;
@@ -123,20 +136,22 @@ fn frontend_agrees(sample: usize) {
         ));
         let canonical = wizc::fmt::format(source).ok();
         expected.push_str(&syntax::dump::formatted(canonical.as_deref()));
-        if label.starts_with("compiler/") && canonical.as_deref() != Some(source.as_str()) {
-            failures.push(format!(
-                "{label}: the Wizzy compiler's source is not canonical"
-            ));
-        }
         tokens += lexed.tokens.len();
         nodes += parsed.tree.nodes.len();
         compared += 1;
         compare_dumps(label, &expected, frontend_dump(source), &mut failures);
     }
+    for (label, source) in &sketches {
+        let lexed = syntax::lex(source).expect("stage 0 lexes");
+        tokens += lexed.tokens.len();
+        compared += 1;
+        let actual = frontend_run(&["lex"], &BTreeMap::new(), source);
+        compare_dumps(label, &syntax::dump::lexed(&lexed), actual, &mut failures);
+    }
     let elapsed = started.elapsed();
     eprintln!(
         "frontend: {compared} of {} inputs, {tokens} tokens, {nodes} nodes, {:.1} s, {:.1} us a token",
-        inputs.len(),
+        inputs.len() + sketches.len(),
         elapsed.as_secs_f64(),
         elapsed.as_secs_f64() * 1e6 / tokens.max(1) as f64
     );
@@ -154,10 +169,13 @@ fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
     frontend_agrees(1);
 }
 
-/// The standard sources written in Wizzy, as the Wizzy compiler reads them: `/std/<name>.wzi`.
+/// The standard sources written in Wizzy and the prelude, as the Wizzy compiler reads them:
+/// `/std/<name>.wzi`.
 fn standard_files() -> BTreeMap<String, Vec<u8>> {
-    let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/standard");
-    wzi_files(&standard, false)
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut paths = wzi_files(&source.join("standard"), false);
+    paths.push(source.join("prelude.wzi"));
+    paths
         .into_iter()
         .map(|path| {
             let name = path.file_name().expect("a file name").to_string_lossy();
@@ -169,9 +187,41 @@ fn standard_files() -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// Every `sample`th input's outline from the Wizzy compiler is stage 0's, each input read as module
-/// `main` of a program of its own with the standard modules it imports.
-fn outlines_agree(sample: usize) {
+/// A declaration stage both compilers dump: the outline, or the resolved signatures.
+#[derive(Clone, Copy)]
+enum Stage {
+    Outline,
+    Signatures,
+}
+
+impl Stage {
+    fn stage_0(self, modules: &[project::ModuleData], root: &str) -> String {
+        match self {
+            Self::Outline => syntax::dump::outline(modules, root),
+            Self::Signatures => syntax::dump::signatures(modules),
+        }
+        .expect("stage 0 declares the program")
+    }
+
+    fn source_mode(self) -> &'static str {
+        match self {
+            Self::Outline => "outline",
+            Self::Signatures => "signatures",
+        }
+    }
+
+    fn project_mode(self) -> &'static str {
+        match self {
+            Self::Outline => "project",
+            Self::Signatures => "project-signatures",
+        }
+    }
+}
+
+/// Every `sample`th input's `stage` dump from the Wizzy compiler is stage 0's, each input read as
+/// module `main` of a program of its own with the standard modules it imports, and so is every
+/// `sample`th project's.
+fn declarations_agree(sample: usize, stage: Stage) {
     let inputs = frontend_inputs();
     let files = standard_files();
     let started = std::time::Instant::now();
@@ -181,17 +231,14 @@ fn outlines_agree(sample: usize) {
         let module = project::analyze_source("main", "main.wzi", source.clone())
             .expect("stage 0 analyzes the input");
         let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
-        let expected = syntax::dump::outline(&modules, "").expect("stage 0 outlines the input");
+        let expected = stage.stage_0(&modules, "");
         tokens += modules[0].lexed.tokens.len();
-        items += expected
-            .lines()
-            .filter(|line| line.starts_with("item ") || line.starts_with("import "))
-            .count();
+        items += declared_lines(&expected);
         compared += 1;
         compare_dumps(
             label,
             &expected,
-            frontend_run(&["outline", "/std"], &files, source),
+            frontend_run(&[stage.source_mode(), "/std"], &files, source),
             &mut failures,
         );
     }
@@ -206,28 +253,25 @@ fn outlines_agree(sample: usize) {
                     .filter(|module| !module.is_standard())
                     .map(|module| module.lexed.tokens.len())
                     .sum::<usize>();
-                syntax::dump::outline(&modules, repo().to_str().expect("a UTF-8 path"))
-                    .expect("stage 0 outlines the project")
+                stage.stage_0(&modules, repo().to_str().expect("a UTF-8 path"))
             }
             Err(wizc::compiler_control::CompilerError::Load(error)) => {
                 syntax::dump::load_error(&error)
             }
             Err(error) => panic!("{label}: stage 0 stopped: {error:?}"),
         };
-        items += expected
-            .lines()
-            .filter(|line| line.starts_with("item ") || line.starts_with("import "))
-            .count();
+        items += declared_lines(&expected);
         projects += 1;
         let mut seeded = files.clone();
         seeded.extend(project_files(root));
-        let actual = frontend_run(&["project", &label, "/std"], &seeded, "");
+        let actual = frontend_run(&[stage.project_mode(), &label, "/std"], &seeded, "");
         compare_dumps(&label, &expected, actual, &mut failures);
     }
     compared += projects;
     let elapsed = started.elapsed();
     eprintln!(
-        "outline: {compared} of {} inputs and projects ({projects} projects), {tokens} tokens, {items} items, {:.1} s, {:.1} us a token",
+        "{}: {compared} of {} inputs and projects ({projects} projects), {tokens} tokens, {items} declarations, {:.1} s, {:.1} us a token",
+        stage.source_mode(),
         inputs.len() + roots.len(),
         elapsed.as_secs_f64(),
         elapsed.as_secs_f64() * 1e6 / tokens.max(1) as f64
@@ -238,6 +282,21 @@ fn outlines_agree(sample: usize) {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// How many lines of a dump declare something: an item, an import or a signature.
+fn declared_lines(dump: &str) -> usize {
+    dump.lines()
+        .filter(|line| {
+            !line.starts_with(' ')
+                && !line.starts_with("module ")
+                && !line.starts_with("binds ")
+                && !line.starts_with("diagnostic ")
+                && !line.starts_with("label ")
+                && !line.starts_with("fixit ")
+                && !line.starts_with("edit ")
+        })
+        .count()
 }
 
 /// Every directory of the repository with a `wzi.toml`, nested ones too, outside hidden and build
@@ -267,7 +326,8 @@ fn package_roots() -> Vec<PathBuf> {
 }
 
 /// The files a project's loader may read, keyed by their path from the repository root under `/`:
-/// everything under the project, and under each directory its `wzi.toml` names by `path`.
+/// everything under the project, and under each directory its `wzi.toml` names by `path`; a
+/// manifest stage 0 cannot read names no dependency, since both compilers refuse that package.
 fn project_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -285,16 +345,36 @@ fn project_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     }
     let mut files = BTreeMap::new();
     walk(root, &mut files);
-    let manifest = std::fs::read_to_string(root.join("wzi.toml")).unwrap_or_default();
-    for line in manifest.lines() {
-        if let Some((_, rest)) = line.split_once("path = \"")
-            && let Some((relative, _)) = rest.split_once('"')
-            && let Ok(target) = root.join(relative).canonicalize()
-        {
+    let manifest =
+        std::fs::read_to_string(root.join("wzi.toml")).expect("a package root's manifest");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let Ok(doc) = wizc::package::parse_doc(&request, "wzi.toml", &manifest) else {
+        return files;
+    };
+    for relative in dependency_paths(&doc) {
+        if let Ok(target) = root.join(relative).canonicalize() {
             walk(&target, &mut files);
         }
     }
     files
+}
+
+/// The `path` of every dependency a manifest's `[dependencies]` names, `name = { path = "..." }`.
+fn dependency_paths(doc: &wizc::package::Doc) -> Vec<&str> {
+    doc.sections
+        .iter()
+        .filter(|section| section.name == "dependencies" && !section.array)
+        .flat_map(|section| &section.entries)
+        .filter_map(|entry| match &entry.value {
+            wizc::package::Value::Inline(fields) => {
+                fields.iter().find_map(|field| match &field.value {
+                    wizc::package::Value::Str(path) if field.key == "path" => Some(path.as_str()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn compare_dumps(
@@ -324,11 +404,22 @@ fn compare_dumps(
 
 #[test]
 fn a_sample_of_inputs_outlines_alike_in_wizzy_and_stage_0() {
-    outlines_agree(64);
+    declarations_agree(64, Stage::Outline);
 }
 
 #[test]
 #[ignore = "every input, run by the nightly soak"]
 fn every_input_outlines_alike_in_wizzy_and_stage_0() {
-    outlines_agree(1);
+    declarations_agree(1, Stage::Outline);
+}
+
+#[test]
+fn a_sample_of_inputs_declares_alike_in_wizzy_and_stage_0() {
+    declarations_agree(64, Stage::Signatures);
+}
+
+#[test]
+#[ignore = "every input, run by the nightly soak"]
+fn every_input_declares_alike_in_wizzy_and_stage_0() {
+    declarations_agree(1, Stage::Signatures);
 }

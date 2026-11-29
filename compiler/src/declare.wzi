@@ -1,0 +1,2096 @@
+// Declaration: every module's items registered into the world's tables, its imports bound into its
+// scope, and every signature resolved to interned types, with the diagnostics of each step.
+
+import entail
+import entail.Entailment
+import inhabited
+import outline
+import outline.ItemKind
+import outline.Outline
+import parser
+import report
+import report.Diagnostic
+import resolve.Bound
+import resolve.ModuleKey
+import surface
+import token.TokenKind
+import traits
+import tree.NodeId
+import tree.NodeKind
+import types
+import types.Row
+import types.Type
+import types.TypeId
+import view
+import view.Syntax
+import view.Word
+import world
+import world.Conformance
+import world.Constant
+import world.Def
+import world.DefKind
+import world.Field
+import world.Function
+import world.Generics
+import world.Interface
+import world.Param
+import world.Passing
+import world.Requirement
+import world.Signature
+import world.Variant
+import world.Witness
+import world.World
+
+/// One module as declaration reads it: its name and outline, what its imports bind, and its
+/// syntax by region: its own text, then the source generated after it.
+pub struct Unit {
+    key: ModuleKey
+    name: String
+    outline: Outline
+    bound: Map<String, Bound>
+    regions: List<Syntax>
+}
+
+/// Which row of the world each written item became, by item index.
+struct Rows {
+    defs: Map<Int, Int>
+    fns: Map<Int, Int>
+    consts: Map<Int, Int>
+    interfaces: Map<Int, Int>
+    conformances: Map<Int, Int>
+}
+
+/// A requirement on a signature's type checked once every module's types are known.
+enum Pending {
+    Hashable(TypeId, Bool)
+    Needs(TypeId, Int, String)
+}
+
+struct Check {
+    pending: Pending
+    generics: Generics
+    start: Int
+    end: Int
+}
+
+/// The type parameters a type is read under, and the module it is read in.
+struct Reading {
+    module: Int
+    generics: Generics
+}
+
+struct Declarer {
+    world: World
+    units: List<Unit>
+    rows: List<Rows>
+    diagnostics: List<List<Diagnostic>>
+    checks: List<List<Check>>
+    at: Int
+    /// The code an arity mismatch takes where the type being read is a conformance's target.
+    arity_code: String
+    /// Whether the module being declared is `std.json`, whose conformances are compiler-written.
+    json: Bool
+    tables: Map<(Int, Int), traits.Table>
+}
+
+pub struct Declared {
+    world: World
+    /// Each unit's declaration diagnostics, in the order they were found.
+    diagnostics: List<List<Diagnostic>>
+}
+
+pub fn declare(units: List<Unit>) -> Declared {
+    var d = Declarer(
+        world: world.new(),
+        units,
+        rows: [],
+        diagnostics: [],
+        checks: [],
+        at: 0,
+        arity_code: "type-arity",
+        json: false,
+        tables: Map<(Int, Int), traits.Table>(),
+    )
+    for index in 0..d.units.len() {
+        d.at = index
+        d.diagnostics.push([])
+        register(&d)
+        if d.units[index].key == ModuleKey(package: "std", name: "prelude") {
+            d.world.prelude = module_of(d, index)
+        }
+    }
+    for index in 0..d.units.len() {
+        d.at = index
+        bind_imports(&d)
+    }
+    for index in 0..d.units.len() {
+        d.at = index
+        d.json = d.units[index].key == ModuleKey(package: "std", name: "json")
+        d.checks.push([])
+        lower_signatures(&d)
+    }
+    for index in 0..d.units.len() {
+        d.at = index
+        for check in d.checks[index] {
+            validate(&d, check)
+        }
+    }
+    var packages = List<String>()
+    for _ in 0..d.world.hosts {
+        packages.push("std")
+    }
+    var json = -1
+    for index in 0..d.units.len() {
+        packages.push(d.units[index].key.package)
+        if d.units[index].key == ModuleKey(package: "std", name: "json") {
+            json = module_of(d, index)
+        }
+    }
+    for index in 0..d.units.len() {
+        let found = surface.check(&d.world, module_of(d, index), packages, json)
+        d.diagnostics[index].extend(found)
+    }
+    if json >= 0 {
+        derive_codecs(&d, json)
+    }
+    for (module, diagnostic) in inhabited.check(d.world) {
+        d.diagnostics[module - d.world.hosts].push(diagnostic)
+    }
+    Declared(world: d.world, diagnostics: d.diagnostics)
+}
+
+/// The world's index of the module of unit `index`: the host's modules come first.
+fn module_of(d: Declarer, index: Int) -> Int {
+    d.world.hosts + index
+}
+
+fn unit(d: Declarer) -> Unit {
+    d.units[d.at]
+}
+
+fn complain(d: inout Declarer, code: String, start: Int, end: Int, message: String) {
+    d.diagnostics[d.at].push(report.error(code, start, end, message))
+}
+
+fn register(d: inout Declarer) {
+    let found = unit(d)
+    let items = found.outline.items
+    let declared = found.outline.declared
+    let module = module_of(d, d.at)
+    var names = world.scope_named(found.name)
+    var rows = Rows(
+        defs: Map<Int, Int>(),
+        fns: Map<Int, Int>(),
+        consts: Map<Int, Int>(),
+        interfaces: Map<Int, Int>(),
+        conformances: Map<Int, Int>(),
+    )
+    var seen_values = Map<String, Bool>()
+    var conformance: Int? = None
+    for index in 0..items.kinds.len() {
+        let s = found.regions[items.regions[index]]
+        let node = items.nodes[index]
+        let name = items.names[index]
+        match items.kinds[index] {
+            StructDecl | ResourceDecl | EnumDecl => {
+                if declared.types[name] == Some(index) {
+                    let kind = match items.kinds[index] {
+                        StructDecl => StructDef
+                        ResourceDecl => ResourceDef
+                        _ => EnumDef
+                    }
+                    let def = Def(
+                        name,
+                        module,
+                        kind,
+                        public: items.public[index],
+                        sealed: items.hidden[index],
+                        outside: 0,
+                        affine: false,
+                        generics: generics_of(s, node, [], [], false),
+                        fields: [],
+                        variants: [],
+                        name_start: item_name(s, node).start,
+                        name_end: item_name(s, node).end,
+                        start: items.starts[index],
+                        end: items.ends[index],
+                    )
+                    let id = world.add_def(&d.world, def)
+                    rows.defs[index] = id
+                    names.types[name] = id
+                }
+            }
+            InterfaceDecl => {
+                if declared.interfaces[name] == Some(index) {
+                    rows.interfaces[index] = d.world.interfaces.len()
+                    names.interfaces[name] = d.world.interfaces.len()
+                    d
+                        .world
+                        .interfaces
+                        .push(
+                            Interface(
+                                name,
+                                module,
+                                public: items.public[index],
+                                generics: generics_of(s, node, [], [], false),
+                                requirements: requirements_of(s, node),
+                            ),
+                        )
+                }
+            }
+            ConformDecl => {
+                let target = view.child(s, node, ConformTarget)
+                let generics = match target {
+                    Some(at) => generics_of(s, at, [], [], true)
+                    None => world.no_generics()
+                }
+                let start = match target {
+                    Some(at) =>
+                        (
+                            view.words(s, at).get(0)
+                                ?? Word(text: "", start: view.start(s, node), end: 0)
+                        ).start
+                    None => view.start(s, node)
+                }
+                let end = match interface_type(s, node) {
+                    Some(at) =>
+                        if view.end(s, at) > start { view.end(s, at) } else { start }
+                    None => start
+                }
+                conformance = Some(d.world.conformances.len())
+                rows.conformances[index] = d.world.conformances.len()
+                d
+                    .world
+                    .conformances
+                    .push(
+                        Conformance(
+                            module,
+                            start,
+                            end,
+                            generics,
+                            target: None,
+                            conformed: None,
+                            args: [],
+                            implementations: [],
+                        ),
+                    )
+            }
+            FnDecl | MemberDecl => {
+                if seen_values[name] == Some(false) {
+                    continue
+                }
+                seen_values[name] = true
+                let leading = match (items.kinds[index], conformance) {
+                    (MemberDecl, Some(at)) => d.world.conformances[at].generics
+                    _ => world.no_generics()
+                }
+                rows.fns[index] = d.world.fns.len()
+                let word = item_name(s, node)
+                d
+                    .world
+                    .fns
+                    .push(
+                        Function(
+                            name,
+                            module,
+                            name_start: word.start,
+                            name_end: word.end,
+                            start: items.starts[index],
+                            end: items.ends[index],
+                            conformance: if items.kinds[index] == MemberDecl {
+                                conformance
+                            } else {
+                                None
+                            },
+                            generics: generics_of(
+                                s,
+                                node,
+                                leading.names,
+                                leading.bounds,
+                                true,
+                            ),
+                            signature: Signature(
+                                params: [],
+                                result: d.world.types.unit(),
+                                effects: [],
+                            ),
+                            public: items.public[index],
+                        ),
+                    )
+            }
+            ValueDecl => {
+                if seen_values.contains_key(name) {
+                    continue
+                }
+                seen_values[name] = false
+                rows.consts[index] = d.world.consts.len()
+                d
+                    .world
+                    .consts
+                    .push(
+                        Constant(
+                            name,
+                            module,
+                            annotation: None,
+                            public: items.public[index],
+                            start: items.starts[index],
+                            end: items.ends[index],
+                        ),
+                    )
+            }
+            EffectDecl => {
+                if name != "" && !is_declared_effect(d.world, name, module) {
+                    let _ = world.declare_effect(
+                        &d.world,
+                        name,
+                        module,
+                        items.public[index],
+                    )
+                }
+            }
+            _ => {}
+        }
+    }
+    d.world.modules.push(names)
+    d.rows.push(rows)
+}
+
+fn is_declared_effect(found: World, path: String, module: Int) -> Bool {
+    world.effect_named(found, path, -1).is_some()
+        || world.effect_named(found, path, module).is_some()
+}
+
+/// A declaration's type parameters after `leading`, with their written derived traits, closed;
+/// a function's or a conformance's own are copyable unless marked `resource`.
+fn generics_of(
+    s: Syntax,
+    node: NodeId,
+    leading: List<String>,
+    leading_bounds: List<Int>,
+    copyable: Bool,
+) -> Generics {
+    var names = leading
+    var bounds = leading_bounds
+    if let Some(list) = view.child(s, node, GenericParamList) {
+        for param in view.children_of(s, list, GenericParam) {
+            let linear = view.has_token(s, param, Resource)
+            let words = view.words(s, param)
+            let name = words.get(if linear { 1 } else { 0 })
+            names.push(
+                match name {
+                    Some(word) => word.text
+                    None => ""
+                },
+            )
+            var bits = 0
+            for bound in view.children(s, param) {
+                bits = bits | written_trait(s, bound)
+            }
+            if copyable && !linear {
+                bits = bits | world.copy
+            }
+            bounds.push(world.closed(bits))
+        }
+    }
+    Generics(names, bounds, witnesses: [])
+}
+
+/// The derived trait a bound names, as its bit, or 0.
+fn written_trait(s: Syntax, bound: NodeId) -> Int {
+    if view.kind(s, bound) != PathType || view.child(s, bound, TypeArgList).is_some() {
+        return 0
+    }
+    let words = view.words(s, bound)
+    if words.len() != 1 {
+        return 0
+    }
+    world.trait_bit(words[0].text)
+}
+
+fn requirements_of(s: Syntax, node: NodeId) -> List<Requirement> {
+    var found = List<Requirement>()
+    var seen = Set<String>()
+    for requirement in view.children_of(s, node, RequirementItem) {
+        let name = item_name(s, requirement).text
+        if name != "" && seen.contains(name) {
+            continue
+        }
+        seen.add(name)
+        let signature = Signature(
+            params: [],
+            result: types.TypeId(index: -1),
+            effects: [],
+        )
+        found.push(
+            Requirement(
+                name,
+                signature,
+                start: view.start(s, requirement),
+                end: view.end(s, requirement),
+            ),
+        )
+    }
+    found
+}
+
+/// A declaration's name: the first word after its keyword, or empty where it starts.
+fn item_name(s: Syntax, node: NodeId) -> Word {
+    var after = -1
+    for at in view.tokens_of(s, node) {
+        let kind = s.tokens.kinds[at]
+        let declares =
+            kind == Fn || kind == Struct || kind == Resource || kind == Enum
+                || kind == Interface
+        if after < 0 && declares {
+            after = at
+        } else if after >= 0 && parser.is_word(s.tokens.kinds[at]) {
+            return view.word_at(s, at)
+        }
+    }
+    Word(text: "", start: view.start(s, node), end: view.start(s, node))
+}
+
+/// The type after `to` in a conformance.
+fn interface_type(s: Syntax, node: NodeId) -> NodeId? {
+    for child in view.children(s, node) {
+        if is_type(view.kind(s, child)) {
+            return Some(child)
+        }
+    }
+    None
+}
+
+fn is_pattern(kind: NodeKind) -> Bool {
+    match kind {
+        PathPat | TuplePat | LiteralPat | RangePat | OrPat => true
+        _ => false
+    }
+}
+
+fn is_type(kind: NodeKind) -> Bool {
+    match kind {
+        PathType | TupleType | FnType | OptionalType | ErrorTree => true
+        _ => false
+    }
+}
+
+fn bind_imports(d: inout Declarer) {
+    let found = unit(d)
+    let module = module_of(d, d.at)
+    for (alias, target) in found.bound {
+        match target {
+            Bound.Module(key) => {
+                if let Some(index) = unit_of(d, key) {
+                    d.world.modules[module].imports[alias] = module_of(d, index)
+                }
+            }
+            Host(name) => {
+                for index in 0..d.world.hosts {
+                    if d.world.modules[index].name == name {
+                        d.world.modules[module].imports[alias] = index
+                    }
+                }
+            }
+            Item(key, item) => {
+                if let Some(index) = unit_of(d, key) {
+                    let rows = d.rows[index]
+                    if let Some(def) = rows.defs[item] {
+                        d.world.modules[module].types[alias] = def
+                    } else if let Some(contract) = rows.interfaces[item] {
+                        d.world.modules[module].interfaces[alias] = contract
+                    }
+                }
+            }
+            HostType(host, name) => {
+                for index in 0..d.world.hosts {
+                    if d.world.modules[index].name == host {
+                        if let Some(def) = d.world.modules[index].types[name] {
+                            d.world.modules[module].types[alias] = def
+                        }
+                    }
+                }
+            }
+            Nothing => d.world.modules[module].failed.add(alias)
+        }
+    }
+}
+
+fn unit_of(d: Declarer, key: ModuleKey) -> Int? {
+    for index in 0..d.units.len() {
+        if d.units[index].key == key {
+            return Some(index)
+        }
+    }
+    None
+}
+
+fn lower_signatures(d: inout Declarer) {
+    let found = unit(d)
+    let items = found.outline.items
+    let rows = d.rows[d.at]
+    let module = module_of(d, d.at)
+    for index in 0..items.kinds.len() {
+        let s = found.regions[items.regions[index]]
+        let node = items.nodes[index]
+        match items.kinds[index] {
+            StructDecl | ResourceDecl | EnumDecl => {
+                if let Some(id) = rows.defs[index] {
+                    lower_def(&d, s, node, id)
+                }
+            }
+            FnDecl | MemberDecl => {
+                if let Some(id) = rows.fns[index] {
+                    lower_function(&d, s, node, id)
+                }
+            }
+            ValueDecl => {
+                if let Some(id) = rows.consts[index] {
+                    if let Some(annotation) = type_child(s, node) {
+                        let reading = Reading(module, generics: world.no_generics())
+                        let ty = lower_type(&d, s, annotation, reading)
+                        d.world.consts[id].annotation = Some(ty)
+                    }
+                }
+            }
+            InterfaceDecl => {
+                if let Some(id) = rows.interfaces[index] {
+                    lower_interface(&d, s, node, id)
+                }
+            }
+            ConformDecl => {
+                if let Some(id) = rows.conformances[index] {
+                    lower_conformance(&d, s, node, id)
+                }
+            }
+            BindingDecl | ComponentDecl => foreign_uses(&d, s, node, module)
+            _ => {}
+        }
+    }
+    for (_, id) in rows.conformances {
+        report_missing_implementations(&d, id)
+    }
+}
+
+/// The `uses` rows of a foreign declaration and its members: each names a declared, visible effect.
+fn foreign_uses(d: inout Declarer, s: Syntax, node: NodeId, module: Int) {
+    for part in view.children(s, node) {
+        match view.kind(s, part) {
+            UsesClause => {
+                let _ = resolve_uses(&d, s, part, module)
+            }
+            ForeignMember => foreign_uses(&d, s, part, module)
+            _ => {}
+        }
+    }
+}
+
+/// The first type a node holds directly.
+fn type_child(s: Syntax, node: NodeId) -> NodeId? {
+    for child in view.children(s, node) {
+        if is_type(view.kind(s, child)) {
+            return Some(child)
+        }
+    }
+    None
+}
+
+fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
+    let def = d.world.defs[id]
+    let reading = Reading(module: def.module, generics: def.generics)
+    let _ = interface_bounds(&d, s, node, 0, false, reading)
+    if def.kind == EnumDef {
+        let variants = view.children_of(s, node, VariantDef)
+        var labeled = false
+        for variant in variants {
+            if view.child(s, variant, FieldDef).is_some() {
+                labeled = true
+            }
+        }
+        var lowered = List<Variant>()
+        for variant in variants {
+            let name = (view.words(s, variant).get(0) ?? Word(text: "", start: 0, end: 0))
+            if lowered.any(fn(earlier) { earlier.name == name.text }) {
+                complain(
+                    &d,
+                    "duplicate-variant",
+                    name.start,
+                    name.end,
+                    "variant `{name.text}` appears twice",
+                )
+                continue
+            }
+            if builtin_value(name.text) {
+                complain(
+                    &d,
+                    "reserved-variant-name",
+                    name.start,
+                    name.end,
+                    "variant `{def.name}.{name.text}` would take `{name.text}(...)` from the built-in `{name.text}`",
+                )
+            }
+            var payload = List<TypeId>()
+            var labels = List<String>()
+            var positional = false
+            for part in view.children(s, variant) {
+                if view.kind(s, part) == FieldDef {
+                    let label =
+                        view.words(s, part).get(0) ?? Word(text: "", start: 0, end: 0)
+                    if labels.contains(label.text) {
+                        complain(
+                            &d,
+                            "duplicate-field",
+                            label.start,
+                            label.end,
+                            "field `{label.text}` appears twice",
+                        )
+                    } else {
+                        labels.push(label.text)
+                    }
+                    if let Some(ty) = type_child(s, part) {
+                        payload.push(lower_type(&d, s, ty, reading))
+                    }
+                } else if is_type(view.kind(s, part)) {
+                    positional = true
+                    payload.push(lower_type(&d, s, part, reading))
+                }
+            }
+            if !labeled || labels.len() != payload.len() {
+                labels = []
+            }
+            lowered.push(Variant(name: name.text, payload, labels))
+        }
+        d.world.defs[id].variants = lowered
+        return
+    }
+    var fields = List<Field>()
+    for field in view.children_of(s, node, FieldDef) {
+        let name = view.words(s, field).get(0) ?? Word(text: "", start: 0, end: 0)
+        if fields.any(fn(earlier) { earlier.name == name.text }) {
+            complain(
+                &d,
+                "duplicate-field",
+                name.start,
+                name.end,
+                "field `{name.text}` appears twice",
+            )
+            continue
+        }
+        let ty = match type_child(s, field) {
+            Some(written) => lower_type(&d, s, written, reading)
+            None => d.world.types.failed()
+        }
+        fields.push(Field(name: name.text, ty))
+    }
+    d.world.defs[id].fields = fields
+}
+
+fn lower_function(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
+    let function = d.world.fns[id]
+    var reading = Reading(module: function.module, generics: function.generics)
+    let leading = match function.conformance {
+        Some(at) => d.world.conformances[at].generics.witnesses
+        None => []
+    }
+    let offset = function.generics.names.len() - own_generic_count(s, node)
+    let own = interface_bounds(&d, s, node, offset, true, reading)
+    if let Some(at) = function.conformance {
+        implement(&d, s, node, at, id)
+    }
+    var witnesses = leading
+    witnesses.extend(own)
+    reading.generics.witnesses = witnesses
+    d.world.fns[id].generics.witnesses = witnesses
+    d.world.fns[id].signature = lower_signature(&d, s, node, reading, false)
+}
+
+fn own_generic_count(s: Syntax, node: NodeId) -> Int {
+    match view.child(s, node, GenericParamList) {
+        Some(list) => view.children_of(s, list, GenericParam).len()
+        None => 0
+    }
+}
+
+/// A member recorded as its conformance's implementation of the requirement it is named for.
+fn implement(d: inout Declarer, s: Syntax, node: NodeId, conformance: Int, id: Int) {
+    let contract = match d.world.conformances[conformance].conformed {
+        Some(contract) => d.world.interfaces[contract]
+        None => return
+    }
+    let name = d.world.fns[id].name
+    let word = item_name(s, node)
+    match contract.requirements.map(fn(requirement) { requirement.name }).index_of(name) {
+        None =>
+            complain(
+                &d,
+                "unknown-requirement",
+                word.start,
+                word.end,
+                "`{contract.name}` has no requirement `{name}`: a `conform` block holds only the functions its interface requires, and a helper goes at the top level of the module",
+            )
+        Some(index) => {
+            if d.world.conformances[conformance].implementations[index].is_some() {
+                complain(
+                    &d,
+                    "duplicate-implementation",
+                    word.start,
+                    word.end,
+                    "`{contract.name}.{name}` is already implemented in this conformance: a requirement has one implementation",
+                )
+            } else {
+                d.world.conformances[conformance].implementations[index] = Some(id)
+            }
+        }
+    }
+}
+
+fn lower_signature(
+    d: inout Declarer,
+    s: Syntax,
+    node: NodeId,
+    reading: Reading,
+    requirement: Bool,
+) -> Signature {
+    var params = List<Param>()
+    if let Some(list) = view.child(s, node, ParamList) {
+        for param in view.children_of(s, list, NodeKind.Param) {
+            params.push(lower_param(&d, s, param, reading, requirement))
+        }
+    }
+    if requirement && !d.json {
+        let receiver = reading.generics.names.len() - 1
+        let receives = match params.get(0) {
+            Some(first) => {
+                match d.world.types.kind(first.ty) {
+                    Generic(index) => index == receiver
+                    Failed => true
+                    _ => false
+                }
+            }
+            None => false
+        }
+        if !receives {
+            let word = item_name(s, node)
+            complain(
+                &d,
+                "requirement-receiver",
+                word.start,
+                word.end,
+                "`{word.text}` must take the conforming type first, as `value: Self` or `value: inout Self`: that parameter is what a call dispatches on",
+            )
+        }
+    }
+    let result = match type_child(s, node) {
+        Some(written) => lower_type(&d, s, written, reading)
+        None => d.world.types.unit()
+    }
+    let effects = match view.child(s, node, UsesClause) {
+        Some(clause) => resolve_uses(&d, s, clause, reading.module)
+        None => []
+    }
+    Signature(params, result, effects)
+}
+
+fn lower_param(
+    d: inout Declarer,
+    s: Syntax,
+    param: NodeId,
+    reading: Reading,
+    requirement: Bool,
+) -> Param {
+    var label: String? = None
+    var written: NodeId? = None
+    var default: NodeId? = None
+    var start = view.start(s, param)
+    var end = start
+    for part in view.children(s, param) {
+        let kind = view.kind(s, part)
+        if written.is_none() && is_type(kind) && kind != ErrorTree {
+            written = Some(part)
+        } else if written.is_none() && is_pattern(kind) && label.is_none() {
+            start = view.start(s, part)
+            end = view.end(s, part)
+            let words = view.words(s, part)
+            if words.len() == 1 && view.child(s, part, PatArgList).is_none() {
+                label = Some(words[0].text)
+            }
+        } else if (written.is_some() || kind == ErrorTree) && default.is_none() {
+            default = Some(part)
+        }
+    }
+    let passing = if view.has_token(s, param, TokenKind.Inout) {
+        Passing.Inout
+    } else if read_marked(s, param) {
+        Read
+    } else {
+        ByValue
+    }
+    let ty = match written {
+        Some(at) => {
+            let lowered = lower_type(&d, s, at, reading)
+            forwarded(&d, s, at, lowered, passing)
+        }
+        None => d.world.types.failed()
+    }
+    if requirement {
+        if let Some(value) = default {
+            complain(
+                &d,
+                "requirement-default",
+                view.start(s, value),
+                view.end(s, value),
+                "a requirement's parameters take no defaults: a call through the interface supplies every argument",
+            )
+        }
+    }
+    Param(label, passing, ty, default: default.is_some() && !requirement, start, end)
+}
+
+/// A bare function type at the top of a parameter forwards what its argument does; an `inout`
+/// one's row is fixed like any stored one.
+fn forwarded(
+    d: inout Declarer,
+    s: Syntax,
+    written: NodeId,
+    ty: TypeId,
+    passing: Passing,
+) -> TypeId {
+    if passing == Passing.Inout || view.kind(s, written) != FnType
+        || view.child(s, written, UsesClause).is_some() {
+        return ty
+    }
+    match d.world.types.kind(ty) {
+        Callable(params, result, _) =>
+            d.world.types.intern(Callable(params, result, Forwarded))
+        _ => ty
+    }
+}
+
+fn read_marked(s: Syntax, param: NodeId) -> Bool {
+    for at in view.tokens_of(s, param) {
+        if s.tokens.kinds[at] == Ident && view.word_at(s, at).text == "read" {
+            return true
+        }
+    }
+    false
+}
+
+fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
+    let contract = d.world.interfaces[id]
+    var generics = contract.generics
+    generics.names.push("Self")
+    generics.bounds.push(0)
+    let reading = Reading(module: contract.module, generics)
+    let _ = interface_bounds(&d, s, node, 0, false, reading)
+    var requirements = contract.requirements
+    var at = 0
+    var seen = Set<String>()
+    for written in view.children_of(s, node, RequirementItem) {
+        let name = item_name(s, written).text
+        if name != "" && seen.contains(name) {
+            continue
+        }
+        seen.add(name)
+        var widened = reading
+        if let Some(list) = view.child(s, written, GenericParamList) {
+            let params = view.children_of(s, list, GenericParam)
+            if let Some(first) = params.get(0) {
+                let word = generic_name(s, first)
+                complain(
+                    &d,
+                    "generic-requirement",
+                    word.start,
+                    word.end,
+                    "a requirement takes no type parameters of its own: give the interface the parameter, as in `interface Decode<T>`, and each conformance and bound supplies it",
+                )
+            }
+            for param in params {
+                widened.generics.names.push(generic_name(s, param).text)
+                widened.generics.bounds.push(0)
+            }
+        }
+        requirements[at].signature = lower_signature(&d, s, written, widened, true)
+        at += 1
+    }
+    d.world.interfaces[id].requirements = requirements
+}
+
+fn generic_name(s: Syntax, param: NodeId) -> Word {
+    let words = view.words(s, param)
+    let skip = if view.has_token(s, param, Resource) { 1 } else { 0 }
+    words.get(skip)
+        ?? Word(text: "", start: view.start(s, param), end: view.start(s, param))
+}
+
+fn lower_conformance(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
+    let conformance = d.world.conformances[id]
+    let reading = Reading(module: conformance.module, generics: conformance.generics)
+    let target = view.child(s, node, ConformTarget)
+    let shadows = match target {
+        Some(at) => shadowing_parameters(&d, s, at, reading.module)
+        None => false
+    }
+    if !shadows {
+        if let Some(at) = target {
+            d.world.conformances[id].target = conformance_head(&d, s, at, reading)
+        }
+    }
+    if let Some(written) = interface_type(s, node) {
+        if let Some((contract, args)) = conformed_interface(&d, s, written, reading) {
+            let count = d.world.interfaces[contract].requirements.len()
+            d.world.conformances[id].conformed = Some(contract)
+            d.world.conformances[id].args = args
+            var implementations = List<Int?>()
+            for _ in 0..count {
+                implementations.push(None)
+            }
+            d.world.conformances[id].implementations = implementations
+        }
+    }
+    let witnesses = match target {
+        Some(at) => interface_bounds(&d, s, at, 0, true, reading)
+        None => []
+    }
+    d.world.conformances[id].generics.witnesses = witnesses
+}
+
+/// Whether a conformance's own parameters include the name its target is, which leaves it no type.
+fn shadowing_parameters(
+    d: inout Declarer,
+    s: Syntax,
+    target: NodeId,
+    module: Int,
+) -> Bool {
+    let list = match view.child(s, target, GenericParamList) {
+        Some(list) => list
+        None => return false
+    }
+    let written = view.words(s, target)
+    var shadows = false
+    for param in view.children_of(s, list, GenericParam) {
+        let word = generic_name(s, param)
+        let name = word.text
+        let named =
+            world.is_reserved_type_name(name)
+                || d.world.modules[module].types.contains_key(name)
+                || d.world.modules[module].interfaces.contains_key(name)
+        if named {
+            complain(
+                &d,
+                "conformance-target",
+                word.start,
+                word.end,
+                "this declares a type parameter named `{name}`: a conformance's parameters stand for its type's own, so it conforms the type for every argument, as in `conform List<T> to ...`",
+            )
+            if written.len() >= 1 && written[0].text == name
+                && target_word_count(s, target) == 1 {
+                shadows = true
+            }
+        }
+    }
+    shadows
+}
+
+/// How many words name a conformance's target, before its parameters.
+fn target_word_count(s: Syntax, target: NodeId) -> Int {
+    view.words(s, target).len()
+}
+
+fn conformance_head(
+    d: inout Declarer,
+    s: Syntax,
+    target: NodeId,
+    reading: Reading,
+) -> TypeId? {
+    let words = view.words(s, target)
+    if words.len() == 0 {
+        return None
+    }
+    let start = words[0].start
+    let end = words[words.len() - 1].end
+    let generics = reading.generics.names.len()
+    let bare =
+        words.len() == 1
+            && (
+                world.scalar(words[0].text).is_some()
+                    || reading.generics.names.contains(words[0].text)
+            )
+    var args = List<TypeId>()
+    if !bare {
+        for index in 0..generics {
+            args.push(d.world.types.intern(Generic(index)))
+        }
+    }
+    d.arity_code = "conformance-target"
+    let ty = lower_path(&d, words, args, start, end, reading)
+    d.arity_code = "type-arity"
+    let headed = match d.world.types.kind(ty) {
+        Scalar(_) | Container(_, _) | Nominal(_, _) => true
+        _ => false
+    }
+    if !headed {
+        if d.world.types.kind(ty) != Failed {
+            complain(
+                &d,
+                "conformance-target",
+                start,
+                end,
+                "a conformance names a struct, an enum, or a built-in type, followed by its own type parameters",
+            )
+        }
+        return None
+    }
+    let takes = match d.world.types.kind(ty) {
+        Container(_, parts) => parts.count
+        Nominal(_, parts) => parts.count
+        _ => 0
+    }
+    if takes != generics {
+        complain(
+            &d,
+            "conformance-target",
+            start,
+            end,
+            "`{words[words.len() - 1].text}` takes {takes} type parameters and this conformance declares {generics}: a conformance names its type followed by exactly the type's own parameters",
+        )
+        return None
+    }
+    Some(ty)
+}
+
+/// What a bound, or the interface after `to`, names.
+enum Named {
+    Contract(Int)
+    Private
+    Derived
+    Kind
+    NoModule
+    Absent
+}
+
+fn conformed_interface(
+    d: inout Declarer,
+    s: Syntax,
+    written: NodeId,
+    reading: Reading,
+) -> (Int, List<TypeId>)? {
+    let start = view.start(s, written)
+    let end = view.end(s, written)
+    if view.kind(s, written) != PathType {
+        if view.kind(s, written) != ErrorTree {
+            complain(
+                &d,
+                "not-an-interface",
+                start,
+                end,
+                "`conform` names an interface after `to`",
+            )
+        }
+        return None
+    }
+    let segments = view.words(s, written)
+    match named_bound(d, reading.module, segments) {
+        Some(Contract(contract)) => {
+            match interface_arguments(&d, s, written, contract, reading) {
+                Some(args) => Some((contract, args))
+                None => None
+            }
+        }
+        Some(other) => {
+            report_bound_name(&d, other, segments, start, end, false)
+            None
+        }
+        None => {
+            complain(
+                &d,
+                "not-an-interface",
+                start,
+                end,
+                "`conform` names an interface after `to`",
+            )
+            None
+        }
+    }
+}
+
+/// The interface bounds written on a declaration's type parameters, the first of them
+/// parameter `offset`; where interface bounds are refused, each is reported.
+fn interface_bounds(
+    d: inout Declarer,
+    s: Syntax,
+    holder: NodeId,
+    offset: Int,
+    allowed: Bool,
+    reading: Reading,
+) -> List<Witness> {
+    var witnesses = List<Witness>()
+    let list = match view.child(s, holder, GenericParamList) {
+        Some(list) => list
+        None => return witnesses
+    }
+    let params = view.children_of(s, list, GenericParam)
+    for index in 0..params.len() {
+        let param = params[index]
+        spelling(&d, s, param, allowed)
+        for bound in view.children(s, param) {
+            if !is_type(view.kind(s, bound)) {
+                continue
+            }
+            if let Some((contract, args)) = written_bound(
+                &d,
+                s,
+                bound,
+                allowed,
+                reading,
+            ) {
+                let repeated = witnesses.any(
+                    fn(witness) {
+                        witness.param == offset + index && witness.wanted == contract
+                            && witness.args == args
+                    },
+                )
+                if !repeated {
+                    witnesses.push(Witness(param: offset + index, wanted: contract, args))
+                }
+            }
+        }
+    }
+    witnesses
+}
+
+/// `resource` on a parameter that takes any type already, and a written `Copy`.
+fn spelling(d: inout Declarer, s: Syntax, param: NodeId, allowed: Bool) {
+    let name = generic_name(s, param)
+    if !allowed {
+        for at in view.tokens_of(s, param) {
+            if s.tokens.kinds[at] == Resource {
+                let marker = view.word_at(s, at)
+                complain_fixed(
+                    &d,
+                    "resource-type-parameter",
+                    marker.start,
+                    marker.end,
+                    "a struct's, an enum's or an interface's parameter takes any type already, and its structure decides whether the whole is linear",
+                    report.replace("remove `resource`", marker.start, name.start, ""),
+                )
+            }
+        }
+    }
+    let bounds = view
+        .children(s, param)
+        .filter(fn(bound) { is_type(view.kind(s, bound)) })
+    let linear = view.has_token(s, param, Resource)
+    for index in 0..bounds.len() {
+        let bound = bounds[index]
+        let written = written_trait(s, bound)
+        if written == 0 {
+            continue
+        }
+        let start = view.start(s, bound)
+        let end = view.end(s, bound)
+        if written == world.copy {
+            let (from, to) = if index > 0 {
+                (view.end(s, bounds[index - 1]), end)
+            } else if bounds.len() > 1 {
+                (start, view.start(s, bounds[1]))
+            } else {
+                (name.end, end)
+            }
+            complain_fixed(
+                &d,
+                "copy-bound",
+                start,
+                end,
+                "`Copy` is not written: a function's or a conformance's `<T>` is copyable already, and a type's parameter is whatever its argument is",
+                report.replace("remove the `Copy` bound", from, to, ""),
+            )
+        } else if linear && world.closed(written) & world.copy != 0 {
+            let trait_name = world.trait_names(written)[0]
+            complain_fixed(
+                &d,
+                "resource-with-copy-bound",
+                start,
+                end,
+                "`{trait_name}` holds only for copyable types, so `{name.text}` cannot be both `resource` and `{trait_name}`",
+                report.suggest("remove `resource`, or remove the bound", []),
+            )
+        }
+    }
+}
+
+fn complain_fixed(
+    d: inout Declarer,
+    code: String,
+    start: Int,
+    end: Int,
+    message: String,
+    fix: report.FixIt,
+) {
+    d.diagnostics[d.at].push(report.error(code, start, end, message).with_fix(fix))
+}
+
+fn written_bound(
+    d: inout Declarer,
+    s: Syntax,
+    bound: NodeId,
+    allowed: Bool,
+    reading: Reading,
+) -> (Int, List<TypeId>)? {
+    let start = view.start(s, bound)
+    let end = view.end(s, bound)
+    if view.kind(s, bound) == ErrorTree {
+        return None
+    }
+    if view.kind(s, bound) != PathType {
+        not_a_bound(&d, start, end)
+        return None
+    }
+    if written_trait(s, bound) != 0 {
+        return None
+    }
+    let segments = view.words(s, bound)
+    let contract = match named_bound(d, reading.module, segments) {
+        Some(Contract(contract)) => contract
+        Some(other) => {
+            report_bound_name(&d, other, segments, start, end, true)
+            return None
+        }
+        None => {
+            not_a_bound(&d, start, end)
+            return None
+        }
+    }
+    if !allowed {
+        complain(
+            &d,
+            "interface-bound-place",
+            start,
+            end,
+            "an interface bound goes on a function's or a conformance's type parameter, where a call can go through it; a type's or an interface's own parameters take derived traits only",
+        )
+        return None
+    }
+    match interface_arguments(&d, s, bound, contract, reading) {
+        Some(args) => Some((contract, args))
+        None => None
+    }
+}
+
+fn not_a_bound(d: inout Declarer, start: Int, end: Int) {
+    complain(
+        &d,
+        "unknown-trait",
+        start,
+        end,
+        "a bound names a derived trait or an interface, as `Name` or `module.Name`",
+    )
+}
+
+fn named_bound(d: Declarer, module: Int, segments: List<Word>) -> Named? {
+    if segments.len() == 1 {
+        let name = segments[0].text
+        if let Some(id) = d.world.modules[module].interfaces[name] {
+            return Some(Contract(id))
+        }
+        if prelude_interface(d.world, name) {
+            if let Some(id) = d.world.modules[d.world.prelude].interfaces[name] {
+                return Some(Contract(id))
+            }
+        }
+        if world.trait_bit(name) != 0 {
+            return Some(Derived)
+        }
+        if world.is_reserved_type_name(name)
+            || d.world.modules[module].types.contains_key(name) {
+            return Some(Kind)
+        }
+        return Some(Absent)
+    }
+    if segments.len() != 2 {
+        return None
+    }
+    let target = match d.world.modules[module].imports[segments[0].text] {
+        Some(target) => target
+        None => return Some(NoModule)
+    }
+    let name = segments[1].text
+    match d.world.modules[target].interfaces[name] {
+        Some(id) if d.world.interfaces[id].module == target => {
+            if d.world.interfaces[id].public { Some(Contract(id)) } else { Some(Private) }
+        }
+        _ => {
+            if d.world.modules[target].types.contains_key(name) {
+                Some(Kind)
+            } else {
+                Some(Absent)
+            }
+        }
+    }
+}
+
+/// What a bound (`as_bound`) or a conformance's interface is told when it names no interface.
+fn report_bound_name(
+    d: inout Declarer,
+    found: Named,
+    segments: List<Word>,
+    start: Int,
+    end: Int,
+    as_bound: Bool,
+) {
+    let path = segments.map(fn(word) { word.text }).join(".")
+    let (code, message) = match found {
+        Private => ("private-item", "`{path}` is private: mark it `pub` to use it here")
+        Derived => {
+            if as_bound {
+                ("type-arity", "`{path}` is a derived trait and takes no type arguments")
+            } else {
+                (
+                    "not-an-interface",
+                    "`{path}` is a derived trait, which a type has structurally: no conformance supplies it",
+                )
+            }
+        }
+        Kind => {
+            if as_bound {
+                (
+                    "not-an-interface",
+                    "`{path}` is a type, not an interface: a bound names a derived trait or an interface",
+                )
+            } else {
+                (
+                    "not-an-interface",
+                    "`{path}` is a type, not an interface: `conform` names an interface after `to`",
+                )
+            }
+        }
+        NoModule => ("unknown-module", "`{segments[0].text}` is not an imported module")
+        _ => {
+            if as_bound {
+                (
+                    "unknown-trait",
+                    "no trait or interface `{path}`: a bound names one of the derived traits Show, Eq, Ord, Hash, and Transfer, and a program declares an interface with `interface`",
+                )
+            } else {
+                ("unknown-trait", "no interface `{path}` is declared or imported here")
+            }
+        }
+    }
+    complain(&d, code, start, end, message)
+}
+
+/// An interface's written arguments lowered, when they fit it, each held to its parameter's bounds.
+fn interface_arguments(
+    d: inout Declarer,
+    s: Syntax,
+    written: NodeId,
+    contract: Int,
+    reading: Reading,
+) -> List<TypeId>? {
+    var args = List<TypeId>()
+    if let Some(list) = view.child(s, written, TypeArgList) {
+        for arg in view.children(s, list) {
+            if is_type(view.kind(s, arg)) {
+                args.push(lower_type(&d, s, arg, reading))
+            }
+        }
+    }
+    let declared = d.world.interfaces[contract]
+    let start = view.start(s, written)
+    let end = view.end(s, written)
+    if !arity(&d, args.len(), declared.generics.names.len(), declared.name, start, end) {
+        return None
+    }
+    for at in 0..args.len() {
+        let wanted = declared.generics.bounds.get(at) ?? 0
+        for bit in [
+            world.show,
+            world.eq,
+            world.ord,
+            world.hash,
+            world.transfer,
+            world.copy,
+        ] {
+            if wanted & bit != 0 {
+                postpone(&d, Needs(args[at], bit, declared.name), reading, start, end)
+            }
+        }
+    }
+    Some(args)
+}
+
+fn report_missing_implementations(d: inout Declarer, conformance: Int) {
+    let found = d.world.conformances[conformance]
+    let contract = match found.conformed {
+        Some(contract) => d.world.interfaces[contract]
+        None => return
+    }
+    for index in 0..found.implementations.len() {
+        if found.implementations[index].is_none() {
+            complain(
+                &d,
+                "missing-requirement",
+                found.start,
+                found.end,
+                "this conformance supplies no `{contract.requirements[index].name}`, which `{contract.name}` requires: write it in the block with the requirement's signature, `Self` read as the conforming type",
+            )
+        }
+    }
+}
+
+fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
+    var found = List<Int>()
+    for path in view.children_of(s, clause, EffectPath) {
+        let segments = view.words(s, path).map(fn(word) { word.text })
+        let text = segments.join(".")
+        match resolve_effect(d.world, module, segments) {
+            Some(id) => {
+                let known = d.world.effects[id]
+                if known.owner >= 0 && known.owner != module && !known.public {
+                    let owner = d.world.modules[known.owner].name
+                    complain(
+                        &d,
+                        "private-effect",
+                        view.start(s, path),
+                        view.end(s, path),
+                        "effect `{text}` is private to module `{owner}`: mark it `pub effect {known.path}` there to use it here",
+                    )
+                } else if !found.contains(id) {
+                    found.push(id)
+                }
+            }
+            None =>
+                complain(
+                    &d,
+                    "unknown-effect",
+                    view.start(s, path),
+                    view.end(s, path),
+                    "no effect `{text}` is declared: an effect is declared by the module that owns its primitives, with `effect {text}`",
+                )
+        }
+    }
+    found.sorted()
+}
+
+fn resolve_effect(found: World, module: Int, segments: List<String>) -> Int? {
+    let text = segments.join(".")
+    if let Some(local) = world.effect_named(found, text, module) {
+        return Some(local)
+    }
+    if segments.len() > 1 {
+        if let Some(target) = found.modules[module].imports[segments[0]] {
+            var rest = List<String>()
+            for at in 1..segments.len() {
+                rest.push(segments[at])
+            }
+            if target < found.hosts {
+                if let Some(id) = world.effect_named(
+                    found,
+                    "{found.modules[target].name}.{rest.join(".")}",
+                    -1,
+                ) {
+                    return Some(id)
+                }
+            } else if let Some(id) = world.effect_named(found, rest.join("."), target) {
+                return Some(id)
+            }
+        }
+    }
+    world.effect_named(found, text, -1)
+}
+
+fn lower_type(d: inout Declarer, s: Syntax, node: NodeId, reading: Reading) -> TypeId {
+    match view.kind(s, node) {
+        PathType => {
+            var args = List<TypeId>()
+            if let Some(list) = view.child(s, node, TypeArgList) {
+                for arg in view.children(s, list) {
+                    args.push(lower_type(&d, s, arg, reading))
+                }
+            }
+            lower_path(
+                &d,
+                view.words(s, node),
+                args,
+                view.start(s, node),
+                view.end(s, node),
+                reading,
+            )
+        }
+        TupleType => {
+            var items = List<TypeId>()
+            for item in view.children(s, node) {
+                items.push(lower_type(&d, s, item, reading))
+            }
+            d.world.types.tuple(items)
+        }
+        OptionalType => {
+            let inner = match type_child(s, node) {
+                Some(written) => lower_type(&d, s, written, reading)
+                None => d.world.types.failed()
+            }
+            let option = world.owned_type(d.world, "Option") ?? 0
+            d.world.types.nominal(option, [inner])
+        }
+        FnType => lower_function_type(&d, s, node, reading)
+        _ => d.world.types.failed()
+    }
+}
+
+fn lower_function_type(
+    d: inout Declarer,
+    s: Syntax,
+    node: NodeId,
+    reading: Reading,
+) -> TypeId {
+    var arrow = -1
+    for at in view.tokens_of(s, node) {
+        if s.tokens.kinds[at] == Arrow {
+            arrow = s.tokens.starts[at]
+        }
+    }
+    var params = List<TypeId>()
+    var result: TypeId? = None
+    for part in view.children(s, node) {
+        if !is_type(view.kind(s, part)) {
+            continue
+        }
+        let ty = lower_type(&d, s, part, reading)
+        if arrow >= 0 && view.start(s, part) > arrow {
+            result = Some(ty)
+        } else {
+            params.push(ty)
+        }
+    }
+    let returned = match result {
+        Some(ty) => ty
+        None => d.world.types.unit()
+    }
+    let row = match view.child(s, node, UsesClause) {
+        Some(clause) => Row.Uses(resolve_row(&d, s, clause, reading.module))
+        None => Row.Uses([])
+    }
+    d.world.types.function(params, returned, row)
+}
+
+/// A function type's written row, held to the one spelling a `uses` clause has: sorted, with
+/// an effect and the namespaces it fills rolled up.
+fn resolve_row(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
+    let found = resolve_uses(&d, s, clause, module)
+    let written = view
+        .children_of(s, clause, EffectPath)
+        .map(fn(path) { view.words(s, path).map(fn(word) { word.text }).join(".") })
+        .join(", ")
+    let spelled = found.map(fn(id) { d.world.effects[id].path }).sorted().join(", ")
+    if written != spelled && found.len() != 0 {
+        let shown = if found.len() > 1 { "uses ({spelled})" } else { "uses {spelled}" }
+        complain(
+            &d,
+            "uncanonical-effects",
+            view.start(s, clause),
+            view.end(s, clause),
+            "a row has one spelling, sorted and rolled up: write `{shown}`",
+        )
+    }
+    found
+}
+
+fn arity(
+    d: inout Declarer,
+    actual: Int,
+    expected: Int,
+    name: String,
+    start: Int,
+    end: Int,
+) -> Bool {
+    if actual == expected {
+        return true
+    }
+    let plural = if expected == 1 { "" } else { "s" }
+    let code = d.arity_code
+    complain(
+        &d,
+        code,
+        start,
+        end,
+        "`{name}` takes {expected} type argument{plural}, found {actual}",
+    )
+    false
+}
+
+fn lower_path(
+    d: inout Declarer,
+    segments: List<Word>,
+    args: List<TypeId>,
+    start: Int,
+    end: Int,
+    reading: Reading,
+) -> TypeId {
+    if segments.len() == 1 {
+        return lower_bare(&d, segments[0].text, args, start, end, reading)
+    }
+    if segments.len() != 2 {
+        complain(&d, "unknown-type", start, end, "types are `Name` or `module.Name`")
+        return d.world.types.failed()
+    }
+    let alias = segments[0].text
+    let name = segments[1].text
+    let here = d.world.modules[reading.module]
+    let target = match here.imports[alias] {
+        Some(target) => target
+        None => {
+            if !here.failed.contains(alias) {
+                complain(
+                    &d,
+                    "unknown-module",
+                    start,
+                    end,
+                    "`{alias}` is not an imported module",
+                )
+            }
+            return d.world.types.failed()
+        }
+    }
+    let def = match d.world.modules[target].types[name] {
+        Some(def) if d.world.defs[def].module == target => def
+        _ => {
+            let names_interface = match d.world.modules[target].interfaces[name] {
+                Some(id) => d.world.interfaces[id].module == target
+                None => false
+            }
+            if names_interface {
+                complain(
+                    &d,
+                    "interface-as-type",
+                    start,
+                    end,
+                    "`{alias}.{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
+                )
+            } else {
+                complain(
+                    &d,
+                    "unknown-type",
+                    start,
+                    end,
+                    "no type `{name}` in module `{alias}`",
+                )
+            }
+            return d.world.types.failed()
+        }
+    }
+    if !d.world.defs[def].public {
+        complain(
+            &d,
+            "private-item",
+            start,
+            end,
+            "`{alias}.{name}` is private: mark it `pub` to use it here",
+        )
+    }
+    applied(&d, def, args, start, end, reading)
+}
+
+fn lower_bare(
+    d: inout Declarer,
+    name: String,
+    args: List<TypeId>,
+    start: Int,
+    end: Int,
+    reading: Reading,
+) -> TypeId {
+    if let Some(index) = reading.generics.names.index_of(name) {
+        if args.len() > 0 {
+            complain(
+                &d,
+                "type-arity",
+                start,
+                end,
+                "type parameter `{name}` takes no arguments",
+            )
+        }
+        return d.world.types.intern(Generic(index))
+    }
+    if let Some(shown) = world.scalar(name) {
+        let _ = arity(&d, args.len(), 0, name, start, end)
+        return d.world.types.scalar(shown)
+    }
+    if let Some(def) = world.owned_type(d.world, name) {
+        if !arity(
+            &d,
+            args.len(),
+            d.world.defs[def].generics.names.len(),
+            name,
+            start,
+            end,
+        ) {
+            return d.world.types.failed()
+        }
+        return d.world.types.nominal(def, args)
+    }
+    if let Some(wanted) = world.container_arity(name) {
+        if !arity(&d, args.len(), wanted, name, start, end) {
+            return d.world.types.failed()
+        }
+        match name {
+            "Heap" => postpone(&d, Needs(args[0], world.ord, name), reading, start, end)
+            "Task" | "Channel" =>
+                postpone(&d, Needs(args[0], world.transfer, name), reading, start, end)
+            "Set" => postpone(&d, Hashable(args[0], false), reading, start, end)
+            "Map" => postpone(&d, Hashable(args[0], true), reading, start, end)
+            _ => {}
+        }
+        return d.world.types.container(name, args)
+    }
+    let here = d.world.modules[reading.module]
+    if let Some(def) = here.types[name] {
+        return applied(&d, def, args, start, end, reading)
+    }
+    if here.failed.contains(name) {
+        return d.world.types.failed()
+    }
+    let names_interface =
+        here.interfaces.contains_key(name) || prelude_interface(d.world, name)
+    if !names_interface {
+        if let Some(def) = prelude_type(d.world, name) {
+            return applied(&d, def, args, start, end, reading)
+        }
+        complain(&d, "unknown-type", start, end, "cannot find type `{name}`")
+    } else {
+        complain(
+            &d,
+            "interface-as-type",
+            start,
+            end,
+            "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`",
+        )
+    }
+    d.world.types.failed()
+}
+
+fn prelude_interface(found: World, name: String) -> Bool {
+    if found.prelude < 0 {
+        return false
+    }
+    match found.modules[found.prelude].interfaces[name] {
+        Some(id) => found.interfaces[id].public
+        None => false
+    }
+}
+
+fn prelude_type(found: World, name: String) -> Int? {
+    if found.prelude < 0 {
+        return None
+    }
+    match found.modules[found.prelude].types[name] {
+        Some(def) if found.defs[def].module == found.prelude && found.defs[def].public =>
+            Some(def)
+        _ => None
+    }
+}
+
+/// A declared type applied to its arguments, each held to the bounds its parameter declares.
+fn applied(
+    d: inout Declarer,
+    def: Int,
+    args: List<TypeId>,
+    start: Int,
+    end: Int,
+    reading: Reading,
+) -> TypeId {
+    let declared = d.world.defs[def]
+    for at in 0..args.len() {
+        if at < declared.generics.bounds.len() {
+            let wanted = declared.generics.bounds[at]
+            let implies_copy =
+                wanted & (world.show | world.eq | world.ord | world.hash) != 0
+            for bit in [
+                world.show,
+                world.eq,
+                world.ord,
+                world.hash,
+                world.transfer,
+                world.copy,
+            ] {
+                if wanted & bit != 0 && !(bit == world.copy && implies_copy) {
+                    postpone(&d, Needs(args[at], bit, declared.name), reading, start, end)
+                }
+            }
+        }
+    }
+    if !arity(&d, args.len(), declared.generics.names.len(), declared.name, start, end) {
+        return d.world.types.failed()
+    }
+    d.world.types.nominal(def, args)
+}
+
+fn postpone(d: inout Declarer, pending: Pending, reading: Reading, start: Int, end: Int) {
+    d.checks[d.at].push(Check(pending, generics: reading.generics, start, end))
+}
+
+/// A postponed requirement checked against the derived traits of the finished signatures.
+fn validate(d: inout Declarer, check: Check) {
+    let module = module_of(d, d.at)
+    let bounds = check.generics.bounds
+    let names = check.generics.names
+    match check.pending {
+        Hashable(ty, key) => {
+            let table = table_for(&d, world.hash, module)
+            if traits.holds(d.world, table, ty, bounds) {
+                return
+            }
+            let culprit = traits.blame(&d.world, table, ty, bounds)
+            let shown = d.world.display(names, ty)
+            let blamed = d.world.display(names, culprit)
+            let (code, place, joint, choose) = if key {
+                ("map-key-type", "a map key", ":", "an Int or String key")
+            } else {
+                ("set-element-type", "a set element", ";", "an Int or String element")
+            }
+            let message = match d.world.types.kind(culprit) {
+                Generic(_) =>
+                    "`{shown}` cannot be {place}{joint} `{blamed}` needs a `Hash` bound"
+                Scalar("Float") =>
+                    "`{shown}` cannot be {place}{joint} `Float` is deliberately not hashable; choose {choose}"
+                _ => "`{shown}` cannot be {place}{joint} `{blamed}` has no hash"
+            }
+            complain(&d, code, check.start, check.end, message)
+        }
+        Needs(ty, wanted, owner) => {
+            let table = table_for(&d, wanted, module)
+            if traits.holds(d.world, table, ty, bounds) {
+                return
+            }
+            let shown = d.world.display(names, ty)
+            complain(
+                &d,
+                "missing-bound",
+                check.start,
+                check.end,
+                "`{shown}` must {requirement(wanted)} here: `{owner}` needs it, but it does not",
+            )
+        }
+    }
+}
+
+/// What a type with the trait can do, as the clause after "must".
+fn requirement(wanted: Int) -> String {
+    match wanted {
+        1 => "have a text form"
+        2 => "be compared with `==`"
+        4 => "be ordered"
+        8 => "be a map key"
+        16 => "cross between tasks"
+        _ => "be copied"
+    }
+}
+
+fn table_for(d: inout Declarer, wanted: Int, module: Int) -> traits.Table {
+    if let Some(found) = d.tables[(wanted, module)] {
+        return found
+    }
+    let solved = traits.solve(d.world, wanted, module)
+    d.tables[(wanted, module)] = solved
+    solved
+}
+
+/// One derived `conform` block and the type it is written for.
+struct Candidate {
+    module: Int
+    def: Int
+    block: NodeId
+    syntax: Syntax
+}
+
+/// The JSON codecs lowering derived, registered for every type whose parts all have one: a
+/// conformance is kept only while each field or payload entails `Json` under its bounds.
+fn derive_codecs(d: inout Declarer, json: Int) {
+    let contract = match d.world.modules[json].interfaces["Json"] {
+        Some(id) if d.world.interfaces[id].module == json => id
+        _ => return
+    }
+    var candidates = List<Candidate>()
+    for index in 0..d.units.len() {
+        let module = module_of(d, index)
+        if d.units[index].key.package == "std" || module == json {
+            continue
+        }
+        let derived = match d.units[index].regions.get(1) {
+            Some(derived) => derived
+            None => continue
+        }
+        for block in view.children_of(derived, derived.tree.root(), ConformItem) {
+            let name = match view.child(derived, block, ConformTarget) {
+                Some(target) =>
+                    (
+                        view.words(derived, target).get(0)
+                            ?? Word(text: "", start: 0, end: 0)
+                    ).text
+                None => continue
+            }
+            let def = match d.world.modules[module].types[name] {
+                Some(def) if d.world.defs[def].module == module => def
+                _ => continue
+            }
+            if candidates.any(fn(candidate) { candidate.def == def }) {
+                continue
+            }
+            candidates.push(Candidate(module, def, block, syntax: derived))
+        }
+    }
+    let first = d.world.conformances.len()
+    let count = d.world.interfaces[contract].requirements.len()
+    for candidate in candidates {
+        let def = d.world.defs[candidate.def]
+        let names = def.generics.names
+        var params = List<TypeId>()
+        var witnesses = List<Witness>()
+        for param in 0..names.len() {
+            params.push(d.world.types.intern(Generic(param)))
+            witnesses.push(Witness(param, wanted: contract, args: []))
+        }
+        let bounds = def.generics.bounds.map(fn(bits) { world.closed(bits | world.copy) })
+        var implementations = List<Int?>()
+        for _ in 0..count {
+            implementations.push(None)
+        }
+        let target = d.world.types.nominal(candidate.def, params)
+        d
+            .world
+            .conformances
+            .push(
+                Conformance(
+                    module: candidate.module,
+                    start: def.start,
+                    end: def.end,
+                    generics: Generics(names, bounds, witnesses),
+                    target: Some(target),
+                    conformed: Some(contract),
+                    args: [],
+                    implementations,
+                ),
+            )
+    }
+    loop {
+        var changed = false
+        for index in first..d.world.conformances.len() {
+            if d.world.conformances[index].target.is_some()
+                && !parts_have_codecs(&d, index, contract) {
+                d.world.conformances[index].target = None
+                changed = true
+            }
+        }
+        if !changed {
+            break
+        }
+    }
+    var kept = List<(Conformance, Candidate)>()
+    for offset in 0..candidates.len() {
+        let info = d.world.conformances[first + offset]
+        if info.target.is_some() {
+            kept.push((info, candidates[offset]))
+        }
+    }
+    d.world.conformances.truncate(first)
+    for (info, candidate) in kept {
+        let id = d.world.conformances.len()
+        d.world.conformances.push(info)
+        codec_functions(&d, id, candidate, contract)
+    }
+}
+
+fn parts_have_codecs(d: inout Declarer, index: Int, contract: Int) -> Bool {
+    let info = d.world.conformances[index]
+    let held = entail.Scope(
+        bounds: info.generics.bounds,
+        witnesses: info.generics.witnesses,
+    )
+    let def = match info.target {
+        Some(target) => {
+            match d.world.types.kind(target) {
+                Nominal(def, _) => d.world.defs[def]
+                _ => return false
+            }
+        }
+        None => return false
+    }
+    var parts = def.fields.map(fn(field) { field.ty })
+    for variant in def.variants {
+        parts.extend(variant.payload)
+    }
+    for part in parts {
+        if entail.entails(&d.world, part, contract, [], held) != Holds {
+            return false
+        }
+    }
+    true
+}
+
+/// The functions of a derived block, each with its requirement's signature read for the
+/// conforming type.
+fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: Int) {
+    let info = d.world.conformances[id]
+    let substitution = match info.target {
+        Some(target) => [target]
+        None => []
+    }
+    let requirements = d.world.interfaces[contract].requirements
+    for member in view.children_of(candidate.syntax, candidate.block, FnItem) {
+        let name = item_name(candidate.syntax, member).text
+        let index = match requirements
+            .map(fn(requirement) { requirement.name })
+            .index_of(name) {
+            Some(index) => index
+            None => continue
+        }
+        let wanted = requirements[index].signature
+        var params = List<Param>()
+        for param in wanted.params {
+            let ty = d.world.types.instantiate(param.ty, substitution)
+            params.push(
+                Param(..param, ty, default: false, start: info.start, end: info.end),
+            )
+        }
+        let result = d.world.types.instantiate(wanted.result, substitution)
+        d.world.conformances[id].implementations[index] = Some(d.world.fns.len())
+        d
+            .world
+            .fns
+            .push(
+                Function(
+                    name,
+                    module: candidate.module,
+                    name_start: info.start,
+                    name_end: info.end,
+                    start: info.start,
+                    end: info.end,
+                    conformance: Some(id),
+                    generics: info.generics,
+                    signature: Signature(params, result, effects: []),
+                    public: false,
+                ),
+            )
+    }
+}
+
+/// Whether the prelude has a built-in function by this name that a variant could take.
+fn builtin_value(name: String) -> Bool {
+    [
+        "List",
+        "Map",
+        "Set",
+        "Deque",
+        "Heap",
+        "Float",
+        "Int",
+        "Int8",
+        "Int16",
+        "Int32",
+        "Int128",
+        "Uint8",
+        "Uint16",
+        "Uint32",
+        "Uint64",
+        "Uint128",
+        "Float32",
+        "Float64",
+        "Bytes",
+    ].contains(name)
+}

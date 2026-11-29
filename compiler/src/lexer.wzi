@@ -597,7 +597,7 @@ fn unicode_escape(lx: inout Lexer, start: Int) {
 }
 
 /// What a hidden character is and does; zero-width joiners stay out, since emoji and Persian need them.
-fn hidden(code: Int) -> (String, String)? {
+pub fn hidden(code: Int) -> (String, String)? {
     let nothing = "renders as nothing"
     if (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) {
         Some(("a bidirectional control character", "reorders the text around it"))

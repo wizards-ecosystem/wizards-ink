@@ -1,0 +1,260 @@
+// The derived traits: a type has one exactly when everything it is made of has it. Each definition
+// gets a formula, never or the parameters it waits on, solved as the greatest fixed point over
+// every definition at once, since a definition may hold itself.
+
+import types
+import types.Type
+import types.TypeId
+import world
+import world.DefKind
+import world.World
+
+/// Never, or holds when each listed parameter's argument does.
+pub struct Formula {
+    never: Bool
+    params: List<Int>
+}
+
+/// One trait's formulas for every definition, as seen from one module.
+pub struct Table {
+    wanted: Int
+    from: Int
+    defs: List<Formula>
+}
+
+fn holds_always() -> Formula {
+    Formula(never: false, params: [])
+}
+
+fn fails() -> Formula {
+    Formula(never: true, params: [])
+}
+
+/// What an opaque type shows outside its module: copyable exactly when its arguments are.
+fn every_param(count: Int) -> Formula {
+    var params = List<Int>()
+    for index in 0..count {
+        params.push(index)
+    }
+    Formula(never: false, params)
+}
+
+fn both(left: Formula, right: Formula) -> Formula {
+    if left.never || right.never {
+        return fails()
+    }
+    var params = left.params
+    for param in right.params {
+        if !params.contains(param) {
+            params.push(param)
+        }
+    }
+    Formula(never: false, params: params.sorted())
+}
+
+pub fn solve(found: World, wanted: Int, from: Int) -> Table {
+    var table = Table(wanted, from, defs: found.defs.map(fn(_) { holds_always() }))
+    loop {
+        var changed = false
+        for index in 0..found.defs.len() {
+            let next = definition(found, table, index)
+            if next != table.defs[index] {
+                table.defs[index] = next
+                changed = true
+            }
+        }
+        if !changed {
+            return table
+        }
+    }
+}
+
+fn definition(found: World, table: Table, index: Int) -> Formula {
+    let def = found.defs[index]
+    let wanted = table.wanted
+    if def.sealed && def.module != table.from {
+        if def.outside & wanted != 0 {
+            return holds_always()
+        }
+        if wanted == world.copy && def.kind != ResourceDef && !def.affine {
+            return every_param(def.generics.names.len())
+        }
+        return fails()
+    }
+    if def.kind == ResourceDef && wanted != world.transfer {
+        return fails()
+    }
+    var next = holds_always()
+    for field in def.fields {
+        next = both(next, of(found, table, field.ty))
+    }
+    for variant in def.variants {
+        for ty in variant.payload {
+            next = both(next, of(found, table, ty))
+        }
+    }
+    next
+}
+
+fn of(found: World, table: Table, ty: TypeId) -> Formula {
+    let wanted = table.wanted
+    match found.types.kind(ty) {
+        Scalar(name) => {
+            let lacks = match name {
+                "Float" => wanted == world.hash
+                "Float32" | "Float64" => wanted & (world.eq | world.ord | world.hash) != 0
+                _ => false
+            }
+            if lacks { fails() } else { holds_always() }
+        }
+        Generic(index) => Formula(never: false, params: [index])
+        Tuple(parts) => all_of(found, table, found.types.items(parts))
+        Callable(_, _, _) => if wanted == world.copy { holds_always() } else { fails() }
+        Container(name, parts) => {
+            let items = found.types.items(parts)
+            match name {
+                "Task" => {
+                    if wanted == world.copy {
+                        of(found, table, items[0])
+                    } else {
+                        fails()
+                    }
+                }
+                "Channel" => if wanted == world.copy { holds_always() } else { fails() }
+                "Map" | "Set" if wanted == world.ord => fails()
+                "Heap" if wanted == world.ord || wanted == world.hash => fails()
+                _ => all_of(found, table, items)
+            }
+        }
+        Nominal(def, parts) => {
+            let formula = table.defs[def]
+            if formula.never {
+                return fails()
+            }
+            let args = found.types.items(parts)
+            var next = holds_always()
+            for param in formula.params {
+                if let Some(arg) = args.get(param) {
+                    next = both(next, of(found, table, arg))
+                }
+            }
+            next
+        }
+        _ => holds_always()
+    }
+}
+
+fn all_of(found: World, table: Table, items: List<TypeId>) -> Formula {
+    var next = holds_always()
+    for item in items {
+        next = both(next, of(found, table, item))
+    }
+    next
+}
+
+/// Whether `ty` has the table's trait where the type parameters have `bounds`.
+pub fn holds(found: World, table: Table, ty: TypeId, bounds: List<Int>) -> Bool {
+    let formula = of(found, table, ty)
+    if formula.never {
+        return false
+    }
+    for param in formula.params {
+        if (bounds.get(param) ?? 0) & table.wanted == 0 {
+            return false
+        }
+    }
+    true
+}
+
+/// The part of `ty` that lacks the trait, found by following the first failing part down; a
+/// definition met twice is its own culprit.
+pub fn blame(found: inout World, table: Table, ty: TypeId, bounds: List<Int>) -> TypeId {
+    var seen = Set<Int>()
+    var at = ty
+    loop {
+        if let Nominal(def, _) = found.types.kind(at) {
+            if seen.contains(def) {
+                return at
+            }
+            seen.add(def)
+        }
+        match failing_part(&found, table, at, bounds) {
+            Some(next) => {
+                at = next
+            }
+            None => return at
+        }
+    }
+}
+
+fn failing_part(
+    found: inout World,
+    table: Table,
+    ty: TypeId,
+    bounds: List<Int>,
+) -> TypeId? {
+    let wanted = table.wanted
+    match found.types.kind(ty) {
+        Container(name, parts) => {
+            let items = found.types.items(parts)
+            match name {
+                "List" | "Deque" => Some(items[0])
+                "Heap" => {
+                    if (wanted != world.ord && wanted != world.hash)
+                        || !holds(found, table, items[0], bounds) {
+                        Some(items[0])
+                    } else {
+                        None
+                    }
+                }
+                "Set" => {
+                    if wanted != world.ord || !holds(found, table, items[0], bounds) {
+                        Some(items[0])
+                    } else {
+                        None
+                    }
+                }
+                "Map" => {
+                    let key_fails = !holds(found, table, items[0], bounds)
+                    if wanted != world.ord {
+                        Some(if key_fails { items[0] } else { items[1] })
+                    } else if key_fails {
+                        Some(items[0])
+                    } else if !holds(found, table, items[1], bounds) {
+                        Some(items[1])
+                    } else {
+                        None
+                    }
+                }
+                _ => None
+            }
+        }
+        Tuple(parts) => {
+            for part in found.types.items(parts) {
+                if !holds(found, table, part, bounds) {
+                    return Some(part)
+                }
+            }
+            None
+        }
+        Nominal(def, parts) => {
+            let info = found.defs[def]
+            if info.sealed && info.module != table.from {
+                return None
+            }
+            let args = found.types.items(parts)
+            var members = info.fields.map(fn(field) { field.ty })
+            for variant in info.variants {
+                members.extend(variant.payload)
+            }
+            for member in members {
+                let instance = found.types.instantiate(member, args)
+                if !holds(found, table, instance, bounds) {
+                    return Some(instance)
+                }
+            }
+            None
+        }
+        _ => None
+    }
+}

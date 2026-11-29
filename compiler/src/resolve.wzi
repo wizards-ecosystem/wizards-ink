@@ -10,6 +10,7 @@ import outline.Name
 import outline.Outline
 import report
 import report.Diagnostic
+import world
 
 /// A module by its package's label and its name there; the root package's label is empty and the
 /// standard sources' is `std`.
@@ -31,50 +32,18 @@ pub enum Bound {
     Nothing
 }
 
-/// The program as resolution reads it: every module's outline by key, and, in a package project,
-/// each package's dependencies by key with the label their modules go by.
+/// The program as resolution reads it: every module's outline by key, in a package project each
+/// package's dependencies by key with the label their modules go by, and the names of the
+/// standard modules written in Wizzy, sorted.
 pub struct Program {
     outlines: Map<ModuleKey, Outline>
     packages: Map<String, Map<String, String>>?
+    written: List<String>
 }
 
 pub struct Resolution {
     bound: Map<String, Bound>
     diagnostics: List<Diagnostic>
-}
-
-/// The modules the host provides under `std`, each with the types it declares.
-pub fn host_modules() -> List<(String, List<String>)> {
-    [
-        ("fs", ["Error", "Dir", "File", "Metadata"]),
-        ("env", ["Vars"]),
-        ("io", ["Console"]),
-        ("time", ["Clock"]),
-        ("random", ["Source"]),
-        ("bytes", []),
-        ("num", []),
-        (
-            "process",
-            [
-                "Runner",
-                "Command",
-                "Child",
-                "Pipe",
-                "Identity",
-                "Stdio",
-                "Status",
-                "Liveness",
-                "Error",
-            ],
-        ),
-        ("secrets", ["Source"]),
-        ("net", ["Host", "Listener", "Socket", "Error"]),
-    ]
-}
-
-/// The standard modules written in Wizzy, in the order stage 0 lists them.
-pub fn written_modules() -> List<String> {
-    ["json", "crypto", "http", "date", "unicode", "math"]
 }
 
 pub fn resolve(program: Program, module: ModuleKey) -> Resolution {
@@ -129,7 +98,7 @@ fn bind(found: inout Resolution, alias: Name, target: Bound, program: Program) {
         Item(_, _) | HostType(_, _) => true
         _ => false
     }
-    if names_type && outline.is_reserved_type_name(alias.text) {
+    if names_type && world.is_reserved_type_name(alias.text) {
         let message =
             "`{alias.text}` is a built-in type name, so the import cannot bind it: give the import its own name with `as`"
         found
@@ -153,7 +122,7 @@ fn bind(found: inout Resolution, alias: Name, target: Bound, program: Program) {
                 )
             return
         }
-        if outline.is_trait(alias.text) {
+        if world.trait_bit(alias.text) != 0 {
             let message =
                 "`{alias.text}` is a derived trait, so no interface takes its name, imported or declared: a bound `T: {alias.text}` always means the trait"
             found
@@ -208,8 +177,14 @@ fn target_of(
     match found {
         Module(key) => type_in(program, key, last, entry, &diagnostics)
         Host(host) => {
-            for (name, types) in host_modules() {
-                if name == host && types.contains(last) {
+            for (name, types) in world.host_types() {
+                if name == host
+                    && types.any(
+                        fn(declared) {
+                            let (type_name, _, _) = declared
+                            type_name == last
+                        },
+                    ) {
                     return HostType(host, last)
                 }
             }
@@ -260,25 +235,27 @@ fn module_of(
 ) -> Bound {
     let message = if path.len() == 2 && path[0] == "std" {
         let name = path[1]
-        for (host, _) in host_modules() {
+        for (host, _) in world.host_types() {
             if host == name {
                 return Host(host)
             }
         }
-        if written_modules().contains(name) {
+        if program.written.contains(name) {
             let key = ModuleKey(package: "std", name)
             if program.outlines.contains_key(key) {
                 return Module(key)
             }
             "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
         } else {
-            var all = host_modules().map(
-                fn(host) {
-                    let (name, _) = host
-                    name
-                },
-            )
-            all.extend(written_modules())
+            var all = world
+                .host_types()
+                .map(
+                    fn(host) {
+                        let (name, _) = host
+                        name
+                    },
+                )
+            all.extend(program.written)
             "`std.{name}` does not exist: std has {all.join(", ")}"
         }
     } else if path.len() == 1 {

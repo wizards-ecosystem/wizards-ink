@@ -16,15 +16,15 @@ use super::materialize::record;
 use super::policy::DeclarationPolicy;
 use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 
-/// Every module `import std.<module>` can name: the built-in ones, then the ones written in Wizzy.
+/// Every module `import std.<module>` can name: the built-in ones, then the ones written in Wizzy by
+/// name, as a compiler that only lists the standard sources' directory also writes them.
 struct StdModuleNames<'world>(&'world [ModuleInfo]);
 
 impl fmt::Display for StdModuleNames<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let built_in = self.0.iter().map(|module| module.name.as_str());
-        let written = crate::standard::MODULES
-            .iter()
-            .map(|source| source.imported_name());
+        let mut written = crate::standard::MODULES.map(|source| source.imported_name());
+        written.sort_unstable();
         for (index, name) in built_in.chain(written).enumerate() {
             if index > 0 {
                 formatter.write_str(", ")?;

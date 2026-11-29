@@ -1,0 +1,146 @@
+// Whether a type meets an interface: through the asking generic's own bounds, or through the
+// one conformance for its head, whose own bounds its arguments must meet in turn.
+
+import surface
+import traits
+import types.Type
+import types.TypeId
+import world
+import world.Witness
+import world.World
+
+pub enum Entailment {
+    Holds
+    Missing
+    /// The type already failed; nothing is reported.
+    Unknown
+}
+
+/// The bounds in force where the question is asked.
+pub struct Scope {
+    bounds: List<Int>
+    witnesses: List<Witness>
+}
+
+pub fn entails(
+    found: inout World,
+    ty: TypeId,
+    contract: Int,
+    args: List<TypeId>,
+    held: Scope,
+) -> Entailment {
+    var pending = [(ty, contract, args)]
+    var missing = false
+    var unknown = false
+    while let Some((subject, wanted, wanted_args)) = pending.pop() {
+        match found.types.kind(subject) {
+            Failed => {
+                unknown = true
+            }
+            Generic(param) => {
+                let met = held
+                    .witnesses
+                    .any(
+                        fn(witness) {
+                            witness.param == param && witness.wanted == wanted
+                                && witness.args == wanted_args
+                        },
+                    )
+                if !met {
+                    if wanted_args.any(fn(arg) { found.types.kind(arg) == Failed }) {
+                        unknown = true
+                    } else {
+                        missing = true
+                    }
+                }
+            }
+            _ => {
+                match conformance_for(&found, subject, wanted, wanted_args, held) {
+                    Some(id) => {
+                        let actual = arguments_of(found, subject)
+                        let witnesses = found.conformances[id].generics.witnesses
+                        for witness in witnesses.reversed() {
+                            let next = actual.get(witness.param) ?? found.types.failed()
+                            let next_args = witness
+                                .args
+                                .map(fn(arg) { found.types.instantiate(arg, actual) })
+                            pending.push((next, witness.wanted, next_args))
+                        }
+                    }
+                    None => {
+                        if found.types.kind(subject) == Failed
+                            || wanted_args.any(
+                                fn(arg) { found.types.kind(arg) == Failed },
+                            ) {
+                            unknown = true
+                        } else {
+                            missing = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if unknown { Unknown } else if missing { Missing } else { Holds }
+}
+
+/// A type's arguments as its head's conformance reads them.
+pub fn arguments_of(found: World, ty: TypeId) -> List<TypeId> {
+    match found.types.kind(ty) {
+        Container(_, parts) | Nominal(_, parts) => found.types.items(parts)
+        _ => []
+    }
+}
+
+/// The conformance of `ty`'s head to `contract<args>`, its bounds judged where it is declared.
+fn conformance_for(
+    found: inout World,
+    ty: TypeId,
+    contract: Int,
+    args: List<TypeId>,
+    held: Scope,
+) -> Int? {
+    let head = surface.head_of(found, ty)
+    let headed = match head {
+        Scalar(_) | Container(_, _) | Nominal(_, _) => true
+        _ => false
+    }
+    if !headed {
+        return None
+    }
+    let actual = arguments_of(found, ty)
+    for index in 0..found.conformances.len() {
+        let info = found.conformances[index]
+        let same_head = match info.target {
+            Some(target) => surface.head_of(found, target) == head
+            None => false
+        }
+        if !same_head || info.conformed != Some(contract) {
+            continue
+        }
+        let wanted = info.args.map(fn(arg) { found.types.instantiate(arg, actual) })
+        if wanted != args {
+            continue
+        }
+        for at in 0..actual.len() {
+            let bits = info.generics.bounds.get(at) ?? 0
+            for bit in [
+                world.show,
+                world.eq,
+                world.ord,
+                world.hash,
+                world.transfer,
+                world.copy,
+            ] {
+                if bits & bit != 0 {
+                    let table = traits.solve(found, bit, info.module)
+                    if !traits.holds(found, table, actual[at], held.bounds) {
+                        return None
+                    }
+                }
+            }
+        }
+        return Some(index)
+    }
+    None
+}
