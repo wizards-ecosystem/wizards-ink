@@ -600,6 +600,8 @@ pub(crate) struct BuiltinDeclaration {
     pub kind: Builtin,
     pub first_inout: bool,
     pub first_read: bool,
+    /// How many arguments a call passes it.
+    pub params: u32,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.

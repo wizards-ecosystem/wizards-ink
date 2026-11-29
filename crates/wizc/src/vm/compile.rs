@@ -495,6 +495,7 @@ fn new_compiler<'checked>(
                     kind: builtin.kind,
                     first_inout: builtin.first_inout,
                     first_read: builtin.first_read,
+                    params: builtin.params.len() as u32,
                 })
                 .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),

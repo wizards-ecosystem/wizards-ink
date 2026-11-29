@@ -273,3 +273,64 @@ fn a_call_window_past_the_register_range_is_refused() {
         "an operand window fits the register frame"
     );
 }
+
+#[test]
+fn refuses_what_an_engine_would_trust() {
+    const SOURCE: &str = "struct P {\n    a: Int\n    b: Int\n}\n\nfn main() uses io {\n    let p = P(a: 1, b: 2)\n    var x = 1.5\n    while x < 3.0 {\n        x = x + 1.0\n    }\n    print(\"{p.a} {x}\")\n}\n";
+    type Change = fn(&mut Body);
+    let cases: &[(Change, &str)] = &[
+        (
+            |body| {
+                for op in &mut body.code {
+                    if let Op::Float(dst, _) = *op {
+                        *op = Op::Float(dst, f64::NAN);
+                    }
+                }
+            },
+            "a Float literal is finite",
+        ),
+        (
+            |body| {
+                let end = body.code.len() as u32;
+                for op in &mut body.code {
+                    if let Op::Jump(_) = *op {
+                        *op = Op::Jump(end);
+                    }
+                }
+            },
+            "a branch names an instruction",
+        ),
+        (
+            |body| {
+                for op in &mut body.code {
+                    if let Op::Call(dst, callee @ Callee::Builtin(_), start, count, writebacks) =
+                        *op
+                    {
+                        *op = Op::Call(dst, callee, start, count - 1, writebacks);
+                    }
+                }
+            },
+            "a builtin call supplies every parameter",
+        ),
+        (
+            |body| {
+                for op in &mut body.code {
+                    if let Op::Call(dst, callee @ Callee::Struct(_), start, count, writebacks) = *op
+                    {
+                        *op = Op::Call(dst, callee, start, count - 1, writebacks);
+                    }
+                }
+            },
+            "a struct constructor supplies every field",
+        ),
+    ];
+    for &(change, invariant) in cases {
+        let mut changed = compile_source(SOURCE);
+        assert_eq!(verify_program(&changed), Ok(()));
+        let main = (0..changed.bodies().len())
+            .find(|index| changed.bodies[*index].name == "main")
+            .unwrap();
+        change(&mut changed.bodies[main]);
+        assert_eq!(refused(&changed), invariant);
+    }
+}

@@ -24,7 +24,8 @@
 //! Every program reaches the VM through its WIR-M image. A sample of the run programs, and every one in the soak, must
 //! compile to the same image twice, a project's second time from another checkout. Likewise a sample's `main` must run
 //! alike with frame reuse off and as unoptimized native code, and a sample of the concurrent programs must hold
-//! under PCT schedules: no host panic, nothing left open or live that the FIFO run does not leave, and an exact replay.
+//! under FIFO and PCT schedules: no internal error, no deadlock its recorded run lacks, nothing left open or live, and
+//! an exact replay.
 //!
 //! Core (`docs/formal/core.md`) is held three ways. An exhaustive match names, for every variant of every AST enum,
 //! the rules that give it meaning, and each rule it names must be written in a passing program. Every id of

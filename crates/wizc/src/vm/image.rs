@@ -131,6 +131,7 @@ fn catalogue() -> &'static Catalogue {
                     kind: builtin.kind,
                     first_inout: builtin.first_inout,
                     first_read: builtin.first_read,
+                    params: builtin.params.len() as u32,
                 },
                 name: builtin.name,
             })

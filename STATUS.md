@@ -245,6 +245,9 @@ plugins, and `supervise`.
   the check and the load is excluded only by NTFS refusing to rename a directory that holds an open
   file, which no test exercises.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
+- The WIR-M verifier does not yet check register types: it checks an operand's representation only where it can
+  derive it, so an image from an untrusted source can reach an engine panic or a crash. ADR-0225's gate (its
+  mutate-then-run item) needs this; ADR-0228 is to add a type for every register.
 - No check ties `G-EVIDENCE` and `R-DIRTY` to a test. Only a native library's callbacks reach them, no corpus
   program loads a native library, and the VM records no rule firings, so the corpus's Core gate exempts both.
   `crates/wizc/tests/native_binding.rs` runs those callbacks; weakening it leaves the gate green.

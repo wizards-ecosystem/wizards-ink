@@ -195,8 +195,8 @@ impl BodyVerifier<'_> {
 
     fn target(&self, target: u32) -> Result<(), ExecutionError> {
         self.site.require(
-            target as usize <= self.body.code.len(),
-            "a branch names an instruction or the body end",
+            (target as usize) < self.body.code.len(),
+            "a branch names an instruction",
         )
     }
 
@@ -548,7 +548,6 @@ impl BodyVerifier<'_> {
         )?;
         match op {
             Op::Int(dst, _)
-            | Op::Float(dst, _)
             | Op::Number(dst, _)
             | Op::Bool(dst, _)
             | Op::Unit(dst)
@@ -560,6 +559,11 @@ impl BodyVerifier<'_> {
             | Op::Release(dst)
             | Op::Return(dst)
             | Op::Panic(dst) => self.reg(dst)?,
+            Op::Float(dst, value) => {
+                self.reg(dst)?;
+                self.site
+                    .require(value.is_finite(), "a Float literal is finite")?;
+            }
             Op::Str(dst, string) => self.reg_and_entry(
                 dst,
                 &self.program.strings,
@@ -759,14 +763,29 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Callee::Builtin(id) => {
-                self.site.get(
+                let declaration = self.site.get(
                     &self.program.builtins,
                     id.0,
                     "a call names an existing builtin",
                 )?;
+                self.site.require(
+                    declaration.params == count,
+                    "a builtin call supplies every parameter",
+                )?;
             }
             Callee::Value(reg) => self.reg(reg)?,
-            Callee::Struct(_) | Callee::Variant(_, _) => {}
+            Callee::Struct(id) => {
+                let info = self.site.get(
+                    &self.program.world.structs,
+                    id.0,
+                    "a constructor names an existing struct",
+                )?;
+                self.site.require(
+                    info.fields.len() == count as usize,
+                    "a struct constructor supplies every field",
+                )?;
+            }
+            Callee::Variant(_, _) => {}
         }
         Ok(())
     }

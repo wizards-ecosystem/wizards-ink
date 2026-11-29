@@ -92,8 +92,8 @@ each program, rewritten with `WIZZY_BLESS=1`; the runner runs every `test` block
 checks that the VM and the native tier agree on each `main`. A sample of the run programs, and all of them in the
 ignored soak run, must also agree with frame reuse off and as unoptimized native code, the configuration differential
 of Csmith (Yang et al., PLDI 2011) and wasmtime's fuzzing. Each sampled concurrent program also runs under PCT
-schedules (Burckhardt et al., ASPLOS 2010), which may change its output but must not panic the host, leave a file,
-host operation or heap node the FIFO run does not, or fail to replay. A sampled program with a statement its recorded
+schedules (Burckhardt et al., ASPLOS 2010), which may change its output but must end with no internal error and no
+deadlock its recorded run lacks, leave no file open, host operation outstanding or heap node live, and replay. A sampled program with a statement its recorded
 run never reaches, as a probe that would panic there shows, must give the same output with that statement deleted
 (equivalence modulo inputs, Le, Afshari and Su, PLDI 2014). Each accepted program also gets one violation of an
 effect, a capability crossing, an exclusivity or a linearity rule written in at a site it has, which the checker must
