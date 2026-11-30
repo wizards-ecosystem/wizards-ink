@@ -1,0 +1,1 @@
+unknown-package-field: wzi.toml:5:1: unknown table `wobble`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]`, `[policy]`, `[audit]`, `[plugin]` and `[build.<step>]`

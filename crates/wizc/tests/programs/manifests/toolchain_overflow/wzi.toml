@@ -1,0 +1,4 @@
+[package]
+name = "toolchain_overflow"
+version = "0.1.0"
+toolchain = "99999999999999999999.0.0"

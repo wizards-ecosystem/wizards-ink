@@ -1,0 +1,8 @@
+[package]
+name = "multiline_array"
+version = "0.1.0"
+
+[audit]
+opaque-native = [
+    "a.b",
+]

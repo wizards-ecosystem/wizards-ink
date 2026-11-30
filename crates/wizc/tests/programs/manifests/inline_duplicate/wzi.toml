@@ -1,0 +1,6 @@
+[package]
+name = "inline_duplicate"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "vendor/a", path = "vendor/b" }

@@ -1,150 +1,230 @@
-// The part of TOML a package file and a lock are written in: `[table]`, `[dotted.table]` and `[[array]]` headers,
-// `key = value` lines, and values that are strings, booleans, arrays and inline tables.
+// The grammar a package file and a lock are written in, as stage 0 reads it: one header or
+// `key = value` entry a line, `[table]`, `[dotted.table]` and `[[array]]` headers, and values that
+// are strings, booleans, arrays and inline tables, an array nesting only inside an inline table.
+
+/// A line and a column, both counted from 1, the column in characters.
+pub struct Pos {
+    line: Int
+    column: Int
+}
 
 pub enum Value {
     Text(String)
     Flag(Bool)
-    Items(List<Value>)
-    Table(Map<String, Value>)
+    Items(List<Item>)
+    Table(List<Entry>)
 }
 
-/// One header's entries; the entries before any header are a section named "".
+pub struct Item {
+    at: Pos
+    value: Value
+}
+
+pub struct Entry {
+    key: String
+    at: Pos
+    value_at: Pos
+    value: Value
+}
+
 pub struct Section {
     name: String
     repeated: Bool
-    entries: Map<String, Value>
-    /// Where each entry's value starts, as a line and a column from 1.
-    positions: Map<String, (Int, Int)>
+    at: Pos
+    entries: List<Entry>
 }
 
-pub struct Reader {
+/// The entries before any header, then each header's section in the order written.
+pub struct Document {
+    root: List<Entry>
+    sections: List<Section>
+}
+
+pub struct Failure {
+    at: Pos
+    why: String
+}
+
+let max_file_bytes = 1048576
+
+let max_string_bytes = 4096
+
+let max_elements = 256
+
+/// One line of the document being read: `at` moves from `start` to `end`, the line's last byte
+/// before its break; `column` is the column of `counted`, so positions are counted once.
+struct Cursor {
+    text: String
     bytes: Bytes
-    at: Int
     line: Int
-    line_start: Int
+    start: Int
+    end: Int
+    at: Int
+    counted: Int
+    column: Int
 }
 
-/// The sections of a document in order, or the line and the reason it does not read.
-pub fn read(text: String) -> Result<List<Section>, (Int, String)> {
-    var r = Reader(bytes: text.encode_utf8(), at: 0, line: 1, line_start: 0)
-    var sections = [
-        Section(
-            name: "",
-            repeated: false,
-            entries: Map<String, Value>(),
-            positions: Map<String, (Int, Int)>(),
-        ),
-    ]
-    while r.at < r.bytes.len() {
-        space(&r)
-        if r.at >= r.bytes.len() {
-            break
+pub fn read(text: String) -> Result<Document, Failure> {
+    let bytes = text.encode_utf8()
+    if bytes.len() > max_file_bytes {
+        return Err(
+            Failure(
+                at: Pos(line: 1, column: 1),
+                why: "a package file is at most {max_file_bytes} bytes",
+            ),
+        )
+    }
+    var c = Cursor(text, bytes, line: 0, start: 0, end: 0, at: 0, counted: 0, column: 1)
+    var doc = Document(root: [], sections: [])
+    var tables = Map<String, Bool>()
+    var start = 0
+    loop {
+        var stop = start
+        while stop < bytes.len() && bytes[stop] != 0x0a {
+            stop += 1
         }
-        let byte = r.bytes[r.at]
-        if byte == 0x0a {
-            r.at += 1
-            r.line += 1
-            r.line_start = r.at
-        } else if byte == 0x23 {
-            skip_comment(&r)
-        } else if byte == 0x5b {
-            r.at += 1
-            let repeated = r.at < r.bytes.len() && r.bytes[r.at] == 0x5b
-            if repeated {
-                r.at += 1
+        c.line += 1
+        c.start = start
+        c.at = start
+        c.counted = start
+        c.column = 1
+        c.end = if stop > start && bytes[stop - 1] == 0x0d { stop - 1 } else { stop }
+        try read_line(&c, &doc, &tables)
+        if stop == bytes.len() {
+            return Ok(doc)
+        }
+        start = stop + 1
+    }
+}
+
+fn read_line(
+    c: inout Cursor,
+    doc: inout Document,
+    tables: inout Map<String, Bool>,
+) -> Result<(), Failure> {
+    skip_space(&c)
+    match peek(c) {
+        None | Some(0x23) => Ok(())
+        Some(0x5b) => {
+            let section = try header(&c)
+            if let Some(repeated) = tables[section.name] {
+                if !section.repeated || !repeated {
+                    return Err(
+                        Failure(
+                            at: section.at,
+                            why: "`{section.name}` is already a table",
+                        ),
+                    )
+                }
             }
-            var parts = [try key(&r)]
-            space(&r)
-            while r.at < r.bytes.len() && r.bytes[r.at] == 0x2e {
-                r.at += 1
-                parts.push(try key(&r))
-                space(&r)
+            tables[section.name] = section.repeated
+            doc.sections.push(section)
+            end_of_line(&c)
+        }
+        _ => {
+            let found = try entry(&c, 0)
+            try end_of_line(&c)
+            let last = doc.sections.len() - 1
+            if last < 0 {
+                doc.root.push(found)
+            } else {
+                doc.sections[last].entries.push(found)
             }
-            let name = parts.join(".")
-            try expect(&r, 0x5d)
-            if repeated {
-                try expect(&r, 0x5d)
-            }
-            sections.push(
-                Section(
-                    name,
-                    repeated,
-                    entries: Map<String, Value>(),
-                    positions: Map<String, (Int, Int)>(),
-                ),
-            )
-            try end_of_line(&r)
-        } else {
-            let name = try key(&r)
-            space(&r)
-            try expect(&r, 0x3d)
-            space(&r)
-            let position = (r.line, r.at - r.line_start + 1)
-            let found = try value(&r)
-            let last = sections.len() - 1
-            if sections[last].entries.contains_key(name) {
-                return Err((r.line, "`{name}` is written twice"))
-            }
-            sections[last].entries[name] = found
-            sections[last].positions[name] = position
-            try end_of_line(&r)
+            Ok(())
         }
     }
-    Ok(sections)
 }
 
-fn space(r: inout Reader) {
-    while r.at < r.bytes.len()
-        && (r.bytes[r.at] == 0x20 || r.bytes[r.at] == 0x09 || r.bytes[r.at] == 0x0d) {
-        r.at += 1
+fn peek(c: Cursor) -> Uint8? {
+    if c.at < c.end { Some(c.bytes[c.at]) } else { None }
+}
+
+fn sees(c: Cursor, byte: Uint8) -> Bool {
+    c.at < c.end && c.bytes[c.at] == byte
+}
+
+fn pos(c: inout Cursor) -> Pos {
+    while c.counted < c.at {
+        if !is_continuation(c.bytes[c.counted]) {
+            c.column += 1
+        }
+        c.counted += 1
+    }
+    Pos(line: c.line, column: c.column)
+}
+
+fn is_continuation(byte: Uint8) -> Bool {
+    0x80 <= byte <= 0xbf
+}
+
+/// The length of the UTF-8 character that `byte` starts.
+fn width(byte: Uint8) -> Int {
+    if byte < 0x80 { 1 } else if byte < 0xe0 { 2 } else if byte < 0xf0 { 3 } else { 4 }
+}
+
+/// Whether the character at the cursor is a control character other than a tab.
+fn control_at(c: Cursor) -> Bool {
+    let byte = c.bytes[c.at]
+    (byte < 0x20 && byte != 0x09) || byte == 0x7f
+        || (byte == 0xc2 && c.at + 1 < c.end && 0x80 <= c.bytes[c.at + 1] <= 0x9f)
+}
+
+fn skip_space(c: inout Cursor) {
+    while sees(c, 0x20) || sees(c, 0x09) {
+        c.at += 1
     }
 }
 
-fn skip_comment(r: inout Reader) {
-    while r.at < r.bytes.len() && r.bytes[r.at] != 0x0a {
-        r.at += 1
-    }
-}
-
-fn end_of_line(r: inout Reader) -> Result<(), (Int, String)> {
-    space(&r)
-    if r.at < r.bytes.len() && r.bytes[r.at] == 0x23 {
-        skip_comment(&r)
-    }
-    if r.at < r.bytes.len() && r.bytes[r.at] != 0x0a {
-        return Err((r.line, "expected the end of the line"))
-    }
-    Ok(())
-}
-
-fn expect(r: inout Reader, byte: Uint8) -> Result<(), (Int, String)> {
-    space(&r)
-    if r.at < r.bytes.len() && r.bytes[r.at] == byte {
-        r.at += 1
+fn expect(c: inout Cursor, byte: Uint8, shown: String) -> Result<(), Failure> {
+    if sees(c, byte) {
+        c.at += 1
         return Ok(())
     }
-    let wanted = match byte {
-        0x5d => "]"
-        0x3d => "="
-        _ => "}}"
-    }
-    Err((r.line, "expected `{wanted}`"))
+    Err(Failure(at: pos(&c), why: "expected `{shown}`"))
 }
 
-/// A bare key, or a quoted one; dotted keys are not part of the format.
-fn key(r: inout Reader) -> Result<String, (Int, String)> {
-    space(&r)
-    if r.at < r.bytes.len() && r.bytes[r.at] == 0x22 {
-        return string(&r)
+fn end_of_line(c: inout Cursor) -> Result<(), Failure> {
+    skip_space(&c)
+    match peek(c) {
+        None | Some(0x23) => Ok(())
+        _ => Err(Failure(at: pos(&c), why: "unexpected text after the value"))
     }
-    let from = r.at
-    while r.at < r.bytes.len() && is_bare(r.bytes[r.at]) {
-        r.at += 1
+}
+
+fn header(c: inout Cursor) -> Result<Section, Failure> {
+    let at = pos(&c)
+    c.at += 1
+    let repeated = sees(c, 0x5b)
+    if repeated {
+        c.at += 1
     }
-    if r.at == from {
-        return Err((r.line, "expected a key"))
+    skip_space(&c)
+    var parts = [try key(&c)]
+    while sees(c, 0x2e) {
+        c.at += 1
+        parts.push(try key(&c))
     }
-    Ok(text(r.bytes[from..r.at]))
+    skip_space(&c)
+    try expect(&c, 0x5d, "]")
+    if repeated {
+        try expect(&c, 0x5d, "]")
+    }
+    Ok(Section(name: parts.join("."), repeated, at, entries: []))
+}
+
+/// A bare key of letters, digits, `_` and `-`, or a quoted one.
+fn key(c: inout Cursor) -> Result<String, Failure> {
+    if sees(c, 0x22) {
+        return string(&c)
+    }
+    let from = c.at
+    while c.at < c.end && is_bare(c.bytes[c.at]) {
+        c.at += 1
+    }
+    if c.at == from {
+        return Err(Failure(at: pos(&c), why: "expected a key"))
+    }
+    Ok(c.text.byte_slice(from..c.at))
 }
 
 fn is_bare(byte: Uint8) -> Bool {
@@ -152,142 +232,221 @@ fn is_bare(byte: Uint8) -> Bool {
         || byte == 0x2d
 }
 
-fn value(r: inout Reader) -> Result<Value, (Int, String)> {
-    space(&r)
-    if r.at >= r.bytes.len() {
-        return Err((r.line, "expected a value"))
-    }
-    let byte = r.bytes[r.at]
-    if byte == 0x22 {
-        return Ok(Text(try string(&r)))
-    }
-    if byte == 0x5b {
-        r.at += 1
-        var items = List<Value>()
-        loop {
-            blank(&r)
-            if r.at < r.bytes.len() && r.bytes[r.at] == 0x5d {
-                r.at += 1
-                return Ok(Items(items))
-            }
-            items.push(try value(&r))
-            blank(&r)
-            if r.at < r.bytes.len() && r.bytes[r.at] == 0x2c {
-                r.at += 1
-            } else {
-                try expect(&r, 0x5d)
-                return Ok(Items(items))
-            }
-        }
-    }
-    if byte == 0x7b {
-        r.at += 1
-        var entries = Map<String, Value>()
-        space(&r)
-        if r.at < r.bytes.len() && r.bytes[r.at] == 0x7d {
-            r.at += 1
-            return Ok(Table(entries))
-        }
-        loop {
-            let name = try key(&r)
-            try expect(&r, 0x3d)
-            entries[name] = try value(&r)
-            space(&r)
-            if r.at < r.bytes.len() && r.bytes[r.at] == 0x2c {
-                r.at += 1
-            } else {
-                try expect(&r, 0x7d)
-                return Ok(Table(entries))
-            }
-        }
-    }
-    let word = try key(&r)
-    match word {
-        "true" => Ok(Flag(true))
-        "false" => Ok(Flag(false))
-        _ =>
+/// `key = value`, at `depth` 0 on a line of its own and 1 inside an inline table.
+fn entry(c: inout Cursor, depth: Int) -> Result<Entry, Failure> {
+    let at = pos(&c)
+    let name = try key(&c)
+    skip_space(&c)
+    try expect(&c, 0x3d, "=")
+    skip_space(&c)
+    let value_at = pos(&c)
+    let found = try value(&c, depth)
+    Ok(Entry(key: name, at, value_at, value: found))
+}
+
+/// A value at `depth`: 0 for an entry's, 1 inside an inline table and 2 inside an array, so the
+/// grammar itself bounds how deep this recurses.
+fn value(c: inout Cursor, depth: Int) -> Result<Value, Failure> {
+    match peek(c) {
+        Some(0x22) => Ok(Text(try string(&c)))
+        Some(0x27) => Ok(Text(try literal(&c)))
+        Some(0x5b) if depth < 2 => array(&c)
+        Some(0x7b) if depth == 0 => table(&c)
+        Some(0x74) | Some(0x66) => flag(&c)
+        Some(0x5b) | Some(0x7b) =>
             Err(
-                (
-                    r.line,
-                    "`{word}` is not a value: write a string, a boolean, an array or a table",
+                Failure(
+                    at: pos(&c),
+                    why: "values nest no deeper than an array inside an inline table",
                 ),
             )
+        _ => Err(Failure(at: pos(&c), why: "expected a value"))
     }
 }
 
-/// Spaces, comments and line breaks, as an array may hold between its items.
-fn blank(r: inout Reader) {
+fn flag(c: inout Cursor) -> Result<Value, Failure> {
+    for (word, meaning) in [("true", true), ("false", false)] {
+        let spelled = word.encode_utf8()
+        let stop = c.at + spelled.len()
+        if stop <= c.end && c.bytes[c.at..stop] == spelled {
+            c.at = stop
+            return Ok(Flag(meaning))
+        }
+    }
+    Err(Failure(at: pos(&c), why: "expected a value"))
+}
+
+fn array(c: inout Cursor) -> Result<Value, Failure> {
+    c.at += 1
+    var items = List<Item>()
     loop {
-        space(&r)
-        if r.at < r.bytes.len() && r.bytes[r.at] == 0x23 {
-            skip_comment(&r)
-        } else if r.at < r.bytes.len() && r.bytes[r.at] == 0x0a {
-            r.at += 1
-            r.line += 1
-            r.line_start = r.at
-        } else {
-            return
+        skip_space(&c)
+        if sees(c, 0x5d) {
+            c.at += 1
+            return Ok(Items(items))
         }
-    }
-}
-
-fn string(r: inout Reader) -> Result<String, (Int, String)> {
-    r.at += 1
-    var out = Bytes()
-    while r.at < r.bytes.len() {
-        let byte = r.bytes[r.at]
-        r.at += 1
-        if byte == 0x22 {
-            return Ok(text(out))
-        }
-        if byte == 0x0a {
-            break
-        }
-        if byte == 0x5c && r.at < r.bytes.len() {
-            let escape = r.bytes[r.at]
-            r.at += 1
-            out.push(
-                match escape {
-                    0x6e => 0x0a
-                    0x74 => 0x09
-                    _ => escape
-                },
+        if items.len() == max_elements {
+            return Err(
+                Failure(
+                    at: pos(&c),
+                    why: "an array holds at most {max_elements} elements",
+                ),
             )
+        }
+        let at = pos(&c)
+        let found = try value(&c, 2)
+        items.push(Item(at, value: found))
+        skip_space(&c)
+        if sees(c, 0x2c) {
+            c.at += 1
+        } else if !sees(c, 0x5d) {
+            return Err(Failure(at: pos(&c), why: "expected `,` or `]`"))
+        }
+    }
+}
+
+fn table(c: inout Cursor) -> Result<Value, Failure> {
+    c.at += 1
+    var entries = List<Entry>()
+    loop {
+        skip_space(&c)
+        if sees(c, 0x7d) {
+            c.at += 1
+            return Ok(Table(entries))
+        }
+        if entries.len() == max_elements {
+            return Err(
+                Failure(
+                    at: pos(&c),
+                    why: "an inline table holds at most {max_elements} keys",
+                ),
+            )
+        }
+        entries.push(try entry(&c, 1))
+        skip_space(&c)
+        if sees(c, 0x2c) {
+            c.at += 1
+        } else if !sees(c, 0x7d) {
+            return Err(Failure(at: pos(&c), why: "expected `,` or `}}`"))
+        }
+    }
+}
+
+/// A `'...'` string, taken as written.
+fn literal(c: inout Cursor) -> Result<String, Failure> {
+    let at = pos(&c)
+    c.at += 1
+    let from = c.at
+    while !sees(c, 0x27) {
+        if c.at == c.end {
+            return Err(Failure(at: at, why: "unterminated string"))
+        }
+        if control_at(c) {
+            return Err(Failure(at: at, why: "control character in a string"))
+        }
+        c.at += width(c.bytes[c.at])
+    }
+    let found = c.text.byte_slice(from..c.at)
+    c.at += 1
+    if found.byte_count() > max_string_bytes {
+        return Err(Failure(at: at, why: "a string is at most {max_string_bytes} bytes"))
+    }
+    Ok(found)
+}
+
+/// A `"..."` string with its escapes decoded, refused as soon as it holds too many bytes.
+fn string(c: inout Cursor) -> Result<String, Failure> {
+    let at = pos(&c)
+    c.at += 1
+    var parts = List<String>()
+    var run = c.at
+    var size = 0
+    loop {
+        if c.at == c.end {
+            return Err(Failure(at: at, why: "unterminated string"))
+        }
+        let byte = c.bytes[c.at]
+        if byte == 0x22 {
+            parts.push(c.text.byte_slice(run..c.at))
+            c.at += 1
+            return Ok(parts.join(""))
+        }
+        if byte == 0x5c {
+            parts.push(c.text.byte_slice(run..c.at))
+            c.at += 1
+            let decoded = try escape(&c)
+            size += decoded.byte_count()
+            parts.push(decoded)
+            run = c.at
+        } else if control_at(c) {
+            return Err(Failure(at: at, why: "control character in a string"))
         } else {
-            out.push(byte)
+            let step = width(byte)
+            c.at += step
+            size += step
+        }
+        if size > max_string_bytes {
+            return Err(
+                Failure(at: at, why: "a string is at most {max_string_bytes} bytes"),
+            )
         }
     }
-    Err((r.line, "a string is not closed"))
 }
 
-fn text(bytes: Bytes) -> String {
-    match bytes.decode_utf8() {
-        Ok(text) => text
-        Err(_) => ""
+fn escape(c: inout Cursor) -> Result<String, Failure> {
+    let at = pos(&c)
+    let letter = peek(c)
+    if let Some(byte) = letter {
+        c.at += width(byte)
+    }
+    match letter {
+        Some(0x22) => Ok("\"")
+        Some(0x5c) => Ok("\\")
+        Some(0x6e) => Ok("\n")
+        Some(0x74) => Ok("\t")
+        Some(0x72) => Ok("\r")
+        Some(0x75) => unicode(&c, at)
+        _ => Err(Failure(at: at, why: "unknown string escape"))
     }
 }
 
-pub fn section(sections: List<Section>, name: String) -> Map<String, Value>? {
-    for found in sections {
-        if found.name == name && !found.repeated {
-            return Some(found.entries)
+/// The four hex digits after `\u`, as the character they name.
+fn unicode(c: inout Cursor, at: Pos) -> Result<String, Failure> {
+    let stop = c.at + 4
+    if stop > c.end || (stop < c.end && is_continuation(c.bytes[stop])) {
+        return Err(Failure(at: at, why: "expected four hex digits"))
+    }
+    var code = 0
+    for byte in c.bytes[c.at..stop] {
+        let digit = match byte {
+            0x30..=0x39 => Int(byte) - 0x30
+            0x41..=0x46 => Int(byte) - 0x37
+            0x61..=0x66 => Int(byte) - 0x57
+            _ => return Err(Failure(at: at, why: "not a character escape"))
         }
+        code = code * 16 + digit
     }
-    None
-}
-
-pub fn text_of(entries: Map<String, Value>, name: String) -> String? {
-    match entries[name] {
-        Some(Text(found)) => Some(found)
-        _ => None
+    c.at = stop
+    match character(code) {
+        Some(found) => Ok(found)
+        None => Err(Failure(at: at, why: "not a character escape"))
     }
 }
 
-pub fn section_of(sections: List<Section>, name: String) -> Section? {
-    for found in sections {
-        if found.name == name && !found.repeated {
+/// The first entry named `key`.
+pub fn entry_of(entries: List<Entry>, key: String) -> Entry? {
+    for found in entries {
+        if found.key == key {
             return Some(found)
         }
     }
     None
+}
+
+/// The text of the first entry named `key`, when it is a string.
+pub fn text_of(entries: List<Entry>, key: String) -> String? {
+    match entry_of(entries, key) {
+        Some(Entry(value: Text(found), ..)) => Some(found)
+        _ => None
+    }
 }

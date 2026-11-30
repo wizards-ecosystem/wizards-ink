@@ -6,6 +6,8 @@ import std.fs
 import derive
 import lexer
 import lowering
+import manifest
+import manifest.LoadError
 import outline
 import outline.Outline
 import parser
@@ -15,8 +17,6 @@ import resolve.ModuleKey
 import resolve.Program
 import syntax
 import toml
-import toml.Section
-import toml.Value
 import token.Tokens
 import view
 import wrappers
@@ -189,17 +189,6 @@ fn standard_module(
     Ok(Module(key, path: "std/{name}.wzi", outlined: found))
 }
 
-/// Why a project did not load: stage 0's load error, with the path it names.
-pub struct LoadError {
-    code: String
-    path: String
-    message: String
-}
-
-fn refused(code: String, path: String, why: String) -> LoadError {
-    LoadError(code, path, message: "{code}: {path}: {why}")
-}
-
 /// One loaded program module: its key, its path in the workspace and its outline.
 pub struct Module {
     key: ModuleKey
@@ -213,11 +202,12 @@ pub struct Loaded {
     program: Program
 }
 
-/// A package a lock names, as its modules will be named and found.
+/// A package a lock names, as its modules will be named and found, with the text of each source
+/// its tree digest covered.
 struct Member {
     label: String
     directory: String
-    sources: List<String>
+    sources: List<(String, String)>
 }
 
 /// The project at `root` in `workspace`: the root package's `src/` then `tests/`, then the `src/`
@@ -236,7 +226,12 @@ pub fn load_project(
     }
     if modules.len() == 0 {
         return Err(
-            refused("no-sources", root, "no .wzi files under {root}/src or {root}/tests"),
+            manifest.refusal(
+                "no-sources",
+                root,
+                None,
+                "no .wzi files under {root}/src or {root}/tests",
+            ),
         )
     }
     var packages = Map<String, Map<String, String>>()
@@ -245,9 +240,8 @@ pub fn load_project(
         for member in found {
             root_scope[member.label] = member.label
             packages[member.label] = Map<String, String>()
-            for name in member.sources {
+            for (name, text) in member.sources {
                 let path = "{member.directory}/src/{name}"
-                let text = try read(workspace, path)
                 let key = ModuleKey(package: member.label, name: stem(name))
                 modules.push(Module(key, path, outlined: outlined(text)))
             }
@@ -273,7 +267,7 @@ pub fn load_project(
 }
 
 fn unreadable(error: fs.Error) -> LoadError {
-    refused("cannot-read", "<std>", "{error}")
+    manifest.refusal("cannot-read", "<std>", None, "{error}")
 }
 
 /// The `.wzi` files directly in `directory`, in path order, as modules of the package `label`.
@@ -287,7 +281,8 @@ fn load_directory(
 {
     let names = match fs.list_dir(workspace, directory) {
         Ok(names) => names.filter(fn(name) { name.ends_with(".wzi") }).sorted()
-        Err(_) => return Ok(())
+        Err(fs.Error.NotFound(_)) => return Ok(())
+        Err(error) => return Err(cannot_read(directory, error))
     }
     for name in names {
         let path = "{directory}/{name}"
@@ -297,7 +292,7 @@ fn load_directory(
                 let module = resolve.qualified(key)
                 let why =
                     "two files are both module `{module}`: {known.path} and {path}; an `import {module}` cannot say which"
-                return Err(refused("duplicate-module", path, why))
+                return Err(manifest.refusal("duplicate-module", path, None, why))
             }
         }
         let text = try read(workspace, path)
@@ -309,59 +304,65 @@ fn load_directory(
 fn read(workspace: fs.Dir, path: String) -> Result<String, LoadError> uses fs.read {
     match fs.read_text(workspace, path) {
         Ok(text) => Ok(text)
-        Err(error) =>
-            Err(
-                LoadError(
-                    code: "cannot-read",
-                    path,
-                    message: "cannot read {path}: {error}",
-                ),
-            )
+        Err(error) => Err(cannot_read(path, error))
     }
+}
+
+/// The text at `path`, or None where there is no such file.
+fn optional_text(workspace: fs.Dir, path: String) -> Result<String?, LoadError>
+    uses fs.read
+{
+    match fs.read_text(workspace, path) {
+        Ok(text) => Ok(Some(text))
+        Err(fs.Error.NotFound(_)) => Ok(None)
+        Err(error) => Err(cannot_read(path, error))
+    }
+}
+
+fn cannot_read(path: String, error: fs.Error) -> LoadError {
+    manifest.refusal("cannot-read", path, None, "cannot read: {error}")
 }
 
 fn stem(name: String) -> String {
     name.slice(0..name.len() - 4)
 }
 
-fn exists(workspace: fs.Dir, path: String) -> Bool uses fs.read {
-    match fs.exists(workspace, path) {
-        Ok(found) => found
-        Err(_) => false
-    }
-}
-
 /// The packages the root's lock names, or None when the root has no package file.
 fn package_members(workspace: fs.Dir, root: String) -> Result<List<Member>?, LoadError>
     uses fs.read
 {
-    let manifest_path = "{root}/wzi.toml"
-    if !exists(workspace, manifest_path) {
-        return Ok(None)
-    }
-    let manifest = try document(workspace, manifest_path, "wzi.toml")
-    try check_identity(manifest, "wzi.toml")
-    let package = toml.section(manifest, "package") ?? Map<String, toml.Value>()
-    let name = toml.text_of(package, "name") ?? ""
-    let dependencies = toml.section(manifest, "dependencies") ?? Map<String, toml.Value>()
-    let lock_path = "{root}/wzi.lock"
-    if !exists(workspace, lock_path) {
-        if dependencies.len() > 0 {
+    let text = (try optional_text(workspace, "{root}/wzi.toml")) ?? return Ok(None)
+    let package = try manifest.read("wzi.toml", text, true)
+    let locked = match try optional_text(workspace, "{root}/wzi.lock") {
+        Some(found) => found
+        None if package.dependencies.len() > 0 =>
             return Err(stale("the package has dependencies and no `wzi.lock`"))
+        None => return Ok(Some([]))
+    }
+    let lock = match toml.read(locked) {
+        Ok(found) => found
+        Err(failure) =>
+            return Err(
+                manifest.refusal(
+                    "invalid-package-file",
+                    "wzi.lock",
+                    Some(failure.at),
+                    failure.why,
+                ),
+            )
+    }
+    let locked_root = match toml.entry_of(lock.root, "root") {
+        Some(found) => match found.value {
+            toml.Value.Table(fields) => toml.text_of(fields, "name") ?? ""
+            _ => ""
         }
-        return Ok(Some([]))
+        None => ""
     }
-    let lock = try document(workspace, lock_path, "wzi.lock")
-    let top = toml.section(lock, "") ?? Map<String, toml.Value>()
-    let locked_root = match top["root"] {
-        Some(Table(fields)) => toml.text_of(fields, "name") ?? ""
-        _ => ""
-    }
-    if locked_root != name {
-        return Err(stale("it locks `{locked_root}` and the package is `{name}`"))
+    if locked_root != package.name {
+        return Err(stale("it locks `{locked_root}` and the package is `{package.name}`"))
     }
     var members = List<Member>()
-    for row in lock {
+    for row in lock.sections {
         if row.name != "package" || !row.repeated {
             continue
         }
@@ -370,181 +371,221 @@ fn package_members(workspace: fs.Dir, root: String) -> Result<List<Member>?, Loa
         let source = toml.text_of(row.entries, "source") ?? ""
         if !source.starts_with("path:") {
             let cache = ".wzi/cache/{tree}"
-            let why = if exists(workspace, "{root}/{cache}") {
+            let why = if try exists(workspace, "{root}/{cache}") {
                 "a registry package's cached artifact is read by a later stage"
             } else {
                 "the artifact is not cached: run without `--offline` once, with its registry reachable"
             }
-            return Err(refused("not-cached", cache, why))
+            return Err(manifest.refusal("not-cached", cache, None, why))
         }
-        let relative = source.slice(5..source.len())
-        let declared = match dependencies[row_name] {
-            Some(Table(fields)) => toml.text_of(fields, "path")
-            _ => None
+        let relative = source.byte_slice(5..source.byte_count())
+        let changed = "the path dependency `{row_name}` changed since it was locked"
+        if path_of(package, row_name) != Some(relative) {
+            return Err(stale(changed))
+        }
+        let files = try package_tree(workspace, "{root}/{relative}", relative)
+        let member = try member_file(files, relative, row_name)
+        let version = toml.text_of(row.entries, "version") ?? ""
+        if tree_digest(files) != tree || manifest.shown(member.version) != version {
+            return Err(stale(changed))
         }
         let directory = "{root}/{relative}"
-        let member_file = "{relative}/wzi.toml"
-        let member_manifest = try document(workspace, "{directory}/wzi.toml", member_file)
-        try check_identity(member_manifest, member_file)
-        let digest = try tree_digest(workspace, directory)
-        if declared != Some(relative) || digest != tree {
-            return Err(
-                stale("the path dependency `{row_name}` changed since it was locked"),
-            )
-        }
-        let sources = match fs.list_dir(workspace, "{directory}/src") {
-            Ok(names) => names.filter(fn(entry) { entry.ends_with(".wzi") }).sorted()
-            Err(_) => []
-        }
-        members.push(Member(label: row_name, directory, sources))
+        members.push(
+            Member(label: row_name, directory, sources: try sources(files, relative)),
+        )
     }
     Ok(Some(members))
 }
 
-// The toolchain release and the language level this compiler is, as stage 0's `TOOLCHAIN` and
-// `Level::CURRENT` are.
-let toolchain = "0.3.0"
-
-let level = "2026"
-
-/// A package's `level` is one this toolchain reads, and its `toolchain` is no newer than this one.
-fn check_identity(manifest: List<Section>, shown: String) -> Result<(), LoadError> {
-    let package = toml.section_of(manifest, "package")
-    let entries = match package {
-        Some(found) => found.entries
-        None => return Ok(())
+fn exists(workspace: fs.Dir, path: String) -> Result<Bool, LoadError> uses fs.read {
+    match fs.exists(workspace, path) {
+        Ok(found) => Ok(found)
+        Err(error) => Err(cannot_read(path, error))
     }
-    let positions = match package {
-        Some(found) => found.positions
-        None => Map<String, (Int, Int)>()
-    }
-    let name = toml.text_of(entries, "name") ?? ""
-    if let Some(written) = toml.text_of(entries, "level") {
-        if written != level {
-            let (line, column) = positions["level"] ?? (0, 0)
-            let why =
-                "`{name}` is written at language level `{written}`, and toolchain {toolchain} reads `{level}`"
-            return Err(refused_at("unsupported-level", shown, line, column, why))
+}
+
+fn path_of(package: manifest.PackageFile, name: String) -> String? {
+    for dependency in package.dependencies {
+        if dependency.key == name {
+            return match dependency.requirement {
+                manifest.Requirement.Path(relative) => Some(relative)
+                _ => None
+            }
         }
     }
-    if let Some(needed) = toml.text_of(entries, "toolchain") {
-        if newer(needed, toolchain) {
-            let (line, column) = positions["toolchain"] ?? (0, 0)
-            let why =
-                "`{name}` needs toolchain {needed} or newer, and this is toolchain {toolchain}"
-            return Err(refused_at("toolchain-too-old", shown, line, column, why))
+    None
+}
+
+fn stale(why: String) -> LoadError {
+    manifest.refusal(
+        "lockfile-stale",
+        "wzi.lock",
+        None,
+        "{why}: run `wzi update` to rewrite it",
+    )
+}
+
+/// One file of a package tree, by its path in the package.
+struct TreeFile {
+    path: String
+    content: Bytes
+}
+
+let max_tree_files = 4096
+
+let max_tree_bytes = 67108864
+
+/// The package tree at `directory`: `wzi.toml` and every file under `src/`, sorted by path. A
+/// path that a supported host cannot hold, or that differs from another only in case, is refused.
+fn package_tree(
+    workspace: fs.Dir,
+    directory: String,
+    label: String,
+) -> Result<List<TreeFile>, LoadError>
+    uses fs.read
+{
+    var files = List<TreeFile>()
+    var held = 0
+    var pending = [""]
+    while let Some(prefix) = pending.pop() {
+        let listed = "{directory}{prefix}"
+        let names = match fs.list_dir(workspace, listed) {
+            Ok(names) => names
+            Err(error) => return Err(cannot_read(label, error))
+        }
+        for name in names {
+            let top = prefix == ""
+            if top && name != "wzi.toml" && name != "src" {
+                continue
+            }
+            let path = if top {
+                name
+            } else {
+                "{prefix.byte_slice(1..prefix.byte_count())}/{name}"
+            }
+            let found = match fs.stat(workspace, "{listed}/{name}") {
+                Ok(found) => found
+                Err(error) => return Err(cannot_read(label, error))
+            }
+            if top && found.is_dir == (name == "wzi.toml") {
+                let kind = if name == "wzi.toml" { "file" } else { "directory" }
+                let why = "`{path}` must be a {kind}"
+                return Err(manifest.refusal("invalid-package-path", label, None, why))
+            }
+            if found.is_dir {
+                pending.push("{prefix}/{name}")
+            } else {
+                let content = match fs.read_bytes(workspace, "{listed}/{name}") {
+                    Ok(content) => content
+                    Err(error) => return Err(cannot_read(label, error))
+                }
+                held += content.len()
+                if files.len() >= max_tree_files || held > max_tree_bytes {
+                    let why =
+                        "a package holds at most {max_tree_files} files and {max_tree_bytes} bytes"
+                    return Err(manifest.refusal("program-limit", label, None, why))
+                }
+                files.push(TreeFile(path, content))
+            }
+        }
+    }
+    files.sort_by_key(fn(file) { file.path })
+    try check_names(files, label)
+    Ok(files)
+}
+
+/// Every name along every path is portable, and no two paths differ only in case.
+fn check_names(files: List<TreeFile>, label: String) -> Result<(), LoadError> {
+    var seen = Map<String, String>()
+    for file in files {
+        let parts = file.path.split("/")
+        for count in 1..=parts.len() {
+            let prefix = parts[0..count].join("/")
+            let folded = prefix.to_lower()
+            let problem = match seen[folded] {
+                Some(earlier) if earlier == prefix => None
+                Some(earlier) => Some("it differs from `{earlier}` only in case")
+                None => manifest.portable_problem(parts[count - 1])
+            }
+            if let Some(why) = problem {
+                let shown = file.path.chars().map(manifest.escaped).join("")
+                let message = "`{shown}` is not a portable file name: {why}"
+                return Err(manifest.refusal("invalid-package-path", label, None, message))
+            }
+            seen[folded] = prefix
         }
     }
     Ok(())
 }
 
-fn refused_at(
-    code: String,
-    path: String,
-    line: Int,
-    column: Int,
-    why: String,
-) -> LoadError {
-    LoadError(code, path, message: "{code}: {path}:{line}:{column}: {why}")
-}
-
-/// Whether the release `wanted` is newer than `have`, both written `major.minor.patch`.
-fn newer(wanted: String, have: String) -> Bool {
-    let left = wanted.split(".")
-    let right = have.split(".")
-    for index in 0..3 {
-        let a = number(left.get(index) ?? "0")
-        let b = number(right.get(index) ?? "0")
-        if a != b {
-            return a > b
+/// A dependency's package file from its tree, read as a dependency's and naming the package the
+/// lock asked for.
+fn member_file(
+    files: List<TreeFile>,
+    label: String,
+    name: String,
+) -> Result<manifest.PackageFile, LoadError> {
+    let path = "{label}/wzi.toml"
+    for file in files {
+        if file.path == "wzi.toml" {
+            let text = match file.content.decode_utf8() {
+                Ok(text) => text
+                Err(error) => {
+                    let why = "the file is not UTF-8 (invalid byte {error.at})"
+                    return Err(manifest.refusal("invalid-package-file", path, None, why))
+                }
+            }
+            let found = try manifest.read(path, text, false)
+            if found.name != name {
+                let why =
+                    "the file says {found.name} {manifest.shown(found.version)}, but the dependency asked for {name}"
+                return Err(manifest.refusal("package-identity-mismatch", path, None, why))
+            }
+            return Ok(found)
         }
     }
-    false
+    let why = "the artifact has no `wzi.toml`"
+    Err(manifest.refusal("package-identity-mismatch", label, None, why))
 }
 
-fn number(text: String) -> Int {
-    var value = 0
-    for byte in text.encode_utf8() {
-        if 0x30 <= byte <= 0x39 {
-            value = value * 10 + (Int(byte) - 0x30)
+/// The `.wzi` files directly under a tree's `src/`, by file name, with their text.
+fn sources(
+    files: List<TreeFile>,
+    label: String,
+) -> Result<List<(String, String)>, LoadError> {
+    var found = List<(String, String)>()
+    for file in files {
+        if !file.path.starts_with("src/") {
+            continue
         }
-    }
-    value
-}
-
-fn stale(why: String) -> LoadError {
-    refused("lockfile-stale", "wzi.lock", "{why}: run `wzi update` to rewrite it")
-}
-
-fn document(
-    workspace: fs.Dir,
-    path: String,
-    shown: String,
-) -> Result<List<Section>, LoadError>
-    uses fs.read
-{
-    let text = try read(workspace, path)
-    match toml.read(text) {
-        Ok(sections) => Ok(sections)
-        Err((line, why)) => {
-            let message = "invalid-package-file: {shown}:{line}: {why}"
-            Err(LoadError(code: "invalid-package-file", path: shown, message))
+        let name = file.path.byte_slice(4..file.path.byte_count())
+        if !name.ends_with(".wzi") || name.contains("/") {
+            continue
         }
-    }
-}
-
-/// A package's tree digest: its `wzi.toml` and every file under `src/`, by path, each as its path,
-/// a zero byte, its SHA-256 in hex and a line break, hashed again.
-fn tree_digest(workspace: fs.Dir, directory: String) -> Result<String, LoadError>
-    uses fs.read
-{
-    var paths = ["wzi.toml"]
-    files_under(workspace, directory, "src", &paths)
-    var listing = Bytes()
-    for path in paths.sorted() {
-        let content = match fs.read_bytes(workspace, "{directory}/{path}") {
-            Ok(content) => content
-            Err(error) =>
+        match file.content.decode_utf8() {
+            Ok(text) => found.push((name, text))
+            Err(error) => {
+                let why = "the file is not UTF-8 (invalid byte {error.at})"
                 return Err(
-                    LoadError(
-                        code: "cannot-read",
-                        path,
-                        message: "cannot read {path}: {error}",
-                    ),
+                    manifest.refusal("cannot-read", "{label}/src/{name}", None, why),
                 )
+            }
         }
-        listing.extend(path.encode_utf8())
+    }
+    Ok(found)
+}
+
+/// A package's tree digest: each file as its path, a zero byte, its SHA-256 in hex and a line
+/// break, in path order, hashed again.
+fn tree_digest(files: List<TreeFile>) -> String {
+    var listing = Bytes()
+    for file in files {
+        listing.extend(file.path.encode_utf8())
         listing.push(0)
-        listing.extend(hex(crypto.sha256(content)).encode_utf8())
+        listing.extend(hex(crypto.sha256(file.content)).encode_utf8())
         listing.push(0x0a)
     }
-    Ok(hex(crypto.sha256(listing)))
-}
-
-fn files_under(
-    workspace: fs.Dir,
-    directory: String,
-    prefix: String,
-    paths: inout List<String>,
-)
-    uses fs.read
-{
-    let names = match fs.list_dir(workspace, "{directory}/{prefix}") {
-        Ok(names) => names
-        Err(_) => return
-    }
-    for name in names {
-        let path = "{prefix}/{name}"
-        let nested = match fs.stat(workspace, "{directory}/{path}") {
-            Ok(found) => found.is_dir
-            Err(_) => false
-        }
-        if nested {
-            files_under(workspace, directory, path, &paths)
-        } else {
-            paths.push(path)
-        }
-    }
+    hex(crypto.sha256(listing))
 }
 
 fn hex(bytes: Bytes) -> String {

@@ -1,0 +1,1 @@
+unknown-package-field: wzi.toml:4:1: unknown key `wibble` in [package]: the schema is closed and [package] holds `name`, `version`, `level`, `toolchain`

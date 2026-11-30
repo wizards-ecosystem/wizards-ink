@@ -1,0 +1,1 @@
+invalid-package-file: wzi.toml:6:18: values nest no deeper than an array inside an inline table

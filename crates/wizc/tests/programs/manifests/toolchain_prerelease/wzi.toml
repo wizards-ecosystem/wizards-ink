@@ -1,0 +1,4 @@
+[package]
+name = "toolchain_prerelease"
+version = "0.1.0"
+toolchain = "0.3.0-beta"

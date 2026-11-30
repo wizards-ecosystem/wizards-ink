@@ -1,0 +1,6 @@
+[package]
+name = "dependency_root_table"
+version = "0.1.0"
+
+[dependencies]
+d = { path = "vendor/d" }

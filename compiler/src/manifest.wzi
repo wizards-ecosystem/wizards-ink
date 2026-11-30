@@ -1,0 +1,1016 @@
+// A package file read against its closed schema, refused with stage 0's codes and messages: every
+// table and key is one the schema names, and every value is checked where it is written.
+
+import token
+import toml
+import toml.Entry
+import toml.Pos
+import toml.Section
+import toml.Value
+
+/// Why a project did not load: stage 0's load error, with the path it names.
+pub struct LoadError {
+    code: String
+    path: String
+    message: String
+}
+
+pub fn refusal(code: String, path: String, at: Pos?, why: String) -> LoadError {
+    let message = match at {
+        Some(found) => "{code}: {path}:{found.line}:{found.column}: {why}"
+        None => "{code}: {path}: {why}"
+    }
+    LoadError(code, path, message)
+}
+
+pub struct Version {
+    major: Int
+    minor: Int
+    patch: Int
+}
+
+pub enum Requirement {
+    Registry(Version)
+    Path(String)
+}
+
+pub struct Dependency {
+    key: String
+    requirement: Requirement
+}
+
+pub struct PackageFile {
+    name: String
+    version: Version
+    dependencies: List<Dependency>
+}
+
+// The toolchain release and the language level this compiler is, as stage 0's `TOOLCHAIN` and
+// `Level::CURRENT` are.
+let release = Version(major: 0, minor: 3, patch: 0)
+
+let level = "2026"
+
+let max_name_bytes = 64
+
+let max_dependencies = 256
+
+let max_list = 64
+
+let invalid_code = "invalid-package-field"
+
+let devices =
+    [
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        "COM1",
+        "COM2",
+        "COM3",
+        "COM4",
+        "COM5",
+        "COM6",
+        "COM7",
+        "COM8",
+        "COM9",
+        "LPT1",
+        "LPT2",
+        "LPT3",
+        "LPT4",
+        "LPT5",
+        "LPT6",
+        "LPT7",
+        "LPT8",
+        "LPT9",
+    ]
+
+pub fn shown(version: Version) -> String {
+    "{version.major}.{version.minor}.{version.patch}"
+}
+
+/// `major.minor.patch`, each part a decimal of at most 32 bits with no leading zero.
+fn parse_version(text: String) -> Version? {
+    let parts = text.split(".")
+    if parts.len() != 3 {
+        return None
+    }
+    let major = number(parts[0]) ?? return None
+    let minor = number(parts[1]) ?? return None
+    let patch = number(parts[2]) ?? return None
+    Some(Version(major, minor, patch))
+}
+
+fn number(text: String) -> Int? {
+    if text == "" || (text != "0" && text.starts_with("0")) {
+        return None
+    }
+    var value = 0
+    for byte in text.encode_utf8() {
+        if !is_digit(byte) {
+            return None
+        }
+        value = value * 10 + (Int(byte) - 0x30)
+        if value > 4294967295 {
+            return None
+        }
+    }
+    Some(value)
+}
+
+fn newer(left: Version, right: Version) -> Bool {
+    (left.major, left.minor, left.patch) > (right.major, right.minor, right.patch)
+}
+
+fn is_digit(byte: Uint8) -> Bool {
+    0x30 <= byte <= 0x39
+}
+
+fn is_letter(byte: Uint8) -> Bool {
+    0x61 <= byte <= 0x7a || 0x41 <= byte <= 0x5a
+}
+
+/// The package file at `path`, read as the root package's or a dependency's.
+pub fn read(path: String, text: String, root: Bool) -> Result<PackageFile, LoadError> {
+    let doc = match toml.read(text) {
+        Ok(found) => found
+        Err(failure) =>
+            return Err(
+                refusal("invalid-package-file", path, Some(failure.at), failure.why),
+            )
+    }
+    let start = Pos(line: 1, column: 1)
+    let _ = try closed(path, "the top level", start, doc.root, [])
+    var tables = Map<String, Section>()
+    var steps = List<Section>()
+    let root_tables = ["registries", "policy", "audit"]
+    for section in doc.sections {
+        let name = section.name
+        let step = name.starts_with("build.")
+        if section.repeated {
+            return Err(unknown_table(path, section))
+        } else if name == "package" || name == "dependencies" || name == "plugin"
+            || (root && root_tables.contains(name)) {
+            tables[name] = section
+        } else if step && root {
+            steps.push(section)
+        } else if step || root_tables.contains(name) {
+            let why =
+                "`[{name}]` belongs to the root package: a dependency's package file cannot set it"
+            return Err(refusal("root-only-table", path, Some(section.at), why))
+        } else {
+            return Err(unknown_table(path, section))
+        }
+    }
+    let why = "the package file needs a `[package]` table"
+    let package =
+        tables["package"]
+            ?? return Err(refusal("missing-package-field", path, Some(start), why))
+    let (name, version) = try identity(path, package)
+    let dependencies = match tables["dependencies"] {
+        Some(section) => try read_dependencies(path, name, root, section)
+        None => []
+    }
+    if let Some(section) = tables["registries"] {
+        try read_registries(path, section)
+    }
+    if let Some(section) = tables["policy"] {
+        try read_policy(path, section)
+    }
+    if let Some(section) = tables["audit"] {
+        try read_audit(path, section)
+    }
+    if let Some(section) = tables["plugin"] {
+        try read_plugin(path, section)
+    }
+    for section in steps {
+        let step = section.name.byte_slice(6..section.name.byte_count())
+        try check_identifier(path, step, section.at, "build step name")
+        try read_step(path, step, section, dependencies)
+    }
+    Ok(PackageFile(name, version, dependencies))
+}
+
+fn unknown_table(path: String, section: Section) -> LoadError {
+    let why =
+        "unknown table `{section.name}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]`, `[policy]`, `[audit]`, `[plugin]` and `[build.<step>]`"
+    refusal("unknown-package-field", path, Some(section.at), why)
+}
+
+/// A table's entries, each a key the table holds and written once.
+struct Fields {
+    path: String
+    table: String
+    at: Pos
+    entries: List<Entry>
+}
+
+fn closed(
+    path: String,
+    table: String,
+    at: Pos,
+    entries: List<Entry>,
+    allowed: List<String>,
+) -> Result<Fields, LoadError> {
+    let known = allowed.to_set()
+    var seen = Set<String>()
+    for found in entries {
+        if !known.contains(found.key) {
+            let holds = if allowed.len() == 0 {
+                "no keys"
+            } else {
+                allowed.map(fn(key) { "`{key}`" }).join(", ")
+            }
+            let why =
+                "unknown key `{found.key}` in {table}: the schema is closed and {table} holds {holds}"
+            return Err(refusal("unknown-package-field", path, Some(found.at), why))
+        }
+        if seen.contains(found.key) {
+            let why = "`{found.key}` is set twice in {table}"
+            return Err(refusal("duplicate-package-field", path, Some(found.at), why))
+        }
+        seen.add(found.key)
+    }
+    Ok(Fields(path, table, at, entries))
+}
+
+fn invalid(fields: Fields, at: Pos, why: String) -> LoadError {
+    refusal(invalid_code, fields.path, Some(at), why)
+}
+
+fn missing(fields: Fields, key: String) -> LoadError {
+    refusal(
+        "missing-package-field",
+        fields.path,
+        Some(fields.at),
+        "{fields.table} needs `{key}`",
+    )
+}
+
+fn kind(value: Value) -> String {
+    match value {
+        Text(_) => "a string"
+        Flag(_) => "a boolean"
+        Items(_) => "an array"
+        Table(_) => "an inline table"
+    }
+}
+
+fn wrong(fields: Fields, found: Entry, wanted: String) -> LoadError {
+    let why = "`{found.key}` in {fields.table} is {kind(found.value)}, not {wanted}"
+    invalid(fields, found.value_at, why)
+}
+
+fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
+    match toml.entry_of(fields.entries, key) {
+        None => Ok(None)
+        Some(found) => match found.value {
+            Text(text) => Ok(Some((text, found.value_at)))
+            _ => Err(wrong(fields, found, "a string"))
+        }
+    }
+}
+
+fn required(fields: Fields, key: String) -> Result<(String, Pos), LoadError> {
+    match try string(fields, key) {
+        Some(found) => Ok(found)
+        None => Err(missing(fields, key))
+    }
+}
+
+fn flag(fields: Fields, key: String) -> Result<Bool?, LoadError> {
+    match toml.entry_of(fields.entries, key) {
+        None => Ok(None)
+        Some(found) => match found.value {
+            Flag(set) => Ok(Some(set))
+            _ => Err(wrong(fields, found, "a boolean"))
+        }
+    }
+}
+
+fn strings(fields: Fields, key: String) -> Result<List<(String, Pos)>?, LoadError> {
+    let found = toml.entry_of(fields.entries, key) ?? return Ok(None)
+    let items = match found.value {
+        Items(items) => items
+        _ => return Err(wrong(fields, found, "an array of strings"))
+    }
+    var texts = List<(String, Pos)>()
+    for item in items {
+        match item.value {
+            Text(text) => texts.push((text, item.at))
+            other => {
+                let why = "`{key}` in {fields.table} holds {kind(other)}, not a string"
+                return Err(invalid(fields, item.at, why))
+            }
+        }
+    }
+    Ok(Some(texts))
+}
+
+/// The strings of a list a plugin or build step names, at most `max_list` of them.
+fn bounded_strings(
+    fields: Fields,
+    key: String,
+    needed: Bool,
+) -> Result<List<(String, Pos)>, LoadError> {
+    match try strings(fields, key) {
+        Some(items) if items.len() <= max_list => Ok(items)
+        Some(_) =>
+            Err(
+                refusal(
+                    "program-limit",
+                    fields.path,
+                    None,
+                    "`{key}` names at most {max_list} entries",
+                ),
+            )
+        None if needed => Err(missing(fields, key))
+        None => Ok([])
+    }
+}
+
+fn identifier_problem(name: String) -> String? {
+    let bytes = name.encode_utf8()
+    if bytes.len() == 0 {
+        return Some("it is empty")
+    }
+    if !is_letter(bytes[0]) {
+        return Some("it must start with a letter")
+    }
+    for byte in bytes {
+        if !is_letter(byte) && !is_digit(byte) && byte != 0x5f {
+            return Some("it may only contain letters, digits and `_`")
+        }
+    }
+    if bytes.len() > max_name_bytes {
+        return Some("it is longer than 64 bytes")
+    }
+    None
+}
+
+fn check_identifier(
+    path: String,
+    name: String,
+    at: Pos,
+    what: String,
+) -> Result<(), LoadError> {
+    match identifier_problem(name) {
+        Some(why) =>
+            Err(refusal(invalid_code, path, Some(at), "`{name}` is not a {what}: {why}"))
+        None => Ok(())
+    }
+}
+
+/// A package's name follows the identifier rule and is neither a keyword nor `std`.
+fn check_name(
+    path: String,
+    name: String,
+    at: Pos,
+    what: String,
+) -> Result<(), LoadError> {
+    let problem = if let Some(why) = identifier_problem(name) {
+        Some(why)
+    } else if token.keywords().contains_key(name.encode_utf8()) {
+        Some("it is a Wizzy keyword")
+    } else if name == "std" {
+        Some("`std` is reserved for the standard library")
+    } else {
+        None
+    }
+    match problem {
+        Some(why) => {
+            let code = if name == "std" { "reserved-package-name" } else { invalid_code }
+            Err(refusal(code, path, Some(at), "`{name}` is not a {what}: {why}"))
+        }
+        None => Ok(())
+    }
+}
+
+/// `[package]`: the package's name and version, its language level and the oldest toolchain
+/// that builds it.
+fn identity(path: String, package: Section) -> Result<(String, Version), LoadError> {
+    let fields = try closed(
+        path,
+        "[package]",
+        package.at,
+        package.entries,
+        ["name", "version", "level", "toolchain"],
+    )
+    let (name, name_at) = try required(fields, "name")
+    try check_name(path, name, name_at, "package name")
+    let (written, version_at) = try required(fields, "version")
+    let why =
+        "`{written}` is not a version: write `major.minor.patch`, with no prerelease"
+    let version = parse_version(written) ?? return Err(invalid(fields, version_at, why))
+    let toolchain = shown(release)
+    if let Some((found, at)) = try string(fields, "level") {
+        if found != level {
+            let why =
+                "`{name}` is written at language level `{found}`, and toolchain {toolchain} reads `{level}`"
+            return Err(refusal("unsupported-level", path, Some(at), why))
+        }
+    }
+    if let Some((found, at)) = try string(fields, "toolchain") {
+        let why =
+            "`{found}` is not a toolchain release: write `major.minor.patch`, with no prerelease"
+        let needed = parse_version(found) ?? return Err(invalid(fields, at, why))
+        if newer(needed, release) {
+            let why =
+                "`{name}` needs toolchain {shown(needed)} or newer, and this is toolchain {toolchain}"
+            return Err(refusal("toolchain-too-old", path, Some(at), why))
+        }
+    }
+    Ok((name, version))
+}
+
+/// Names that read alike share a reading: case and `_` are ignored, `0` reads as `o`, and `1` and
+/// a capital `I` as `l`.
+fn reading(name: String) -> String {
+    var out = List<String>()
+    for letter in name.chars() {
+        match letter {
+            "_" => {}
+            "I" | "1" => out.push("l")
+            "0" => out.push("o")
+            _ => out.push(letter.to_lower())
+        }
+    }
+    out.join("")
+}
+
+fn read_dependencies(
+    path: String,
+    package: String,
+    root: Bool,
+    section: Section,
+) -> Result<List<Dependency>, LoadError> {
+    if section.entries.len() > max_dependencies {
+        let why = "a package names at most {max_dependencies} dependencies"
+        return Err(refusal("program-limit", path, Some(section.at), why))
+    }
+    var found = List<Dependency>()
+    var by_key = Map<String, Int>()
+    var by_reading = Map<String, Int>()
+    for entry in section.entries {
+        let key = entry.key
+        try check_name(path, key, entry.at, "dependency name")
+        let fields = match entry.value {
+            Table(fields) => fields
+            other => {
+                let why =
+                    "dependency `{key}` is {kind(other)}: write `{key} = {{ version = \"1.0.0\" }}`"
+                return Err(refusal(invalid_code, path, Some(entry.value_at), why))
+            }
+        }
+        let requirement = try read_requirement(path, root, entry, fields)
+        if let Some(earlier) = by_key[key] {
+            let (code, why) = match (found[earlier].requirement, requirement) {
+                (Registry(first), Registry(second)) if first.major != second.major =>
+                    (
+                        "two-majors-in-one-importer",
+                        "`{key}` is required at majors {first.major} and {second.major}: a package names a dependency once, and each major is a different package",
+                    )
+                _ => ("duplicate-package-field", "`{key}` is set twice in [dependencies]")
+            }
+            return Err(refusal(code, path, Some(entry.at), why))
+        }
+        if key == package {
+            return Err(
+                refusal(
+                    "self-dependency",
+                    path,
+                    Some(entry.at),
+                    "`{package}` depends on itself",
+                ),
+            )
+        }
+        let read_as = reading(key)
+        if let Some(other) = by_reading[read_as] {
+            let why =
+                "`{key}` reads like `{found[other].key}`: one of them needs another name"
+            return Err(refusal("confusable-name", path, Some(entry.at), why))
+        }
+        by_key[key] = found.len()
+        by_reading[read_as] = found.len()
+        found.push(Dependency(key, requirement))
+    }
+    Ok(found)
+}
+
+fn read_requirement(
+    path: String,
+    root: Bool,
+    entry: Entry,
+    entries: List<Entry>,
+) -> Result<Requirement, LoadError> {
+    let fields = try closed(
+        path,
+        "the `{entry.key}` dependency",
+        entry.value_at,
+        entries,
+        ["version", "registry", "path", "targets"],
+    )
+    if let Some((relative, at)) = try string(fields, "path") {
+        if !root {
+            let why =
+                "`{entry.key}` is a path dependency: only the root package may name one, so publish it to a registry"
+            return Err(refusal("path-dependency-not-root", path, Some(entry.at), why))
+        }
+        if relative == "" {
+            return Err(invalid(fields, at, "`path` is empty"))
+        }
+        if entries.len() != 1 {
+            let why = "a path dependency holds `path` and nothing else"
+            return Err(invalid(fields, entry.value_at, why))
+        }
+        return Ok(Path(relative))
+    }
+    let (written, at) = try required(fields, "version")
+    let why = "`{written}` is not a version: write `major.minor.patch`"
+    let version = parse_version(written) ?? return Err(invalid(fields, at, why))
+    if let Some((registry, at)) = try string(fields, "registry") {
+        try check_identifier(path, registry, at, "registry name")
+    }
+    var targets = List<String>()
+    for (target, at) in (try strings(fields, "targets")) ?? [] {
+        if !["windows", "linux", "macos"].contains(target) {
+            let why =
+                "`{target}` is not a target: the vocabulary is `windows`, `linux` and `macos`"
+            return Err(invalid(fields, at, why))
+        }
+        if targets.contains(target) {
+            return Err(invalid(fields, at, "`{target}` is listed twice"))
+        }
+        targets.push(target)
+    }
+    Ok(Registry(version))
+}
+
+fn read_registries(path: String, section: Section) -> Result<(), LoadError> {
+    let table = try closed(
+        path,
+        "[registries]",
+        section.at,
+        section.entries,
+        section.entries.map(fn(entry) { entry.key }),
+    )
+    for entry in section.entries {
+        try check_identifier(path, entry.key, entry.at, "registry name")
+        let entries = match entry.value {
+            Table(entries) => entries
+            _ => return Err(wrong(table, entry, "an inline table"))
+        }
+        let fields = try closed(
+            path,
+            "the `{entry.key}` registry",
+            entry.value_at,
+            entries,
+            ["path", "key"],
+        )
+        let (location, at) = try required(fields, "path")
+        if location == "" {
+            return Err(invalid(fields, at, "`path` is empty"))
+        }
+        if let Some((key, at)) = try string(fields, "key") {
+            if !is_key(key) {
+                let why =
+                    "`{key}` is not a key: write `ed25519:` and the base64 of 32 bytes"
+                return Err(invalid(fields, at, why))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `ed25519:` and the canonical padded base64 of 32 bytes: 43 symbols, the last carrying two
+/// unused zero bits, then `=`.
+fn is_key(text: String) -> Bool {
+    let prefix = "ed25519:"
+    if !text.starts_with(prefix) {
+        return false
+    }
+    let bytes = text.encode_utf8()
+    let from = prefix.byte_count()
+    if bytes.len() != from + 44 || bytes[from + 43] != 0x3d {
+        return false
+    }
+    for at in from..from + 43 {
+        if sextet(bytes[at]).is_none() {
+            return false
+        }
+    }
+    (sextet(bytes[from + 42]) ?? 1) % 4 == 0
+}
+
+fn sextet(byte: Uint8) -> Int? {
+    match byte {
+        0x41..=0x5a => Some(Int(byte) - 0x41)
+        0x61..=0x7a => Some(Int(byte) - 0x47)
+        0x30..=0x39 => Some(Int(byte) + 4)
+        0x2b => Some(62)
+        0x2f => Some(63)
+        _ => None
+    }
+}
+
+fn read_policy(path: String, section: Section) -> Result<(), LoadError> {
+    let dispositions = ["declared", "inferred", "native", "provenance", "artifacts"]
+    var allowed = dispositions
+    allowed.extend(["require_provenance", "max_evidence", "build_from_source"])
+    let fields = try closed(path, "[policy]", section.at, section.entries, allowed)
+    if let Some((found, at)) = try string(fields, "require_provenance") {
+        if found != "signed" && found != "any" {
+            return Err(
+                invalid(
+                    fields,
+                    at,
+                    "`{found}` is not a requirement: write `signed` or `any`",
+                ),
+            )
+        }
+    }
+    if let Some((found, at)) = try string(fields, "max_evidence") {
+        let classes = ["checked", "component-enforced", "trusted-native", "opaque-native"]
+        if found == "proved" {
+            let why =
+                "`proved` is now spelled `checked` (ADR-0208): write `max_evidence = \"checked\"`"
+            return Err(invalid(fields, at, why))
+        }
+        if !classes.contains(found) {
+            let why =
+                "`{found}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
+            return Err(invalid(fields, at, why))
+        }
+    }
+    let _ = try flag(fields, "build_from_source")
+    for key in dispositions {
+        if let Some((found, at)) = try string(fields, key) {
+            if !["allow", "warn", "deny"].contains(found) {
+                let why =
+                    "`{found}` is not a disposition: write `allow`, `warn` or `deny`"
+                return Err(invalid(fields, at, why))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
+    let fields = try closed(
+        path,
+        "[audit]",
+        section.at,
+        section.entries,
+        ["opaque-native"],
+    )
+    var acknowledged = Set<String>()
+    for (name, at) in (try strings(fields, "opaque-native")) ?? [] {
+        if acknowledged.contains(name) {
+            return Err(invalid(fields, at, "`{name}` is listed twice"))
+        }
+        acknowledged.add(name)
+    }
+    Ok(())
+}
+
+fn read_plugin(path: String, section: Section) -> Result<(), LoadError> {
+    let fields = try closed(
+        path,
+        "[plugin]",
+        section.at,
+        section.entries,
+        [
+            "entry",
+            "reads",
+            "writes",
+            "environment",
+            "tools",
+            "network",
+            "native_compiler",
+            "determinism",
+        ],
+    )
+    let fixed = [
+        ("entry", "main", "runs the `main` module of its `src/`"),
+        ("reads", "inputs", "reads only the inputs its step declares"),
+        ("writes", "outputs", "writes only the outputs its step declares"),
+    ]
+    for (key, wanted, because) in fixed {
+        let (found, at) = try required(fields, key)
+        if found != wanted {
+            return Err(
+                invalid(fields, at, "`{key}` is `\"{wanted}\"`: a plugin {because}"),
+            )
+        }
+    }
+    let (determinism, at) = try required(fields, "determinism")
+    if determinism != "reproducible" && determinism != "tool_dependent" {
+        let why =
+            "`{determinism}` is not a determinism class: write `reproducible` or `tool_dependent`"
+        return Err(invalid(fields, at, why))
+    }
+    try distinct_names(fields, "environment", is_variable, "an environment variable name")
+    try distinct_names(fields, "tools", is_tool, "a bare executable name")
+    let _ = try flag(fields, "network")
+    let _ = try flag(fields, "native_compiler")
+    Ok(())
+}
+
+fn distinct_names(
+    fields: Fields,
+    key: String,
+    valid: fn(String) -> Bool,
+    what: String,
+) -> Result<(), LoadError> {
+    var seen = Set<String>()
+    for (name, at) in try bounded_strings(fields, key, false) {
+        if !valid(name) {
+            return Err(invalid(fields, at, "`{name}` is not {what}"))
+        }
+        if seen.contains(name) {
+            return Err(invalid(fields, at, "`{name}` is listed twice"))
+        }
+        seen.add(name)
+    }
+    Ok(())
+}
+
+fn is_variable(name: String) -> Bool {
+    let bytes = name.encode_utf8()
+    if bytes.len() == 0 || bytes.len() > max_name_bytes || is_digit(bytes[0]) {
+        return false
+    }
+    for byte in bytes {
+        if byte != 0x5f && !is_letter(byte) && !is_digit(byte) {
+            return false
+        }
+    }
+    true
+}
+
+fn is_tool(name: String) -> Bool {
+    name != "" && !name.starts_with(".") && is_file_word(name)
+}
+
+/// Letters, digits, `_`, `-` and `.`, at most `max_name_bytes` of them.
+fn is_file_word(name: String) -> Bool {
+    let bytes = name.encode_utf8()
+    if bytes.len() > max_name_bytes {
+        return false
+    }
+    for byte in bytes {
+        if byte != 0x5f && byte != 0x2d && byte != 0x2e && !is_letter(byte)
+            && !is_digit(byte) {
+            return false
+        }
+    }
+    true
+}
+
+fn read_step(
+    path: String,
+    step: String,
+    section: Section,
+    dependencies: List<Dependency>,
+) -> Result<(), LoadError> {
+    let fields = try closed(
+        path,
+        "[build.{step}]",
+        section.at,
+        section.entries,
+        ["plugin", "inputs", "outputs", "libraries"],
+    )
+    let (plugin, at) = try required(fields, "plugin")
+    if !dependencies.any(fn(held) { held.key == plugin }) {
+        let why =
+            "`{plugin}` is not in `[dependencies]`: a step names a dependency that is a plugin"
+        return Err(invalid(fields, at, why))
+    }
+    let inputs = try step_paths(fields, section.at, "inputs", true)
+    let outputs = try step_paths(fields, section.at, "outputs", false)
+    for output in outputs {
+        if inputs.any(fn(input) { names(input, output) }) {
+            return Err(
+                invalid(fields, section.at, "`{output}` is both an input and an output"),
+            )
+        }
+    }
+    for output in outputs {
+        if same_ascii(output, "wzi.toml") || same_ascii(output, "wzi.lock") {
+            let why = "`{output}` is written by the toolchain, not by a plugin"
+            return Err(invalid(fields, section.at, why))
+        }
+    }
+    read_libraries(fields, outputs)
+}
+
+/// A step's `inputs` or `outputs`: distinct relative paths of portable names, sorted, where only
+/// an input's last name may hold `*`.
+fn step_paths(
+    fields: Fields,
+    at: Pos,
+    key: String,
+    glob: Bool,
+) -> Result<List<String>, LoadError> {
+    let items = try bounded_strings(fields, key, true)
+    if items.len() == 0 {
+        return Err(invalid(fields, at, "`{key}` names no path"))
+    }
+    var seen = Set<String>()
+    for (written, at) in items {
+        if let Some(why) = path_problem(written, glob) {
+            return Err(invalid(fields, at, "`{written}` is not a {key} path: {why}"))
+        }
+        if seen.contains(written) {
+            return Err(invalid(fields, at, "`{written}` is listed twice"))
+        }
+        seen.add(written)
+    }
+    Ok(seen.to_list().sorted())
+}
+
+/// `libraries = { name = "output path" }`: each a library a binding loads from one of the outputs.
+fn read_libraries(fields: Fields, outputs: List<String>) -> Result<(), LoadError> {
+    let (entries, at) = (try inline(fields, "libraries")) ?? return Ok(())
+    if entries.len() > max_list {
+        let why = "`libraries` names at most {max_list} libraries"
+        return Err(refusal("program-limit", fields.path, Some(at), why))
+    }
+    var names = Set<String>()
+    var paths = Set<String>()
+    for entry in entries {
+        let library = match entry.value {
+            Text(library) => library
+            _ =>
+                return Err(
+                    invalid(
+                        fields,
+                        entry.value_at,
+                        "`{entry.key}` in `libraries` is a path string",
+                    ),
+                )
+        }
+        if entry.key == "" || !is_file_word(entry.key) {
+            let why =
+                "`{entry.key}` is not a library name: write letters, digits, `_`, `-` or `.`"
+            return Err(invalid(fields, entry.at, why))
+        }
+        if !outputs.contains(library) {
+            let why = "`{library}` is not one of the step's `outputs`"
+            return Err(invalid(fields, entry.value_at, why))
+        }
+        if names.contains(entry.key) || paths.contains(library) {
+            let why = "`{entry.key}` or `{library}` is named twice in `libraries`"
+            return Err(invalid(fields, entry.value_at, why))
+        }
+        names.add(entry.key)
+        paths.add(library)
+    }
+    Ok(())
+}
+
+fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadError> {
+    match toml.entry_of(fields.entries, key) {
+        None => Ok(None)
+        Some(found) => match found.value {
+            Table(entries) => Ok(Some((entries, found.value_at)))
+            _ => Err(wrong(fields, found, "an inline table"))
+        }
+    }
+}
+
+/// Why `path` is not a step's relative path of portable names.
+fn path_problem(path: String, glob: Bool) -> String? {
+    if path == "" || path.byte_count() > 512 {
+        return Some("it is empty or longer than 512 bytes")
+    }
+    let parts = path.split("/")
+    for index in 0..parts.len() {
+        let part = parts[index]
+        if part == "" || part == "." || part == ".." {
+            return Some("`{part}` is not a name; write a relative path of names")
+        }
+        if part.contains("*") && !(glob && index + 1 == parts.len()) {
+            return Some("`*` is allowed only in the last name of an input pattern")
+        }
+        if let Some(why) = portable_problem(part.replace("*", "x")) {
+            return Some("`{part}`: {why}")
+        }
+    }
+    if same_ascii(parts[0], ".wzi") {
+        return Some("`.wzi` belongs to the toolchain")
+    }
+    None
+}
+
+/// Why `name` is not a file name every supported host accepts.
+pub fn portable_problem(name: String) -> String? {
+    for letter in name.chars() {
+        if is_control(letter) || "\\:<>\"|?*".contains(letter) {
+            return Some("it contains {escaped(letter)}")
+        }
+    }
+    if name.ends_with(".") || name.ends_with(" ") {
+        return Some("it ends in a dot or a space")
+    }
+    var stem = name.split(".")[0]
+    while stem.ends_with(" ") {
+        stem = stem.slice(0..stem.len() - 1)
+    }
+    if devices.any(fn(device) { same_ascii(stem, device) }) {
+        return Some("`{stem}` is a reserved device name on Windows")
+    }
+    None
+}
+
+pub fn is_control(letter: String) -> Bool {
+    let code = letter.code_point()
+    code < 0x20 || (0x7f <= code && code <= 0x9f)
+}
+
+/// A character as Rust's `escape_debug` writes it, for the characters a name may not hold.
+pub fn escaped(letter: String) -> String {
+    match letter {
+        "\t" => "\\t"
+        "\r" => "\\r"
+        "\n" => "\\n"
+        "\"" => "\\\""
+        "'" => "\\'"
+        "\\" => "\\\\"
+        _ if letter.code_point() == 0 => "\\0"
+        _ if is_control(letter) => "\\u{{{hex(letter.code_point())}}}"
+        _ => letter
+    }
+}
+
+fn hex(value: Int) -> String {
+    let digits = "0123456789abcdef".chars()
+    var out = List<String>()
+    var rest = value
+    loop {
+        out.push(digits[rest % 16])
+        rest = rest / 16
+        if rest == 0 {
+            return out.reversed().join("")
+        }
+    }
+}
+
+/// Whether two texts are equal with ASCII letters compared without case.
+fn same_ascii(left: String, right: String) -> Bool {
+    let a = left.encode_utf8()
+    let b = right.encode_utf8()
+    if a.len() != b.len() {
+        return false
+    }
+    for at in 0..a.len() {
+        if lower(a[at]) != lower(b[at]) {
+            return false
+        }
+    }
+    true
+}
+
+fn lower(byte: Uint8) -> Uint8 {
+    if 0x41 <= byte <= 0x5a { byte + 0x20 } else { byte }
+}
+
+/// Whether the input pattern `pattern` names the relative `path`: the same directory, and a last
+/// name `*` matches any run of characters in.
+fn names(pattern: String, path: String) -> Bool {
+    let (directory, name) = split_last(pattern)
+    let (held, file) = split_last(path)
+    directory == held && name_matches(name, file)
+}
+
+fn split_last(path: String) -> (String, String) {
+    let parts = path.split("/")
+    let last = parts.len() - 1
+    if last == 0 {
+        return ("", path)
+    }
+    (parts[0..last].join("/"), parts[last])
+}
+
+fn name_matches(pattern: String, name: String) -> Bool {
+    let parts = pattern.split("*")
+    let first = parts[0]
+    if !name.starts_with(first) {
+        return false
+    }
+    var rest = name.byte_slice(first.byte_count()..name.byte_count())
+    let last = parts.len() - 1
+    if last == 0 {
+        return rest == ""
+    }
+    for part in parts[1..last] {
+        if part != "" {
+            let pieces = rest.split(part)
+            if pieces.len() == 1 {
+                return false
+            }
+            rest = pieces[1..pieces.len()].join(part)
+        }
+    }
+    rest.ends_with(parts[last])
+}

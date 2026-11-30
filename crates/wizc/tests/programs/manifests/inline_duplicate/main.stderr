@@ -1,0 +1,1 @@
+duplicate-package-field: wzi.toml:6:28: `path` is set twice in the `dep` dependency

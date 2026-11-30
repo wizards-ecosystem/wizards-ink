@@ -1,0 +1,1 @@
+invalid-package-field: wzi.toml:4:13: `0.3.0-beta` is not a toolchain release: write `major.minor.patch`, with no prerelease
