@@ -55,6 +55,7 @@ fn scheduled(built: &Built, case: &Case, driver: SimulationDriver) -> Run {
             stdout: driver.stdout.clone(),
             stderr,
             exit,
+            counted: Counted::default(),
         },
         internal,
         deadlocked,

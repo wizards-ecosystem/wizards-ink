@@ -5,7 +5,10 @@ use crate::check::types::BuiltinId;
 use crate::check::world::Builtin;
 use crate::execution::{CallAdmission, CallOwnership};
 use crate::interp::builtins::{Host, RetainMask, WaitKind, wait_kind};
-use crate::interp::value::{Capture, ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
+use crate::interp::value::{
+    BLOCK_ENUM, BLOCK_STRUCT, Block, Capture, ClosureValue, Heap, Value, cleanup_plan,
+    cleanup_values,
+};
 use crate::interp::{Panic, StackEntry};
 use crate::vm::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Reg, Root, Writeback,
@@ -88,7 +91,7 @@ impl Vm<'_> {
         match self.program.resolve_callee(callee) {
             Callee::Fn(id) => {
                 let body = self.program.fns[id.0 as usize];
-                let name = self.program.world.fn_info(id).name.clone();
+                let name = self.fn_name(id);
                 let args = self.collect_slots(base, start, count);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
                 self.push_frame_slots(
@@ -127,26 +130,83 @@ impl Vm<'_> {
                 self.finish_builtin(frame, base, dst, writebacks, site, called)
             }
             Callee::Struct(id) => {
-                let fields = self.collect_heap(base, start, count);
-                self.set_reg(base, dst, Value::Struct { id, fields });
+                let fields = self.collect_block(base, start, count, (BLOCK_STRUCT, id.0, 0));
+                self.set_reg(base, dst, Value::Struct(fields));
                 Ok(None)
             }
             Callee::Variant(enumeration, variant) => {
-                let payload = self.collect_heap(base, start, count);
-                self.set_reg(
-                    base,
-                    dst,
-                    Value::Enum {
-                        id: enumeration,
-                        variant,
-                        payload,
-                    },
-                );
+                let payload =
+                    self.collect_block(base, start, count, (BLOCK_ENUM, enumeration.0, variant));
+                self.set_reg(base, dst, Value::Enum(payload));
                 Ok(None)
             }
             Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
             Callee::Value(reg) => self.call_value(frame, base, call, reg, site),
+            Callee::Bound(dictionary, index) => {
+                let declaration = self.bound_arm(base, call, dictionary, index, site)?;
+                let count = self.program.dictionary_calls[declaration as usize]
+                    .params
+                    .len() as u32;
+                let call = Invocation {
+                    callee: Callee::Dictionary(declaration),
+                    count,
+                    ..call
+                };
+                self.call(frame, base, call, site, admission)
+            }
         }
+    }
+
+    /// The call a dictionary's conformance makes of a bound requirement, with the conformance's
+    /// own dictionaries copied after the arguments as that call's further parameters. The verifier
+    /// proves neither the dictionary's shape nor its conformance, so either failing traps.
+    fn bound_arm(
+        &mut self,
+        base: usize,
+        call: Invocation,
+        dictionary: Reg,
+        index: u32,
+        site: Site,
+    ) -> Trap<u32> {
+        let held;
+        let value = match self.resolved_slot(base + dictionary as usize) {
+            Slot::Direct(value) => value,
+            other => {
+                held = self.slot_value(other);
+                &held
+            }
+        };
+        let declaration = match value.copy_fields(&[0]) {
+            Some(Value::Int(conformance)) => usize::try_from(conformance)
+                .ok()
+                .and_then(|conformance| self.program.conformance_slots.get(conformance))
+                .and_then(|&arm| {
+                    self.program.bound_calls[index as usize]
+                        .arms
+                        .get(arm as usize)
+                })
+                .copied(),
+            _ => None,
+        };
+        let nested = declaration.and_then(|declaration| {
+            let params = self.program.dictionary_calls[declaration as usize]
+                .params
+                .len() as u32;
+            (0..params - call.count)
+                .map(|field| value.copy_fields(&[1 + field]))
+                .collect::<Option<Vec<Value>>>()
+        });
+        let (Some(declaration), Some(bounds)) = (declaration, nested) else {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "invalid WIR dictionary for a bound call".into(),
+            ));
+        };
+        for (offset, bound) in (call.count..).zip(bounds) {
+            self.set_reg(base, call.start + offset, bound);
+        }
+        Ok(declaration)
     }
 
     fn call_value(
@@ -241,8 +301,19 @@ impl Vm<'_> {
         result.map(|(value, _)| value)
     }
 
-    pub(super) fn collect_heap(&mut self, base: usize, start: Reg, count: u32) -> Heap<Vec<Value>> {
-        Heap::from_values((0..count).map(|offset| self.take_reg(base, start + offset)))
+    pub(super) fn collect_block(
+        &mut self,
+        base: usize,
+        start: Reg,
+        count: u32,
+        (kind, id, variant): (u8, u32, u32),
+    ) -> Block {
+        Block::new(
+            kind,
+            id,
+            variant,
+            (0..count).map(|offset| self.take_reg(base, start + offset)),
+        )
     }
 
     pub(super) fn materialize_closure(
@@ -317,9 +388,9 @@ impl Vm<'_> {
     }
 
     fn collect_slots(&mut self, base: usize, start: Reg, count: u32) -> Vec<Slot> {
-        (0..count)
-            .map(|offset| self.move_reg(base, start + offset))
-            .collect()
+        let mut args = std::mem::take(&mut self.spare_args);
+        args.extend((0..count).map(|offset| self.move_reg(base, start + offset)));
+        args
     }
 
     fn run_builtin(
@@ -535,7 +606,7 @@ impl Vm<'_> {
             Value::Fn(value) => {
                 let id = self.program.world.fn_id(value.module, value.site);
                 let body = self.program.fns[id.0 as usize];
-                let name = self.program.world.fn_info(id).name.clone();
+                let name = self.fn_name(id);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
                 self.push_frame(
                     body,
@@ -556,7 +627,7 @@ impl Vm<'_> {
             Value::Closure(closure) => {
                 let body = self.program.closure_target(&closure);
                 Rc::make_mut(&mut self.stack).push(StackEntry {
-                    name: "fn(..)".to_string(),
+                    name: std::sync::Arc::clone(&self.closure_name),
                     module,
                     span,
                 });
@@ -594,15 +665,10 @@ impl Vm<'_> {
                 let called = self.run_builtin(kind, args, retain.as_slice(), site);
                 self.finish_builtin(self.frames.len() - 1, base, dst, 0, site, called)
             }
-            Value::StructCtor(id) => Ok(Some(Value::Struct {
-                id,
-                fields: Heap::new(args),
-            })),
-            Value::VariantCtor(enumeration, variant) => Ok(Some(Value::Enum {
-                id: enumeration,
-                variant,
-                payload: Heap::new(args),
-            })),
+            Value::StructCtor(id) => Ok(Some(Value::new_struct(id, args))),
+            Value::VariantCtor(enumeration, variant) => {
+                Ok(Some(Value::new_enum(enumeration, variant, args)))
+            }
             other => unreachable!("calling {other:?} survived checking"),
         }
     }

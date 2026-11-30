@@ -136,6 +136,19 @@ struct Observed {
     stdout: Vec<u8>,
     stderr: String,
     exit: u8,
+    counted: Counted,
+}
+
+/// The guest counters both engines must agree on ([ADR-0216]); each engine may add or remove
+/// retain and release pairs, so only the releases beyond retains are compared.
+#[derive(PartialEq, Eq, Default, Debug)]
+struct Counted {
+    allocations: u64,
+    logical_frees: u64,
+    unpaired_releases: i64,
+    cow_clones: u64,
+    crossing_moves: u64,
+    crossing_copies: u64,
 }
 
 fn repo() -> &'static Path {
@@ -708,6 +721,7 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let launch = Launch::unflagged_for(&built.program);
     let profile = ExecutionProfile::default();
+    wizc::memory::reset_runtime_counters();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
         Engine::Vm => vm::run_main_on(&built.checked, &units, &launch, driver, profile, None),
         Engine::Compiled(program) => vm::run_compiled_main(program, &launch, driver, profile),
@@ -720,6 +734,8 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
             Some(NativeTier { program, native }),
         ),
     }));
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
     let mut stderr = driver.stderr.clone();
     let exit = if let Ok(outcome) = outcome {
         if let Some(message) = outcome.failure.or(outcome.entry_error) {
@@ -735,6 +751,14 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
         stdout: driver.stdout.clone(),
         stderr,
         exit,
+        counted: Counted {
+            allocations: counters.allocations,
+            logical_frees: counters.logical_frees,
+            unpaired_releases: counters.releases as i64 - counters.retains as i64,
+            cow_clones: counters.cow_clones,
+            crossing_moves: counters.crossing_moves,
+            crossing_copies: counters.crossing_copies,
+        },
     }
 }
 
@@ -832,6 +856,9 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     }
     let vm = observe(built, case, Engine::Vm);
     failures.extend(compare(case, &vm, bless));
+    if vm.counted.allocations != vm.counted.logical_frees {
+        failures.push(format!("counters do not balance: {:?}", vm.counted));
+    }
     if oracle_sampled(case) {
         failures.extend(oracle_check(case, built, &vm, false));
     }
@@ -907,6 +934,7 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
                 stdout: Vec::new(),
                 stderr: format!("{error}\n"),
                 exit: 1,
+                counted: Counted::default(),
             };
             return (compare(case, &refused, bless), BTreeSet::new());
         }

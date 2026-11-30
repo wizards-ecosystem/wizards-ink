@@ -208,7 +208,7 @@ fn flow(op: &Op, tables: Tables<'_>) -> Flow {
             flow.define(dst);
         }
 
-        Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
+        Op::Jump(_) | Op::BackEdge(_) | Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
         Op::JumpIfIntGe(left, right, _) => {
             flow.read(left);
             flow.read(right);
@@ -316,7 +316,7 @@ fn read_call(
     (start, count): (Reg, u32),
     writebacks: u32,
 ) {
-    if let Callee::Value(reg) = callee {
+    if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {
         flow.read(reg);
     }
     let writebacks = &tables.writebacks[writebacks as usize];

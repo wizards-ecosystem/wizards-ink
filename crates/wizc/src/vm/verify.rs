@@ -95,6 +95,7 @@ impl BodyVerifier<'_> {
         self.site.require(
             body.code.len() == body.spans.len()
                 && body.code.len() == body.scalar_results.len()
+                && body.code.len() == body.block_fields.len()
                 && body.code.len() == body.result_ownership.len(),
             "instruction metadata aligns with code",
         )?;
@@ -400,7 +401,7 @@ impl BodyVerifier<'_> {
             }
             target = match self.body.code[target] {
                 Op::Release(_) => target + 1,
-                Op::Jump(target) => target as usize,
+                Op::Jump(target) | Op::BackEdge(target) => target as usize,
                 _ => break,
             };
             if target >= self.body.code.len() {
@@ -510,6 +511,14 @@ impl BodyVerifier<'_> {
                 _ => Ok(()),
             },
         }
+    }
+
+    fn consumed_temporaries(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
+        self.site.require(
+            regs.iter()
+                .all(|reg| *reg >= self.body.persistent && !self.body.cells.contains(reg)),
+            "a register an instruction consumes is a temporary",
+        )
     }
 
     fn window(&self, start: Reg, count: u32) -> Result<(), ExecutionError> {
@@ -622,19 +631,20 @@ impl BodyVerifier<'_> {
             | Op::Some(dst, local_operand!(src, Mode::Copy | Mode::Move))
             | Op::IterLen(dst, src)
             | Op::IterAdvance(dst, src)
-            | Op::Spawn(dst, src)
             | Op::IsVariant(dst, src, _, _) => self.regs(&[dst, src])?,
-            Op::Supervise(dst, closure, policy) => {
+            Op::Spawn(dst, closure) | Op::Supervise(dst, closure, None) => {
                 self.regs(&[dst, closure])?;
-                if let Some(policy) = policy {
-                    self.reg(policy)?;
-                }
+                self.consumed_temporaries(&[closure])?;
+            }
+            Op::Supervise(dst, closure, Some(policy)) => {
+                self.regs(&[dst, closure, policy])?;
+                self.consumed_temporaries(&[closure, policy])?;
             }
             binary!(dst, left, right)
             | Op::IterElem(dst, local_operand!(left, Mode::Copy | Mode::Move), right) => {
                 self.regs(&[dst, left, right])?;
             }
-            Op::Jump(target) => self.target(target)?,
+            Op::Jump(target) | Op::BackEdge(target) => self.target(target)?,
             Op::JumpIfFalse(reg, target)
             | Op::JumpIfTrue(reg, target)
             | Op::IncrementInt(reg, target) => {
@@ -699,6 +709,9 @@ impl BodyVerifier<'_> {
                 self.reg(dst)?;
                 self.window(start, count)?;
                 self.callee(callee, count)?;
+                let window = self.program.call_window(callee, count);
+                self.window(start, window)?;
+                self.consumed_temporaries(&(start + count..start + window).collect::<Vec<_>>())?;
                 self.call_writebacks(callee, count, writebacks)?;
             }
             Op::CallDefault(dst, body) => {
@@ -774,6 +787,18 @@ impl BodyVerifier<'_> {
                 )?;
             }
             Callee::Value(reg) => self.reg(reg)?,
+            Callee::Bound(dictionary, index) => {
+                self.reg(dictionary)?;
+                let declaration = self.site.get(
+                    &self.program.bound_calls,
+                    index,
+                    "a bound call names an existing declaration",
+                )?;
+                self.site.require(
+                    declaration.params.len() == count as usize,
+                    "a bound call supplies every erased parameter",
+                )?;
+            }
             Callee::Struct(id) => {
                 let info = self.site.get(
                     &self.program.world.structs,
@@ -811,7 +836,7 @@ impl BodyVerifier<'_> {
                 && expected.iter().all(|param| parameters.contains(param)),
             "a call's writeback set equals its callee's inout declarations",
         )?;
-        if matches!(callee, Callee::Dictionary(_)) {
+        if matches!(callee, Callee::Dictionary(_) | Callee::Bound(..)) {
             self.site.require(
                 writebacks
                     .iter()
@@ -839,6 +864,9 @@ impl BodyVerifier<'_> {
             }
             Callee::Dictionary(index) => {
                 inout_parameters(&self.program.dictionary_calls[index as usize].params)
+            }
+            Callee::Bound(_, index) => {
+                inout_parameters(&self.program.bound_calls[index as usize].params)
             }
             Callee::Builtin(id) => {
                 if self.program.builtins[id.0 as usize].first_inout {
@@ -883,6 +911,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     verify_enum_variant_arities(program)?;
     table_anchors(program)?;
     dictionary_declarations(program)?;
+    bound_declarations(program)?;
     builtin_declarations(program)?;
     body_maps(program)?;
     argumentless_bodies(program)?;
@@ -948,12 +977,28 @@ pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), Execu
     Ok(())
 }
 
+/// The bindings held to their block's end ([ADR-0209]).
+pub(super) fn cleanup_owners(cleanups: &[CleanupPlan], body: &Body) -> Vec<bool> {
+    let mut owners = vec![false; body.registers as usize];
+    for op in &body.code {
+        if let Op::Cleanup(_, plan) = *op {
+            for drop in &cleanups[plan as usize].entries {
+                if drop.slot < body.shadow_end {
+                    owners[drop.slot as usize] = true;
+                }
+            }
+        }
+    }
+    owners
+}
+
 pub(super) fn block_starts(body: &Body) -> Vec<usize> {
     let mut starts = vec![0, body.code.len()];
     for (pc, &op) in body.code.iter().enumerate() {
         if matches!(
             op,
             Op::Jump(_)
+                | Op::BackEdge(_)
                 | Op::IncrementInt(..)
                 | Op::JumpIfFalse(..)
                 | Op::JumpIfTrue(..)
@@ -973,7 +1018,9 @@ pub(super) fn block_starts(body: &Body) -> Vec<usize> {
 
 pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
     match op {
-        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
+        Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
+            [Some(target as usize), None]
+        }
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             [Some(next), Some(target as usize)]
         }
@@ -995,8 +1042,47 @@ fn instructions(program: &Program) -> Result<(), ExecutionError> {
             verifier.instruction_plan(body.unwind[pc], op)?;
             verifier.op(op)?;
         }
+        CodeLocation::in_body(index).require(
+            cycles_pass_back_edges(body),
+            "every cycle of a body passes a loop back-edge",
+        )?;
     }
     Ok(())
+}
+
+/// A task that loops reaches a fuel checkpoint on every iteration ([R-SCHEDULE]).
+fn cycles_pass_back_edges(body: &Body) -> bool {
+    const OPEN: u8 = 1;
+    const DONE: u8 = 2;
+    let edges = |pc: usize| match body.code[pc] {
+        Op::BackEdge(_) | Op::IncrementInt(..) => [None, None],
+        op => successors(op, pc + 1),
+    };
+    let mut marks = vec![0_u8; body.code.len()];
+    for root in 0..body.code.len() {
+        if marks[root] != 0 {
+            continue;
+        }
+        marks[root] = OPEN;
+        let mut path = vec![(root, 0)];
+        while let Some((pc, edge)) = path.last_mut() {
+            let (pc, taken) = (*pc, *edge);
+            *edge += 1;
+            match edges(pc).get(taken) {
+                None => {
+                    marks[pc] = DONE;
+                    path.pop();
+                }
+                Some(&Some(next)) if next < marks.len() && marks[next] == OPEN => return false,
+                Some(&Some(next)) if next < marks.len() && marks[next] == 0 => {
+                    marks[next] = OPEN;
+                    path.push((next, 0));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    true
 }
 
 fn probe_kind(metadata: &FailureMetadata, probe: FailureProbe) -> Kind {
@@ -1030,7 +1116,8 @@ fn table_anchors(program: &Program) -> Result<(), ExecutionError> {
         "path entry zero is empty",
     )?;
     site.require(
-        u32::try_from(program.dictionary_calls.len()).is_ok(),
+        u32::try_from(program.dictionary_calls.len()).is_ok()
+            && u32::try_from(program.bound_calls.len()).is_ok(),
         "dictionary declaration indices fit the bytecode representation",
     )
 }
@@ -1060,6 +1147,28 @@ fn dictionary_declarations(program: &Program) -> Result<(), ExecutionError> {
                 .all(|(erased, concrete)| erased.mode == concrete.mode),
             "dictionary parameter modes match the target",
         )?;
+    }
+    Ok(())
+}
+
+fn bound_declarations(program: &Program) -> Result<(), ExecutionError> {
+    let site = CodeLocation::default();
+    for declaration in &program.bound_calls {
+        for &arm in &declaration.arms {
+            let arm = site.get(
+                &program.dictionary_calls,
+                arm,
+                "a bound call's arms name existing declarations",
+            )?;
+            site.require(
+                arm.params.starts_with(&declaration.params)
+                    && arm.params[declaration.params.len()..].iter().all(|param| {
+                        param.mode == ParamMode::ByValue
+                            && param.ownership == OwnershipClass::Counted
+                    }),
+                "a bound call's arm takes its erased parameters, then its dictionaries",
+            )?;
+        }
     }
     Ok(())
 }

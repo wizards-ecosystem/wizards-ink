@@ -234,7 +234,7 @@ impl Places {
                 let holes = self.iterate(src, index, site)?;
                 self.define(dst, holes);
             }
-            Op::Jump(target) => {
+            Op::Jump(target) | Op::BackEdge(target) => {
                 if Some(target) <= site.pc {
                     self.shared(slots, site)?;
                 }
@@ -265,17 +265,18 @@ impl Places {
                 self.read(Owner::Local(reg), site)?;
                 self.shared(slots, site)?;
             }
-            Op::Spawn(dst, src) => {
-                self.read(Owner::Local(src), site)?;
+            Op::Spawn(dst, closure) | Op::Supervise(dst, closure, None) => {
+                self.read(Owner::Local(closure), site)?;
                 self.shared(slots, site)?;
+                self.overwrite(closure);
                 self.overwrite(dst);
             }
-            Op::Supervise(dst, closure, policy) => {
+            Op::Supervise(dst, closure, Some(policy)) => {
                 self.read(Owner::Local(closure), site)?;
-                if let Some(policy) = policy {
-                    self.read(Owner::Local(policy), site)?;
-                }
+                self.read(Owner::Local(policy), site)?;
                 self.shared(slots, site)?;
+                self.overwrite(closure);
+                self.overwrite(policy);
                 self.overwrite(dst);
             }
             Op::Cleanup(scratch, plan) => {
@@ -589,8 +590,11 @@ impl Places {
             site.require(taken.is_empty(), HOLE)?;
             self.overwrite(start + writeback.param);
         }
-        if let Callee::Value(reg) = callee {
+        if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {
             self.read(Owner::Local(reg), site)?;
+        }
+        for reg in start + count..start + program.call_window(callee, count) {
+            self.overwrite(reg);
         }
         for param in 0..count {
             if !writebacks.iter().any(|writeback| writeback.param == param) {

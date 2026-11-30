@@ -1,11 +1,11 @@
 use crate::ast::{self, ExprId, ExprKind};
-use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
+use crate::check::types::{FnId, InterfaceId, ModuleId, Ty};
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use crate::span::Span;
 use crate::vm::code::{
-    Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op, Operand,
-    OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
+    BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op,
+    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
 };
 
 use super::{Compiler, moved_or_copied, param_mode, scalar_type};
@@ -60,20 +60,8 @@ struct ErasedRequirement {
 
 #[derive(Clone, Copy)]
 struct DictionaryArm {
-    id: ConformanceId,
     implementation: FnId,
     size: u32,
-}
-
-struct DictionaryDispatch {
-    call: BoundCall,
-    erased: ErasedRequirement,
-    dictionary: Reg,
-    #[expect(
-        clippy::option_option,
-        reason = "outer: whether a hint is set; inner: the scalar it names, or none"
-    )]
-    hint: Option<Option<ScalarType>>,
 }
 
 struct SeatedArguments {
@@ -587,38 +575,69 @@ impl<'checked> Compiler<'checked> {
             span,
             pending,
         );
-        let index = self.temp();
-        self.note_ownership(index, OwnershipClass::Counted);
-        {
-            let operand = self.field_operand(dictionary, OperandMode::Copy, 0);
-            self.emit_pending(Op::Load(index, operand), span, pending)
-        };
         let hint = self
             .frame_mut()
             .scalar_hints
             .get(dst as usize)
             .copied()
             .flatten();
-        let dispatch = DictionaryDispatch {
-            call,
-            erased,
-            dictionary,
-            hint,
-        };
-        let mut ends = Vec::new();
-        for (position, arm) in arms.iter().copied().enumerate() {
-            let next = (position + 1 < arms.len())
-                .then(|| self.test_conformance(arm.id, index, span, pending));
-            self.call_implementation(&dispatch, arm, pending);
-            if let Some(next) = next {
-                ends.push(self.emit(Op::Jump(0), span));
-                let here = self.here();
-                self.patch(next, here);
+        let target = if hint.flatten() == erased.returns {
+            if let Some(hint) = hint {
+                self.set_scalar_hint(dst, hint);
             }
-        }
-        let end = self.here();
-        for jump in ends {
-            self.patch(jump, end);
+            dst
+        } else {
+            let result = self.temp();
+            self.set_scalar_hint(result, erased.returns);
+            result
+        };
+        self.note_ownership(target, erased.return_ownership);
+        let arms = arms
+            .iter()
+            .map(|arm| {
+                let declaration = self.program.dictionary_calls.len() as u32;
+                self.program.dictionary_calls.push(DictionaryCallDecl {
+                    function: arm.implementation,
+                    params: erased
+                        .params
+                        .iter()
+                        .copied()
+                        .chain((0..arm.size).map(|_| ParamDecl {
+                            mode: ParamMode::ByValue,
+                            ownership: OwnershipClass::Counted,
+                        }))
+                        .collect(),
+                });
+                declaration
+            })
+            .collect();
+        let site = self.program.bound_calls.len() as u32;
+        self.program.bound_calls.push(BoundCallDecl {
+            params: erased.params,
+            arms,
+        });
+        let BoundCall {
+            window,
+            count,
+            writebacks,
+            ..
+        } = call;
+        self.emit_pending(
+            Op::Call(
+                target,
+                Callee::Bound(dictionary, site),
+                window,
+                count,
+                writebacks,
+            ),
+            span,
+            pending,
+        );
+        if target != dst {
+            self.emit(
+                Op::Assign(dst, Operand::local(target, OperandMode::Move)),
+                span,
+            );
         }
     }
 
@@ -779,13 +798,11 @@ impl<'checked> Compiler<'checked> {
             .world
             .conformances
             .iter()
-            .enumerate()
-            .filter(|(_, conformance)| conformance.interface == Some(interface))
-            .map(|(index, conformance)| {
+            .filter(|conformance| conformance.interface == Some(interface))
+            .map(|conformance| {
                 let implementation = conformance.implementations[requirement as usize]
                     .expect("a conformance in a checked program implements every requirement");
                 DictionaryArm {
-                    id: ConformanceId(index as u32),
                     implementation,
                     size: conformance.witnesses.len() as u32,
                 }
@@ -808,91 +825,6 @@ impl<'checked> Compiler<'checked> {
         let reg = self.temp();
         self.emit_pending(Op::Str(reg, pool), span, pending);
         self.emit_pending(Op::Panic(reg), span, pending);
-    }
-
-    fn test_conformance(
-        &mut self,
-        id: ConformanceId,
-        index: Reg,
-        span: Span,
-        pending: &[CleanupDrop],
-    ) -> usize {
-        let wanted = self.temp();
-        self.emit_pending(Op::Int(wanted, i64::from(id.0)), span, pending);
-        let same = self.temp();
-        self.emit_pending(Op::Eq(same, index, wanted), span, pending);
-        self.emit_pending(Op::JumpIfFalse(same, 0), span, pending)
-    }
-
-    fn call_implementation(
-        &mut self,
-        dispatch: &DictionaryDispatch,
-        arm: DictionaryArm,
-        pending: &[CleanupDrop],
-    ) {
-        let BoundCall {
-            dst,
-            window,
-            count,
-            writebacks,
-            span,
-        } = dispatch.call;
-        let (dictionary, hint) = (dispatch.dictionary, dispatch.hint);
-        let DictionaryArm {
-            implementation,
-            size,
-            ..
-        } = arm;
-        let erased = &dispatch.erased.params;
-        let (returns, return_ownership) =
-            (dispatch.erased.returns, dispatch.erased.return_ownership);
-        for nested in 0..size {
-            self.note_ownership(window + count + nested, OwnershipClass::Counted);
-            {
-                let operand = self.field_operand(dictionary, OperandMode::Copy, 1 + nested);
-                self.emit_pending(Op::Load(window + count + nested, operand), span, pending)
-            };
-        }
-        let target = if hint.flatten() == returns {
-            if let Some(hint) = hint {
-                self.set_scalar_hint(dst, hint);
-            }
-            dst
-        } else {
-            let result = self.temp();
-            self.set_scalar_hint(result, returns);
-            result
-        };
-        self.note_ownership(target, return_ownership);
-        let declaration = self.program.dictionary_calls.len() as u32;
-        self.program.dictionary_calls.push(DictionaryCallDecl {
-            function: implementation,
-            params: erased
-                .iter()
-                .copied()
-                .chain((0..size).map(|_| ParamDecl {
-                    mode: ParamMode::ByValue,
-                    ownership: OwnershipClass::Counted,
-                }))
-                .collect(),
-        });
-        self.emit_pending(
-            Op::Call(
-                target,
-                Callee::Dictionary(declaration),
-                window,
-                count + size,
-                writebacks,
-            ),
-            span,
-            pending,
-        );
-        if target != dst {
-            self.emit(
-                Op::Assign(dst, Operand::local(target, OperandMode::Move)),
-                span,
-            );
-        }
     }
 
     /// The base becomes the result and each replacement is written in: unshared storage is reused.

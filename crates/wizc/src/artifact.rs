@@ -80,7 +80,7 @@ impl Lowering<'_> {
             Op::Le(dst, lhs, rhs) => I::LessEqual { dst, lhs, rhs },
             Op::Gt(dst, lhs, rhs) => I::Greater { dst, lhs, rhs },
             Op::Ge(dst, lhs, rhs) => I::GreaterEqual { dst, lhs, rhs },
-            Op::Jump(target) => I::Jump { target },
+            Op::Jump(target) | Op::BackEdge(target) => I::Jump { target },
             Op::JumpIfFalse(condition, target) => I::JumpIfFalse { condition, target },
             Op::JumpIfTrue(condition, target) => I::JumpIfTrue { condition, target },
             Op::Call(dst, callee, arguments, count, writebacks) => {
@@ -136,7 +136,7 @@ impl Lowering<'_> {
                 )?;
                 Ok(Callee::Body(mapped_body(self.body_map, called)?))
             }
-            CompilerCallee::Dictionary(_) => {
+            CompilerCallee::Dictionary(_) | CompilerCallee::Bound(..) => {
                 unsupported(site, "dictionary call outside portable v1")
             }
             CompilerCallee::Builtin(builtin) => match self
@@ -408,6 +408,7 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::Gt(..)
         | Op::Ge(..)
         | Op::Jump(..)
+        | Op::BackEdge(..)
         | Op::JumpIfFalse(..)
         | Op::JumpIfTrue(..)
         | Op::Return(..)

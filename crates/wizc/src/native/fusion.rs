@@ -3,7 +3,6 @@ use crate::vm::Program;
 use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::ScalarType;
-use super::aggregates::{PackedKind, TreeAggregate, TreeSchema, construction_tags};
 use super::eligibility::{fallthrough_only, selected_field};
 use super::preparation::scalar_kind_at;
 
@@ -23,145 +22,10 @@ pub(super) struct FusedStruct {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct FusedAggregatePair {
-    pub(super) first_dst: Reg,
-    pub(super) intermediate: Reg,
-    pub(super) final_dst: Reg,
-    pub(super) source: Reg,
-    pub(super) first: PackedKind,
-    pub(super) second: PackedKind,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct FusedTreeWrapper {
-    pub(super) inner_dst: Reg,
-    pub(super) intermediate: Reg,
-    pub(super) final_dst: Reg,
-    pub(super) start: Reg,
-    pub(super) count: u32,
-    pub(super) schema: u32,
-}
-
-pub(super) struct AggregateConstruction {
-    pub(super) dst: Reg,
-    pub(super) start: Reg,
-    pub(super) fields: u32,
-    pub(super) kind: PackedKind,
-}
-
-#[derive(Clone, Copy)]
 pub(super) struct FusionRun<'body> {
     pub(super) body: &'body Body,
     pub(super) native: &'body [bool],
     pub(super) entries: &'body [bool],
-}
-
-pub(super) fn fused_aggregate_pairs(
-    run: FusionRun<'_>,
-    covered: &mut [bool],
-) -> (Vec<Option<FusedAggregatePair>>, Vec<bool>) {
-    let body = run.body;
-    let mut fused = vec![None; body.code.len()];
-    let mut skipped = vec![false; body.code.len()];
-    for pc in 0..body.code.len().saturating_sub(2) {
-        let Some(first) = unary_construction(body.code[pc]) else {
-            continue;
-        };
-        let Op::Assign(intermediate, local_operand!(moved, OperandMode::Move)) = body.code[pc + 1]
-        else {
-            continue;
-        };
-        let Some(second) = unary_construction(body.code[pc + 2]) else {
-            continue;
-        };
-        if moved != first.dst
-            || second.start != intermediate
-            || !all_distinct(&[first.dst, intermediate, second.dst, first.start])
-            || !run_can_fuse(run, covered, pc)
-        {
-            continue;
-        }
-        fused[pc] = Some(FusedAggregatePair {
-            first_dst: first.dst,
-            intermediate,
-            final_dst: second.dst,
-            source: first.start,
-            first: first.kind,
-            second: second.kind,
-        });
-        covered[pc..=pc + 2].fill(true);
-        skipped[pc + 1..=pc + 2].fill(true);
-    }
-    (fused, skipped)
-}
-
-pub(super) fn fused_tree_wrappers(
-    run: FusionRun<'_>,
-    program: &Program,
-    kinds: &[Option<ScalarType>],
-    schemas: &[TreeSchema],
-    schema_tags: &[Vec<u8>],
-    covered: &mut [bool],
-) -> (Vec<Option<FusedTreeWrapper>>, Vec<bool>) {
-    let body = run.body;
-    let mut fused = vec![None; body.code.len()];
-    let mut skipped = vec![false; body.code.len()];
-    for pc in 0..body.code.len().saturating_sub(2) {
-        let Some(inner) = aggregate_construction(body.code[pc], program) else {
-            continue;
-        };
-        let Op::Assign(intermediate, local_operand!(moved, OperandMode::Move)) = body.code[pc + 1]
-        else {
-            continue;
-        };
-        let Some(outer) = aggregate_construction(body.code[pc + 2], program) else {
-            continue;
-        };
-        let outputs = [inner.dst, intermediate, outer.dst];
-        if outer.fields != 1
-            || moved != inner.dst
-            || outer.start != intermediate
-            || !all_distinct(&outputs)
-            || (inner.start..inner.start + inner.fields).any(|reg| outputs.contains(&reg))
-            || !run_can_fuse(run, covered, pc)
-        {
-            continue;
-        }
-        let tags = construction_tags(body, program, kinds, pc, inner.start, inner.fields);
-        let simple = TreeAggregate::simple_schema(schemas, schema_tags, inner.kind, &tags)
-            .expect("inner tree schema exists");
-        let expected = TreeSchema::wrapper(outer.kind, simple);
-        let schema = schemas
-            .iter()
-            .position(|candidate| *candidate == expected)
-            .and_then(|schema| u32::try_from(schema).ok())
-            .expect("fused tree schema exists");
-        fused[pc] = Some(FusedTreeWrapper {
-            inner_dst: inner.dst,
-            intermediate,
-            final_dst: outer.dst,
-            start: inner.start,
-            count: inner.fields,
-            schema,
-        });
-        covered[pc..=pc + 2].fill(true);
-        skipped[pc + 1..=pc + 2].fill(true);
-    }
-    (fused, skipped)
-}
-
-pub(super) fn aggregate_construction(op: Op, program: &Program) -> Option<AggregateConstruction> {
-    match op {
-        Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
-            Some(AggregateConstruction {
-                dst,
-                start: 0,
-                fields: 0,
-                kind: PackedKind::Enum(id, variant),
-            })
-        }
-        _ => call_construction(op),
-    }
 }
 
 pub(super) fn fused_struct_projects(
@@ -232,47 +96,6 @@ pub(super) fn fused_struct_projects(
         }
     }
     (fused, skipped)
-}
-
-fn unary_construction(op: Op) -> Option<AggregateConstruction> {
-    call_construction(op).filter(|construction| construction.fields == 1)
-}
-
-fn all_distinct(registers: &[Reg]) -> bool {
-    registers
-        .iter()
-        .enumerate()
-        .all(|(at, reg)| !registers[..at].contains(reg))
-}
-
-fn run_can_fuse(run: FusionRun<'_>, covered: &[bool], pc: usize) -> bool {
-    let FusionRun {
-        body,
-        native,
-        entries,
-    } = run;
-    !((pc..=pc + 2).any(|pc| !native[pc] || covered[pc])
-        || entries[pc + 1]
-        || entries[pc + 2]
-        || !fallthrough_only(body, pc + 1)
-        || !fallthrough_only(body, pc + 2))
-}
-
-fn call_construction(op: Op) -> Option<AggregateConstruction> {
-    let Op::Call(dst, callee, start, fields, 0) = op else {
-        return None;
-    };
-    let kind = match callee {
-        Callee::Struct(id) => PackedKind::Struct(id),
-        Callee::Variant(id, variant) => PackedKind::Enum(id, variant),
-        _ => return None,
-    };
-    Some(AggregateConstruction {
-        dst,
-        start,
-        fields,
-        kind,
-    })
 }
 
 fn scalar_shuffle(

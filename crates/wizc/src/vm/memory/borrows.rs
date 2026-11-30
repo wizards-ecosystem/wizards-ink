@@ -58,6 +58,7 @@ impl CallBorrows<'_> {
             if matches!(
                 op,
                 Op::Jump(_)
+                    | Op::BackEdge(_)
                     | Op::JumpIfFalse(..)
                     | Op::JumpIfTrue(..)
                     | Op::JumpIfIntGe(..)
@@ -244,6 +245,7 @@ fn branch_entries(code: &[Op]) -> Vec<bool> {
     for &op in code {
         match op {
             Op::Jump(target)
+            | Op::BackEdge(target)
             | Op::JumpIfFalse(_, target)
             | Op::JumpIfTrue(_, target)
             | Op::JumpIfIntGe(_, _, target)
@@ -269,6 +271,7 @@ fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg, tables: Tables<'_>) -> bool 
     matches!(
         op,
         Op::Jump(_)
+            | Op::BackEdge(_)
             | Op::JumpIfFalse(_, _)
             | Op::JumpIfTrue(_, _)
             | Op::JumpIfIntGe(_, _, _)

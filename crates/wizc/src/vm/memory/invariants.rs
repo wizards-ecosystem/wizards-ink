@@ -102,7 +102,12 @@ pub(super) fn is_safe_insertion(
         }
         if !matches!(
             op,
-            Op::Jump(_) | Op::IncrementInt(..) | Op::Return(_) | Op::Panic(_) | Op::Unreachable
+            Op::Jump(_)
+                | Op::BackEdge(_)
+                | Op::IncrementInt(..)
+                | Op::Return(_)
+                | Op::Panic(_)
+                | Op::Unreachable
         ) && original[new_pc + 1] != pc + 1
         {
             return false;
@@ -178,6 +183,7 @@ fn continuations(body: &Body, mapping: &[u32]) -> Option<Vec<usize>> {
 fn control(original: &[usize], op: Op) -> Option<Op> {
     Some(match op {
         Op::Jump(target) => Op::Jump(*original.get(target as usize)? as u32),
+        Op::BackEdge(target) => Op::BackEdge(*original.get(target as usize)? as u32),
         Op::IncrementInt(reg, target) => {
             Op::IncrementInt(reg, *original.get(target as usize)? as u32)
         }

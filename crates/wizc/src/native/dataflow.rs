@@ -226,7 +226,9 @@ pub(super) fn forward<D: Clone + PartialEq>(
 /// No wildcard arm, so a new opcode must say where control goes.
 pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     match body.code[pc] {
-        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
+        Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
+            vec![target as usize]
+        }
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
             vec![pc + 1, target as usize]
         }
@@ -450,10 +452,14 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
         | Op::Store(_, local_operand!(src, OperandMode::Move))
         | Op::Release(src)
         | Op::Spawn(_, src)
-        | Op::Supervise(_, src, _)
+        | Op::Supervise(_, src, None)
         | Op::Some(_, local_operand!(src, OperandMode::Move))
         | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move)) => {
             state[src as usize] = false;
+        }
+        Op::Supervise(_, closure, Some(policy)) => {
+            state[closure as usize] = false;
+            state[policy as usize] = false;
         }
         Op::List(_, start, count) | Op::Tuple(_, start, count) => {
             for reg in start..start + count {

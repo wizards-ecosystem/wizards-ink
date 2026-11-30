@@ -1,6 +1,5 @@
 use crate::interp::value::{
-    Capture, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, range_slice_bounds,
-    slice_sequence,
+    Capture, MapKey, Value, ValueProjection, WzBytes, WzList, range_slice_bounds, slice_sequence,
 };
 use crate::vm::code::{Place, Proj, Reg, Root};
 
@@ -103,13 +102,13 @@ impl Vm<'_> {
         };
         let Site { module, span } = site;
         match (proj, value) {
-            (Proj::Field(index), Value::Struct { fields, .. }) => {
+            (Proj::Field(index), Value::Struct(fields)) => {
                 self.project_ref(&fields[*index as usize], rest, base, site, as_place)
             }
             (Proj::Field(index), Value::Tuple(items)) => {
                 self.project_ref(&items[*index as usize], rest, base, site, as_place)
             }
-            (Proj::Field(index), Value::Enum { payload, .. }) => {
+            (Proj::Field(index), Value::Enum(payload)) => {
                 self.project_ref(&payload[*index as usize], rest, base, site, as_place)
             }
             (Proj::Index(reg), Value::List(items)) => {
@@ -118,7 +117,10 @@ impl Vm<'_> {
                     .ok()
                     .filter(|index| *index < items.len())
                 {
-                    Some(index) => self.project_ref(&items[index], rest, base, site, as_place),
+                    Some(index) => {
+                        let item = items.get(index).expect("a checked index");
+                        self.project_ref(&item, rest, base, site, as_place)
+                    }
                     None => Err(self.raise_boxed(
                         module,
                         span,
@@ -133,11 +135,8 @@ impl Vm<'_> {
                 match (map.get(&key), as_place) {
                     (Some(found), true) => self.project_ref(found, rest, base, site, as_place),
                     (Some(found), false) => {
-                        let option = Value::Enum {
-                            id: self.program.world.option,
-                            variant: 0,
-                            payload: Heap::new(vec![found.clone()]),
-                        };
+                        let option =
+                            Value::new_enum(self.program.world.option, 0, vec![found.clone()]);
                         if rest.is_empty() {
                             Ok(option)
                         } else {
@@ -148,11 +147,7 @@ impl Vm<'_> {
                         Err(self.raise_boxed(module, span, "no value for this key".to_string()))
                     }
                     (None, false) => {
-                        let option = Value::Enum {
-                            id: self.program.world.option,
-                            variant: 1,
-                            payload: Heap::new(Vec::new()),
-                        };
+                        let option = Value::new_enum(self.program.world.option, 1, []);
                         if rest.is_empty() {
                             Ok(option)
                         } else {
@@ -189,11 +184,7 @@ impl Vm<'_> {
             value = match (proj, &value) {
                 (
                     Proj::Field(index),
-                    Value::Struct { fields, .. }
-                    | Value::Tuple(fields)
-                    | Value::Enum {
-                        payload: fields, ..
-                    },
+                    Value::Struct(fields) | Value::Tuple(fields) | Value::Enum(fields),
                 ) => fields[*index as usize].clone(),
                 (Proj::Index(reg), Value::List(items)) => {
                     let at = self.read_int(base, *reg);
@@ -207,7 +198,7 @@ impl Vm<'_> {
                             format!("index {at} is out of bounds (length {})", items.len()),
                         ));
                     };
-                    items[index].clone()
+                    items.get(index).expect("a checked index").into_owned()
                 }
                 (Proj::Index(reg), Value::Bytes(bytes)) => {
                     self.read_byte(bytes, *reg, base, site)?
@@ -217,11 +208,9 @@ impl Vm<'_> {
                     let key = MapKey::of(&key).expect("the checker proved this key hashes");
                     match (map.get(&key), as_place) {
                         (Some(found), true) => found.clone(),
-                        (Some(found), false) => Value::Enum {
-                            id: self.program.world.option,
-                            variant: 0,
-                            payload: Heap::new(vec![found.clone()]),
-                        },
+                        (Some(found), false) => {
+                            Value::new_enum(self.program.world.option, 0, vec![found.clone()])
+                        }
                         (None, true) => {
                             return Err(self.raise_boxed(
                                 module,
@@ -229,11 +218,7 @@ impl Vm<'_> {
                                 "no value for this key".to_string(),
                             ));
                         }
-                        (None, false) => Value::Enum {
-                            id: self.program.world.option,
-                            variant: 1,
-                            payload: Heap::new(Vec::new()),
-                        },
+                        (None, false) => Value::new_enum(self.program.world.option, 1, []),
                     }
                 }
                 (Proj::Slice(range), value) => {
@@ -303,11 +288,7 @@ impl Vm<'_> {
         match (first, target) {
             (
                 Proj::Field(index),
-                Value::Struct { fields, .. }
-                | Value::Tuple(fields)
-                | Value::Enum {
-                    payload: fields, ..
-                },
+                Value::Struct(fields) | Value::Tuple(fields) | Value::Enum(fields),
             ) => {
                 let fields = fields.make_mut();
                 self.take_projected(&mut fields[*index as usize], rest, base, site)
@@ -316,9 +297,13 @@ impl Vm<'_> {
                 let at = self.read_int(base, *reg);
                 let len = items.len();
                 match usize::try_from(at).ok().filter(|index| *index < len) {
+                    Some(index) if items.flat().is_some() => {
+                        debug_assert!(rest.is_empty(), "a scalar element ends its path");
+                        Ok(items.take(index))
+                    }
                     Some(index) => {
-                        let items = items.as_mut_slice();
-                        self.take_projected(&mut items[index], rest, base, site)
+                        let item = items.get_mut(index).expect("a general element");
+                        self.take_projected(item, rest, base, site)
                     }
                     None => Err(self.raise_boxed(
                         module,
@@ -355,10 +340,7 @@ impl Vm<'_> {
             (Proj::Slice(range), Value::List(items)) => {
                 let len = items.len();
                 let (start, end) = self.slice_bounds(base, *range, len, site)?;
-                let selected = items.as_mut_slice()[start..end]
-                    .iter_mut()
-                    .map(|value| std::mem::replace(value, Value::unit()))
-                    .collect();
+                let selected = (start..end).map(|at| items.take(at)).collect();
                 if rest.is_empty() {
                     return Ok(Value::List(WzList::new(selected)));
                 }
@@ -476,11 +458,7 @@ impl Vm<'_> {
         match (first, target) {
             (
                 Proj::Field(index),
-                Value::Struct { fields, .. }
-                | Value::Tuple(fields)
-                | Value::Enum {
-                    payload: fields, ..
-                },
+                Value::Struct(fields) | Value::Tuple(fields) | Value::Enum(fields),
             ) => {
                 let fields = fields.make_mut();
                 self.write_projected(&mut fields[*index as usize], rest, new, base, site)
@@ -489,9 +467,14 @@ impl Vm<'_> {
                 let at = self.read_int(base, *reg);
                 let len = items.len();
                 match usize::try_from(at).ok().filter(|index| *index < len) {
+                    Some(index) if items.flat().is_some() => {
+                        debug_assert!(rest.is_empty(), "a scalar element ends its path");
+                        items.set(index, new.take().expect("a write has a value"));
+                        Ok(())
+                    }
                     Some(index) => {
-                        let items = items.as_mut_slice();
-                        self.write_projected(&mut items[index], rest, new, base, site)
+                        let item = items.get_mut(index).expect("a general element");
+                        self.write_projected(item, rest, new, base, site)
                     }
                     None => Err(self.raise_boxed(
                         module,

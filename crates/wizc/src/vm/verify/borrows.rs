@@ -36,6 +36,10 @@ impl Provenance {
         loaned
     }
 
+    pub(super) fn borrows_from(&self, owner: Reg) -> bool {
+        self.locals.contains_key(&owner)
+    }
+
     pub(super) fn invalidate(&mut self, owner: Reg) {
         self.stale |= self.locals.contains_key(&owner);
     }

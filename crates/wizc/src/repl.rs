@@ -1265,7 +1265,7 @@ fn compile_main(
     checked: &Checked,
 ) -> Result<CompiledMain, CompileError> {
     let units: Vec<ModuleUnit<'_>> = modules.iter().map(ModuleData::unit).collect();
-    let program = match vm::compile(checked, &units) {
+    let program = match vm::compile_session(checked, &units) {
         Ok(program) => program,
         Err(error) => {
             let text = prepare_vm_compile_text(request, &error)?;

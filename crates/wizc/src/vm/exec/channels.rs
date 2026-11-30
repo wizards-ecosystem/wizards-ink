@@ -334,19 +334,11 @@ impl Vm<'_> {
     }
 
     fn none(&self) -> Value {
-        Value::Enum {
-            id: self.program.world.option,
-            variant: 1,
-            payload: Heap::new(Vec::new()),
-        }
+        Value::new_enum(self.program.world.option, 1, [])
     }
 
     fn some(&self, value: Value) -> Value {
-        Value::Enum {
-            id: self.program.world.option,
-            variant: 0,
-            payload: Heap::new(vec![value]),
-        }
+        Value::new_enum(self.program.world.option, 0, vec![value])
     }
 
     fn next_parked_sender(&self, chan: &RefCell<ChanState>, id: u64) -> Option<ChanSender> {

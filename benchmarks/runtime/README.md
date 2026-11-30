@@ -82,3 +82,10 @@ python3 benchmarks/runtime/run.py --out /path/outside/the/tree/record.json
 `--only <workload>` repeats a subset, and `--samples`, `--warmups` and `--processes` change the run.
 `zstd_binding` builds `libzstd` from the vendored sources in
 `crates/wizc/tests/fixtures/native/zstd` with `cc`.
+
+## Counts
+
+`runtime_bench count <main.wzi> [<module.wzi>...]` runs a program once on the VM and prints its
+output with the runtime counters: allocations, retains and releases, and the instructions the VM
+dispatched, in total and by kind. Counts do not depend on the machine or its load, so they compare
+across hosts and revisions where times cannot.

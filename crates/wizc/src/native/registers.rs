@@ -15,8 +15,7 @@ use crate::vm::code::{
 use super::eligibility::{DirectParameterKind, path_is_empty};
 use super::emit::{store_exit, tag_offset, value_offset};
 use super::{
-    EXIT_FUEL, EXIT_PC, EXIT_STATUS, EXIT_TRAP_BODY, SLOT_OPAQUE, SLOT_TREE_OBJECT, SLOT_UNINIT,
-    STATUS_HANDOFF,
+    EXIT_FUEL, EXIT_PC, EXIT_STATUS, EXIT_TRAP_BODY, SLOT_OPAQUE, SLOT_UNINIT, STATUS_HANDOFF,
 };
 
 pub(super) struct NativeRegisters {
@@ -376,8 +375,9 @@ fn initial_direct_register(
     let value = arguments.next().expect("a direct argument per parameter");
     let tag = match kind {
         DirectParameterKind::Scalar(kind) => builder.ins().iconst(types::I64, kind.tag()),
-        DirectParameterKind::Tree => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
-        DirectParameterKind::Tagged => arguments.next().expect("a tagged direct argument"),
+        DirectParameterKind::Block | DirectParameterKind::Tagged => {
+            arguments.next().expect("a tagged direct argument")
+        }
     };
     (value, tag)
 }

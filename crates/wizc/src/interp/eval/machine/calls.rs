@@ -6,7 +6,7 @@ use crate::execution::{
     CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureSite, TaskKey,
 };
 use crate::interp::eval::{Frame, Signal};
-use crate::interp::value::{ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
+use crate::interp::value::{ClosureValue, Value, cleanup_plan, cleanup_values};
 use crate::interp::{Panic, StackEntry};
 use crate::span::Span;
 
@@ -173,16 +173,11 @@ impl Machine<'_, '_> {
                 })
             }
             CallTarget::Builtin(id) => self.call_builtin(state, id, module),
-            CallTarget::StructCtor(id) => Action::Value(Value::Struct {
-                id,
-                fields: Heap::new(state.params),
-            }),
+            CallTarget::StructCtor(id) => Action::Value(Value::new_struct(id, state.params)),
             CallTarget::StructUpdate(_) => update_struct(state),
-            CallTarget::Variant(id, variant) => Action::Value(Value::Enum {
-                id,
-                variant,
-                payload: Heap::new(state.params),
-            }),
+            CallTarget::Variant(id, variant) => {
+                Action::Value(Value::new_enum(id, variant, state.params))
+            }
             CallTarget::Value => unreachable!("value call is dispatched separately"),
             CallTarget::Requirement {
                 requirement, bound, ..
@@ -254,7 +249,7 @@ impl Machine<'_, '_> {
                 .collect::<Vec<_>>(),
         );
         self.interp.stack.push(StackEntry {
-            name: callee.name.clone(),
+            name: callee.name.as_str().into(),
             module: caller_module,
             span,
         });
@@ -455,7 +450,7 @@ impl Machine<'_, '_> {
                         open.push((parts, nested));
                         continue;
                     }
-                    Value::Tuple(Heap::new(parts))
+                    Value::new_tuple(parts)
                 }
             };
             loop {
@@ -469,7 +464,7 @@ impl Machine<'_, '_> {
                     break;
                 }
                 let (parts, _) = open.pop().expect("an open dictionary");
-                value = Value::Tuple(Heap::new(parts));
+                value = Value::new_tuple(parts);
             }
         }
         built
@@ -591,15 +586,8 @@ impl Machine<'_, '_> {
                     ),
                 }
             }
-            Value::StructCtor(id) => Action::Value(Value::Struct {
-                id,
-                fields: Heap::new(args),
-            }),
-            Value::VariantCtor(id, variant) => Action::Value(Value::Enum {
-                id,
-                variant,
-                payload: Heap::new(args),
-            }),
+            Value::StructCtor(id) => Action::Value(Value::new_struct(id, args)),
+            Value::VariantCtor(id, variant) => Action::Value(Value::new_enum(id, variant, args)),
             _ => unreachable!("non-callable value survived checking"),
         }
     }
@@ -704,7 +692,7 @@ impl Machine<'_, '_> {
         span: Span,
     ) -> Action {
         self.interp.stack.push(StackEntry {
-            name: "fn(..)".to_string(),
+            name: "fn(..)".into(),
             module: caller_module,
             span,
         });
@@ -755,7 +743,7 @@ impl Machine<'_, '_> {
 }
 
 fn update_struct(mut state: ResolvedCall) -> Action {
-    let Some(Value::Struct { id, mut fields }) = state.given_values[0].take() else {
+    let Some(Value::Struct(mut fields)) = state.given_values[0].take() else {
         unreachable!("a checked update base is a struct")
     };
     let slots = fields.make_mut();
@@ -764,5 +752,5 @@ fn update_struct(mut state: ResolvedCall) -> Action {
             slots[field] = value;
         }
     }
-    Action::Value(Value::Struct { id, fields })
+    Action::Value(Value::Struct(fields))
 }

@@ -3,21 +3,17 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 
 use crate::vm::code::{BodyId, Reg};
 
-use super::aggregates::TreeAggregate;
 use super::eligibility::DirectParameterKind;
 use super::emit::{
-    EmitContext, direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate,
-    fallback_if, store_exit,
+    EmitContext, direct_scalar_kind_at, emit_block_release, emit_direct_predicate, fallback_if,
+    store_exit,
 };
 use super::guarded_returns::{DirectConstant, DirectGuardedReturn};
 use super::registers::NativeRegisters;
-use super::state::{
-    IMMUTABLE_MEMORY, STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR, STATE_TREE_VIEW,
-    TREE_ENABLED,
-};
+use super::state::{STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR};
 use super::{
     CLEARED_TAGS, EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET,
-    EXIT_VALUE, HEAP_OWNED_TAGS, SLOT_OPAQUE, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT,
+    EXIT_VALUE, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_OPAQUE, SLOT_UNINIT,
     STATUS_CALL,
 };
 
@@ -49,7 +45,6 @@ pub(super) fn emit_call(
     } = context;
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
     emit_argument_checks(builder, context, call);
-    emit_arena_check(builder, context, call);
 
     let allowance = context.allowance.unwrap_or_else(|| {
         builder.ins().load(
@@ -78,7 +73,7 @@ pub(super) fn emit_call(
     for (offset, kind) in kinds.iter().enumerate() {
         let source = start + offset as Reg;
         arguments.push(regs.value(builder, source));
-        if *kind == DirectParameterKind::Tagged {
+        if !matches!(kind, DirectParameterKind::Scalar(_)) {
             arguments.push(regs.tag(builder, source));
         }
     }
@@ -107,10 +102,10 @@ pub(super) fn emit_call(
     builder.switch_to_block(returned);
     let tag = match (
         context.program.body(target).result_scalar,
-        context.tree_results[target.0 as usize],
+        context.block_results[target.0 as usize],
     ) {
         (Some(kind), _) => builder.ins().iconst(types::I64, kind.tag()),
-        (None, true) => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
+        (None, true) => builder.ins().iconst(types::I64, SLOT_BLOCK_OBJECT),
         (None, false) => tag,
     };
     regs.set(builder, dst, value, tag);
@@ -119,7 +114,7 @@ pub(super) fn emit_call(
 }
 
 pub(super) fn emit_owns_heap_value(builder: &mut FunctionBuilder<'_>, tag: Value) -> Value {
-    emit_tag_in(builder, tag, HEAP_OWNED_TAGS)
+    emit_tag_in(builder, tag, &OWNED_TAGS)
 }
 
 /// Whether `tag` is one of `tags`, all below 64.
@@ -156,14 +151,14 @@ fn emit_argument_checks(
                 let tag = regs.tag(builder, source);
                 builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag())
             }
-            DirectParameterKind::Tree => {
+            DirectParameterKind::Block => {
                 let tag = regs.tag(builder, source);
                 let owned = builder
                     .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
+                    .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_OBJECT);
                 let borrowed = builder
                     .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+                    .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
                 builder.ins().bor(owned, borrowed)
             }
             DirectParameterKind::Tagged => {
@@ -176,34 +171,6 @@ fn emit_argument_checks(
         };
         let invalid = builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
         fallback_if(builder, regs, invalid, exit, pc);
-    }
-}
-
-fn emit_arena_check(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, call: NativeCall) {
-    let NativeCall { pc, target, .. } = call;
-    let EmitContext {
-        state, regs, exit, ..
-    } = context;
-    // A static tree body's direct entry runs only where the arena is on.
-    let arena_known = regs.direct_entry
-        && direct_static_tree_body(
-            regs.body_id,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        );
-    if !arena_known
-        && direct_static_tree_body(
-            target,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        )
-    {
-        let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
-        let enabled = builder
-            .ins()
-            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
-        let disabled = builder.ins().icmp_imm_s(IntCC::Equal, enabled, 0);
-        fallback_if(builder, regs, disabled, exit, pc);
     }
 }
 
@@ -290,6 +257,7 @@ fn emit_guarded_returns(
             emit_request(builder, context, call, Some((value, tag)));
             builder.switch_to_block(inline);
         }
+        emit_block_argument_releases(builder, context, call, &summary.releases);
         for reg in start..start + count {
             regs.clear(builder, reg);
         }
@@ -420,10 +388,37 @@ fn emit_request(
 fn summary_result(result: DirectConstant) -> (i64, i64) {
     match result {
         DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
-        DirectConstant::EmptyTree(schema) => (
-            TreeAggregate::encode_handle(u32::MAX, schema),
-            SLOT_TREE_OBJECT,
-        ),
+        DirectConstant::FieldlessBlock(raw) => (raw, SLOT_BLOCK_OBJECT),
+    }
+}
+
+/// The block arguments a guarded constant return stands in for, released in the order the callee
+/// frees them.
+fn emit_block_argument_releases(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    call: NativeCall,
+    releases: &[u32],
+) {
+    let regs = context.regs;
+    let kinds = &context.direct_parameter_kinds[call.target.0 as usize];
+    for &param in releases.iter().filter(|&&param| param < call.count) {
+        if kinds.get(param as usize) != Some(&DirectParameterKind::Block) {
+            continue;
+        }
+        let reg = call.start + param;
+        let tag = regs.tag(builder, reg);
+        let owned = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_OBJECT);
+        let release = builder.create_block();
+        let released = builder.create_block();
+        builder.ins().brif(owned, release, &[], released, &[]);
+        builder.switch_to_block(release);
+        let block = regs.value(builder, reg);
+        emit_block_release(builder, context, block);
+        builder.ins().jump(released, &[]);
+        builder.switch_to_block(released);
     }
 }
 

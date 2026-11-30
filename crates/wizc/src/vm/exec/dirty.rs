@@ -67,13 +67,16 @@ impl Vm<'_> {
         let (body, captures, name) = match callable {
             Value::Fn(value) => {
                 let id = self.program.world.fn_id(value.module, value.site);
-                let name = self.program.world.fn_info(id).name.clone();
-                (self.program.fns[id.0 as usize], Vec::new(), name)
+                (
+                    self.program.fns[id.0 as usize],
+                    Vec::new(),
+                    self.fn_name(id),
+                )
             }
             Value::Closure(closure) => (
                 self.program.closure_target(&closure),
                 closure.captures.clone(),
-                "fn(..)".to_string(),
+                std::sync::Arc::clone(&self.closure_name),
             ),
             other => unreachable!("a dirty entry runs a function or a closure, not {other:?}"),
         };

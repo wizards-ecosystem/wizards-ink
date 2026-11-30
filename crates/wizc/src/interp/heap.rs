@@ -93,6 +93,52 @@ pub struct RuntimeCounters {
     /// Values retired with no heap task to defer to, outside the per-turn bound. Zero on a path is
     /// the only proof that path avoids this drain.
     pub unbudgeted_drained: u64,
+    /// Bytecode the VM dispatched, flushed when each machine drops; native code dispatches none.
+    pub instructions: Instructions,
+}
+
+/// Dispatched VM instructions, in total and by the kind of work each does.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, serde::Serialize)]
+pub struct Instructions {
+    pub total: u64,
+    pub constants: u64,
+    pub moves: u64,
+    pub paths: u64,
+    pub releases: u64,
+    pub arithmetic: u64,
+    pub compares: u64,
+    pub branches: u64,
+    pub calls: u64,
+    pub builtin_calls: u64,
+    pub returns: u64,
+    pub cleanups: u64,
+    pub builds: u64,
+    pub variants: u64,
+    pub iteration: u64,
+    pub tasks: u64,
+    pub other: u64,
+}
+
+impl Instructions {
+    fn add(&mut self, other: &Self) {
+        self.total += other.total;
+        self.constants += other.constants;
+        self.moves += other.moves;
+        self.paths += other.paths;
+        self.releases += other.releases;
+        self.arithmetic += other.arithmetic;
+        self.compares += other.compares;
+        self.branches += other.branches;
+        self.calls += other.calls;
+        self.builtin_calls += other.builtin_calls;
+        self.returns += other.returns;
+        self.cleanups += other.cleanups;
+        self.builds += other.builds;
+        self.variants += other.variants;
+        self.iteration += other.iteration;
+        self.tasks += other.tasks;
+        self.other += other.other;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -111,26 +157,11 @@ struct UnpublishedNode<T: 'static> {
 }
 
 impl<T: 'static> UnpublishedNode<T> {
-    fn take_value(&mut self) -> Option<T> {
-        if !self.initialized {
-            return None;
-        }
-        self.initialized = false;
-        // SAFETY: `initialized` means the exclusively owned block contains a live
-        // `Node<T>`, and clearing it before the take prevents a second drop.
-        Some(unsafe { ManuallyDrop::take(&mut (*self.ptr.as_ptr()).value) })
-    }
-
     fn fill(&mut self, node: Node<T>) {
         // SAFETY: the guard exclusively owns an allocation for `Node<T>`, and any
         // previous value was taken before this complete node is written.
         unsafe { self.ptr.as_ptr().write(node) };
         self.initialized = true;
-    }
-
-    fn publish(mut self, node: Node<T>) -> NonNull<Node<T>> {
-        self.fill(node);
-        self.release()
     }
 
     fn release(self) -> NonNull<Node<T>> {
@@ -146,10 +177,18 @@ impl<T: 'static> Drop for UnpublishedNode<T> {
     }
 }
 
+/// What a released allocation can be reused for: a node of one payload type, or a block of one
+/// field count.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReuseKey {
+    Node(TypeId),
+    Block(u32),
+}
+
 struct FramePool {
     limit: usize,
     count: usize,
-    blocks: Vec<(TypeId, Vec<FreeBlock>)>,
+    blocks: Vec<(ReuseKey, Vec<FreeBlock>)>,
 }
 
 impl FramePool {
@@ -161,7 +200,7 @@ impl FramePool {
         }
     }
 
-    fn put(&mut self, tag: TypeId, block: FreeBlock) -> Result<(), FreeBlock> {
+    fn put(&mut self, tag: ReuseKey, block: FreeBlock) -> Result<(), FreeBlock> {
         if self.count == self.limit {
             return Err(block);
         }
@@ -178,7 +217,7 @@ impl FramePool {
         Ok(())
     }
 
-    fn take(&mut self, tag: TypeId, layout: Layout) -> Option<FreeBlock> {
+    fn take(&mut self, tag: ReuseKey, layout: Layout) -> Option<FreeBlock> {
         let (_, blocks) = self
             .blocks
             .iter_mut()
@@ -269,30 +308,32 @@ impl Engine {
         self.active_frame.as_ref().map(|(id, _)| *id)
     }
 
+    /// An empty pool is not kept while its frame is suspended: activation makes it again.
     fn suspend_frame(&mut self) {
-        if let Some((id, pool)) = self.active_frame.take() {
+        if let Some((id, pool)) = self.active_frame.take()
+            && pool.count > 0
+        {
             assert!(self.frames.insert(id, pool).is_none());
         }
     }
 
-    fn activate_frame(&mut self, id: u64) {
+    fn activate_frame(&mut self, id: u64, limit: usize) {
         if self.active_frame_id() == Some(id) {
             return;
         }
         self.suspend_frame();
-        let pool = self.frames.remove(&id).expect("heap frame is registered");
+        let pool = self
+            .frames
+            .remove(&id)
+            .unwrap_or_else(|| FramePool::new(limit));
         self.active_frame = Some((id, pool));
-    }
-
-    fn has_frame(&self, id: u64) -> bool {
-        self.active_frame_id() == Some(id) || self.frames.contains_key(&id)
     }
 
     fn remove_frame(&mut self, id: u64) -> FramePool {
         if self.active_frame_id() == Some(id) {
             self.active_frame.take().expect("active heap frame").1
         } else {
-            self.frames.remove(&id).expect("heap frame is registered")
+            self.frames.remove(&id).unwrap_or_else(|| FramePool::new(0))
         }
     }
 }
@@ -452,6 +493,7 @@ impl<T> Elements for VecDeque<T> {
 
 pub(crate) struct FrameContext {
     id: Option<u64>,
+    limit: usize,
     _confined: PhantomData<Rc<()>>,
 }
 
@@ -467,17 +509,15 @@ impl FrameContext {
         .expect("heap engine is available while a VM runs");
         Self {
             id: Some(id),
+            limit,
             _confined: PhantomData,
         }
     }
 
     pub(crate) fn activate(&self) {
         let id = self.id.expect("a live heap frame can be activated");
-        engine(|engine| {
-            assert!(engine.has_frame(id), "heap frame is registered");
-            engine.activate_frame(id);
-        })
-        .expect("heap engine is available while a VM runs");
+        engine(|engine| engine.activate_frame(id, self.limit))
+            .expect("heap engine is available while a VM runs");
     }
 
     pub(crate) fn finish(&mut self) {
@@ -553,7 +593,12 @@ impl TaskContext {
             let restore_task = (engine.active_task != Some(id))
                 .then_some(engine.active_task)
                 .flatten();
-            let restore_frame = restore_task.and(engine.active_frame_id());
+            let restore_frame = restore_task.and(
+                engine
+                    .active_frame
+                    .as_ref()
+                    .map(|(frame, pool)| (*frame, pool.limit)),
+            );
             engine.active_task = None;
             engine.suspend_frame();
             let queue = engine.tasks.remove(&id).expect("heap task is registered");
@@ -564,8 +609,8 @@ impl TaskContext {
         .expect("heap engine is available while a VM runs");
         let _ = engine(|engine| {
             engine.active_task = restore_task.filter(|task| engine.tasks.contains_key(task));
-            if let Some(frame) = restore_frame.filter(|frame| engine.has_frame(*frame)) {
-                engine.activate_frame(frame);
+            if let Some((frame, limit)) = restore_frame {
+                engine.activate_frame(frame, limit);
             }
         });
     }
@@ -600,40 +645,6 @@ pub struct Heap<T: 'static> {
 }
 
 impl<T: 'static> Heap<T> {
-    pub(super) fn new_built(
-        drain: fn(&mut T, &mut Vec<Value>),
-        reset: fn(&mut T, T),
-        build: impl FnOnce(Option<T>) -> T,
-    ) -> Self {
-        let tag = TypeId::of::<T>();
-        let layout = Layout::new::<Node<T>>();
-        let reused = acquire(tag, layout);
-        let ptr = match reused {
-            Some(block) => block.ptr.cast::<Node<T>>(),
-            None => allocate_node::<T>(),
-        };
-        let mut unpublished = UnpublishedNode {
-            ptr,
-            initialized: reused.is_some_and(|block| block.initialized),
-            counted: true,
-        };
-        let previous = unpublished.take_value();
-        let value = build(previous);
-        let ptr = unpublished.publish(Node {
-            header: Header {
-                word: Cell::new(1),
-                tag,
-            },
-            drain,
-            reset,
-            value: ManuallyDrop::new(value),
-        });
-        Self {
-            ptr,
-            _confined: PhantomData,
-        }
-    }
-
     pub(super) fn new_with(
         value: T,
         drain: fn(&mut T, &mut Vec<Value>),
@@ -641,7 +652,7 @@ impl<T: 'static> Heap<T> {
     ) -> Self {
         let tag = TypeId::of::<T>();
         let layout = Layout::new::<Node<T>>();
-        let reused = acquire(tag, layout);
+        let reused = acquire(ReuseKey::Node(tag), layout);
         let ptr = match reused {
             Some(block) => block.ptr.cast::<Node<T>>(),
             None => allocate_node::<T>(),
@@ -769,18 +780,34 @@ impl<T: 'static> Heap<T> {
     }
 
     fn release(&self) -> bool {
-        let word = self.word();
-        if word == IMMORTAL {
-            return false;
-        }
-        assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
-        let count = word & COUNT_MASK;
-        assert!(count > 0, "a live heap handle has a positive count");
-        // SAFETY: confinement excludes concurrent access, and this live handle
-        // keeps the node allocated while its count is decremented.
-        unsafe { self.ptr.as_ref().header.word.set(word - 1) };
-        record_release();
-        count == 1
+        // SAFETY: a live heap handle always points to its initialized node header.
+        release_word(unsafe { &self.ptr.as_ref().header.word })
+    }
+}
+
+/// One release of a counted object's word; true when it was the last.
+fn release_word(word: &Cell<usize>) -> bool {
+    let value = word.get();
+    if value == IMMORTAL {
+        return false;
+    }
+    assert_eq!(value & MT_BIT, 0, "atomic heap objects require Shared<T>");
+    let count = value & COUNT_MASK;
+    assert!(count > 0, "a live heap handle has a positive count");
+    // The cached reach bits sit above the count, so a decrement keeps them.
+    word.set(value - 1);
+    record_release();
+    count == 1
+}
+
+fn retain_word(word: &Cell<usize>) {
+    let value = word.get();
+    if value != IMMORTAL {
+        assert_eq!(value & MT_BIT, 0, "atomic heap objects require Shared<T>");
+        let count = value & COUNT_MASK;
+        assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
+        word.set(value + 1);
+        record_retain();
     }
 }
 
@@ -819,16 +846,8 @@ impl<T: fmt::Display + 'static> fmt::Display for Heap<T> {
 
 impl<T: 'static> Clone for Heap<T> {
     fn clone(&self) -> Self {
-        let word = self.word();
-        if word != IMMORTAL {
-            assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
-            let count = word & COUNT_MASK;
-            assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
-            // SAFETY: confinement excludes concurrent count access, and `self`
-            // keeps the initialized node alive through the increment.
-            unsafe { self.ptr.as_ref().header.word.set(word + 1) };
-            record_retain();
-        }
+        // SAFETY: `self` keeps the initialized node alive through the increment.
+        retain_word(unsafe { &self.ptr.as_ref().header.word });
         Self {
             ptr: self.ptr,
             _confined: PhantomData,
@@ -903,6 +922,413 @@ impl<T: 'static> Drop for Heap<T> {
         super::value::drain_values(work);
     }
 }
+
+/// The 24 bytes before a struct value's, enum value's or tuple's fields ([ADR-0216]).
+#[repr(C, align(8))]
+pub(crate) struct BlockHeader {
+    word: Cell<usize>,
+    id: u32,
+    variant: u32,
+    len: u32,
+    kind: u8,
+    spare: [u8; 3],
+}
+
+const _: () = assert!(std::mem::size_of::<BlockHeader>() == 24);
+// `fields_of` steps one header past the start, which is where `block_layout` puts the fields.
+const _: () = assert!(size_of::<BlockHeader>().is_multiple_of(align_of::<Value>()));
+// Compiled code loads the count word as an I64 and a block register's payload as one pointer.
+#[cfg(not(target_family = "wasm"))]
+const _: () = assert!(
+    std::mem::size_of::<usize>() == std::mem::size_of::<i64>()
+        && std::mem::size_of::<Block>() == std::mem::size_of::<i64>()
+);
+
+/// What built a block, which compiled code needs to hand it back as a value.
+pub(crate) const BLOCK_STRUCT: u8 = 0;
+pub(crate) const BLOCK_ENUM: u8 = 1;
+pub(crate) const BLOCK_TUPLE: u8 = 2;
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_WORD: i32 = std::mem::offset_of!(BlockHeader, word) as i32;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_ID: i32 = std::mem::offset_of!(BlockHeader, id) as i32;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_VARIANT: i32 = std::mem::offset_of!(BlockHeader, variant) as i32;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_LEN: i32 = std::mem::offset_of!(BlockHeader, len) as i32;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_FIELDS: i32 = std::mem::size_of::<BlockHeader>() as i32;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_COUNT_MASK: i64 = COUNT_MASK as i64;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_IMMORTAL: i64 = IMMORTAL as i64;
+
+/// A field-less block's kind, identity and variant.
+type FieldlessKey = (u8, u32, u32);
+
+/// The one block of each field-less variant, owned by the process ([ADR-0216]).
+static FIELDLESS: LazyLock<Mutex<HashMap<FieldlessKey, RootedBlock>>> =
+    LazyLock::new(Default::default);
+
+thread_local! {
+    static FIELDLESS_SEEN: RefCell<HashMap<FieldlessKey, RootedBlock>> =
+        RefCell::new(HashMap::new());
+}
+
+/// A field-less block crossing threads because nothing writes an immortal block.
+#[derive(Clone, Copy)]
+struct RootedBlock(NonNull<BlockHeader>);
+
+// SAFETY: an immortal block's header is written once before it is rooted and never again,
+// and the root never frees it, so the pointer stays valid on every thread.
+unsafe impl Send for RootedBlock {}
+
+// SAFETY: after rooting no code writes an immortal block: the Rust count paths test the
+// sentinel first and compiled code branches around its store, so threads only read its header.
+unsafe impl Sync for RootedBlock {}
+
+/// A struct value's, enum value's or tuple's fields in one counted allocation ([ADR-0216]).
+#[repr(transparent)]
+pub struct Block {
+    ptr: NonNull<BlockHeader>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl Block {
+    pub(crate) fn new(
+        kind: u8,
+        id: u32,
+        variant: u32,
+        values: impl ExactSizeIterator<Item = Value>,
+    ) -> Self {
+        let len = u32::try_from(values.len()).expect("a block's field count fits its header");
+        if len == 0 {
+            return Self::fieldless(kind, id, variant);
+        }
+        let layout = block_layout(len);
+        let ptr = match acquire(ReuseKey::Block(len), layout) {
+            Some(block) => block.ptr.cast::<BlockHeader>(),
+            None => allocate_block(layout),
+        };
+        // SAFETY: `ptr` is an exclusively owned allocation of `layout`, whose first 24
+        // bytes hold the header.
+        unsafe {
+            ptr.as_ptr().write(BlockHeader {
+                word: Cell::new(1),
+                id,
+                variant,
+                len,
+                kind,
+                spare: [0; 3],
+            });
+        }
+        let mut unfilled = UnfilledBlock { ptr, written: 0 };
+        for value in values {
+            assert!(
+                unfilled.written < len,
+                "a block receives its declared field count"
+            );
+            // SAFETY: the slot lies inside the allocation's `len` fields and is unwritten.
+            unsafe { fields_of(ptr).add(unfilled.written as usize).write(value) };
+            unfilled.written += 1;
+        }
+        assert_eq!(
+            unfilled.written, len,
+            "a block receives its declared field count"
+        );
+        std::mem::forget(unfilled);
+        Self {
+            ptr,
+            _confined: PhantomData,
+        }
+    }
+
+    /// The process's one block of a field-less variant, which no count operation touches.
+    fn fieldless(kind: u8, id: u32, variant: u32) -> Self {
+        let key = (kind, id, variant);
+        let seen = FIELDLESS_SEEN
+            .try_with(|seen| seen.borrow().get(&key).copied())
+            .ok()
+            .flatten();
+        let rooted = seen.unwrap_or_else(|| {
+            let rooted = {
+                let mut root = FIELDLESS
+                    .lock()
+                    .expect("the field-less root's critical sections cannot panic");
+                *root.entry(key).or_insert_with(|| {
+                    let ptr = allocate_block(block_layout(0));
+                    // SAFETY: a fresh allocation of a header's layout, written once
+                    // before any other thread can see it.
+                    unsafe {
+                        ptr.as_ptr().write(BlockHeader {
+                            word: Cell::new(IMMORTAL),
+                            id,
+                            variant,
+                            len: 0,
+                            kind,
+                            spare: [0; 3],
+                        });
+                    }
+                    RootedBlock(ptr)
+                })
+            };
+            let _ = FIELDLESS_SEEN.try_with(|seen| seen.borrow_mut().insert(key, rooted));
+            rooted
+        });
+        Self {
+            ptr: rooted.0,
+            _confined: PhantomData,
+        }
+    }
+
+    /// The address of the process's block of a field-less variant, which is never freed.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn fieldless_raw(kind: u8, id: u32, variant: u32) -> i64 {
+        Self::fieldless(kind, id, variant).into_raw()
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn kind(&self) -> u8 {
+        self.header().kind
+    }
+
+    /// The count this handle held, handed to the pointer compiled code holds.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn into_raw(self) -> i64 {
+        ManuallyDrop::new(self).ptr.as_ptr().expose_provenance() as i64
+    }
+
+    /// The handle whose count compiled code held at `raw`.
+    ///
+    /// # Safety
+    ///
+    /// `raw` came from [`Block::into_raw`] on this thread, and its count is handed back once.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) unsafe fn from_raw(raw: i64) -> Self {
+        let ptr = std::ptr::with_exposed_provenance_mut::<BlockHeader>(raw as usize);
+        let block = Self {
+            ptr: NonNull::new(ptr).expect("a held block is not null"),
+            _confined: PhantomData,
+        };
+        debug_assert!(
+            block.strong_count() > 0,
+            "a block register names a block its owner keeps alive"
+        );
+        block
+    }
+
+    /// A new handle to the live block compiled code holds at `raw`.
+    ///
+    /// # Safety
+    ///
+    /// `raw` points to a live block on this thread.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) unsafe fn retained(raw: i64) -> Self {
+        // SAFETY: the caller guarantees a live block, whose count this borrow does not own.
+        let borrowed = ManuallyDrop::new(unsafe { Self::from_raw(raw) });
+        Self::clone(&borrowed)
+    }
+
+    pub(crate) fn id(&self) -> u32 {
+        self.header().id
+    }
+
+    pub(crate) fn variant(&self) -> u32 {
+        self.header().variant
+    }
+
+    pub(crate) fn is_unique(&self) -> bool {
+        (self.header().word.get() & !REACH_MASK) == 1
+    }
+
+    /// The block's cached answer to whether its fields reach a channel ([ADR-0209]), kept in
+    /// the count word's reach bits as a node keeps it.
+    pub(crate) fn reach(&self) -> u8 {
+        let word = self.header().word.get();
+        if word == IMMORTAL {
+            1
+        } else {
+            ((word & REACH_MASK) >> REACH_SHIFT) as u8
+        }
+    }
+
+    pub(crate) fn set_reach(&self, reach: u8) {
+        let word = &self.header().word;
+        if word.get() != IMMORTAL {
+            word.set((word.get() & !REACH_MASK) | ((reach as usize) << REACH_SHIFT));
+        }
+    }
+
+    pub(super) fn strong_count(&self) -> usize {
+        let word = self.header().word.get();
+        if word == IMMORTAL {
+            IMMORTAL
+        } else {
+            word & COUNT_MASK
+        }
+    }
+
+    pub(crate) fn make_mut(&mut self) -> &mut [Value] {
+        if self.header().len == 0 {
+            return &mut [];
+        }
+        if !self.is_unique() {
+            let header = self.header();
+            let replacement =
+                Self::new(header.kind, header.id, header.variant, self.iter().cloned());
+            record_cow_clone(replacement.len());
+            *self = replacement;
+        }
+        let word = &self.header().word;
+        word.set(word.get() & !REACH_MASK);
+        // SAFETY: the uniqueness check or replacement leaves this as the sole handle
+        // to an initialized block confined to this thread.
+        unsafe { std::slice::from_raw_parts_mut(fields_of(self.ptr), self.header().len as usize) }
+    }
+
+    pub(crate) fn drain_into(self, work: &mut Vec<Value>) {
+        let this = ManuallyDrop::new(self);
+        if !release_word(&this.header().word) {
+            return;
+        }
+        // SAFETY: the final release leaves exclusive ownership of every field.
+        unsafe { take_fields(this.ptr, work) };
+        retire_block(this.ptr);
+    }
+
+    fn header(&self) -> &BlockHeader {
+        // SAFETY: a live block handle points to its initialized header.
+        unsafe { self.ptr.as_ref() }
+    }
+}
+
+impl Clone for Block {
+    fn clone(&self) -> Self {
+        retain_word(&self.header().word);
+        Self {
+            ptr: self.ptr,
+            _confined: PhantomData,
+        }
+    }
+}
+
+impl Deref for Block {
+    type Target = [Value];
+
+    fn deref(&self) -> &[Value] {
+        debug_assert!(
+            self.strong_count() > 0,
+            "a block handle points at a live block"
+        );
+        // SAFETY: a positive count keeps every initialized field alive for this borrow.
+        unsafe { std::slice::from_raw_parts(fields_of(self.ptr), self.header().len as usize) }
+    }
+}
+
+impl fmt::Debug for Block {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        if !release_word(&self.header().word) {
+            return;
+        }
+        let mut work = Vec::new();
+        // SAFETY: the final release leaves exclusive ownership of every field.
+        unsafe { take_fields(self.ptr, &mut work) };
+        retire_block(self.ptr);
+        super::value::drain_values(work);
+    }
+}
+
+/// A block whose header and first `written` fields are written, until it is published.
+struct UnfilledBlock {
+    ptr: NonNull<BlockHeader>,
+    written: u32,
+}
+
+impl Drop for UnfilledBlock {
+    fn drop(&mut self) {
+        let mut work = Vec::new();
+        // SAFETY: exactly the first `written` fields are initialized and owned here;
+        // narrowing the length first makes the move and the retirement cover only them.
+        unsafe {
+            let full = (*self.ptr.as_ptr()).len;
+            (*self.ptr.as_ptr()).len = self.written;
+            take_fields(self.ptr, &mut work);
+            (*self.ptr.as_ptr()).len = full;
+        }
+        let measured = tracking();
+        let _ = engine(|engine| {
+            engine.live -= 1;
+            if measured {
+                engine.counters.logical_frees += 1;
+                engine.counters.system_frees += 1;
+                engine.counters.live -= 1;
+            }
+        });
+        // SAFETY: the guard exclusively owns the allocation, now empty of fields.
+        unsafe {
+            let len = (*self.ptr.as_ptr()).len;
+            dealloc(self.ptr.as_ptr().cast(), block_layout(len));
+        }
+        drop(work);
+    }
+}
+
+fn block_layout(len: u32) -> Layout {
+    Layout::new::<BlockHeader>()
+        .extend(Layout::array::<Value>(len as usize).expect("a block's layout fits the host"))
+        .expect("a block's layout fits the host")
+        .0
+        .pad_to_align()
+}
+
+fn fields_of(ptr: NonNull<BlockHeader>) -> *mut Value {
+    ptr.as_ptr().wrapping_add(1).cast::<Value>()
+}
+
+/// # Safety
+///
+/// The caller exclusively owns the block's `len` initialized fields, which this moves out.
+unsafe fn take_fields(ptr: NonNull<BlockHeader>, into: &mut Vec<Value>) {
+    // SAFETY: the caller's exclusive ownership covers the header and every field.
+    let len = unsafe { (*ptr.as_ptr()).len } as usize;
+    into.reserve(len);
+    for at in 0..len {
+        // SAFETY: each initialized field is read exactly once.
+        into.push(unsafe { fields_of(ptr).add(at).read() });
+    }
+}
+
+fn allocate_block(layout: Layout) -> NonNull<BlockHeader> {
+    // SAFETY: a block layout is never zero-sized: it holds at least the header.
+    let raw = unsafe { alloc(layout) };
+    NonNull::new(raw)
+        .unwrap_or_else(|| handle_alloc_error(layout))
+        .cast()
+}
+
+fn retire_block(ptr: NonNull<BlockHeader>) {
+    // SAFETY: the caller moved every field out and owns the header.
+    let len = unsafe { (*ptr.as_ptr()).len };
+    let block = FreeBlock {
+        ptr: ptr.cast(),
+        layout: block_layout(len),
+        drop_value: drop_nothing,
+        initialized: false,
+    };
+    if !offer_to_frame(ReuseKey::Block(len), block) {
+        // SAFETY: the last handle owns this exact allocation, whose fields are gone.
+        unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
+    }
+}
+
+unsafe fn drop_nothing(_: NonNull<u8>) {}
 
 /// The hand-over of what a retiring identity owns to the running machine, or to `work` when none runs.
 pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<Value>) {
@@ -1061,6 +1487,26 @@ pub(super) fn record_unbudgeted_drained(values: usize) {
     count(|counters| counters.unbudgeted_drained += values as u64);
 }
 
+/// Count operations compiled code made inline, reported when it returns to the runtime.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn record_inline_counts(retains: u64, releases: u64) {
+    count(|counters| {
+        counters.retains += retains;
+        counters.releases += releases;
+    });
+}
+
+/// A construction compiled code removed, with the free its release would have made ([ADR-0216]).
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn record_elided_construction() {
+    count(|counters| {
+        counters.allocations += 1;
+        counters.releases += 1;
+        counters.logical_frees += 1;
+        counters.peak_live = counters.peak_live.max(counters.live + 1);
+    });
+}
+
 pub(crate) fn reset_counters() {
     let _ = engine(|engine| {
         let live = engine.live;
@@ -1140,6 +1586,10 @@ pub(super) fn record_immortal_hit() {
     count(|counters| counters.immortal_hits += 1);
 }
 
+pub(crate) fn record_instructions(dispatched: &Instructions) {
+    count(|counters| counters.instructions.add(dispatched));
+}
+
 pub(crate) fn tracking() -> bool {
     instruments() & COUNTING != 0
 }
@@ -1212,7 +1662,7 @@ fn set_instrument(instrument: u8, on: bool) {
     });
 }
 
-fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
+fn acquire(tag: ReuseKey, layout: Layout) -> Option<FreeBlock> {
     let measured = tracking();
     engine(|engine| {
         let reused = engine
@@ -1263,7 +1713,7 @@ fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
         drop_value: drop_value::<T>,
         initialized: false,
     };
-    if !offer_to_frame::<T>(block) {
+    if !offer_to_frame(ReuseKey::Node(TypeId::of::<T>()), block) {
         // SAFETY: the value was taken and the last handle owns this exact allocation.
         unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
     }
@@ -1276,7 +1726,7 @@ fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
         drop_value: drop_value::<T>,
         initialized: true,
     };
-    if !offer_to_frame::<T>(block) {
+    if !offer_to_frame(ReuseKey::Node(TypeId::of::<T>()), block) {
         // SAFETY: the last handle transferred exclusive ownership of this block;
         // its recorded flag and layout describe the allocation exactly.
         unsafe {
@@ -1357,7 +1807,7 @@ fn record_retain() {
 }
 
 #[inline]
-fn offer_to_frame<T: 'static>(block: FreeBlock) -> bool {
+fn offer_to_frame(key: ReuseKey, block: FreeBlock) -> bool {
     let measured = tracking();
     engine(|engine| {
         engine.live -= 1;
@@ -1372,7 +1822,7 @@ fn offer_to_frame<T: 'static>(block: FreeBlock) -> bool {
             }
             return false;
         };
-        if frame.put(TypeId::of::<T>(), block).is_ok() {
+        if frame.put(key, block).is_ok() {
             if measured {
                 counters.pooled += 1;
                 counters.peak_pooled = counters.peak_pooled.max(counters.pooled);

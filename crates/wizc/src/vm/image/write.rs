@@ -70,6 +70,11 @@ pub(super) fn image(program: &Program, catalogue: &Catalogue) -> Result<Vec<u8>,
         writer.u32(call.function.0);
         writer.seq(&call.params, |writer, param| writer.param(*param));
     });
+    writer.seq(&program.bound_calls, |writer, call| {
+        writer.seq(&call.params, |writer, param| writer.param(*param));
+        writer.seq(&call.arms, |writer, arm| writer.u32(*arm));
+    });
+    writer.seq(&program.conformance_slots, |writer, slot| writer.u32(*slot));
     let mut closures: Vec<_> = program.closure_bodies.iter().collect();
     closures.sort_unstable_by_key(|(key, _)| **key);
     writer.seq(&closures, |writer, ((module, site), body)| {
@@ -374,9 +379,11 @@ impl Writer {
             writer.ownership(capture.ownership);
         });
         self.u32(body.registers);
+        self.u32(body.persistent);
         self.seq(&body.scalar, |writer, scalar| writer.bool(*scalar));
         self.seq(&body.scalar_types, |writer, ty| writer.scalar_option(*ty));
         self.seq(&body.scalar_results, |writer, ty| writer.scalar_option(*ty));
+        self.seq(&body.block_fields, |writer, block| writer.bool(*block));
         self.scalar_option(body.result_scalar);
         self.seq(&body.result_ownership, |writer, class| {
             writer.ownership(*class);
@@ -666,6 +673,11 @@ impl Writer {
                 self.u8(5);
                 self.u32(reg);
             }
+            Callee::Bound(dictionary, index) => {
+                self.u8(6);
+                self.u32(dictionary);
+                self.u32(index);
+            }
         }
     }
 
@@ -874,6 +886,10 @@ impl Writer {
             }
             Op::ScopeEnter => self.u8(73),
             Op::ScopeExit => self.u8(74),
+            Op::BackEdge(target) => {
+                self.u8(75);
+                self.u32(target);
+            }
         }
     }
 

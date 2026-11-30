@@ -131,7 +131,7 @@ pub(super) fn native_resume_points(body: &Body, native: &[bool], entries: &[bool
         {
             *continuation = true;
         }
-        if let Op::Jump(target) | Op::IncrementInt(_, target) = *op
+        if let Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) = *op
             && let Some(target) = resumable.get_mut(target as usize)
         {
             *target = true;

@@ -1,18 +1,18 @@
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
-use crate::native::calls::{emit_owns_heap_value, emit_tag_in};
+use crate::native::calls::emit_tag_in;
 use crate::native::registers::NativeRegisters;
 use crate::native::{
     EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TRAP, EXIT_VALUE, HELPER_SUCCESS,
-    OWNED_TAGS, SLOT_TREE_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
+    OWNED_TAGS, SLOT_BLOCK_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
 };
 use crate::vm::code::Reg;
 
 use super::arithmetic::{CheckedOp, emit_checked};
-use super::trees::direct_scalar_kind_at;
+use super::collections::emit_release_register;
 use super::{EmitContext, Targets, store_exit, store_reg};
 
-pub(super) fn emit_jump(
+pub(super) fn emit_back_edge(
     builder: &mut FunctionBuilder<'_>,
     pc: usize,
     targets: Targets<'_>,
@@ -20,19 +20,14 @@ pub(super) fn emit_jump(
     target: u32,
 ) -> Result<(), String> {
     let EmitContext { regs, exit, .. } = context;
-    let target_block = targets.branch(pc, target)?;
-    if target as usize <= pc {
-        emit_backedge(
-            builder,
-            regs,
-            exit,
-            target_block,
-            target,
-            &context.regs.published[target as usize],
-        );
-    } else {
-        builder.ins().jump(target_block, &[]);
-    }
+    emit_backedge(
+        builder,
+        regs,
+        exit,
+        targets.branch(pc, target)?,
+        target,
+        &context.regs.published[target as usize],
+    );
     Ok(())
 }
 
@@ -182,7 +177,7 @@ pub(super) fn emit_spawn(
     regs.reload(builder, [dst, src]);
 }
 
-/// Machine registers when the frame owns nothing else and the caller can hold the result; otherwise the trampoline.
+/// Frees the frame's other registers lowest first, as the VM's frame exit does.
 pub(super) fn emit_direct_return(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -196,26 +191,20 @@ pub(super) fn emit_direct_return(
     let tag = regs.tag(builder, reg);
     let deliverable = match (
         body.result_scalar,
-        context.tree_results[regs.body_id.0 as usize],
+        context.block_results[regs.body_id.0 as usize],
     ) {
         (Some(kind), _) => builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag()),
         (None, true) => builder
             .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT),
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_OBJECT),
         (None, false) => emit_tag_in(builder, tag, &OWNED_TAGS),
     };
     let undeliverable = builder.ins().icmp_imm_s(IntCC::Equal, deliverable, 0);
     regs.handoff_if(builder, undeliverable, exit, pc);
     for other in 0..body.registers {
-        if other == reg
-            || !regs.published[pc][other as usize]
-            || direct_scalar_kind_at(context, pc, other).is_some()
-        {
-            continue;
+        if other != reg && regs.published[pc][other as usize] {
+            emit_release_register(builder, context, pc, other);
         }
-        let tag = regs.tag(builder, other);
-        let owns = emit_owns_heap_value(builder, tag);
-        regs.handoff_if(builder, owns, exit, pc);
     }
     regs.return_value(builder, value, tag);
 }

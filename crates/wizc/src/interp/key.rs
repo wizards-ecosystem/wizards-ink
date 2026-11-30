@@ -36,16 +36,62 @@ struct KeyArena {
     nodes: Vec<KeyNode>,
 }
 
+/// A scalar key is its own one node, so making, hashing or comparing it allocates nothing.
+#[derive(Debug)]
+enum KeyStore {
+    Leaf(KeyNode),
+    Tree(Rc<KeyArena>),
+}
+
+impl Clone for KeyStore {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Leaf(KeyNode::Int(value)) => Self::Leaf(KeyNode::Int(*value)),
+            Self::Leaf(KeyNode::Fixed(value)) => Self::Leaf(KeyNode::Fixed(*value)),
+            Self::Leaf(KeyNode::Bool(value)) => Self::Leaf(KeyNode::Bool(*value)),
+            Self::Leaf(_) => unreachable!("a leaf store holds a scalar"),
+            Self::Tree(arena) => Self::Tree(Rc::clone(arena)),
+        }
+    }
+}
+
 /// The structural identity of a hashable value. Children are held by index, so nothing recurses.
 /// Map and Set nodes keep insertion order beside canonical order, so a rebuilt key keeps its order.
 #[derive(Clone)]
 pub struct MapKey {
-    arena: Rc<KeyArena>,
+    store: KeyStore,
     root: usize,
 }
 
 impl MapKey {
     pub fn of(value: &Value) -> Option<Self> {
+        let leaf = match value {
+            Value::Int(value) => KeyNode::Int(*value),
+            Value::Fixed(value) => KeyNode::Fixed(*value),
+            Value::Bool(value) => KeyNode::Bool(*value),
+            // A text key keeps one shared node, so copying the key copies no counted text.
+            Value::Str(value) => return Some(Self::shared(KeyNode::Str(value.clone()))),
+            Value::Bytes(value) => return Some(Self::shared(KeyNode::Bytes(value.clone()))),
+            _ => return Self::built(value),
+        };
+        Some(Self::leaf(leaf))
+    }
+
+    const fn leaf(node: KeyNode) -> Self {
+        Self {
+            store: KeyStore::Leaf(node),
+            root: 0,
+        }
+    }
+
+    fn shared(node: KeyNode) -> Self {
+        Self {
+            store: KeyStore::Tree(Rc::new(KeyArena { nodes: vec![node] })),
+            root: 0,
+        }
+    }
+
+    fn built(value: &Value) -> Option<Self> {
         let mut build = KeyBuild {
             nodes: Vec::new(),
             roots: Vec::new(),
@@ -64,9 +110,16 @@ impl MapKey {
         let root = roots.pop().expect("one root from one value");
         debug_assert!(roots.is_empty());
         Some(Self {
-            arena: Rc::new(KeyArena { nodes }),
+            store: KeyStore::Tree(Rc::new(KeyArena { nodes })),
             root,
         })
+    }
+
+    fn nodes(&self) -> &[KeyNode] {
+        match &self.store {
+            KeyStore::Leaf(node) => std::slice::from_ref(node),
+            KeyStore::Tree(arena) => &arena.nodes,
+        }
     }
 
     pub fn to_value(&self) -> Value {
@@ -79,7 +132,7 @@ impl MapKey {
         let mut work = vec![Step::Visit(self.root)];
         while let Some(step) = work.pop() {
             match step {
-                Step::Visit(node) => match &self.arena.nodes[node] {
+                Step::Visit(node) => match &self.nodes()[node] {
                     KeyNode::Int(value) => values.push(Value::Int(*value)),
                     KeyNode::Fixed(value) => values.push(Value::Fixed(*value)),
                     KeyNode::Str(value) => values.push(Value::Str(value.clone())),
@@ -120,20 +173,26 @@ impl MapKey {
 
     pub(super) fn root_ref(&self) -> KeyRef<'_> {
         KeyRef {
-            arena: &self.arena,
+            nodes: self.nodes(),
             root: self.root,
         }
     }
 
     #[must_use]
     fn detached_at(&self, node: usize) -> Self {
+        match &self.nodes()[node] {
+            KeyNode::Int(value) => return Self::leaf(KeyNode::Int(*value)),
+            KeyNode::Fixed(value) => return Self::leaf(KeyNode::Fixed(*value)),
+            KeyNode::Bool(value) => return Self::leaf(KeyNode::Bool(*value)),
+            _ => {}
+        }
         let mut reachable = HashSet::new();
         let mut work = vec![node];
         while let Some(current) = work.pop() {
             if !reachable.insert(current) {
                 continue;
             }
-            push_children(&self.arena.nodes[current], &mut work);
+            push_children(&self.nodes()[current], &mut work);
         }
 
         let mut order: Vec<_> = reachable.into_iter().collect();
@@ -142,36 +201,29 @@ impl MapKey {
         let mut nodes = Vec::with_capacity(order.len());
         for old in order {
             let new = nodes.len();
-            nodes.push(remap_node(&self.arena.nodes[old], &remap));
+            nodes.push(remap_node(&self.nodes()[old], &remap));
             remap.insert(old, new);
         }
         let root = remap[&node];
         Self {
-            arena: Rc::new(KeyArena { nodes }),
+            store: KeyStore::Tree(Rc::new(KeyArena { nodes })),
             root,
         }
     }
 
     fn finish_composite(&self, node: usize, values: &mut Vec<Value>) -> Value {
-        match &self.arena.nodes[node] {
+        match &self.nodes()[node] {
             KeyNode::Tuple(items) if items.is_empty() => Value::Unit,
-            KeyNode::Tuple(items) => Value::Tuple(Heap::new(take_last(values, items.len()))),
+            KeyNode::Tuple(items) => Value::new_tuple(take_last(values, items.len())),
             KeyNode::List(items) => Value::List(WzList::new(take_last(values, items.len()))),
             KeyNode::Deque(items) => Value::Deque(Heap::new(take_last(values, items.len()).into())),
             KeyNode::Struct(id, fields) => {
                 let fields = take_last(values, fields.len());
-                Value::Struct {
-                    id: StructId(*id),
-                    fields: Heap::new(fields),
-                }
+                Value::new_struct(StructId(*id), fields)
             }
             KeyNode::Enum(id, variant, payload) => {
                 let payload = take_last(values, payload.len());
-                Value::Enum {
-                    id: EnumId(*id),
-                    variant: *variant,
-                    payload: Heap::new(payload),
-                }
+                Value::new_enum(EnumId(*id), *variant, payload)
             }
             KeyNode::Map { inserted, .. } => {
                 let entry_values = take_last(values, inserted.len());
@@ -195,8 +247,7 @@ impl MapKey {
 
 impl PartialEq for MapKey {
     fn eq(&self, other: &Self) -> bool {
-        compare_nodes(&self.arena.nodes, self.root, &other.arena.nodes, other.root)
-            == Ordering::Equal
+        compare_nodes(self.nodes(), self.root, other.nodes(), other.root) == Ordering::Equal
     }
 }
 
@@ -210,15 +261,17 @@ impl PartialOrd for MapKey {
 
 impl Ord for MapKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        compare_nodes(&self.arena.nodes, self.root, &other.arena.nodes, other.root)
+        compare_nodes(self.nodes(), self.root, other.nodes(), other.root)
     }
 }
 
 impl Hash for MapKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        let mut work = vec![self.root];
-        while let Some(node) = work.pop() {
-            let node = &self.arena.nodes[node];
+        let nodes = self.nodes();
+        let mut work = Vec::new();
+        let mut next = Some(self.root);
+        while let Some(node) = next.take().or_else(|| work.pop()) {
+            let node = &nodes[node];
             kind(node).hash(state);
             match node {
                 KeyNode::Int(value) => value.hash(state),
@@ -258,20 +311,20 @@ impl fmt::Debug for MapKey {
         formatter
             .debug_struct("MapKey")
             .field("root", &self.root)
-            .field("nodes", &self.arena.nodes)
+            .field("store", &self.store)
             .finish()
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct KeyRef<'arena> {
-    arena: &'arena KeyArena,
+    nodes: &'arena [KeyNode],
     root: usize,
 }
 
 impl<'arena> KeyRef<'arena> {
     pub(super) fn view(self) -> KeyView<'arena> {
-        match &self.arena.nodes[self.root] {
+        match &self.nodes[self.root] {
             KeyNode::Int(value) => KeyView::Int(*value),
             KeyNode::Fixed(value) => KeyView::Fixed(*value),
             KeyNode::Str(value) => KeyView::Str(value),
@@ -290,7 +343,7 @@ impl<'arena> KeyRef<'arena> {
     #[must_use]
     pub(super) fn child(self, node: usize) -> Self {
         Self {
-            arena: self.arena,
+            nodes: self.nodes,
             root: node,
         }
     }
@@ -313,7 +366,7 @@ pub(super) enum KeyView<'arena> {
 
 enum BuildSource<'value> {
     Value(&'value Value),
-    Node(&'value KeyArena, usize),
+    Node(&'value [KeyNode], usize),
 }
 
 #[derive(Clone, Copy)]
@@ -348,7 +401,22 @@ impl<'source> KeyBuild<'source> {
             Value::Bool(value) => self.add(KeyNode::Bool(*value)),
             Value::Unit => self.add(KeyNode::Tuple(Vec::new())),
             Value::Tuple(values) => self.push_values(BuildShape::Tuple(values.len()), values),
-            Value::List(values) => self.push_values(BuildShape::List(values.len()), values),
+            Value::List(values) if values.flat().is_some() => {
+                for item in values.iter() {
+                    let node = match &*item {
+                        Value::Int(value) => KeyNode::Int(*value),
+                        Value::Fixed(value) => KeyNode::Fixed(*value),
+                        Value::Bool(value) => KeyNode::Bool(*value),
+                        other => unreachable!("{other:?} is not a hashable scalar"),
+                    };
+                    self.add(node);
+                }
+                self.work
+                    .push(BuildStep::Finish(BuildShape::List(values.len())));
+            }
+            Value::List(values) => {
+                self.push_values(BuildShape::List(values.len()), values.general());
+            }
             // A `Heap` derives no `Hash`, so it never reaches a key.
             Value::Heap(_) => unreachable!("a Heap is not a map key"),
             Value::Deque(values) => {
@@ -358,21 +426,20 @@ impl<'source> KeyBuild<'source> {
                     self.work.push(BuildStep::Visit(BuildSource::Value(value)));
                 }
             }
-            Value::Struct { id, fields } => {
-                self.push_values(BuildShape::Struct(id.0, fields.len()), fields);
+            Value::Struct(fields) => {
+                self.push_values(BuildShape::Struct(fields.id(), fields.len()), fields);
             }
-            Value::Enum {
-                id,
-                variant,
+            Value::Enum(payload) => self.push_values(
+                BuildShape::Enum(payload.id(), payload.variant(), payload.len()),
                 payload,
-            } => self.push_values(BuildShape::Enum(id.0, *variant, payload.len()), payload),
+            ),
             Value::Map(map) => {
                 self.work
                     .push(BuildStep::Finish(BuildShape::Map(map.len())));
                 for (key, value) in map.iter().rev() {
                     self.work.push(BuildStep::Visit(BuildSource::Value(value)));
                     self.work
-                        .push(BuildStep::Visit(BuildSource::Node(&key.arena, key.root)));
+                        .push(BuildStep::Visit(BuildSource::Node(key.nodes(), key.root)));
                 }
             }
             Value::Set(set) => {
@@ -380,7 +447,7 @@ impl<'source> KeyBuild<'source> {
                     .push(BuildStep::Finish(BuildShape::Set(set.len())));
                 for key in set.iter().rev() {
                     self.work
-                        .push(BuildStep::Visit(BuildSource::Node(&key.arena, key.root)));
+                        .push(BuildStep::Visit(BuildSource::Node(key.nodes(), key.root)));
                 }
             }
             Value::Float(_)
@@ -411,8 +478,8 @@ impl<'source> KeyBuild<'source> {
         }
     }
 
-    fn visit_node(&mut self, arena: &'source KeyArena, node: usize) {
-        match &arena.nodes[node] {
+    fn visit_node(&mut self, arena: &'source [KeyNode], node: usize) {
+        match &arena[node] {
             KeyNode::Int(value) => self.add(KeyNode::Int(*value)),
             KeyNode::Fixed(value) => self.add(KeyNode::Fixed(*value)),
             KeyNode::Str(value) => self.add(KeyNode::Str(value.clone())),
@@ -483,7 +550,7 @@ impl<'source> KeyBuild<'source> {
         KeyNode::Set { sorted, inserted }
     }
 
-    fn push_nodes(&mut self, shape: BuildShape, arena: &'source KeyArena, items: &[usize]) {
+    fn push_nodes(&mut self, shape: BuildShape, arena: &'source [KeyNode], items: &[usize]) {
         self.work.push(BuildStep::Finish(shape));
         for &item in items.iter().rev() {
             self.work
@@ -565,8 +632,9 @@ fn compare_nodes(
     right: &[KeyNode],
     right_node: usize,
 ) -> Ordering {
-    let mut work = vec![CompareStep::Nodes(left, left_node, right, right_node)];
-    while let Some(step) = work.pop() {
+    let mut work = Vec::new();
+    let mut next = Some(CompareStep::Nodes(left, left_node, right, right_node));
+    while let Some(step) = next.take().or_else(|| work.pop()) {
         let ordering = match step {
             CompareStep::Lengths(left, right) => left.cmp(&right),
             CompareStep::Nodes(left, left_node, right, right_node) => {

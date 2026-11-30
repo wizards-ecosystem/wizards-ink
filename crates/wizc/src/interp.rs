@@ -179,7 +179,7 @@ impl Panic {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct StackEntry {
-    pub name: String,
+    pub name: std::sync::Arc<str>,
     pub module: ModuleId,
     pub span: Span,
 }
@@ -340,18 +340,18 @@ pub(super) fn root_value(caps: StructId, launch: &Launch) -> Value {
     let root = launch.root();
     let granted = root.effects().iter().cloned().map(Value::str);
     let bounds = root.bounds().iter().map(|bound| {
-        Value::Tuple(heap::Heap::new(vec![
+        Value::new_tuple([
             Value::str(bound.effect.clone()),
             Value::str(bound.target.clone()),
-        ]))
+        ])
     });
-    Value::Struct {
-        id: caps,
-        fields: heap::Heap::new(vec![
+    Value::new_struct(
+        caps,
+        [
             Value::List(WzList::from_values(granted)),
             Value::List(WzList::from_values(bounds)),
-        ]),
-    }
+        ],
+    )
 }
 
 pub(super) fn main_outcome(
@@ -361,11 +361,7 @@ pub(super) fn main_outcome(
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
     let outcome = match result {
-        Ok(Value::Enum {
-            id,
-            variant: 1,
-            payload,
-        }) if id == world.result => {
+        Ok(Value::Enum(payload)) if payload.id() == world.result.0 && payload.variant() == 1 => {
             let text = value::render_display(&payload[0], world);
             RunOutcome {
                 entry_error: Some(text),

@@ -2,10 +2,15 @@
 
 - Status: accepted
 - Date: 2026-11-16
-- Amended by: [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md) (typed register verification is required before the Wizzy compiler is the compiler of record)
 - Extends: [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the seam between
   the closure and the substrate it lets stay Rust), [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md)
   (what the portable image is not)
+- Amended by: [ADR-0222](0222-a-bound-requirement-call-indexes-its-conformance.md) (format version 2,
+  2026-11-22: bound calls, their tables and a session main's persistent locals; version 2 also
+  carries a field load's block flag and the loop back-edge instruction of
+  [concurrency.md](../design/concurrency.md#preemption-fuel-not-signals)),
+  [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
+  (typed register verification is required before the Wizzy compiler is the compiler of record)
 
 ## Problem
 

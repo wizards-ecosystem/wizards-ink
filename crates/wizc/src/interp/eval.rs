@@ -1,5 +1,6 @@
 mod machine;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
@@ -13,8 +14,8 @@ use crate::execution::{
     FailureSite, TaskKey,
 };
 use crate::interp::value::{
-    Capture, ClosureValue, Heap, MapKey, Value, WzBytes, WzList, cleanup_plan, compare_values,
-    float_binary, numeric_binary, range_slice_bounds, values_equal,
+    Block, Capture, ClosureValue, Heap, MapKey, Value, WzBytes, WzList, cleanup_plan,
+    compare_values, float_binary, numeric_binary, range_slice_bounds, values_equal,
 };
 use crate::interp::{ModuleUnit, Panic, StackEntry};
 use crate::span::Span;
@@ -24,7 +25,7 @@ pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
 
 pub type Flow<T> = Result<T, Box<Signal>>;
 
-type CoveredParts = (Vec<(u32, PatId)>, Heap<Vec<Value>>);
+type CoveredParts = (Vec<(u32, PatId)>, Block);
 
 #[derive(Debug)]
 pub enum Signal {
@@ -150,7 +151,7 @@ impl<'checked> Interp<'checked> {
         patterns: &[PatId],
     ) -> Flow<Value> {
         self.stack.push(StackEntry {
-            name: callee.name.clone(),
+            name: callee.name.as_str().into(),
             module: callee.module,
             span: callee.span,
         });
@@ -280,7 +281,7 @@ impl<'checked> Interp<'checked> {
                 match self.tables(module).pattern_resolutions.get(&pat).cloned() {
                     Some(PatRes::Binding(slot)) => frame.write_slot(slot, value),
                     Some(PatRes::Struct { fields, .. }) => {
-                        let Value::Struct { fields: values, .. } = value else {
+                        let Value::Struct(values) = value else {
                             unreachable!("struct binding type survived checking")
                         };
                         for (index, sub) in fields {
@@ -349,8 +350,8 @@ impl<'checked> Interp<'checked> {
 
     fn covered_parts(&self, module: ModuleId, pat: PatId, value: &Value) -> Option<CoveredParts> {
         match (self.tables(module).pattern_resolutions.get(&pat), value) {
-            (Some(PatRes::Struct { fields, .. }), Value::Struct { fields: parts, .. })
-            | (Some(PatRes::Variant { fields, .. }), Value::Enum { payload: parts, .. }) => {
+            (Some(PatRes::Struct { fields, .. }), Value::Struct(parts))
+            | (Some(PatRes::Variant { fields, .. }), Value::Enum(parts)) => {
                 Some((fields.clone(), parts.clone()))
             }
             _ => None,
@@ -369,11 +370,9 @@ impl<'checked> Interp<'checked> {
                 variant,
                 fields,
             }) => match value {
-                Value::Enum {
-                    id,
-                    variant: v,
-                    payload,
-                } if *id == enumeration && *v == variant => {
+                Value::Enum(payload)
+                    if payload.id() == enumeration.0 && payload.variant() == variant =>
+                {
                     fields.iter().all(|(index, pattern)| {
                         self.match_pattern(frame, *pattern, &payload[*index as usize])
                     })
@@ -381,7 +380,7 @@ impl<'checked> Interp<'checked> {
                 _ => false,
             },
             Some(PatRes::Struct { fields, .. }) => match value {
-                Value::Struct { fields: values, .. } => fields.iter().all(|(index, pattern)| {
+                Value::Struct(values) => fields.iter().all(|(index, pattern)| {
                     self.match_pattern(frame, *pattern, &values[*index as usize])
                 }),
                 _ => false,
@@ -406,11 +405,7 @@ impl<'checked> Interp<'checked> {
     }
 
     fn some_value(&self, inner: Value) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 0,
-            payload: Heap::new(vec![inner]),
-        }
+        Value::new_enum(self.world().option, 0, vec![inner])
     }
 
     fn apply_binop(
@@ -602,11 +597,7 @@ impl<'checked> Interp<'checked> {
                     .1
                     .len();
                 if payload_len == 0 {
-                    Ok(Value::Enum {
-                        id: enumeration,
-                        variant: index,
-                        payload: Heap::new(Vec::new()),
-                    })
+                    Ok(Value::new_enum(enumeration, index, []))
                 } else {
                     Ok(Value::VariantCtor(enumeration, index))
                 }
@@ -652,22 +643,14 @@ impl<'checked> Interp<'checked> {
     }
 
     fn none_value(&self) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 1,
-            payload: Heap::new(Vec::new()),
-        }
+        Value::new_enum(self.world().option, 1, [])
     }
 
     /// The payload of an Option value.
     fn expect_option(&self, value: Value) -> Option<Value> {
         match value {
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            } if id == self.world().option => {
-                if variant == 0 {
+            Value::Enum(payload) if payload.id() == self.world().option.0 => {
+                if payload.variant() == 0 {
                     Some(payload[0].clone())
                 } else {
                     None
@@ -787,7 +770,7 @@ impl<'checked> Interp<'checked> {
         let mut value = PlaceValue::Value(root);
         for proj in projs {
             value = match (proj, value) {
-                (Proj::Field(index), PlaceValue::Value(Value::Struct { fields, .. })) => {
+                (Proj::Field(index), PlaceValue::Value(Value::Struct(fields))) => {
                     PlaceValue::Value(&fields[*index as usize])
                 }
                 (Proj::Key(key), PlaceValue::Value(Value::Map(map))) => PlaceValue::Value(
@@ -852,7 +835,10 @@ impl<'checked> Interp<'checked> {
         span: Span,
     ) -> Flow<PlaceValue<'items>> {
         let at = self.checked_index(index, end - start, module, span)?;
-        Ok(PlaceValue::Value(&items[start + at]))
+        Ok(match items.get(start + at).expect("a checked index") {
+            Cow::Borrowed(item) => PlaceValue::Value(item),
+            Cow::Owned(item) => PlaceValue::Scalar(item),
+        })
     }
 
     fn project_byte<'place>(
@@ -949,7 +935,7 @@ impl<'checked> Interp<'checked> {
             )));
         };
         match (first, target) {
-            (Proj::Field(index), Value::Struct { fields, .. }) => self.swap_projected(
+            (Proj::Field(index), Value::Struct(fields)) => self.swap_projected(
                 &mut fields.make_mut()[*index as usize],
                 rest,
                 new,
@@ -958,7 +944,7 @@ impl<'checked> Interp<'checked> {
             ),
             (Proj::ListIdx(index), Value::List(items)) => {
                 let at = self.checked_index(*index, items.len(), module, span)?;
-                self.swap_projected(&mut items.as_mut_slice()[at], rest, new, module, span)
+                self.swap_element(items, at, rest, new, module, span)
             }
             (Proj::Key(key), Value::Map(map)) => {
                 let map = map.make_mut();
@@ -1025,6 +1011,27 @@ impl<'checked> Interp<'checked> {
         }
     }
 
+    /// A swap at element `at`; an element of a flat list is a scalar, which ends its path.
+    fn swap_element(
+        &self,
+        items: &mut WzList,
+        at: usize,
+        rest: &[Proj],
+        new: &mut Option<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Flow<Option<Value>> {
+        if let Some(slot) = items.get_mut(at) {
+            return self.swap_projected(slot, rest, new, module, span);
+        }
+        debug_assert!(rest.is_empty(), "a scalar element ends its path");
+        let old = items.take(at);
+        if let Some(value) = new.take() {
+            items.set(at, value);
+        }
+        Ok(Some(old))
+    }
+
     fn edit_window(
         &self,
         items: &mut WzList,
@@ -1045,23 +1052,16 @@ impl<'checked> Interp<'checked> {
                     *new = Some(value);
                     unreachable!("slice assignment type survived checking")
                 }
-                None => Ok(Some(Value::List(WzList::from_values(
-                    items.as_mut_slice()[start..end]
-                        .iter_mut()
-                        .map(|value| std::mem::replace(value, Value::unit())),
-                )))),
+                None => {
+                    let taken: Vec<Value> = (start..end).map(|at| items.take(at)).collect();
+                    Ok(Some(Value::List(WzList::new(taken))))
+                }
             };
         };
         match first {
             Proj::ListIdx(index) => {
                 let at = self.checked_index(*index, end - start, module, span)?;
-                self.swap_projected(
-                    &mut items.as_mut_slice()[start + at],
-                    rest,
-                    new,
-                    module,
-                    span,
-                )
+                self.swap_element(items, start + at, rest, new, module, span)
             }
             Proj::Slice(range) => {
                 let (a, b) = self.slice_bounds(range, end - start, module, span)?;
@@ -1207,6 +1207,8 @@ enum Proj {
 
 enum PlaceValue<'value> {
     Value(&'value Value),
+    /// An element of a flat list, which has no place of its own.
+    Scalar(Value),
     Window(&'value WzList, usize, usize),
     Bytes(&'value WzBytes, usize, usize),
     Byte(u8),
@@ -1216,6 +1218,7 @@ impl PlaceValue<'_> {
     fn owned(self) -> Value {
         match self {
             Self::Value(value) => value.clone(),
+            Self::Scalar(value) => value,
             Self::Window(items, start, end) => Value::List(items.slice(start, end)),
             Self::Bytes(bytes, start, end) => Value::Bytes(bytes.slice(start, end)),
             Self::Byte(byte) => Value::byte(byte),

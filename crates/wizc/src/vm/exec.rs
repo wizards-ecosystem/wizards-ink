@@ -30,9 +30,9 @@ use crate::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite};
 use crate::interp::builtins::Host;
 use crate::interp::heap::{self, FrameContext, TaskContext};
 use crate::interp::value::{
-    Capture, Heap, MapKey, TaskKey, Value, WzList, WzMap, WzSet, checked_float, compare_values,
-    drain_deferred, float_binary, format_value, iter_advance, iter_element, iter_len,
-    render_display, take_iter_element, values_equal,
+    BLOCK_TUPLE, Capture, Heap, MapKey, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
+    compare_values, drain_deferred, float_binary, format_value, iter_advance, iter_element,
+    iter_len, render_display, take_iter_element, values_equal,
 };
 use crate::interp::{Panic, StackEntry};
 use crate::runtime::RuntimeDriver;
@@ -64,6 +64,13 @@ struct DeliveryTarget {
     base: usize,
     dst: Reg,
     site: Site,
+}
+
+/// How one instruction ended: the next runs in the same frame without a scheduler pass, or the
+/// step ends with what a returning frame gave.
+enum Step {
+    Next,
+    Leave(Option<Value>),
 }
 
 /// One `Op::Call`'s operands.
@@ -184,8 +191,15 @@ pub struct Vm<'program> {
     _separation_pause: heap::SeparationPause,
     /// The instruction a separation recorded now is attributed to.
     separation_origin: Option<(TaskKey, crate::runtime::observations::SourceSite)>,
-    /// Coverage or separations need the instrumented dispatch.
+    /// Coverage, separations or a matrix quota need one instruction per step.
     instrumented: bool,
+    /// Each function's name on the reported call stack, made once per machine.
+    fn_names: Vec<Option<std::sync::Arc<str>>>,
+    closure_name: std::sync::Arc<str>,
+    /// The argument vector of the last call, kept empty so the next call does not allocate one.
+    spare_args: Vec<Slot>,
+    /// Counted only when the runtime counters ran as the machine was made.
+    dispatched: Option<heap::Instructions>,
     matrix_control: Option<super::fault_matrix::Control>,
     capability_state: crate::interp::builtins::CapabilityState,
     root: Option<Value>,
@@ -263,7 +277,11 @@ impl Vm<'_> {
             return self.step_instruction_inner();
         }
         if self.separations.is_none() {
-            return self.step_covered();
+            return if self.coverage.is_some() {
+                self.step_covered()
+            } else {
+                self.step_instruction_inner()
+            };
         }
         let span = heap::SeparationSpan::begin();
         let frame = self.frames.last().expect("a frame");
@@ -289,15 +307,43 @@ impl Vm<'_> {
         result
     }
 
+    fn fn_name(&mut self, id: crate::check::types::FnId) -> std::sync::Arc<str> {
+        let program = self.program;
+        std::sync::Arc::clone(
+            self.fn_names[id.0 as usize]
+                .get_or_insert_with(|| program.world.fn_info(id).name.as_str().into()),
+        )
+    }
+
+    /// Runs the top frame's instructions until one leaves it, parks, traps or needs the scheduler;
+    /// instrumented machines take one instruction per step.
+    fn step_instruction_inner(&mut self) -> Trap<Option<Value>> {
+        let index = self.frames.len() - 1;
+        let (body, base) = (self.frames[index].body, self.frames[index].base);
+        let program = self.program;
+        let info = program.body(body);
+        loop {
+            match self.execute(index, body, base, info)? {
+                Step::Leave(value) => return Ok(value),
+                Step::Next if self.instrumented => return Ok(None),
+                Step::Next => {}
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "the instruction dispatch, one arm per bytecode instruction, kept whole as the hot path"
     )]
-    fn step_instruction_inner(&mut self) -> Trap<Option<Value>> {
-        let index = self.frames.len() - 1;
+    fn execute(
+        &mut self,
+        index: usize,
+        body: BodyId,
+        base: usize,
+        info: &super::code::Body,
+    ) -> Trap<Step> {
         let frame = &mut self.frames[index];
-        let (body, base, pc) = (frame.body, frame.base, frame.pc);
-        let info = self.program.body(body);
+        let pc = frame.pc;
         let span = info.spans.get(pc).copied().unwrap_or(info.span);
         let module = info.module;
         let (delivering, continuing_cleanup) = match &frame.cleanup {
@@ -311,36 +357,38 @@ impl Vm<'_> {
             frame.plan = info.unwind[pc];
             frame.taken.clear();
         }
-        if self.coverage.is_some() {
-            frame.observed_anchor = Some(super::coverage::CodeAnchor {
-                body: body.0,
-                pc: Some(pc as u32),
-            });
-        }
-        let shielded = self
-            .matrix_control
-            .as_ref()
-            .map(|_| self.cleanup_shielded());
-        let matrix_refused = self
-            .matrix_control
-            .as_mut()
-            .zip(shielded)
-            .is_some_and(|(control, shielded)| !control.admit(shielded));
-        if matrix_refused {
-            return Err(self.raise_boxed(
-                module,
-                span,
-                "matrix execution step limit reached".to_string(),
-            ));
+        if self.instrumented {
+            if self.coverage.is_some() {
+                frame.observed_anchor = Some(super::coverage::CodeAnchor {
+                    body: body.0,
+                    pc: Some(pc as u32),
+                });
+            }
+            let shielded = self
+                .matrix_control
+                .as_ref()
+                .map(|_| self.cleanup_shielded());
+            let matrix_refused = self
+                .matrix_control
+                .as_mut()
+                .zip(shielded)
+                .is_some_and(|(control, shielded)| !control.admit(shielded));
+            if matrix_refused {
+                return Err(self.raise_boxed(
+                    module,
+                    span,
+                    "matrix execution step limit reached".to_string(),
+                ));
+            }
         }
         if self.fuel == 0 {
             self.fuel = FUEL;
             if self.const_frames == 0 && self.dirty.is_empty() {
-                return self.scheduler_turn(Site { module, span });
+                return self.scheduler_turn(Site { module, span }).map(Step::Leave);
             }
         }
         if delivering {
-            return self.drive_frame_cleanup(index);
+            return self.drive_frame_cleanup(index).map(Step::Leave);
         }
         #[cfg(not(target_family = "wasm"))]
         let resident = self.frames[index].native_resident;
@@ -351,7 +399,7 @@ impl Vm<'_> {
             && heap::retirements_pending()
             && let Some(result) = self.begin_retirement(index, Site { module, span })
         {
-            return result;
+            return result.map(Step::Leave);
         }
         // Native code keeps no value to its block's end, so a body that may hold one runs on the
         // VM while any channel is live ([ADR-0209]); a cleanup the VM is running stays with it.
@@ -362,27 +410,21 @@ impl Vm<'_> {
             if info.holds_copies && crate::interp::value::channels_live() {
                 if resident {
                     self.export_native(index);
-                    return Ok(None);
+                    return Ok(Step::Leave(None));
                 }
             } else if resident {
                 self.resume_plan(index);
-                self.frames[index]
-                    .native
-                    .as_mut()
-                    .expect("a resident continuation keeps its native state")
-                    .reclaim_tree_arena();
-                return self.step_native(index);
-            } else {
-                let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
-                let refused = native
-                    .guarded_region(body, pc)
-                    .is_some_and(|region| self.frames[index].native_refused.contains(&region));
-                let supported = native.supports_region(body, pc);
-                if supported && !suppressed && !refused {
-                    self.resume_plan(index);
-                    self.import_native(index);
-                    return self.step_native(index);
-                }
+                return self.step_native(index).map(Step::Leave);
+            }
+            let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
+            let refused = native
+                .guarded_region(body, pc)
+                .is_some_and(|region| self.frames[index].native_refused.contains(&region));
+            let supported = native.supports_region(body, pc);
+            if supported && !suppressed && !refused {
+                self.resume_plan(index);
+                self.import_native(index);
+                return self.step_native(index).map(Step::Leave);
             }
         }
         let frame = &mut self.frames[index];
@@ -396,6 +438,9 @@ impl Vm<'_> {
             });
             self.observed_dispatch = anchor;
             self.driver.anchor = anchor;
+        }
+        if let Some(dispatched) = &mut self.dispatched {
+            count_dispatch(dispatched, info.code[pc]);
         }
 
         match info.code[pc] {
@@ -478,11 +523,7 @@ impl Vm<'_> {
                     [variant as usize]
                     == 0;
                 let value = if empty {
-                    Value::Enum {
-                        id: enumeration,
-                        variant,
-                        payload: Heap::new(Vec::new()),
-                    }
+                    Value::new_enum(enumeration, variant, [])
                 } else {
                     Value::VariantCtor(enumeration, variant)
                 };
@@ -493,6 +534,7 @@ impl Vm<'_> {
                     self.set_reg(base, dst, value.clone());
                 } else {
                     self.enter_const(id, dst, base, Site { module, span })?;
+                    return Ok(Step::Leave(None));
                 }
             }
             Op::Decompose(
@@ -562,7 +604,7 @@ impl Vm<'_> {
                             unreachable!("field borrows root in local slots")
                         };
                         self.borrow_place(base, dst, src, path, site)?;
-                        return Ok(None);
+                        return Ok(Step::Next);
                     }
                 };
                 self.set_reg(base, dst, value);
@@ -806,10 +848,9 @@ impl Vm<'_> {
                 self.compare(base, dst, left, right, std::cmp::Ordering::is_ge);
             }
 
-            Op::Jump(target) => {
-                if (target as usize) <= pc {
-                    self.fuel = self.fuel.saturating_sub(1);
-                }
+            Op::Jump(target) => self.frames[index].pc = target as usize,
+            Op::BackEdge(target) => {
+                self.fuel = self.fuel.saturating_sub(1);
                 self.frames[index].pc = target as usize;
             }
             Op::JumpIfFalse(condition, target) => {
@@ -882,15 +923,15 @@ impl Vm<'_> {
                         Site { module, span },
                     ) {
                         Ok(value) => value,
-                        Err(result) => return result,
+                        Err(result) => return result.map(Step::Leave),
                     };
                 }
-                return Ok(Some(self.finish_frame_slot(value)?));
+                return Ok(Step::Leave(Some(self.finish_frame_slot(value)?)));
             }
             Op::Cleanup(scratch, cleanup) => {
                 let shadows_only = info.shadow_cleanups.contains(&cleanup);
                 if shadows_only && !self.shadows_kept {
-                    return Ok(None);
+                    return Ok(Step::Next);
                 }
                 let starts = self.frames[index].cleanup.as_ref().is_none_or(|state| {
                     state.pc != pc || !matches!(&state.after, CleanupAfter::Instruction)
@@ -910,7 +951,7 @@ impl Vm<'_> {
                             Site { module, span },
                         );
                     }
-                    return self.drive_frame_cleanup(index);
+                    return self.drive_frame_cleanup(index).map(Step::Leave);
                 }
             }
 
@@ -920,7 +961,7 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::List(list));
             }
             Op::Tuple(dst, start, count) => {
-                let items = self.collect_heap(base, start, count);
+                let items = self.collect_block(base, start, count, (BLOCK_TUPLE, 0, 0));
                 self.set_reg(base, dst, Value::Tuple(items));
             }
             Op::Set(dst) => {
@@ -930,17 +971,19 @@ impl Vm<'_> {
                 self.set_reg(base, dst, Value::Deque(Heap::new(VecDeque::new())));
             }
             Op::MapLit(dst, start, pairs, cleanup_displaced) => {
-                return self.map_literal(
-                    DeliveryTarget {
-                        frame: index,
-                        base,
-                        dst,
-                        site: Site { module, span },
-                    },
-                    start,
-                    pairs,
-                    cleanup_displaced,
-                );
+                return self
+                    .map_literal(
+                        DeliveryTarget {
+                            frame: index,
+                            base,
+                            dst,
+                            site: Site { module, span },
+                        },
+                        start,
+                        pairs,
+                        cleanup_displaced,
+                    )
+                    .map(Step::Leave);
             }
             Op::Closure(dst, body, captures) => {
                 let value = self.materialize_closure(index, body, captures);
@@ -1028,15 +1071,19 @@ impl Vm<'_> {
                 let task = self.start_task(thunk, Site { module, span })?;
                 self.regs[base + src as usize] = Slot::Uninit;
                 self.set_reg(base, dst, task);
+                return Ok(Step::Leave(None));
             }
             Op::Supervise(dst, closure, policy) => {
                 self.supervise(base, dst, closure, policy, Site { module, span })?;
-                return Ok(None);
+                return Ok(Step::Leave(None));
             }
-            Op::ScopeEnter => self.open_scope(),
+            Op::ScopeEnter => {
+                self.open_scope();
+                return Ok(Step::Leave(None));
+            }
             Op::ScopeExit => {
                 self.close_scope(Site { module, span })?;
-                return Ok(None);
+                return Ok(Step::Leave(None));
             }
 
             Op::Call(dst, callee, start, argc, writebacks) => {
@@ -1095,19 +1142,21 @@ impl Vm<'_> {
                     }
                 }
                 self.resume_plan(index);
-                return self.call(
-                    index,
-                    base,
-                    Invocation {
-                        dst,
-                        callee,
-                        start,
-                        count: argc,
-                        writebacks,
-                    },
-                    Site { module, span },
-                    CallAdmission::Guest,
-                );
+                return self
+                    .call(
+                        index,
+                        base,
+                        Invocation {
+                            dst,
+                            callee,
+                            start,
+                            count: argc,
+                            writebacks,
+                        },
+                        Site { module, span },
+                        CallAdmission::Guest,
+                    )
+                    .map(Step::Leave);
             }
             Op::CallDefault(dst, body) => {
                 self.push_frame(
@@ -1124,6 +1173,7 @@ impl Vm<'_> {
                     Site { module, span },
                     CallAdmission::Synthetic,
                 )?;
+                return Ok(Step::Leave(None));
             }
 
             Op::Concat(dst, start, count) => {
@@ -1152,19 +1202,11 @@ impl Vm<'_> {
                 };
                 #[cfg(not(target_family = "wasm"))]
                 let hit = native.map_or_else(
-                    || {
-                        matches!(
-                            self.read_reg(base, src),
-                            Value::Enum { id, variant: actual, .. } if id == enumeration && actual == variant
-                        )
-                    },
+                    || self.read_reg(base, src).variant_of() == Some((enumeration, variant)),
                     |(id, actual)| id == enumeration && actual == variant,
                 );
                 #[cfg(target_family = "wasm")]
-                let hit = matches!(
-                    self.read_reg(base, src),
-                    Value::Enum { id, variant: actual, .. } if id == enumeration && actual == variant
-                );
+                let hit = self.read_reg(base, src).variant_of() == Some((enumeration, variant));
                 self.set_bool(base, dst, hit);
             }
             Op::Some(
@@ -1179,11 +1221,7 @@ impl Vm<'_> {
                 },
             ) => {
                 let inner = self.read_reg(base, src);
-                let value = Value::Enum {
-                    id: self.program.world.option,
-                    variant: 0,
-                    payload: Heap::new(vec![inner]),
-                };
+                let value = Value::new_enum(self.program.world.option, 0, vec![inner]);
                 self.set_reg(base, dst, value);
             }
             Op::Some(
@@ -1198,19 +1236,11 @@ impl Vm<'_> {
                 },
             ) => {
                 let inner = self.take_reg(base, src);
-                let value = Value::Enum {
-                    id: self.program.world.option,
-                    variant: 0,
-                    payload: Heap::new(vec![inner]),
-                };
+                let value = Value::new_enum(self.program.world.option, 0, vec![inner]);
                 self.set_reg(base, dst, value);
             }
             Op::None(dst) => {
-                let value = Value::Enum {
-                    id: self.program.world.option,
-                    variant: 1,
-                    payload: Heap::new(Vec::new()),
-                };
+                let value = Value::new_enum(self.program.world.option, 1, []);
                 self.set_reg(base, dst, value);
             }
             Op::IterLen(dst, src) => {
@@ -1300,7 +1330,7 @@ impl Vm<'_> {
             | Op::IterElem(..) => unreachable!("verified operand domain"),
             Op::Unreachable => unreachable!("a diverging operand never continues"),
         }
-        Ok(None)
+        Ok(Step::Next)
     }
 
     fn step_covered(&mut self) -> Trap<Option<Value>> {
@@ -1601,6 +1631,9 @@ impl fmt::Debug for Vm<'_> {
 
 impl Drop for Vm<'_> {
     fn drop(&mut self) {
+        if let Some(dispatched) = &self.dispatched {
+            heap::record_instructions(dispatched);
+        }
         self.observe_separations(None);
         heap::deactivate_frame();
         // The fields drop after this body and defer into the teardown task, which drops last.
@@ -1655,6 +1688,78 @@ impl From<Site> for FailureSite {
             span: site.span,
         }
     }
+}
+
+fn count_dispatch(dispatched: &mut heap::Instructions, op: Op) {
+    dispatched.total += 1;
+    let class = match op {
+        Op::Int(..)
+        | Op::Float(..)
+        | Op::Number(..)
+        | Op::Bool(..)
+        | Op::Str(..)
+        | Op::Unit(..)
+        | Op::FnRef(..)
+        | Op::BuiltinRef(..)
+        | Op::StructCtorRef(..)
+        | Op::VariantRef(..)
+        | Op::ConstRef(..) => &mut dispatched.constants,
+        Op::Assign(..) | Op::Load(..) | Op::Store(..) => &mut dispatched.moves,
+        Op::ReadPath(..)
+        | Op::WritePath(..)
+        | Op::TupleWrite(..)
+        | Op::CheckPlace(..)
+        | Op::Decompose(..) => &mut dispatched.paths,
+        Op::Release(..) => &mut dispatched.releases,
+        Op::AddInt(..)
+        | Op::SubInt(..)
+        | Op::MulInt(..)
+        | Op::DivInt(..)
+        | Op::RemInt(..)
+        | Op::AddIntImm(..)
+        | Op::SubIntImm(..)
+        | Op::MulIntImm(..)
+        | Op::DivIntImm(..)
+        | Op::RemIntImm(..)
+        | Op::NegInt(..)
+        | Op::AddFloat(..)
+        | Op::SubFloat(..)
+        | Op::MulFloat(..)
+        | Op::DivFloat(..)
+        | Op::RemFloat(..)
+        | Op::NegFloat(..)
+        | Op::Numeric(..)
+        | Op::NumericUnary(..)
+        | Op::Not(..) => &mut dispatched.arithmetic,
+        Op::Eq(..) | Op::Ne(..) | Op::Lt(..) | Op::Le(..) | Op::Gt(..) | Op::Ge(..) => {
+            &mut dispatched.compares
+        }
+        Op::Jump(..)
+        | Op::BackEdge(..)
+        | Op::JumpIfFalse(..)
+        | Op::JumpIfTrue(..)
+        | Op::JumpIfIntGe(..)
+        | Op::IncrementInt(..) => &mut dispatched.branches,
+        Op::Call(_, Callee::Builtin(_), ..) => &mut dispatched.builtin_calls,
+        Op::Call(..) | Op::CallDefault(..) => &mut dispatched.calls,
+        Op::Return(..) => &mut dispatched.returns,
+        Op::Cleanup(..) => &mut dispatched.cleanups,
+        Op::List(..)
+        | Op::Tuple(..)
+        | Op::Set(..)
+        | Op::Deque(..)
+        | Op::MapLit(..)
+        | Op::Closure(..)
+        | Op::Some(..)
+        | Op::None(..)
+        | Op::Concat(..)
+        | Op::Format(..) => &mut dispatched.builds,
+        Op::IsVariant(..) => &mut dispatched.variants,
+        Op::IterLen(..) | Op::IterAdvance(..) | Op::IterElem(..) => &mut dispatched.iteration,
+        Op::Spawn(..) | Op::Supervise(..) | Op::ScopeEnter | Op::ScopeExit => &mut dispatched.tasks,
+        Op::Panic(..) | Op::Unreachable => &mut dispatched.other,
+    };
+    *class += 1;
 }
 
 fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {

@@ -107,6 +107,7 @@ impl<'program> Vm<'program> {
             return Err("matrix quota is already configured".to_string());
         }
         self.matrix_control = Some(crate::vm::fault_matrix::Control::new(options)?);
+        self.instrumented = true;
         Ok(())
     }
 
@@ -174,7 +175,7 @@ impl<'program> Vm<'program> {
         }
         self.driver.anchor = None;
         let unfinished_bodies = self.unfinished_bodies();
-        self.instrumented = self.separations.is_some();
+        self.instrumented = self.separations.is_some() || self.matrix_control.is_some();
         Ok(self.coverage.take().map(|collector| {
             let mut report = collector.report(self.program, units);
             report.cleanup_complete &= unfinished_bodies.is_empty();
@@ -188,8 +189,9 @@ impl<'program> Vm<'program> {
     }
 
     pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Trap<Value> {
+        let name = self.fn_name(id);
         let info = self.program.world.fn_info(id);
-        let (module, span, name) = (info.module, info.span, info.name.clone());
+        let (module, span) = (info.module, info.span);
         let body = self.program.fns[id.0 as usize];
         Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
         let result = self.run_root(body, args);
@@ -207,8 +209,9 @@ impl<'program> Vm<'program> {
         from: usize,
         state: &MainState,
     ) -> Trap<MainState> {
+        let name = self.fn_name(id);
         let info = checked.world.fn_info(id);
-        let (module, span, name) = (info.module, info.span, info.name.clone());
+        let (module, span) = (info.module, info.span);
         let body = self.program.fns[id.0 as usize];
         let registers = self.program.body(body).registers as usize;
         let slots = checked.tables(module).bodies[&info.body].slots as usize;
@@ -299,7 +302,11 @@ impl<'program> Vm<'program> {
         self.root = Some(crate::interp::root_value(self.program.world.caps, launch));
         let body = self.program.tests[index];
         let info = self.program.body(body);
-        let (module, span, name) = (info.module, info.span, info.name.clone());
+        let (module, span, name) = (
+            info.module,
+            info.span,
+            std::sync::Arc::<str>::from(info.name.as_str()),
+        );
         #[cfg(not(target_family = "wasm"))]
         if let Err(refusal) = self.link(launch) {
             return Err(self.raise_boxed(
@@ -354,6 +361,10 @@ impl<'program> Vm<'program> {
             _separation_pause: heap::SeparationPause::new(),
             separation_origin: None,
             instrumented: observing,
+            fn_names: vec![None; program.fns.len()],
+            closure_name: std::sync::Arc::from("fn(..)"),
+            spare_args: Vec::new(),
+            dispatched: heap::tracking().then(heap::Instructions::default),
             matrix_control: None,
             capability_state: crate::interp::builtins::CapabilityState::default(),
             root: None,

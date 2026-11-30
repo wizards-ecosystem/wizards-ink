@@ -89,7 +89,7 @@ impl Vm<'_> {
         let imports: Vec<Value> = fields[1..]
             .iter()
             .filter_map(|holder| match holder {
-                Value::Struct { fields, .. } => fields.first().cloned(),
+                Value::Struct(fields) => fields.first().cloned(),
                 _ => None,
             })
             .filter(|import| matches!(import, Value::Fn(_) | Value::Closure(_)))

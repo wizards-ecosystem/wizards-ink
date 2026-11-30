@@ -1,12 +1,12 @@
 use crate::authority::Enforcer;
 use std::io;
 
-use crate::check::types::ModuleId;
+use crate::check::types::{ModuleId, StructId};
 use crate::check::world::{
     Builtin, CHILD, CapOp, IDENTITY, LIVENESS, PIPE, PROCESS_ERROR, RUNNER, STATUS,
 };
 use crate::interp::Panic;
-use crate::interp::value::{Heap, Value, WzBytes, WzList};
+use crate::interp::value::{Value, WzBytes, WzList};
 use crate::runtime::host::{
     ExitStatus, HostOp, Identity, Liveness, ProcReply, ProcRequest, Reply, SpawnSpec, Stdio,
 };
@@ -53,7 +53,7 @@ pub enum Prepared {
 }
 
 fn stdio(value: &Value) -> Stdio {
-    let Value::Enum { variant, .. } = value else {
+    let Some((_, variant)) = value.variant_of() else {
         unreachable!("a checked process.Stdio")
     };
     match variant {
@@ -68,11 +68,7 @@ fn status(exit: ExitStatus) -> Value {
         ExitStatus::Exited(code) => (0, code),
         ExitStatus::Signaled(signal) => (1, signal),
     };
-    Value::Enum {
-        id: STATUS,
-        variant,
-        payload: Heap::new(vec![Value::Int(code)]),
-    }
+    Value::new_enum(STATUS, variant, vec![Value::Int(code)])
 }
 
 fn pipe(handle: i64) -> Value {
@@ -87,11 +83,11 @@ impl dyn Host + '_ {
             io::ErrorKind::Unsupported => (5, what.to_string()),
             _ => (2, format!("{what}: {error}")),
         };
-        self.err_value(Value::Enum {
-            id: PROCESS_ERROR,
+        self.err_value(Value::new_enum(
+            PROCESS_ERROR,
             variant,
-            payload: Heap::new(vec![Value::str(detail)]),
-        })
+            vec![Value::str(detail)],
+        ))
     }
 
     fn close_handle(&mut self, handle: i64) {
@@ -123,16 +119,17 @@ impl dyn Host + '_ {
                     C::ProcTakeStdout => 2,
                     _ => 3,
                 };
-                let Value::Struct { id, fields } = &args[0] else {
+                let Value::Struct(fields) = &args[0] else {
                     unreachable!("a checked process.Child")
                 };
+                let id = StructId(fields.id());
                 let handle = int(&fields[at]);
                 if handle == 0 {
                     return Ok((self.none_value(), Some(args.swap_remove(0))));
                 }
                 let mut kept = fields.iter().cloned().collect::<Vec<_>>();
                 kept[at] = Value::Int(0);
-                let child = structure(*id, kept);
+                let child = structure(id, kept);
                 args.swap_remove(0);
                 Ok((self.some_value(pipe(handle)), Some(child)))
             }
@@ -167,7 +164,7 @@ impl dyn Host + '_ {
                 plain(Value::unit())
             }
             C::ChildRelease => {
-                let Value::Struct { fields, .. } = &args[0] else {
+                let Value::Struct(fields) = &args[0] else {
                     unreachable!("a checked process.Child")
                 };
                 let handles: Vec<i64> = fields.iter().map(int).collect();
@@ -226,16 +223,16 @@ impl dyn Host + '_ {
                     ));
                 }
             };
-            let found = Value::Enum {
-                id: LIVENESS,
-                variant: match liveness {
+            let found = Value::new_enum(
+                LIVENESS,
+                match liveness {
                     Liveness::Live => 0,
                     Liveness::Gone => 1,
                     Liveness::Mismatched => 2,
                     Liveness::Unavailable => 3,
                 },
-                payload: Heap::new(Vec::new()),
-            };
+                [],
+            );
             Ok((self.ok_value(found), None))
         } else {
             let outcome = match self.driver().process(ProcRequest::Terminate { id }) {

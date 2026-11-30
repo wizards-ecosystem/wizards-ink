@@ -150,7 +150,7 @@ impl Vm<'_> {
                 else {
                     unreachable!("the slot just matched as direct")
                 };
-                state.write_owned_packed(reg as Reg, value);
+                state.write_owned_aggregate(reg as Reg, value);
                 continue;
             }
             let value = match &self.regs[at] {
@@ -279,7 +279,7 @@ impl Vm<'_> {
                 };
                 let callee = self.program.body(frame.body);
                 Rc::make_mut(&mut self.stack).push(StackEntry {
-                    name: callee.name.clone(),
+                    name: callee.name.as_str().into(),
                     module: site.module,
                     span: site.span,
                 });

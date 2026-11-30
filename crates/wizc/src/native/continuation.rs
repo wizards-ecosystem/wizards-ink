@@ -13,11 +13,10 @@ use super::state::{NativeState, is_owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
     CompiledBody, HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit,
-    NativeProgram, NativeTrap, NativeTrapKind, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
-    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
-    SLOT_PACKED_BORROWED, SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED,
+    NativeProgram, NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT,
+    SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
+    SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_SHARED_PACKED_BORROWED, SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
     SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
     STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
     count_transition, direct_stack_floor, stack,
@@ -163,6 +162,12 @@ impl NativeProgram {
         // exclusively accessed storage for this call, and the window
         // buffer stays borrowed until it returns.
         unsafe { (compiled.entry)(state_ptr, registers, &raw mut exit) };
+        #[cfg(debug_assertions)]
+        assert!(
+            super::invariants::unique_tags_hold(state),
+            "compiled code writes in place only through storage nothing else shares"
+        );
+        state.flush_counts();
         state.machine_base = std::ptr::null_mut();
         state.machine_end = std::ptr::null_mut();
         drop(windows);
@@ -398,7 +403,7 @@ impl NativeState {
         };
         Some(NativeSpawn {
             body: closure.plan.body,
-            captures: closure.captures,
+            captures: closure.captures(),
             caller_body: self.body,
             pc: self.pc,
             dst: NativeSpawnDestination {
@@ -413,7 +418,7 @@ impl NativeState {
         destination: NativeSpawnDestination,
     ) -> NativePendingHandle {
         let dst = destination.register;
-        if self.materialize_elided_allocations || destination.result_scalar.is_none() {
+        if destination.result_scalar.is_none() {
             let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
             self.write_guest(dst, GuestValue::Task(handle.clone()));
             NativePendingHandle::Heap(handle)
@@ -647,9 +652,7 @@ fn owner_tag(tag: i64) -> Option<i64> {
         SLOT_SHARED_INT_LIST_BORROWED => SLOT_SHARED_INT_LIST_OBJECT,
         SLOT_INT_MAP_BORROWED => SLOT_INT_MAP_OBJECT,
         SLOT_SHARED_INT_MAP_BORROWED => SLOT_SHARED_INT_MAP_OBJECT,
-        SLOT_PACKED_BORROWED => SLOT_PACKED_OBJECT,
-        SLOT_SHARED_PACKED_BORROWED => SLOT_SHARED_PACKED_OBJECT,
-        SLOT_TREE_BORROWED => SLOT_TREE_OBJECT,
+        SLOT_BLOCK_BORROWED => SLOT_BLOCK_OBJECT,
         _ => return None,
     })
 }

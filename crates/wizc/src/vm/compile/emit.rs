@@ -47,6 +47,7 @@ impl Compiler<'_> {
         frame.unwind.push(plan);
         frame.scalar_results.push(scalar_result);
         frame.result_ownership.push(ownership);
+        frame.block_fields.push(false);
         if ownership != OwnershipClass::Linear
             && let Some(reg) = assigned
             && frame.held_results.contains_key(&reg)
@@ -80,6 +81,16 @@ impl Compiler<'_> {
         self.frame_mut().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
     }
 
+    /// Marks the field load at `pc` as loading a block when its value's type is one.
+    pub(super) fn note_block_field(&mut self, pc: usize, ty: &Ty) {
+        let block = match ty {
+            Ty::Struct(..) | Ty::Enum(..) => true,
+            Ty::Tuple(parts) => !parts.is_empty(),
+            _ => false,
+        };
+        self.frame_mut().block_fields[pc] = block;
+    }
+
     pub(super) fn here(&mut self) -> u32 {
         self.frame_mut().code.len() as u32
     }
@@ -88,6 +99,7 @@ impl Compiler<'_> {
         let frame = self.frame_mut();
         match &mut frame.code[at] {
             Op::Jump(jump)
+            | Op::BackEdge(jump)
             | Op::JumpIfFalse(_, jump)
             | Op::JumpIfTrue(_, jump)
             | Op::JumpIfIntGe(_, _, jump)

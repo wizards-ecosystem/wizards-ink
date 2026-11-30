@@ -111,6 +111,14 @@ impl State {
         self.provenance.get(&reg).unwrap_or(&super::borrows::OWNED)
     }
 
+    /// A register copied into `dst` names an owner other than `dst`, which the copy overwrites.
+    fn copy_into(&self, dst: Reg, src: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
+        site.require(
+            !self.slot(src).borrows_from(dst),
+            "a register copy's source does not borrow from its destination",
+        )
+    }
+
     fn write(&mut self, reg: Reg) {
         self.write_slot(reg, false);
     }
@@ -300,8 +308,12 @@ impl State {
                 self.invalidate_cells();
                 self.write(dst);
             }
-            Op::Assign(dst, local_operand!(src, Mode::Copy))
-            | unary!(dst, src)
+            Op::Assign(dst, local_operand!(src, Mode::Copy)) => {
+                self.read(src, site)?;
+                self.copy_into(dst, src, site)?;
+                self.write(dst);
+            }
+            unary!(dst, src)
             | Op::Format(dst, src, _)
             | Op::IsVariant(dst, src, _, _)
             | Op::Some(dst, local_operand!(src, Mode::Copy))
@@ -310,6 +322,7 @@ impl State {
                 self.write(dst);
             }
             Op::Assign(dst, local_operand!(src, Mode::Move)) => {
+                self.copy_into(dst, src, site)?;
                 let borrowed = Self::contains(&self.borrowed, src);
                 let provenance = self.transfer(src, site)?;
                 self.assign(dst, borrowed, provenance, site)?;
@@ -350,16 +363,14 @@ impl State {
                 self.read(reg, site)?;
                 self.slot(reg).returned(summary, site)?;
             }
-            Op::Spawn(dst, src) => {
-                self.read(src, site)?;
+            Op::Spawn(dst, closure) | Op::Supervise(dst, closure, None) => {
+                self.take(closure, site)?;
                 self.invalidate_cells();
                 self.write(dst);
             }
-            Op::Supervise(dst, closure, policy) => {
-                self.read(closure, site)?;
-                if let Some(policy) = policy {
-                    self.read(policy, site)?;
-                }
+            Op::Supervise(dst, closure, Some(policy)) => {
+                self.take(closure, site)?;
+                self.take(policy, site)?;
                 self.invalidate_cells();
                 self.write(dst);
             }
@@ -445,7 +456,7 @@ impl State {
                 self.assign(dst, false, returned, site)?;
             }
             Op::ScopeExit => self.invalidate_cells(),
-            Op::Jump(target) => {
+            Op::Jump(target) | Op::BackEdge(target) => {
                 if Some(target) <= site.pc {
                     self.invalidate_cells();
                 }
@@ -478,8 +489,11 @@ impl State {
         if matches!(callee, Callee::Value(_) | Callee::Builtin(_)) {
             self.invalidate_cells();
         }
-        if let Callee::Value(reg) = callee {
+        if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {
             self.read(reg, site)?;
+        }
+        for reg in start + count..start + context.program.call_window(callee, count) {
+            self.release(reg);
         }
         let mut returned = self.call_arguments(context, callee, start, count, site, summary)?;
         for writeback in writebacks {
@@ -528,6 +542,9 @@ impl State {
         site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.root(root, site)?;
+        if let (Mode::Copy | Mode::Move, Root::Local(src)) = (mode, root) {
+            self.copy_into(dst, src, site)?;
+        }
         let borrowed = match (mode, root) {
             (Mode::Borrow, Root::Local(_)) => true,
             (Mode::Move, Root::Local(reg)) => Self::contains(&self.borrowed, reg),
@@ -554,6 +571,9 @@ impl State {
         site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         self.read(src, site)?;
+        if let Root::Local(dst) = root {
+            self.copy_into(dst, src, site)?;
+        }
         let moved = mode == Mode::Move;
         let borrowed = moved && Self::contains(&self.borrowed, src);
         let provenance = if moved {

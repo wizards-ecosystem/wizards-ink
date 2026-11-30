@@ -155,9 +155,11 @@ impl Compiler<'_> {
             params: Vec::new(),
             captures: Vec::new(),
             registers: 0,
+            persistent: 0,
             scalar: Vec::new(),
             scalar_types: Vec::new(),
             scalar_results: Vec::new(),
+            block_fields: Vec::new(),
             result_scalar: None,
             result_ownership: Vec::new(),
             unwind: Vec::new(),
@@ -422,6 +424,7 @@ impl Compiler<'_> {
             scalar_hints: Vec::new(),
             scalar_results: Vec::new(),
             result_ownership: Vec::new(),
+            block_fields: Vec::new(),
             ownership: info
                 .map(|body| {
                     body.slot_tys
@@ -519,6 +522,7 @@ impl Compiler<'_> {
         target.scalar_results = frame.scalar_results;
         target.result_scalar = result_scalar;
         target.result_ownership = frame.result_ownership;
+        target.block_fields = frame.block_fields;
         target.unwind = frame.unwind;
         target.reuse_capacity = frame.code.len() as u32;
         target.cells = cells;

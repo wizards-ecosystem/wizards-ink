@@ -773,7 +773,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             }
             return Action::Value(match kind {
                 AggregateKind::List => Value::List(WzList::new(state.values)),
-                AggregateKind::Tuple => Value::Tuple(Heap::new(state.values)),
+                AggregateKind::Tuple => Value::new_tuple(state.values),
             });
         }
         let expr = state.elems[state.next];
@@ -803,7 +803,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 let Some(target) = self.optional_target(value, optional) else {
                     return Action::Value(self.interp.none_value());
                 };
-                let Value::Struct { fields, .. } = target else {
+                let Value::Struct(fields) = target else {
                     unreachable!("callable field on non-struct survived checking")
                 };
                 self.next_value_arg(ValueCall::new(
@@ -1031,14 +1031,10 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let Value::Int(end) = *value else {
             unreachable!("range end survived checking")
         };
-        Action::Value(Value::Struct {
-            id: self.interp.world().range,
-            fields: Heap::new(vec![
-                Value::Int(start),
-                Value::Int(end),
-                Value::Bool(inclusive),
-            ]),
-        })
+        Action::Value(Value::new_struct(
+            self.interp.world().range,
+            vec![Value::Int(start), Value::Int(end), Value::Bool(inclusive)],
+        ))
     }
 
     #[inline]
@@ -1057,11 +1053,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
     }
 
     fn resume_converted(&mut self, span: Span, value: Value) -> Action {
-        let error = Value::Enum {
-            id: self.interp.world().result,
-            variant: 1,
-            payload: Heap::new(vec![value]),
-        };
+        let error = Value::new_enum(self.interp.world().result, 1, vec![value]);
         self.start_abandon(span, Signal::Return(error))
     }
 
@@ -1244,7 +1236,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             return Action::Value(self.interp.none_value());
         };
         let index = self.interp.tables(module).field_resolutions[&expr];
-        let Value::Struct { fields, .. } = target else {
+        let Value::Struct(fields) = target else {
             unreachable!("field access on non-struct survived checking")
         };
         let value = fields[index as usize].clone();
@@ -1377,7 +1369,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             unreachable!("list index base survived checking")
         };
         let at = self.interp.checked_index(index, items.len(), module, span);
-        flow_action(at.map(|at| items[at].clone()))
+        flow_action(at.map(|at| items.get(at).expect("a checked index").into_owned()))
     }
 
     fn index_map(&mut self, base: Value, value: &Value) -> Action {
@@ -1513,14 +1505,10 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
 
     fn resume_try(&mut self, expr: ExprId, span: Span, operand: ExprId, value: Value) -> Action {
         match value {
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            } if id == self.interp.world().result => {
+            Value::Enum(payload) if payload.id() == self.interp.world().result.0 => {
                 self.forget_expr(operand);
                 let module = self.module();
-                if variant == 0 {
+                if payload.variant() == 0 {
                     Action::Value(payload[0].clone())
                 } else if let Some(resolution) = self
                     .interp
@@ -1535,14 +1523,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                     call.params.push(payload[0].clone());
                     self.dispatch_resolved(call)
                 } else {
-                    self.start_abandon(
-                        span,
-                        Signal::Return(Value::Enum {
-                            id,
-                            variant,
-                            payload,
-                        }),
-                    )
+                    self.start_abandon(span, Signal::Return(Value::Enum(payload)))
                 }
             }
             _ => unreachable!("try operand type survived checking"),

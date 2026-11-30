@@ -264,6 +264,92 @@ event ships as the `copyOnWrite` runtime observation ([cost model](#cost-model))
 2024; Lorenzen's work bridges Perceus and modes), so mode-system results transfer
 directly and a Perceus+modes hybrid is a core-level evolution, never a rewrite.
 
+## Value layout
+
+Both engines use one layout for every value, so no value is copied to cross between them
+([ADR-0216](../decisions/0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md)).
+The [implementation checkpoint](#implementation-checkpoint) says where today's engine differs.
+
+**A `Value` is 32 bytes with a fixed layout.** A one-byte kind sits at offset 0 and the payload at
+offset 8: an integer, float or boolean inline, a pointer to a counted node or block, or a three-word
+window (`List` and `Bytes`: storage, start, length; a wide integer: its width and two words).
+Compiled code reads a field or element at those offsets with no helper.
+
+**Every counted object starts with one count word.** The word holds the reference count, the bit
+that marks atomic promotion, the two bits of
+[ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)'s cached "reaches a channel"
+answer, and the immortal sentinel. Retain adds one; release subtracts one, and the release that
+takes it to zero drains the object. Uniqueness, which copy-on-write and in-place reuse ask, is the
+count being one.
+
+**A struct value, an enum value and a tuple are one block.** The block is the count word, the
+struct or enum identity (4 bytes), the variant (4 bytes), the field count (4 bytes) and 4 spare
+bytes, 24 bytes in all, followed by the fields as `Value`s.
+
+| Value | Block |
+| --- | --- |
+| `Point(x: 0.0, y: 0.0)` | 24 + 2 × 32 = 88 bytes, one allocation |
+| `Shape.Rect(3.0, 4.0)`, `Shape.Circle(2.0)`, `Shape.Empty` | 88 and 56 bytes, and no allocation: each variant is its own size |
+| `Some(node)`, `None` | 56 bytes, which points at `node`'s own block, and no allocation |
+| `(1, "a")` | 88 bytes |
+
+A variant with no fields is one immortal block per process, like a literal string: every `None`
+shares it, and no count operation touches it. Whether the block is a struct, an enum value or a
+tuple is the kind of the `Value` that points at it, so destructuring a struct into a tuple keeps
+its block. A resource is a struct and is a block;
+its `close` runs from its cleanup plan, not from the drain.
+
+**A list of scalars is flat.** A list's storage is one counted buffer of `Value`s, or of one scalar
+kind at its own width:
+
+| Width | Element types |
+| --- | --- |
+| 1 byte | `Bool`, `I8`, `U8` |
+| 2 bytes | `I16`, `U16` |
+| 4 bytes | `I32`, `U32`, `F32` |
+| 8 bytes | `Int`, `Float`, `U64`, `F64` |
+| 16 bytes | `I128`, `U128` |
+
+A list takes the flat form of the first element it receives, so `[]` has no element form until
+its first push and `[1, 2, 3]` is flat from the start. Writing an element of another kind turns
+the list general; typing makes that impossible for a list of scalars. Any other element type,
+including `Unit`, a struct of scalars and text, is general: one 32-byte `Value` per element. A
+slice is a window over either storage.
+
+**Drain and reuse.** A block's drain pushes its fields onto the release worklist in field order,
+as a node's buffer did, so cleanup order is unchanged. A flat buffer has nothing to drain. A
+released block is reused by its own frame only for a block of the same field count; a released
+list buffer, map or other node only for one of its own type.
+
+**Copy-on-write and in-place reuse.** A write through a shared block copies its fields into a new
+block, retaining each, and counts one copy-on-write clone of that many elements; a write through a
+unique one is in place. A list write follows the window rules of the
+[implementation checkpoint](#implementation-checkpoint) on either storage, and a flat copy copies
+words.
+
+**What keeps its node.** Text keeps one counted node over its bytes, with a one-character string
+inline in the `Value` and literals immortal. Maps, sets, deques and heaps keep a counted node over
+their table or buffer. Closures, tasks, channels, faults and secrets keep their counted nodes.
+`Bytes` keeps its window over one byte buffer.
+
+**What stays out.** No payload of variable size is stored inline in its parent: copying such a
+value would cost its size, against the O(1) assignment and slicing the [cost model](#cost-model)
+specifies. Fields stored at their scalar width, niche-filled options and flat lists of structs
+need a value's concrete type, which the erased VM does not have; they wait for monomorphized code
+(G-109). No value leaves reference counting for a compiler-assigned region: the E-7 experiment found
+one program in 74 that gained ([ADR-0216](../decisions/0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md)).
+
+**Native code uses the same storage.** A native register holds a pointer to the block itself, and
+a native integer list reads and appends through a pointer to the list's own buffer. Native code
+retains and releases at the WIR-M operations the VM executes, inline, and hands a last release to
+the runtime, which drains the block as the VM does; it allocates through the same frame pools, so
+counting a native run records events without changing what runs. Two laws hold of every run on
+both engines: its allocations equal its logical frees, and the native tier's allocations, frees,
+copy-on-write clones, crossings and releases beyond retains equal the VM's. Retain and release
+pairs are not compared one by one, because an engine that lends a value where the other copies it
+adds or removes a pair no program can observe. `cargo test -p wizc --test
+corpus` checks both for every run program.
+
 ## Implementation checkpoint
 
 The VM stores recursive payloads behind raw `Heap<T>` nodes with a count word, runtime
@@ -299,22 +385,12 @@ drops move to a per-task queue drained in 256-value scheduler batches. Runtime
 counters cover every allocation/free, retain/release, COW clone, reuse, immortal hit, and
 deferred-queue level.
 
-Native compact collections materialize through `Heap::make_mut`, so a shared backing store
-detaches at the same checked COW boundary as the VM. Direct JIT append windows are restricted
-to uniquely owned compact storage; release builds validate the published length/capacity,
-tree pointer, handle width, and suspended register window before rebuilding Rust slices or
-lengths ([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
-
-During VM fallback, reading a compact native integer list's length or copying an element
-reads its current scalar storage directly. Direct slots and absolute borrowed-slot chains are
-`tested` without a guest-list reconstruction at those two operations. Consuming element
-moves still materialize their owning list, and a separate out-of-frame import probe can
-still reconstruct a guest list. The [native iteration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-iteration-cost-2026-10-11.md)
-separates those paths and their measured costs; it makes no general native performance
-claim.
-
-Tree import, cross-arena transfer, and materialization use explicit worklists, so runtime
-value depth never consumes the parser's host-stack allowance.
+Native code reads and writes the shared layout of the [value layout](#value-layout) section in
+place: a struct or enum value is a pointer to its block, and a list of `Int`s is read and appended
+to through a pointer to its flat buffer, so neither engine copies a value to hand it to the other.
+Direct JIT append windows are restricted to uniquely owned buffers; release builds validate the
+published length and capacity and the suspended register window before rebuilding a Rust length
+([ADR-0107](../decisions/0107-native-optimization-follows-pointwise-proofs-and-ownership.md)).
 Compact native task records use last-handle retirement and a reusable slot arena; an
 escaping materialized task owns its result through the ordinary guest heap, and a completed
 join consumes the native handle. Sequential spawn/join therefore retains storage
@@ -325,7 +401,8 @@ compiled code copies its windows into state-local vectors that are reused in pro
 peak suspended depth, and a suspended call consumes the same argument window as a
 synchronous call when it completes. Native map cardinality estimates
 can accelerate growth only within the next geometric capacity step; they never authorize a
-one-shot allocation proportional to an arbitrary key bound.
+one-shot allocation proportional to an arbitrary key bound. The native integer map still keeps
+its own entry table beside the guest map and copies it back when the VM reads the map.
 
 `WzList` stores shared storage plus an offset and length: slicing is O(1), observations see
 only the window, shared mutation detaches the visible window, and resizing normalizes it.
@@ -364,20 +441,9 @@ identities, and every raw measurement. At `80cf76c` on the laptop reference mach
 are information, and the package boundary waits on the differential, native coverage and matching
 checksums, not on a ratio.
 
-Recursive aggregate storage belongs to one native state at a time: a
-continuation suspended by a scheduler yield stays resident in its state, arena included,
-until it resumes; a native spawn does not suspend its parent; and every other native
-entry starts a fresh arena. Before a resident continuation resumes compiled code, it
-synchronizes appended fields and clears its arena if no exported aggregate shares it and
-no owned or borrowed tree remains in its current, outer, staged or pending-result windows.
-The clear keeps the field buffer's capacity; a live tree prevents reclamation. These
-ownership checks and reuse are `tested` by the host-built continuation tests and the
-VM/native agreement fixtures in the [native cost record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/native-cost-2026-09-27.md#resident-arena-reclamation-2026-10-07).
-The compiled program reuses one ownership-released
-high-water field buffer, and a native closure task that finishes in its first chunk hands
-its state to the body's next task when the state holds nothing that can outlive the task:
-no call, no object, no started task, and a tree arena no aggregate shares and that holds
-no buffer. This representation reuse is outside guest heap accounting and is governed by
+A native closure task that finishes in its first chunk hands its state to the body's next task
+when the state holds nothing that can outlive the task: no call, no object, no block and no
+started task. This representation reuse is outside guest heap accounting and is governed by
 ADR-0107.
 [The benchmark record](../../benchmarks/memory/RESULTS.md) holds every later run,
 including the slowest rows, and the rerun requirements.
@@ -394,6 +460,8 @@ and makes no cost claim.
 | Operation | Semantic complexity | Current optimization |
 | --- | --- | --- |
 | Assignment `let b = a` | O(1): a value is copied, and later writes to either are invisible to the other | The count is shared; the last use of `a` transfers it with no count operation |
+| Building a struct, enum value or tuple | O(fields) | One block from the frame's pool; a variant with no fields is the process's one immortal block, with no allocation ([value layout](#value-layout)) |
+| Reading or writing a list element | O(1) | A list of one scalar type stores its elements flat at their width; any other list stores 32-byte values. A write to shared storage copies the visible window first |
 | Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; eligible local field, index and key paths move out and back, uniquifying each shared hop. Cells, borrowed roots, slices and cleanup-observed places retain conservative seating. A function's plain `<T>` is copyable, so its body shares a `List<T>` argument and never scans it for resources on exit; only a `<resource T>` body that takes a container by value walks it at exit, and its signature says so ([ADR-0179](../decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)). A `read` parameter avoids the walk |
 | A channel send | O(1) for the handoff; the receiver gets its own value | A unique last use moves; otherwise both sides share the storage until one writes, which copies the written path |
 | A crossing of a resource (`Transfer`) | O(1) move; the sender's binding is gone | The same move; no count changes |
@@ -420,14 +488,17 @@ scheduling and host events of [tooling.md](tooling.md#runtime-observations). It 
 a `copyOnWrite` event for every copy of shared storage, with the copying instruction's
 site and the elements the new storage received, and the summary counts them per source
 line, so a copy repeated in a loop shows as a count at that line. A copy is a write that
-found its storage shared, or a read: the VM reading a native-tier list or map that another
-value still shares converts it to the VM's representation, which copies every element.
+found its storage shared, or a read: the VM reading a native-tier integer map that another
+value still shares converts it to the VM's representation, which copies every entry; a list
+or block needs no conversion, because both engines share its layout.
 Inside native code the site is the native chunk's exit instead; the tree walker does not
 report them. The runtime counters behind `wizc::memory::runtime_counters` count
 allocations, frees, count operations, copy-on-write clones, reuse, deferred drops,
 `Bytes` slices with the bytes they retain and the bytes separating writes copy, and crossings by move, by copy and by
 promotion; promotion stays zero because only `Shared<T>` and actor state promote
-and neither has shipped. The `large-send` warning names a send of a bound collection or
+and neither has shipped. They also count the bytecode instructions the VM dispatched, in total and
+by kind (constants, moves, paths, releases, arithmetic, compares, branches, calls, builtin calls,
+returns, cleanups, builds, variant tests, iteration, tasks); native code dispatches none. The `large-send` warning names a send of a bound collection or
 `Bytes` the sender reads again, which may copy. These are `implemented` and `tested`; costs measured
 by the [benchmark comparison](#benchmark-comparison) are its
 retained runs, not guarantees.

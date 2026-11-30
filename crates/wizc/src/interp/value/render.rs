@@ -105,16 +105,26 @@ impl<'value> Rendering<'_, 'value> {
         let world = self.world;
         let work = &mut self.work;
         match value {
-            Value::Int(value) => self.text.push_str(&value.to_string()),
-            Value::Float(value) => self.text.push_str(&render_float(*value)),
-            Value::Fixed(value) => self.text.push_str(&value.to_string()),
-            Value::Raw(value) => self.text.push_str(&value.to_string()),
-            Value::Bool(value) => self.text.push_str(&value.to_string()),
+            Value::Int(_) | Value::Float(_) | Value::Fixed(_) | Value::Raw(_) | Value::Bool(_) => {
+                self.text.push_str(&scalar_text(value));
+            }
             Value::Unit => self.text.push_str("()"),
             Value::Str(text) => self.push_quoted(text.as_ref()),
             Value::Bytes(bytes) => self.text.push_str(&bytes.to_string()),
             Value::Tuple(elements) => push_values(work, "(", ")", elements),
-            Value::List(elements) => push_values(work, "[", "]", elements),
+            Value::List(elements) if elements.flat().is_some() => {
+                push_delimited(
+                    work,
+                    Piece::Text("["),
+                    "]",
+                    elements.len(),
+                    |work, index| {
+                        let element = elements.get(index).expect("a rendered position");
+                        work.push(Piece::Owned(scalar_text(&element)));
+                    },
+                );
+            }
+            Value::List(elements) => push_values(work, "[", "]", elements.general()),
             Value::Map(map) => {
                 if map.is_empty() {
                     self.text.push_str("[:]");
@@ -150,7 +160,7 @@ impl<'value> Rendering<'_, 'value> {
                     work.push(Piece::Value(&deque[index]));
                 });
             }
-            Value::Struct { id, fields } if *id == DENIAL => {
+            Value::Struct(fields) if fields.id() == DENIAL.0 => {
                 let (Value::Str(required), Value::Str(granted)) = (&fields[1], &fields[2]) else {
                     unreachable!("a checked Denial")
                 };
@@ -160,17 +170,18 @@ impl<'value> Rendering<'_, 'value> {
                 self.text.push_str("; it holds ");
                 self.text.push_str(granted.as_str());
             }
-            Value::Struct { id, fields } => {
-                self.push_struct(*id, fields.len(), |index| Piece::Value(&fields[index]));
-            }
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            } => {
-                self.push_variant(*id, *variant, payload.len(), |index| {
-                    Piece::Value(&payload[index])
+            Value::Struct(fields) => {
+                self.push_struct(StructId(fields.id()), fields.len(), |index| {
+                    Piece::Value(&fields[index])
                 });
+            }
+            Value::Enum(payload) => {
+                self.push_variant(
+                    EnumId(payload.id()),
+                    payload.variant(),
+                    payload.len(),
+                    |index| Piece::Value(&payload[index]),
+                );
             }
             Value::Fn(value) => {
                 self.text.push_str("fn ");
@@ -352,6 +363,18 @@ fn push_delimited<'value>(
         }
     }
     work.push(open);
+}
+
+/// A scalar's text, which display and debug rendering share.
+fn scalar_text(value: &Value) -> String {
+    match value {
+        Value::Int(value) => value.to_string(),
+        Value::Float(value) => render_float(*value),
+        Value::Fixed(value) => value.to_string(),
+        Value::Raw(value) => value.to_string(),
+        Value::Bool(value) => value.to_string(),
+        other => unreachable!("{other:?} is not a scalar"),
+    }
 }
 
 fn push_values<'value>(

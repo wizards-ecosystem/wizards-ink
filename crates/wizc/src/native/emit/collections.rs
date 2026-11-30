@@ -8,16 +8,15 @@ use crate::native::registers::NativeRegisters;
 use crate::native::sign::SignFacts;
 use crate::native::state::{VIEW_CAPACITY, VIEW_DATA, VIEW_DIRTY, VIEW_LEN};
 use crate::native::{
-    BORROWED_TAGS, CLEARED_TAGS, SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED,
-    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
-    SLOT_PACKED_BORROWED, SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_SHARED_PACKED_BORROWED, SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
-    SLOT_UNINIT, STATUS_GUARD_FAILED, ScalarType,
+    BORROWED_TAGS, CLEARED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT,
+    SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
+    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_GUARD_FAILED,
+    ScalarType,
 };
 use crate::vm::code::Reg;
 
-use super::trees::direct_scalar_kind_at;
+use super::blocks::{direct_scalar_kind_at, emit_block_release};
 use super::{EmitContext, emit_state_helper_call, exit_if, fallback_if, store_reg};
 
 #[derive(Clone, Copy)]
@@ -27,9 +26,7 @@ struct BorrowClasses {
     shared_int_list: Value,
     int_map: Value,
     shared_int_map: Value,
-    packed: Value,
-    shared_packed: Value,
-    tree: Value,
+    block: Value,
 }
 
 struct MapAppend {
@@ -562,10 +559,22 @@ pub(super) fn emit_release_register(
     let borrowed = emit_tag_in(builder, tag, &BORROWED_TAGS);
     let cleared = builder.ins().bor(cleared, borrowed);
     let fast = builder.create_block();
+    let other = builder.create_block();
+    let block = builder.create_block();
     let slow = builder.create_block();
     let joined = builder.create_block();
-    builder.ins().brif(cleared, fast, &[], slow, &[]);
+    builder.ins().brif(cleared, fast, &[], other, &[]);
     builder.switch_to_block(fast);
+    regs.clear(builder, reg);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(other);
+    let owned_block = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_OBJECT);
+    builder.ins().brif(owned_block, block, &[], slow, &[]);
+    builder.switch_to_block(block);
+    let pointer = regs.value(builder, reg);
+    emit_block_release(builder, context, pointer);
     regs.clear(builder, reg);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(slow);
@@ -614,12 +623,8 @@ fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> 
         map_borrowed,
         shared_map_object,
         shared_map_borrowed,
-        packed_object,
-        packed_borrowed,
-        shared_packed_object,
-        shared_packed_borrowed,
-        tree_object,
-        tree_borrowed,
+        block_object,
+        block_borrowed,
     ] = emit_tags_equal(
         builder,
         tag,
@@ -634,12 +639,8 @@ fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> 
             SLOT_INT_MAP_BORROWED,
             SLOT_SHARED_INT_MAP_OBJECT,
             SLOT_SHARED_INT_MAP_BORROWED,
-            SLOT_PACKED_OBJECT,
-            SLOT_PACKED_BORROWED,
-            SLOT_SHARED_PACKED_OBJECT,
-            SLOT_SHARED_PACKED_BORROWED,
-            SLOT_TREE_OBJECT,
-            SLOT_TREE_BORROWED,
+            SLOT_BLOCK_OBJECT,
+            SLOT_BLOCK_BORROWED,
         ],
     );
     let object_like = builder.ins().bor(object, borrowed);
@@ -651,23 +652,15 @@ fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> 
     let shared_int_map = builder.ins().bor(shared_map_object, shared_map_borrowed);
     let int_map = builder.ins().bor(int_map, shared_int_map);
     let object_like = builder.ins().bor(object_like, int_map);
-    let packed = builder.ins().bor(packed_object, packed_borrowed);
-    let shared_packed = builder
-        .ins()
-        .bor(shared_packed_object, shared_packed_borrowed);
-    let packed = builder.ins().bor(packed, shared_packed);
-    let object_like = builder.ins().bor(object_like, packed);
-    let tree = builder.ins().bor(tree_object, tree_borrowed);
-    let object_like = builder.ins().bor(object_like, tree);
+    let block = builder.ins().bor(block_object, block_borrowed);
+    let object_like = builder.ins().bor(object_like, block);
     BorrowClasses {
         object_like,
         int_list,
         shared_int_list,
         int_map,
         shared_int_map,
-        packed,
-        shared_packed,
-        tree,
+        block,
     }
 }
 
@@ -677,9 +670,7 @@ fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) 
         shared_int_list,
         int_map,
         shared_int_map,
-        packed,
-        shared_packed,
-        tree,
+        block,
         ..
     } = classes;
     let borrowed = builder.ins().iconst(types::I64, SLOT_BORROWED);
@@ -691,11 +682,7 @@ fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) 
     let shared_map_borrowed_tag = builder
         .ins()
         .iconst(types::I64, SLOT_SHARED_INT_MAP_BORROWED);
-    let packed_borrowed_tag = builder.ins().iconst(types::I64, SLOT_PACKED_BORROWED);
-    let shared_packed_borrowed_tag = builder
-        .ins()
-        .iconst(types::I64, SLOT_SHARED_PACKED_BORROWED);
-    let tree_borrowed_tag = builder.ins().iconst(types::I64, SLOT_TREE_BORROWED);
+    let block_borrowed_tag = builder.ins().iconst(types::I64, SLOT_BLOCK_BORROWED);
     let int_borrowed = builder
         .ins()
         .select(shared_int_list, shared_int_borrowed, int_borrowed);
@@ -705,13 +692,7 @@ fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) 
             .ins()
             .select(shared_int_map, shared_map_borrowed_tag, map_borrowed_tag);
     let borrowed = builder.ins().select(int_map, map_borrowed_tag, borrowed);
-    let packed_borrowed_tag = builder.ins().select(
-        shared_packed,
-        shared_packed_borrowed_tag,
-        packed_borrowed_tag,
-    );
-    let borrowed = builder.ins().select(packed, packed_borrowed_tag, borrowed);
-    builder.ins().select(tree, tree_borrowed_tag, borrowed)
+    builder.ins().select(block, block_borrowed_tag, borrowed)
 }
 
 fn emit_list_index(

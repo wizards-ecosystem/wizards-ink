@@ -76,6 +76,12 @@ fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
             Op::Return(src) if body.result_scalar.is_some() => {
                 watched.insert(src);
             }
+            Op::Spawn(_, closure) | Op::Supervise(_, closure, None) => {
+                watched.insert(closure);
+            }
+            Op::Supervise(_, closure, Some(policy)) => {
+                watched.extend([closure, policy]);
+            }
             Op::Assign(_, source)
             | Op::Load(_, source)
             | Op::Store(_, source)
@@ -220,6 +226,11 @@ fn instruction(
         }
         Op::NumericUnary(_, src, numeric) => require(src, numeric_mask(numeric.kind))?,
         Op::Not(_, src) | Op::JumpIfFalse(src, _) | Op::JumpIfTrue(src, _) => require(src, BOOL)?,
+        Op::Spawn(_, closure) | Op::Supervise(_, closure, None) => require(closure, NONSCALAR)?,
+        Op::Supervise(_, closure, Some(policy)) => {
+            require(closure, NONSCALAR)?;
+            require(policy, NONSCALAR)?;
+        }
         Op::Return(src) => {
             if let Some(kind) = body.result_scalar {
                 require(src, scalar(kind))?;
@@ -463,6 +474,7 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u32 {
         | Op::TupleWrite(..)
         | Op::CheckPlace(..)
         | Op::Jump(..)
+        | Op::BackEdge(..)
         | Op::JumpIfFalse(..)
         | Op::JumpIfTrue(..)
         | Op::JumpIfIntGe(..)

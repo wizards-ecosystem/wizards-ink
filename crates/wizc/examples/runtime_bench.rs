@@ -14,7 +14,7 @@ mod native {
     use wizc::runtime::ProductionDriver;
     use wizc::vm;
 
-    const USAGE: &str = "usage: runtime_bench vm <main.wzi> [<module.wzi>...] [--library name=path]... [--warmups N] [--samples N]\n       runtime_bench rust <workload> [--warmups N] [--samples N]";
+    const USAGE: &str = "usage: runtime_bench vm <main.wzi> [<module.wzi>...] [--library name=path]... [--warmups N] [--samples N]\n       runtime_bench count|count-native <main.wzi> [<module.wzi>...] [--library name=path]...\n       runtime_bench rust <workload> [--warmups N] [--samples N]";
 
     #[derive(serde::Serialize)]
     struct Setup {
@@ -49,14 +49,13 @@ mod native {
         let mode = args.next().ok_or(USAGE)?;
         let options = options(args)?;
         let report = match mode.as_str() {
-            "vm" => vm_report(&options)?,
-            "rust" => rust_report(&options)?,
+            "vm" => serde_json::to_string(&vm_report(&options)?),
+            "rust" => serde_json::to_string(&rust_report(&options)?),
+            "count" => serde_json::to_string(&count_report(&options, false)?),
+            "count-native" => serde_json::to_string(&count_report(&options, true)?),
             _ => return Err(USAGE.to_string()),
         };
-        println!(
-            "{}",
-            serde_json::to_string(&report).map_err(|error| error.to_string())?
-        );
+        println!("{}", report.map_err(|error| error.to_string())?);
         Ok(())
     }
 
@@ -96,7 +95,81 @@ mod native {
         Ok(options)
     }
 
-    fn vm_report(options: &Options) -> Result<Report, String> {
+    #[derive(serde::Serialize)]
+    struct Counted {
+        workload: String,
+        output: String,
+        counters: wizc::memory::RuntimeCounters,
+    }
+
+    /// One run's counters; on the native tier, the instructions counted are those the VM ran for
+    /// what native code handed back.
+    fn count_report(options: &Options, native: bool) -> Result<Counted, String> {
+        let (modules, checked, _) = checked_workload(options)?;
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(ModuleData::unit).collect();
+        if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
+            let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+            for (id, body) in program.bodies().iter().enumerate() {
+                eprintln!("body {id} {}", body.name);
+                for (pc, op) in body.code.iter().enumerate() {
+                    eprintln!("{pc:04} {op:?}");
+                }
+            }
+        }
+        let sources = sources(&options.libraries)?;
+        let compiled = if native {
+            let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+            let lowered = wizc::native::NativeProgram::compile(&program)?;
+            Some((program, lowered))
+        } else {
+            None
+        };
+        let tier = compiled
+            .as_ref()
+            .map(|(program, native)| vm::NativeTier { program, native });
+        wizc::memory::reset_runtime_counters();
+        let output = run_vm(&checked, &units, sources.as_ref(), tier);
+        let counters = wizc::memory::runtime_counters();
+        wizc::memory::stop_runtime_counters();
+        Ok(Counted {
+            workload: options.positional[0].clone(),
+            output: output?,
+            counters,
+        })
+    }
+
+    fn run_vm(
+        checked: &wizc::check::Checked,
+        units: &[ModuleUnit<'_>],
+        sources: Option<&Sources>,
+        tier: Option<vm::NativeTier<'_>>,
+    ) -> Result<String, String> {
+        let mut launch = Launch::unflagged(checked);
+        if let Some(sources) = sources {
+            launch = launch.with_components(sources.clone());
+        }
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr);
+        let outcome = vm::run_main_on(
+            checked,
+            units,
+            &launch,
+            &mut driver,
+            ExecutionProfile::default(),
+            tier,
+        );
+        drop(driver);
+        if let Some(failure) = outcome.failure {
+            return Err(failure);
+        }
+        String::from_utf8(stdout).map_err(|error| error.to_string())
+    }
+
+    /// The checked modules, with the parse and check times in nanoseconds.
+    type Workload = (Vec<ModuleData>, wizc::check::Checked, (u64, u64));
+
+    fn checked_workload(options: &Options) -> Result<Workload, String> {
         let started = Instant::now();
         let mut modules = Vec::new();
         for (index, file) in options.positional.iter().enumerate() {
@@ -140,34 +213,18 @@ mod native {
             return Err(format!("workload does not check clean: {diagnostics:?}"));
         }
         let check_ns = nanos(started);
+        Ok((modules, checked, (parse_ns, check_ns)))
+    }
 
+    fn vm_report(options: &Options) -> Result<Report, String> {
+        let (modules, checked, (parse_ns, check_ns)) = checked_workload(options)?;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(ModuleData::unit).collect();
         let started = Instant::now();
         vm::compile(&checked, &units).map_err(|error| error.to_string())?;
         let compile_ns = nanos(started);
 
         let sources = sources(&options.libraries)?;
-        let run = || -> Result<String, String> {
-            let mut launch = Launch::unflagged(&checked);
-            if let Some(sources) = &sources {
-                launch = launch.with_components(sources.clone());
-            }
-            let mut stdout = Vec::new();
-            let mut stderr = Vec::new();
-            let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr);
-            let outcome = vm::run_main_with_profile(
-                &checked,
-                &units,
-                &launch,
-                &mut driver,
-                ExecutionProfile::default(),
-            );
-            drop(driver);
-            if let Some(failure) = outcome.failure {
-                return Err(failure);
-            }
-            String::from_utf8(stdout).map_err(|error| error.to_string())
-        };
+        let run = || run_vm(&checked, &units, sources.as_ref(), None);
         let mut report = measure("wizzy-vm", &options.positional[0], options, run)?;
         report.setup = Some(Setup {
             parse: parse_ns,

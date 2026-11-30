@@ -1,0 +1,47 @@
+// run
+// A slice is 4,000 units of fuel. A spawned `spin` pays three entries, its thunk's, its own and
+// `work`'s, and each loop iteration one, whatever its body branches through; neither loop calls
+// anything, and native code runs the first. `ahead` ends inside its first slice, `behind` needs one
+// unit more and is preempted at its last back-edge, so `last` logs between them ([R-SCHEDULE]).
+fn work(iterations: Int) -> Int {
+    var total = 0
+    for i in 0..iterations / 2 {
+        if i % 3 == 0 {
+            total += i
+        } else {
+            total -= 1
+        }
+    }
+    var kept = [0]
+    for i in iterations / 2..iterations {
+        let item = [i]
+        if i % 2 == 0 {
+            kept = item
+        }
+    }
+    total + kept[0]
+}
+
+fn spin(name: String, iterations: Int, log: Channel<String>) {
+    log.send("{name} {work(iterations)}")
+}
+
+fn note(name: String, log: Channel<String>) {
+    log.send(name)
+}
+
+fn main() uses io {
+    let log: Channel<String> = channel(3)
+    scope {
+        let _ = spawn spin("ahead", 3996, log)
+        let _ = spawn spin("behind", 3997, log)
+        let _ = spawn note("last", log)
+    }
+    log.close()
+    loop {
+        match log.receive() {
+            Some(line) => print(line)
+            None => break
+        }
+    }
+}

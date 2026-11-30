@@ -72,6 +72,7 @@ struct FrameBuilder {
     scalar_hints: Vec<Option<Option<ScalarType>>>,
     scalar_results: Vec<Option<ScalarType>>,
     result_ownership: Vec<OwnershipClass>,
+    block_fields: Vec<bool>,
     /// The class each register's writes declare; a temporary has none until its producer notes one.
     ownership: Vec<Option<OwnershipClass>>,
 
@@ -389,7 +390,32 @@ impl<'checked> Compiler<'checked> {
 
 pub fn compile(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
     crate::interp::validate_execution(checked, units)?;
-    compile_validated(checked, units)
+    compile_validated(checked, units, Build::Run)
+}
+
+/// A program whose `main` a REPL session resumes entry after entry, keeping its locals.
+pub(crate) fn compile_session(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    compile_validated(checked, units, Build::Session)
+}
+
+/// The program without scalar copy propagation, which must run as the propagated one does.
+pub fn compile_unpropagated(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    compile_validated(checked, units, Build::Unpropagated)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Build {
+    Run,
+    Session,
+    Unpropagated,
 }
 
 fn is_scalar_ty(ty: &Ty) -> bool {
@@ -407,11 +433,23 @@ fn moved_or_copied(moved: bool) -> OperandMode {
 fn compile_validated(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
+    build: Build,
 ) -> Result<Program, ExecutionError> {
     let mut program = lower(checked, units)?;
+    if build == Build::Session
+        && let Some(main) = checked.main_fn()
+    {
+        let info = checked.world.fn_info(main);
+        let body = program.fns[main.0 as usize];
+        program.bodies[body.0 as usize].persistent =
+            checked.tables(info.module).bodies[&info.body].slots;
+    }
     validate_enum_variant_arities(checked, &program)?;
     crate::vm::verify::verify(&program)?;
     crate::vm::memory::optimize(&mut program);
+    if build != Build::Unpropagated {
+        crate::vm::memory::propagate(&mut program);
+    }
     validate_enum_variant_arities(checked, &program)?;
     let image = crate::vm::image::encode(&program)
         .map_err(|error| ExecutionError::Image(error.to_string()))?;
@@ -477,6 +515,20 @@ fn validate_enum_variant_arities(
     }
 }
 
+fn conformance_slots(checked: &Checked) -> Vec<u32> {
+    let mut next = HashMap::new();
+    checked
+        .world
+        .conformances
+        .iter()
+        .map(|conformance| {
+            let slot = next.entry(conformance.interface).or_insert(0);
+            *slot += 1;
+            *slot - 1
+        })
+        .collect()
+}
+
 fn new_compiler<'checked>(
     checked: &'checked Checked,
     units: &'checked [ModuleUnit<'checked>],
@@ -510,6 +562,7 @@ fn new_compiler<'checked>(
                 units,
                 checked.entry.0 as usize - crate::check::world::STD_MODULES,
             ),
+            conformance_slots: conformance_slots(checked),
             ..Program::default()
         },
         plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),

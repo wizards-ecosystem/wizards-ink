@@ -163,7 +163,7 @@ pub(in crate::vm) fn can_raise_host_error(program: &Program, op: Op) -> bool {
 pub(in crate::vm) fn can_reach_resource_limit(program: &Program, op: Op) -> bool {
     matches!(op, Op::Spawn(..) | Op::Supervise(..))
         || matches!(op, Op::Call(_, callee, ..)
-            if matches!(program.resolve_callee(callee), Callee::Fn(_) | Callee::Value(_)))
+            if matches!(program.resolve_callee(callee), Callee::Fn(_) | Callee::Value(_) | Callee::Bound(..)))
 }
 
 pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {

@@ -3,21 +3,22 @@ use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, types};
 
 use crate::native::eligibility::{field_path, list_index, map_key, map_read_option, path_is_empty};
 use crate::native::{
-    SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
-    SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarType,
+    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED,
+    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
+    SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
 };
 use crate::vm::code::{
     Mode as OperandMode, Op, Proj, Reg, Root, local_operand, local_place, operand,
 };
 
+use super::blocks::{
+    direct_scalar_kind_at, emit_block_field_load, emit_block_retain, emit_field_path_helper,
+    emit_is_block, emit_release_held_block,
+};
 use super::collections::{
     emit_borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read,
     emit_int_list_write, emit_int_map_write, emit_tags_equal,
-};
-use super::trees::{
-    direct_scalar_kind_at, emit_field_path_helper, emit_tree_field_is_scalar, emit_tree_project,
 };
 use super::{
     EmitContext, Targets, emit_state_helper_call, fallback_if, lost_scalar_eligibility, store_reg,
@@ -113,15 +114,21 @@ fn copy_reg(
 ) {
     let EmitContext { regs, exit, .. } = context;
 
+    // The destination's old block is given back only after the source is read and retained,
+    // as the VM reads the operand first: the source may borrow that block.
+    let releases_dst = dst != src && direct_scalar_kind_at(context, pc, dst).is_none();
     let kind = direct_scalar_kind_at(context, pc, src);
     if kind.is_none() && !take {
-        emit_cloning_copy(builder, context, pc, dst, src);
+        emit_cloning_copy(builder, context, pc, dst, src, releases_dst);
         return;
     }
     if let Some(kind) = kind {
         let value = regs.value(builder, src);
         if take {
             regs.clear(builder, src);
+        }
+        if releases_dst {
+            emit_release_held_block(builder, context, dst);
         }
         store_reg(builder, regs, dst, value, kind);
         return;
@@ -130,57 +137,27 @@ fn copy_reg(
     let uninitialized = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_UNINIT);
     let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
     let unsupported = builder.ins().bor(uninitialized, opaque);
-    let [
-        object,
-        borrowed,
-        int_object,
-        int_borrowed,
-        shared_int_object,
-        shared_int_borrowed,
-        int_map_object,
-        int_map_borrowed,
-        shared_int_map_object,
-        shared_int_map_borrowed,
-        tree_object,
-        tree_borrowed,
-    ] = emit_tags_equal(
+    let unsupported = emit_tags_equal(
         builder,
         tag,
         [
-            SLOT_OBJECT,
             SLOT_BORROWED,
-            SLOT_INT_LIST_OBJECT,
             SLOT_INT_LIST_BORROWED,
-            SLOT_SHARED_INT_LIST_OBJECT,
             SLOT_SHARED_INT_LIST_BORROWED,
-            SLOT_INT_MAP_OBJECT,
             SLOT_INT_MAP_BORROWED,
-            SLOT_SHARED_INT_MAP_OBJECT,
             SLOT_SHARED_INT_MAP_BORROWED,
-            SLOT_TREE_OBJECT,
-            SLOT_TREE_BORROWED,
+            SLOT_BLOCK_BORROWED,
         ],
-    );
-    let object = builder.ins().bor(object, int_object);
-    let object = builder.ins().bor(object, shared_int_object);
-    let object = builder.ins().bor(object, int_map_object);
-    let object = builder.ins().bor(object, shared_int_map_object);
-    let object = builder.ins().bor(object, tree_object);
-    let borrowed = builder.ins().bor(borrowed, int_borrowed);
-    let borrowed = builder.ins().bor(borrowed, shared_int_borrowed);
-    let borrowed = builder.ins().bor(borrowed, int_map_borrowed);
-    let borrowed = builder.ins().bor(borrowed, shared_int_map_borrowed);
-    let borrowed = builder.ins().bor(borrowed, tree_borrowed);
-    let unsupported = if take {
+    )
+    .into_iter()
+    .fold(unsupported, |unsupported, borrowed| {
         builder.ins().bor(unsupported, borrowed)
-    } else {
-        let unsupported = builder.ins().bor(unsupported, object);
-        builder.ins().bor(unsupported, borrowed)
-    };
+    });
     fallback_if(builder, regs, unsupported, exit, pc);
     let value = regs.value(builder, src);
-    if take {
-        regs.clear(builder, src);
+    regs.clear(builder, src);
+    if releases_dst {
+        emit_release_held_block(builder, context, dst);
     }
     regs.set(builder, dst, value, tag);
 }
@@ -271,46 +248,13 @@ fn emit_field_load(
     path: u32,
     mode: OperandMode,
 ) -> Result<(), String> {
-    let regs = context.regs;
     let fields = field_path(context.program, path)
         .ok_or_else(|| format!("instruction {pc} lost field eligibility"))?;
     let [Proj::Field(field)] = fields else {
         emit_field_path_helper(builder, context, pc, dst, src, path, mode);
         return Ok(());
     };
-    let source_tag = regs.tag(builder, src);
-    let tree = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
-    let fast = builder.create_block();
-    let slow = builder.create_block();
-    let joined = builder.create_block();
-    let scalar_schemas = context
-        .tree_schemas
-        .iter()
-        .enumerate()
-        .filter(|(_, schema)| {
-            schema.nested == u32::MAX && *field < schema.fields && schema.scalar_field(*field)
-        })
-        .map(|(schema, _)| schema)
-        .collect::<Vec<_>>();
-    if context.body.scalar_results[pc].is_none() && !scalar_schemas.is_empty() {
-        let tagged = builder.create_block();
-        builder.ins().brif(tree, tagged, &[], slow, &[]);
-        builder.switch_to_block(tagged);
-        let handle = regs.value(builder, src);
-        let scalar = emit_tree_field_is_scalar(builder, context, handle, *field, &scalar_schemas);
-        builder.ins().brif(scalar, slow, &[], fast, &[]);
-    } else {
-        builder.ins().brif(tree, fast, &[], slow, &[]);
-    }
-    builder.switch_to_block(fast);
-    emit_tree_project(builder, context, pc, dst, src, *field);
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(slow);
-    emit_field_path_helper(builder, context, pc, dst, src, path, mode);
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(joined);
+    emit_block_field_load(builder, context, pc, dst, src, path, *field, mode);
     Ok(())
 }
 
@@ -320,6 +264,7 @@ fn emit_cloning_copy(
     pc: usize,
     dst: Reg,
     src: Reg,
+    releases_dst: bool,
 ) {
     let regs = context.regs;
     let cloned = builder.create_block();
@@ -330,10 +275,8 @@ fn emit_cloning_copy(
     let scalar_source = builder
         .ins()
         .icmp_imm_s(IntCC::UnsignedLessThan, scalar_tag, 4);
-    let tree_source = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-    let direct_source = builder.ins().bor(scalar_source, tree_source);
+    let block_source = emit_is_block(builder, tag);
+    let direct_source = builder.ins().bor(scalar_source, block_source);
     let dst_tag = regs.tag(builder, dst);
     let generic_object = builder.ins().icmp_imm_s(IntCC::Equal, dst_tag, SLOT_OBJECT);
     let int_list = builder
@@ -354,12 +297,39 @@ fn emit_cloning_copy(
     let owned = builder.ins().bor(owned, shared_int_list);
     let owned = builder.ins().bor(owned, int_map);
     let owned = builder.ins().bor(owned, shared_int_map);
+    let owned = if releases_dst {
+        owned
+    } else {
+        let block = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, dst_tag, SLOT_BLOCK_OBJECT);
+        builder.ins().bor(owned, block)
+    };
     let destination_clear = builder.ins().icmp_imm_s(IntCC::Equal, owned, 0);
     let direct_source = builder.ins().band(direct_source, destination_clear);
     builder.ins().brif(direct_source, scalar, &[], cloned, &[]);
 
     builder.switch_to_block(scalar);
     let value = regs.value(builder, src);
+    let copied_block = builder.create_block();
+    let copied_scalar = builder.create_block();
+    builder
+        .ins()
+        .brif(block_source, copied_block, &[], copied_scalar, &[]);
+    builder.switch_to_block(copied_block);
+    emit_block_retain(builder, context.state, value);
+    if releases_dst {
+        emit_release_held_block(builder, context, dst);
+    }
+    let owned_block = builder
+        .ins()
+        .iconst(cranelift::prelude::types::I64, SLOT_BLOCK_OBJECT);
+    regs.set(builder, dst, value, owned_block);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(copied_scalar);
+    if releases_dst {
+        emit_release_held_block(builder, context, dst);
+    }
     regs.set(builder, dst, value, tag);
     builder.ins().jump(joined, &[]);
 

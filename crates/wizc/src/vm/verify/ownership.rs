@@ -9,7 +9,7 @@ use crate::vm::code::{
 use super::places::Cursor;
 use super::{
     Body, Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Reg, Root, block_starts,
-    successors,
+    cleanup_owners, successors,
 };
 
 const READ: &str = "ownership reads an available place";
@@ -989,10 +989,12 @@ fn step(
                 state.read(root, &program.paths[path as usize], site)?;
             }
         }
-        Op::Spawn(_, reg) | Op::Supervise(_, reg, _) => {
-            if state.local(reg, site)?.class == Class::Linear {
-                state.take(program, Root::Local(reg), &[], &[], site)?;
-            }
+        Op::Spawn(_, closure) | Op::Supervise(_, closure, None) => {
+            state.take(program, Root::Local(closure), &[], &[], site)?;
+        }
+        Op::Supervise(_, closure, Some(policy)) => {
+            state.take(program, Root::Local(closure), &[], &[], site)?;
+            state.take(program, Root::Local(policy), &[], &[], site)?;
         }
         Op::Concat(_, start, count) => {
             for reg in start..start + count {
@@ -1022,6 +1024,7 @@ fn step(
         | Op::CallDefault(..)
         | Op::ConstRef(..)
         | Op::Jump(..)
+        | Op::BackEdge(..)
         | Op::Unreachable
         | Op::ScopeEnter
         | Op::ScopeExit => {}
@@ -1110,20 +1113,6 @@ fn plans_agree(program: &Program, body: &Body, owners: &[bool]) -> bool {
     ordered == owners.len()
 }
 
-fn cleanup_owners(program: &Program, body: &Body) -> Rc<[bool]> {
-    let mut owners = vec![false; body.registers as usize];
-    for op in &body.code {
-        if let Op::Cleanup(_, plan) = *op {
-            for drop in &program.cleanups[plan as usize].entries {
-                if drop.slot < body.shadow_end {
-                    owners[drop.slot as usize] = true;
-                }
-            }
-        }
-    }
-    owners.into()
-}
-
 fn compatible(actual: Class, declared: Class) -> bool {
     actual == declared
         || declared == Class::Linear
@@ -1184,7 +1173,7 @@ fn verify_body(
         return Ok(Vec::new());
     }
     let mut returned = Vec::new();
-    let owners = cleanup_owners(program, body);
+    let owners: Rc<[bool]> = cleanup_owners(&program.cleanups, body).into();
     site.require(plans_agree(program, body, &owners), ORDER)?;
     let starts = block_starts(body);
     let mut incoming = vec![None; starts.len() - 1];
@@ -1241,11 +1230,18 @@ fn call(
     let Op::Call(_, callee, start, count, writebacks) = op else {
         unreachable!("a call ownership transition")
     };
-    if let Callee::Value(reg) = callee {
+    if let Callee::Value(reg) | Callee::Bound(reg, _) = callee {
         state.local(reg, site)?;
     }
     let writebacks = &program.writebacks[writebacks as usize];
     let mut seated = state.clone();
+    for reg in start + count..start + program.call_window(callee, count) {
+        site.require(!seated.held[reg as usize], LEAVES)?;
+        site.require(!seated.local_is_linear(reg), DISPOSE)?;
+        seated.changing(program, reg, site)?;
+        seated.invalidate_cursor(reg);
+        seated.locals[reg as usize] = None;
+    }
     let mut finals = Vec::new();
     let mut product = Class::Counted;
     for parameter in 0..count {

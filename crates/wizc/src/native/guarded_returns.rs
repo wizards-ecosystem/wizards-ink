@@ -2,15 +2,17 @@ use crate::check::types::EnumId;
 use crate::vm::Program;
 use crate::vm::code::{Body, Mode as OperandMode, Op, local_operand, local_place};
 
+use crate::interp::value::{BLOCK_ENUM, Block};
+
 use super::NativeValue;
-use super::aggregates::{PackedKind, TreeAggregate, TreeSchema};
 
 #[derive(Clone, Copy)]
 enum DirectAbstract {
     Unknown,
     Param(u32),
     Scalar(NativeValue),
-    EmptyTree(u32),
+    /// The process's block of a field-less variant, at its address.
+    FieldlessBlock(i64),
     Predicate(DirectPredicate),
 }
 
@@ -19,6 +21,8 @@ struct GuardedPath {
     pc: usize,
     registers: Vec<DirectAbstract>,
     conditions: Vec<DirectCondition>,
+    /// Each parameter's drops along the path, in the order the callee makes them.
+    dropped: Vec<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -37,7 +41,7 @@ pub(super) enum DirectPredicate {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DirectConstant {
     Scalar(NativeValue),
-    EmptyTree(u32),
+    FieldlessBlock(i64),
 }
 
 #[derive(Clone, PartialEq)]
@@ -45,6 +49,9 @@ pub(super) struct DirectGuardedReturn {
     pub(super) conditions: Vec<DirectCondition>,
     path_conditions: Vec<DirectCondition>,
     pub(super) result: DirectConstant,
+    /// The parameters in the order the callee frees them: a drop on the path, else its frame's
+    /// registers in rising order at the return, each freed at its last drop.
+    pub(super) releases: Vec<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -54,12 +61,7 @@ pub(super) struct DirectCondition {
     pub(super) expected: bool,
 }
 
-pub(super) fn direct_guarded_returns(
-    body: &Body,
-    program: &Program,
-    schemas: &[TreeSchema],
-    schema_tags: &[Vec<u8>],
-) -> Vec<DirectGuardedReturn> {
+pub(super) fn direct_guarded_returns(body: &Body, program: &Program) -> Vec<DirectGuardedReturn> {
     let mut registers = vec![DirectAbstract::Unknown; body.registers as usize];
     for param in 0..body.param_count() {
         registers[param as usize] = DirectAbstract::Param(param);
@@ -68,6 +70,7 @@ pub(super) fn direct_guarded_returns(
         pc: 0,
         registers,
         conditions: Vec::new(),
+        dropped: Vec::new(),
     }];
     let mut summaries = Vec::new();
     let mut transitions = 0;
@@ -104,8 +107,9 @@ pub(super) fn direct_guarded_returns(
                     });
                 }
                 Op::Return(reg) => {
+                    let releases = frees(state.dropped, &state.registers);
                     if let Some(summary) =
-                        guarded_summary(state.registers[reg as usize], state.conditions)
+                        guarded_summary(state.registers[reg as usize], state.conditions, releases)
                         && !summaries.contains(&summary)
                     {
                         summaries.push(summary);
@@ -113,7 +117,7 @@ pub(super) fn direct_guarded_returns(
                     break;
                 }
                 _ => {
-                    if !interpret_constant_op(&mut state, op, program, schemas, schema_tags) {
+                    if !interpret_constant_op(&mut state, op, program) {
                         break;
                     }
                 }
@@ -124,13 +128,30 @@ pub(super) fn direct_guarded_returns(
     summaries
 }
 
+/// The order parameters are freed in when the frame returns: each at its last drop, the path's
+/// drops first and then the frame's registers as they are cleared, lowest first.
+fn frees(mut drops: Vec<u32>, registers: &[DirectAbstract]) -> Vec<u32> {
+    drops.extend(registers.iter().filter_map(|held| match held {
+        DirectAbstract::Param(param) => Some(*param),
+        _ => None,
+    }));
+    let mut order: Vec<u32> = Vec::new();
+    for (at, param) in drops.iter().enumerate() {
+        if !drops[at + 1..].contains(param) {
+            order.push(*param);
+        }
+    }
+    order
+}
+
 fn guarded_summary(
     value: DirectAbstract,
     mut conditions: Vec<DirectCondition>,
+    releases: Vec<u32>,
 ) -> Option<DirectGuardedReturn> {
     let result = match value {
         DirectAbstract::Scalar(value) => DirectConstant::Scalar(value),
-        DirectAbstract::EmptyTree(schema) => DirectConstant::EmptyTree(schema),
+        DirectAbstract::FieldlessBlock(raw) => DirectConstant::FieldlessBlock(raw),
         _ => return None,
     };
     let path_conditions = conditions.clone();
@@ -150,6 +171,7 @@ fn guarded_summary(
         conditions,
         path_conditions,
         result,
+        releases,
     };
     let safe_negative_variants = summary.conditions.iter().all(|condition| {
         condition.expected
@@ -162,13 +184,17 @@ fn guarded_summary(
     safe_negative_variants.then_some(summary)
 }
 
-fn interpret_constant_op(
-    state: &mut GuardedPath,
-    op: Op,
-    program: &Program,
-    schemas: &[TreeSchema],
-    schema_tags: &[Vec<u8>],
-) -> bool {
+fn interpret_constant_op(state: &mut GuardedPath, op: Op, program: &Program) -> bool {
+    let overwritten = match op {
+        Op::Store(local_place!(dst), _) | Op::Release(dst) => Some(dst),
+        op => op.assigned_reg(),
+    };
+    if let Some(dst) = overwritten
+        && let DirectAbstract::Param(param) = state.registers[dst as usize]
+        && !matches!(op, Op::Assign(_, local_operand!(src, _)) | Op::Load(_, local_operand!(src, _)) | Op::Store(_, local_operand!(src, _)) if src == dst)
+    {
+        state.dropped.push(param);
+    }
     match op {
         Op::Int(dst, value) => {
             state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Int(value));
@@ -180,14 +206,8 @@ fn interpret_constant_op(
             state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Unit);
         }
         Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
-            let schema = TreeAggregate::simple_schema(
-                schemas,
-                schema_tags,
-                PackedKind::Enum(id, variant),
-                &[],
-            )
-            .expect("zero-field enum has a tree schema");
-            state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
+            state.registers[dst as usize] =
+                DirectAbstract::FieldlessBlock(Block::fieldless_raw(BLOCK_ENUM, id.0, variant));
         }
         Op::Assign(dst, local_operand!(src, OperandMode::Copy))
         | Op::Load(dst, local_operand!(src, OperandMode::Copy))

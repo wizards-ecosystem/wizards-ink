@@ -106,7 +106,7 @@ impl Vm<'_> {
     pub(super) fn push_owned_frame(
         &mut self,
         body: BodyId,
-        args: Vec<Slot>,
+        mut args: Vec<Slot>,
         captures: Vec<Capture>,
         ret: Ret,
         site: Site,
@@ -122,9 +122,8 @@ impl Vm<'_> {
         let info = self.program.body(body);
         let base = self.regs.len();
         let entry_params = Some(args.len());
-        for _ in 0..info.registers {
-            self.regs.push(Slot::Uninit);
-        }
+        self.regs
+            .resize_with(base + info.registers as usize, || Slot::Uninit);
         if cache_const.is_some() {
             self.const_frames += 1;
         }
@@ -165,15 +164,21 @@ impl Vm<'_> {
             #[cfg(not(target_family = "wasm"))]
             native_chunk: None,
         });
-        for (index, slot) in args.into_iter().enumerate() {
+        for (index, slot) in args.drain(..).enumerate() {
             let index = index as u32;
             if info.cells.binary_search(&index).is_ok() {
                 let value = self.materialize(slot);
                 self.write_slot_value(base, index, value);
+            } else if info.scalar[index as usize]
+                && matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. })
+            {
+                // A scalar parameter owns its value, so no loan of a caller's slot outlives entry.
+                self.regs[base + index as usize] = Slot::from_value(self.materialize(slot));
             } else {
                 self.regs[base + index as usize] = slot;
             }
         }
+        self.spare_args = args;
     }
 
     pub(super) fn depth_failure(
@@ -408,7 +413,7 @@ impl Vm<'_> {
         fn tag(slot: &Slot) -> Option<(crate::check::types::EnumId, u32)> {
             match slot {
                 Slot::Native(value) => value.enum_tag(),
-                Slot::Direct(Value::Enum { id, variant, .. }) => Some((*id, *variant)),
+                Slot::Direct(value) => value.variant_of(),
                 _ => None,
             }
         }

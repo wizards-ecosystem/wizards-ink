@@ -1,33 +1,33 @@
-use std::collections::HashSet;
+use crate::check::types::EnumId;
+use crate::interp::value::{Block, NativeIntList, TaskResult, Value as GuestValue};
 
-use crate::check::types::{EnumId, StructId};
-use crate::interp::value::{Heap, NativeIntList, TaskResult, Value as GuestValue, take_field};
-use crate::vm::code::Reg;
-
-use super::aggregates::{NativeIntMap, PackedAggregate, PackedKind, TreeAggregate, TreeSchema};
+use super::aggregates::NativeIntMap;
 use super::objects::{NativeObject, NativeOwned};
-use super::state::{NativeState, is_borrowed_tag, is_tree_tag, is_view_tag};
+use super::state::{NativeState, is_block_tag};
 use super::tasks::{NativeScalarClosure, NativeTaskList, NativeTaskStatus};
 use super::{
-    HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_OBJECT, SLOT_OPAQUE, SLOT_PACKED_OBJECT,
-    SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarType,
+    HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT,
+    SLOT_OPAQUE, SLOT_UNINIT, ScalarType,
 };
 
-pub(super) unsafe extern "C" fn construct_tree_at(
+/// A block built from `count` registers at `start` of a register window, into `dst` ([ADR-0216]).
+pub(super) unsafe extern "C" fn construct_block_at(
     state: *mut NativeState,
     registers: *mut i64,
     register_count: u32,
     dst: u32,
     start: u32,
     count: u32,
-    schema: u32,
+    kind: u32,
+    id: u32,
+    variant: u32,
 ) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let Some(end) = start.checked_add(count) else {
+    let (Some(end), Ok(kind)) = (start.checked_add(count), u8::try_from(kind)) else {
         return HELPER_FALLBACK;
     };
     if dst >= register_count || end > register_count {
@@ -39,288 +39,112 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     else {
         return HELPER_FALLBACK;
     };
-    let own_window =
-        registers == state.registers.as_mut_ptr() && register_len == state.registers.len();
-    if !own_window && !state.is_direct_window(registers, register_len) {
+    let shape = (kind, id, variant);
+    if registers == state.registers.as_mut_ptr() && register_len == state.registers.len() {
+        return construct_in_registers(state, dst, start..end, shape);
+    }
+    if !state.is_direct_window(registers, register_len) {
         return HELPER_FALLBACK;
     }
-    // SAFETY: the window is the state's own register vector or one of this
-    // entry's direct-call windows, validated above, and nothing else reads or
-    // writes it until this helper returns.
+    // SAFETY: a direct-call window lies in this entry's window buffer, which is not
+    // `state.registers` and which nothing else reads or writes until this helper returns.
     let window = unsafe { std::slice::from_raw_parts_mut(registers, register_len) };
-    let Some(storage_schema) = TreeAggregate::storage_schema(&state.tree_arena.schemas, schema)
-    else {
-        return HELPER_FALLBACK;
-    };
-    let Some(storage) = state.tree_arena.schemas.get(storage_schema as usize) else {
-        return HELPER_FALLBACK;
-    };
-    let Some(expected_tags) = state.tree_arena.schema_tags.get(storage_schema as usize) else {
-        return HELPER_FALLBACK;
-    };
-    if storage.fields != count || expected_tags.len() != count as usize {
-        return HELPER_FALLBACK;
-    }
-    if (start..end).zip(expected_tags).any(|(reg, expected)| {
-        let actual = window[reg as usize * 2 + 1];
-        if state.materialize_elided_allocations && *expected == SLOT_TREE_OBJECT as u8 {
-            !matches!(
-                actual,
-                SLOT_OBJECT | SLOT_PACKED_OBJECT | SLOT_SHARED_PACKED_OBJECT | SLOT_TREE_OBJECT
-            )
-        } else {
-            actual != i64::from(*expected)
-        }
-    }) {
-        return HELPER_FALLBACK;
-    }
-    if state.materialize_elided_allocations {
-        if !own_window {
-            return HELPER_FALLBACK;
-        }
-        return if materialize_tree_construction(state, dst, start, count, schema) {
-            HELPER_SUCCESS
-        } else {
-            HELPER_FALLBACK
-        };
-    }
-    state.sync_tree_storage();
-    let root = {
-        let mut tree = state.tree_arena.storage.borrow_mut();
-        if !tree.can_append(count as usize) {
-            return HELPER_FALLBACK;
-        }
-        let Some(field_start) = u32::try_from(tree.fields.len()).ok() else {
-            return HELPER_FALLBACK;
-        };
-        for reg in start..end {
-            let at = reg as usize * 2;
-            tree.fields.push(window[at]);
-        }
-        if count == 0 { u32::MAX } else { field_start }
-    };
-    for reg in start..end {
-        window[reg as usize * 2 + 1] = SLOT_UNINIT;
-    }
-    state.refresh_tree_view();
-    let at = dst as usize * 2;
-    window[at] = TreeAggregate::encode_handle(root, schema);
-    window[at + 1] = SLOT_TREE_OBJECT;
-    HELPER_SUCCESS
+    construct_in_window(window, dst, start..end, shape)
 }
 
-pub(super) fn materialize_tree_construction(
+/// A construction in the state's own registers, which are reached only through the state.
+fn construct_in_registers(
     state: &mut NativeState,
-    dst: Reg,
-    start: Reg,
-    count: u32,
-    schema: u32,
-) -> bool {
-    let Some(chain) = schema_chain(state, schema) else {
-        return false;
-    };
-    let Some(storage) = chain.last().copied() else {
-        return false;
-    };
-    if storage.fields != count {
-        return false;
-    }
-    let Some(end) = start.checked_add(count) else {
-        return false;
-    };
-    if !(start..end).all(|reg| can_take_materialized_slot(state, reg))
-        || !can_discard_materialized_slot(state, dst)
-        || !materialized_handles_are_distinct(state, dst, start, end)
-    {
-        return false;
-    }
-    let Some(fields) = (start..end)
-        .map(|reg| take_materialized_slot(state, reg))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let construct = |schema: TreeSchema, fields: Vec<GuestValue>| {
-        schema
-            .kind()
-            .into_guest(Heap::from_values(fields.into_iter()))
-    };
-    let mut value = construct(storage, fields);
-    for wrapper in chain[..chain.len() - 1].iter().copied().rev() {
-        value = construct(wrapper, vec![value]);
-    }
-    let dst_at = dst as usize * 2;
-    assert!(
-        discard_materialized_slot(state, dst),
-        "prevalidated materialized destination stays discardable"
-    );
-    let (value, tag) = state.insert_native_object(NativeObject::from_value(value));
-    state.registers[dst_at] = value;
-    state.registers[dst_at + 1] = tag;
-    true
-}
-
-pub(super) fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Option<GuestValue> {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    if let Some(kind) = ScalarType::from_tag(tag) {
-        state.registers[at + 1] = SLOT_UNINIT;
-        return Some(kind.decode(value).into_guest());
-    }
-    if tag == SLOT_TREE_OBJECT {
-        state.registers[at + 1] = SLOT_UNINIT;
-        state.sync_tree_storage();
-        return Some(state.tree_aggregate(value).into_value());
-    }
-    let handle = materialized_slot_handle(state, value, tag)?;
-    let object = state.objects.get_mut(handle)?.take()?;
-    let view = state.views.take(handle)?;
-    state.free_objects.push(handle);
-    state.registers[at + 1] = SLOT_UNINIT;
-    Some(object.into_value_with_view(view))
-}
-
-pub(super) unsafe extern "C" fn construct_struct(
-    state: *mut NativeState,
     dst: u32,
-    start: u32,
-    count: u32,
-    id: u32,
+    fields: std::ops::Range<u32>,
+    (kind, id, variant): (u8, u32, u32),
 ) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
+    let movable = fields.clone().all(|reg| {
+        let tag = state.registers[reg as usize * 2 + 1];
+        ScalarType::from_tag(tag).is_some() || is_block_tag(tag) || state.owned(reg)
+    });
+    if !movable {
         return HELPER_FALLBACK;
-    };
-    let Some(end) = construction_end(state, dst, start, count) else {
-        return HELPER_FALLBACK;
-    };
-    if construct_elided(state, dst, start, count, PackedKind::Struct(StructId(id))) {
-        return HELPER_SUCCESS;
     }
-    let fields = take_construction_fields(state, start, end);
-    state.write_guest(
-        dst,
-        GuestValue::Struct {
-            id: StructId(id),
-            fields,
-        },
-    );
+    let fields = fields
+        .map(|reg| {
+            let at = reg as usize * 2;
+            let (value, tag) = (state.registers[at], state.registers[at + 1]);
+            // SAFETY: the tag was just read beside this value in the state's registers.
+            match unsafe { direct_field(value, tag) } {
+                Some(field) => {
+                    state.registers[at + 1] = SLOT_UNINIT;
+                    field
+                }
+                None => state
+                    .take_owned(reg)
+                    .expect("validated native aggregate field is owned"),
+            }
+        })
+        .collect::<Vec<_>>();
+    let block = Block::new(kind, id, variant, fields.into_iter());
+    state.write_object(dst, NativeObject::Block(block));
     HELPER_SUCCESS
 }
 
-pub(super) unsafe extern "C" fn construct_enum(
-    state: *mut NativeState,
+/// A construction in a direct call's window, which holds only scalars and blocks.
+fn construct_in_window(
+    window: &mut [i64],
     dst: u32,
-    start: u32,
-    count: u32,
-    id: u32,
-    variant: u32,
+    fields: std::ops::Range<u32>,
+    (kind, id, variant): (u8, u32, u32),
 ) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
+    let movable = fields.clone().all(|reg| {
+        let tag = window[reg as usize * 2 + 1];
+        ScalarType::from_tag(tag).is_some() || is_block_tag(tag)
+    });
+    if !movable {
         return HELPER_FALLBACK;
-    };
-    let Some(end) = construction_end(state, dst, start, count) else {
-        return HELPER_FALLBACK;
-    };
-    if construct_elided(
-        state,
-        dst,
-        start,
-        count,
-        PackedKind::Enum(EnumId(id), variant),
-    ) {
-        return HELPER_SUCCESS;
     }
-    let payload = take_construction_fields(state, start, end);
-    state.write_guest(
-        dst,
-        GuestValue::Enum {
-            id: EnumId(id),
-            variant,
-            payload,
-        },
-    );
+    let fields = fields
+        .map(|reg| {
+            let at = reg as usize * 2;
+            let (value, tag) = (window[at], window[at + 1]);
+            window[at + 1] = SLOT_UNINIT;
+            // SAFETY: the tag was just read beside this value in the window.
+            unsafe { direct_field(value, tag) }.expect("validated direct construction field")
+        })
+        .collect::<Vec<_>>();
+    let block = Block::new(kind, id, variant, fields.into_iter());
+    let at = dst as usize * 2;
+    if window[at + 1] == SLOT_BLOCK_OBJECT {
+        // SAFETY: an owned block register holds the count of a live block, which the
+        // overwrite gives back as the VM drops a slot's old value.
+        drop(unsafe { Block::from_raw(window[at]) });
+    }
+    window[at] = block.into_raw();
+    window[at + 1] = SLOT_BLOCK_OBJECT;
     HELPER_SUCCESS
 }
 
-pub(super) unsafe extern "C" fn construct_aggregate_pair(
-    state: *mut NativeState,
-    dst: u32,
-    src: u32,
-    first_dst: u32,
-    intermediate: u32,
-    first_tag: u32,
-    first_id: u32,
-    first_variant: u32,
-    second_tag: u32,
-    second_id: u32,
-    second_variant: u32,
-) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    if [dst, src, first_dst, intermediate]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
+/// The field a scalar or block register hands to a construction; `None` for any other register.
+///
+/// # Safety
+///
+/// `value` and `tag` are one register's two words, so a block tag sits beside a live block.
+unsafe fn direct_field(value: i64, tag: i64) -> Option<GuestValue> {
+    if let Some(scalar) = ScalarType::from_tag(tag) {
+        return Some(scalar.decode(value).into_guest());
     }
-    let (Some(first), Some(second)) = (
-        PackedKind::from_parts(first_tag, first_id, first_variant),
-        PackedKind::from_parts(second_tag, second_id, second_variant),
-    ) else {
-        return HELPER_FALLBACK;
-    };
-    if state.read(src).is_none() && !state.owned(src) {
-        return HELPER_FALLBACK;
+    match tag {
+        // SAFETY: an owned block register holds the count of a live block, moved into the field.
+        SLOT_BLOCK_OBJECT => Some(GuestValue::of_block(unsafe { Block::from_raw(value) })),
+        // SAFETY: a borrowed block register points at a block its owner register keeps alive.
+        SLOT_BLOCK_BORROWED => Some(GuestValue::of_block(unsafe { Block::retained(value) })),
+        _ => None,
     }
+}
 
-    if !state.materialize_elided_allocations
-        && state
-            .object_handle(src)
-            .and_then(|handle| state.objects[handle].as_ref())
-            .is_some_and(
-                |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(2)),
-            )
-    {
-        let NativeObject::Packed(value) = state
-            .take_native_object(src)
-            .expect("validated packed aggregate source is owned")
-        else {
-            unreachable!("a validated packed aggregate source")
-        };
-        state.clear_register(first_dst);
-        state.clear_register(intermediate);
-        state.write_object(
-            dst,
-            NativeObject::Packed(
-                value
-                    .wrap_many([first, second])
-                    .expect("prevalidated packed pair capacity"),
-            ),
-        );
-        return HELPER_SUCCESS;
-    }
-
-    let value = if let Some(value) = state.read(src) {
-        state.clear_scalar(src);
-        value.into_guest()
-    } else {
-        state
-            .take_owned(src)
-            .expect("validated aggregate source is owned")
-    };
-    let value = wrap_guest(second, wrap_guest(first, value));
-    state.clear_register(first_dst);
-    state.clear_register(intermediate);
-    state.write_guest(dst, value);
-    HELPER_SUCCESS
+/// The last release of a block compiled code held, which drains it like any other value.
+pub(super) unsafe extern "C" fn release_block(raw: i64) {
+    // SAFETY: compiled code calls this only with the pointer of a live block whose
+    // count it held as the last one.
+    drop(unsafe { Block::from_raw(raw) });
 }
 
 pub(super) unsafe extern "C" fn construct_project_struct(
@@ -330,7 +154,6 @@ pub(super) unsafe extern "C" fn construct_project_struct(
     local: u32,
     start: u32,
     count: u32,
-    id: u32,
     field: u32,
 ) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
@@ -354,26 +177,12 @@ pub(super) unsafe extern "C" fn construct_project_struct(
     let projected = state
         .scalar_slot(start + field)
         .expect("validated native struct fields are scalar");
-    let object = state.materialize_elided_allocations.then(|| {
-        let fields = Heap::from_values((start..end).map(|reg| {
-            state
-                .read(reg)
-                .expect("validated native struct fields are scalar")
-                .into_guest()
-        }));
-        GuestValue::Struct {
-            id: StructId(id),
-            fields,
-        }
-    });
     for reg in start..end {
         state.clear_scalar(reg);
     }
     state.clear_register(construct);
     state.clear_register(local);
-    if let Some(object) = object {
-        drop(take_field(object, field as usize));
-    }
+    crate::interp::heap::record_elided_construction();
     state.write_slot(project, projected);
     HELPER_SUCCESS
 }
@@ -405,17 +214,15 @@ pub(super) unsafe extern "C" fn select_field_object(
     let source_handle = state.object_handle(src);
     if state.borrowed(src) && state.owned(dst) {
         let same_object = source_handle.is_some() && source_handle == state.object_handle(dst);
-        let same_tree = state.registers[src as usize * 2 + 1] == SLOT_TREE_BORROWED
-            && state.registers[dst as usize * 2 + 1] == SLOT_TREE_OBJECT
+        let same_block = state.registers[src as usize * 2 + 1] == SLOT_BLOCK_BORROWED
+            && state.registers[dst as usize * 2 + 1] == SLOT_BLOCK_OBJECT
             && state.registers[src as usize * 2] == state.registers[dst as usize * 2];
-        if same_object || same_tree {
+        if same_object || same_block {
             return HELPER_FALLBACK;
         }
     }
-    let selected = if is_tree_tag(state.registers[src as usize * 2 + 1]) {
-        state.sync_tree_storage();
-        NativeObject::Tree(state.tree_aggregate(state.registers[src as usize * 2]))
-            .select_fields(path, transfer != 0)
+    let selected = if is_block_tag(state.registers[src as usize * 2 + 1]) {
+        state.select_block_fields(src, path, transfer != 0)
     } else {
         let Some(handle) = source_handle else {
             return HELPER_FALLBACK;
@@ -434,7 +241,6 @@ pub(super) unsafe extern "C" fn select_field_object(
     }
     if let Some(handle) = source_handle {
         state.refresh_view(handle);
-        state.retag_packed(handle);
     }
     HELPER_SUCCESS
 }
@@ -520,9 +326,9 @@ pub(super) unsafe extern "C" fn list_read(
         return HELPER_FALLBACK;
     };
     let value = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::List(list))) => {
-            list.get(index).and_then(NativeValue::of_guest)
-        }
+        Some(NativeObject::Guest(GuestValue::List(list))) => list
+            .get(index)
+            .and_then(|value| NativeValue::of_guest(&value)),
         Some(NativeObject::IntList(list)) => {
             list.values().get(index).copied().map(NativeValue::Int)
         }
@@ -571,7 +377,7 @@ pub(super) unsafe extern "C" fn list_write(
     }
     let written = match state.objects[handle].as_mut() {
         Some(NativeObject::Guest(GuestValue::List(list))) if index < list.len() => {
-            list.as_mut_slice()[index] = GuestValue::Int(new_value);
+            list.set(index, GuestValue::Int(new_value));
             true
         }
         Some(NativeObject::IntList(list)) => list.write(index, new_value),
@@ -688,17 +494,12 @@ pub(super) unsafe extern "C" fn map_read(
         return HELPER_FALLBACK;
     };
     let value = map.get(key);
-    let id = EnumId(option);
-    let object = if state.materialize_elided_allocations {
-        NativeObject::Guest(GuestValue::Enum {
-            id,
-            variant: u32::from(value.is_none()),
-            payload: Heap::from_values(value.into_iter().map(GuestValue::Int)),
-        })
-    } else {
-        NativeObject::OptionalInt { id, value }
-    };
-    state.write_object(dst, object);
+    let found = GuestValue::new_enum(
+        EnumId(option),
+        u32::from(value.is_none()),
+        value.into_iter().map(GuestValue::Int),
+    );
+    state.write_object(dst, NativeObject::from_value(found));
     HELPER_SUCCESS
 }
 
@@ -717,28 +518,14 @@ pub(super) unsafe extern "C" fn is_variant(
     if dst as usize >= state.register_count() || src as usize >= state.register_count() {
         return HELPER_FALLBACK;
     }
-    let matches = if is_tree_tag(state.registers[src as usize * 2 + 1]) {
-        let (_, schema) = TreeAggregate::decode_handle(state.registers[src as usize * 2]);
+    let matches = if is_block_tag(state.registers[src as usize * 2 + 1]) {
         state
-            .tree_arena
-            .schemas
-            .get(schema as usize)
-            .and_then(|schema| match schema.kind() {
-                PackedKind::Enum(actual, actual_variant) => {
-                    Some(actual.0 == id && actual_variant == variant)
-                }
-                PackedKind::Struct(_) => None,
-            })
+            .block_enum_tag(src)
+            .map(|(actual, actual_variant)| actual.0 == id && actual_variant == variant)
     } else {
         state
             .object_handle(src)
-            .and_then(|handle| {
-                let object = state.objects[handle].as_ref()?;
-                if state.materialize_elided_allocations {
-                    drop(object.clone());
-                }
-                object.enum_tag()
-            })
+            .and_then(|handle| state.objects[handle].as_ref()?.enum_tag())
             .map(|(actual, actual_variant)| actual.0 == id && actual_variant == variant)
     };
     let Some(matches) = matches else {
@@ -774,9 +561,6 @@ pub(super) unsafe extern "C" fn construct_closure(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    if state.materialize_elided_allocations {
-        return HELPER_FALLBACK;
-    }
     if dst as usize >= state.register_count() {
         return HELPER_FALLBACK;
     }
@@ -798,10 +582,7 @@ pub(super) unsafe extern "C" fn construct_closure(
     }
     state.write_object(
         dst,
-        NativeObject::ScalarClosure(NativeScalarClosure {
-            plan,
-            captures: values,
-        }),
+        NativeObject::ScalarClosure(NativeScalarClosure::new(plan, &values)),
     );
     HELPER_SUCCESS
 }
@@ -842,16 +623,13 @@ pub(super) unsafe extern "C" fn iter_element(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    if state.materialize_elided_allocations {
-        return HELPER_FALLBACK;
-    }
     let Some((handle, index)) = synced_indexed_source(state, dst, src, index) else {
         return HELPER_FALLBACK;
     };
     let value = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::List(list))) => {
-            list.get(index).cloned().map(NativeObject::from_value)
-        }
+        Some(NativeObject::Guest(GuestValue::List(list))) => list
+            .get(index)
+            .map(|value| NativeObject::from_value(value.into_owned())),
         Some(NativeObject::IntList(list)) => list
             .values()
             .get(index)
@@ -900,164 +678,6 @@ pub(super) unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src
     state.clear_register(src);
     state.write(dst, result);
     HELPER_SUCCESS
-}
-
-fn schema_chain(state: &NativeState, schema: u32) -> Option<Vec<TreeSchema>> {
-    let mut chain = Vec::new();
-    let mut at = schema;
-    loop {
-        let value = state.tree_arena.schemas.get(at as usize).copied()?;
-        chain.push(value);
-        if value.nested == u32::MAX {
-            return Some(chain);
-        }
-        at = value.nested;
-    }
-}
-
-fn can_take_materialized_slot(state: &NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    ScalarType::from_tag(tag).is_some()
-        || tag == SLOT_TREE_OBJECT
-        || materialized_slot_handle(state, value, tag).is_some()
-}
-
-fn can_discard_materialized_slot(state: &NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    ScalarType::from_tag(tag).is_some()
-        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
-        || is_borrowed_tag(tag)
-        || materialized_slot_handle(state, value, tag).is_some()
-}
-
-fn materialized_handles_are_distinct(state: &NativeState, dst: Reg, start: Reg, end: Reg) -> bool {
-    let destination_handle = (!(start..end).contains(&dst))
-        .then(|| {
-            materialized_slot_handle(
-                state,
-                state.registers[dst as usize * 2],
-                state.registers[dst as usize * 2 + 1],
-            )
-        })
-        .flatten();
-    let mut handles = HashSet::new();
-    for reg in start..end {
-        let at = reg as usize * 2;
-        let Some(handle) =
-            materialized_slot_handle(state, state.registers[at], state.registers[at + 1])
-        else {
-            continue;
-        };
-        if !handles.insert(handle) || destination_handle == Some(handle) {
-            return false;
-        }
-    }
-    true
-}
-
-fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    if materialized_slot_handle(state, value, tag).is_some() {
-        return take_materialized_slot(state, reg).is_some();
-    }
-    if ScalarType::from_tag(tag).is_some()
-        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
-        || is_borrowed_tag(tag)
-    {
-        state.registers[at + 1] = SLOT_UNINIT;
-        return true;
-    }
-    false
-}
-
-fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option<usize> {
-    let handle = if is_view_tag(tag) {
-        let address = value as usize;
-        state.views.position(address)?
-    } else if tag == SLOT_OBJECT {
-        usize::try_from(value).ok()?
-    } else {
-        return None;
-    };
-    state.objects.get(handle)?.as_ref()?;
-    state.views.get(handle)?;
-    Some(handle)
-}
-
-#[inline]
-fn construction_end(state: &NativeState, dst: u32, start: u32, count: u32) -> Option<u32> {
-    let end = start.checked_add(count)?;
-    let valid = (dst as usize) < state.register_count()
-        && end as usize <= state.register_count()
-        && (start..end).all(|reg| state.read(reg).is_some() || state.owned(reg));
-    valid.then_some(end)
-}
-
-/// Whether the aggregate was built as a packed value or a tree, with no guest allocation.
-#[inline]
-fn construct_elided(
-    state: &mut NativeState,
-    dst: u32,
-    start: u32,
-    count: u32,
-    kind: PackedKind,
-) -> bool {
-    if state.materialize_elided_allocations {
-        return false;
-    }
-    if count == 0 {
-        state.write_object(dst, NativeObject::Packed(PackedAggregate::new(kind)));
-        return true;
-    }
-    if count == 1
-        && state
-            .object_handle(start)
-            .and_then(|handle| state.objects[handle].as_ref())
-            .is_some_and(
-                |object| matches!(object, NativeObject::Packed(value) if value.can_wrap(1)),
-            )
-    {
-        let NativeObject::Packed(value) = state
-            .take_native_object(start)
-            .expect("validated packed field is owned")
-        else {
-            unreachable!("a validated packed field")
-        };
-        state.write_object(
-            dst,
-            NativeObject::Packed(value.wrap(kind).expect("prevalidated packed capacity")),
-        );
-        return true;
-    }
-    state.construct_tree(dst, start, count, kind)
-}
-
-#[inline]
-fn take_construction_fields(
-    state: &mut NativeState,
-    start: u32,
-    end: u32,
-) -> Heap<Vec<GuestValue>> {
-    Heap::from_values((start..end).map(|reg| {
-        if let Some(value) = state.read(reg) {
-            state.clear_scalar(reg);
-            value.into_guest()
-        } else {
-            state
-                .take_owned(reg)
-                .expect("validated native aggregate field is owned")
-        }
-    }))
-}
-
-fn wrap_guest(kind: PackedKind, value: GuestValue) -> GuestValue {
-    kind.into_guest(Heap::from_values(std::iter::once(value)))
 }
 
 fn push_object(
@@ -1121,10 +741,9 @@ fn synced_indexed_source(
 
 #[inline]
 fn elided_source_handle(state: &NativeState, dst: u32, src: u32) -> Option<usize> {
-    if state.materialize_elided_allocations
-        || [dst, src]
-            .into_iter()
-            .any(|reg| reg as usize >= state.register_count())
+    if [dst, src]
+        .into_iter()
+        .any(|reg| reg as usize >= state.register_count())
     {
         return None;
     }

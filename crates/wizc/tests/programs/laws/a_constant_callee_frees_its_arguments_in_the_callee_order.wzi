@@ -1,0 +1,35 @@
+// run
+// rules: R-CALL, R-CLEAN
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+struct Holder {
+    ch: Channel<Ledger>
+}
+
+fn holding(name: String) -> Holder uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    Holder(ch: ch)
+}
+
+fn both(first: Holder, second: Holder) -> Int {
+    1
+}
+
+fn swapped(first: Holder, second: Holder) -> Int {
+    let _ = second
+    2
+}
+
+fn main() uses io {
+    print("both gave {both(holding("first"), holding("second"))}")
+    print("swapped gave {swapped(holding("third"), holding("fourth"))}")
+}

@@ -4,7 +4,7 @@ use std::ffi::CString;
 
 use super::shapes::{Arg, Class, Returns as Reach, Value as Word, call};
 use crate::foreign::binding::{Callback, Cross, Function, Returns, Scalar};
-use crate::interp::value::{Heap, Value, WzBytes};
+use crate::interp::value::{Value, WzBytes};
 use crate::numeric::{FixedInt, FloatKind, RawFloat};
 
 #[derive(Debug)]
@@ -81,7 +81,7 @@ pub fn prepare<'function>(
             (Cross::Handle, Value::Int(_)) => {
                 return Err(at("the handle is null or closed".to_string()));
             }
-            (Cross::Callback(_), Value::Struct { fields, .. })
+            (Cross::Callback(_), Value::Struct(fields))
                 if matches!(fields.first(), Some(Value::Fn(_) | Value::Closure(_))) =>
             {
                 prepared.callback = Some((prepared.args.len(), fields[0].clone()));
@@ -154,7 +154,7 @@ impl Prepared<'_> {
             let region = regions[at].take().expect("each region is written once");
             fields.push(Value::Bytes(WzBytes::new(region.into_vec())));
         }
-        Ok(Value::Tuple(Heap::new(fields)))
+        Ok(Value::new_tuple(fields))
     }
 }
 

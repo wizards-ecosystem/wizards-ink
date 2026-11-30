@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 
+use crate::check::types::StructId;
 use crate::check::world::Close;
 use crate::interp::RunWorld;
 
@@ -8,7 +9,7 @@ use super::{Capture, Value};
 /// The plan of a `close`'s own argument still whole when that `close` fails: its fields', never
 /// the same `close` again.
 pub(crate) fn argument_plan(value: Value, world: &RunWorld) -> VecDeque<(Close, Value)> {
-    let Value::Struct { fields, .. } = value else {
+    let Value::Struct(fields) = value else {
         unreachable!("a close argument is its resource's constructor")
     };
     cleanup_values(fields.to_vec(), world)
@@ -36,7 +37,8 @@ pub(crate) fn cleanup_plan(
     while let Some((value, moved)) = work.pop() {
         match value {
             Value::Tuple(values) => push_children(&mut work, values.iter(), &moved),
-            Value::List(values) => push_children(&mut work, values.iter(), &[]),
+            Value::List(values) if values.flat().is_some() => {}
+            Value::List(values) => push_children(&mut work, values.general().iter(), &[]),
             Value::Map(map) => {
                 for (key, value) in map.iter() {
                     work.push((key.to_value(), Vec::new()));
@@ -45,14 +47,14 @@ pub(crate) fn cleanup_plan(
             }
             Value::Deque(values) => push_children(&mut work, values.iter(), &[]),
             Value::Heap(values) => push_children(&mut work, values.iter(), &[]),
-            Value::Struct { id, fields } => {
-                if let Some(close) = world.struct_info(id).close {
-                    leaves.push_back((close, Value::Struct { id, fields }));
+            Value::Struct(fields) => {
+                if let Some(close) = world.struct_info(StructId(fields.id())).close {
+                    leaves.push_back((close, Value::Struct(fields)));
                 } else {
                     push_children(&mut work, fields.iter(), &moved);
                 }
             }
-            Value::Enum { payload, .. } => push_children(&mut work, payload.iter(), &moved),
+            Value::Enum(payload) => push_children(&mut work, payload.iter(), &moved),
             Value::Closure(closure) => {
                 let captures: Vec<Value> = closure.captures.iter().map(Capture::read).collect();
                 push_children(&mut work, captures.iter(), &[]);

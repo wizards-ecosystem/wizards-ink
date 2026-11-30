@@ -140,6 +140,13 @@ impl Compiler<'_> {
         }
     }
 
+    fn note_expr_block_field(&mut self, pc: usize, expr: ExprId) {
+        let module = self.module();
+        if let Some(ty) = self.tables(module).expr_tys.get(&expr) {
+            self.note_block_field(pc, ty);
+        }
+    }
+
     fn field_expr(&mut self, expr: ExprId, base: ExprId, optional: bool, dst: Reg, span: Span) {
         let module = self.module();
         if self.tables(module).name_resolutions.contains_key(&expr) {
@@ -150,7 +157,8 @@ impl Compiler<'_> {
             self.place_of(
                 expr,
                 Box::new(move |this, (root, path)| {
-                    this.emit(Op::Load(dst, Operand::at(root, path, mode)), span);
+                    let load = this.emit(Op::Load(dst, Operand::at(root, path, mode)), span);
+                    this.note_expr_block_field(load, expr);
                     this.complete_expr(expr, dst, span, false);
                 }),
             );
@@ -160,7 +168,8 @@ impl Compiler<'_> {
         self.after_read(base, move |this, base_reg| {
             let index = this.tables(module).field_resolutions[&expr];
             if !optional {
-                this.emit_field(dst, base_reg, OperandMode::Copy, index, span);
+                let load = this.emit_field(dst, base_reg, OperandMode::Copy, index, span);
+                this.note_expr_block_field(load, expr);
                 this.complete_expr(expr, dst, span, false);
                 this.release(mark);
                 return;

@@ -314,7 +314,7 @@ fn digest(args: &[Value]) -> String {
                 text.extend(bytes.as_slice().iter().map(|byte| char::from(*byte)));
                 text.push(';');
             }
-            Value::Struct { .. } | Value::Fn(_) | Value::Closure(_) => text.push_str("fn;"),
+            Value::Struct(_) | Value::Fn(_) | Value::Closure(_) => text.push_str("fn;"),
             other => {
                 let _ = write!(text, "{other:?};");
             }

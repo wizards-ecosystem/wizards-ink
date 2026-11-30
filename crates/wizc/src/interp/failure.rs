@@ -59,7 +59,7 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
         "module": failure.module.0,
         "span": span_json(failure.span),
         "stack": failure.stack.iter().map(|entry| json!({
-            "name": entry.name,
+            "name": &*entry.name,
             "module": entry.module.0,
             "span": span_json(entry.span),
         })).collect::<Vec<_>>(),

@@ -104,10 +104,10 @@ impl Compiler<'_> {
             let scratch = this.temp();
             this.after_expr(body, scratch, move |this| {
                 let context = this.leave_loop_body(body);
-                this.emit(Op::Jump(top), span);
+                let latch = this.emit(Op::BackEdge(top), span) as u32;
                 let end = this.here();
                 this.patch(exit, end);
-                this.patch_loop_jumps(context, end, top);
+                this.patch_loop_jumps(context, end, latch);
             });
         });
     }
@@ -118,9 +118,9 @@ impl Compiler<'_> {
         let scratch = self.temp();
         self.after_expr(body, scratch, move |this| {
             let context = this.leave_loop_body(body);
-            this.emit(Op::Jump(top), span);
+            let latch = this.emit(Op::BackEdge(top), span) as u32;
             let end = this.here();
-            this.patch_loop_jumps(context, end, top);
+            this.patch_loop_jumps(context, end, latch);
         });
     }
 
@@ -422,13 +422,13 @@ impl Compiler<'_> {
             }
             LoopLimit::Descending => {
                 self.emit(Op::SubIntImm(index, index, 1), span);
-                self.emit(Op::Jump(top), span);
+                self.emit(Op::BackEdge(top), span);
             }
             LoopLimit::Inclusive | LoopLimit::Dynamic(_) => {
                 let one = self.temp();
                 self.emit(Op::Int(one, 1), span);
                 self.emit(Op::AddInt(index, index, one), span);
-                self.emit(Op::Jump(top), span);
+                self.emit(Op::BackEdge(top), span);
             }
         }
         let exhausted = self.here();

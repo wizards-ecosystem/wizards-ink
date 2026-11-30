@@ -1,7 +1,7 @@
 use crate::bytes::{Encoded, Endian, Operation, decode, encode, width};
 use crate::check::types::ModuleId;
 use crate::check::world::Builtin;
-use crate::interp::value::{Heap, Value, WzBytes};
+use crate::interp::value::{Value, WzBytes};
 use crate::numeric::{FixedInt, Target};
 use crate::span::Span;
 
@@ -47,7 +47,7 @@ impl dyn Host + '_ {
             B::ListToBytes => {
                 let items = args.list(0);
                 plain(Value::Bytes(WzBytes::new(
-                    items.iter().map(Value::as_byte).collect(),
+                    items.iter().map(|item| item.as_byte()).collect(),
                 )))
             }
             B::BytesNumber(Operation::Read, target, endian) => {
@@ -135,10 +135,7 @@ impl dyn Host + '_ {
             Ok(text) => self.ok_value(Value::str(text)),
             Err(error) => {
                 let offset = Value::Int(error.valid_up_to() as i64);
-                self.err_value(Value::Struct {
-                    id: self.world().utf8_error,
-                    fields: Heap::new(vec![offset]),
-                })
+                self.err_value(Value::new_struct(self.world().utf8_error, vec![offset]))
             }
         }
     }

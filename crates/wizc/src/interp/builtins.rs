@@ -9,6 +9,7 @@ mod secrets;
 pub use capabilities::CapabilityState;
 pub use process::{Prepared, WaitKind, wait_kind};
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 
@@ -119,7 +120,7 @@ impl BuiltinArgs {
 
     #[inline(always)]
     fn variant(&self, index: usize) -> u32 {
-        let Value::Enum { variant, .. } = self.values[index] else {
+        let Some((_, variant)) = self.values[index].variant_of() else {
             unreachable!("a checked enum argument")
         };
         variant
@@ -467,7 +468,7 @@ impl dyn Host + '_ {
             }
             B::ListContains => {
                 let items = args.list(0);
-                let found = items.iter().any(|value| values_equal(value, &args[1]));
+                let found = items.iter().any(|value| values_equal(&value, &args[1]));
                 plain(Value::Bool(found))
             }
             B::ListSort => {
@@ -483,7 +484,9 @@ impl dyn Host + '_ {
             }
             B::ListIndexOf => {
                 let items = args.list(0);
-                let found = items.iter().position(|value| values_equal(value, &args[1]));
+                let found = items
+                    .iter()
+                    .position(|value| values_equal(&value, &args[1]));
                 plain(self.option_value(found.map(|index| Value::Int(index as i64))))
             }
             B::ListInsertionPoint => plain(self.list_insertion_point(args)),
@@ -500,7 +503,8 @@ impl dyn Host + '_ {
                 let items = args.list(0);
                 let answer = usize::try_from(index)
                     .ok()
-                    .and_then(|index| items.get(index).cloned());
+                    .and_then(|index| items.get(index))
+                    .map(Cow::into_owned);
                 plain(self.option_value(answer))
             }
             B::ListJoin => plain(joined_list(args)),
@@ -537,9 +541,10 @@ impl dyn Host + '_ {
 
             B::MapFirst => {
                 let map = args.map(0);
-                let found = map.iter().next().map(|(key, value)| {
-                    Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
-                });
+                let found = map
+                    .iter()
+                    .next()
+                    .map(|(key, value)| Value::new_tuple(vec![key.to_value(), value.clone()]));
                 plain(self.option_value(found))
             }
             B::SetAdd => {
@@ -753,7 +758,7 @@ impl dyn Host + '_ {
                 if args.variant(0) == 0 {
                     plain(take_payload(args))
                 } else {
-                    let Value::Enum { payload, .. } = &args[0] else {
+                    let Value::Enum(payload) = &args[0] else {
                         unreachable!("a checked enum argument")
                     };
                     let shown = render_debug(&payload[0], self.world());
@@ -844,11 +849,7 @@ impl dyn Host + '_ {
             B::Exit => self.exit(args, module, span),
             B::FaultKind => {
                 let kind = args.fault(0).kind;
-                plain(Value::Enum {
-                    id: self.world().fault_kind,
-                    variant: kind,
-                    payload: Heap::new(Vec::new()),
-                })
+                plain(Value::new_enum(self.world().fault_kind, kind, []))
             }
             B::FaultMessage => plain(Value::str(args.fault(0).panic.message.clone())),
             B::FaultSummary => plain(Value::str(args.fault(0).summary.clone())),
@@ -860,7 +861,7 @@ impl dyn Host + '_ {
                 let fault = args.fault(0);
                 let mut raised = fault.panic.clone();
                 raised.stack.push(crate::interp::StackEntry {
-                    name: "supervise".to_string(),
+                    name: "supervise".into(),
                     module: fault.supervisor.0,
                     span: fault.supervisor.1,
                 });
@@ -993,7 +994,8 @@ impl dyn Host + '_ {
         let (mut low, mut high) = (0usize, items.len());
         while low < high {
             let mid = low + (high - low) / 2;
-            if compare_values(desc, &items[mid], &args[1]) == Ordering::Less {
+            let item = items.get(mid).expect("a probe lies inside the list");
+            if compare_values(desc, &item, &args[1]) == Ordering::Less {
                 low = mid + 1;
             } else {
                 high = mid;
@@ -1011,11 +1013,13 @@ impl dyn Host + '_ {
             Ordering::Greater
         };
         // Ties keep the earliest element, as two-argument `min` and `max` do.
-        let found = items.iter().fold(None::<&Value>, |best, item| match best {
-            Some(best) if compare_values(desc, item, best) != wanted => Some(best),
-            _ => Some(item),
-        });
-        self.option_value(found.cloned())
+        let found = items
+            .iter()
+            .fold(None::<Cow<'_, Value>>, |best, item| match best {
+                Some(best) if compare_values(desc, &item, &best) != wanted => Some(best),
+                _ => Some(item),
+            });
+        self.option_value(found.map(Cow::into_owned))
     }
 
     fn list_swap(&self, args: &mut BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1098,27 +1102,15 @@ impl dyn Host + '_ {
     }
 
     fn ok_value(&self, value: Value) -> Value {
-        Value::Enum {
-            id: self.world().result,
-            variant: 0,
-            payload: Heap::new(vec![value]),
-        }
+        Value::new_enum(self.world().result, 0, vec![value])
     }
 
     fn err_value(&self, error: Value) -> Value {
-        Value::Enum {
-            id: self.world().result,
-            variant: 1,
-            payload: Heap::new(vec![error]),
-        }
+        Value::new_enum(self.world().result, 1, vec![error])
     }
 
     fn parse_error(&self, text: &str) -> Value {
-        Value::Enum {
-            id: self.world().parse_error,
-            variant: 0,
-            payload: Heap::new(vec![Value::str(text)]),
-        }
+        Value::new_enum(self.world().parse_error, 0, vec![Value::str(text)])
     }
 
     fn fs_error(&self, error: &std::io::Error, path: &str) -> Value {
@@ -1128,11 +1120,7 @@ impl dyn Host + '_ {
             std::io::ErrorKind::Unsupported => (4, path.to_string()),
             _ => (2, format!("{path}: {error}")),
         };
-        Value::Enum {
-            id: self.world().fs_error,
-            variant,
-            payload: Heap::new(vec![Value::str(detail)]),
-        }
+        Value::new_enum(self.world().fs_error, variant, vec![Value::str(detail)])
     }
 
     fn random_int(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1162,19 +1150,11 @@ impl dyn Host + '_ {
     }
 
     fn none_value(&self) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 1,
-            payload: Heap::new(Vec::new()),
-        }
+        Value::new_enum(self.world().option, 1, [])
     }
 
     fn some_value(&self, inner: Value) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 0,
-            payload: Heap::new(vec![inner]),
-        }
+        Value::new_enum(self.world().option, 0, vec![inner])
     }
 
     fn exit(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
@@ -1192,6 +1172,7 @@ fn joined_list(args: &BuiltinArgs) -> Value {
     let items = args.list(0);
     let separator = args.text(1);
     let parts: Vec<&str> = items
+        .general()
         .iter()
         .map(|value| match value {
             Value::Str(text) => text.as_ref(),
@@ -1241,7 +1222,7 @@ fn ascii_class(kind: Builtin, args: &BuiltinArgs) -> Value {
 
 #[inline(always)]
 fn take_payload(args: &mut BuiltinArgs) -> Value {
-    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
+    let Value::Enum(mut payload) = args.swap_remove(0) else {
         unreachable!("a checked enum argument")
     };
     std::mem::replace(&mut payload.make_mut()[0], Value::unit())

@@ -55,9 +55,19 @@ impl Vm<'_> {
         policy: Option<Reg>,
         site: Site,
     ) -> Trap<()> {
-        let limit = policy.map_or(0, |reg| restart_limit(&self.read_reg(base, reg)));
-        let Value::Closure(thunk) = self.read_reg(base, closure) else {
-            unreachable!("`supervise` lowers its body to a closure")
+        let invalid = |vm: &Self| {
+            vm.raise_boxed(
+                site.module,
+                site.span,
+                "invalid WIR operand for `supervise`".into(),
+            )
+        };
+        let limit = match policy {
+            None => Some(0),
+            Some(reg) => restart_limit(&self.read_reg(base, reg)),
+        };
+        let (Some(limit), Value::Closure(thunk)) = (limit, self.read_reg(base, closure)) else {
+            return Err(invalid(self));
         };
         self.open_scope();
         let scope = *self
@@ -67,6 +77,9 @@ impl Vm<'_> {
             .expect("the scope just opened");
         let handle = self.start_incarnation(&thunk, site)?;
         self.regs[base + closure as usize] = Slot::Uninit;
+        if let Some(policy) = policy {
+            self.regs[base + policy as usize] = Slot::Uninit;
+        }
         let frame = self.frames.len() - 1;
         self.resume_plan(frame);
         let pc = self.frames[frame].pc;
@@ -172,11 +185,7 @@ impl Vm<'_> {
     }
 
     fn result_value(&self, variant: u32, payload: Value) -> Value {
-        Value::Enum {
-            id: self.program.world.result,
-            variant,
-            payload: Heap::new(vec![payload]),
-        }
+        Value::new_enum(self.program.world.result, variant, vec![payload])
     }
 
     fn fault_value(&self, panic: &Panic, restarts: u32, site: Site) -> Value {
@@ -229,14 +238,12 @@ fn contained(panic: &Panic) -> Vec<&Panic> {
     found
 }
 
-fn restart_limit(policy: &Value) -> u32 {
-    let Value::Struct { fields, .. } = policy else {
-        unreachable!("a policy is a `Restart`")
-    };
-    let Value::Int(limit) = fields[0] else {
-        unreachable!("a `Restart` holds an Int limit")
-    };
-    u32::try_from(limit).expect("`restart` refused a limit outside u32")
+/// The verifier cannot see a register's type, so a policy that is not a `Restart` traps.
+fn restart_limit(policy: &Value) -> Option<u32> {
+    match (policy, policy.copy_fields(&[0])) {
+        (Value::Struct(_), Some(Value::Int(limit))) => u32::try_from(limit).ok(),
+        _ => None,
+    }
 }
 
 /// The body's value, taken out of its handle.

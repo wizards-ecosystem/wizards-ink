@@ -1,13 +1,13 @@
 mod arithmetic;
+mod blocks;
 mod collections;
 mod constructs;
 mod control;
 mod places;
-mod trees;
 
 pub(super) use arithmetic::{native_number, native_numeric};
+pub(super) use blocks::{direct_scalar_kind_at, emit_block_release, emit_direct_predicate};
 pub(super) use collections::emit_int_list_guard;
-pub(super) use trees::{direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate};
 
 use std::collections::HashMap;
 
@@ -17,10 +17,9 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 use crate::vm::Program;
 use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 
-use super::aggregates::TreeSchema;
 use super::compile::NativeHelperRefs;
 use super::eligibility::DirectParameterKind;
-use super::fusion::{FusedAggregatePair, FusedStruct, FusedTreeWrapper};
+use super::fusion::FusedStruct;
 use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
@@ -29,21 +28,20 @@ use super::{
     STATUS_VM_FALLBACK, ScalarType,
 };
 use arithmetic::emit_arithmetic_op;
+use blocks::emit_is_variant;
 use collections::{emit_cleanup, emit_release_register};
-use constructs::{emit_call_op, emit_fused_pair, emit_fused_tree_wrapper, emit_variant_construct};
+use constructs::{emit_call_op, emit_variant_construct};
 use control::{
-    emit_condition_branch, emit_direct_return, emit_finish_return, emit_increment,
-    emit_int_limit_branch, emit_jump, emit_spawn,
+    emit_back_edge, emit_condition_branch, emit_direct_return, emit_finish_return, emit_increment,
+    emit_int_limit_branch, emit_spawn,
 };
 use places::emit_place_op;
-use trees::emit_is_variant;
 
 #[derive(Clone, Copy)]
 pub(super) struct EmitContext<'regs> {
     pub(super) state: Value,
     pub(super) regs: &'regs NativeRegisters,
     pub(super) exit: Value,
-    pub(super) tree_fields: Option<Value>,
     pub(super) helpers: NativeHelperRefs,
     pub(super) body: &'regs Body,
     pub(super) guarded_lists: &'regs [Option<Reg>],
@@ -53,21 +51,16 @@ pub(super) struct EmitContext<'regs> {
     pub(super) guards: &'regs RangeGuards,
     pub(super) program: &'regs Program,
     pub(super) field_paths: &'regs HashMap<u32, (cranelift::codegen::ir::GlobalValue, u32)>,
-    pub(super) tree_schemas: &'regs [TreeSchema],
-    pub(super) tree_schema_tags: &'regs [Vec<u8>],
     pub(super) direct_parameter_kinds: &'regs [Vec<DirectParameterKind>],
-    pub(super) tree_results: &'regs [bool],
+    pub(super) block_results: &'regs [bool],
     pub(super) guarded_returns: &'regs [Vec<DirectGuardedReturn>],
     pub(super) kinds: &'regs [Option<ScalarType>],
     pub(super) fused_structs: &'regs [Option<FusedStruct>],
-    pub(super) fused_pairs: &'regs [Option<FusedAggregatePair>],
-    pub(super) fused_tree_wrappers: &'regs [Option<FusedTreeWrapper>],
     pub(super) fused_list_reads: &'regs [bool],
     pub(super) direct_functions: &'regs [Option<FuncRef>],
     /// In a direct call entry, the calls it may still admit inline.
     pub(super) allowance: Option<Value>,
     pub(super) machine_stride: usize,
-    pub(super) entries: &'regs [bool],
     pub(super) direct: bool,
 }
 
@@ -123,13 +116,6 @@ pub(super) fn emit_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let regs = context.regs;
-    if let Some(fused) = context.fused_tree_wrappers[pc] {
-        return emit_fused_tree_wrapper(builder, pc, targets, context, fused);
-    }
-    if let Some(fused) = context.fused_pairs[pc] {
-        emit_fused_pair(builder, context, pc, fused);
-        return targets.continue_at(builder, pc, pc + 3);
-    }
     match op {
         Op::Assign(..)
         | Op::Load(..)
@@ -138,7 +124,11 @@ pub(super) fn emit_op(
         | Op::ReadPath(..)
         | Op::WritePath(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
-        Op::Jump(target) => emit_jump(builder, pc, targets, context, target),
+        Op::Jump(target) => {
+            builder.ins().jump(targets.branch(pc, target)?, &[]);
+            Ok(())
+        }
+        Op::BackEdge(target) => emit_back_edge(builder, pc, targets, context, target),
         Op::JumpIfFalse(reg, target) => {
             emit_condition_branch(builder, pc, targets, regs, reg, target, IntCC::Equal)
         }

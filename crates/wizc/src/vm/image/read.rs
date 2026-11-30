@@ -16,11 +16,11 @@ use crate::span::Span;
 #[cfg(not(target_family = "wasm"))]
 use crate::vm::code::{BindingSite, ComponentSite};
 use crate::vm::code::{
-    Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupDrop, CleanupPlan,
-    Decomposition, DictionaryCallDecl, FailureDeclaration, FailureMetadata, FailureProbe,
-    FailureProbePhase, FailureSiteId, FailureSiteKind, Mode, Number, Numeric, Op, Operand,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root, ScalarType,
-    Writeback,
+    Body, BodyId, BoundCallDecl, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupDrop,
+    CleanupPlan, Decomposition, DictionaryCallDecl, FailureDeclaration, FailureMetadata,
+    FailureProbe, FailureProbePhase, FailureSiteId, FailureSiteKind, Mode, Number, Numeric, Op,
+    Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root,
+    ScalarType, Writeback,
 };
 
 use super::{
@@ -123,6 +123,13 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
             params: reader.seq(2, Reader::param)?,
         })
     })?;
+    let bound_calls = reader.seq(8, |reader| {
+        Ok(BoundCallDecl {
+            params: reader.seq(2, Reader::param)?,
+            arms: reader.seq(4, Reader::u32)?,
+        })
+    })?;
+    let conformance_slots = reader.seq(4, Reader::u32)?;
     let closures = reader.seq(13, |reader| {
         let module = reader.u32()?;
         let site = reader.closure_id()?;
@@ -177,6 +184,8 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
             .collect(),
         decompositions,
         dictionary_calls,
+        bound_calls,
+        conformance_slots,
         enum_variant_arities,
         fns,
         tests,
@@ -567,9 +576,15 @@ impl Reader<'_> {
             self.at -= 4;
             return self.fail("a body's registers are within the format's limit");
         }
+        let persistent = self.u32()?;
+        if persistent > registers {
+            self.at -= 4;
+            return self.fail("a body's persistent locals are among its registers");
+        }
         let scalar = self.seq(1, Reader::bool)?;
         let scalar_types = self.seq(1, Reader::scalar_option)?;
         let scalar_results = self.seq(1, Reader::scalar_option)?;
+        let block_fields = self.seq(1, Reader::bool)?;
         let result_scalar = self.scalar_option()?;
         let result_ownership = self.seq(1, Reader::ownership)?;
         let unwind = self.seq(4, Reader::u32)?;
@@ -601,9 +616,11 @@ impl Reader<'_> {
             params,
             captures,
             registers,
+            persistent,
             scalar,
             scalar_types,
             scalar_results,
+            block_fields,
             result_scalar,
             result_ownership,
             unwind,
@@ -874,13 +891,14 @@ impl Reader<'_> {
     }
 
     fn callee(&mut self) -> Read<Callee> {
-        Ok(match self.tag(6)? {
+        Ok(match self.tag(7)? {
             0 => Callee::Fn(FnId(self.u32()?)),
             1 => Callee::Dictionary(self.u32()?),
             2 => Callee::Builtin(self.builtin()?),
             3 => Callee::Struct(StructId(self.u32()?)),
             4 => Callee::Variant(EnumId(self.u32()?), self.u32()?),
-            _ => Callee::Value(self.u32()?),
+            5 => Callee::Value(self.u32()?),
+            _ => Callee::Bound(self.u32()?, self.u32()?),
         })
     }
 
@@ -894,7 +912,7 @@ impl Reader<'_> {
 
     #[expect(clippy::too_many_lines, reason = "one arm per instruction")]
     fn op(&mut self) -> Read<Op> {
-        Ok(match self.tag(75)? {
+        Ok(match self.tag(76)? {
             0 => Op::Int(self.u32()?, self.i64()?),
             1 => Op::Float(self.u32()?, f64::from_bits(self.u64()?)),
             2 => Op::Number(self.u32()?, self.u32()?),
@@ -1056,7 +1074,8 @@ impl Reader<'_> {
                 Op::Supervise(dst, closure, self.option(Reader::u32)?)
             }
             73 => Op::ScopeEnter,
-            _ => Op::ScopeExit,
+            74 => Op::ScopeExit,
+            _ => Op::BackEdge(self.u32()?),
         })
     }
 

@@ -3,6 +3,7 @@
 - Status: accepted
 - Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (ownership class becomes an instruction-aligned fact and replaces register resource masks)
 - Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (the rules at the VM boundary describe the hot-region tier until ahead-of-time native replaces it)
+- Amended by: [ADR-0216](0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md) (the tree arena, its field buffer pool, packed chains and their uncounted reuse are gone: native code holds the VM's counted blocks)
 - Date: 2026-08-30
 - Amends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md)
 

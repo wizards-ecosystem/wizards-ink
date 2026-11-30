@@ -7,13 +7,11 @@ use crate::vm::code::{
 };
 
 use super::ScalarType;
-use super::aggregates::{PackedKind, TreeSchema};
 use super::dataflow::{
     entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
     unique_reaching_assignment,
 };
 use super::emit::{native_number, native_numeric};
-use super::fusion::aggregate_construction;
 use super::preparation::{register_kinds, scalar_kind_at};
 use super::registers::{is_builtin, list_push_writeback, native_regs};
 use super::tasks::{ScalarCapture, ScalarClosurePlan};
@@ -21,19 +19,18 @@ use super::tasks::{ScalarCapture, ScalarClosurePlan};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DirectParameterKind {
     Scalar(ScalarType),
-    Tree,
+    Block,
     Tagged,
 }
 
 pub(super) struct DirectParameterAnalysis {
     pub(super) kinds: Vec<Vec<DirectParameterKind>>,
-    /// Whether every return of a direct body delivers a tree.
-    pub(super) tree_results: Vec<bool>,
+    /// Whether every return of a direct body delivers a block.
+    pub(super) block_results: Vec<bool>,
 }
 
-struct TreeFacts<'facts> {
+struct BlockFacts<'facts> {
     program: &'facts Program,
-    schemas: &'facts [TreeSchema],
     parameters: &'facts [Vec<DirectParameterKind>],
     results: &'facts [bool],
 }
@@ -123,24 +120,6 @@ pub(super) fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Ve
     })
 }
 
-pub(super) fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -> Vec<bool> {
-    clear_to_fixpoint(direct_bodies.to_vec(), program, |read_only, body| {
-        body.code.iter().copied().any(|op| {
-            if aggregate_construction(op, program).is_some() {
-                return true;
-            }
-            match op {
-                Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => program
-                    .callee_body(callee)
-                    .is_none_or(|target| !read_only[target.0 as usize]),
-                Op::Call(..) | Op::Spawn(..) => true,
-                Op::CallDefault(_, body) => !read_only[body.0 as usize],
-                _ => false,
-            }
-        })
-    })
-}
-
 /// The instruction before `pc` is its only predecessor.
 pub(super) fn fallthrough_only(body: &Body, pc: usize) -> bool {
     body.code
@@ -154,7 +133,6 @@ pub(super) fn fallthrough_only(body: &Body, pc: usize) -> bool {
 pub(super) fn direct_parameter_analysis(
     program: &Program,
     direct_bodies: &[bool],
-    schemas: &[TreeSchema],
 ) -> DirectParameterAnalysis {
     let mut parameters = program
         .bodies
@@ -164,7 +142,7 @@ pub(super) fn direct_parameter_analysis(
             (0..body.param_count())
                 .map(|reg| match body.scalar_types[reg as usize] {
                     Some(kind) => DirectParameterKind::Scalar(kind),
-                    None if direct_bodies[body_id] => DirectParameterKind::Tree,
+                    None if direct_bodies[body_id] => DirectParameterKind::Block,
                     None => DirectParameterKind::Tagged,
                 })
                 .collect::<Vec<_>>()
@@ -172,34 +150,32 @@ pub(super) fn direct_parameter_analysis(
         .collect::<Vec<_>>();
     let mut results = direct_bodies.to_vec();
     loop {
-        let facts = TreeFacts {
+        let facts = BlockFacts {
             program,
-            schemas,
             parameters: &parameters,
             results: &results,
         };
         let analyses = (0..program.bodies.len())
-            .map(|body| tree_states(&facts, BodyId(body as u32)))
+            .map(|body| block_states(&facts, BodyId(body as u32)))
             .collect::<Vec<_>>();
         let mut changed = false;
         for (body_id, body) in program.bodies.iter().enumerate() {
-            if results[body_id] && !returns_tree(body, &analyses[body_id]) {
+            if results[body_id] && !returns_block(body, &analyses[body_id]) {
                 results[body_id] = false;
                 changed = true;
             }
         }
         for (target, body) in program.bodies.iter().enumerate() {
             for param in 0..body.param_count() as usize {
-                if parameters[target][param] != DirectParameterKind::Tree {
+                if parameters[target][param] != DirectParameterKind::Block {
                     continue;
                 }
-                let facts = TreeFacts {
+                let facts = BlockFacts {
                     program,
-                    schemas,
                     parameters: &parameters,
                     results: &results,
                 };
-                if !every_call_passes_tree(&facts, &analyses, target, param) {
+                if !every_call_passes_block(&facts, &analyses, target, param) {
                     parameters[target][param] = DirectParameterKind::Tagged;
                     changed = true;
                 }
@@ -208,7 +184,7 @@ pub(super) fn direct_parameter_analysis(
         if !changed {
             return DirectParameterAnalysis {
                 kinds: parameters,
-                tree_results: results,
+                block_results: results,
             };
         }
     }
@@ -501,7 +477,7 @@ fn clear_to_fixpoint(
     }
 }
 
-fn tree_states(facts: &TreeFacts<'_>, body_id: BodyId) -> Vec<Option<Vec<bool>>> {
+fn block_states(facts: &BlockFacts<'_>, body_id: BodyId) -> Vec<Option<Vec<bool>>> {
     let body = facts.program.body(body_id);
     let mut entry = vec![false; body.registers as usize];
     for (reg, kind) in facts.parameters[body_id.0 as usize]
@@ -509,9 +485,9 @@ fn tree_states(facts: &TreeFacts<'_>, body_id: BodyId) -> Vec<Option<Vec<bool>>>
         .copied()
         .enumerate()
     {
-        entry[reg] = kind == DirectParameterKind::Tree;
+        entry[reg] = kind == DirectParameterKind::Block;
     }
-    let transfer = |pc: usize, _: usize, input: &Vec<bool>| tree_transfer(facts, body, pc, input);
+    let transfer = |pc: usize, _: usize, input: &Vec<bool>| block_transfer(facts, body, pc, input);
     let join = |_: usize, _: bool, current: &mut Vec<bool>, next: &Vec<bool>| {
         let mut changed = false;
         for (current, next) in current.iter_mut().zip(next) {
@@ -525,9 +501,9 @@ fn tree_states(facts: &TreeFacts<'_>, body_id: BodyId) -> Vec<Option<Vec<bool>>>
     forward(body, entry, transfer, join).states(transfer)
 }
 
-fn returns_tree(body: &Body, states: &[Option<Vec<bool>>]) -> bool {
+fn returns_block(body: &Body, states: &[Option<Vec<bool>>]) -> bool {
     let mut saw_return = false;
-    let tree_result = body.code.iter().enumerate().all(|(pc, op)| {
+    let block_result = body.code.iter().enumerate().all(|(pc, op)| {
         let Op::Return(reg) = *op else {
             return true;
         };
@@ -537,18 +513,18 @@ fn returns_tree(body: &Body, states: &[Option<Vec<bool>>]) -> bool {
         saw_return = true;
         state[reg as usize]
     });
-    saw_return && tree_result
+    saw_return && block_result
 }
 
-fn every_call_passes_tree(
-    facts: &TreeFacts<'_>,
+fn every_call_passes_block(
+    facts: &BlockFacts<'_>,
     analyses: &[Vec<Option<Vec<bool>>>],
     target: usize,
     param: usize,
 ) -> bool {
     let program = facts.program;
     let mut saw_call = false;
-    let mut all_tree = true;
+    let mut all_blocks = true;
     for (caller, caller_body) in program.bodies.iter().enumerate() {
         for (pc, op) in caller_body.code.iter().copied().enumerate() {
             let Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) = op
@@ -563,10 +539,10 @@ fn every_call_passes_tree(
                 continue;
             }
             saw_call = true;
-            all_tree &= tree_argument(facts, BodyId(caller as u32), pc, start + param as u32);
+            all_blocks &= block_argument(facts, BodyId(caller as u32), pc, start + param as u32);
         }
     }
-    saw_call && all_tree
+    saw_call && all_blocks
 }
 
 fn plain_op_is_native(op: Op, program: &Program) -> bool {
@@ -597,6 +573,7 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
         | Op::NegFloat(..)
         | Op::Not(..)
         | Op::Jump(..)
+        | Op::BackEdge(..)
         | Op::JumpIfFalse(..)
         | Op::JumpIfTrue(..)
         | Op::JumpIfIntGe(..)
@@ -672,7 +649,8 @@ fn builtin_call_is_native(
     }
 }
 
-fn tree_transfer(facts: &TreeFacts<'_>, body: &Body, pc: usize, input: &[bool]) -> Vec<bool> {
+/// Which registers hold a block: compiled code still checks each block it relies on.
+fn block_transfer(facts: &BlockFacts<'_>, body: &Body, pc: usize, input: &[bool]) -> Vec<bool> {
     let program = facts.program;
     let mut outgoing = input.to_vec();
     match body.code[pc] {
@@ -689,8 +667,8 @@ fn tree_transfer(facts: &TreeFacts<'_>, body: &Body, pc: usize, input: &[bool]) 
         }
         Op::Load(dst, local_operand!(src, path, _)) if path != 0 => {
             outgoing[dst as usize] = outgoing[src as usize]
-                && selected_field(program, path)
-                    .is_some_and(|field| projection_is_tree(body, facts.schemas, pc, src, field));
+                && selected_field(program, path).is_some()
+                && body.block_fields[pc];
         }
         Op::VariantRef(dst, id, variant) => {
             outgoing[dst as usize] = program.enum_variant_arity(id, variant) == Some(0);
@@ -713,7 +691,12 @@ fn tree_transfer(facts: &TreeFacts<'_>, body: &Body, pc: usize, input: &[bool]) 
     outgoing
 }
 
-fn tree_argument(facts: &TreeFacts<'_>, body_id: BodyId, mut before: usize, mut reg: Reg) -> bool {
+fn block_argument(
+    facts: &BlockFacts<'_>,
+    body_id: BodyId,
+    mut before: usize,
+    mut reg: Reg,
+) -> bool {
     let program = facts.program;
     let mut visiting = Vec::new();
     let body = program.body(body_id);
@@ -726,7 +709,8 @@ fn tree_argument(facts: &TreeFacts<'_>, body_id: BodyId, mut before: usize, mut 
             return reaching_writes(body, program, before, reg).is_empty()
                 && entry_reaches_without_write(body, program, before, reg)
                 && (reg < body.param_count())
-                && facts.parameters[body_id.0 as usize][reg as usize] == DirectParameterKind::Tree;
+                && facts.parameters[body_id.0 as usize][reg as usize]
+                    == DirectParameterKind::Block;
         };
         match op {
             Op::VariantRef(_, id, variant) => {
@@ -741,10 +725,7 @@ fn tree_argument(facts: &TreeFacts<'_>, body_id: BodyId, mut before: usize, mut 
                     .is_some_and(|target| facts.results[target.0 as usize]);
             }
             Op::Load(_, local_operand!(src, path, _)) if path != 0 => {
-                let Some(field) = selected_field(program, path) else {
-                    return false;
-                };
-                if !projection_is_tree(body, facts.schemas, pc, src, field) {
+                if selected_field(program, path).is_none() || !body.block_fields[pc] {
                     return false;
                 }
                 before = pc;
@@ -763,40 +744,4 @@ fn tree_argument(facts: &TreeFacts<'_>, body_id: BodyId, mut before: usize, mut 
         }
     }
     false
-}
-
-/// Whether no schema `src` can have holds a scalar in `field`; a match arm's test narrows the schemas.
-fn projection_is_tree(
-    body: &Body,
-    schemas: &[TreeSchema],
-    pc: usize,
-    src: Reg,
-    field: u32,
-) -> bool {
-    let tested = tested_variant(body, pc, src);
-    body.scalar_results[pc].is_none()
-        && schemas.iter().all(|schema| {
-            schema.nested != u32::MAX
-                || field >= schema.fields
-                || tested.is_some_and(|kind| schema.kind() != kind)
-                || !schema.scalar_field(field)
-        })
-}
-
-/// The variant proved by an arm's `IsVariant` and `JumpIfFalse` leading straight into `pc`.
-fn tested_variant(body: &Body, pc: usize, src: Reg) -> Option<PackedKind> {
-    let test_pc = pc.checked_sub(2)?;
-    let Op::IsVariant(test, tested, id, variant) = body.code[test_pc] else {
-        return None;
-    };
-    let Op::JumpIfFalse(condition, target) = body.code[test_pc + 1] else {
-        return None;
-    };
-    (tested == src
-        && test != src
-        && condition == test
-        && target as usize != pc
-        && fallthrough_only(body, test_pc + 1)
-        && fallthrough_only(body, pc))
-    .then_some(PackedKind::Enum(id, variant))
 }

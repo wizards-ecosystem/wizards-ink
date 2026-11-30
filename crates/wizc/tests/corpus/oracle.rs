@@ -59,6 +59,7 @@ fn judge(case: &Case, built: &Built, vm: &Observed, watch: bool) -> Judgement {
                 stdout: run.stdout,
                 stderr: run.stderr,
                 exit: run.exit,
+                counted: Counted::default(),
             };
             match first_difference(vm, &oracle) {
                 None => {

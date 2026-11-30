@@ -37,8 +37,11 @@ guest work between checkpoints is bounded without per-instruction cost, and *eve
 Wizzy loop is preemptible, with no Go-style async-signal machinery. This does not bound
 the wall-clock duration of a synchronous host callback. The design has builtins declare a
 fuel cost; none declares one today.
-The VM implements those checkpoints. The tree walker is a sequential test-only reference
-and does not expose the concurrency surface.
+The VM and native code implement those checkpoints. The compiler marks each loop's one
+back-edge in WIR-M (`BackEdge`, or `IncrementInt` for an exclusive range), both engines charge
+fuel there and at function entries only, and the verifier refuses a body with a cycle that passes
+no back-edge. The tree walker is a sequential test-only reference and does not expose the
+concurrency surface.
 
 Foreign calls run "dirty": unpreemptible, not a cancellation point, with a cancellation requested
 during one delivered at the next checkpoint after it. A native binding call and a component call

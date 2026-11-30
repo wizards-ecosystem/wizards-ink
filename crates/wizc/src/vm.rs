@@ -11,7 +11,8 @@ mod testing;
 mod verify;
 
 pub use code::Program;
-pub use compile::compile;
+pub(crate) use compile::compile_session;
+pub use compile::{compile, compile_unpropagated};
 pub use exec::Vm;
 pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,

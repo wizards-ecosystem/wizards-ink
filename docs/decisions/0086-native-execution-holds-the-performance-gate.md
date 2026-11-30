@@ -4,6 +4,7 @@
 - Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (defines the ownership-explicit WIR-M the native tier consumes)
 - Superseded in part by: [ADR-0176](0176-performance-numbers-are-information-not-doors.md) (the 1.5× threshold and the churn harness as the performance gate)
 - Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (native execution reaches a program ahead of time through `wzi build`, not as a tier inside `wzi run`)
+- Amended by: [ADR-0216](0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md) (the memory counter agreement is two laws, balance and agreement of the logical counters, checked for every run program)
 - Date: 2026-08-28
 - Amends: [ADR-0010](0010-memory-optimized-rc.md)
 

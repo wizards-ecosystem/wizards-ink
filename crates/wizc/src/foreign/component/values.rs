@@ -1,7 +1,7 @@
 use wasmtime::component::Val;
 
 use crate::check::types::EnumId;
-use crate::interp::value::{Heap, Value, WzBytes, WzList};
+use crate::interp::value::{Value, WzBytes, WzList};
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use super::resources::Resources;
@@ -58,32 +58,19 @@ pub fn lower(cx: &mut Crossing<'_>, wit: &Wit, value: &Value) -> Result<Val, Str
         }
         (Wit::List(item), Value::List(items)) => Val::List(
             items
-                .as_slice()
                 .iter()
-                .map(|value| lower(cx, item, value))
+                .map(|value| lower(cx, item, &value))
                 .collect::<Result<_, _>>()?,
         ),
-        (
-            Wit::Option(item),
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            },
-        ) if *id == cx.enums.option => Val::Option(match (variant, payload.first()) {
-            (0, Some(inner)) => Some(Box::new(lower(cx, item, inner)?)),
-            (1, _) => None,
-            _ => return Err(mismatch(wit, value)),
-        }),
-        (
-            Wit::Result(ok, err),
-            Value::Enum {
-                id,
-                variant,
-                payload,
-            },
-        ) if *id == cx.enums.result => {
-            let (side, wit) = if *variant == 0 {
+        (Wit::Option(item), Value::Enum(payload)) if payload.id() == cx.enums.option.0 => {
+            Val::Option(match (payload.variant(), payload.first()) {
+                (0, Some(inner)) => Some(Box::new(lower(cx, item, inner)?)),
+                (1, _) => None,
+                _ => return Err(mismatch(wit, value)),
+            })
+        }
+        (Wit::Result(ok, err), Value::Enum(payload)) if payload.id() == cx.enums.result.0 => {
+            let (side, wit) = if payload.variant() == 0 {
                 (true, ok)
             } else {
                 (false, err)
@@ -152,14 +139,14 @@ pub fn lift(cx: &mut Crossing<'_>, wit: &Wit, val: &Val) -> Result<Value, String
                 .map(|val| lift(cx, item, val))
                 .collect::<Result<_, _>>()?,
         )),
-        (Wit::Option(item), Val::Option(inner)) => Value::Enum {
-            id: cx.enums.option,
-            variant: u32::from(inner.is_none()),
-            payload: Heap::new(match inner {
+        (Wit::Option(item), Val::Option(inner)) => Value::new_enum(
+            cx.enums.option,
+            u32::from(inner.is_none()),
+            match inner {
                 Some(inner) => vec![lift(cx, item, inner)?],
                 None => Vec::new(),
-            }),
-        },
+            },
+        ),
         (Wit::Result(ok, err), Val::Result(side)) => {
             let (variant, wit, carried) = match side {
                 Ok(carried) => (0, ok, carried),
@@ -170,21 +157,15 @@ pub fn lift(cx: &mut Crossing<'_>, wit: &Wit, val: &Val) -> Result<Value, String
                 (wit, Some(inner)) => lift(cx, wit, inner)?,
                 _ => return Err(wrong()),
             };
-            Value::Enum {
-                id: cx.enums.result,
-                variant,
-                payload: Heap::new(vec![payload]),
-            }
+            Value::new_enum(cx.enums.result, variant, vec![payload])
         }
-        (Wit::Tuple(items), Val::Tuple(vals)) if items.len() == vals.len() => {
-            Value::Tuple(Heap::new(
-                items
-                    .iter()
-                    .zip(vals)
-                    .map(|(wit, val)| lift(cx, wit, val))
-                    .collect::<Result<_, _>>()?,
-            ))
-        }
+        (Wit::Tuple(items), Val::Tuple(vals)) if items.len() == vals.len() => Value::new_tuple(
+            items
+                .iter()
+                .zip(vals)
+                .map(|(wit, val)| lift(cx, wit, val))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         (Wit::Own(_), Val::Resource(resource)) => {
             Value::Int(cx.resources.insert(cx.instance, *resource) as i64)
         }

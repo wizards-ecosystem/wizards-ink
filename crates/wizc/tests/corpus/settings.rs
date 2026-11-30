@@ -1,7 +1,7 @@
 use super::*;
 
-/// `main` gives what it gives on the VM with no frame reuse, on native code without it, and on unoptimized native
-/// code: settings that must not change a program, compared as Csmith compares optimization levels (Yang et al.,
+/// `main` gives what it gives on the VM with no frame reuse or no scalar propagation, on native code without
+/// either, and on unoptimized native code: settings that must not change a program, compared as Csmith compares optimization levels (Yang et al.,
 /// PLDI 2011) and wasmtime's differential fuzzing compares configurations.
 fn settings_agree(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
@@ -16,13 +16,23 @@ fn settings_agree(case: &Case) -> Vec<String> {
         Ok(program) => program,
         Err(error) => return vec![format!("does not compile: {error}")],
     };
+    let unpropagated = match vm::compile_unpropagated(&built.checked, &units) {
+        Ok(program) => program,
+        Err(error) => return vec![format!("does not compile without propagation: {error}")],
+    };
     drop(units);
     unpooled.without_frame_reuse();
     let vm = observe(&built, case, Engine::Vm);
-    let mut runs = vec![(
-        "the VM without frame reuse",
-        Ok(observe(&built, case, Engine::Compiled(&unpooled))),
-    )];
+    let mut runs = vec![
+        (
+            "the VM without frame reuse",
+            Ok(observe(&built, case, Engine::Compiled(&unpooled))),
+        ),
+        (
+            "the VM without scalar propagation",
+            Ok(observe(&built, case, Engine::Compiled(&unpropagated))),
+        ),
+    ];
     for (setting, program, native) in [
         (
             "unoptimized native code",
@@ -33,6 +43,11 @@ fn settings_agree(case: &Case) -> Vec<String> {
             "native code without frame reuse",
             &unpooled,
             NativeProgram::compile(&unpooled),
+        ),
+        (
+            "native code without scalar propagation",
+            &unpropagated,
+            NativeProgram::compile(&unpropagated),
         ),
     ] {
         runs.push((

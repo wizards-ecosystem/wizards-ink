@@ -7,6 +7,7 @@ mod invariants;
 mod liveness;
 mod physical;
 mod releases;
+mod scalars;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use liveness::live_in;
@@ -18,13 +19,14 @@ use std::ops::Range;
 use crate::vm::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
 
 use super::code::{
-    Body, BodyId, CaptureSrc, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass, ParamMode,
-    Program, Proj, Reg, Root, Writeback, shadow_in,
+    Body, BodyId, BoundCallDecl, CaptureSrc, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass,
+    ParamMode, Program, Proj, Reg, Root, Writeback, shadow_in,
 };
 use super::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 use liveness::{body_flows, root_local, solve_liveness};
 use releases::{clears, consumes, insert_releases};
+use scalars::propagate_scalars;
 
 pub(crate) struct OwnershipFlow {
     starts: Vec<usize>,
@@ -182,6 +184,8 @@ struct Tables<'program> {
     captures: &'program [Vec<CaptureSrc>],
     cleanups: &'program [CleanupPlan],
     writebacks: &'program [Vec<Writeback>],
+    bound_calls: &'program [BoundCallDecl],
+    dictionary_calls: &'program [DictionaryCallDecl],
 }
 
 impl<'program> Tables<'program> {
@@ -191,6 +195,8 @@ impl<'program> Tables<'program> {
             captures: &program.captures,
             cleanups: &program.cleanups,
             writebacks: &program.writebacks,
+            bound_calls: &program.bound_calls,
+            dictionary_calls: &program.dictionary_calls,
         }
     }
 }
@@ -250,6 +256,7 @@ pub(super) fn optimize(program: &mut Program) {
         bodies,
         fns,
         dictionary_calls,
+        bound_calls,
         paths,
         captures,
         cleanups,
@@ -261,6 +268,8 @@ pub(super) fn optimize(program: &mut Program) {
         captures,
         cleanups,
         writebacks,
+        bound_calls,
+        dictionary_calls,
     };
     for (body, load_classes) in bodies.iter_mut().zip(&load_classes) {
         optimize_body(
@@ -492,6 +501,31 @@ fn optimize_body(
     // The rewrites preserve liveness: a moving load's added definition is also a use.
     borrow_projection_bases(body, tables, &live_out, &unwound);
     insert_releases(body, tables, &unwound);
+}
+
+/// Scalar copy propagation over every body, after ownership insertion.
+pub(super) fn propagate(program: &mut Program) {
+    let Program {
+        bodies,
+        dictionary_calls,
+        bound_calls,
+        paths,
+        captures,
+        cleanups,
+        writebacks,
+        ..
+    } = program;
+    let tables = Tables {
+        paths,
+        captures,
+        cleanups,
+        writebacks,
+        bound_calls,
+        dictionary_calls,
+    };
+    for body in bodies.iter_mut() {
+        propagate_scalars(body, tables);
+    }
 }
 
 fn strengthen_copies(

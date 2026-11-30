@@ -294,6 +294,9 @@ pub enum Callee {
     Struct(StructId),
     Variant(EnumId, u32),
     Value(Reg),
+    /// The dictionary register and an index into `Program.bound_calls`: the implementation its
+    /// conformance gives the requirement, found by one index.
+    Bound(Reg, u32),
 }
 
 /// A fixed-width integer or raw float constant, pooled because a 128-bit value would widen `Op`.
@@ -371,11 +374,13 @@ pub enum Op {
     Ge(Reg, Reg, Reg),
 
     Jump(u32),
+    /// A loop's one fuel checkpoint per iteration ([R-SCHEDULE]).
+    BackEdge(u32),
     JumpIfFalse(Reg, u32),
     JumpIfTrue(Reg, u32),
     /// Branches when an exclusive integer range has reached its limit.
     JumpIfIntGe(Reg, Reg, u32),
-    /// Increments a proven-exclusive integer range index and jumps back.
+    /// Increments a proven-exclusive integer range index and takes its loop's back-edge.
     IncrementInt(Reg, u32),
     Return(Reg),
     /// Scratch register, plan: structurally closes one reverse-lexical scope plan.
@@ -583,6 +588,31 @@ pub struct DictionaryCallDecl {
     pub params: Vec<ParamDecl>,
 }
 
+/// One requirement call in generic code: the erased parameters every implementation takes, and
+/// each conformance's call by its slot among its interface's conformances.
+#[derive(Debug)]
+pub struct BoundCallDecl {
+    pub params: Vec<ParamDecl>,
+    pub arms: Vec<u32>,
+}
+
+/// A bound call's arm also writes its conformance's dictionaries after the arguments.
+pub(crate) fn call_window(
+    bound_calls: &[BoundCallDecl],
+    dictionary_calls: &[DictionaryCallDecl],
+    callee: Callee,
+    count: u32,
+) -> u32 {
+    match callee {
+        Callee::Bound(_, index) => bound_calls[index as usize]
+            .arms
+            .iter()
+            .map(|&arm| dictionary_calls[arm as usize].params.len() as u32)
+            .fold(count, u32::max),
+        _ => count,
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CaptureStorage {
     Cell,
@@ -616,12 +646,17 @@ pub struct Body {
     pub params: Vec<ParamDecl>,
     pub captures: Vec<CaptureDecl>,
     pub registers: u32,
+    /// Registers `0..persistent` are a session `main`'s local slots, which the next entry reads
+    /// again after this one's liveness has ended them.
+    pub persistent: u32,
     /// Registers proven to contain only immediate scalar values.
     pub scalar: Vec<bool>,
     /// The one scalar representation a register ever has; a temporary reused across types is `None`.
     pub scalar_types: Vec<Option<ScalarType>>,
     /// Exact scalar representation written by each instruction, when any.
     pub scalar_results: Vec<Option<ScalarType>>,
+    /// Per instruction, whether it loads a field whose type is a struct, enum or tuple: a block.
+    pub block_fields: Vec<bool>,
     pub result_scalar: Option<ScalarType>,
     pub result_ownership: Vec<OwnershipClass>,
     /// The abnormal-exit plan each instruction names in `Program.cleanups`.
@@ -690,6 +725,9 @@ pub struct Program {
     pub(crate) builtins: Vec<BuiltinDeclaration>,
     pub(crate) decompositions: Vec<Decomposition>,
     pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
+    pub(crate) bound_calls: Vec<BoundCallDecl>,
+    /// Each conformance's position among its interface's conformances, the index of its arm.
+    pub(crate) conformance_slots: Vec<u32>,
     pub(crate) enum_variant_arities: Vec<Vec<u32>>,
     pub(crate) fns: Vec<BodyId>,
     pub(crate) tests: Vec<BodyId>,
@@ -769,6 +807,10 @@ impl Program {
         }
     }
 
+    pub(crate) fn call_window(&self, callee: Callee, count: u32) -> u32 {
+        call_window(&self.bound_calls, &self.dictionary_calls, callee, count)
+    }
+
     pub(crate) fn call_params(&self, callee: Callee) -> Option<&[ParamDecl]> {
         match callee {
             Callee::Fn(id) => self
@@ -776,6 +818,10 @@ impl Program {
                 .map(|body| self.body(body).params.as_slice()),
             Callee::Dictionary(index) => self
                 .dictionary_calls
+                .get(index as usize)
+                .map(|declaration| declaration.params.as_slice()),
+            Callee::Bound(_, index) => self
+                .bound_calls
                 .get(index as usize)
                 .map(|declaration| declaration.params.as_slice()),
             _ => None,
@@ -880,6 +926,8 @@ impl Default for Program {
             builtins: Vec::new(),
             decompositions: Vec::new(),
             dictionary_calls: Vec::new(),
+            bound_calls: Vec::new(),
+            conformance_slots: Vec::new(),
             enum_variant_arities: Vec::new(),
             fns: Vec::new(),
             tests: Vec::new(),

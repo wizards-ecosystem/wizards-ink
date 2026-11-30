@@ -434,7 +434,7 @@ impl Payload for Panic {
             failure.message.extra(weight)?;
             weight.elements::<crate::interp::StackEntry>(failure.stack.len())?;
             for entry in &failure.stack {
-                entry.name.extra(weight)?;
+                weight.add(entry.name.len())?;
             }
             if let crate::execution::FailureCause::ResourceLimit(limit) = &failure.cause {
                 limit.callee.name.extra(weight)?;

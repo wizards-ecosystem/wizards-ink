@@ -25,24 +25,39 @@ pub(super) struct ScalarCapture {
     pub(super) moved: bool,
 }
 
+/// A closure of scalar captures in the VM's own closure node, which native code spawns from.
 #[derive(Clone)]
 pub(crate) struct NativeScalarClosure {
     pub(super) plan: Rc<ScalarClosurePlan>,
-    pub(super) captures: Vec<NativeValue>,
+    closure: Heap<ClosureValue>,
 }
 
 impl NativeScalarClosure {
-    pub(super) fn into_value(self) -> GuestValue {
-        GuestValue::Closure(Heap::new(ClosureValue {
-            module: self.plan.module,
-            site: self.plan.site,
-            captures: self
-                .captures
+    pub(super) fn new(plan: Rc<ScalarClosurePlan>, captures: &[NativeValue]) -> Self {
+        let closure = Heap::new(ClosureValue {
+            module: plan.module,
+            site: plan.site,
+            captures: captures
                 .iter()
                 .copied()
                 .map(|value| Capture::Snapshot(NativeValue::into_guest(value)))
                 .collect(),
-        }))
+        });
+        Self { plan, closure }
+    }
+
+    pub(super) fn captures(&self) -> Vec<NativeValue> {
+        self.closure
+            .captures
+            .iter()
+            .map(|capture| {
+                NativeValue::of_guest(&capture.read()).expect("a scalar closure captures scalars")
+            })
+            .collect()
+    }
+
+    pub(super) fn into_value(self) -> GuestValue {
+        GuestValue::Closure(self.closure)
     }
 }
 
@@ -105,6 +120,10 @@ impl Drop for NativeTaskHandle {
             .expect("a live native task owns its arena entry");
         arena.free.push(self.index);
         drop(arena);
+        if entry.materialized.is_none() {
+            // The VM's task handle is a node the compact record stands in for ([ADR-0216]).
+            crate::interp::heap::record_elided_construction();
+        }
         drop(entry);
     }
 }

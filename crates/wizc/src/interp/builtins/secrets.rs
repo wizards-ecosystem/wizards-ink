@@ -1,6 +1,6 @@
 use crate::check::types::ModuleId;
 use crate::check::world::{CapOp, SECRETS_SOURCE};
-use crate::interp::value::{Heap, Value, WzBytes, ZeroedBytes, compare_secrets};
+use crate::interp::value::{Value, WzBytes, ZeroedBytes, compare_secrets};
 use crate::span::Span;
 
 use super::{BuiltinArgs, Host, RawOutcome};
@@ -42,10 +42,7 @@ impl dyn Host + '_ {
         match op {
             C::SecretsSource => {
                 self.narrowed_from_root("secrets.Source", "secrets", None, "secrets.source");
-                plain(Value::Struct {
-                    id: SECRETS_SOURCE,
-                    fields: Heap::new(Vec::new()),
-                })
+                plain(Value::new_struct(SECRETS_SOURCE, []))
             }
             C::SecretToken { source } => {
                 let drawn = self.draw(args.int(usize::from(source)), "token", module, span)?;
@@ -74,10 +71,10 @@ impl dyn Host + '_ {
                     self.capability_state().remember_text(text);
                     plain(self.ok_value(Value::str(text)))
                 }
-                Err(error) => plain(self.err_value(Value::Struct {
-                    id: self.world().utf8_error,
-                    fields: Heap::new(vec![Value::Int(error.valid_up_to() as i64)]),
-                })),
+                Err(error) => plain(self.err_value(Value::new_struct(
+                    self.world().utf8_error,
+                    vec![Value::Int(error.valid_up_to() as i64)],
+                ))),
             },
             C::SecretExposeBytes => plain(Value::Bytes(WzBytes::new(contents(&args[0]).to_vec()))),
             _ => unreachable!("a secrets operation"),

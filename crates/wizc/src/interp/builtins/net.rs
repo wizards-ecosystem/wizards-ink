@@ -4,13 +4,13 @@ use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::authority::{Enforcer, net_target};
 use crate::check::types::ModuleId;
 use crate::check::world::{CapOp, HOST, LISTENER, NET_ERROR, SOCKET};
-use crate::interp::value::{Heap, Value, WzBytes, WzList};
+use crate::interp::value::{Value, WzBytes, WzList};
 use crate::runtime::host::{HostOp, Reply};
 use crate::runtime::network::{self, AddressDenied, GrantDenied, NetRequest};
 use crate::span::Span;
 
 use super::capabilities::{
-    Denial, covers, field, int, items, root_bounds, root_grants, structure, text,
+    Denial, covers, field, int, ints, root_bounds, root_grants, structure, text,
 };
 use super::process::Prepared;
 use super::{BuiltinArgs, Host, RawOutcome};
@@ -63,7 +63,7 @@ fn host_value(
             Value::str(name),
             Value::Int(rights),
             chain,
-            Value::Tuple(Heap::new(vec![list(connect), list(listen)])),
+            Value::new_tuple(vec![list(connect), list(listen)]),
         ],
     )
 }
@@ -72,7 +72,7 @@ fn host_ports(host: &Value, right: i64) -> Vec<i64> {
     let Value::Tuple(ports) = field(host, 3) else {
         unreachable!("a net.Host holds its ports by right")
     };
-    items(&ports[usize::from(right == LISTEN)])
+    ints(&ports[usize::from(right == LISTEN)])
         .iter()
         .map(int)
         .collect()
@@ -113,23 +113,23 @@ impl dyn Host + '_ {
             io::ErrorKind::InvalidInput => (INVALID, error.to_string()),
             _ => (OTHER, format!("{what}: {error}")),
         };
-        self.err_value(Value::Enum {
-            id: NET_ERROR,
+        self.err_value(Value::new_enum(
+            NET_ERROR,
             variant,
-            payload: Heap::new(vec![Value::str(detail)]),
-        })
+            vec![Value::str(detail)],
+        ))
     }
 
     fn net_invalid(&self, detail: String) -> Value {
-        self.err_value(Value::Enum {
-            id: NET_ERROR,
-            variant: INVALID,
-            payload: Heap::new(vec![Value::str(detail)]),
-        })
+        self.err_value(Value::new_enum(
+            NET_ERROR,
+            INVALID,
+            vec![Value::str(detail)],
+        ))
     }
 
     fn net_revoked(&mut self, chain: &Value, required: String) -> Option<GrantDenied> {
-        let chain = items(chain).to_vec();
+        let chain = ints(chain);
         self.capability_state()
             .revoked(&chain)
             .then(|| GrantDenied {
@@ -199,10 +199,10 @@ impl dyn Host + '_ {
     }
 
     fn net_host(&mut self, args: &BuiltinArgs) -> Value {
-        let Value::Struct { id, .. } = &args[0] else {
+        let Some(id) = args[0].struct_id() else {
             unreachable!("a checked capability argument")
         };
-        if *id == HOST {
+        if id == HOST {
             return self.narrow_host(&args[0], args.int(1));
         }
         let name = network::canonical_host(args.text(1));
@@ -275,7 +275,7 @@ impl dyn Host + '_ {
             return self.net_invalid(format!("{port} is not a port"));
         }
         let held = int(field(host, 1));
-        let chain = items(field(host, 2)).to_vec();
+        let chain = ints(field(host, 2));
         let admitted: Vec<i64> = [CONNECT, LISTEN]
             .into_iter()
             .filter(|right| held & right != 0 && admits(&host_ports(host, *right), port))

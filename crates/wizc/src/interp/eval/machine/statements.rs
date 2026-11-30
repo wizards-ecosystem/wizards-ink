@@ -1,5 +1,5 @@
 use crate::ast::{self, ExprId, PatId};
-use crate::check::types::ModuleId;
+use crate::check::types::{ModuleId, StructId};
 use crate::interp::eval::Slot;
 use crate::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
 use crate::span::Span;
@@ -74,8 +74,8 @@ impl Machine<'_, '_> {
         slot: u32,
         linear: bool,
     ) -> Action {
-        if let Value::Struct { id, fields } = &value
-            && *id == self.interp.world().range
+        if let Value::Struct(fields) = &value
+            && fields.id() == self.interp.world().range.0
         {
             let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
                 (&fields[0], &fields[1], &fields[2])
@@ -90,10 +90,10 @@ impl Machine<'_, '_> {
                 inclusive: *inclusive,
             });
         }
-        if let Value::Struct { id, fields } = &value
-            && Some(*id) == self.interp.world().stride()
+        if let Value::Struct(fields) = &value
+            && Some(StructId(fields.id())) == self.interp.world().stride()
         {
-            let Value::Struct { fields, .. } = &fields[0] else {
+            let Value::Struct(fields) = &fields[0] else {
                 unreachable!("Stride window survived checking")
             };
             let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =

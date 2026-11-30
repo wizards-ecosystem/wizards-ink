@@ -121,6 +121,7 @@ pub(super) fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             }
         }
         Op::Jump(_)
+        | Op::BackEdge(_)
         | Op::JumpIfFalse(_, _)
         | Op::JumpIfTrue(_, _)
         | Op::JumpIfIntGe(_, _, _)

@@ -4,7 +4,7 @@ use crate::vm::code::{
     local_place,
 };
 
-use super::dataflow::{kills, op_successors, unique_reaching_assignment};
+use super::dataflow::op_successors;
 use super::eligibility::path_is_empty;
 
 pub(super) fn native_cycle_entries(body: &Body, native: &[bool]) -> Vec<bool> {
@@ -95,51 +95,6 @@ pub(super) fn function_recurses(program: &Program, start: BodyId) -> bool {
             continue;
         }
         work.extend(function_callees(program, body));
-    }
-    false
-}
-
-pub(super) fn guaranteed_tree_value(
-    body: &Body,
-    program: &Program,
-    entries: &[bool],
-    mut before: usize,
-    mut reg: Reg,
-) -> bool {
-    for _ in 0..body.code.len() {
-        let Some((pc, op)) = unique_reaching_assignment(body, program, before, reg) else {
-            return false;
-        };
-        if entry_intervenes(body, program, entries, pc, before, reg) {
-            return false;
-        }
-        match op {
-            Op::VariantRef(..)
-            | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => return true,
-            Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
-                before = pc;
-                reg = src;
-            }
-            Op::Load(_, local_operand!(local, OperandMode::Copy | OperandMode::Move)) => {
-                let Some((store_pc, store)) = unique_reaching_assignment(body, program, pc, local)
-                else {
-                    return false;
-                };
-                if entry_intervenes(body, program, entries, store_pc, pc, local) {
-                    return false;
-                }
-                let Op::Store(
-                    local_place!(_),
-                    local_operand!(source, OperandMode::Copy | OperandMode::Move),
-                ) = store
-                else {
-                    return false;
-                };
-                before = store_pc;
-                reg = source;
-            }
-            _ => return false,
-        }
     }
     false
 }
@@ -235,6 +190,7 @@ fn setup_op(body: &Body, program: &Program, op: Op) -> bool {
         | Op::Unit(..)
         | Op::Release(..)
         | Op::Jump(..)
+        | Op::BackEdge(..)
         | Op::Return(..)
         | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
         Op::Load(_, local_operand!(_, path, OperandMode::Borrow))
@@ -264,42 +220,6 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
             _ => None,
         })
         .collect()
-}
-
-/// Whether a path from `producer` to `before` keeping `reg` enters native code, which holds it as the VM passed it.
-fn entry_intervenes(
-    body: &Body,
-    program: &Program,
-    entries: &[bool],
-    producer: usize,
-    before: usize,
-    reg: Reg,
-) -> bool {
-    let mut seen = vec![[false; 2]; body.code.len()];
-    let mut work: Vec<_> = op_successors(body, producer)
-        .into_iter()
-        .map(|pc| (pc, false))
-        .collect();
-    while let Some((pc, entered)) = work.pop() {
-        let Some(&entry) = entries.get(pc) else {
-            continue;
-        };
-        let entered = entered || entry;
-        if pc == before && entered {
-            return true;
-        }
-        if std::mem::replace(&mut seen[pc][usize::from(entered)], true)
-            || kills(body.code[pc], program).contains(&reg)
-        {
-            continue;
-        }
-        work.extend(
-            op_successors(body, pc)
-                .into_iter()
-                .map(|next| (next, entered)),
-        );
-    }
-    false
 }
 
 fn call_only_stages(

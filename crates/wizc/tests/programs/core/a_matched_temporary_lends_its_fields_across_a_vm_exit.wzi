@@ -1,0 +1,76 @@
+// run
+// A match on a temporary borrows fields of its blocks; the write after it leaves native code.
+struct P {
+    a: Int
+    b: String
+}
+
+enum E {
+    Zero
+    One(Int)
+}
+
+struct Pair {
+    left: Pair?
+    right: Pair?
+    weight: Int
+}
+
+enum Node {
+    Leaf
+    Tip(Int)
+    Branch(Node, Node)
+}
+
+struct Holder {
+    node: Node
+    spare: Node?
+    count: Int?
+}
+
+fn number(n: Int) -> Int? {
+    if n % 2 == 0 { Some(n) } else { None }
+}
+
+fn tree(depth: Int) -> Pair {
+    if depth <= 0 {
+        Pair(left: None, right: None, weight: depth)
+    } else if depth > 3 {
+        tree(3)
+    } else if depth % 2 == 0 {
+        Pair(left: Some(tree(depth - 1)), right: Some(tree(depth - 2)), weight: depth)
+    } else {
+        Pair(left: Some(tree(depth - 1)), right: None, weight: depth)
+    }
+}
+
+fn node(depth: Int) -> Node {
+    if depth <= 0 {
+        Node.Tip(depth)
+    } else if depth > 3 {
+        node(3)
+    } else if depth == 1 {
+        Node.Branch(node(0), Node.Leaf)
+    } else {
+        Node.Branch(node(depth - 1), Node.Tip(depth))
+    }
+}
+
+fn hold(depth: Int) -> Holder {
+    if depth <= 0 {
+        Holder(node: Node.Leaf, spare: None, count: None)
+    } else {
+        Holder(node: node(depth), spare: Some(node(depth - 1)), count: number(depth))
+    }
+}
+
+fn main() uses io {
+    let v0 = P(a: (tree(2)).weight, b: "<{P(a: 1, b: "p")}|{E.Zero}>")
+    var v1 = v0
+    v1.a = match (hold(3)) {
+        Holder(node: Branch(Tip(q0), _), ..) => q0 + 7
+        Holder(count: Some(q0), ..) => q0
+        _ => 2
+    }
+    print("{v0}|{v1}")
+}

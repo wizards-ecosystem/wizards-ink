@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::check::types::StructId;
 use crate::interp::heap::Elements;
 
-use super::{Heap, HeapPayload, MapKey, Value, buffer_fits};
+use super::{HeapPayload, MapKey, Value, buffer_fits};
 
 #[derive(Clone, Copy)]
 struct SliceRequest {
@@ -371,10 +371,10 @@ pub(crate) fn iter_advance(value: &Value, at: usize) -> usize {
 
 pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
     match value {
-        Value::List(items) => std::mem::replace(&mut items.as_mut_slice()[at], Value::unit()),
+        Value::List(items) => items.take(at),
         Value::Map(map) => {
             let (key, value) = map.make_mut().take_value_at(at);
-            Value::Tuple(Heap::new(vec![key.to_value(), value]))
+            Value::new_tuple(vec![key.to_value(), value])
         }
         Value::Deque(items) => std::mem::replace(&mut items.make_mut()[at], Value::unit()),
         Value::Set(_) | Value::Bytes(_) => iter_element(value, at),
@@ -384,10 +384,10 @@ pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
 
 pub(crate) fn iter_element(value: &Value, at: usize) -> Value {
     match value {
-        Value::List(items) => items[at].clone(),
+        Value::List(items) => items.get(at).expect("an iterated position").into_owned(),
         Value::Map(map) => {
             let (key, value) = map.entry_at(at);
-            Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
+            Value::new_tuple(vec![key.to_value(), value.clone()])
         }
         Value::Set(set) => set.element_at(at).to_value(),
         Value::Deque(items) => items[at].clone(),
@@ -404,13 +404,13 @@ fn first_live<T>(entries: &[Option<T>], mut at: usize) -> usize {
 }
 
 fn slice_request(range: &Value, range_id: StructId) -> SliceRequest {
-    let Value::Struct { id, fields } = range else {
+    let Value::Struct(fields) = range else {
         unreachable!("slice index type survived checking")
     };
-    let [Value::Int(start), Value::Int(end), Value::Bool(inclusive)] = fields.as_slice() else {
+    let [Value::Int(start), Value::Int(end), Value::Bool(inclusive)] = &fields[..] else {
         unreachable!("Range fields survived checking")
     };
-    debug_assert_eq!(*id, range_id);
+    debug_assert_eq!(fields.id(), range_id.0);
     SliceRequest {
         start: *start,
         end: *end,

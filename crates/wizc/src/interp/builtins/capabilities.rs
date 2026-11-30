@@ -9,7 +9,7 @@ use crate::check::world::{
     CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
     capability,
 };
-use crate::interp::value::{Heap, Lease, Value, WzBytes, WzList, ZeroedBytes};
+use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
 use crate::span::Span;
 
@@ -147,7 +147,7 @@ pub(super) struct Denial {
 }
 
 pub(super) fn field(value: &Value, index: usize) -> &Value {
-    let Value::Struct { fields, .. } = value else {
+    let Value::Struct(fields) = value else {
         unreachable!("a checked capability argument, found {value:?}")
     };
     &fields[index]
@@ -167,11 +167,20 @@ pub(super) fn int(value: &Value) -> i64 {
     *value
 }
 
+/// The elements of a list of text or tuples.
 pub(super) fn items(value: &Value) -> &[Value] {
     let Value::List(items) = value else {
         unreachable!("a capability field that holds a List")
     };
-    items.as_slice()
+    items.general()
+}
+
+/// The elements of a list of `Int`s, which is flat.
+pub(super) fn ints(value: &Value) -> Vec<Value> {
+    let Value::List(items) = value else {
+        unreachable!("a capability field that holds a List")
+    };
+    items.to_vec()
 }
 
 pub(super) fn text(value: &Value) -> &str {
@@ -182,10 +191,7 @@ pub(super) fn text(value: &Value) -> &str {
 }
 
 pub(super) fn structure(id: StructId, fields: Vec<Value>) -> Value {
-    Value::Struct {
-        id,
-        fields: Heap::new(fields),
-    }
+    Value::new_struct(id, fields)
 }
 
 fn rights_text(rights: i64) -> String {
@@ -199,18 +205,18 @@ fn rights_text(rights: i64) -> String {
 }
 
 fn capability_name(value: &Value) -> &'static str {
-    let Value::Struct { id, .. } = value else {
+    let Some(id) = value.struct_id() else {
         unreachable!("a checked capability argument")
     };
     // An `fs.File` is admitted like the directory that opened it and is the one such value that is no capability.
-    capability(*id).map_or("fs.File", |held| held.name)
+    capability(id).map_or("fs.File", |held| held.name)
 }
 
 fn capability_effect(value: &Value) -> String {
-    let Value::Struct { id, .. } = value else {
+    let Some(id) = value.struct_id() else {
         unreachable!("a checked capability argument")
     };
-    match *id {
+    match id {
         DIR | FILE => rights_text(int(field(value, 1))),
         id => match capability(id) {
             Some(held) if !held.effect.is_empty() => held.effect.to_string(),
@@ -515,16 +521,17 @@ impl dyn Host + '_ {
                     boundary: None,
                 });
                 let id = self.capability_state().issue(effect);
-                let Value::Struct { id: kind, fields } = &args[0] else {
+                let Value::Struct(fields) = &args[0] else {
                     unreachable!("a checked capability argument")
                 };
-                let mut chain = items(&fields[2]).to_vec();
+                let kind = StructId(fields.id());
+                let mut chain = ints(&fields[2]);
                 chain.push(Value::Int(id));
                 let mut kept = fields.iter().cloned().collect::<Vec<_>>();
                 kept[2] = Value::List(WzList::new(chain));
-                let narrowed = structure(*kind, kept);
+                let narrowed = structure(kind, kept);
                 let revoker = structure(REVOKER, vec![Value::Int(id)]);
-                plain(Value::Tuple(Heap::new(vec![narrowed, revoker])))
+                plain(Value::new_tuple(vec![narrowed, revoker]))
             }
             C::TestRoot => plain(self.root()),
             C::Revoke => {
@@ -549,11 +556,7 @@ impl dyn Host + '_ {
     }
 
     fn enforcer(enforcer: Enforcer) -> Value {
-        Value::Enum {
-            id: ENFORCER,
-            variant: enforcer.variant(),
-            payload: Heap::new(Vec::new()),
-        }
+        Value::new_enum(ENFORCER, enforcer.variant(), [])
     }
 
     fn denied(&mut self, denial: Denial) -> Value {
@@ -581,17 +584,13 @@ impl dyn Host + '_ {
                 Self::enforcer(denial.enforcer),
             ],
         );
-        self.err_value(Value::Enum {
-            id: error,
-            variant,
-            payload: Heap::new(vec![denial]),
-        })
+        self.err_value(Value::new_enum(error, variant, vec![denial]))
     }
 
     fn admit(&mut self, operation: &str, held: &Value, needs: i64) -> Result<(), Value> {
         let rights = int(field(held, 1));
-        let chain = items(field(held, 2));
-        let (required, granted) = if self.capability_state().revoked(chain) {
+        let chain = ints(field(held, 2));
+        let (required, granted) = if self.capability_state().revoked(&chain) {
             (rights_text(needs), "nothing: it was revoked".to_string())
         } else if rights & needs == needs {
             return Ok(());
@@ -639,10 +638,10 @@ impl dyn Host + '_ {
         };
         let path = args.text(1).to_string();
         let wanted = if write { WRITE } else { READ };
-        let Value::Struct { id, .. } = &args[0] else {
+        let Some(id) = args[0].struct_id() else {
             unreachable!("a checked capability argument")
         };
-        let (parent, bounds, rights, chain) = if *id == DIR {
+        let (parent, bounds, rights, chain) = if id == DIR {
             let held = &args[0];
             if let Err(denial) = self.admit(operation, held, wanted) {
                 return denial;

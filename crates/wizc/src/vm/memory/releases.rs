@@ -265,6 +265,7 @@ fn plan_releases(
             }
             Op::JumpIfIntGe(left, right, target) => split_edges(&[left, right], target),
             Op::Jump(_)
+            | Op::BackEdge(_)
             | Op::IncrementInt(_, _)
             | Op::Return(_)
             | Op::Panic(_)
@@ -299,6 +300,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
     let old_scalar_results = std::mem::take(&mut body.scalar_results);
+    let old_block_fields = std::mem::take(&mut body.block_fields);
     let old_result_ownership = std::mem::take(&mut body.result_ownership);
     let old_unwind = std::mem::take(&mut body.unwind);
     debug_assert_eq!(old_code.len(), old_spans.len());
@@ -323,6 +325,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
         }
         body.spans.push(span);
         body.scalar_results.push(old_scalar_results[pc]);
+        body.block_fields.push(old_block_fields[pc]);
         body.result_ownership.push(old_result_ownership[pc]);
         body.unwind.push(old_unwind[pc]);
         for &reg in &plan.after[pc] {
@@ -427,6 +430,7 @@ fn residue_releases(
 fn remap_op(op: Op, mapping: &[u32], edge: Option<u32>, end: u32) -> Op {
     match op {
         Op::Jump(target) => Op::Jump(remap_target(target, mapping, end)),
+        Op::BackEdge(target) => Op::BackEdge(remap_target(target, mapping, end)),
         Op::JumpIfFalse(reg, target) => Op::JumpIfFalse(
             reg,
             edge.unwrap_or_else(|| remap_target(target, mapping, end)),
@@ -462,6 +466,7 @@ fn push_inserted(
     }
     body.spans.push(span);
     body.scalar_results.push(None);
+    body.block_fields.push(false);
     body.result_ownership.push(OwnershipClass::None);
     body.unwind.push(unwind);
 }

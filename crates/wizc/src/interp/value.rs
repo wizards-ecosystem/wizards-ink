@@ -1,10 +1,12 @@
 mod bytes;
 mod cleanup;
 mod collections;
+mod list;
 mod render;
 mod secret;
 
-pub use super::heap::Heap;
+pub(crate) use super::heap::{BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE};
+pub use super::heap::{Block, Heap};
 pub use super::key::MapKey;
 pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
@@ -14,19 +16,21 @@ pub(crate) use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
     slice_string, take_iter_element,
 };
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use list::Scalar;
+pub use list::WzList;
 pub(crate) use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
 pub use secret::ZeroedBytes;
 pub(crate) use secret::compare as compare_secrets;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::fmt;
 use std::hash::{Hash, Hasher};
-use std::ops::{Deref, Range};
-#[cfg(not(target_family = "wasm"))]
-use std::rc::Rc;
+use std::ops::Deref;
 
 use crate::ast::{BinOp, ClosureId, FloatLit, ItemId};
 use crate::check::types::{BuiltinId, EnumId, ModuleId, StructId, Ty};
@@ -93,235 +97,60 @@ impl<T: HeapPayload> HeapPayload for RefCell<T> {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct WzList {
-    storage: Heap<Vec<Value>>,
-    start: usize,
-    len: usize,
-}
-
-impl WzList {
-    pub(crate) fn new(values: Vec<Value>) -> Self {
-        let len = values.len();
-        Self {
-            storage: Heap::new(values),
-            start: 0,
-            len,
-        }
-    }
-
-    pub(crate) fn from_values(values: impl ExactSizeIterator<Item = Value>) -> Self {
-        let len = values.len();
-        Self {
-            storage: Heap::from_values(values),
-            start: 0,
-            len,
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn slice(&self, start: usize, end: usize) -> Self {
-        debug_assert!(start <= end && end <= self.len);
-        Self {
-            storage: self.storage.clone(),
-            start: self.start + start,
-            len: end - start,
-        }
-    }
-
-    pub(crate) fn as_slice(&self) -> &[Value] {
-        &self.storage[self.start..self.start + self.len]
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn is_unique(&self) -> bool {
-        self.storage.is_unique()
-    }
-
-    pub(crate) fn as_mut_slice(&mut self) -> &mut [Value] {
-        self.detach_visible_if_shared();
-        let start = self.start;
-        let end = start + self.len;
-        &mut self.storage.make_mut()[start..end]
-    }
-
-    pub(crate) fn push(&mut self, value: Value) {
-        self.normalize();
-        self.storage.make_mut().push(value);
-        self.len += 1;
-    }
-
-    pub(crate) fn pop(&mut self) -> Option<Value> {
-        self.normalize();
-        let value = self.storage.make_mut().pop();
-        if value.is_some() {
-            self.len -= 1;
-        }
-        value
-    }
-
-    pub(crate) fn remove(&mut self, index: usize) -> Value {
-        assert!(index < self.len);
-        self.detach_visible_if_shared();
-        let value = self.storage.make_mut().remove(self.start + index);
-        self.len -= 1;
-        value
-    }
-
-    pub(super) fn sort_by(&mut self, compare: impl FnMut(&Value, &Value) -> Ordering) {
-        self.as_mut_slice().sort_by(compare);
-    }
-
-    pub(crate) fn swap(&mut self, a: usize, b: usize) {
-        self.as_mut_slice().swap(a, b);
-    }
-
-    pub(crate) fn replace_range(&mut self, range: Range<usize>, replacement: Self) {
-        debug_assert!(range.start <= range.end && range.end <= self.len);
-        let replacement = replacement.into_vec();
-        self.normalize();
-        let values = self.storage.make_mut();
-        values.splice(range, replacement);
-        self.len = values.len();
-    }
-
-    #[must_use]
-    pub(crate) fn concat(mut self, other: Self) -> Self {
-        let other = other.into_vec();
-        self.normalize();
-        let values = self.storage.make_mut();
-        values.extend(other);
-        self.len = values.len();
-        self
-    }
-
-    fn detach_visible_if_shared(&mut self) {
-        if self.storage.is_unique() {
-            return;
-        }
-        self.storage = Heap::from_values(self.as_slice().iter().cloned());
-        super::heap::record_cow_clone(self.len);
-        self.start = 0;
-    }
-
-    fn normalize(&mut self) {
-        if self.start == 0 && self.len == self.storage.len() {
-            return;
-        }
-        let replacement = Heap::new(Vec::new());
-        let storage = std::mem::replace(&mut self.storage, replacement);
-        self.storage = Heap::new(take_window(storage, self.start, self.len));
-        self.start = 0;
-    }
-
-    fn into_vec(mut self) -> Vec<Value> {
-        self.normalize();
-        match self.storage.try_unwrap() {
-            Ok(values) => values,
-            Err(storage) => storage.as_slice().to_vec(),
-        }
-    }
-}
-
-impl Deref for WzList {
-    type Target = [Value];
-
-    fn deref(&self) -> &Self::Target {
-        self.as_slice()
-    }
-}
-
 #[derive(Clone)]
 #[cfg(not(target_family = "wasm"))]
 pub(crate) struct NativeIntList {
-    storage: Heap<Vec<Value>>,
-    values: Rc<Vec<i64>>,
+    list: WzList,
 }
 
+/// A unique list of `Int`s that compiled code reads and appends to in place.
 #[cfg(not(target_family = "wasm"))]
 impl NativeIntList {
     pub(crate) fn new() -> Self {
         Self {
-            storage: Heap::new(Vec::new()),
-            values: Rc::new(Vec::new()),
+            list: WzList::ints(Vec::new()),
         }
     }
 
-    pub(crate) fn from_list(list: WzList) -> Result<Self, WzList> {
-        if !list.is_unique() {
+    pub(crate) fn from_list(mut list: WzList) -> Result<Self, WzList> {
+        if !list.is_unique() || !list.adopt_ints() {
             return Err(list);
         }
-        let Some(values) = list
-            .as_slice()
-            .iter()
-            .map(|value| match value {
-                Value::Int(value) => Some(*value),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            return Err(list);
-        };
-        Ok(Self {
-            storage: list.storage,
-            values: Rc::new(values),
-        })
+        Ok(Self { list })
     }
 
     pub(crate) fn is_unique(&self) -> bool {
-        self.storage.is_unique()
+        self.list.is_unique()
     }
 
     pub(crate) fn values(&self) -> &[i64] {
-        &self.values
+        self.list
+            .int_values()
+            .expect("a native list is flat `Int`s")
     }
 
     pub(crate) fn values_mut(&mut self) -> Option<&mut Vec<i64>> {
-        Rc::get_mut(&mut self.values)
+        self.list.int_values_mut()
     }
 
     pub(crate) fn write(&mut self, index: usize, value: i64) -> bool {
-        if index >= self.values.len() {
+        if index >= self.list.len() {
             return false;
         }
-        debug_assert_eq!(
-            self.storage.is_unique(),
-            Rc::strong_count(&self.values) == 1
-        );
-        if !self.storage.is_unique() {
-            self.storage = Heap::from_values(std::iter::empty());
-            super::heap::record_cow_clone(self.values.len());
-        }
-        Rc::make_mut(&mut self.values)[index] = value;
+        self.list.set(index, Value::Int(value));
         true
     }
 
     pub(crate) fn push(&mut self, value: i64) {
-        debug_assert_eq!(
-            self.storage.is_unique(),
-            Rc::strong_count(&self.values) == 1
-        );
-        if !self.storage.is_unique() {
-            self.storage = Heap::from_values(std::iter::empty());
-            super::heap::record_cow_clone(self.values.len());
-        }
-        Rc::make_mut(&mut self.values).push(value);
+        self.list.push(Value::Int(value));
     }
 
-    pub(crate) fn into_list(mut self) -> WzList {
-        let len = self.values.len();
-        let values = self.values.iter().copied().map(Value::Int);
-        if self.storage.is_unique() {
-            *self.storage.make_mut() = values.collect();
-        } else {
-            self.storage = Heap::from_values(values);
-            super::heap::record_cow_clone(len);
-        }
-        WzList {
-            storage: self.storage,
-            start: 0,
-            len,
-        }
+    pub(crate) fn sync_len(&mut self, len: usize) {
+        self.list.sync_int_len(len);
+    }
+
+    pub(crate) fn into_list(self) -> WzList {
+        self.list
     }
 }
 
@@ -456,52 +285,118 @@ impl fmt::Debug for Lease {
     }
 }
 
+/// The kind byte at offset 0 and the payload at offset 8 are read by compiled code ([ADR-0216]).
 #[derive(Clone, Debug)]
+#[repr(C, u8)]
 pub enum Value {
-    Int(i64),
-    Float(f64),
+    Int(i64) = 0,
+    Float(f64) = 1,
     /// Any integer domain but `Int`, which keeps its own variant.
-    Fixed(FixedInt),
-    Raw(RawFloat),
-    Bool(bool),
-    Unit,
-    Str(WzString),
-    Bytes(WzBytes),
-    Tuple(Heap<Vec<Self>>),
-    List(WzList),
-    Map(Heap<WzMap>),
-    Set(Heap<WzSet>),
-    Deque(Heap<VecDeque<Self>>),
+    Fixed(FixedInt) = 2,
+    Raw(RawFloat) = 3,
+    Bool(bool) = 4,
+    Unit = 5,
+    Str(WzString) = 6,
+    Bytes(WzBytes) = 7,
+    Tuple(Block) = 8,
+    List(WzList) = 9,
+    Map(Heap<WzMap>) = 10,
+    Set(Heap<WzSet>) = 11,
+    Deque(Heap<VecDeque<Self>>) = 12,
     /// A min-heap. The outer name is the language type; the inner is the reference-counted box.
-    Heap(Heap<Vec<Self>>),
-    Struct {
-        id: StructId,
-        fields: Heap<Vec<Self>>,
-    },
-    Enum {
-        id: EnumId,
-        variant: u32,
-        payload: Heap<Vec<Self>>,
-    },
-    Fn(FnValue),
-    Builtin(BuiltinId),
-    StructCtor(StructId),
-    VariantCtor(EnumId, u32),
-    Closure(Heap<ClosureValue>),
+    Heap(Heap<Vec<Self>>) = 13,
+    /// Its block's identity is the struct's.
+    Struct(Block) = 14,
+    /// Its block's identity and variant are the enum's.
+    Enum(Block) = 15,
+    Fn(FnValue) = 16,
+    Builtin(BuiltinId) = 17,
+    StructCtor(StructId) = 18,
+    VariantCtor(EnumId, u32) = 19,
+    Closure(Heap<ClosureValue>) = 20,
     /// A handle to a green task, owning the result because the scheduler recycles its slot.
-    Task(Heap<RefCell<TaskResult>>),
+    Task(Heap<RefCell<TaskResult>>) = 21,
     /// The one reference-semantic value: how two green tasks share anything.
-    Chan(Heap<RefCell<ChanState>>),
+    Chan(Heap<RefCell<ChanState>>) = 22,
     /// What `supervise` returns for a failed body.
-    Fault(Heap<Fault>),
-    Lease(std::rc::Rc<Lease>),
+    Fault(Heap<Fault>) = 23,
+    Lease(std::rc::Rc<Lease>) = 24,
     /// Bytes that show as `<redacted>` and are zeroed with their last reference.
-    Secret(Heap<ZeroedBytes>),
+    Secret(Heap<ZeroedBytes>) = 25,
+}
+
+pub(crate) const VALUE_SIZE: usize = std::mem::size_of::<Value>();
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const VALUE_PAYLOAD: usize = 8;
+
+const _: () = assert!(VALUE_SIZE == 32);
+// Under `repr(C, u8)` the payload follows the kind byte at the enum's alignment.
+#[cfg(not(target_family = "wasm"))]
+const _: () = assert!(std::mem::align_of::<Value>() == VALUE_PAYLOAD);
+
+/// The kind bytes compiled code compares, which are `Value`'s discriminants.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod value_kind {
+    pub(crate) const INT: u8 = 0;
+    pub(crate) const FLOAT: u8 = 1;
+    pub(crate) const BOOL: u8 = 4;
+    pub(crate) const UNIT: u8 = 5;
+    pub(crate) const STRUCT: u8 = 14;
+    pub(crate) const ENUM: u8 = 15;
 }
 
 impl Value {
     pub(crate) fn secret(bytes: Vec<u8>) -> Self {
         Self::Secret(Heap::new(ZeroedBytes::new(bytes)))
+    }
+
+    pub(crate) fn new_struct<I>(id: StructId, fields: I) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        Self::Struct(Block::new(BLOCK_STRUCT, id.0, 0, fields.into_iter()))
+    }
+
+    pub(crate) fn new_enum<I>(id: EnumId, variant: u32, payload: I) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        Self::Enum(Block::new(BLOCK_ENUM, id.0, variant, payload.into_iter()))
+    }
+
+    pub(crate) fn new_tuple<I>(values: I) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        Self::Tuple(Block::new(BLOCK_TUPLE, 0, 0, values.into_iter()))
+    }
+
+    pub(crate) fn struct_id(&self) -> Option<StructId> {
+        match self {
+            Self::Struct(fields) => Some(StructId(fields.id())),
+            _ => None,
+        }
+    }
+
+    /// The value a block is, by what built it.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn of_block(block: Block) -> Self {
+        match block.kind() {
+            BLOCK_STRUCT => Self::Struct(block),
+            BLOCK_ENUM => Self::Enum(block),
+            _ => Self::Tuple(block),
+        }
+    }
+
+    /// An enum value's enum and variant.
+    pub(crate) fn variant_of(&self) -> Option<(EnumId, u32)> {
+        match self {
+            Self::Enum(payload) => Some((EnumId(payload.id()), payload.variant())),
+            _ => None,
+        }
     }
 
     /// The value of an integer domain; `Int` stays [`Value::Int`].
@@ -550,10 +445,11 @@ impl Value {
                 StringRepr::Inline(_) => return Crossing::Copy,
             },
             Self::Bytes(bytes) => bytes.storage_count(),
-            Self::List(list) => list.storage.strong_count(),
-            Self::Tuple(values) | Self::Heap(values) => values.strong_count(),
-            Self::Struct { fields, .. } => fields.strong_count(),
-            Self::Enum { payload, .. } => payload.strong_count(),
+            Self::List(list) => list.storage_count(),
+            Self::Tuple(fields) | Self::Struct(fields) | Self::Enum(fields) => {
+                fields.strong_count()
+            }
+            Self::Heap(values) => values.strong_count(),
             Self::Map(map) => map.strong_count(),
             Self::Set(set) => set.strong_count(),
             Self::Deque(values) => values.strong_count(),
@@ -587,7 +483,7 @@ impl Value {
 
     pub(crate) fn selected_len(&self, path: &[ValueProjection]) -> Option<usize> {
         let (value, window) = self.selected_window(path)?;
-        let len = match value {
+        let len = match &*value {
             Self::List(items) => items.len(),
             Self::Bytes(bytes) => bytes.len(),
             _ => return None,
@@ -597,7 +493,7 @@ impl Value {
 
     pub(crate) fn copy_selected(&self, path: &[ValueProjection]) -> Option<Self> {
         let (value, window) = self.selected_window(path)?;
-        match (value, window) {
+        match (&*value, window) {
             (Self::List(items), Some((start, end))) => Some(Self::List(items.slice(start, end))),
             (Self::Bytes(bytes), Some((start, _)))
                 if matches!(path.last(), Some(ValueProjection::Index(_))) =>
@@ -605,7 +501,7 @@ impl Value {
                 Some(Self::byte(bytes.as_slice()[start]))
             }
             (Self::Bytes(bytes), Some((start, end))) => Some(Self::Bytes(bytes.slice(start, end))),
-            (value, None) => Some(value.clone()),
+            (_, None) => Some(value.into_owned()),
             _ => None,
         }
     }
@@ -633,24 +529,26 @@ impl Value {
                         return false;
                     }
                     if depth + 1 == path.len() {
-                        if !matches!(items.as_slice()[offset + index], Self::Unit) {
+                        if items
+                            .get(offset + index)
+                            .is_none_or(|item| !matches!(*item, Self::Unit))
+                        {
                             return false;
                         }
                         drop(items.remove(offset + index));
                         return true;
                     }
-                    value = &mut items.as_mut_slice()[offset + index];
+                    let Some(selected) = items.get_mut(offset + index) else {
+                        return false;
+                    };
+                    value = selected;
                     window = None;
                 }
                 ValueProjection::Field(index) => {
                     if window.is_some() {
                         return false;
                     }
-                    let (Self::Struct { fields, .. }
-                    | Self::Tuple(fields)
-                    | Self::Enum {
-                        payload: fields, ..
-                    }) = value
+                    let (Self::Struct(fields) | Self::Tuple(fields) | Self::Enum(fields)) = value
                     else {
                         return false;
                     };
@@ -677,26 +575,38 @@ impl Value {
     }
 
     pub(crate) fn copy_fields(&self, fields: &[u32]) -> Option<Self> {
-        self.field_path_ref(fields).cloned()
+        let mut value = Cow::Borrowed(self);
+        for field in fields {
+            let Cow::Borrowed(current) = value else {
+                return None;
+            };
+            value = match current {
+                Self::Struct(fields) | Self::Tuple(fields) | Self::Enum(fields) => {
+                    Cow::Borrowed(fields.get(*field as usize)?)
+                }
+                Self::List(items) => items.get(*field as usize)?,
+                _ => return None,
+            };
+        }
+        Some(value.into_owned())
     }
 
     pub(crate) fn take_fields(&mut self, path: &[u32]) -> Option<Self> {
-        self.field_path_ref(path)?;
+        self.copy_fields(path)?;
         let mut value = self;
         let mut remaining = path;
         while let Some((first, rest)) = remaining.split_first() {
             value = match value {
-                Self::Struct { fields, .. }
-                | Self::Tuple(fields)
-                | Self::Enum {
-                    payload: fields, ..
-                } => {
+                Self::Struct(fields) | Self::Tuple(fields) | Self::Enum(fields) => {
                     if !fields.is_unique() {
                         return fields.get(*first as usize)?.copy_fields(rest);
                     }
                     fields.make_mut().get_mut(*first as usize)?
                 }
-                Self::List(items) => items.as_mut_slice().get_mut(*first as usize)?,
+                Self::List(items) if items.flat().is_some() => {
+                    return rest.is_empty().then(|| items.take(*first as usize));
+                }
+                Self::List(items) => items.get_mut(*first as usize)?,
                 _ => return None,
             };
             remaining = rest;
@@ -706,7 +616,7 @@ impl Value {
 
     pub(crate) fn decompose(self, nominal: StructId, arity: usize) -> Result<Self, Self> {
         match self {
-            Self::Struct { id, fields } if id == nominal && fields.len() == arity => {
+            Self::Struct(fields) if fields.id() == nominal.0 && fields.len() == arity => {
                 Ok(Self::Tuple(fields))
             }
             other => Err(other),
@@ -734,7 +644,7 @@ impl Value {
         Self::Str(WzString::from_heap(Heap::literal(text)))
     }
 
-    fn selected_window(&self, path: &[ValueProjection]) -> Option<(&Self, Option<(usize, usize)>)> {
+    fn selected_window(&self, path: &[ValueProjection]) -> Option<Selected<'_>> {
         let mut value = self;
         let mut window = None;
         for (depth, projection) in path.iter().enumerate() {
@@ -761,7 +671,12 @@ impl Value {
                     if *index >= limit - offset {
                         return None;
                     }
-                    value = items.get(offset + index)?;
+                    match items.get(offset + index)? {
+                        Cow::Borrowed(item) => value = item,
+                        Cow::Owned(item) => {
+                            return (depth + 1 == path.len()).then_some((Cow::Owned(item), None));
+                        }
+                    }
                     window = None;
                 }
                 _ if window.is_none() => {
@@ -770,35 +685,15 @@ impl Value {
                 _ => return None,
             }
         }
-        Some((value, window))
-    }
-
-    fn field_path_ref(&self, fields: &[u32]) -> Option<&Self> {
-        let mut value = self;
-        for field in fields {
-            value = match value {
-                Self::Struct { fields, .. } | Self::Tuple(fields) => fields.get(*field as usize)?,
-                Self::Enum { payload, .. } => payload.get(*field as usize)?,
-                Self::List(items) => items.get(*field as usize)?,
-                _ => return None,
-            };
-        }
-        Some(value)
+        Some((Cow::Borrowed(value), window))
     }
 
     fn selected_step(&self, projection: &ValueProjection) -> Option<&Self> {
         match (projection, self) {
             (
                 ValueProjection::Field(index),
-                Self::Struct { fields, .. }
-                | Self::Tuple(fields)
-                | Self::Enum {
-                    payload: fields, ..
-                },
+                Self::Struct(fields) | Self::Tuple(fields) | Self::Enum(fields),
             ) => fields.get(*index),
-            (ValueProjection::Field(index) | ValueProjection::Index(index), Self::List(items)) => {
-                items.get(*index)
-            }
             (ValueProjection::Key(key), Self::Map(map)) => map.get(key),
             _ => None,
         }
@@ -810,6 +705,9 @@ impl HeapPayload for Value {
         work.push(std::mem::replace(self, Self::Unit));
     }
 }
+
+/// A selected value, and the window over it a slice path ends in.
+type Selected<'value> = (Cow<'value, Value>, Option<(usize, usize)>);
 
 #[derive(Clone)]
 pub(crate) enum ValueProjection {
@@ -962,23 +860,6 @@ impl<T> Heap<T> {
     }
 }
 
-impl Heap<Vec<Value>> {
-    pub(crate) fn from_values(values: impl ExactSizeIterator<Item = Value>) -> Self {
-        let len = values.len();
-        Self::new_built(
-            drain_payload::<Vec<Value>>,
-            reset_payload::<Vec<Value>>,
-            |previous| {
-                let mut storage = previous
-                    .filter(|previous| buffer_fits(previous.capacity(), len))
-                    .unwrap_or_else(|| Vec::with_capacity(len));
-                storage.extend(values);
-                storage
-            },
-        )
-    }
-}
-
 pub(crate) fn float_binary(op: BinOp, a: f64, b: f64) -> Result<f64, &'static str> {
     use BinOp::{Add, Div, Mul, Rem, Sub};
 
@@ -1095,27 +976,6 @@ pub(crate) fn load_literal(slot: &mut Option<Value>, text: &str) -> Value {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
-pub(crate) fn take_field(value: Value, at: usize) -> Value {
-    fn from_values(values: Heap<Vec<Value>>, at: usize) -> Value {
-        match values.try_unwrap() {
-            Ok(mut values) => std::mem::replace(&mut values[at], Value::unit()),
-            Err(values) => values[at].clone(),
-        }
-    }
-
-    match value {
-        Value::Struct { fields, .. } => from_values(fields, at),
-        Value::Tuple(values) => from_values(values, at),
-        Value::List(values) => match values.storage.try_unwrap() {
-            Ok(mut storage) => std::mem::replace(&mut storage[values.start + at], Value::unit()),
-            Err(storage) => storage[values.start + at].clone(),
-        },
-        Value::Enum { payload, .. } => from_values(payload, at),
-        other => unreachable!("projecting field {at} from {other:?} survived checking"),
-    }
-}
-
 pub(super) fn drain_payload<T: HeapPayload>(payload: &mut T, work: &mut Vec<Value>) {
     payload.drain_into(work);
 }
@@ -1185,8 +1045,17 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             (Value::Tuple(left), Value::Tuple(right)) => {
                 pair_up(&mut work, left.iter(), right.iter())
             }
+            (Value::List(left), Value::List(right))
+                if left.flat().is_none() && right.flat().is_none() =>
+            {
+                pair_up(&mut work, left.general().iter(), right.general().iter())
+            }
             (Value::List(left), Value::List(right)) => {
-                pair_up(&mut work, left.iter(), right.iter())
+                left.len() == right.len()
+                    && left
+                        .iter()
+                        .zip(right.iter())
+                        .all(|(left, right)| values_equal(&left, &right))
             }
             (Value::Deque(left), Value::Deque(right)) => {
                 pair_up(&mut work, left.iter(), right.iter())
@@ -1207,31 +1076,13 @@ pub fn values_equal(left: &Value, right: &Value) -> bool {
             (Value::Set(left), Value::Set(right)) => {
                 left.len() == right.len() && left.iter().all(|element| right.contains(element))
             }
-            (
-                Value::Struct {
-                    id: left_id,
-                    fields: left_fields,
-                },
-                Value::Struct {
-                    id: right_id,
-                    fields: right_fields,
-                },
-            ) => left_id == right_id && pair_up(&mut work, left_fields.iter(), right_fields.iter()),
-            (
-                Value::Enum {
-                    id: left_id,
-                    variant: left_variant,
-                    payload: left_payload,
-                },
-                Value::Enum {
-                    id: right_id,
-                    variant: right_variant,
-                    payload: right_payload,
-                },
-            ) => {
-                left_id == right_id
-                    && left_variant == right_variant
-                    && pair_up(&mut work, left_payload.iter(), right_payload.iter())
+            (Value::Struct(left), Value::Struct(right)) => {
+                left.id() == right.id() && pair_up(&mut work, left.iter(), right.iter())
+            }
+            (Value::Enum(left), Value::Enum(right)) => {
+                left.id() == right.id()
+                    && left.variant() == right.variant()
+                    && pair_up(&mut work, left.iter(), right.iter())
             }
             _ => false,
         };
@@ -1280,14 +1131,22 @@ pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
                 (Value::Str(left), Value::Str(right)) => left.as_ref().cmp(right.as_ref()),
                 (Value::Bytes(left), Value::Bytes(right)) => left.cmp(right),
                 (Value::Tuple(left), Value::Tuple(right))
-                | (Value::Struct { fields: left, .. }, Value::Struct { fields: right, .. }) => {
+                | (Value::Struct(left), Value::Struct(right)) => {
                     push_sequence(&mut work, left, right);
                     Ordering::Equal
                 }
-                (Value::List(left), Value::List(right)) => {
-                    push_sequence(&mut work, left.as_slice(), right.as_slice());
+                (Value::List(left), Value::List(right))
+                    if left.flat().is_none() && right.flat().is_none() =>
+                {
+                    push_sequence(&mut work, left.general(), right.general());
                     Ordering::Equal
                 }
+                (Value::List(left), Value::List(right)) => left
+                    .iter()
+                    .zip(right.iter())
+                    .map(|(left, right)| compare_values(desc, &left, &right))
+                    .find(|ordering| *ordering != Ordering::Equal)
+                    .unwrap_or_else(|| left.len().cmp(&right.len())),
                 (Value::Deque(lefts), Value::Deque(rights)) => {
                     work.push(Step::Lengths(lefts.len(), rights.len()));
                     for (left, right) in lefts.iter().zip(rights.iter()).rev() {
@@ -1295,21 +1154,10 @@ pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
                     }
                     Ordering::Equal
                 }
-                (
-                    Value::Enum {
-                        id: left_id,
-                        variant: left_variant,
-                        payload: left_payload,
-                    },
-                    Value::Enum {
-                        id: right_id,
-                        variant: right_variant,
-                        payload: right_payload,
-                    },
-                ) => {
-                    let by_variant = left_variant.cmp(right_variant);
+                (Value::Enum(left_payload), Value::Enum(right_payload)) => {
+                    let by_variant = left_payload.variant().cmp(&right_payload.variant());
                     if by_variant == Ordering::Equal {
-                        if *left_id == desc && *right_id == desc {
+                        if left_payload.id() == desc.0 && right_payload.id() == desc.0 {
                             push_sequence(&mut work, right_payload, left_payload);
                         } else {
                             push_sequence(&mut work, left_payload, right_payload);
@@ -1325,20 +1173,6 @@ pub fn compare_values(desc: EnumId, left: &Value, right: &Value) -> Ordering {
         }
     }
     Ordering::Equal
-}
-
-fn take_window(storage: Heap<Vec<Value>>, start: usize, len: usize) -> Vec<Value> {
-    match storage.try_unwrap() {
-        Ok(mut values) => {
-            let mut tail = values.split_off(start);
-            tail.truncate(len);
-            tail
-        }
-        Err(storage) => {
-            super::heap::record_cow_clone(len);
-            storage[start..start + len].to_vec()
-        }
-    }
 }
 
 fn narrowed_window(
@@ -1376,13 +1210,11 @@ fn drain_values_for(work: &mut Vec<Value>, budget: usize) -> usize {
                 drained += 1;
                 match value {
                     Value::Str(_) | Value::Bytes(_) | Value::Lease(_) => {}
-                    Value::Tuple(values)
-                    | Value::Heap(values)
-                    | Value::Struct { fields: values, .. }
-                    | Value::Enum {
-                        payload: values, ..
-                    } => values.drain_into(work),
-                    Value::List(list) => list.storage.drain_into(work),
+                    Value::Tuple(fields) | Value::Struct(fields) | Value::Enum(fields) => {
+                        fields.drain_into(work);
+                    }
+                    Value::Heap(values) => values.drain_into(work),
+                    Value::List(list) => list.drain_into(work),
                     Value::Map(map) => map.drain_into(work),
                     Value::Set(set) => set.drain_into(work),
                     Value::Deque(values) => values.drain_into(work),
@@ -1502,13 +1334,11 @@ impl Value {
                     self.set_reach(REACH_YES);
                     return true;
                 }
-                Self::Tuple(values)
-                | Self::Heap(values)
-                | Self::Struct { fields: values, .. }
-                | Self::Enum {
-                    payload: values, ..
-                } => pending.extend(values.iter()),
-                Self::List(list) => pending.extend(list.storage.iter()),
+                Self::Tuple(values) | Self::Struct(values) | Self::Enum(values) => {
+                    pending.extend(values.iter());
+                }
+                Self::Heap(values) => pending.extend(values.iter()),
+                Self::List(list) => pending.extend(list.stored()),
                 Self::Map(map) => pending.extend(map.iter().map(|entry| &entry.1)),
                 Self::Deque(values) => pending.extend(values.iter()),
                 Self::Closure(closure) => {
@@ -1551,13 +1381,9 @@ impl Value {
 
     fn reach(&self) -> Option<u8> {
         match self {
-            Self::Tuple(values)
-            | Self::Heap(values)
-            | Self::Struct { fields: values, .. }
-            | Self::Enum {
-                payload: values, ..
-            } => Some(values.reach()),
-            Self::List(list) => Some(list.storage.reach()),
+            Self::Tuple(values) | Self::Struct(values) | Self::Enum(values) => Some(values.reach()),
+            Self::Heap(values) => Some(values.reach()),
+            Self::List(list) => Some(list.reach()),
             Self::Map(map) => Some(map.reach()),
             Self::Deque(values) => Some(values.reach()),
             Self::Closure(closure) => Some(closure.reach()),
@@ -1567,13 +1393,11 @@ impl Value {
 
     fn set_reach(&self, reach: u8) {
         match self {
-            Self::Tuple(values)
-            | Self::Heap(values)
-            | Self::Struct { fields: values, .. }
-            | Self::Enum {
-                payload: values, ..
-            } => values.set_reach(reach),
-            Self::List(list) => list.storage.set_reach(reach),
+            Self::Tuple(values) | Self::Struct(values) | Self::Enum(values) => {
+                values.set_reach(reach);
+            }
+            Self::Heap(values) => values.set_reach(reach),
+            Self::List(list) => list.set_reach(reach),
             Self::Map(map) => map.set_reach(reach),
             Self::Deque(values) => values.set_reach(reach),
             Self::Closure(closure) => closure.set_reach(reach),

@@ -1,7 +1,7 @@
 //! `wzi explain-memory`: what the memory engine decided, and where.
 //! Decisions are read back out of the emitted code, never predicted from the source.
 
-pub use crate::interp::heap::RuntimeCounters;
+pub use crate::interp::heap::{Instructions, RuntimeCounters};
 
 use std::fmt::{self, Write as _};
 
@@ -12,10 +12,11 @@ use crate::check::types::FnId;
 use crate::check::world::Builtin;
 use crate::compiler_control::CompilerError;
 use crate::interp::{ExecutionError, ModuleUnit};
+use crate::numeric::FloatKind;
 use crate::span::Span;
 use crate::vm::code::{
     Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Program,
-    Proj, Root,
+    Proj, Root, ScalarType,
 };
 
 const EMPTY_REPORT: &str = "nothing here owns anything long enough to decide about.\n\n\
@@ -32,7 +33,9 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
          side writes, and runtime observations count each crossing as a move or\n\
          a copy. A sliced value is made in O(1) and keeps its source's whole\n\
          storage alive while it lives; the runtime counters report the bytes a\n\
-         `Bytes` slice retains and the bytes a separating write copies.\n\n\
+         `Bytes` slice retains and the bytes a separating write copies. A built\n\
+         value names the layout both engines give it: a struct, enum value or\n\
+         tuple is one block, and a list of one scalar type is flat.\n\n\
          WIR-M borrows read-only arguments, transfers last uses, and releases dead\n\
          registers on their exact CFG edge. Raw non-atomic headers answer uniqueness;\n\
          dead exact-type cells may be reused only by the same active frame; large\n\
@@ -41,10 +44,10 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
          budget rather than paying for them in one step. Runtime event totals are\n\
          available through `wizc::memory::runtime_counters`.\n";
 
-/// One place the engine decided not to copy, or a value it hands to another task.
+/// One place the engine decided not to copy, a value it hands to another task, or a value it builds.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Decision {
-    /// `threaded`, `written`, `sliced`, `sent` or `captured`; [`render`] explains each.
+    /// `threaded`, `written`, `sliced`, `sent`, `captured` or `built`; [`render`] explains each.
     pub kind: &'static str,
     /// The place as it is written in the source.
     pub place: String,
@@ -54,6 +57,8 @@ pub struct Decision {
     pub callee: Option<String>,
     /// For a crossing ([ADR-0132]): `move`, `move-if-unshared` or `copy`.
     pub crossing: Option<&'static str>,
+    /// For a built value, the layout it gets ([ADR-0216]).
+    pub layout: Option<String>,
     pub at: Location,
 }
 
@@ -112,6 +117,13 @@ impl BodyScan<'_> {
         let world = &self.session.checked.world;
         let mut decisions = Vec::new();
         for (pc, (op, span)) in self.body.code.iter().zip(&self.body.spans).enumerate() {
+            if let Some(layout) = built_layout(self.body, op) {
+                decisions.push(Decision {
+                    layout: Some(layout),
+                    ..self.decision("built", 0, *span)?
+                });
+                continue;
+            }
             match op {
                 Op::Call(_, Callee::Builtin(id), start, 2, _)
                     if world.builtin(*id).kind == Builtin::ChanSend =>
@@ -232,6 +244,7 @@ impl BodyScan<'_> {
                 .count(),
             callee: None,
             crossing: None,
+            layout: None,
             at: self.session.location_of(self.module_index, span)?,
         })
     }
@@ -320,6 +333,55 @@ pub fn render(report: &[FnMemory]) -> String {
     }
     text.push_str(REPORT_FOOTER);
     text
+}
+
+/// The layout a construction gives its value, which both engines share ([ADR-0216]).
+fn built_layout(body: &Body, op: &Op) -> Option<String> {
+    let fields = match *op {
+        Op::Call(_, Callee::Struct(_) | Callee::Variant(..), _, count, 0)
+        | Op::Tuple(_, _, count) => count,
+        Op::VariantRef(..) => 0,
+        Op::List(_, start, count) if count > 0 => {
+            return Some(
+                match body.scalar_types[start as usize].and_then(flat_width) {
+                    Some((name, width)) => {
+                        format!(
+                            "a flat list of {name}, {width} byte{} per element",
+                            plural(width)
+                        )
+                    }
+                    None => "a list of 32-byte values, one per element".to_string(),
+                },
+            );
+        }
+        _ => return None,
+    };
+    Some(if fields == 0 {
+        "no allocation: every use shares the process's one block of this variant".to_string()
+    } else {
+        format!(
+            "one block: a 24-byte header and {fields} field{}, {} bytes",
+            plural(fields as usize),
+            24 + 32 * fields
+        )
+    })
+}
+
+/// A scalar element's name and width in a flat list.
+fn flat_width(kind: ScalarType) -> Option<(&'static str, usize)> {
+    Some(match kind {
+        ScalarType::Int => ("Int", 8),
+        ScalarType::Float => ("Float", 8),
+        ScalarType::Bool => ("Bool", 1),
+        ScalarType::Fixed(kind) => (kind.name(), (kind.bits() / 8) as usize),
+        ScalarType::Raw(FloatKind::F32) => ("F32", 4),
+        ScalarType::Raw(FloatKind::F64) => ("F64", 8),
+        ScalarType::Unit => return None,
+    })
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 fn crossing(class: OwnershipClass, mode: OperandMode) -> &'static str {
@@ -429,6 +491,7 @@ fn decision_summary(decision: &Decision) -> String {
         ("sliced", _) => {
             "a window over shared storage, which it keeps alive while it lives".to_string()
         }
+        ("built", _) => decision.layout.clone().unwrap_or_default(),
         _ => "written through".to_string(),
     }
 }

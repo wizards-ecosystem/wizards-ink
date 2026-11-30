@@ -19,6 +19,8 @@ mod sign;
 mod stack;
 mod state;
 mod tasks;
+#[cfg(test)]
+mod tests;
 
 pub(super) use objects::{NativeObject, NativePendingHandle, NativeSlot};
 pub(super) use state::NativeState;
@@ -41,22 +43,19 @@ use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, Op, Reg, ScalarType};
 
-use aggregates::collect_tree_schemas;
-use aggregates::{TreeFieldPool, TreeSchema};
 use compile::{
     BodyCompile, CompiledBody, NativeHelpers, compile_body, declare_helpers, direct_signature,
 };
 use eligibility::{
     DirectParameterAnalysis, DirectParameterKind, call_retains_linear_cleanup,
-    direct_body_candidates, direct_parameter_analysis, direct_tree_read_only, native_capture_kinds,
+    direct_body_candidates, direct_parameter_analysis, native_capture_kinds,
     native_capture_preloads, op_is_native, region_register_kinds, result_kind, scalar_closure_plan,
 };
 use guarded_returns::{DirectGuardedReturn, direct_guarded_returns};
 use helpers::{
-    clone_object, construct_aggregate_pair, construct_closure, construct_enum,
-    construct_project_struct, construct_struct, construct_tree_at, is_variant, iter_element,
-    iter_len, list_new, list_push, list_read, list_write, map_new, map_read, map_write,
-    release_object, select_field_object, task_join,
+    clone_object, construct_block_at, construct_closure, construct_project_struct, is_variant,
+    iter_element, iter_len, list_new, list_push, list_read, list_write, map_new, map_read,
+    map_write, release_block, release_object, select_field_object, task_join,
 };
 use regions::{
     cyclic_instructions, function_recurses, native_computation_entries, native_cycle_entries,
@@ -72,10 +71,6 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     closure_starts: 0,
     exports: 0,
     yields: 0,
-    tree_copies: 0,
-    tree_copied_fields: 0,
-    tree_arena_resets: 0,
-    tree_reclaimed_fields: 0,
 };
 
 thread_local! {
@@ -111,22 +106,16 @@ const SLOT_INT_MAP_OBJECT: i64 = 11;
 const SLOT_SHARED_INT_MAP_OBJECT: i64 = 12;
 const SLOT_INT_MAP_BORROWED: i64 = 13;
 const SLOT_SHARED_INT_MAP_BORROWED: i64 = 14;
-const SLOT_PACKED_OBJECT: i64 = 15;
-const SLOT_SHARED_PACKED_OBJECT: i64 = 16;
-const SLOT_PACKED_BORROWED: i64 = 17;
-const SLOT_SHARED_PACKED_BORROWED: i64 = 18;
-const SLOT_TREE_OBJECT: i64 = 19;
-const SLOT_TREE_BORROWED: i64 = 20;
+/// A pointer to a block whose count the register holds, or one its owner keeps ([ADR-0216]).
+const SLOT_BLOCK_OBJECT: i64 = 19;
+const SLOT_BLOCK_BORROWED: i64 = 20;
 /// `SLOT_FIXED + IntKind as i64` for a narrow integer domain, `SLOT_RAW + FloatKind as i64` for a raw float.
 const SLOT_FIXED: i64 = 21;
 const SLOT_RAW: i64 = 31;
 const SLOT_OPAQUE: i64 = 255;
 const HELPER_SUCCESS: i32 = 0;
 const HELPER_FALLBACK: i32 = 1;
-const STRUCT_HELPER: &str = "wizzy_native_construct_struct";
 const STRUCT_PROJECT_HELPER: &str = "wizzy_native_construct_project_struct";
-const ENUM_HELPER: &str = "wizzy_native_construct_enum";
-const AGGREGATE_PAIR_HELPER: &str = "wizzy_native_construct_aggregate_pair";
 const FIELD_HELPER: &str = "wizzy_native_field";
 const LIST_PUSH_HELPER: &str = "wizzy_native_list_push";
 const CLONE_HELPER: &str = "wizzy_native_clone_object";
@@ -142,7 +131,8 @@ const CLOSURE_HELPER: &str = "wizzy_native_closure";
 const ITER_LEN_HELPER: &str = "wizzy_native_iter_len";
 const ITER_ELEMENT_HELPER: &str = "wizzy_native_iter_element";
 const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
-const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
+const BLOCK_CONSTRUCT_HELPER: &str = "wizzy_native_block_construct";
+const BLOCK_RELEASE_HELPER: &str = "wizzy_native_block_release";
 const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
 const SPAWN_HELPER: &str = "wizzy_native_spawn";
 /// One register window per level; a deeper call enters its callee through the trampoline.
@@ -157,27 +147,21 @@ const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
 /// A frame's return address, saved frame pointer and alignment beyond what Cranelift reports.
 const NATIVE_FRAME_SETUP: usize = 64;
 
-/// Trees come last: the arena keeps their storage.
-const OWNED_TAGS: [i64; 8] = [
+const OWNED_TAGS: [i64; 6] = [
     SLOT_OBJECT,
     SLOT_INT_LIST_OBJECT,
     SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_INT_MAP_OBJECT,
     SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_PACKED_OBJECT,
-    SLOT_SHARED_PACKED_OBJECT,
-    SLOT_TREE_OBJECT,
+    SLOT_BLOCK_OBJECT,
 ];
-const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
-/// The tags whose value a release only clears: nothing, a scalar or a tree.
-const CLEARED_TAGS: [i64; 16] = [
+/// The tags whose value a release only clears: nothing or a scalar.
+const CLEARED_TAGS: [i64; 14] = [
     SLOT_UNINIT,
     SLOT_INT,
     SLOT_FLOAT,
     SLOT_BOOL,
     SLOT_UNIT,
-    SLOT_TREE_OBJECT,
-    SLOT_TREE_BORROWED,
     SLOT_FIXED + IntKind::I8 as i64,
     SLOT_FIXED + IntKind::I16 as i64,
     SLOT_FIXED + IntKind::I32 as i64,
@@ -188,14 +172,13 @@ const CLEARED_TAGS: [i64; 16] = [
     SLOT_RAW + FloatKind::F32 as i64,
     SLOT_RAW + FloatKind::F64 as i64,
 ];
-const BORROWED_TAGS: [i64; 7] = [
+const BORROWED_TAGS: [i64; 6] = [
     SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_BORROWED,
-    SLOT_PACKED_BORROWED,
-    SLOT_SHARED_PACKED_BORROWED,
+    SLOT_BLOCK_BORROWED,
 ];
 
 const STATUS_FINISHED: u32 = 0;
@@ -228,14 +211,6 @@ pub struct NativeTransitions {
     pub exports: u64,
     /// Chunks that ended by yielding to the scheduler.
     pub yields: u64,
-    /// Trees copied from another arena into a state's arena.
-    pub tree_copies: u64,
-    /// The tree fields those copies appended.
-    pub tree_copied_fields: u64,
-    /// Resident tree arenas cleared before resuming compiled code.
-    pub tree_arena_resets: u64,
-    /// Dead tree fields cleared at resident resume points.
-    pub tree_reclaimed_fields: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -391,9 +366,6 @@ pub struct NativeProgram {
     hot_loop_complete: Vec<bool>,
     direct_bodies: Vec<bool>,
     closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
-    tree_schemas: Rc<[TreeSchema]>,
-    tree_schema_tags: Rc<[Vec<u8>]>,
-    tree_field_pool: Rc<RefCell<TreeFieldPool>>,
     /// `machine_stride` slots per nesting level, allocated at the first entry.
     machine_windows: RefCell<Vec<i64>>,
     machine_stride: usize,
@@ -538,13 +510,11 @@ impl NativeProgram {
 
     /// The retention of a finished state, only when nothing it holds can outlive the task.
     pub(super) fn keep_closure_state(&self, state: NativeState) {
-        let arena_idle = Rc::strong_count(&state.tree_arena.storage) == 1
-            && state.tree_arena.storage.borrow().fields.capacity() == 0;
         let tasks_idle = state
             .task_arena
             .as_ref()
             .is_none_or(|arena| Rc::strong_count(arena) == 1);
-        if state.owns_nothing() && state.started.is_empty() && arena_idle && tasks_idle {
+        if state.owns_nothing() && state.started.is_empty() && tasks_idle {
             let body = state.root_body.0 as usize;
             if let Some(kept) = self.closure_states.borrow_mut().get_mut(body) {
                 *kept = Some(state);
@@ -592,14 +562,7 @@ impl NativeProgram {
     }
 
     fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
-        NativeState::new(
-            body,
-            registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        )
+        NativeState::new(body, registers, Rc::clone(&self.closure_plans))
     }
 
     /// The compiled program, or the bodies whose direct-entry frames are too large to be direct.
@@ -616,7 +579,7 @@ impl NativeProgram {
             .map(|body| region_register_kinds(body, program))
             .collect();
         let closure_plans = scalar_closure_plans(program, &body_kinds);
-        let facts = analyze_program(program, &body_kinds, excluded);
+        let facts = analyze_program(program, excluded);
         let mut prepared = Vec::with_capacity(program.bodies.len());
         let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
         for (index, body) in program.bodies.iter().enumerate() {
@@ -676,9 +639,6 @@ impl NativeProgram {
             hot_loop_complete,
             direct_bodies: facts.direct_bodies,
             closure_plans,
-            tree_schemas: facts.tree_schemas,
-            tree_schema_tags: facts.tree_schema_tags,
-            tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
             machine_windows: RefCell::new(Vec::new()),
             machine_stride: declared.machine_stride,
             stack_reserve,
@@ -716,13 +676,10 @@ struct PreparedBody {
 }
 
 struct ProgramFacts {
-    tree_schemas: Rc<[TreeSchema]>,
-    tree_schema_tags: Rc<[Vec<u8>]>,
     guarded_returns: Vec<Vec<DirectGuardedReturn>>,
     direct_bodies: Vec<bool>,
-    direct_tree_read_only: Vec<bool>,
     direct_parameter_kinds: Vec<Vec<DirectParameterKind>>,
-    tree_results: Vec<bool>,
+    block_results: Vec<bool>,
 }
 
 struct CompiledFrames {
@@ -805,10 +762,7 @@ fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
 
 fn native_module(optimized: bool) -> Result<JITModule, String> {
     let mut jit = JITBuilder::with_isa(native_isa(optimized)?, default_libcall_names());
-    jit.symbol(STRUCT_HELPER, construct_struct as *const u8);
     jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
-    jit.symbol(ENUM_HELPER, construct_enum as *const u8);
-    jit.symbol(AGGREGATE_PAIR_HELPER, construct_aggregate_pair as *const u8);
     jit.symbol(FIELD_HELPER, select_field_object as *const u8);
     jit.symbol(LIST_PUSH_HELPER, list_push as *const u8);
     jit.symbol(CLONE_HELPER, clone_object as *const u8);
@@ -824,7 +778,8 @@ fn native_module(optimized: bool) -> Result<JITModule, String> {
     jit.symbol(ITER_LEN_HELPER, iter_len as *const u8);
     jit.symbol(ITER_ELEMENT_HELPER, iter_element as *const u8);
     jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
-    jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
+    jit.symbol(BLOCK_CONSTRUCT_HELPER, construct_block_at as *const u8);
+    jit.symbol(BLOCK_RELEASE_HELPER, release_block as *const u8);
     jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
     jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
     Ok(JITModule::new(jit))
@@ -844,33 +799,22 @@ fn scalar_closure_plans(
     )
 }
 
-fn analyze_program(
-    program: &Program,
-    body_kinds: &[Vec<Option<ScalarType>>],
-    excluded: &[bool],
-) -> ProgramFacts {
-    let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program, body_kinds);
-    let tree_schemas: Rc<[TreeSchema]> = tree_schemas.into();
-    let tree_schema_tags: Rc<[Vec<u8>]> = tree_schema_tags.into();
+fn analyze_program(program: &Program, excluded: &[bool]) -> ProgramFacts {
     let guarded_returns = program
         .bodies
         .iter()
-        .map(|body| direct_guarded_returns(body, program, &tree_schemas, &tree_schema_tags))
+        .map(|body| direct_guarded_returns(body, program))
         .collect::<Vec<_>>();
     let direct_bodies = direct_body_candidates(program, excluded);
-    let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
     let DirectParameterAnalysis {
         kinds: direct_parameter_kinds,
-        tree_results,
-    } = direct_parameter_analysis(program, &direct_bodies, &tree_schemas);
+        block_results,
+    } = direct_parameter_analysis(program, &direct_bodies);
     ProgramFacts {
-        tree_schemas,
-        tree_schema_tags,
         guarded_returns,
         direct_bodies,
-        direct_tree_read_only,
         direct_parameter_kinds,
-        tree_results,
+        block_results,
     }
 }
 
@@ -1053,16 +997,13 @@ fn compile_prepared_bodies(
                     handoffs: &handoffs,
                     body: &program.bodies[index],
                     program,
-                    tree_schemas: &facts.tree_schemas,
-                    tree_schema_tags: &facts.tree_schema_tags,
                     direct_parameter_kinds: &facts.direct_parameter_kinds,
-                    tree_results: &facts.tree_results,
+                    block_results: &facts.block_results,
                     guarded_returns: &facts.guarded_returns,
                     kinds: &plan.kinds,
                     native: &plan.native,
                     entries: &plan.entries,
                     direct: plan.direct,
-                    tree_read_only: facts.direct_tree_read_only[index],
                 },
             )?;
             handoffs = compiled.handoffs;

@@ -7,7 +7,7 @@ use cranelift::codegen::ir::{
 };
 use cranelift::frontend::Switch;
 use cranelift::jit::JITModule;
-use cranelift::module::{DataDescription, Linkage, Module};
+use cranelift::module::{DataDescription, FuncId, Linkage, Module};
 use cranelift::prelude::{
     AbiParam, Block, FunctionBuilder, InstBuilder, Signature, Type, Value, isa, types,
 };
@@ -17,7 +17,6 @@ use crate::vm::code::{
     Body, BodyId, Callee, Mode as OperandMode, Op, Proj, Reg, local_operand, operand,
 };
 
-use super::aggregates::TreeSchema;
 use super::dataflow::unique_reaching_assignment;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::eligibility::{DirectParameterKind, field_path, list_index};
@@ -25,23 +24,19 @@ use super::emit::{
     EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
     store_exit,
 };
-use super::fusion::{
-    FusedAggregatePair, FusedStruct, FusedTreeWrapper, FusionRun, fused_aggregate_pairs,
-    fused_struct_projects, fused_tree_wrappers,
-};
+use super::fusion::{FusedStruct, FusionRun, fused_struct_projects};
 use super::guarded_returns::DirectGuardedReturn;
 use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
 use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters};
 use super::sign::{RangeGuards, SignFacts};
-use super::state::{STATE_TREE_VIEW, TREE_FIELDS};
 use super::{
-    AGGREGATE_PAIR_HELPER, CLONE_HELPER, CLOSURE_HELPER, ENUM_HELPER, EXIT_PC, EXIT_STATUS,
-    FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER, ITER_LEN_HELPER, LIST_NEW_HELPER,
-    LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER, MAP_NEW_HELPER, MAP_READ_HELPER,
-    MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn, RELEASE_HELPER, SPAWN_HELPER,
-    STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_HELPER, STRUCT_PROJECT_HELPER, ScalarType,
-    TASK_JOIN_HELPER, TREE_CONSTRUCT_HELPER,
+    BLOCK_CONSTRUCT_HELPER, BLOCK_RELEASE_HELPER, CLONE_HELPER, CLOSURE_HELPER, EXIT_PC,
+    EXIT_STATUS, FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER, ITER_LEN_HELPER,
+    LIST_NEW_HELPER, LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER, MAP_NEW_HELPER,
+    MAP_READ_HELPER, MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn, RELEASE_HELPER, SPAWN_HELPER,
+    STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_PROJECT_HELPER, ScalarType, TASK_JOIN_HELPER,
 };
+use super::{continuation, helpers};
 
 pub(super) struct CompiledBody {
     pub(super) entry: NativeFn,
@@ -56,10 +51,7 @@ pub(super) struct CompiledBody {
 }
 
 pub(super) struct NativeHelpers {
-    construct_struct: cranelift::module::FuncId,
     pub(super) construct_project: cranelift::module::FuncId,
-    construct_enum: cranelift::module::FuncId,
-    construct_pair: cranelift::module::FuncId,
     field: cranelift::module::FuncId,
     pub(super) list_push: cranelift::module::FuncId,
     clone_object: cranelift::module::FuncId,
@@ -75,17 +67,15 @@ pub(super) struct NativeHelpers {
     iter_len: cranelift::module::FuncId,
     iter_element: cranelift::module::FuncId,
     task_join: cranelift::module::FuncId,
-    tree_construct: cranelift::module::FuncId,
+    block_construct: cranelift::module::FuncId,
+    block_release: cranelift::module::FuncId,
     stage_call: cranelift::module::FuncId,
     spawn: cranelift::module::FuncId,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct NativeHelperRefs {
-    pub(super) construct_struct: FuncRef,
     pub(super) construct_project: FuncRef,
-    pub(super) construct_enum: FuncRef,
-    pub(super) construct_pair: FuncRef,
     pub(super) field: FuncRef,
     pub(super) list_push: FuncRef,
     pub(super) clone_object: FuncRef,
@@ -101,7 +91,8 @@ pub(super) struct NativeHelperRefs {
     pub(super) iter_len: FuncRef,
     pub(super) iter_element: FuncRef,
     pub(super) task_join: FuncRef,
-    pub(super) tree_construct: FuncRef,
+    pub(super) block_construct: FuncRef,
+    pub(super) block_release: FuncRef,
     pub(super) stage_call: FuncRef,
     pub(super) spawn: FuncRef,
 }
@@ -116,16 +107,13 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) handoffs: &'direct_functions [usize],
     pub(super) body: &'direct_functions Body,
     pub(super) program: &'direct_functions Program,
-    pub(super) tree_schemas: &'direct_functions [TreeSchema],
-    pub(super) tree_schema_tags: &'direct_functions [Vec<u8>],
     pub(super) direct_parameter_kinds: &'direct_functions [Vec<DirectParameterKind>],
-    pub(super) tree_results: &'direct_functions [bool],
+    pub(super) block_results: &'direct_functions [bool],
     pub(super) guarded_returns: &'direct_functions [Vec<DirectGuardedReturn>],
     pub(super) kinds: &'direct_functions [Option<ScalarType>],
     pub(super) native: &'direct_functions [bool],
     pub(super) entries: &'direct_functions [bool],
     pub(super) direct: bool,
-    pub(super) tree_read_only: bool,
 }
 
 pub(super) struct CompiledFunction {
@@ -136,8 +124,6 @@ pub(super) struct CompiledFunction {
 
 struct FusedInstructions {
     structs: Vec<Option<FusedStruct>>,
-    pairs: Vec<Option<FusedAggregatePair>>,
-    tree_wrappers: Vec<Option<FusedTreeWrapper>>,
     list_reads: Vec<bool>,
     skipped: Vec<bool>,
 }
@@ -168,74 +154,193 @@ enum Source {
     Constant(i64),
 }
 
+#[expect(clippy::too_many_lines, reason = "one import per helper")]
 pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
-    let pointer = module.target_config().pointer_type();
-    let four_operands = status_signature(module, pointer, 4);
-    let construct_project = status_signature(module, pointer, 7);
-    let construct_enum = status_signature(module, pointer, 5);
-    let construct_pair = status_signature(module, pointer, 10);
-    let three_operands = status_signature(module, pointer, 3);
-    let two_operands = status_signature(module, pointer, 2);
-    let one_operand = status_signature(module, pointer, 1);
-
-    let mut field = module.make_signature();
-    field.params.push(AbiParam::new(pointer));
-    field.params.push(AbiParam::new(types::I32));
-    field.params.push(AbiParam::new(types::I32));
-    field.params.push(AbiParam::new(pointer));
-    field.params.push(AbiParam::new(types::I32));
-    field.params.push(AbiParam::new(types::I32));
-    field.returns.push(AbiParam::new(types::I32));
-
-    let mut tree_construct = module.make_signature();
-    tree_construct.params.push(AbiParam::new(pointer));
-    tree_construct.params.push(AbiParam::new(pointer));
-    for _ in 0..5 {
-        tree_construct.params.push(AbiParam::new(types::I32));
-    }
-    tree_construct.returns.push(AbiParam::new(types::I32));
-
-    let mut stage_call = module.make_signature();
-    stage_call.params.push(AbiParam::new(pointer));
-    stage_call.params.push(AbiParam::new(pointer));
-    for _ in 0..6 {
-        stage_call.params.push(AbiParam::new(types::I32));
-    }
-    stage_call.params.push(AbiParam::new(pointer));
-    for _ in 0..3 {
-        stage_call.params.push(AbiParam::new(types::I32));
-    }
-
-    let mut import = |name: &str, signature: &Signature| {
-        module
-            .declare_function(name, Linkage::Import, signature)
-            .map_err(|error| error.to_string())
-    };
     Ok(NativeHelpers {
-        construct_struct: import(STRUCT_HELPER, &four_operands)?,
-        construct_project: import(STRUCT_PROJECT_HELPER, &construct_project)?,
-        construct_enum: import(ENUM_HELPER, &construct_enum)?,
-        construct_pair: import(AGGREGATE_PAIR_HELPER, &construct_pair)?,
-        field: import(FIELD_HELPER, &field)?,
-        list_push: import(LIST_PUSH_HELPER, &four_operands)?,
-        clone_object: import(CLONE_HELPER, &two_operands)?,
-        list_read: import(LIST_READ_HELPER, &four_operands)?,
-        list_write: import(LIST_WRITE_HELPER, &three_operands)?,
-        list_new: import(LIST_NEW_HELPER, &one_operand)?,
-        map_new: import(MAP_NEW_HELPER, &one_operand)?,
-        map_read: import(MAP_READ_HELPER, &four_operands)?,
-        map_write: import(MAP_WRITE_HELPER, &four_operands)?,
-        is_variant: import(IS_VARIANT_HELPER, &four_operands)?,
-        release: import(RELEASE_HELPER, &one_operand)?,
-        closure: import(CLOSURE_HELPER, &three_operands)?,
-        iter_len: import(ITER_LEN_HELPER, &two_operands)?,
-        iter_element: import(ITER_ELEMENT_HELPER, &three_operands)?,
-        task_join: import(TASK_JOIN_HELPER, &two_operands)?,
-        tree_construct: import(TREE_CONSTRUCT_HELPER, &tree_construct)?,
-        stage_call: import(STAGE_CALL_HELPER, &stage_call)?,
-        spawn: import(SPAWN_HELPER, &three_operands)?,
+        construct_project: import(
+            module,
+            STRUCT_PROJECT_HELPER,
+            helpers::construct_project_struct as unsafe extern "C" fn(_, _, _, _, _, _, _) -> _,
+        )?,
+        field: import(
+            module,
+            FIELD_HELPER,
+            helpers::select_field_object as unsafe extern "C" fn(_, _, _, _, _, _) -> _,
+        )?,
+        list_push: import(
+            module,
+            LIST_PUSH_HELPER,
+            helpers::list_push as unsafe extern "C" fn(_, _, _, _, _) -> _,
+        )?,
+        clone_object: import(
+            module,
+            CLONE_HELPER,
+            helpers::clone_object as unsafe extern "C" fn(_, _, _) -> _,
+        )?,
+        list_read: import(
+            module,
+            LIST_READ_HELPER,
+            helpers::list_read as unsafe extern "C" fn(_, _, _, _, _) -> _,
+        )?,
+        list_write: import(
+            module,
+            LIST_WRITE_HELPER,
+            helpers::list_write as unsafe extern "C" fn(_, _, _, _) -> _,
+        )?,
+        list_new: import(
+            module,
+            LIST_NEW_HELPER,
+            helpers::list_new as unsafe extern "C" fn(_, _) -> _,
+        )?,
+        map_new: import(
+            module,
+            MAP_NEW_HELPER,
+            helpers::map_new as unsafe extern "C" fn(_, _) -> _,
+        )?,
+        map_read: import(
+            module,
+            MAP_READ_HELPER,
+            helpers::map_read as unsafe extern "C" fn(_, _, _, _, _) -> _,
+        )?,
+        map_write: import(
+            module,
+            MAP_WRITE_HELPER,
+            helpers::map_write as unsafe extern "C" fn(_, _, _, _, _) -> _,
+        )?,
+        is_variant: import(
+            module,
+            IS_VARIANT_HELPER,
+            helpers::is_variant as unsafe extern "C" fn(_, _, _, _, _) -> _,
+        )?,
+        release: import(
+            module,
+            RELEASE_HELPER,
+            helpers::release_object as unsafe extern "C" fn(_, _) -> _,
+        )?,
+        closure: import(
+            module,
+            CLOSURE_HELPER,
+            helpers::construct_closure as unsafe extern "C" fn(_, _, _, _) -> _,
+        )?,
+        iter_len: import(
+            module,
+            ITER_LEN_HELPER,
+            helpers::iter_len as unsafe extern "C" fn(_, _, _) -> _,
+        )?,
+        iter_element: import(
+            module,
+            ITER_ELEMENT_HELPER,
+            helpers::iter_element as unsafe extern "C" fn(_, _, _, _) -> _,
+        )?,
+        task_join: import(
+            module,
+            TASK_JOIN_HELPER,
+            helpers::task_join as unsafe extern "C" fn(_, _, _) -> _,
+        )?,
+        block_construct: import(
+            module,
+            BLOCK_CONSTRUCT_HELPER,
+            helpers::construct_block_at as unsafe extern "C" fn(_, _, _, _, _, _, _, _, _) -> _,
+        )?,
+        block_release: import(
+            module,
+            BLOCK_RELEASE_HELPER,
+            helpers::release_block as unsafe extern "C" fn(_),
+        )?,
+        stage_call: import(
+            module,
+            STAGE_CALL_HELPER,
+            continuation::stage_call as unsafe extern "C" fn(_, _, _, _, _, _, _, _, _, _, _, _),
+        )?,
+        spawn: import(
+            module,
+            SPAWN_HELPER,
+            continuation::start_task as unsafe extern "C" fn(_, _, _, _) -> _,
+        )?,
     })
 }
+
+/// A helper's import, whose signature is derived from the Rust function's own type.
+fn import<F: HelperAbi + Copy>(module: &mut JITModule, name: &str, _: F) -> Result<FuncId, String> {
+    let signature = F::signature(module);
+    module
+        .declare_function(name, Linkage::Import, &signature)
+        .map_err(|error| error.to_string())
+}
+
+trait HelperAbi {
+    fn signature(module: &JITModule) -> Signature;
+}
+
+trait HelperArgument {
+    fn abi(pointer: Type) -> Type;
+}
+
+impl HelperArgument for u32 {
+    fn abi(_: Type) -> Type {
+        types::I32
+    }
+}
+
+impl HelperArgument for i64 {
+    fn abi(_: Type) -> Type {
+        types::I64
+    }
+}
+
+impl<T> HelperArgument for *mut T {
+    fn abi(pointer: Type) -> Type {
+        pointer
+    }
+}
+
+impl<T> HelperArgument for *const T {
+    fn abi(pointer: Type) -> Type {
+        pointer
+    }
+}
+
+trait HelperReturn {
+    fn abi() -> Option<Type>;
+}
+
+impl HelperReturn for i32 {
+    fn abi() -> Option<Type> {
+        Some(types::I32)
+    }
+}
+
+impl HelperReturn for () {
+    fn abi() -> Option<Type> {
+        None
+    }
+}
+
+macro_rules! helper_abi {
+    ($($argument:ident),+) => {
+        impl<$($argument: HelperArgument,)+ R: HelperReturn> HelperAbi
+            for unsafe extern "C" fn($($argument),+) -> R
+        {
+            fn signature(module: &JITModule) -> Signature {
+                let pointer = module.target_config().pointer_type();
+                let mut signature = module.make_signature();
+                $(signature.params.push(AbiParam::new($argument::abi(pointer)));)+
+                signature.returns.extend(R::abi().map(AbiParam::new));
+                signature
+            }
+        }
+    };
+}
+
+helper_abi!(A);
+helper_abi!(A, B);
+helper_abi!(A, B, C);
+helper_abi!(A, B, C, D);
+helper_abi!(A, B, C, D, E);
+helper_abi!(A, B, C, D, E, F);
+helper_abi!(A, B, C, D, E, F, G);
+helper_abi!(A, B, C, D, E, F, G, H, I);
+helper_abi!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 pub(super) fn compile_body(
     module: &mut JITModule,
@@ -292,7 +397,7 @@ pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]
     signature.params.push(AbiParam::new(types::I32));
     for kind in kinds {
         signature.params.push(AbiParam::new(types::I64));
-        if *kind == DirectParameterKind::Tagged {
+        if !matches!(kind, DirectParameterKind::Scalar(_)) {
             signature.params.push(AbiParam::new(types::I64));
         }
     }
@@ -312,16 +417,6 @@ fn guard_regions(list_guards: &ListGuards) -> Vec<Option<u32>> {
                 .then(|| u32::try_from(region).expect("a body's loop regions fit u32"))
         })
         .collect()
-}
-
-fn status_signature(module: &JITModule, pointer: Type, operands: usize) -> Signature {
-    let mut signature = module.make_signature();
-    signature.params.push(AbiParam::new(pointer));
-    for _ in 0..operands {
-        signature.params.push(AbiParam::new(types::I32));
-    }
-    signature.returns.push(AbiParam::new(types::I32));
-    signature
 }
 
 fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
@@ -429,7 +524,6 @@ fn emit_function(
         direct_parameter_kinds,
         ..
     } = *plan;
-    let pointer = module.target_config().pointer_type();
     let targets = Targets {
         blocks: &body_blocks.blocks,
         preheaders: &body_blocks.preheaders,
@@ -439,8 +533,6 @@ fn emit_function(
     builder.switch_to_block(entry);
     builder.append_block_params_for_function_params(entry);
     let state = builder.block_params(entry)[0];
-    let tree_fields = (plan.direct && plan.tree_read_only)
-        .then(|| emit_tree_fields_load(&mut builder, state, pointer));
     let params = builder.block_params(entry).to_vec();
     let (register_base, exit) = if direct_entry {
         (params[params.len() - 2], params[params.len() - 1])
@@ -463,7 +555,6 @@ fn emit_function(
         state,
         regs: &regs,
         exit,
-        tree_fields,
         helpers: helper_refs,
         body,
         guarded_lists: &analysis.list_guards.lists,
@@ -473,20 +564,15 @@ fn emit_function(
         guards: &analysis.guards,
         program: plan.program,
         field_paths,
-        tree_schemas: plan.tree_schemas,
-        tree_schema_tags: plan.tree_schema_tags,
         direct_parameter_kinds,
-        tree_results: plan.tree_results,
+        block_results: plan.block_results,
         guarded_returns: plan.guarded_returns,
         kinds: plan.kinds,
         fused_structs: &analysis.fused.structs,
-        fused_pairs: &analysis.fused.pairs,
-        fused_tree_wrappers: &analysis.fused.tree_wrappers,
         fused_list_reads: &analysis.fused.list_reads,
         direct_functions: &direct_functions,
         allowance,
         machine_stride: plan.machine_stride,
-        entries: plan.entries,
         direct: plan.direct,
     };
     emit_entry_dispatch(
@@ -562,15 +648,13 @@ fn fused_instructions(plan: &BodyCompile<'_>) -> FusedInstructions {
     let BodyCompile {
         body,
         program,
-        tree_schemas,
-        tree_schema_tags,
         kinds,
         native,
         entries,
         direct,
         ..
     } = *plan;
-    // A direct body lowers constructions as trees, which struct and pair fusion do not describe.
+    // A direct body builds each block through its construction helper, which struct fusion does not describe.
     let mut covered = vec![false; body.code.len()];
     let run = FusionRun {
         body,
@@ -582,34 +666,10 @@ fn fused_instructions(plan: &BodyCompile<'_>) -> FusedInstructions {
     } else {
         fused_struct_projects(run, program, kinds, &mut covered)
     };
-    let (fused_pairs, pair_skipped) = if direct {
-        (vec![None; body.code.len()], vec![false; body.code.len()])
-    } else {
-        fused_aggregate_pairs(run, &mut covered)
-    };
-    let (fused_tree_wrappers, wrapper_skipped) = if direct {
-        fused_tree_wrappers(
-            run,
-            program,
-            kinds,
-            tree_schemas,
-            tree_schema_tags,
-            &mut covered,
-        )
-    } else {
-        (vec![None; body.code.len()], vec![false; body.code.len()])
-    };
-    let mut skipped: Vec<_> = struct_skipped
-        .into_iter()
-        .zip(pair_skipped)
-        .zip(wrapper_skipped)
-        .map(|((structure, pair), wrapper)| structure || pair || wrapper)
-        .collect();
+    let mut skipped = struct_skipped;
     let list_reads = fuse_list_reads(plan, &mut covered, &mut skipped);
     FusedInstructions {
         structs: fused_structs,
-        pairs: fused_pairs,
-        tree_wrappers: fused_tree_wrappers,
         list_reads,
         skipped,
     }
@@ -694,13 +754,6 @@ fn new_body_blocks(
     }
 }
 
-fn emit_tree_fields_load(builder: &mut FunctionBuilder<'_>, state: Value, pointer: Type) -> Value {
-    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
-    builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
-}
-
 fn entry_registers(
     builder: &mut FunctionBuilder<'_>,
     plan: &BodyCompile<'_>,
@@ -741,10 +794,7 @@ fn declare_helper_refs(
     builder: &mut FunctionBuilder<'_>,
 ) -> NativeHelperRefs {
     NativeHelperRefs {
-        construct_struct: module.declare_func_in_func(helpers.construct_struct, builder.func),
         construct_project: module.declare_func_in_func(helpers.construct_project, builder.func),
-        construct_enum: module.declare_func_in_func(helpers.construct_enum, builder.func),
-        construct_pair: module.declare_func_in_func(helpers.construct_pair, builder.func),
         field: module.declare_func_in_func(helpers.field, builder.func),
         list_push: module.declare_func_in_func(helpers.list_push, builder.func),
         clone_object: module.declare_func_in_func(helpers.clone_object, builder.func),
@@ -760,7 +810,8 @@ fn declare_helper_refs(
         iter_len: module.declare_func_in_func(helpers.iter_len, builder.func),
         iter_element: module.declare_func_in_func(helpers.iter_element, builder.func),
         task_join: module.declare_func_in_func(helpers.task_join, builder.func),
-        tree_construct: module.declare_func_in_func(helpers.tree_construct, builder.func),
+        block_construct: module.declare_func_in_func(helpers.block_construct, builder.func),
+        block_release: module.declare_func_in_func(helpers.block_release, builder.func),
         stage_call: module.declare_func_in_func(helpers.stage_call, builder.func),
         spawn: module.declare_func_in_func(helpers.spawn, builder.func),
     }
@@ -1071,7 +1122,6 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
     let BodyAnalysis {
         resumable,
         guarded_entries,
-        fused,
         ..
     } = analysis;
     let mut leaders: Vec<_> = entries
@@ -1083,7 +1133,7 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
     leaders[0] = true;
     for (pc, op) in body.code.iter().copied().enumerate() {
         match op {
-            Op::Jump(target) | Op::IncrementInt(_, target) => {
+            Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
                 leaders[target as usize] = true;
                 if let Some(leader) = leaders.get_mut(pc + 1) {
                     *leader = true;
@@ -1113,13 +1163,6 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
             }
         }
     }
-    for (pc, fused) in fused.tree_wrappers.iter().enumerate() {
-        if fused.is_some()
-            && let Some(continuation) = leaders.get_mut(pc + 3)
-        {
-            *continuation = true;
-        }
-    }
     leaders
 }
 
@@ -1127,6 +1170,7 @@ fn loop_headers(body: &Body) -> Vec<bool> {
     let mut headers = vec![false; body.code.len()];
     for (pc, op) in body.code.iter().copied().enumerate() {
         if let Op::Jump(target)
+        | Op::BackEdge(target)
         | Op::IncrementInt(_, target)
         | Op::JumpIfFalse(_, target)
         | Op::JumpIfTrue(_, target)
