@@ -1,0 +1,99 @@
+// run
+enum Either<L, R> {
+    Left(L)
+    Right(R)
+}
+
+struct Wide12<
+    A0,
+    A1,
+    A2,
+    A3,
+    A4,
+    A5,
+    A6,
+    A7,
+    A8,
+    A9,
+    A10,
+    A11,
+    A12,
+    A13,
+    A14,
+    A15,
+    A16,
+    A17,
+    A18,
+    A19,
+    A20,
+    A21,
+    A22,
+    A23,
+> {
+    e0: Either<A0, A1>
+    e1: Either<A2, A3>
+    e2: Either<A4, A5>
+    e3: Either<A6, A7>
+    e4: Either<A8, A9>
+    e5: Either<A10, A11>
+    e6: Either<A12, A13>
+    e7: Either<A14, A15>
+    e8: Either<A16, A17>
+    e9: Either<A18, A19>
+    e10: Either<A20, A21>
+    e11: Either<A22, A23>
+}
+
+struct Open {
+    wide: Wide12<
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+        Open,
+        Int,
+    >?
+    depth: Int
+}
+
+fn main() uses io {
+    let inner = Open(wide: None, depth: 0)
+    let outer = Open(
+        wide: Some(
+            Wide12(
+                e0: Left(inner),
+                e1: Right(1),
+                e2: Right(2),
+                e3: Right(3),
+                e4: Right(4),
+                e5: Right(5),
+                e6: Right(6),
+                e7: Right(7),
+                e8: Right(8),
+                e9: Right(9),
+                e10: Right(10),
+                e11: Right(11),
+            ),
+        ),
+        depth: 1,
+    )
+    print("an open value {outer.depth} holds an inner value {inner.depth}")
+}

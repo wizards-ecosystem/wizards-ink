@@ -33,12 +33,7 @@ impl World {
         let Some(clause) = clause else { return Ok(set) };
         for path in &clause.effects {
             meter.work(1)?;
-            let mut segments = materialize::vector(meter)?;
-            let mut capacity = 0;
-            meter.grow(&mut segments, &mut capacity, path.segments.len())?;
-            for segment in &path.segments {
-                segments.push(materialize::text_record(meter, &segment.text)?);
-            }
+            let segments = path_segments(meter, path)?;
             let text = dotted_text(meter, &segments)?;
             match self.resolve_effect_with(meter, module_id, &segments)? {
                 Some(id) if !self.effects.visible_with(meter, id, module_id)? => {
@@ -95,6 +90,18 @@ impl World {
             self.check_foreign_uses(meter, module_id, &member.methods, diagnostics)?;
         }
         meter.poll()
+    }
+
+    /// The effect a written `uses` path names in `module`, resolved as every signature's is.
+    pub(in crate::check) fn resolve_effect_path_in(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        path: &ast::EffectPath,
+    ) -> Result<Option<effects::EffectId>, CompilerError> {
+        let meter = Controlled(budget);
+        let segments = path_segments(&meter, path)?;
+        self.resolve_effect_with(&meter, module, &segments)
     }
 
     pub fn resolve_effect(
@@ -178,4 +185,14 @@ impl World {
         }
         self.effects.lookup_with(meter, None, &text)
     }
+}
+
+fn path_segments<M: Producer>(meter: &M, path: &ast::EffectPath) -> Result<Vec<String>, M::Error> {
+    let mut segments = materialize::vector(meter)?;
+    let mut capacity = 0;
+    meter.grow(&mut segments, &mut capacity, path.segments.len())?;
+    for segment in &path.segments {
+        segments.push(materialize::text_record(meter, &segment.text)?);
+    }
+    Ok(segments)
 }

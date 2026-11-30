@@ -4,9 +4,6 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::is_trivia;
 
-// Past this many inserted and removed tokens no alignment is attempted, and no token of the result counts as kept.
-const MAX_EDITS: usize = 512;
-
 pub(super) struct Tokens<'source> {
     source: &'source str,
     tokens: MeteredVec<Token>,
@@ -86,29 +83,7 @@ pub(super) fn kept_from(
         kept.push(request, None)?;
     }
     kept.items[m] = Some(n);
-    let mut prefix = 0;
-    while prefix < n && prefix < m && before.same_kind(prefix, after, prefix) {
-        request.work(1)?;
-        kept.items[prefix] = Some(prefix);
-        prefix += 1;
-    }
-    let mut suffix = 0;
-    while suffix < n - prefix
-        && suffix < m - prefix
-        && before.same_kind(n - 1 - suffix, after, m - 1 - suffix)
-    {
-        request.work(1)?;
-        kept.items[m - 1 - suffix] = Some(n - 1 - suffix);
-        suffix += 1;
-    }
-    align_middle(
-        request,
-        before,
-        after,
-        (prefix, n - suffix),
-        (prefix, m - suffix),
-        &mut kept,
-    )?;
+    align(request, before, after, (n, m), &mut kept)?;
     for at in 0..m {
         request.work(1)?;
         if let Some(index) = kept.items[at]
@@ -120,98 +95,140 @@ pub(super) fn kept_from(
     Ok(kept)
 }
 
-// Myers' greedy forward search, keeping each round's diagonal frontier to walk the script back.
-fn align_middle(
+// Myers' linear-space refinement: each region's middle snake is kept, and the regions before and after it are aligned in turn.
+fn align(
+    request: &CompilerRequest,
+    before: &Tokens<'_>,
+    after: &Tokens<'_>,
+    (n, m): (usize, usize),
+    kept: &mut MeteredVec<Option<usize>>,
+) -> Result<(), CompilerError> {
+    let mut regions = MeteredVec::new();
+    regions.push(request, (0, n, 0, m))?;
+    while let Some((mut low, mut high, mut start, mut end)) = regions.items.pop() {
+        request.work(1)?;
+        while low < high && start < end && before.same_kind(low, after, start) {
+            request.work(1)?;
+            kept.items[start] = Some(low);
+            low += 1;
+            start += 1;
+        }
+        while low < high && start < end && before.same_kind(high - 1, after, end - 1) {
+            request.work(1)?;
+            kept.items[end - 1] = Some(high - 1);
+            high -= 1;
+            end -= 1;
+        }
+        if low == high || start == end {
+            continue;
+        }
+        let snake = middle_snake(request, before, after, (low, high), (start, end))?;
+        for step in 0..snake.length {
+            request.work(1)?;
+            kept.items[snake.y + step] = Some(snake.x + step);
+        }
+        regions.push(request, (low, snake.x, start, snake.y))?;
+        regions.push(
+            request,
+            (snake.x + snake.length, high, snake.y + snake.length, end),
+        )?;
+    }
+    charge_scalar_collection_retirement_walk(request, regions.capacity, regions.items.len())
+}
+
+/// A run of tokens of `before` from `x` aligned with a run of `after` from `y`.
+struct Snake {
+    x: usize,
+    y: usize,
+    length: usize,
+}
+
+/// The snake a shortest edit script of a region with differing ends passes through at its middle edit, found by
+/// searching forward from the start and backward from the end until the two frontiers meet.
+fn middle_snake(
     request: &CompilerRequest,
     before: &Tokens<'_>,
     after: &Tokens<'_>,
     (low, high): (usize, usize),
     (start, end): (usize, usize),
-    kept: &mut MeteredVec<Option<usize>>,
-) -> Result<(), CompilerError> {
-    let (old_len, new_len) = (high - low, end - start);
-    if old_len == 0 || new_len == 0 {
-        return Ok(());
-    }
-    let limit = (old_len + new_len).min(MAX_EDITS);
-    let offset = limit + 1;
-    let mut frontier = MeteredVec::new();
+) -> Result<Snake, CompilerError> {
+    let (n, m) = (high - low, end - start);
+    let delta = n as isize - m as isize;
+    let odd = delta % 2 != 0;
+    let limit = (n + m).div_ceil(2);
+    let offset = limit as isize + 1;
+    let mut forward = MeteredVec::new();
+    let mut backward = MeteredVec::new();
     for _ in 0..2 * limit + 3 {
-        frontier.push(request, 0usize)?;
+        forward.push(request, 0usize)?;
+        backward.push(request, 0usize)?;
     }
-    let mut history = MeteredVec::new();
+    let at = |k: isize| (offset + k) as usize;
     let mut found = None;
-    'search: for round in 0..=limit {
-        for k in 1 - round as isize..round as isize {
-            history.push(request, frontier.items[index(offset, k)])?;
-        }
-        for k in (-(round as isize)..=round as isize).step_by(2) {
+    'search: for d in 0..=limit as isize {
+        for k in (-d..=d).step_by(2) {
             request.work(1)?;
-            let mut x = if k == -(round as isize)
-                || (k != round as isize
-                    && frontier.items[index(offset, k - 1)] < frontier.items[index(offset, k + 1)])
-            {
-                frontier.items[index(offset, k + 1)]
-            } else {
-                frontier.items[index(offset, k - 1)] + 1
-            };
+            let mut x =
+                if k == -d || (k != d && forward.items[at(k - 1)] < forward.items[at(k + 1)]) {
+                    forward.items[at(k + 1)]
+                } else {
+                    forward.items[at(k - 1)] + 1
+                };
             let mut y = (x as isize - k) as usize;
-            while x < old_len && y < new_len && before.same_kind(low + x, after, start + y) {
+            let (x0, y0) = (x, y);
+            while x < n && y < m && before.same_kind(low + x, after, start + y) {
                 request.work(1)?;
                 x += 1;
                 y += 1;
             }
-            frontier.items[index(offset, k)] = x;
-            if x >= old_len && y >= new_len {
-                found = Some(round);
+            forward.items[at(k)] = x;
+            let reverse = delta - k;
+            if odd && reverse.abs() < d && x + backward.items[at(reverse)] >= n {
+                found = Some(Snake {
+                    x: low + x0,
+                    y: start + y0,
+                    length: x - x0,
+                });
+                break 'search;
+            }
+        }
+        for k in (-d..=d).step_by(2) {
+            request.work(1)?;
+            let mut x =
+                if k == -d || (k != d && backward.items[at(k - 1)] < backward.items[at(k + 1)]) {
+                    backward.items[at(k + 1)]
+                } else {
+                    backward.items[at(k - 1)] + 1
+                };
+            let mut y = (x as isize - k) as usize;
+            let x0 = x;
+            while x < n && y < m && before.same_kind(high - 1 - x, after, end - 1 - y) {
+                request.work(1)?;
+                x += 1;
+                y += 1;
+            }
+            backward.items[at(k)] = x;
+            let ahead = delta - k;
+            if !odd && ahead.abs() <= d && x + forward.items[at(ahead)] >= n {
+                found = Some(Snake {
+                    x: high - x,
+                    y: end - y,
+                    length: x - x0,
+                });
                 break 'search;
             }
         }
     }
     let retired =
-        charge_scalar_collection_retirement_walk(request, frontier.capacity, frontier.items.len());
-    drop(frontier);
+        charge_scalar_collection_retirement_walk(request, forward.capacity, forward.items.len())
+            .and_then(|()| {
+                charge_scalar_collection_retirement_walk(
+                    request,
+                    backward.capacity,
+                    backward.items.len(),
+                )
+            });
+    drop((forward, backward));
     retired?;
-    let Some(edits) = found else {
-        return charge_scalar_collection_retirement_walk(
-            request,
-            history.capacity,
-            history.items.len(),
-        );
-    };
-    let (mut x, mut y) = (old_len as isize, new_len as isize);
-    for round in (1..=edits).rev() {
-        request.work(1)?;
-        // This round began from diagonals `1 - round ..= round - 1`, stored after the rounds before it.
-        let base = (round - 1) * (round - 1);
-        let earlier = |k: isize| history.items[base + (k + round as isize - 1) as usize] as isize;
-        let k = x - y;
-        let previous =
-            if k == -(round as isize) || (k != round as isize && earlier(k - 1) < earlier(k + 1)) {
-                k + 1
-            } else {
-                k - 1
-            };
-        let previous_x = earlier(previous);
-        let previous_y = previous_x - previous;
-        while x > previous_x && y > previous_y {
-            request.work(1)?;
-            x -= 1;
-            y -= 1;
-            kept.items[start + y as usize] = Some(low + x as usize);
-        }
-        x = previous_x;
-        y = previous_y;
-    }
-    while x > 0 && y > 0 {
-        request.work(1)?;
-        x -= 1;
-        y -= 1;
-        kept.items[start + y as usize] = Some(low + x as usize);
-    }
-    charge_scalar_collection_retirement_walk(request, history.capacity, history.items.len())
-}
-
-fn index(offset: usize, k: isize) -> usize {
-    (offset as isize + k) as usize
+    Ok(found.expect("two frontiers of a region meet within half its length"))
 }

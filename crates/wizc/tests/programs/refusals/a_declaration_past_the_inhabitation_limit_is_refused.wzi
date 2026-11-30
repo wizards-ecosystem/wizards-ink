@@ -1,0 +1,15 @@
+// check-fail
+enum Void {}
+
+struct Shift<A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11> {
+    //~^ ERROR inhabitation-limit
+    empty: Shift<A2, A3, A4, A5, A6, A7, A8, A9, A10, Void, Int>?
+    full: Shift<A2, A3, A4, A5, A6, A7, A8, A9, A10, A1, Int>?
+    last: Shift<Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Void>?
+}
+
+struct Loop {
+    next: Loop
+}
+
+fn main() {}

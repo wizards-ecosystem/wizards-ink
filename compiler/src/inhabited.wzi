@@ -1,6 +1,8 @@
-// Which types can hold a value at all: per definition, a monotone function of whether its
-// arguments can, kept as minimal disjunctive normal form, solved once from below and once from
-// above; a definition empty from below and not from above contains itself with no way out.
+// Which types can hold a value at all: whether each definition can when each of its arguments can
+// or cannot, solved once from below and once from above at every pattern of arguments the
+// definitions apply each other at; a definition empty from below and not from above contains
+// itself with no way out. Each round reads only what the previous round left, so the patterns a
+// definition needs depend on the program alone, and one that needs more than the limit is refused.
 
 import report
 import report.Diagnostic
@@ -10,148 +12,170 @@ import world
 import world.DefKind
 import world.World
 
-/// Clauses of parameters, each sorted, the formula sorted and minimal; no clause is never.
-struct Formula {
-    clauses: List<List<Int>>
+/// The argument patterns one definition may need, the program limit stage 0 keeps.
+let max_points = 1024
+
+/// Every pattern asked for so far, the first one per definition with each argument holding a
+/// value, whether each holds one, which patterns read each, and the round each was last queued in.
+struct Table {
+    seed: Bool
+    points: List<(Int, List<Bool>)>
+    held: List<Bool>
+    index: Map<(Int, List<Bool>), Int>
+    readers: List<List<Int>>
+    queued: List<Int>
+    counts: List<Int>
+    over: Bool
 }
 
-/// Past this many clauses a formula is read as always, which only ever says less.
-let max_clauses = 32
-
-fn never() -> Formula {
-    Formula(clauses: [])
-}
-
-fn always() -> Formula {
-    Formula(clauses: [[]])
-}
-
-fn subset(small: List<Int>, large: List<Int>) -> Bool {
-    small.all(fn(param) { large.contains(param) })
-}
-
-fn minimal(clauses: List<List<Int>>) -> Formula {
-    if clauses.len() > max_clauses {
-        return always()
+fn solve(found: World, seed: Bool) -> Table {
+    var table = Table(
+        seed,
+        points: [],
+        held: [],
+        index: Map<(Int, List<Bool>), Int>(),
+        readers: [],
+        queued: [],
+        counts: found.defs.map(fn(_) { 0 }),
+        over: false,
+    )
+    for def in 0..found.defs.len() {
+        let every = found.defs[def].generics.names.map(fn(_) { true })
+        let _ = point(&table, -1, def, every)
     }
-    var kept = List<List<Int>>()
-    for index in 0..clauses.len() {
-        var implied = false
-        for other in 0..clauses.len() {
-            if index != other && subset(clauses[other], clauses[index]) {
-                implied = true
-            }
-        }
-        if !implied {
-            kept.push(clauses[index])
-        }
+    var work = List<Int>()
+    for at in 0..table.points.len() {
+        work.push(at)
     }
-    Formula(clauses: kept)
-}
-
-fn either(left: Formula, right: Formula) -> Formula {
-    var clauses = left.clauses
-    for clause in right.clauses {
-        if !clauses.contains(clause) {
-            clauses.push(clause)
+    var round = 0
+    while work.len() > 0 {
+        round += 1
+        let added = table.points.len()
+        var values = List<Bool>()
+        for at in work {
+            values.push(evaluate(found, &table, at))
         }
-    }
-    minimal(clauses.sorted())
-}
-
-fn both(left: Formula, right: Formula) -> Formula {
-    if left.clauses.len() * right.clauses.len() > max_clauses {
-        return always()
-    }
-    var clauses = List<List<Int>>()
-    for a in left.clauses {
-        for b in right.clauses {
-            var union = a
-            for param in b {
-                if !union.contains(param) {
-                    union.push(param)
-                }
-            }
-            let sorted = union.sorted()
-            if !clauses.contains(sorted) {
-                clauses.push(sorted)
-            }
-        }
-    }
-    minimal(clauses.sorted())
-}
-
-fn apply(formula: Formula, args: List<Formula>) -> Formula {
-    var applied = never()
-    for clause in formula.clauses {
-        var conjunction = always()
-        for param in clause {
-            conjunction = both(conjunction, args.get(param) ?? always())
-        }
-        applied = either(applied, conjunction)
-    }
-    applied
-}
-
-fn solve(found: World, seed: Formula) -> List<Formula> {
-    var table = found.defs.map(fn(_) { seed })
-    loop {
-        var changed = false
-        for index in 0..found.defs.len() {
-            let def = found.defs[index]
-            var next = if def.kind == EnumDef { never() } else { always() }
-            if def.module < found.hosts && def.variants.len() == 0 {
-                next = always()
-            }
-            for field in def.fields {
-                next = both(next, of(found, table, field.ty))
-            }
-            for variant in def.variants {
-                var case = always()
-                for ty in variant.payload {
-                    case = both(case, of(found, table, ty))
-                }
-                next = either(next, case)
-            }
-            if next != table[index] {
-                table[index] = next
-                changed = true
-            }
-        }
-        if !changed {
+        if table.over {
             return table
         }
+        var next = List<Int>()
+        for i in 0..work.len() {
+            let at = work[i]
+            if values[i] != table.held[at] {
+                table.held[at] = values[i]
+                for reader in table.readers[at] {
+                    queue(&table, &next, reader, round)
+                }
+            }
+        }
+        for at in added..table.points.len() {
+            queue(&table, &next, at, round)
+        }
+        work = next
+    }
+    table
+}
+
+fn queue(table: inout Table, next: inout List<Int>, at: Int, round: Int) {
+    if table.queued[at] != round {
+        table.queued[at] = round
+        next.push(at)
     }
 }
 
-fn of(found: World, table: List<Formula>, ty: TypeId) -> Formula {
-    match found.types.kind(ty) {
-        Never => never()
-        Generic(index) => Formula(clauses: [[index]])
-        Tuple(parts) => {
-            var conjunction = always()
-            for part in found.types.items(parts) {
-                conjunction = both(conjunction, of(found, table, part))
+/// Whether the definition holds a value at `args` as the previous round left it, added at the
+/// seed the first time it is asked; `reader` is the pattern asking, or -1 for none.
+fn point(table: inout Table, reader: Int, def: Int, args: List<Bool>) -> Bool {
+    let at = match table.index[(def, args)] {
+        Some(at) => at
+        None => {
+            if table.counts[def] >= max_points {
+                table.counts[def] = max_points + 1
+                table.over = true
+                return table.seed
             }
-            conjunction
+            table.counts[def] += 1
+            let at = table.points.len()
+            table.index[(def, args)] = at
+            table.points.push((def, args))
+            table.held.push(table.seed)
+            table.readers.push([])
+            table.queued.push(0)
+            at
+        }
+    }
+    if reader >= 0 && table.readers[at].last() != Some(reader) {
+        table.readers[at].push(reader)
+    }
+    table.held[at]
+}
+
+/// A struct holds a value when every field does, an enum when every payload of some variant does.
+/// Every field and payload is read, so the patterns asked do not depend on the order of reading.
+fn evaluate(found: World, table: inout Table, at: Int) -> Bool {
+    let (index, args) = table.points[at]
+    let def = found.defs[index]
+    if def.kind == EnumDef && !(def.module < found.hosts && def.variants.len() == 0) {
+        var held = false
+        for variant in def.variants {
+            var case = true
+            for ty in variant.payload {
+                case = holds(found, &table, at, args, ty) && case
+            }
+            held = case || held
+        }
+        return held
+    }
+    var held = true
+    for field in def.fields {
+        held = holds(found, &table, at, args, field.ty) && held
+    }
+    held
+}
+
+/// Whether a value of `ty` can be built, where each type parameter can as `params` says.
+fn holds(
+    found: World,
+    table: inout Table,
+    reader: Int,
+    params: List<Bool>,
+    ty: TypeId,
+) -> Bool {
+    match found.types.kind(ty) {
+        Never => false
+        Generic(index) => params.get(index) ?? true
+        Tuple(parts) => {
+            var held = true
+            for part in found.types.items(parts) {
+                held = holds(found, &table, reader, params, part) && held
+            }
+            held
         }
         Nominal(def, parts) => {
-            let args = found.types.items(parts).map(fn(arg) { of(found, table, arg) })
-            apply(table[def], args)
+            var args = List<Bool>()
+            for arg in found.types.items(parts) {
+                args.push(holds(found, &table, reader, params, arg))
+            }
+            point(&table, reader, def, args)
         }
-        _ => always()
+        _ => true
     }
 }
 
 /// The diagnostics for the types whose recursion cannot bottom out, each with its module.
 pub fn check(found: World) -> List<(Int, Diagnostic)> {
-    let least = solve(found, never())
-    let greatest = solve(found, always())
+    let least = solve(found, false)
+    if least.over {
+        return limit(found, least)
+    }
+    let greatest = solve(found, true)
+    if greatest.over {
+        return limit(found, greatest)
+    }
     var out = List<(Int, Diagnostic)>()
     for index in 0..found.defs.len() {
         let def = found.defs[index]
-        if def.module < found.hosts || least[index].clauses.len() > 0
-            || greatest[index].clauses.len() == 0 {
+        if def.module < found.hosts || least.held[index] || !greatest.held[index] {
             continue
         }
         let name = def.name
@@ -169,6 +193,33 @@ pub fn check(found: World) -> List<(Int, Diagnostic)> {
         let diagnostic = report
             .error("unconstructible-type", def.name_start, def.name_end, message)
             .with_fix(report.suggest(help, []))
+        out.push((def.module, diagnostic))
+    }
+    out
+}
+
+/// The definitions that need more argument patterns than the limit, where the check stops.
+fn limit(found: World, table: Table) -> List<(Int, Diagnostic)> {
+    var out = List<(Int, Diagnostic)>()
+    for index in 0..found.defs.len() {
+        let def = found.defs[index]
+        if def.module < found.hosts || table.counts[index] <= max_points {
+            continue
+        }
+        let name = def.name
+        let diagnostic = report
+            .error(
+                "inhabitation-limit",
+                def.name_start,
+                def.name_end,
+                "whether `{name}` can hold a value depends on more than {max_points} patterns of its type arguments, the limit for one declaration",
+            )
+            .with_fix(
+                report.suggest(
+                    "pass fewer type parameters on to `{name}` in its own fields, in a different order each time",
+                    [],
+                ),
+            )
         out.push((def.module, diagnostic))
     }
     out

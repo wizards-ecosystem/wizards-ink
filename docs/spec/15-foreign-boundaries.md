@@ -97,7 +97,11 @@ fn pack(out: inout Bytes, body: Bytes) -> Result<Int, ZstdError> {
 | `resource R` and `fn close(owner: R)` | One per `resource R cleanup "symbol"` clause: a linear `Int` handle, and the cleanup symbol as its only consumer |
 
 The wrapper is the only code that reaches native code, and it does so through two primitives,
-`native_twin` and `native_call`; writing one by hand is `error[native-primitive]`. Every
+`native_twin` and `native_call`; writing one by hand is `error[native-primitive]`. A wrapper's
+parameters keep their declared names, and every other name it binds, such as its receiver or a
+local, is the word it is based on, or that word with the least number from 2 after it, that no
+name already in scope there is. Two words that would name one type are `foreign-word` on the
+second. Every
 resource is a task-bound nominal unless its clause ends `transfer yes`, as a component's are.
 Arguments cross by the table below. A resource parameter must be `read` and crosses as its handle;
 one that is not `read` is `foreign-clause-shape`, because only `cleanup` consumes a resource.

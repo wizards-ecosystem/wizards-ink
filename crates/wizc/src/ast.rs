@@ -89,6 +89,14 @@ impl ShownSpans {
     }
 }
 
+/// What a primitive call in a foreign declaration's wrappers reaches: the declaration's item, its member, and a resource's method.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ForeignCall {
+    pub item: u32,
+    pub member: u32,
+    pub method: Option<u32>,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct Module {
     pub items: Vec<Item>,
@@ -97,6 +105,8 @@ pub struct Module {
     pub derived: Option<Derived>,
     /// The generated source of each component declaration, and the name that declaration is shown at.
     pub wrapped: Vec<(Span, Span)>,
+    /// Each foreign primitive call the wrappers make, by its span, in source order, and what it reaches.
+    pub foreign_calls: Vec<(Span, ForeignCall)>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
@@ -138,6 +148,16 @@ impl Module {
         self.wrapped
             .iter()
             .any(|(text, _)| text.start <= span.start && span.end <= text.end)
+    }
+
+    /// What the wrappers' primitive call at `span` reaches.
+    pub fn foreign_call(&self, span: Span) -> Option<ForeignCall> {
+        let at = self
+            .foreign_calls
+            .binary_search_by_key(&span.start, |(call, _)| call.start)
+            .ok()?;
+        let (call, reach) = self.foreign_calls[at];
+        (call == span).then_some(reach)
     }
 
     /// Whether the generated resource `name` at `span` belongs to a binding whose contract says `transfer yes` for it ([ADR-0195]).

@@ -2,6 +2,7 @@
 // Wizzy source: one `conform` block per type, read after the module's own text (ADR-0159).
 
 import lexer
+import foreign
 import outline
 import outline.ItemKind
 import outline.Outline
@@ -337,17 +338,5 @@ fn plain_and_distinct(names: List<String>) -> Bool {
 }
 
 fn plain(name: String) -> Bool {
-    let bytes = name.encode_utf8()
-    if bytes.len() == 0 {
-        return false
-    }
-    for index in 0..bytes.len() {
-        let byte = bytes[index]
-        let letter = (0x61 <= byte <= 0x7a) || (0x41 <= byte <= 0x5a) || byte == 0x5f
-        let digit = 0x30 <= byte <= 0x39
-        if !(letter || (index > 0 && digit)) {
-            return false
-        }
-    }
-    !token.keywords().contains_key(bytes)
+    foreign.is_name(name)
 }

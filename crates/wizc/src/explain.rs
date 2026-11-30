@@ -2692,6 +2692,22 @@ project can be renamed as one checked transaction.
 See docs/decisions/0075-naming-grammar-and-semantic-renames.md.",
     ),
     (
+        "inhabitation-limit",
+        "\
+Deciding whether this declaration can hold a value needs more patterns of its
+type arguments than one declaration may: 1024.
+
+The compiler decides whether each struct and enum can hold a value at every
+pattern of its arguments its fields apply it at. A declaration whose fields
+pass its type parameters back to itself in a different order each time, with
+an empty type among them, can reach every pattern of its parameters, twice as
+many with each one. This is a program limit: the program is refused here.
+Pass fewer type parameters on to the declaration in its own fields.
+
+See docs/spec/09-modules.md#program-limits and
+docs/decisions/0227-inhabitation-is-a-program-limit.md.",
+    ),
+    (
         "variant-case",
         "\
 A lowercase name in a pattern always introduces a binding; it never resolves
@@ -2704,6 +2720,34 @@ ordinary binding.
 
 See docs/spec/06-pattern-matching.md and
 docs/decisions/0075-naming-grammar-and-semantic-renames.md.",
+    ),
+    (
+        "foreign-word",
+        "\
+A word of this foreign declaration names a Wizzy item, and it is not a name,
+or the type it names is one another word already names.
+
+The compiler writes a `binding` or `component` as Wizzy functions and types
+named by the declaration's words: its name, its functions, its resources and
+its `twin`. Each must be letters, digits and `_`, starting with a letter or
+`_`, and the declaration's name must give a type name that is not a built-in
+type. The types are the declaration's own (`cells` gives `Cells`), a
+component's instance (`CellsInstance`), each resource, and one per member that
+takes or imports a function (`on_tick` gives `CellsOnTickCallback`, or
+`...Import` in a component); no two may be the same. Rename the word.
+
+See docs/decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md.",
+    ),
+    (
+        "generated-source",
+        "\
+The source the compiler writes for this declaration did not read back, or could
+not be written with the declaration's names.
+
+This is a defect in the compiler, not in the program: every word the compiler
+splices into the source it writes is checked first. The declaration's wrappers
+or codecs are left out, so the program is refused. Please report it with the
+declaration.",
     ),
     (
         "reserved-word",

@@ -4,8 +4,11 @@ use crate::ast::{
     ClauseWord, ForeignClause, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Name,
     Param, PatKind, TypeId, TypeRefKind,
 };
+use crate::check::world::RESERVED_TYPE_NAMES;
 use crate::diagnostics::Diagnostic;
+use crate::level::Level;
 use crate::span::Span;
+use crate::syntax::word::{Suffix, Word};
 
 /// Why a boundary is outside what the compiler can call through, from ADR-0195 and ADR-0196.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,7 +87,221 @@ pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {
         ForeignKind::Binding => binding(def, module, &mut found),
         ForeignKind::Component => component(def, module, &mut found),
     }
+    spliced(def, module, &mut found);
     found
+}
+
+/// Every word a foreign declaration's wrappers are written with, each read as a [`Word`].
+#[derive(Clone, Debug)]
+pub struct Spliced {
+    pub name: Word,
+    /// The type the wrappers name after the declaration.
+    pub kind: Word,
+    /// A component's instance type.
+    pub instance: Word,
+    pub twin: Option<Word>,
+    /// A binding's resources, in clause order.
+    pub resources: Vec<Word>,
+    /// One per member, in order.
+    pub members: Vec<SplicedMember>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SplicedMember {
+    pub name: Word,
+    /// The type holding a binding callback or a component import passed to this member.
+    pub holder: Word,
+    pub methods: Vec<Word>,
+}
+
+impl Spliced {
+    /// The words of a declaration that validates; `None` for one the checker refuses.
+    pub fn read(def: &ForeignDef, module: &Module) -> Option<Self> {
+        if !validate(def, module).is_empty() {
+            return None;
+        }
+        spliced(def, module, &mut Vec::new())
+    }
+}
+
+fn spliced(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) -> Option<Spliced> {
+    let level = module.level;
+    let name = word(&def.name.text, def.name.span, false, level, found);
+    let kind = name.as_ref().and_then(|name| {
+        let kind = name
+            .camel(level)
+            .filter(|kind| !RESERVED_TYPE_NAMES.contains(&kind.as_str()));
+        if kind.is_none() {
+            found.push(Finding::new(
+                "foreign-word",
+                def.name.span,
+                format!("the wrappers of `{name}` name a type after it, and `{name}` gives no word for one that is not a built-in type"),
+            ));
+        }
+        kind
+    });
+    let instance = kind
+        .as_ref()
+        .map(|kind| kind.suffixed(None, Suffix::Instance));
+    let suffix = if def.kind == ForeignKind::Binding {
+        Suffix::Callback
+    } else {
+        Suffix::Import
+    };
+    let twin = match def.clauses.iter().find(|clause| clause.key.text == "twin") {
+        Some(clause) => match clause.words.first() {
+            Some(twin) if twin.text == "none" => Some(None),
+            Some(twin) => word(&twin.text, twin.span, false, level, found).map(Some),
+            None => None,
+        },
+        None => Some(None),
+    };
+    let mut resources = Vec::new();
+    for clause in def
+        .clauses
+        .iter()
+        .filter(|clause| clause.key.text == "resource")
+    {
+        if let Some(resource) = clause.words.first() {
+            resources.push(word(&resource.text, resource.span, true, level, found));
+        }
+    }
+    let mut members = Vec::new();
+    for member in &def.members {
+        let named = word(
+            &member.name.text,
+            member.name.span,
+            member.kind == MemberKind::Resource,
+            level,
+            found,
+        );
+        let holder = named
+            .as_ref()
+            .zip(kind.as_ref())
+            .map(|(named, kind)| kind.suffixed(Some(named), suffix));
+        let methods: Vec<Option<Word>> = member
+            .methods
+            .iter()
+            .map(|method| word(&method.name.text, method.name.span, false, level, found))
+            .collect();
+        members.push(
+            named
+                .zip(holder)
+                .map(|(name, holder)| (name, holder, methods)),
+        );
+    }
+    let members = members
+        .into_iter()
+        .map(|member| {
+            let (name, holder, methods) = member?;
+            Some(SplicedMember {
+                name,
+                holder,
+                methods: methods.into_iter().collect::<Option<_>>()?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    let spliced = Spliced {
+        name: name?,
+        kind: kind?,
+        instance: instance?,
+        twin: twin?,
+        resources: resources.into_iter().collect::<Option<_>>()?,
+        members,
+    };
+    distinct_types(def, module, &spliced, found).then_some(spliced)
+}
+
+/// Whether the types the wrappers declare are distinct: the declaration's own, a component's instance, each
+/// resource, and the holder of each member that takes or imports a callable, in that order. One that repeats an
+/// earlier one is refused at the word it is named after.
+fn distinct_types(
+    def: &ForeignDef,
+    module: &Module,
+    spliced: &Spliced,
+    found: &mut Vec<Finding>,
+) -> bool {
+    let mut declared = vec![(&spliced.kind, def.name.span)];
+    if def.kind == ForeignKind::Component {
+        declared.push((&spliced.instance, def.name.span));
+    }
+    let clauses = def
+        .clauses
+        .iter()
+        .filter(|clause| clause.key.text == "resource")
+        .filter_map(|clause| clause.words.first());
+    declared.extend(spliced.resources.iter().zip(clauses.map(|word| word.span)));
+    for (member, words) in def.members.iter().zip(&spliced.members) {
+        if member.kind == MemberKind::Resource {
+            declared.push((&words.name, member.name.span));
+        }
+        let holds_callable = match def.kind {
+            ForeignKind::Binding => member
+                .params
+                .iter()
+                .any(|param| matches!(module.ty(param.ty).kind, TypeRefKind::Fn { .. })),
+            ForeignKind::Component => member.kind == MemberKind::Import,
+        };
+        if holds_callable {
+            declared.push((&words.holder, member.name.span));
+        }
+    }
+    let mut distinct = true;
+    for (at, (ty, span)) in declared.iter().enumerate() {
+        if declared[..at].iter().any(|(earlier, _)| earlier == ty) {
+            distinct = false;
+            found.push(Finding::new(
+                "foreign-word",
+                *span,
+                format!(
+                    "the wrappers of `{}` would declare the type `{ty}` twice, and this word names the second",
+                    def.name.text
+                ),
+            ));
+        }
+    }
+    distinct
+}
+
+/// A word the wrappers are written with, reported where it is written when it is none; a resource's is no built-in type.
+fn word(
+    text: &str,
+    span: Span,
+    resource: bool,
+    level: Level,
+    found: &mut Vec<Finding>,
+) -> Option<Word> {
+    // A word the parser could not read is empty, and the parser has reported it.
+    if text.is_empty() {
+        return None;
+    }
+    if crate::syntax::token::keyword_at(text, level).is_some() {
+        found.push(Finding::new(
+            "reserved-word",
+            span,
+            format!("`{text}` is reserved, and a foreign declaration's wrappers are Wizzy items named by it"),
+        ));
+        return None;
+    }
+    let Some(read) = Word::read(text, level) else {
+        found.push(Finding::new(
+            "foreign-word",
+            span,
+            format!("`{text}` is no Wizzy name, and a foreign declaration's wrappers are Wizzy items named by it: write letters, digits and `_`, starting with a letter or `_`"),
+        ));
+        return None;
+    };
+    if resource && RESERVED_TYPE_NAMES.contains(&text) {
+        found.push(Finding::new(
+            "reserved-type-name",
+            span,
+            format!(
+                "`{text}` is a built-in type, and a foreign resource is a Wizzy type named by it"
+            ),
+        ));
+        return None;
+    }
+    Some(read)
 }
 
 fn binding(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {

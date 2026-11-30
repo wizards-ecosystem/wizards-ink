@@ -7,6 +7,7 @@ pub mod lexer;
 pub mod parser;
 pub mod token;
 pub mod tree;
+pub mod word;
 
 pub use diagnostics::diagnostics;
 pub(super) use diagnostics::diagnostics_in;

@@ -55,8 +55,7 @@ pub fn source(s: Syntax, found: Outline) -> Wrappers {
     }
     let resources = component_resources(declarations)
     for (item, def) in declarations {
-        if def.isolated && plain(def) && foreign.findings(s, def.node).len() == 0
-            && readable_component(s, def) {
+        if def.isolated && foreign.wrappable(s, def.node) && readable_component(s, def) {
             if let Some(finding) = misplaced_self(s, def) {
                 out.diagnostics.push(finding)
                 continue
@@ -67,15 +66,7 @@ pub fn source(s: Syntax, found: Outline) -> Wrappers {
         }
     }
     for (item, def) in declarations {
-        if def.isolated || !plain(def) {
-            continue
-        }
-        if let Some(name) = reserved(def) {
-            let message =
-                "`{name.text}` is reserved, and a binding's functions are Wizzy functions named by it"
-            out
-                .diagnostics
-                .push(report.error("reserved-word", name.start, name.end, message))
+        if def.isolated {
             continue
         }
         if let Some(binding) = read_binding(s, def) {
@@ -106,35 +97,48 @@ fn line(out: inout Wrappers, indent: Int, text: String) {
     out.lines.push(written)
 }
 
-/// Whether every name the wrappers are written from is a plain word.
-fn plain(def: Foreign) -> Bool {
-    if !word(def.name.text) {
-        return false
+/// `base`, or `base` with the least number from 2 after it, that no name in `taken` is; it joins
+/// `taken`, so every name a wrapper binds is fresh against the names in scope where it is bound.
+fn fresh(taken: inout List<String>, base: String) -> String {
+    var name = base
+    var next = 2
+    while taken.contains(name) {
+        name = "{base}{next}"
+        next += 1
     }
-    for member in def.members {
-        if !word(member.name.text) {
-            return false
-        }
-        for method in member.methods {
-            if !word(method.name.text) {
-                return false
-            }
-        }
-    }
-    resource_clauses(def).all(fn(name) { word(name) })
+    taken.push(name)
+    name
 }
 
-fn word(text: String) -> Bool {
-    let bytes = text.encode_utf8()
-    for byte in bytes {
-        let plain =
-            0x61 <= byte <= 0x7a || 0x41 <= byte <= 0x5a || 0x30 <= byte <= 0x39
-                || byte == 0x5f
-        if !plain {
-            return false
+/// The names a wrapper passes its parameters by: each one's written name when that reads back as
+/// one, all of which join `taken` first, then `receiver` chosen fresh when there is one, then a
+/// fresh `argumentN` for each other parameter.
+fn parameter_names(
+    s: Syntax,
+    params: List<NodeId>,
+    receiver: String?,
+    taken: inout List<String>,
+) -> (String?, List<String>) {
+    var written = List<String?>()
+    for param in params {
+        let name = match foreign.param_name(s, param) {
+            Some(name) if foreign.is_name(name) => Some(name)
+            _ => None
         }
+        if let Some(found) = name {
+            taken.push(found)
+        }
+        written.push(name)
     }
-    bytes.len() > 0
+    let chosen = match receiver {
+        Some(base) => Some(fresh(&taken, base))
+        None => None
+    }
+    var names = List<String>()
+    for index in 0..written.len() {
+        names.push(written[index] ?? fresh(&taken, "argument{index}"))
+    }
+    (chosen, names)
 }
 
 /// The resources a binding's header clauses declare, by name, in clause order.
@@ -151,21 +155,6 @@ fn resource_clauses(def: Foreign) -> List<String> {
         }
     }
     found
-}
-
-/// `snake_name` as `SnakeName`.
-fn camel(name: String) -> String {
-    var parts = List<String>()
-    for part in name.split("_") {
-        let characters = part.chars()
-        if characters.len() > 0 {
-            parts.push(characters[0].to_upper())
-            for index in 1..characters.len() {
-                parts.push(characters[index])
-            }
-        }
-    }
-    parts.join("")
 }
 
 fn visibility(def: Foreign) -> (String, String) {
@@ -295,7 +284,7 @@ fn isolated(
     resources: List<String>,
 ) {
     let name = def.name.text
-    let kind = camel(name)
+    let kind = foreign.camel(name)
     let (public, sealed) = visibility(def)
     let instance = "{kind}Instance"
     line(&out, 0, "{public}struct {kind} {{")
@@ -330,18 +319,19 @@ fn isolated(
                 line(&out, 0, "}}")
                 for index in 0..member.methods.len() {
                     let method = member.methods[index]
-                    let receiver = match foreign.params(s, method.node).get(0) {
-                        Some(param) => parameter(s, param, 0).argument
-                        None => ""
-                    }
-                    let call = "{item}, {at}, {index + 1}, {receiver}.handle"
-                    wrapped(&out, s, method, public, None, call, resources)
+                    wrapped(
+                        &out,
+                        s,
+                        method,
+                        public,
+                        None,
+                        (item, at, index + 1),
+                        resources,
+                    )
                 }
             }
-            Fn => {
-                let call = "{item}, {at}, 0, instance.id"
-                wrapped(&out, s, member, public, Some(instance), call, resources)
-            }
+            Fn =>
+                wrapped(&out, s, member, public, Some(instance), (item, at, 0), resources)
             _ => {}
         }
     }
@@ -356,13 +346,21 @@ fn instantiate(
     item: Int,
 ) {
     let (public, _) = visibility(def)
-    var params = "_component: {kind}"
+    var taken = List<String>()
+    for entry in def.members {
+        if entry.kind == Import {
+            taken.push(entry.name.text)
+        }
+    }
+    let receiver = fresh(&taken, "_component")
+    let id = fresh(&taken, "id")
+    var params = "{receiver}: {kind}"
     var operands = "{item}"
     for entry in def.members {
         if entry.kind != Import {
             continue
         }
-        let holder = "{kind}{camel(entry.name.text)}Import"
+        let holder = "{kind}{foreign.camel(entry.name.text)}Import"
         let callable = callable_text(s, entry)
         line(&out, 0, "{public}struct {holder} {{")
         line(&out, 1, "call: {callable}")
@@ -371,8 +369,8 @@ fn instantiate(
         operands = "{operands}, {holder}(call: {entry.name.text})"
     }
     line(&out, 0, "{public}fn instantiate({params}) -> {instance} {{")
-    line(&out, 1, "let id: Int = component_instantiate(({operands}))")
-    line(&out, 1, "{instance}(id: id)")
+    line(&out, 1, "let {id}: Int = component_instantiate(({operands}))")
+    line(&out, 1, "{instance}(id: {id})")
     line(&out, 0, "}}")
 }
 
@@ -396,44 +394,45 @@ fn effect_paths(s: Syntax, clause: NodeId) -> List<String> {
         .map(fn(path) { view.words(s, path).map(fn(segment) { segment.text }).join(".") })
 }
 
-/// A parameter as a wrapper declares it, and the name its body passes it by.
-struct Parameter {
-    declared: String
-    argument: String
-}
-
-fn parameter(s: Syntax, param: NodeId, index: Int) -> Parameter {
-    let argument = foreign.param_name(s, param) ?? "argument{index}"
-    let mode = if foreign.is_read(s, param) { "read " } else { "" }
-    Parameter(
-        declared: "{argument}: {mode}{foreign.describe(s, foreign.param_type(s, param))}",
-        argument,
-    )
-}
-
 /// One component function: each resource it consumes taken apart for its handle, then one
-/// primitive call.
+/// primitive call to the `slot` of the declaration, member and method from 1, or 0 for a function.
 fn wrapped(
     out: inout Wrappers,
     s: Syntax,
     member: Member,
     public: String,
     instance: String?,
-    call: String,
+    slot: (Int, Int, Int),
     resources: List<String>,
 ) {
+    let (item, at, method) = slot
     let skip = if instance.is_none() { 1 } else { 0 }
+    let written = foreign.params(s, member.node)
+    var taken = List<String>()
+    let base = if instance.is_none() { None } else { Some("instance") }
+    let (receiver, arguments) = parameter_names(s, written, base, &taken)
     var params = List<String>()
-    if let Some(receiver) = instance {
-        params.push("instance: read {receiver}")
+    var call = ""
+    match (instance, receiver) {
+        (Some(type_name), Some(bound)) => {
+            params.push("{bound}: read {type_name}")
+            call = "{item}, {at}, 0, {bound}.id"
+        }
+        _ => {
+            if let Some(first) = arguments.get(0) {
+                call = "{item}, {at}, {method}, {first}.handle"
+            }
+        }
     }
     var operands = ""
     var consumed = List<(String, String, String)>()
-    let written = foreign.params(s, member.node)
     for index in 0..written.len() {
         let param = written[index]
-        let shown = parameter(s, param, index)
-        params.push(shown.declared)
+        let argument = arguments[index]
+        let mode = if foreign.is_read(s, param) { "read " } else { "" }
+        params.push(
+            "{argument}: {mode}{foreign.describe(s, foreign.param_type(s, param))}",
+        )
         if index < skip {
             continue
         }
@@ -443,13 +442,13 @@ fn wrapped(
             None => false
         }
         if handle && !foreign.is_read(s, param) {
-            let bound = "{shown.argument}_handle"
+            let bound = fresh(&taken, "{argument}_handle")
             operands = "{operands}, {bound}"
-            consumed.push((shown.argument, bound, foreign.describe(s, ty)))
+            consumed.push((argument, bound, foreign.describe(s, ty)))
         } else if handle {
-            operands = "{operands}, {shown.argument}.handle"
+            operands = "{operands}, {argument}.handle"
         } else {
-            operands = "{operands}, {shown.argument}"
+            operands = "{operands}, {argument}"
         }
     }
     let result = foreign.result_type(s, member.node)
@@ -473,15 +472,17 @@ fn wrapped(
         depth += 2
     }
     if returns_resource {
-        line(&out, depth, "let handle: Int = component_call(({call}{operands}))")
-        line(&out, depth, "{result_type}(handle: handle)")
+        let handle = fresh(&taken, "handle")
+        line(&out, depth, "let {handle}: Int = component_call(({call}{operands}))")
+        line(&out, depth, "{result_type}(handle: {handle})")
     } else {
+        let result = fresh(&taken, "result")
         line(
             &out,
             depth,
-            "let result: {result_type} = component_call(({call}{operands}))",
+            "let {result}: {result_type} = component_call(({call}{operands}))",
         )
-        line(&out, depth, "result")
+        line(&out, depth, result)
     }
     for _ in consumed {
         depth -= 2
@@ -489,20 +490,6 @@ fn wrapped(
         line(&out, depth, "}}")
     }
     line(&out, 0, "}}")
-}
-
-/// The first of a binding's member names, then its own, that the lexer reads as a keyword.
-fn reserved(def: Foreign) -> outline.Name? {
-    let keywords = token.keywords()
-    for member in def.members {
-        if keywords.contains_key(member.name.text.encode_utf8()) {
-            return Some(member.name)
-        }
-    }
-    if keywords.contains_key(def.name.text.encode_utf8()) {
-        return Some(def.name)
-    }
-    None
 }
 
 /// How a binding function's C result becomes its Wizzy result.
@@ -524,7 +511,7 @@ struct Binding {
 
 /// The binding as the runtime calls through it, or None for one the checker refuses.
 fn read_binding(s: Syntax, def: Foreign) -> Binding? {
-    if foreign.findings(s, def.node).len() > 0
+    if !foreign.wrappable(s, def.node)
         || def.members.any(fn(member) { member.kind != Fn }) {
         return None
     }
@@ -629,7 +616,7 @@ fn wrap(
     item: Int,
 ) {
     let name = def.name.text
-    let kind = camel(name)
+    let kind = foreign.camel(name)
     let (public, sealed) = visibility(def)
     line(&out, 0, "{public}struct {kind} {{")
     line(&out, 1, "tag: Int")
@@ -674,7 +661,15 @@ fn native(
 ) {
     let member = def.members[at]
     let name = member.name.text
-    var params = "_binding: read {kind}"
+    let failure = from_code(found, def)
+    var taken = List<String>()
+    if let Some(twin) = binding.twin {
+        taken.push(twin)
+    }
+    taken.push(failure.split(".")[0])
+    let written = foreign.params(s, member.node)
+    let (receiver, arguments) = parameter_names(s, written, Some("_binding"), &taken)
+    var params = "{receiver ?? ""}: read {kind}"
     var operands = "{item}, {at}"
     var passed = List<String>()
     var rows = match member.effects {
@@ -682,10 +677,9 @@ fn native(
         None => []
     }
     var views = List<String>()
-    let written = foreign.params(s, member.node)
     for index in 0..written.len() {
         let param = written[index]
-        let argument = foreign.param_name(s, param) ?? "argument{index}"
+        let argument = arguments[index]
         let writable = foreign.is_inout(s, param)
         let mode = if writable {
             "inout "
@@ -702,7 +696,7 @@ fn native(
             None => false
         }
         if callback {
-            let holder = "{kind}{camel(name)}Callback"
+            let holder = "{kind}{foreign.camel(name)}Callback"
             line(&out, 0, "{public}struct {holder} {{")
             line(&out, 1, "call: {declared}")
             line(&out, 0, "}}")
@@ -734,29 +728,35 @@ fn native(
     }
     let row = if distinct.len() == 0 { "" } else { " uses {distinct.join(", ")}" }
     line(&out, 0, "{public}fn {name}({params}){signature}{row} {{")
-    let (raw, mapped) = mapping(
+    let raw = fresh(&taken, "raw")
+    var regions = List<String>()
+    for index in 0..views.len() {
+        regions.push(fresh(&taken, "region{index}"))
+    }
+    let simulated_name = fresh(&taken, "_simulated")
+    let (raw_type, mapped) = mapping(
         s,
-        found,
-        def,
         binding,
         member,
         binding.returns[at],
         declared,
+        raw,
+        failure,
     )
     let call = "native_call(({operands}))"
     var real = List<String>()
     if views.len() == 0 {
-        real.push("let raw: {raw} = {call}")
+        real.push("let {raw}: {raw_type} = {call}")
     } else {
-        var shape = raw
-        var pattern = "raw"
-        for index in 0..views.len() {
+        var shape = raw_type
+        var pattern = raw
+        for region in regions {
             shape = "{shape}, Bytes"
-            pattern = "{pattern}, region{index}"
+            pattern = "{pattern}, {region}"
         }
         real.push("let ({pattern}): ({shape}) = {call}")
         for index in 0..views.len() {
-            real.push("{views[index]} = region{index}")
+            real.push("{views[index]} = {regions[index]}")
         }
     }
     real.push(mapped)
@@ -772,7 +772,7 @@ fn native(
             line(&out, 1, "}}")
         }
         None => {
-            line(&out, 1, "let _simulated: Bool = {simulated}")
+            line(&out, 1, "let {simulated_name}: Bool = {simulated}")
             for text in real {
                 line(&out, 1, text)
             }
@@ -781,29 +781,29 @@ fn native(
     line(&out, 0, "}}")
 }
 
-/// The type the primitive hands back for the C result, and the expression that makes the
-/// function's result from it.
+/// The type the primitive hands back for the C result, bound to `raw`, and the expression that
+/// makes the function's result from it, where `from_code` makes an error.
 fn mapping(
     s: Syntax,
-    found: Outline,
-    def: Foreign,
     binding: Binding,
     member: Member,
     returns: Returns,
     declared: String?,
+    raw: String,
+    from_code: String,
 ) -> (String, String) {
-    let failure = "{from_code(found, def)}(raw)"
+    let failure = "{from_code}({raw})"
     match returns {
-        Value => (declared ?? "()", "raw")
-        Status => ("Int", "if raw == 0 {{ Ok(()) }} else {{ Err({failure}) }}")
-        SizeOrError => ("Int", "if raw < 0 {{ Err({failure}) }} else {{ Ok(raw) }}")
-        Handle => ("Int", "{declared ?? ""}(handle: raw)")
+        Value => (declared ?? "()", raw)
+        Status => ("Int", "if {raw} == 0 {{ Ok(()) }} else {{ Err({failure}) }}")
+        SizeOrError => ("Int", "if {raw} < 0 {{ Err({failure}) }} else {{ Ok({raw}) }}")
+        Handle => ("Int", "{declared ?? ""}(handle: {raw})")
         NullableHandle => {
             let handle = match optional_inner(s, foreign.result_type(s, member.node)) {
                 Some(inner) => inner
                 None => binding.resources.get(0) ?? ""
             }
-            ("Int", "if raw == 0 {{ None }} else {{ Some({handle}(handle: raw)) }}")
+            ("Int", "if {raw} == 0 {{ None }} else {{ Some({handle}(handle: {raw})) }}")
         }
     }
 }

@@ -1,0 +1,105 @@
+// check-fail
+pub enum CellError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> CellError {
+    CellError.Failed(code)
+}
+
+binding cells from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+    resource match cleanup "cell_close" //~ ERROR reserved-word
+    resource Int cleanup "cell_close" //~ ERROR reserved-type-name
+    resource - cleanup "cell_close" //~ ERROR foreign-word
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding twinned from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin match //~ ERROR reserved-word
+    error CellError
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding dashed from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin - //~ ERROR foreign-word
+    error CellError
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding dotted from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin a.b //~ ERROR foreign-word
+    error CellError
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding __ from "cellx" {
+    //~^ ERROR noncanonical-name ERROR foreign-word
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+binding int from "cellx" {
+    //~^ ERROR foreign-word
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+
+    fn ticks() -> Int64
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+component __ from "tally.wasm" {
+    //~^ ERROR noncanonical-name ERROR foreign-word
+    world "wizzy:example/tally"
+    fn total(n: Int32) -> Int32
+}
+
+fn main() {}

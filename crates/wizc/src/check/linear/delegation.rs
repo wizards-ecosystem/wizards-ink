@@ -3,12 +3,11 @@
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire;
-use crate::check::types::{ModuleId, Row, Ty};
-use crate::check::world::{Builtin, CapOp, World};
+use crate::check::types::{Row, Ty};
+use crate::check::world::{Builtin, CapOp, Reach, World};
 use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::budget::Budget;
 
-use super::sends::Question;
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
@@ -32,7 +31,6 @@ pub(in crate::check) fn written_empty(row: &Row) -> bool {
 pub(in crate::check) struct Crossing<'budget> {
     pub(in crate::check) budget: &'budget dyn Budget,
     pub(in crate::check) world: &'budget World,
-    pub(in crate::check) module: ModuleId,
     pub(in crate::check) ast: &'budget ast::Module,
     pub(in crate::check) tables: &'budget ModuleTables,
     /// The walked function's own type parameter bounds.
@@ -212,7 +210,7 @@ impl Crossing<'_> {
         let Some(ty) = self.tables.expr_tys.get(&name) else {
             return Ok(None);
         };
-        if self.scan_type(ty, Question::Capability)? {
+        if self.reaches(ty, Reach::Capability)? {
             return Ok(Some(if matches!(ty, Ty::Param(_)) {
                 Refusal::Bound
             } else {
@@ -221,7 +219,7 @@ impl Crossing<'_> {
         }
         // A supervised body runs inside its owner's extent, so a function value it holds never leaves it.
         if supervised
-            || !self.scan_type(ty, Question::Function)?
+            || !self.reaches(ty, Reach::Function)?
             || (direct && matches!(ty, Ty::Fn(..)) && self.free_closure(name, root, index)?)
         {
             return Ok(None);
@@ -322,8 +320,8 @@ impl Crossing<'_> {
                 {
                     self.budget.lookup(4)?;
                     if let Some(ty) = self.tables.expr_tys.get(&expr)
-                        && (self.scan_type(ty, Question::Capability)?
-                            || self.scan_type(ty, Question::Function)?)
+                        && (self.reaches(ty, Reach::Capability)?
+                            || self.reaches(ty, Reach::Function)?)
                     {
                         holds = true;
                         break;

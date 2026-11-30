@@ -1,5 +1,4 @@
 pub(super) mod cleanup;
-mod formula;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -14,246 +13,8 @@ use crate::diagnostics::{Applicability, Diagnostic};
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
+use super::shapes::{Reach, Shapes, UnboundedShapes};
 use super::{Close, FnInfo, StructInfo, ValueDef, World};
-use formula::Formula;
-
-#[derive(Default, Debug)]
-pub(super) struct ResourceShapes {
-    structs: Vec<Formula>,
-    enums: Vec<Formula>,
-}
-
-impl ResourceShapes {
-    pub(super) fn empty<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.nodes(1)?;
-        meter.prepay_retirement(3)?;
-        let shapes = Self::default();
-        meter.poll()?;
-        Ok(shapes)
-    }
-
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        for formula in self.structs.iter().chain(&self.enums) {
-            formula.prepare_drop(meter)?;
-        }
-        meter.poll()
-    }
-
-    fn solve<M: Producer>(world: &World, meter: &M) -> Result<Self, M::Error> {
-        meter.work(1)?;
-        let mut shapes = Self::empty(meter)?;
-        meter.grow(&mut shapes.structs, &mut 0, world.structs.len())?;
-        for _ in &world.structs {
-            meter.work(1)?;
-            shapes.structs.push(Formula::new(false, meter)?);
-        }
-        meter.grow(&mut shapes.enums, &mut 0, world.enums.len())?;
-        for _ in &world.enums {
-            meter.work(1)?;
-            shapes.enums.push(Formula::new(false, meter)?);
-        }
-        loop {
-            meter.work(1)?;
-            let mut changed = false;
-            for index in 0..shapes.structs.len() {
-                meter.work(1)?;
-                let info = &world.structs[index];
-                let mut next = Formula::new(info.resource, meter)?;
-                if !info.resource {
-                    for (_, ty) in &info.fields {
-                        meter.work(1)?;
-                        next.union(shapes.of(world, ty, meter)?, meter)?;
-                    }
-                }
-                changed |= settle(&mut shapes.structs[index], next, meter)?;
-            }
-            for index in 0..shapes.enums.len() {
-                meter.work(1)?;
-                let mut next = Formula::new(false, meter)?;
-                for (_, payload) in &world.enums[index].variants {
-                    meter.work(1)?;
-                    for ty in payload {
-                        meter.work(1)?;
-                        next.union(shapes.of(world, ty, meter)?, meter)?;
-                    }
-                }
-                changed |= settle(&mut shapes.enums[index], next, meter)?;
-            }
-            meter.poll()?;
-            if !changed {
-                return Ok(shapes);
-            }
-        }
-    }
-
-    fn of<M: Producer>(&self, world: &World, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
-        meter.work(1)?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(3)?;
-        let mut walk = Walk::default();
-        meter.poll()?;
-        walk.step(meter, || Step::Visit(ty))?;
-        while let Some(step) = walk.steps.pop() {
-            meter.work(2)?;
-            meter.poll()?;
-            meter.work(1)?;
-            match step {
-                Step::Merge { count, direct } => {
-                    let count = meter.add(count, usize::from(direct))?;
-                    assert!(count <= walk.values.len(), "complete resource operands");
-                    let mut merged = Formula::new(false, meter)?;
-                    meter.work(1)?;
-                    for _ in 0..count {
-                        meter.work(1)?;
-                        meter.poll()?;
-                        let formula = walk.values.pop().expect("a completed resource formula");
-                        merged.union(formula, meter)?;
-                    }
-                    walk.value(meter, merged)?;
-                }
-                Step::Visit(ty) => match ty {
-                    Ty::Error
-                    | Ty::Never
-                    | Ty::Int
-                    | Ty::Float
-                    | Ty::Fixed(_)
-                    | Ty::Raw(_)
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Bytes
-                    | Ty::Var(_)
-                    | Ty::Chan(_)
-                    | Ty::Fn(..) => {
-                        walk.value(meter, Formula::new(false, meter)?)?;
-                    }
-                    Ty::Param(index) => {
-                        walk.value(meter, Formula::param(*index, meter)?)?;
-                    }
-                    Ty::Task(inner)
-                    | Ty::List(inner)
-                    | Ty::Set(inner)
-                    | Ty::Deque(inner)
-                    | Ty::Heap(inner) => {
-                        walk.step(meter, || Step::Visit(inner))?;
-                    }
-                    Ty::Map(key, item) => {
-                        walk.step(meter, || Step::Merge {
-                            count: 2,
-                            direct: false,
-                        })?;
-                        walk.step(meter, || Step::Visit(item))?;
-                        walk.step(meter, || Step::Visit(key))?;
-                    }
-                    Ty::Tuple(parts) => {
-                        walk.step(meter, || Step::Merge {
-                            count: parts.len(),
-                            direct: false,
-                        })?;
-                        for part in parts.iter().rev() {
-                            walk.step(meter, || Step::Visit(part))?;
-                        }
-                    }
-                    Ty::Struct(id, args) => {
-                        if world.struct_info(*id).resource {
-                            walk.value(meter, Formula::new(true, meter)?)?;
-                        } else {
-                            walk.expand(&self.structs[id.0 as usize], args, meter)?;
-                        }
-                    }
-                    Ty::Enum(id, args) => {
-                        walk.expand(&self.enums[id.0 as usize], args, meter)?;
-                    }
-                },
-            }
-        }
-        meter.work(3)?;
-        meter.poll()?;
-        assert_eq!(walk.values.len(), 1, "one formula per resource walk");
-        let formula = walk.values.pop().expect("a complete resource formula");
-        walk.prepare_drop(meter)?;
-        Ok(formula)
-    }
-}
-
-enum Step<'ty> {
-    Visit(&'ty Ty),
-    Merge { count: usize, direct: bool },
-}
-
-#[derive(Default)]
-struct Walk<'steps> {
-    steps: Vec<Step<'steps>>,
-    step_capacity: u64,
-    values: Vec<Formula>,
-    value_capacity: u64,
-}
-
-impl<'steps> Walk<'steps> {
-    fn step<M: Producer>(
-        &mut self,
-        meter: &M,
-        make: impl FnOnce() -> Step<'steps>,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        meter.nodes(1)?;
-        meter.grow(&mut self.steps, &mut self.step_capacity, 1)?;
-        meter.prepay_retirement(1)?;
-        let step = make();
-        meter.poll()?;
-        self.steps.push(step);
-        Ok(())
-    }
-
-    fn value<M: Producer>(&mut self, meter: &M, formula: Formula) -> Result<(), M::Error> {
-        meter.work(1)?;
-        meter.grow(&mut self.values, &mut self.value_capacity, 1)?;
-        self.values.push(formula);
-        Ok(())
-    }
-
-    fn expand<M: Producer>(
-        &mut self,
-        formula: &Formula,
-        args: &'steps [Ty],
-        meter: &M,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        let mut selected = 0;
-        for index in &formula.params {
-            meter.work(2)?;
-            if args.get(*index as usize).is_some() {
-                selected += 1;
-            }
-        }
-        self.step(meter, || Step::Merge {
-            count: selected,
-            direct: formula.always,
-        })?;
-        meter.work(1)?;
-        for index in formula.params.iter().rev() {
-            meter.work(1)?;
-            if let Some(ty) = args.get(*index as usize) {
-                self.step(meter, || Step::Visit(ty))?;
-            }
-        }
-        if formula.always {
-            self.value(meter, Formula::new(true, meter)?)?;
-        }
-        Ok(())
-    }
-
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        for _ in &self.steps {
-            meter.work(1)?;
-        }
-        for formula in &self.values {
-            formula.prepare_drop(meter)?;
-        }
-        meter.poll()
-    }
-}
 
 impl World {
     pub(in crate::check) fn refresh_shapes_and_trait_tables_in(
@@ -267,7 +28,10 @@ impl World {
         &mut self,
         meter: &M,
     ) -> Result<(), M::Error> {
-        let next = ResourceShapes::solve(self, meter)?;
+        let resources = Shapes::solve(self, Reach::Resource, meter)?;
+        let capabilities = Shapes::solve(self, Reach::Capability, meter)?;
+        let functions = Shapes::solve(self, Reach::Function, meter)?;
+        let unbounded = UnboundedShapes::new(self, meter)?;
         let mut owners = traits::OpaqueOwners::new(meter)?;
         for (module, opaque) in self
             .structs
@@ -282,9 +46,15 @@ impl World {
         }
         let mut trait_tables = traits::TableCache::settled(owners, meter)?;
         self.resource_shapes.prepare_drop(meter)?;
+        self.capability_shapes.prepare_drop(meter)?;
+        self.function_shapes.prepare_drop(meter)?;
+        self.unbounded_shapes.prepare_drop(meter)?;
         self.trait_tables.prepare_drop(meter)?;
         meter.poll()?;
-        self.resource_shapes = next;
+        self.resource_shapes = resources;
+        self.capability_shapes = capabilities;
+        self.function_shapes = functions;
+        self.unbounded_shapes = unbounded;
         std::mem::swap(&mut self.trait_tables, &mut trait_tables);
         Ok(())
     }
@@ -303,7 +73,7 @@ impl World {
     }
 
     pub fn cleanup_params(&self, ty: &Ty) -> BTreeSet<u32> {
-        ordinary(self.cleanup_params_with(ty, &Ordinary))
+        ordinary(self.resource_params_with(ty, &Ordinary))
             .into_iter()
             .collect()
     }
@@ -313,7 +83,7 @@ impl World {
         budget: &dyn Budget,
         ty: &Ty,
     ) -> Result<Vec<u32>, CompilerError> {
-        self.cleanup_params_with(ty, &Controlled(budget))
+        self.resource_params_with(ty, &Controlled(budget))
     }
 
     pub(in crate::check) fn resolve_resource_cleanups_in(
@@ -341,32 +111,13 @@ impl World {
         bounds: &[TraitSet],
         meter: &M,
     ) -> Result<bool, M::Error> {
-        let formula = self.resource_shapes.of(self, ty, meter)?;
-        meter.work(1)?;
-        let mut holds = formula.always;
-        if !holds {
-            for index in &formula.params {
-                meter.work(2)?;
-                let mut copy = false;
-                if let Some(bounds) = bounds.get(*index as usize) {
-                    copy = bounds.contains_with(Trait::Copy, meter)?;
-                }
-                if !copy {
-                    holds = true;
-                    break;
-                }
+        self.reaches_with(Reach::Resource, ty, meter, |index| {
+            meter.work(1)?;
+            match bounds.get(index as usize) {
+                Some(bounds) => Ok(!bounds.contains_with(Trait::Copy, meter)?),
+                None => Ok(true),
             }
-        }
-        formula.prepare_drop(meter)?;
-        meter.poll()?;
-        Ok(holds)
-    }
-
-    fn cleanup_params_with<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Vec<u32>, M::Error> {
-        let formula = self.resource_shapes.of(self, ty, meter)?;
-        meter.work(1)?;
-        meter.poll()?;
-        formula.into_params(meter)
+        })
     }
 
     fn resolve_resource_cleanups_with<M: DeclarationPolicy>(
@@ -430,18 +181,6 @@ impl World {
         }
         Ok(None)
     }
-}
-
-fn settle<M: Producer>(slot: &mut Formula, next: Formula, meter: &M) -> Result<bool, M::Error> {
-    if slot.equal(&next, meter)? {
-        next.prepare_drop(meter)?;
-        return Ok(false);
-    }
-    slot.prepare_drop(meter)?;
-    meter.work(1)?;
-    meter.poll()?;
-    *slot = next;
-    Ok(true)
 }
 
 fn copyable_at(bounds: &[TraitSet], at: usize) -> bool {

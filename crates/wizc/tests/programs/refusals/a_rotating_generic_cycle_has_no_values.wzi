@@ -1,0 +1,10 @@
+// check-fail
+enum Void {}
+
+struct Rotate<A1, A2, A3, A4, A5, A6, A7, A8> {
+    //~^ ERROR unconstructible-type
+    empty: Rotate<A2, A3, A4, A5, A6, A7, A8, Void>
+    full: Rotate<A2, A3, A4, A5, A6, A7, A8, A1>
+}
+
+fn main() {}

@@ -186,6 +186,7 @@ declared compiler profile, so every tool gives the same answer under one profile
 | --- | ---: | --- |
 | Nesting of blocks, expressions, patterns, types and `if` chains, counting what encloses a construct | about 256 levels | `nesting-limit`, once per file; the rest of the file is still checked |
 | Nodes in one type, counted through bindings and call results, where a struct or enum is one node | 512 | `type-size-limit`, once per body; the type becomes a mark and the rest of the body is still checked |
+| Patterns of type arguments one struct or enum needs to decide whether it can hold a value ([chapter 3](03-types.md)), counted in rounds as [ADR-0227](../decisions/0227-inhabitation-is-a-program-limit.md) defines | 1,024 | `inhabitation-limit` on the declaration; no `unconstructible-type` is reported for that program |
 | Bytes in one source | 134,217,728 | `compiler-program-limit` |
 | Modules | 4,096 | `compiler-program-limit` |
 | Import edges | 65,536 | `compiler-program-limit` |

@@ -482,25 +482,23 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// The tuple a component primitive is called with, whose leading numbers name the declaration, the member and the method.
-    fn component_operands(&self, call: ExprId) -> Option<&'budget [ExprId]> {
+    /// What the wrappers' primitive `call` reaches, as lowering recorded it; `None` for a call written by hand, which is refused.
+    fn foreign_call(&self, call: ExprId) -> Option<(ast::ForeignCall, &'budget ast::ForeignDef)> {
         let ast = self.ast;
-        let ast::ExprKind::Call { args, .. } = &ast.expr(call).kind else {
+        let span = ast.expr(call).span;
+        if !ast.is_wrapped_span(span) {
             return None;
-        };
-        match &ast.expr(args.first()?.value).kind {
-            ast::ExprKind::Tuple(items) => Some(items),
-            _ => None,
         }
-    }
-
-    fn component_number(&self, operands: &[ExprId], at: usize) -> Option<u32> {
-        match operands.get(at).map(|item| &self.ast.expr(*item).kind) {
-            Some(ast::ExprKind::Int(exact)) if !exact.is_negative() => {
-                u32::try_from(exact.magnitude()).ok()
-            }
+        let reach = ast.foreign_call(span);
+        let def = reach.and_then(|reach| match ast.items.get(reach.item as usize) {
+            Some(ast::Item::Foreign(def)) => Some(def),
             _ => None,
-        }
+        });
+        assert!(
+            def.is_some(),
+            "every primitive call in a foreign declaration's wrappers names the declaration it reaches"
+        );
+        reach.zip(def)
     }
 
     /// The effects a foreign declaration writes in a `uses` row, which a call through it exercises.
@@ -511,7 +509,10 @@ impl<'budget> Walk<'budget> {
     ) -> Result<(), CompilerError> {
         for path in &uses.effects {
             self.budget.work(1)?;
-            let Some(effect) = self.world.effects.lookup_in(self.budget, &path.text())? else {
+            let Some(effect) = self
+                .world
+                .resolve_effect_path_in(self.budget, self.module, path)?
+            else {
                 continue;
             };
             found.ground.insert_in(self.budget, effect)?;
@@ -542,22 +543,7 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         self.budget.work(4)?;
-        let ast = self.ast;
-        let operands = self.component_operands(call);
-        let item = operands
-            .and_then(|operands| self.component_number(operands, 0))
-            .or_else(|| {
-                // A component without imports instantiates with the bare number.
-                match &ast.expr(call).kind {
-                    ast::ExprKind::Call { args, .. } => match &ast.expr(args.first()?.value).kind {
-                        ast::ExprKind::Int(exact) => u32::try_from(exact.magnitude()).ok(),
-                        _ => None,
-                    },
-                    _ => None,
-                }
-            });
-        let Some(ast::Item::Foreign(def)) = item.and_then(|item| ast.items.get(item as usize))
-        else {
+        let Some((reach, def)) = self.foreign_call(call) else {
             return Ok(());
         };
         for import in def
@@ -569,40 +555,13 @@ impl<'budget> Walk<'budget> {
                 self.absorb_uses(uses, found)?;
             }
         }
-        let module = self
-            .scopes
-            .first()
-            .and_then(|scope| scope.fn_id)
-            .map(|id| self.world.fn_info(id).module);
-        let (Some(module), Some(item), Ok(own)) = (module, item, u32::try_from(def.members.len()))
-        else {
-            return Ok(());
-        };
-        let number = |at: usize| operands.and_then(|operands| self.component_number(operands, at));
-        // The instance is the declaration's own slot, one past its members; closing a resource is that resource's member.
-        let reach = match kind {
-            world::Builtin::ComponentInstantiate => Some((own, None)),
-            world::Builtin::ComponentClose => {
-                number(1).map(|closed| (closed.checked_sub(1).unwrap_or(own), None))
-            }
-            _ => number(1)
-                .zip(number(2))
-                .map(|(member, method)| (member, method.checked_sub(1))),
-        };
-        if let Some((member, method)) = reach {
-            found.evidence.insert_in(
-                self.budget,
-                EvidenceEntry {
-                    class: EvidenceClass::ComponentEnforced,
-                    via: ForeignId {
-                        module: module.0,
-                        item,
-                        member,
-                        method,
-                    },
-                },
-            )?;
-        }
+        found.evidence.insert_in(
+            self.budget,
+            EvidenceEntry {
+                class: EvidenceClass::ComponentEnforced,
+                via: self.foreign_id(reach),
+            },
+        )?;
         Ok(())
     }
 
@@ -617,27 +576,12 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         self.budget.work(4)?;
-        let operands = self.component_operands(call);
-        let module = self
-            .scopes
-            .first()
-            .and_then(|scope| scope.fn_id)
-            .map(|id| self.world.fn_info(id).module);
-        let (Some(operands), Some(module)) = (operands, module) else {
-            return Ok(());
-        };
-        let (Some(item), Some(member)) = (
-            self.component_number(operands, 0),
-            self.component_number(operands, 1),
-        ) else {
-            return Ok(());
-        };
-        let Some(ast::Item::Foreign(def)) = self.ast.items.get(item as usize) else {
+        let Some((reach, def)) = self.foreign_call(call) else {
             return Ok(());
         };
         if let Some(uses) = def
             .members
-            .get(member as usize)
+            .get(reach.member as usize)
             .and_then(|member| member.uses.as_ref())
         {
             self.absorb_uses(uses, found)?;
@@ -646,15 +590,19 @@ impl<'budget> Walk<'budget> {
             self.budget,
             EvidenceEntry {
                 class: binding_class(def),
-                via: ForeignId {
-                    module: module.0,
-                    item,
-                    member,
-                    method: None,
-                },
+                via: self.foreign_id(reach),
             },
         )?;
         Ok(())
+    }
+
+    fn foreign_id(&self, reach: ast::ForeignCall) -> ForeignId {
+        ForeignId {
+            module: self.module.0,
+            item: reach.item,
+            member: reach.member,
+            method: reach.method,
+        }
     }
 
     pub(super) fn primitive_summary(
@@ -1082,7 +1030,6 @@ impl<'budget> Walk<'budget> {
         let crossing = Crossing {
             budget: self.budget,
             world,
-            module: self.module,
             ast: self.ast,
             tables: self.tables,
             bounds,

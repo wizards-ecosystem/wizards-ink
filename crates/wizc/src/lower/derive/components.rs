@@ -1,36 +1,36 @@
 //! The wrappers of every `component` declaration, as Wizzy source: the instance and each resource are linear, and each call is one primitive ([ADR-0196]).
 
 use crate::ast::{
-    EffectPath, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Param, TypeRefKind,
+    EffectPath, ForeignCall, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Param,
+    TypeRefKind,
 };
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
-use crate::foreign::contract::{describe, param_name};
+use crate::foreign::contract::{Spliced, SplicedMember, describe};
 use crate::foreign::declaration::{Declaration, Wit};
-use crate::span::Span;
+use crate::syntax::word::Word;
 
 use std::fmt::Write as _;
 
-use super::Writer;
+use super::{Blocks, Writer, fresh, parameter_names};
 
 pub(super) fn source(
     writer: &mut Writer<'_, '_>,
     module: &Module,
     diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<(usize, usize, Span)>, CompilerError> {
+) -> Result<Blocks, CompilerError> {
     let mut blocks = Vec::new();
     for (item, def) in module.items.iter().enumerate() {
         writer.meter.work(1)?;
         let crate::ast::Item::Foreign(def) = def else {
             continue;
         };
-        if def.kind != ForeignKind::Component
-            || !plain(def)
-            || !crate::foreign::contract::validate(def, module).is_empty()
-        {
+        if def.kind != ForeignKind::Component {
             continue;
         }
-        let Some(declaration) = Declaration::read(def, module) else {
+        let (Some(words), Some(declaration)) =
+            (Spliced::read(def, module), Declaration::read(def, module))
+        else {
             continue;
         };
         if let Some(finding) = misplaced_self(def, &declaration) {
@@ -38,24 +38,10 @@ pub(super) fn source(
             continue;
         }
         let from = writer.text.len();
-        component(writer, module, def, item as u32)?;
+        component(writer, module, (def, &words), item as u32)?;
         blocks.push((from, writer.text.len(), def.name.span));
     }
     Ok(blocks)
-}
-
-/// Whether every name the wrappers of `def` are written from is a plain word.
-pub(super) fn plain(def: &ForeignDef) -> bool {
-    let word = |text: &str| {
-        text.chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_')
-            && !text.is_empty()
-    };
-    word(&def.name.text)
-        && def.members.iter().all(|member| {
-            word(&member.name.text) && member.methods.iter().all(|m| word(&m.name.text))
-        })
-        && def.resources().all(|resource| word(resource.name))
 }
 
 fn misplaced_self(def: &ForeignDef, declaration: &Declaration) -> Option<Diagnostic> {
@@ -81,28 +67,16 @@ fn misplaced_self(def: &ForeignDef, declaration: &Declaration) -> Option<Diagnos
     None
 }
 
-pub(super) fn camel(name: &str) -> String {
-    name.split('_')
-        .map(|part| {
-            let mut characters = part.chars();
-            characters
-                .next()
-                .map(|first| first.to_ascii_uppercase().to_string() + characters.as_str())
-                .unwrap_or_default()
-        })
-        .collect()
-}
-
 fn component(
     writer: &mut Writer<'_, '_>,
     module: &Module,
-    def: &ForeignDef,
+    (def, words): (&ForeignDef, &Spliced),
     item: u32,
 ) -> Result<(), CompilerError> {
-    let name = &def.name.text;
-    let kind = camel(name);
+    let name = &words.name;
+    let kind = &words.kind;
     let public = if def.public { "pub " } else { "" };
-    let instance = format!("{kind}Instance");
+    let instance = &words.instance;
     writer.format_line(0, format_args!("{public}struct {kind} {{"))?;
     writer.line(1, "tag: Int")?;
     writer.line(0, "}")?;
@@ -111,27 +85,45 @@ fn component(
     writer.format_line(0, format_args!("{sealed}resource {instance} {{"))?;
     writer.line(1, "id: Int")?;
     writer.line(0, "}")?;
-    instantiate(writer, module, def, &kind, &instance, item)?;
+    // The instance is the declaration's own slot, one past its members.
+    let own = u32::try_from(def.members.len()).map_err(|_| writer.meter.overflow_error())?;
+    instantiate(writer, module, (def, words), (item, own))?;
     writer.format_line(0, format_args!("{public}fn close(instance: {instance}) {{"))?;
     writer.line(1, "match instance {")?;
-    writer.format_line(
-        2,
-        format_args!("{instance}(id: id) => component_close(({item}, 0, id))"),
-    )?;
+    let before = writer.format(format_args!("{instance}(id: id) => "))?;
+    let call = writer.format(format_args!("component_close(({item}, 0, id))"))?;
+    let reach = ForeignCall {
+        item,
+        member: own,
+        method: None,
+    };
+    writer.call_line(2, &before, &call, reach)?;
     writer.line(1, "}")?;
     writer.line(0, "}")?;
-    for (at, member) in def.members.iter().enumerate() {
+    for (at, (member, spliced)) in def.members.iter().zip(&words.members).enumerate() {
         match member.kind {
             MemberKind::Resource => {
-                resource(writer, module, member, item, at, (public, sealed))?;
+                resource(
+                    writer,
+                    module,
+                    (member, spliced),
+                    (item, at),
+                    (public, sealed),
+                )?;
             }
             MemberKind::Fn => {
                 let function = Wrapped {
                     module,
                     member,
+                    name: &spliced.name,
                     public,
-                    instance: Some(&instance),
-                    call: format!("{item}, {at}, 0, instance.id"),
+                    instance: Some(instance),
+                    slot: (item, at, 0),
+                    reach: ForeignCall {
+                        item,
+                        member: u32::try_from(at).map_err(|_| writer.meter.overflow_error())?,
+                        method: None,
+                    },
                 };
                 function.write(writer)?;
             }
@@ -144,37 +136,47 @@ fn component(
 fn instantiate(
     writer: &mut Writer<'_, '_>,
     module: &Module,
-    def: &ForeignDef,
-    kind: &str,
-    instance: &str,
-    item: u32,
+    (def, words): (&ForeignDef, &Spliced),
+    (item, own): (u32, u32),
 ) -> Result<(), CompilerError> {
     let public = if def.public { "pub " } else { "" };
-    let imports: Vec<&ForeignMember> = def
+    let (kind, instance) = (&words.kind, &words.instance);
+    let imports: Vec<(&ForeignMember, &SplicedMember)> = def
         .members
         .iter()
-        .filter(|member| member.kind == MemberKind::Import)
+        .zip(&words.members)
+        .filter(|(member, _)| member.kind == MemberKind::Import)
         .collect();
-    let mut params = format!("_component: {kind}");
+    let mut taken: Vec<String> = imports
+        .iter()
+        .map(|(_, spliced)| spliced.name.to_string())
+        .collect();
+    let receiver = fresh(&mut taken, "_component");
+    let id = fresh(&mut taken, "id");
+    let mut params = format!("{receiver}: {kind}");
     let mut operands = format!("{item}");
-    for import in &imports {
-        let holder = format!("{kind}{}Import", camel(&import.name.text));
+    for (import, spliced) in &imports {
+        let holder = &spliced.holder;
         let callable = callable(module, import);
         writer.format_line(0, format_args!("{public}struct {holder} {{"))?;
         writer.format_line(1, format_args!("call: {callable}"))?;
         writer.line(0, "}")?;
-        let _ = write!(params, ", {}: {callable}", import.name.text);
-        let _ = write!(operands, ", {holder}(call: {})", import.name.text);
+        let _ = write!(params, ", {}: {callable}", spliced.name);
+        let _ = write!(operands, ", {holder}(call: {})", spliced.name);
     }
     writer.format_line(
         0,
         format_args!("{public}fn instantiate({params}) -> {instance} {{"),
     )?;
-    writer.format_line(
-        1,
-        format_args!("let id: Int = component_instantiate(({operands}))"),
-    )?;
-    writer.format_line(1, format_args!("{instance}(id: id)"))?;
+    let call = writer.format(format_args!("component_instantiate(({operands}))"))?;
+    let reach = ForeignCall {
+        item,
+        member: own,
+        method: None,
+    };
+    let before = writer.format(format_args!("let {id}: Int = "))?;
+    writer.call_line(1, &before, &call, reach)?;
+    writer.format_line(1, format_args!("{instance}(id: {id})"))?;
     writer.line(0, "}")
 }
 
@@ -200,37 +202,47 @@ fn callable(module: &Module, import: &ForeignMember) -> String {
 fn resource(
     writer: &mut Writer<'_, '_>,
     module: &Module,
-    member: &ForeignMember,
-    item: u32,
-    index: usize,
+    (member, spliced): (&ForeignMember, &SplicedMember),
+    (item, index): (u32, usize),
     (public, sealed): (&str, &str),
 ) -> Result<(), CompilerError> {
-    let name = &member.name.text;
+    let name = &spliced.name;
     writer.format_line(0, format_args!("{sealed}resource {name} {{"))?;
     writer.line(1, "handle: Int")?;
     writer.line(0, "}")?;
     writer.format_line(0, format_args!("{public}fn close(owner: {name}) {{"))?;
     writer.line(1, "match owner {")?;
-    writer.format_line(
-        2,
-        format_args!(
-            "{name}(handle: handle) => component_close(({item}, {}, handle))",
-            index + 1
-        ),
-    )?;
+    let member_at = u32::try_from(index).map_err(|_| writer.meter.overflow_error())?;
+    let before = writer.format(format_args!("{name}(handle: handle) => "))?;
+    let call = writer.format(format_args!(
+        "component_close(({item}, {}, handle))",
+        index + 1
+    ))?;
+    let reach = ForeignCall {
+        item,
+        member: member_at,
+        method: None,
+    };
+    writer.call_line(2, &before, &call, reach)?;
     writer.line(1, "}")?;
     writer.line(0, "}")?;
-    for (method_index, method) in member.methods.iter().enumerate() {
+    for (method_index, (method, method_name)) in
+        member.methods.iter().zip(&spliced.methods).enumerate()
+    {
         let function = Wrapped {
             module,
             member: method,
+            name: method_name,
             public,
             instance: None,
-            call: format!(
-                "{item}, {index}, {}, {}.handle",
-                method_index + 1,
-                param_text(module, &method.params[0], 0).1
-            ),
+            slot: (item, index, method_index + 1),
+            reach: ForeignCall {
+                item,
+                member: member_at,
+                method: Some(
+                    u32::try_from(method_index).map_err(|_| writer.meter.overflow_error())?,
+                ),
+            },
         };
         function.write(writer)?;
     }
@@ -240,33 +252,49 @@ fn resource(
 struct Wrapped<'wrapped> {
     module: &'wrapped Module,
     member: &'wrapped ForeignMember,
+    name: &'wrapped Word,
     public: &'wrapped str,
-    instance: Option<&'wrapped str>,
-    call: String,
+    instance: Option<&'wrapped Word>,
+    /// The declaration, the member, and the method from 1 or 0 for a function.
+    slot: (u32, usize, usize),
+    reach: ForeignCall,
 }
 
 impl Wrapped<'_> {
     fn write(&self, writer: &mut Writer<'_, '_>) -> Result<(), CompilerError> {
-        let name = &self.member.name.text;
+        let name = self.name;
         let skip = usize::from(self.instance.is_none());
+        let mut taken = Vec::new();
+        let receiver = self.instance.map(|_| "instance");
+        let (receiver, arguments) =
+            parameter_names(self.module, &self.member.params, receiver, &mut taken);
         let mut params = String::new();
-        if let Some(instance) = self.instance {
-            let _ = write!(params, "instance: read {instance}");
+        let (item, at, method) = self.slot;
+        let mut call = String::new();
+        if let (Some(instance), Some(receiver)) = (self.instance, &receiver) {
+            let _ = write!(params, "{receiver}: read {instance}");
+            let _ = write!(call, "{item}, {at}, 0, {receiver}.id");
+        } else if let Some(first) = arguments.first() {
+            let _ = write!(call, "{item}, {at}, {method}, {first}.handle");
         }
         let mut operands = String::new();
         let mut consumed = Vec::new();
-        for (index, param) in self.member.params.iter().enumerate() {
-            let (declared, argument) = param_text(self.module, param, index);
+        for (index, (param, argument)) in self.member.params.iter().zip(arguments).enumerate() {
+            let mode = if param.read { "read " } else { "" };
             if !params.is_empty() {
                 params.push_str(", ");
             }
-            params.push_str(&declared);
+            let _ = write!(
+                params,
+                "{argument}: {mode}{}",
+                describe(self.module, param.ty)
+            );
             if index < skip {
                 continue;
             }
             let resource = is_resource(self.module, param);
             if resource && !param.read {
-                let bound = format!("{argument}_handle");
+                let bound = fresh(&mut taken, &format!("{argument}_handle"));
                 let _ = write!(operands, ", {bound}");
                 consumed.push((argument, bound, describe(self.module, param.ty)));
             } else if resource {
@@ -293,19 +321,17 @@ impl Wrapped<'_> {
             writer.format_line(depth + 1, format_args!("{ty}(handle: {bound}) => {{"))?;
             depth += 2;
         }
-        let call = &self.call;
+        let primitive = writer.format(format_args!("component_call(({call}{operands}))"))?;
         if returned_resource.is_some() {
-            writer.format_line(
-                depth,
-                format_args!("let handle: Int = component_call(({call}{operands}))"),
-            )?;
-            writer.format_line(depth, format_args!("{result_type}(handle: handle)"))?;
+            let handle = fresh(&mut taken, "handle");
+            let before = writer.format(format_args!("let {handle}: Int = "))?;
+            writer.call_line(depth, &before, &primitive, self.reach)?;
+            writer.format_line(depth, format_args!("{result_type}(handle: {handle})"))?;
         } else {
-            writer.format_line(
-                depth,
-                format_args!("let result: {result_type} = component_call(({call}{operands}))"),
-            )?;
-            writer.line(depth, "result")?;
+            let result = fresh(&mut taken, "result");
+            let before = writer.format(format_args!("let {result}: {result_type} = "))?;
+            writer.call_line(depth, &before, &primitive, self.reach)?;
+            writer.line(depth, &result)?;
         }
         for _ in &consumed {
             depth -= 2;
@@ -314,16 +340,6 @@ impl Wrapped<'_> {
         }
         writer.line(0, "}")
     }
-}
-
-fn param_text(module: &Module, param: &Param, index: usize) -> (String, String) {
-    let name = param_name(module, param)
-        .map_or_else(|| format!("argument{index}"), |name| name.text.clone());
-    let mode = if param.read { "read " } else { "" };
-    (
-        format!("{name}: {mode}{}", describe(module, param.ty)),
-        name,
-    )
 }
 
 fn is_resource(module: &Module, param: &Param) -> bool {

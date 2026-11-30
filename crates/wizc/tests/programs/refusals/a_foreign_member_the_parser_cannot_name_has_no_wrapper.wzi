@@ -1,0 +1,24 @@
+// check-fail
+pub enum CellError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> CellError {
+    CellError.Failed(code)
+}
+
+binding cells from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+
+    fn () -> Int64 //~ ERROR expected
+        symbol "cell_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn main() {}

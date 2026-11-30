@@ -1,7 +1,6 @@
-//! Which types can hold a value at all: a fixed point over monotone boolean functions
-//! of a definition's parameters, kept as minimal DNF ([spec/03](../../../../docs/spec/03-types.md)).
+//! Which types can hold a value at all: least and greatest fixed points of each declaration
+//! at the argument patterns declarations apply each other at ([spec/03](../../../../docs/spec/03-types.md)).
 
-mod formula;
 mod table;
 
 use crate::compiler_control::budget::Budget;
@@ -16,10 +15,10 @@ use super::infer::TableStorage;
 use super::plan_walk::user_module_index;
 use super::transaction::retire::{admit, prepare_diagnostic, push_diagnostic_fixit};
 use super::world::{STD_MODULES, World};
-use formula::Formula;
 use table::{Seed, Table};
 
-const MAX_CLAUSES: usize = 32;
+/// The argument patterns one declaration's inhabitation may reach, a program limit (spec chapter 9).
+pub const MAX_INHABITATION_POINTS: usize = 1_024;
 
 trait DiagnosticSlots {
     fn len(&self) -> usize;
@@ -100,13 +99,21 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    // Minimal DNF is canonical for monotone functions, so iteration from false terminates.
     // From true a cycle reads as inhabited: uninhabited both ways has another cause, not ours.
     let least = Table::solve(budget, world, Seed::Never)?;
+    if least.over() {
+        report_limit(budget, world, diagnostics, storage, &least)?;
+        return least.prepare_drop(budget);
+    }
     let greatest = Table::solve(budget, world, Seed::Always)?;
+    if greatest.over() {
+        report_limit(budget, world, diagnostics, storage, &greatest)?;
+        least.prepare_drop(budget)?;
+        return greatest.prepare_drop(budget);
+    }
     for index in 0..world.structs.len() {
         budget.work(1)?;
-        if !blames_recursion(budget, &least.structs[index], &greatest.structs[index])? {
+        if !blames_recursion(&least, &greatest, true, index) {
             continue;
         }
         let info = &world.structs[index];
@@ -116,6 +123,7 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
         let name = &info.name;
         emit(
             budget,
+            "unconstructible-type",
             diagnostics.diagnostics_mut(slot),
             &storage[slot],
             info.name_span,
@@ -127,7 +135,7 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     }
     for index in 0..world.enums.len() {
         budget.work(1)?;
-        if !blames_recursion(budget, &least.enums[index], &greatest.enums[index])? {
+        if !blames_recursion(&least, &greatest, false, index) {
             continue;
         }
         let info = &world.enums[index];
@@ -137,6 +145,7 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
         let name = &info.name;
         emit(
             budget,
+            "unconstructible-type",
             diagnostics.diagnostics_mut(slot),
             &storage[slot],
             info.name_span,
@@ -153,23 +162,57 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     budget.poll()
 }
 
-fn blames_recursion(
+/// The declarations that need more argument patterns than the limit, where the check stops.
+fn report_limit<D: DiagnosticSlots + ?Sized>(
     budget: &dyn Budget,
-    least: &Formula,
-    greatest: &Formula,
-) -> Result<bool, CompilerError> {
-    Ok(least.is_never(budget)? && !greatest.is_never(budget)?)
+    world: &World,
+    diagnostics: &mut D,
+    storage: &[TableStorage],
+    table: &Table,
+) -> Result<(), CompilerError> {
+    for (is_struct, index) in table.past_limit() {
+        budget.work(1)?;
+        let (module, name, span) = if is_struct {
+            let info = &world.structs[index];
+            (info.module, &info.name, info.name_span)
+        } else {
+            let info = &world.enums[index];
+            (info.module, &info.name, info.name_span)
+        };
+        let Some(slot) = user_module_index(budget, module, diagnostics.len())? else {
+            continue;
+        };
+        emit(
+            budget,
+            "inhabitation-limit",
+            diagnostics.diagnostics_mut(slot),
+            &storage[slot],
+            span,
+            format_args!(
+                "whether `{name}` can hold a value depends on more than {MAX_INHABITATION_POINTS} patterns of its type arguments, the limit for one declaration"
+            ),
+            format_args!(
+                "pass fewer type parameters on to `{name}` in its own fields, in a different order each time"
+            ),
+        )?;
+    }
+    budget.poll()
+}
+
+fn blames_recursion(least: &Table, greatest: &Table, is_struct: bool, index: usize) -> bool {
+    !least.inhabited(is_struct, index) && greatest.inhabited(is_struct, index)
 }
 
 fn emit(
     budget: &dyn Budget,
+    code: &'static str,
     diagnostics: &mut Vec<Diagnostic>,
     storage: &TableStorage,
     span: Span,
     message: std::fmt::Arguments<'_>,
     fixit: std::fmt::Arguments<'_>,
 ) -> Result<(), CompilerError> {
-    let producer = prepare_diagnostic(budget, Severity::Error, "unconstructible-type", span)?;
+    let producer = prepare_diagnostic(budget, Severity::Error, code, span)?;
     let prepared = storage.prepare_diagnostic(budget, diagnostics)?;
     let edits = new_edits(budget)?;
     let mut diagnostic = producer.create(message)?;

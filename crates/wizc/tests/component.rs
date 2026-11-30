@@ -144,7 +144,7 @@ const DECLARATION: &str = r#"
 component formatter from "formatter.wasm" {
     world "wizzy:plugin/formatter"
     import log(line: String) uses io
-    fn echo(text: String) -> String
+    fn echo(instance: String) -> String
     fn echo_bytes(data: Bytes) -> Bytes
     fn sum(items: List<Uint32>) -> Uint64
     fn half(value: Option<Int32>) -> Option<Int32>
@@ -154,6 +154,7 @@ component formatter from "formatter.wasm" {
     }
     fn open(width: Int32) -> Session
     fn finish(s: Session) -> Int32
+    fn finish_with(s: Session, s_handle: Int32) -> Int32
     fn explode()
     fn spin()
 }
@@ -185,6 +186,8 @@ fn main() uses io {
     print("{plugin.finish(session)}")
     let other = plugin.open(5)
     print("{other.width()}")
+    print("{plugin.finish_with(plugin.open(3), 42)}")
+    print(plugin.echo("named instance"))
 }
 "#,
         ),
@@ -202,6 +205,9 @@ fn main() uses io {
             "log closed",
             "7",
             "5",
+            "log closed",
+            "42",
+            "named instance",
             "log closed",
         ],
         "one close for each session: the finished one inside `finish`, the other at scope end"

@@ -3,53 +3,34 @@
 use std::fmt::Write as _;
 
 use crate::ast::{
-    EffectPath, ForeignDef, ForeignKind, ForeignMember, Item, Module, TypeId, TypeRefKind,
+    EffectPath, ForeignCall, ForeignDef, ForeignKind, ForeignMember, Item, Module, TypeId,
+    TypeRefKind,
 };
 use crate::compiler_control::CompilerError;
-use crate::diagnostics::Diagnostic;
 use crate::foreign::binding::{Binding, Returns};
-use crate::foreign::contract::{describe, param_name};
-use crate::span::Span;
+use crate::foreign::contract::{Spliced, describe};
 
-use super::Writer;
-use super::components::{camel, plain};
+use super::{Blocks, Writer, fresh, parameter_names};
 
 pub(super) fn source(
     writer: &mut Writer<'_, '_>,
     module: &Module,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> Result<Vec<(usize, usize, Span)>, CompilerError> {
+) -> Result<Blocks, CompilerError> {
     let mut blocks = Vec::new();
     for (item, def) in module.items.iter().enumerate() {
         writer.meter.work(1)?;
         let Item::Foreign(def) = def else {
             continue;
         };
-        if def.kind != ForeignKind::Binding || !plain(def) {
+        if def.kind != ForeignKind::Binding {
             continue;
         }
-        let reserved = def
-            .members
-            .iter()
-            .map(|member| &member.name)
-            .chain(std::iter::once(&def.name))
-            .find(|name| crate::syntax::token::keyword(&name.text).is_some());
-        if let Some(name) = reserved {
-            diagnostics.push(Diagnostic::error(
-                "reserved-word",
-                name.span,
-                format!(
-                    "`{}` is reserved, and a binding's functions are Wizzy functions named by it",
-                    name.text
-                ),
-            ));
-            continue;
-        }
-        let Some(binding) = Binding::read(def, module) else {
+        let (Some(binding), Some(words)) = (Binding::read(def, module), Spliced::read(def, module))
+        else {
             continue;
         };
         let from = writer.text.len();
-        wrap(writer, module, def, &binding, item as u32)?;
+        wrap(writer, module, (def, &binding, &words), item as u32)?;
         blocks.push((from, writer.text.len(), def.name.span));
     }
     Ok(blocks)
@@ -58,20 +39,18 @@ pub(super) fn source(
 fn wrap(
     writer: &mut Writer<'_, '_>,
     module: &Module,
-    def: &ForeignDef,
-    binding: &Binding,
+    (def, binding, words): (&ForeignDef, &Binding, &Spliced),
     item: u32,
 ) -> Result<(), CompilerError> {
-    let name = &def.name.text;
-    let kind = camel(name);
+    let name = &words.name;
+    let kind = &words.kind;
     let public = if def.public { "pub " } else { "" };
     let sealed = if def.public { "pub opaque " } else { "" };
     writer.format_line(0, format_args!("{public}struct {kind} {{"))?;
     writer.line(1, "tag: Int")?;
     writer.line(0, "}")?;
     writer.format_line(0, format_args!("{public}let {name} = {kind}(tag: 0)"))?;
-    for (index, resource) in binding.resources.iter().enumerate() {
-        let name = &resource.name;
+    for (index, name) in words.resources.iter().enumerate() {
         let at = def.members.len() + index;
         writer.format_line(0, format_args!("{sealed}resource {name} {{"))?;
         writer.line(1, "handle: Int")?;
@@ -84,10 +63,13 @@ fn wrap(
         writer.format_line(3, format_args!("if {simulated} {{"))?;
         writer.line(4, "()")?;
         writer.line(3, "} else {")?;
-        writer.format_line(
-            4,
-            format_args!("let _status: Int = native_call({operands})"),
-        )?;
+        let call = format!("native_call({operands})");
+        let reach = ForeignCall {
+            item,
+            member: u32::try_from(at).map_err(|_| writer.meter.overflow_error())?,
+            method: None,
+        };
+        writer.call_line(4, "let _status: Int = ", &call, reach)?;
         writer.line(4, "()")?;
         writer.line(3, "}")?;
         writer.line(2, "}")?;
@@ -98,11 +80,10 @@ fn wrap(
         function(
             writer,
             module,
-            def,
-            binding,
+            (def, binding, words),
             member,
             (item, at as u32),
-            (&kind, public),
+            public,
         )?;
     }
     Ok(())
@@ -111,15 +92,21 @@ fn wrap(
 fn function(
     writer: &mut Writer<'_, '_>,
     module: &Module,
-    def: &ForeignDef,
-    binding: &Binding,
+    (def, binding, words): (&ForeignDef, &Binding, &Spliced),
     member: &ForeignMember,
     (item, at): (u32, u32),
-    (kind, public): (&str, &str),
+    public: &str,
 ) -> Result<(), CompilerError> {
     let contract = &binding.functions[at as usize];
-    let name = &member.name.text;
-    let mut params = format!("_binding: read {kind}");
+    let kind = &words.kind;
+    let spliced = &words.members[at as usize];
+    let name = &spliced.name;
+    let failure = from_code(module, def);
+    let mut taken = reached(words, &failure);
+    let (receiver, arguments) =
+        parameter_names(module, &member.params, Some("_binding"), &mut taken);
+    let receiver = receiver.unwrap_or_default();
+    let mut params = format!("{receiver}: read {kind}");
     let mut operands = format!("{item}, {at}");
     let mut passed = Vec::new();
     let mut rows: Vec<String> = member
@@ -128,9 +115,7 @@ fn function(
         .flat_map(|uses| uses.effects.iter().map(EffectPath::text))
         .collect();
     let mut views = Vec::new();
-    for (index, param) in member.params.iter().enumerate() {
-        let argument = param_name(module, param)
-            .map_or_else(|| format!("argument{index}"), |name| name.text.clone());
+    for (param, argument) in member.params.iter().zip(arguments) {
         let mode = if param.inout {
             "inout "
         } else if param.read {
@@ -141,7 +126,7 @@ fn function(
         let declared = type_text(module, param.ty, &mut rows);
         let _ = write!(params, ", {argument}: {mode}{declared}");
         if matches!(module.ty(param.ty).kind, TypeRefKind::Fn { .. }) {
-            let holder = format!("{kind}{}Callback", camel(name));
+            let holder = &spliced.holder;
             writer.format_line(0, format_args!("{public}struct {holder} {{"))?;
             writer.format_line(1, format_args!("call: {declared}"))?;
             writer.line(0, "}")?;
@@ -166,95 +151,136 @@ fn function(
             views.push(argument);
         }
     }
-    rows.sort();
-    rows.dedup();
-    let returns = member.return_type.map(|ty| describe(module, ty));
-    let signature = returns
-        .as_ref()
-        .map_or_else(String::new, |ty| format!(" -> {ty}"));
-    let uses = if rows.is_empty() {
-        String::new()
-    } else {
-        format!(" uses {}", rows.join(", "))
-    };
-    writer.format_line(
-        0,
-        format_args!("{public}fn {name}({params}){signature}{uses} {{"),
-    )?;
-    let (raw, mapped) = result(module, def, binding, member, &contract.returns);
+    let tail = signature_tail(module, member, rows);
+    writer.format_line(0, format_args!("{public}fn {name}({params}){tail} {{"))?;
+    let raw = fresh(&mut taken, "raw");
+    let (raw_type, mapped) = result(module, words, member, &contract.returns, &raw, &failure);
+    let (bound, after) = bound_and_after(
+        (raw_type.as_str(), raw.as_str()),
+        &views,
+        &mut taken,
+        mapped,
+    );
+    let simulated_name = fresh(&mut taken, "_simulated");
     let call = format!("native_call(({operands}))");
-    let mut real = Vec::new();
-    if views.is_empty() {
-        real.push(format!("let raw: {raw} = {call}"));
-    } else {
-        let mut shape = raw.clone();
-        let mut pattern = "raw".to_string();
-        for index in 0..views.len() {
-            shape.push_str(", Bytes");
-            let _ = write!(pattern, ", region{index}");
+    let reach = ForeignCall {
+        item,
+        member: at,
+        method: None,
+    };
+    let real = |writer: &mut Writer<'_, '_>, indent: usize| -> Result<(), CompilerError> {
+        writer.call_line(indent, &bound, &call, reach)?;
+        for line in &after {
+            writer.line(indent, line)?;
         }
-        real.push(format!("let ({pattern}): ({shape}) = {call}"));
-        for (index, view) in views.iter().enumerate() {
-            real.push(format!("{view} = region{index}"));
-        }
-    }
-    real.push(mapped);
+        Ok(())
+    };
     let simulated = format!("native_twin(({operands}))");
-    if let Some(twin) = &binding.twin {
-        {
-            writer.format_line(1, format_args!("if {simulated} {{"))?;
-            writer.format_line(2, format_args!("{twin}.{name}({})", passed.join(", ")))?;
-            writer.line(1, "} else {")?;
-            for line in &real {
-                writer.line(2, line)?;
-            }
-            writer.line(1, "}")?;
-        }
+    if let Some(twin) = &words.twin {
+        writer.format_line(1, format_args!("if {simulated} {{"))?;
+        writer.format_line(2, format_args!("{twin}.{name}({})", passed.join(", ")))?;
+        writer.line(1, "} else {")?;
+        real(writer, 2)?;
+        writer.line(1, "}")?;
     } else {
-        writer.format_line(1, format_args!("let _simulated: Bool = {simulated}"))?;
-        for line in &real {
-            writer.line(1, line)?;
-        }
+        writer.format_line(1, format_args!("let {simulated_name}: Bool = {simulated}"))?;
+        real(writer, 1)?;
     }
     writer.line(0, "}")
 }
 
-/// The type the primitive hands back for the C result, and the expression that makes the function's result from it.
+/// What a binding function's signature says after its parameters: its result, and its `uses` row with each
+/// callback's effects.
+fn signature_tail(module: &Module, member: &ForeignMember, mut rows: Vec<String>) -> String {
+    rows.sort();
+    rows.dedup();
+    let mut tail = member
+        .return_type
+        .map_or_else(String::new, |ty| format!(" -> {}", describe(module, ty)));
+    if !rows.is_empty() {
+        let _ = write!(tail, " uses {}", rows.join(", "));
+    }
+    tail
+}
+
+/// The module names a binding function's body reaches: its twin and the head of its `from_code`.
+fn reached(words: &Spliced, from_code: &str) -> Vec<String> {
+    let mut names: Vec<String> = words.twin.iter().map(ToString::to_string).collect();
+    let head = from_code
+        .split_once('.')
+        .map_or(from_code, |(head, _)| head);
+    names.push(head.to_string());
+    names
+}
+
+/// What the line of the primitive call binds its result to, and the lines after it that write back each `inout` view,
+/// through a fresh region each, and make the result.
+fn bound_and_after(
+    (raw_type, raw): (&str, &str),
+    views: &[String],
+    taken: &mut Vec<String>,
+    mapped: String,
+) -> (String, Vec<String>) {
+    let regions: Vec<String> = (0..views.len())
+        .map(|index| fresh(taken, &format!("region{index}")))
+        .collect();
+    let bound = if views.is_empty() {
+        format!("let {raw}: {raw_type} = ")
+    } else {
+        let mut shape = raw_type.to_string();
+        let mut pattern = raw.to_string();
+        for region in &regions {
+            shape.push_str(", Bytes");
+            let _ = write!(pattern, ", {region}");
+        }
+        format!("let ({pattern}): ({shape}) = ")
+    };
+    let mut after: Vec<String> = views
+        .iter()
+        .zip(&regions)
+        .map(|(view, region)| format!("{view} = {region}"))
+        .collect();
+    after.push(mapped);
+    (bound, after)
+}
+
+/// The type the primitive hands back for the C result, bound to `raw`, and the expression that makes the function's
+/// result from it, where `from_code` makes an error.
 fn result(
     module: &Module,
-    def: &ForeignDef,
-    binding: &Binding,
+    words: &Spliced,
     member: &ForeignMember,
     returns: &Returns,
+    raw: &str,
+    from_code: &str,
 ) -> (String, String) {
     let declared = member.return_type.map(|ty| describe(module, ty));
-    let failure = || format!("{}(raw)", from_code(module, def));
     match returns {
         Returns::Value(_) => (
             declared.unwrap_or_else(|| "()".to_string()),
-            "raw".to_string(),
+            raw.to_string(),
         ),
         Returns::Status => (
             "Int".to_string(),
-            format!("if raw == 0 {{ Ok(()) }} else {{ Err({}) }}", failure()),
+            format!("if {raw} == 0 {{ Ok(()) }} else {{ Err({from_code}({raw})) }}"),
         ),
         Returns::SizeOrError => (
             "Int".to_string(),
-            format!("if raw < 0 {{ Err({}) }} else {{ Ok(raw) }}", failure()),
+            format!("if {raw} < 0 {{ Err({from_code}({raw})) }} else {{ Ok({raw}) }}"),
         ),
         Returns::Handle => {
             let handle = declared.unwrap_or_default();
-            ("Int".to_string(), format!("{handle}(handle: raw)"))
+            ("Int".to_string(), format!("{handle}(handle: {raw})"))
         }
         Returns::NullableHandle => {
             let handle = member
                 .return_type
                 .and_then(|ty| inner(module, ty))
-                .or_else(|| binding.resources.first().map(|r| r.name.clone()))
+                .or_else(|| words.resources.first().map(ToString::to_string))
                 .unwrap_or_default();
             (
                 "Int".to_string(),
-                format!("if raw == 0 {{ None }} else {{ Some({handle}(handle: raw)) }}"),
+                format!("if {raw} == 0 {{ None }} else {{ Some({handle}(handle: {raw})) }}"),
             )
         }
     }

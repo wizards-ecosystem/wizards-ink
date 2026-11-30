@@ -13,6 +13,7 @@ mod policy;
 mod receiver;
 mod register;
 mod resources;
+mod shapes;
 mod signatures;
 mod storage;
 mod type_lowering;
@@ -38,6 +39,7 @@ pub use conformances::{
 pub use declarations::key_of;
 pub use functions::FunctionSet;
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
+pub(super) use shapes::Reach;
 pub(super) use type_lowering::TypeLoweringScope;
 
 use std::collections::{HashMap, HashSet};
@@ -59,7 +61,7 @@ use crate::compiler_control::materialize::{RetirementPermit, reserve_next};
 use crate::span::Span;
 
 use materialize::prepare_ty_drop;
-use resources::ResourceShapes;
+use shapes::{Shapes, UnboundedShapes};
 use storage::{MapStorage, ModuleStorage, SetStorage, SiteStorage, WorldStorage};
 
 pub(super) struct RejectedSignature {
@@ -122,7 +124,10 @@ pub struct World {
     pub fs_error: EnumId,
     pub desc: EnumId,
     pub fault_kind: EnumId,
-    resource_shapes: ResourceShapes,
+    resource_shapes: Shapes,
+    capability_shapes: Shapes,
+    function_shapes: Shapes,
+    unbounded_shapes: UnboundedShapes,
     trait_tables: traits::TableCache,
     storage: WorldStorage,
 }
@@ -171,6 +176,9 @@ impl World {
         MapStorage::prepare_drop(meter, &self.prelude_values)?;
         MapStorage::prepare_drop(meter, &self.prelude_fns)?;
         self.resource_shapes.prepare_drop(meter)?;
+        self.capability_shapes.prepare_drop(meter)?;
+        self.function_shapes.prepare_drop(meter)?;
+        self.unbounded_shapes.prepare_drop(meter)?;
         self.trait_tables.prepare_drop(meter)?;
         WorldStorage::prepare_drop(meter)?;
         Ok(())
@@ -629,6 +637,8 @@ impl fmt::Debug for World {
             .field("desc", &self.desc)
             .field("fault_kind", &self.fault_kind)
             .field("resource_shapes", &self.resource_shapes)
+            .field("capability_shapes", &self.capability_shapes)
+            .field("function_shapes", &self.function_shapes)
             .finish_non_exhaustive()
     }
 }

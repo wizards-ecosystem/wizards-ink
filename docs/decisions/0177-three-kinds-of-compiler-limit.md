@@ -7,6 +7,7 @@
   several)
 - Closes: the question the [M1 declaration record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/milestone-declarations-2026-10-29.md)
   left open under G-024, whether the program cell records the check's bill and replays it on a hit
+- Extended by: [ADR-0227](0227-inhabitation-is-a-program-limit.md) (inhabitation patterns are a program limit)
 - Amended by: [ADR-0219](0219-a-request-meter-is-charged-in-thread-local-batches.md) (request
   meters are charged in thread-local batches; a stop raised on another thread is seen within one batch)
 

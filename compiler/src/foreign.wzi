@@ -5,12 +5,14 @@ import outline
 import parser
 import report
 import report.Diagnostic
+import token
 import token.TokenKind
 import tree
 import tree.NodeId
 import tree.NodeKind
 import view
 import view.Syntax
+import world
 
 struct Contract {
     s: Syntax
@@ -102,6 +104,18 @@ pub fn read(s: Syntax, node: NodeId) -> Foreign {
 
 /// What a foreign declaration's contract gets wrong, in the order stage 0 finds it.
 pub fn findings(s: Syntax, node: NodeId) -> List<Diagnostic> {
+    let (found, _) = checked(s, node)
+    found
+}
+
+/// Whether a declaration's wrappers can be written: its contract holds and every word they
+/// splice reads, an empty one the parser has already reported included.
+pub fn wrappable(s: Syntax, node: NodeId) -> Bool {
+    let (found, spliced) = checked(s, node)
+    found.len() == 0 && spliced
+}
+
+fn checked(s: Syntax, node: NodeId) -> (List<Diagnostic>, Bool) {
     var c = Contract(s, found: [])
     let def = read(s, node)
     if def.isolated {
@@ -109,7 +123,183 @@ pub fn findings(s: Syntax, node: NodeId) -> List<Diagnostic> {
     } else {
         binding(&c, def.name, def.clauses, def.members)
     }
-    c.found
+    let spliced = spliced(&c, def)
+    (c.found, spliced)
+}
+
+/// Whether `text` reads back as the one name it is: a letter or `_` first, then letters, digits
+/// and `_`, with a letter or digit somewhere, and no keyword.
+pub fn is_name(text: String) -> Bool {
+    let bytes = text.encode_utf8()
+    var named = false
+    for index in 0..bytes.len() {
+        let byte = bytes[index]
+        let letter = 0x61 <= byte <= 0x7a || 0x41 <= byte <= 0x5a
+        let digit = 0x30 <= byte <= 0x39
+        if !(letter || byte == 0x5f || index > 0 && digit) {
+            return false
+        }
+        named = named || letter || digit
+    }
+    named && !token.keywords().contains_key(bytes)
+}
+
+/// `snake_name` as `SnakeName`, the type a declaration's wrappers are named after.
+pub fn camel(name: String) -> String {
+    var parts = List<String>()
+    for part in name.split("_") {
+        let characters = part.chars()
+        if characters.len() > 0 {
+            parts.push(characters[0].to_upper())
+            for index in 1..characters.len() {
+                parts.push(characters[index])
+            }
+        }
+    }
+    parts.join("")
+}
+
+/// Whether every word the wrappers are written with names a Wizzy item, and the type named
+/// after the declaration is no built-in one.
+fn spliced(c: inout Contract, def: Foreign) -> Bool {
+    let name = def.name.text
+    var read = word(&c, name, def.name.start, def.name.end, false)
+    if is_name(name)
+        && (!is_name(camel(name)) || world.is_reserved_type_name(camel(name))) {
+        read = false
+        push(
+            &c,
+            "foreign-word",
+            def.name.start,
+            def.name.end,
+            "the wrappers of `{name}` name a type after it, and `{name}` gives no word for one that is not a built-in type",
+        )
+    }
+    if let Some(twin) = find_clause(def.clauses, "twin") {
+        match twin.words.get(0) {
+            Some(written) if written.text != "none" => {
+                read = word(&c, written.text, written.start, written.end, false) && read
+            }
+            Some(_) => {}
+            None => {
+                read = false
+            }
+        }
+    }
+    for clause in def.clauses {
+        if clause.key.text == "resource" {
+            if let Some(written) = clause.words.get(0) {
+                read = word(&c, written.text, written.start, written.end, true) && read
+            }
+        }
+    }
+    for member in def.members {
+        let (start, end) = (member.name.start, member.name.end)
+        read = word(&c, member.name.text, start, end, member.kind == Resource) && read
+        for method in member.methods {
+            let (start, end) = (method.name.start, method.name.end)
+            read = word(&c, method.name.text, start, end, false) && read
+        }
+    }
+    read && distinct_types(&c, def)
+}
+
+/// Whether the types the wrappers declare are distinct: the declaration's own, a component's
+/// instance, each resource, and the holder of each member that takes or imports a callable, in
+/// that order. One that repeats an earlier one is refused at the word it is named after.
+fn distinct_types(c: inout Contract, def: Foreign) -> Bool {
+    let s = c.s
+    let kind = camel(def.name.text)
+    var declared = [(kind, def.name.start, def.name.end)]
+    if def.isolated {
+        declared.push(("{kind}Instance", def.name.start, def.name.end))
+    }
+    for clause in def.clauses {
+        if clause.key.text == "resource" {
+            if let Some(written) = clause.words.get(0) {
+                declared.push((written.text, written.start, written.end))
+            }
+        }
+    }
+    let suffix = if def.isolated { "Import" } else { "Callback" }
+    for member in def.members {
+        let (start, end) = (member.name.start, member.name.end)
+        if member.kind == Resource {
+            declared.push((member.name.text, start, end))
+        }
+        let holds_callable = if def.isolated {
+            member.kind == Import
+        } else {
+            params(s, member.node).any(
+                fn(param) {
+                    match param_type(s, param) {
+                        Some(node) => s.tree.kind(node) == FnType
+                        None => false
+                    }
+                },
+            )
+        }
+        if holds_callable {
+            declared.push(("{kind}{camel(member.name.text)}{suffix}", start, end))
+        }
+    }
+    var distinct = true
+    for at in 0..declared.len() {
+        let (ty, start, end) = declared[at]
+        var repeated = false
+        for earlier in 0..at {
+            let (seen, _, _) = declared[earlier]
+            repeated = repeated || seen == ty
+        }
+        if repeated {
+            distinct = false
+            push(
+                &c,
+                "foreign-word",
+                start,
+                end,
+                "the wrappers of `{def.name.text}` would declare the type `{ty}` twice, and this word names the second",
+            )
+        }
+    }
+    distinct
+}
+
+/// Whether a word the wrappers splice reads: refused where it is written when it is no name, and
+/// a resource's when it names a built-in type. A word the parser could not read is empty and
+/// reported there.
+fn word(c: inout Contract, text: String, start: Int, end: Int, typed: Bool) -> Bool {
+    if text == "" {
+        return false
+    }
+    if token.keywords().contains_key(text.encode_utf8()) {
+        push(
+            &c,
+            "reserved-word",
+            start,
+            end,
+            "`{text}` is reserved, and a foreign declaration's wrappers are Wizzy items named by it",
+        )
+    } else if !is_name(text) {
+        push(
+            &c,
+            "foreign-word",
+            start,
+            end,
+            "`{text}` is no Wizzy name, and a foreign declaration's wrappers are Wizzy items named by it: write letters, digits and `_`, starting with a letter or `_`",
+        )
+    } else if typed && world.is_reserved_type_name(text) {
+        push(
+            &c,
+            "reserved-type-name",
+            start,
+            end,
+            "`{text}` is a built-in type, and a foreign resource is a Wizzy type named by it",
+        )
+    } else {
+        return true
+    }
+    false
 }
 
 /// The first word of the header clause `key`.

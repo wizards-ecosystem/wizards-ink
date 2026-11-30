@@ -1,0 +1,44 @@
+// check-fail
+pub effect ledger
+
+pub enum ClockError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> ClockError {
+    ClockError.Failed(code)
+}
+
+binding clock from "libclock" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error ClockError
+
+    fn ticks() -> Int64 uses ledger
+        symbol "clock_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+
+    fn tocks() -> Int64 uses io
+        symbol "clock_tocks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+pub fn read_ticks() -> Int64 {
+    //~^ ERROR missing-effect
+    clock.ticks()
+}
+
+pub fn read_tocks() -> Int64 {
+    //~^ ERROR missing-effect
+    clock.tocks()
+}
+
+fn main() uses io {
+    print("{read_tocks()}")
+}

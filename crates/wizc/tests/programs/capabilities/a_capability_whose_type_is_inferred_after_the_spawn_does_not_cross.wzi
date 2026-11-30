@@ -1,0 +1,23 @@
+// check-fail
+import std.io
+
+fn count<T>(value: T?) -> Int {
+    0
+}
+
+fn greet(console: io.Console) uses io {
+    io.print(console, "hello")
+}
+
+fn main(caps: Caps) uses io {
+    var held = None
+    scope {
+        let task = spawn count(held) //~ ERROR capability-crossing
+        print("{task.join()}")
+    }
+    held = Some(io.console(caps))
+    match held {
+        Some(console) => greet(console)
+        None => print("none")
+    }
+}

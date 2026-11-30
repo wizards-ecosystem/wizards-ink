@@ -1,0 +1,103 @@
+// run
+// rules: S-SPAWN
+import std.io
+
+struct S0<T> {
+    v: T
+}
+
+struct S1<T> {
+    a: S0<(T, Int)>
+    b: S0<(T, Bool)>
+}
+
+struct S2<T> {
+    a: S1<(T, Int)>
+    b: S1<(T, Bool)>
+}
+
+struct S3<T> {
+    a: S2<(T, Int)>
+    b: S2<(T, Bool)>
+}
+
+struct S4<T> {
+    a: S3<(T, Int)>
+    b: S3<(T, Bool)>
+}
+
+struct S5<T> {
+    a: S4<(T, Int)>
+    b: S4<(T, Bool)>
+}
+
+struct S6<T> {
+    a: S5<(T, Int)>
+    b: S5<(T, Bool)>
+}
+
+struct S7<T> {
+    a: S6<(T, Int)>
+    b: S6<(T, Bool)>
+}
+
+struct S8<T> {
+    a: S7<(T, Int)>
+    b: S7<(T, Bool)>
+}
+
+struct S9<T> {
+    a: S8<(T, Int)>
+    b: S8<(T, Bool)>
+}
+
+struct S10<T> {
+    a: S9<(T, Int)>
+    b: S9<(T, Bool)>
+}
+
+struct S11<T> {
+    a: S10<(T, Int)>
+    b: S10<(T, Bool)>
+}
+
+struct S12<T> {
+    a: S11<(T, Int)>
+    b: S11<(T, Bool)>
+}
+
+struct Wide {
+    console: Delegated<io.Console>
+    blowup: S12<Int>?
+    count: Int
+}
+
+struct Chain<T> {
+    value: T
+    next: Chain<String>?
+}
+
+fn speak(wide: Wide) uses io {
+    io.print(
+        receive(wide.console),
+        "a wide value crossed with its console delegated, count {wide.count}",
+    )
+}
+
+fn follow(chain: Chain<Int>) -> String {
+    match chain.next {
+        Some(next) => "{chain.value} then {next.value}"
+        None => "{chain.value}"
+    }
+}
+
+fn main(caps: Caps) uses io {
+    let wide = Wide(console: delegate(io.console(caps)), blowup: None, count: 3)
+    let chain = Chain(value: 1, next: Some(Chain(value: "two", next: None)))
+    scope {
+        let first = spawn speak(wide)
+        first.join()
+        let second = spawn follow(chain)
+        print(second.join())
+    }
+}

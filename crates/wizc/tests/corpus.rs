@@ -1495,3 +1495,32 @@ fn the_prelude_holds_itself_to_the_corpus_standard() {
         "the prelude is not in canonical format"
     );
 }
+
+// More fixes than any alignment window holds, around an error the file already had and keeps.
+#[test]
+fn a_fix_of_any_size_keeps_the_error_the_file_already_had() {
+    use std::fmt::Write as _;
+    let mut source = String::from("pub effect ledger\n\n");
+    for index in 0..300 {
+        write!(
+            source,
+            "pub fn say{index}() {{\n    print(\"{index}\")\n}}\n\n"
+        )
+        .unwrap();
+        if index == 150 {
+            source.push_str("fn booked() uses io, ledger {\n    say0()\n}\n\n");
+        }
+    }
+    source.push_str("fn main() uses io {\n    say0()\n}\n");
+    let module = analyzed_at("main", "main.wzi", source, Level::CURRENT);
+    let modules = project::with_prelude(vec![module]).expect("the prelude loads");
+    let session = Session::from_modules(modules, 0).expect("the program opens");
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let fixes = session
+        .fix_all_with_request(&request)
+        .expect("every fix applies");
+    let fixed = &fixes.changed.first().expect("the module is fixed").source;
+    assert!(
+        fixed.contains("pub fn say0() uses io {") && fixed.contains("pub fn say299() uses io {")
+    );
+}

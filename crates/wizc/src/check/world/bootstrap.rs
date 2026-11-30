@@ -47,7 +47,7 @@ use crate::numeric::{Family, IntOp};
 use super::builtins::{Builtin, PRELUDE_ENUMS, STD_EFFECTS, STD_MODULES, is_std_builtin};
 use super::functions::FunctionSet;
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
-use super::resources::ResourceShapes;
+use super::shapes::{Reach, Shapes, UnboundedShapes};
 use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, Close, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 use super::{
@@ -409,7 +409,10 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         fs_error: FS_ERROR,
         desc: DESC,
         fault_kind: FAULT_KIND,
-        resource_shapes: ResourceShapes::empty(meter)?,
+        resource_shapes: Shapes::empty(Reach::Resource, meter)?,
+        capability_shapes: Shapes::empty(Reach::Capability, meter)?,
+        function_shapes: Shapes::empty(Reach::Function, meter)?,
+        unbounded_shapes: UnboundedShapes::default(),
         trait_tables: traits::TableCache::unsettled(meter)?,
         storage,
     };

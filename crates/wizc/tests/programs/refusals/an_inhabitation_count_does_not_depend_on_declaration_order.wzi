@@ -1,0 +1,40 @@
+// check-fail
+enum Void {}
+
+enum E1 {
+    One
+}
+
+struct R1<A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11> {
+    //~^ ERROR inhabitation-limit
+    f: R1<E1, A3, A4, A5, A6, A7, A8, A9, A10, A11, Void>?
+    g: R1<E1, A3, A4, A5, A6, A7, A8, A9, A10, A11, A2>?
+}
+
+struct R2<A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11> {
+    //~^ ERROR inhabitation-limit
+    f: R2<E2, A3, A4, A5, A6, A7, A8, A9, A10, A11, Void>?
+    g: R2<E2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A2>?
+}
+
+enum E2 {
+    One
+}
+
+struct E3 {}
+
+struct R3<A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11> {
+    //~^ ERROR inhabitation-limit
+    f: R3<E3, A3, A4, A5, A6, A7, A8, A9, A10, A11, Void>?
+    g: R3<E3, A3, A4, A5, A6, A7, A8, A9, A10, A11, A2>?
+}
+
+struct R4<A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11> {
+    //~^ ERROR inhabitation-limit
+    f: R4<E4, A3, A4, A5, A6, A7, A8, A9, A10, A11, Void>?
+    g: R4<E4, A3, A4, A5, A6, A7, A8, A9, A10, A11, A2>?
+}
+
+struct E4 {}
+
+fn main() {}
