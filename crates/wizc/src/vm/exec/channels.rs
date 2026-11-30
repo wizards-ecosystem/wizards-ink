@@ -271,13 +271,19 @@ impl Vm<'_> {
         }
 
         if let Some(sender) = self.next_parked_sender(&chan, id) {
-            // A rendezvous completes the send first; the parked copy of its value drops with the
-            // entry.
+            // At a rendezvous the receiver takes the waiting sender's value and the send completes.
+            self.observe_crossing(CrossingSite::Send, &sender.value, 2);
             assert!(
-                self.wake(sender.task, WaitToken::ChannelSend(id)),
+                self.wake_with(
+                    sender.task,
+                    WaitToken::ChannelSend(id),
+                    Some(TaskResume::ChannelSent(id)),
+                ),
                 "a queued sender is parked on this channel"
             );
-        } else if chan.borrow().closed {
+            return Ok(Some(self.some(sender.value)));
+        }
+        if chan.borrow().closed {
             return Ok(Some(self.none()));
         }
         let current = self.current_key();

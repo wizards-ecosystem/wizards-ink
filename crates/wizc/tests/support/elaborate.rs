@@ -62,13 +62,17 @@ enum Job {
         expr: ExprId,
         generics: Rc<[bool]>,
         code: u32,
+        captures: Vec<Option<Ty>>,
+        thunk: bool,
     },
 }
 
 /// One body being elaborated: its module's tables, the resource bits of its type parameters,
-/// the next slot free for elaboration's own owners, and the result `try` returns into.
+/// the next slot free for elaboration's own owners, and the result `try` returns into. A closure
+/// body knows its captures' types; a task's thunk moves its linear captures into slots of its own.
 struct Body<'checked> {
     module: ModuleId,
+    key: ExprId,
     ast: &'checked ast::Module,
     tables: &'checked ModuleTables,
     generics: Rc<[bool]>,
@@ -76,6 +80,19 @@ struct Body<'checked> {
     result: Ty,
     constants: Vec<u32>,
     default: bool,
+    captures: Vec<Option<Ty>>,
+    moved: HashMap<u32, u32>,
+    /// The receiver of an optional access or call, bound to the payload of its `Some`.
+    bound: HashMap<ExprId, (u32, Ty)>,
+}
+
+impl Body<'_> {
+    fn capture(&self, index: u32) -> Root {
+        match self.moved.get(&index) {
+            Some(slot) => Root::Local(*slot),
+            None => Root::Capture(index),
+        }
+    }
 }
 
 impl Body<'_> {
@@ -130,8 +147,14 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
     let result = elaborator.data_enum(world.result);
     let option = elaborator.data_enum(world.option);
     let range = elaborator.data_struct(world.range)?;
+    let stride = match world.stride() {
+        Some(stride) => Some(elaborator.data_struct(stride)?),
+        None => None,
+    };
     let desc = elaborator.data_enum(world.desc);
     let parse_error = elaborator.data_enum(world.parse_error);
+    let fs_error = elaborator.data_enum(world.fs_error);
+    let utf8_error = elaborator.data_struct(world.utf8_error)?;
     let entry = elaborator.code_for(main.function);
     while let Some(job) = elaborator.jobs.pop_front() {
         let (code, body) = match job {
@@ -141,7 +164,12 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
                 expr,
                 generics,
                 code,
-            } => (code, elaborator.closure(module, expr, generics)?),
+                captures,
+                thunk,
+            } => (
+                code,
+                elaborator.closure(module, expr, generics, captures, thunk)?,
+            ),
         };
         elaborator.code[code as usize] = Some(body);
     }
@@ -170,8 +198,11 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
             result,
             option,
             range,
+            stride,
             desc,
             parse_error,
+            fs_error,
+            utf8_error,
         },
         fired,
     })
@@ -309,6 +340,10 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Panic => Prim::Panic,
         Builtin::Exit => Prim::Exit,
         Builtin::EnvArgs => Prim::Args,
+        Builtin::FsReadText => Prim::FsRead,
+        Builtin::FsWriteText => Prim::FsWrite,
+        Builtin::FsExists => Prim::FsExists,
+        Builtin::FsListDir => Prim::FsList,
         Builtin::Integer(kind, op) => Prim::Integer(family(kind), int_op(op)),
         Builtin::Convert {
             to: Target::Int(kind),
@@ -351,6 +386,16 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::HeapPeek => Prim::HeapPeek,
         Builtin::HeapLen => Prim::HeapLen,
         Builtin::StrSlice => Prim::StrSlice,
+        Builtin::StrByteSlice => Prim::StrByteSlice,
+        Builtin::BytesNew => Prim::BytesNew,
+        Builtin::IoReadBytes => Prim::ReadBytes,
+        Builtin::BytesLen => Prim::BytesLen,
+        Builtin::BytesGet => Prim::BytesGet,
+        Builtin::BytesPush => Prim::BytesPush,
+        Builtin::BytesConcat => Prim::BytesConcat,
+        Builtin::ListToBytes => Prim::ListToBytes,
+        Builtin::StrEncodeUtf8 => Prim::EncodeUtf8,
+        Builtin::BytesDecodeUtf8 => Prim::DecodeUtf8,
         Builtin::StrCodePoint => Prim::StrCodePoint,
         Builtin::StrParseInt => Prim::StrParseInt,
         Builtin::CountOnes => Prim::CountOnes,
@@ -395,6 +440,18 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::ResUnwrapOr => Prim::ResUnwrapOr,
         Builtin::ResIsOk => Prim::ResIsOk,
         Builtin::ResIsErr => Prim::ResIsErr,
+        Builtin::ChanNew => Prim::ChanNew,
+        Builtin::ChanSend => Prim::ChanSend,
+        Builtin::ChanReceive => Prim::ChanReceive,
+        Builtin::ChanClose => Prim::ChanClose,
+        Builtin::TaskJoin => Prim::TaskJoin(false),
+        Builtin::FaultMessage => Prim::FaultMessage,
+        Builtin::FaultSummary => Prim::FaultSummary,
+        Builtin::FaultReport => Prim::FaultReport,
+        Builtin::FaultSite => Prim::FaultSite,
+        Builtin::FaultRestarts => Prim::FaultRestarts,
+        Builtin::FaultSuppressed => Prim::FaultSuppressed,
+        Builtin::FaultPropagate => Prim::FaultPropagate,
         other => return outside(format!("builtin {other:?}")),
     })
 }
@@ -577,6 +634,7 @@ impl<'checked> Elaborator<'checked> {
         let tables = self.checked.tables(module);
         Body {
             module,
+            key,
             ast: self.ast(module),
             tables,
             generics,
@@ -584,6 +642,9 @@ impl<'checked> Elaborator<'checked> {
             result,
             constants: Vec::new(),
             default: false,
+            captures: Vec::new(),
+            moved: HashMap::new(),
+            bound: HashMap::new(),
         }
     }
 
@@ -637,10 +698,18 @@ impl<'checked> Elaborator<'checked> {
             body: body_term,
             site,
             retiring,
+            entry: Vec::new(),
         })
     }
 
-    fn closure(&mut self, module: ModuleId, expr: ExprId, generics: Rc<[bool]>) -> Done<Code> {
+    fn closure(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        generics: Rc<[bool]>,
+        captures: Vec<Option<Ty>>,
+        thunk: bool,
+    ) -> Done<Code> {
         let ast = self.ast(module);
         let ExprKind::Closure { params, body, .. } = &ast.expr(expr).kind else {
             return outside("a closure that is no closure");
@@ -650,6 +719,18 @@ impl<'checked> Elaborator<'checked> {
             _ => Ty::Error,
         };
         let mut scope = self.scope_for(module, expr, generics, result);
+        let mut entry = Vec::new();
+        if thunk {
+            let generics = Rc::clone(&scope.generics);
+            for (index, ty) in captures.iter().enumerate() {
+                if ty.as_ref().is_some_and(|ty| self.linear(ty, &generics)) {
+                    let slot = scope.fresh();
+                    scope.moved.insert(index as u32, slot);
+                    entry.push((index as u32, slot));
+                }
+            }
+        }
+        scope.captures = captures;
         let mut slots = Vec::with_capacity(params.len());
         let mut prologue = Vec::new();
         for param in params {
@@ -673,6 +754,7 @@ impl<'checked> Elaborator<'checked> {
             body: body_term,
             site,
             retiring: None,
+            entry,
         })
     }
 
@@ -734,6 +816,9 @@ impl<'checked> Elaborator<'checked> {
     }
 
     fn ty(body: &Body<'_>, expr: ExprId) -> Option<Ty> {
+        if let Some((_, ty)) = body.bound.get(&expr) {
+            return Some(ty.clone());
+        }
         body.tables.expr_tys.get(&expr).cloned()
     }
 
@@ -743,6 +828,13 @@ impl<'checked> Elaborator<'checked> {
         let ast = body.ast;
         let expr = ast.expr(id);
         let site = self.site(body.module, expr.span);
+        if let Some((slot, _)) = body.bound.get(&id) {
+            let payload = Place {
+                root: Root::Local(*slot),
+                path: Vec::new(),
+            };
+            return Ok(self.read_or_move(body, id, payload));
+        }
         if matches!(Self::ty(body, id), Some(Ty::Raw(_))) {
             return outside("a raw float");
         }
@@ -775,7 +867,30 @@ impl<'checked> Elaborator<'checked> {
                 if body.tables.name_resolutions.contains_key(&id) {
                     self.name(body, id)?
                 } else if *optional {
-                    return outside("optional access");
+                    let Some(field) = body.tables.field_resolutions.get(&id).copied() else {
+                        return outside("an unresolved field");
+                    };
+                    let member =
+                        match &Self::payload(self.world.option, Self::ty(body, *base).as_ref()) {
+                            Some(Ty::Struct(owner, args)) => self
+                                .world
+                                .struct_info(*owner)
+                                .fields
+                                .get(field as usize)
+                                .map(|(_, ty)| substitute(ty, args)),
+                            _ => None,
+                        };
+                    let Some(member) = member else {
+                        return outside("an optional access to no struct field");
+                    };
+                    let flattens = self.flattens(&member)?;
+                    self.optional(body, id, *base, flattens, |elaborator, body| {
+                        let Some(mut place) = elaborator.place(body, *base)? else {
+                            return outside("an optional receiver that is not bound");
+                        };
+                        place.path.push(Proj::Field(field));
+                        Ok(elaborator.read_or_move(body, id, place))
+                    })?
                 } else if let Some(place) = self.place(body, id)? {
                     self.read_or_move(body, id, place)
                 } else {
@@ -795,11 +910,32 @@ impl<'checked> Elaborator<'checked> {
                 optional,
                 ..
             } => {
-                if *optional {
-                    return outside("optional call");
-                }
                 self.fire(Rule::ESugar);
-                self.call(body, id, Some(*base), None, args)?
+                if *optional {
+                    let member = match body
+                        .tables
+                        .call_resolutions
+                        .get(&id)
+                        .map(|call| &call.target)
+                    {
+                        Some(CallTarget::Fn(function)) => {
+                            Some(self.world.fn_info(*function).return_type.clone())
+                        }
+                        Some(CallTarget::Builtin(builtin)) => {
+                            Some(self.world.builtin(*builtin).return_type.clone())
+                        }
+                        _ => None,
+                    };
+                    let Some(member) = member else {
+                        return outside("an optional call of no named function");
+                    };
+                    let flattens = self.flattens(&member)?;
+                    self.optional(body, id, *base, flattens, |elaborator, body| {
+                        elaborator.call(body, id, Some(*base), None, args)
+                    })?
+                } else {
+                    self.call(body, id, Some(*base), None, args)?
+                }
             }
             ExprKind::Call { callee, args, .. } => {
                 self.call(body, id, None, Some(*callee), args)?
@@ -808,9 +944,20 @@ impl<'checked> Elaborator<'checked> {
                 if let Some(place) = self.place(body, id)? {
                     self.read_or_move(body, id, place)
                 } else {
-                    if body.tables.index_kind.get(&id) != Some(&IndexKind::ListIndex)
-                        || matches!(Self::ty(body, *base), Some(Ty::Bytes))
-                    {
+                    if body.tables.index_kind.get(&id) == Some(&IndexKind::ListSlice) {
+                        let base = self.operand(body, *base)?;
+                        let window = self.operand(body, *index)?;
+                        let args = [base, window]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(param, value)| Arg {
+                                param: param as u32,
+                                kind: ArgKind::Value(value),
+                            })
+                            .collect();
+                        return Ok(term(Term::Primitive(Prim::ListSlice, args, site)));
+                    }
+                    if body.tables.index_kind.get(&id) != Some(&IndexKind::ListIndex) {
                         return outside("an index of something other than a list");
                     }
                     if !self.copy(body, Self::ty(body, *base).as_ref()) {
@@ -875,11 +1022,20 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Match(scrutinee, elaborated))
             }
             ExprKind::Block(block) => self.block(body, block, site)?,
-            ExprKind::Closure { .. } => self.closure_value(body, id)?,
+            ExprKind::Closure { .. } => self.closure_value(body, id, false)?,
             ExprKind::Try(operand) => self.try_term(body, id, *operand)?,
-            ExprKind::Spawn(_) => return outside("spawn"),
-            ExprKind::Scope { .. } => return outside("scope"),
-            ExprKind::Supervise { .. } => return outside("supervise"),
+            ExprKind::Spawn(thunk) => {
+                term(Term::Spawn(self.closure_value(body, *thunk, true)?, site))
+            }
+            ExprKind::Scope { body: inner } => term(Term::Scope(self.expr(body, *inner)?, site)),
+            ExprKind::Supervise { policy, thunk } => {
+                let policy = match policy {
+                    Some(policy) => Some(self.operand(body, *policy)?),
+                    None => None,
+                };
+                let thunk = self.closure_value(body, *thunk, true)?;
+                term(Term::Supervise(policy, thunk, site))
+            }
             ExprKind::List(items) => {
                 let mut elaborated = Vec::with_capacity(items.len());
                 for item in items {
@@ -907,6 +1063,68 @@ impl<'checked> Elaborator<'checked> {
     }
 
     /// An expression in value position: `[E-PLACE]` reads a `Copy` place and moves any other.
+    fn payload(option: EnumId, ty: Option<&Ty>) -> Option<Ty> {
+        match ty {
+            Some(Ty::Enum(found, args)) if *found == option => args.first().cloned(),
+            _ => None,
+        }
+    }
+
+    /// Whether an optional chain's member is itself an `Option`, which spec/03 flattens; a member whose
+    /// type a type parameter decides is outside, since a body is elaborated once for every instance.
+    fn flattens(&self, member: &Ty) -> Done<bool> {
+        match member {
+            Ty::Enum(found, _) => Ok(*found == self.world.option),
+            Ty::Param(_) => outside("an optional chain whose member type is a type parameter"),
+            _ => Ok(false),
+        }
+    }
+
+    /// `[E-EXPR]`'s optional field or call: one `match` on the receiver, `None => None` and
+    /// `Some(x) => Some(...)` with `x` in the receiver's place, or the member itself when it is an `Option`.
+    fn optional(
+        &mut self,
+        body: &mut Body<'_>,
+        id: ExprId,
+        base: ExprId,
+        flattens: bool,
+        inner: impl FnOnce(&mut Self, &mut Body<'_>) -> Done<T>,
+    ) -> Done<T> {
+        let option = self.world.option;
+        let Some(payload) = Self::payload(option, Self::ty(body, base).as_ref()) else {
+            return outside("an optional receiver that is no Option");
+        };
+        let scrutinee = self.operand(body, base)?;
+        let slot = body.fresh();
+        body.bound.insert(base, (slot, payload));
+        let value = inner(self, body);
+        body.bound.remove(&base);
+        let value = value?;
+        let data = self.data_enum(option);
+        let site = self.site(body.module, body.ast.expr(id).span);
+        Ok(term(Term::Match(
+            scrutinee,
+            vec![
+                Arm {
+                    pat: Pat::Ctor(data, 0, vec![Pat::Bind(slot)]),
+                    guard: None,
+                    body: if flattens {
+                        value
+                    } else {
+                        term(Term::Ctor(data, 0, vec![(0, value)]))
+                    },
+                    site,
+                },
+                Arm {
+                    pat: Pat::Ctor(data, 1, Vec::new()),
+                    guard: None,
+                    body: term(Term::Ctor(data, 1, Vec::new())),
+                    site,
+                },
+            ],
+        )))
+    }
+
     fn operand(&mut self, body: &mut Body<'_>, id: ExprId) -> Done<T> {
         self.expr(body, id)
     }
@@ -965,6 +1183,12 @@ impl<'checked> Elaborator<'checked> {
 
     /// `[E-PLACE]`: a local, or a field or list index of a place.
     fn place(&mut self, body: &mut Body<'_>, id: ExprId) -> Done<Option<Place>> {
+        if let Some((slot, _)) = body.bound.get(&id) {
+            return Ok(Some(Place {
+                root: Root::Local(*slot),
+                path: Vec::new(),
+            }));
+        }
         let expr = body.ast.expr(id);
         Ok(match &expr.kind {
             ExprKind::Name(_) => match body.tables.name_resolutions.get(&id) {
@@ -973,7 +1197,7 @@ impl<'checked> Elaborator<'checked> {
                     path: Vec::new(),
                 }),
                 Some(NameRes::Capture(index)) => Some(Place {
-                    root: Root::Capture(*index),
+                    root: body.capture(*index),
                     path: Vec::new(),
                 }),
                 _ => None,
@@ -1002,13 +1226,20 @@ impl<'checked> Elaborator<'checked> {
                 place.path.push(Proj::Key(key, site));
                 Some(place)
             }
+            ExprKind::Index { base, .. }
+                if body.tables.index_kind.get(&id) == Some(&IndexKind::ListSlice)
+                    && !matches!(Self::ty(body, *base), Some(Ty::Bytes)) =>
+            {
+                None
+            }
             ExprKind::Index { base, index } => {
                 let Some(mut place) = self.place(body, *base)? else {
                     return Ok(None);
                 };
-                if body.tables.index_kind.get(&id) != Some(&IndexKind::ListIndex)
-                    || matches!(Self::ty(body, *base), Some(Ty::Bytes))
-                {
+                if !matches!(
+                    body.tables.index_kind.get(&id),
+                    Some(&IndexKind::ListIndex | &IndexKind::ListSlice)
+                ) {
                     return outside("an index of something other than a list");
                 }
                 let site = self.site(body.module, expr.span);
@@ -1207,6 +1438,42 @@ impl<'checked> Elaborator<'checked> {
                 let pat = self.pattern(body, *target)?;
                 into.push(Stmt::Bind(pat, value, site));
             }
+            StmtKind::Assign {
+                target,
+                op: None,
+                value,
+            } if matches!(&body.ast.expr(*target).kind, ExprKind::Tuple(items) if !items.is_empty()) =>
+            {
+                let ExprKind::Tuple(items) = &body.ast.expr(*target).kind else {
+                    return outside("a destructuring assignment to no tuple");
+                };
+                let value = self.operand(body, *value)?;
+                let slots: Vec<u32> = items.iter().map(|_| body.fresh()).collect();
+                let mut assigned = vec![Stmt::Bind(
+                    Pat::Tuple(slots.iter().map(|slot| Pat::Bind(*slot)).collect()),
+                    value,
+                    site,
+                )];
+                for (item, slot) in items.iter().zip(&slots) {
+                    let Some(place) = self.place(body, *item)? else {
+                        return outside("an assignment to something other than a place");
+                    };
+                    let local = Rc::new(Place {
+                        root: Root::Local(*slot),
+                        path: Vec::new(),
+                    });
+                    let part = if self.copy(body, Self::ty(body, *item).as_ref()) {
+                        term(Term::Read(local))
+                    } else {
+                        term(Term::Move(local))
+                    };
+                    assigned.push(Stmt::Assign(Rc::new(place), None, part));
+                }
+                into.push(Stmt::Evaluate(
+                    term(Term::Block(assigned, unit(), site)),
+                    site,
+                ));
+            }
             StmtKind::Assign { target, op, value } => {
                 let Some(place) = self.place(body, *target)? else {
                     return outside("an assignment to something other than a place");
@@ -1233,8 +1500,11 @@ impl<'checked> Elaborator<'checked> {
                         body: inner,
                     } => {
                         match Self::ty(body, *iterable) {
-                            Some(Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_)) => {}
-                            Some(Ty::Struct(id, _)) if id == self.world.range => {}
+                            Some(
+                                Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Bytes,
+                            ) => {}
+                            Some(Ty::Struct(id, _))
+                                if id == self.world.range || Some(id) == self.world.stride() => {}
                             _ => {
                                 return outside(
                                     "an iteration of something other than a list or range",
@@ -1415,31 +1685,51 @@ impl<'checked> Elaborator<'checked> {
         Ok(elaborated)
     }
 
-    fn closure_value(&mut self, body: &Body<'_>, id: ExprId) -> Done<T> {
+    /// A closure value; a task's thunk (`[R-SPAWN]`) moves its linear captures and copies the rest.
+    fn closure_value(&mut self, body: &Body<'_>, id: ExprId, thunk: bool) -> Done<T> {
         let Some(info) = body.tables.closures.get(&id) else {
             return outside("an unrecorded closure");
         };
+        let slot_tys = body.tables.bodies.get(&body.key).map(|info| &info.slot_tys);
+        let types: Vec<Option<Ty>> = info
+            .captures
+            .iter()
+            .map(|source| match source {
+                CaptureSource::Local(slot) => slot_tys
+                    .and_then(|types| types.get(*slot as usize))
+                    .cloned(),
+                CaptureSource::Capture(index) => {
+                    body.captures.get(*index as usize).cloned().flatten()
+                }
+            })
+            .collect();
+        let generics = Rc::clone(&body.generics);
+        let mut captures = Vec::with_capacity(info.captures.len());
+        for (index, source) in info.captures.iter().enumerate() {
+            let moved = thunk
+                && types[index]
+                    .as_ref()
+                    .is_some_and(|ty| self.linear(ty, &generics));
+            captures.push(Capture {
+                from: match source {
+                    CaptureSource::Local(slot) => Root::Local(*slot),
+                    CaptureSource::Capture(index) => body.capture(*index),
+                },
+                cell: info.capture_cells.contains(&(index as u32)),
+                escaping: info.escaping,
+                moved,
+            });
+        }
         let code = self.code.len() as u32;
         self.code.push(None);
         self.jobs.push_back(Job::Closure {
             module: body.module,
             expr: id,
-            generics: Rc::clone(&body.generics),
+            generics,
             code,
+            captures: types,
+            thunk,
         });
-        let captures = info
-            .captures
-            .iter()
-            .enumerate()
-            .map(|(index, source)| Capture {
-                from: match source {
-                    CaptureSource::Local(slot) => Root::Local(*slot),
-                    CaptureSource::Capture(index) => Root::Capture(*index),
-                },
-                cell: info.capture_cells.contains(&(index as u32)),
-                escaping: info.escaping,
-            })
-            .collect();
         Ok(term(Term::Closure(code, captures)))
     }
 
@@ -1623,6 +1913,22 @@ impl<'checked> Elaborator<'checked> {
             });
         }
         Ok(match &resolution.target {
+            CallTarget::Fn(function) if Some(*function) == self.world.range_reversal => {
+                let (
+                    Some(stride),
+                    [
+                        Arg {
+                            kind: ArgKind::Value(window),
+                            ..
+                        },
+                    ],
+                ) = (self.world.stride(), elaborated.as_slice())
+                else {
+                    return outside("a reversal of no one range");
+                };
+                let stride = self.data_struct(stride)?;
+                term(Term::Ctor(stride, 0, vec![(0, Rc::clone(window))]))
+            }
             CallTarget::Fn(function) => {
                 if !self.world.fn_info(*function).witnesses.is_empty() {
                     return outside("an interface bound");
@@ -1634,7 +1940,16 @@ impl<'checked> Elaborator<'checked> {
                 ))
             }
             CallTarget::Builtin(builtin) => {
-                let prim = primitive(self.world.builtin(*builtin).kind)?;
+                let mut prim = primitive(self.world.builtin(*builtin).kind)?;
+                if let Prim::TaskJoin(_) = prim {
+                    let handle = receiver.or_else(|| args.first().map(|arg| arg.value));
+                    let result = match handle.and_then(|handle| body.tables.expr_tys.get(&handle)) {
+                        Some(Ty::Task(result)) => (**result).clone(),
+                        _ => return outside("a join of an untyped handle"),
+                    };
+                    let generics = Rc::clone(&body.generics);
+                    prim = Prim::TaskJoin(self.linear(&result, &generics));
+                }
                 term(Term::Primitive(prim, elaborated, site))
             }
             _ => {
@@ -1688,6 +2003,7 @@ impl<'checked> Elaborator<'checked> {
     fn default(&mut self, body: &mut Body<'_>, module: ModuleId, expr: ExprId) -> Done<T> {
         let mut scope = Body {
             module,
+            key: body.key,
             ast: self.ast(module),
             tables: self.checked.tables(module),
             generics: Rc::clone(&body.generics),
@@ -1695,6 +2011,9 @@ impl<'checked> Elaborator<'checked> {
             result: Ty::Error,
             constants: Vec::new(),
             default: true,
+            captures: Vec::new(),
+            moved: HashMap::new(),
+            bound: HashMap::new(),
         };
         let value = self.expr(&mut scope, expr)?;
         body.next_slot = scope.next_slot;

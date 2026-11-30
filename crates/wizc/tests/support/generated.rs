@@ -19,6 +19,9 @@ use wizc::{project, vm};
 #[cfg(not(target_family = "wasm"))]
 #[path = "elaborate.rs"]
 mod elaborate;
+#[cfg(not(target_family = "wasm"))]
+#[path = "world.rs"]
+mod world;
 
 pub(super) const PRELUDE: &str =
     include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
@@ -1553,28 +1556,35 @@ fn seen_on(front: &Front<'_>, native: Option<&wizc::native::NativeProgram>) -> S
 }
 
 /// The program elaborated into Core and run on the oracle (ADR-0224), where its elaboration covers it; a stuck
-/// machine is an answer of its own, so it shows as a disagreement and shrinks.
+/// or unfinished machine is an answer of its own, so it shows as a disagreement and shrinks.
 #[cfg(not(target_family = "wasm"))]
 fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let elaborated = elaborate::elaborate(front.checked, front.modules).ok()?;
+    let profile = wizc::execution::ExecutionProfile::default();
     let input = wizcore::Input {
-        args: vec!["main.wzi".to_string()],
-        limit: wizc::execution::ExecutionProfile::default().max_call_depth(),
+        limit: profile.max_call_depth(),
+        schedule: wizcore::Schedule::Fifo,
     };
+    let mut simulated =
+        wizc::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+    simulated.args = vec!["main.wzi".to_string()];
+    let mut world = world::World(simulated);
     let budget = wizcore::Budget {
         steps: 5_000_000,
         watch: false,
     };
-    match wizcore::run(&elaborated.program, &input, budget) {
+    let failed = |why: String| Some((Vec::new(), why, u8::MAX));
+    match wizcore::run(&elaborated.program, &input, &mut world, budget) {
         Ok(run) => Some((run.stdout, run.stderr, run.exit)),
-        Err(wizcore::Stop::Budget { .. }) => None,
-        Err(wizcore::Stop::Stuck(stuck)) => Some((
-            Vec::new(),
-            format!(
-                "the oracle is stuck: {:?} at {}: {}",
-                stuck.monitor, stuck.rule, stuck.redex
-            ),
-            u8::MAX,
+        Err(wizcore::Stop::Budget { steps }) => {
+            failed(format!("the oracle did not finish within {steps} steps"))
+        }
+        Err(wizcore::Stop::Diverged { decision, .. }) => failed(format!(
+            "the oracle's FIFO schedule diverged at decision {decision}"
+        )),
+        Err(wizcore::Stop::Stuck(stuck)) => failed(format!(
+            "the oracle is stuck: {:?} at {}: {}",
+            stuck.monitor, stuck.rule, stuck.redex
         )),
     }
 }

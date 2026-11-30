@@ -4,6 +4,16 @@ use wizc::execution::FailureCause;
 
 const PCT_DEPTH: u32 = 3;
 
+// The concurrent programs the full sweep's oracle replays judge, at least: raised when coverage grows.
+const REPLAYED: usize = 44;
+
+/// Each concurrent program's oracle verdict: how many distinct schedules it replayed, or why it judged none.
+#[derive(Default)]
+struct Replays {
+    judged: BTreeMap<String, usize>,
+    not_judged: BTreeMap<String, String>,
+}
+
 /// One run of a program under one schedule: what the guest saw, how it ended, and what it left behind.
 struct Run {
     observed: Observed,
@@ -64,19 +74,6 @@ fn scheduled(built: &Built, case: &Case, driver: SimulationDriver) -> Run {
     }
 }
 
-fn spawns(case: &Case) -> bool {
-    let sources = match &case.project {
-        Some(root) => wzi_files(&root.join("src"), true)
-            .iter()
-            .map(|path| read(path))
-            .collect(),
-        None => vec![case.source.clone()],
-    };
-    sources
-        .iter()
-        .any(|source| source.contains("spawn") || source.contains("supervise"))
-}
-
 /// What no schedule may break: the run ends with no internal error, deadlocks only where its recorded run does,
 /// and leaves no simulated file open, no host operation outstanding and no heap node live.
 fn laws_broken(run: &Run, recorded_deadlock: bool) -> Vec<String> {
@@ -96,14 +93,17 @@ fn laws_broken(run: &Run, recorded_deadlock: bool) -> Vec<String> {
     broken
 }
 
-/// A concurrent program under its recorded FIFO schedule and `seeds` PCT schedules (Burckhardt et al., ASPLOS 2010)
-/// on the simulated host: every run keeps `laws_broken`'s laws, and replays exactly from its recording. The language
-/// promises no output under another schedule, and no corpus header marks a program schedule-independent, so output
-/// is not compared here.
-fn schedules_hold(case: &Case, seeds: u64, explored: &AtomicUsize) -> Vec<String> {
-    if !spawns(case) {
-        return Vec::new();
-    }
+/// A concurrent program, one whose FIFO run chooses two tasks, under that schedule and `seeds` PCT schedules
+/// (Burckhardt et al., ASPLOS 2010) on the simulated host: every run keeps `laws_broken`'s laws and replays exactly from its
+/// recording. The language promises no output under another schedule, so the judge of a schedule's output is the
+/// oracle given the same decisions, once per distinct decision sequence.
+fn schedules_hold(
+    case: &Case,
+    seeds: u64,
+    watch: bool,
+    explored: &AtomicUsize,
+    replays: &Mutex<Replays>,
+) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
         Err(error) => return vec![error],
@@ -112,16 +112,18 @@ fn schedules_hold(case: &Case, seeds: u64, explored: &AtomicUsize) -> Vec<String
         return Vec::new();
     }
     let fifo = scheduled(&built, case, scheduled_by(ScheduleStrategy::Fifo));
+    let decisions = fifo.driver.decisions();
+    if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
+        return Vec::new();
+    }
     let mut failures: Vec<String> = laws_broken(&fifo, fifo.deadlocked)
         .into_iter()
         .map(|law| format!("FIFO: {law}"))
         .collect();
-    let decisions = fifo.driver.decisions();
-    if decisions.iter().collect::<BTreeSet<_>>().len() < 2 {
-        return failures;
-    }
     explored.fetch_add(1, Ordering::Relaxed);
     let steps = decisions.len().saturating_sub(1) as u64;
+    let mut replayed_on_oracle = BTreeSet::new();
+    let mut not_judged = None;
     for seed in 0..seeds {
         let strategy = ScheduleStrategy::Pct {
             seed,
@@ -140,6 +142,20 @@ fn schedules_hold(case: &Case, seeds: u64, explored: &AtomicUsize) -> Vec<String
                 .into_iter()
                 .map(|law| format!("{schedule}: {law}")),
         );
+        if replayed_on_oracle.insert(decisions.to_vec()) {
+            match oracle_replays(
+                case,
+                &built,
+                &run.observed,
+                run.driver.host_occurrences(),
+                decisions,
+                watch,
+            ) {
+                Judgement::Agree(_) => {}
+                Judgement::NotJudged(why) => not_judged = Some(why),
+                Judgement::Fails(failure) => failures.push(format!("{schedule}: {failure}")),
+            }
+        }
         let replayed = scheduled(
             &built,
             case,
@@ -154,28 +170,54 @@ fn schedules_hold(case: &Case, seeds: u64, explored: &AtomicUsize) -> Vec<String
             ));
         }
     }
+    let mut replays = replays.lock().unwrap();
+    if let Some(why) = not_judged {
+        replays.not_judged.insert(case.label.clone(), why);
+    } else {
+        replays
+            .judged
+            .insert(case.label.clone(), replayed_on_oracle.len());
+    }
     failures
 }
 
-fn schedules_explored(sample: usize, seeds: u64) {
+/// `watch` counts the oracle's owners as it goes; `floor` holds the full sweep to `REPLAYED`.
+fn schedules_explored(sample: usize, seeds: u64, watch: bool, floor: bool) {
     let explored = AtomicUsize::new(0);
-    let failures = on_workers(&cases(), sample, |case| {
-        schedules_hold(case, seeds, &explored)
+    let replays = Mutex::new(Replays::default());
+    let mut failures = on_workers(&cases(), sample, |case| {
+        schedules_hold(case, seeds, watch, &explored, &replays)
     });
+    let replays = replays.into_inner().unwrap();
     eprintln!(
-        "schedules: {} concurrent programs under {seeds} PCT schedules each",
-        explored.load(Ordering::Relaxed)
+        "schedules: {} concurrent programs under {seeds} PCT schedules each; the oracle judged {} on {} distinct schedules, {} not judged",
+        explored.load(Ordering::Relaxed),
+        replays.judged.len(),
+        replays.judged.values().sum::<usize>(),
+        replays.not_judged.len()
     );
+    for (label, schedules) in &replays.judged {
+        eprintln!("  judged: {label}: {schedules} schedules");
+    }
+    for (label, why) in &replays.not_judged {
+        eprintln!("  not judged: {label}: {why}");
+    }
+    if floor && replays.judged.len() < REPLAYED {
+        failures.push(format!(
+            "the oracle judged the schedules of {} concurrent programs, fewer than the {REPLAYED} it judged before",
+            replays.judged.len()
+        ));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
 fn a_sample_of_concurrent_programs_holds_under_pct_schedules() {
-    schedules_explored(2, 4);
+    schedules_explored(2, 4, false, false);
 }
 
 #[test]
 #[ignore = "every concurrent program, run by the nightly soak"]
 fn every_concurrent_program_holds_under_pct_schedules() {
-    schedules_explored(1, 256);
+    schedules_explored(1, 256, true, true);
 }

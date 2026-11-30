@@ -9,10 +9,7 @@ const TRACE_ENDS: usize = 8;
 /// The root's failure as spec/07 shows it: the first line, the site, the stack innermost first, then
 /// every suppressed cause in order.
 pub(crate) fn failure(program: &Program, failure: &Failure) -> String {
-    let mut text = match failure.kind {
-        Kind::Limit { .. } => format!("{}\n", headline(failure)),
-        Kind::Panic | Kind::Terminate(_) => format!("panic: {}\n", failure.message),
-    };
+    let mut text = format!("{}\n", summary(failure));
     line(&mut text, &format!("  --> {}", site(program, failure.site)));
     let frames: Vec<_> = failure.stack.iter().rev().collect();
     let shown = |text: &mut String, (name, at): &(std::rc::Rc<str>, Site)| {
@@ -67,23 +64,33 @@ pub(crate) fn causes(failure: &Failure) -> impl Iterator<Item = &Failure> {
 fn suppressed_cause(program: &Program, cause: &Failure, text: &mut String) {
     match cause.kind {
         Kind::Limit { .. } => line(text, &format!("suppressed {}", headline(cause))),
-        Kind::Panic | Kind::Terminate(_) => {
+        Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
             line(text, &format!("suppressed panic: {}", cause.message));
         }
     }
     line(text, &format!("  --> {}", site(program, cause.site)));
 }
 
-fn headline(failure: &Failure) -> String {
+/// The first line of a failure's report, which `Fault.summary()` answers.
+pub(crate) fn summary(failure: &Failure) -> String {
+    match failure.kind {
+        Kind::Limit { .. } => headline(failure),
+        Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => {
+            format!("panic: {}", failure.message)
+        }
+    }
+}
+
+pub(crate) fn headline(failure: &Failure) -> String {
     match failure.kind {
         Kind::Limit { limit, attempted } => format!(
             "resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})"
         ),
-        Kind::Panic | Kind::Terminate(_) => failure.message.clone(),
+        Kind::Panic | Kind::Terminate(_) | Kind::Cancel | Kind::Deadlock => failure.message.clone(),
     }
 }
 
-fn site(program: &Program, site: Site) -> &str {
+pub(crate) fn site(program: &Program, site: Site) -> &str {
     &program.sites[site.0 as usize]
 }
 

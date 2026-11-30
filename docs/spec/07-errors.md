@@ -401,7 +401,9 @@ suppressed panic: close of bad fails
 - Then one `  in NAME at SITE` line per active call, innermost first: `NAME` is the function,
   `fn(..)` for a closure, and `close` for a cleanup the compiler called; `SITE` is where that
   call was made, the block whose cleanup called a `close`, or, for `main`, the declaration. A
-  stack deeper than seventeen calls shows its eight innermost and eight outermost lines with
+  spawned task's lines continue the lines its spawner had at the `spawn`, and the thunk a `spawn`
+  or `supervise` body enters has no line of its own; `propagate()` adds `in supervise at SITE`,
+  the `supervise` expression, innermost. A stack deeper than seventeen calls shows its eight innermost and eight outermost lines with
   `  ... N more frames ...` between.
 - Each cause suppressed on the primary follows, in the order it was suppressed, each
   followed by the causes suppressed on it: `suppressed panic: MESSAGE` or `suppressed

@@ -57,7 +57,7 @@ use wizc::interp;
 use wizc::level::Level;
 use wizc::native::NativeProgram;
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{ScheduleStrategy, SimulationDriver};
+use wizc::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
 use wizc::vm::{self, NativeTier, Program, image};
 use wizcore::{IMPLEMENTED, Rule};
@@ -79,7 +79,9 @@ mod schedules;
 #[path = "corpus/settings.rs"]
 mod settings;
 
-use oracle::{WORKER_STACK, oracle_check, oracle_sampled, oracle_summary};
+use oracle::{
+    Judgement, WORKER_STACK, oracle_check, oracle_replays, oracle_sampled, oracle_summary,
+};
 use rules::{RUST_TESTED, match_named, rules_written};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -854,13 +856,14 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     if built.checked.main_entry().is_none() {
         return failures;
     }
-    let vm = observe(built, case, Engine::Vm);
+    let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+    let vm = run_on(built, Engine::Vm, &mut driver);
     failures.extend(compare(case, &vm, bless));
     if vm.counted.allocations != vm.counted.logical_frees {
         failures.push(format!("counters do not balance: {:?}", vm.counted));
     }
     if oracle_sampled(case) {
-        failures.extend(oracle_check(case, built, &vm, false));
+        failures.extend(oracle_check(case, built, &vm, driver.host_occurrences()));
     }
     match NativeProgram::compile(&built.program) {
         Ok(native) => {

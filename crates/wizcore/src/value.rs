@@ -25,9 +25,28 @@ pub enum Value {
     Deque(Rc<Vec<Self>>),
     /// Its canonical pop order, smallest first.
     Heap(Rc<Vec<Self>>),
+    /// `bytes(o*)` of `[P-BYTES]`: octets, a whole value like a list.
+    Bytes(Rc<Vec<u8>>),
     Closure(Rc<Closure>),
     Fn(u32),
+    /// `task(i)`: a handle, by the spawn that made it.
+    Task(u32),
+    /// `channel(i)`. The machine sees the step that releases the last value reaching it through the weak
+    /// reference it keeps.
+    Channel(Rc<ChanRef>),
+    Fault(Rc<Fault>),
     Hole,
+}
+
+#[derive(Debug)]
+pub struct ChanRef(pub u32);
+
+/// A `Fault`: the retained primary of a failed domain, with its restart count and the `supervise` site.
+#[derive(Debug)]
+pub struct Fault {
+    pub(crate) failure: crate::machine::Failure,
+    pub(crate) restarts: u32,
+    pub(crate) site: crate::term::Site,
 }
 
 /// `ctor(d, c, v*)`. A resource's value carries the ghost tag law 3 counts it by.
@@ -167,30 +186,6 @@ pub fn domain_name(width: Option<Width>) -> &'static str {
     width.map_or("Int", Width::name)
 }
 
-/// `[S-CLEANUP-PLAN]`: the resource leaves of an owned value, in the order its plan closes them.
-pub fn leaves(value: Value, plan: &mut Vec<Value>) {
-    match value {
-        Value::Datum(datum) if datum.tag.is_some() => plan.push(Value::Datum(datum)),
-        Value::Datum(datum) => {
-            let datum = Rc::unwrap_or_clone(datum);
-            for field in datum.fields.into_iter().rev() {
-                leaves(field, plan);
-            }
-        }
-        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
-            for item in Rc::unwrap_or_clone(items).into_iter().rev() {
-                leaves(item, plan);
-            }
-        }
-        Value::Map(entries) => {
-            for (_, item) in Rc::unwrap_or_clone(entries).into_iter().rev() {
-                leaves(item, plan);
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Whether the value holds a resource leaf, so abandoning it is a plan rather than nothing.
 pub fn owns_leaf(value: &Value) -> bool {
     match value {
@@ -199,6 +194,10 @@ pub fn owns_leaf(value: &Value) -> bool {
             items.iter().any(owns_leaf)
         }
         Value::Map(entries) => entries.iter().any(|(_, item)| owns_leaf(item)),
+        Value::Closure(closure) => closure.captures.iter().any(|captured| match captured {
+            Captured::Value(value) => owns_leaf(value),
+            Captured::Cell(_) => false,
+        }),
         _ => false,
     }
 }
@@ -222,6 +221,13 @@ pub fn tags(value: &Value, found: &mut Vec<Tag>) {
                 tags(item, found);
             }
         }
+        Value::Closure(closure) => {
+            for captured in &closure.captures {
+                if let Captured::Value(value) = captured {
+                    tags(value, found);
+                }
+            }
+        }
         _ => {}
     }
 }
@@ -234,6 +240,7 @@ pub fn equal(left: &Value, right: &Value) -> bool {
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b) == Some(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Str(a), Value::Str(b)) => a == b,
+        (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::Tuple(a), Value::Tuple(b))
         | (Value::List(a), Value::List(b))
         | (Value::Deque(a), Value::Deque(b))
@@ -272,6 +279,7 @@ pub fn compare(program: &Program, left: &Value, right: &Value) -> Ordering {
         (Value::Float(a), Value::Float(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
         (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
         (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        (Value::Bytes(a), Value::Bytes(b)) => a.cmp(b),
         (Value::Tuple(a), Value::Tuple(b))
         | (Value::List(a), Value::List(b))
         | (Value::Deque(a), Value::Deque(b)) => sequence(program, a, b),
@@ -323,6 +331,16 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
         Value::Set(items) => delimited(program, "Set([", "])", items, &[], text),
         Value::Deque(items) => delimited(program, "Deque([", "])", items, &[], text),
         Value::Heap(items) => delimited(program, "Heap([", "])", items, &[], text),
+        Value::Bytes(octets) => {
+            text.push_str("Bytes[");
+            for (index, octet) in octets.iter().enumerate() {
+                if index > 0 {
+                    text.push(' ');
+                }
+                write!(text, "{octet:02x}").expect("a String accepts every write");
+            }
+            text.push(']');
+        }
         Value::Map(entries) if entries.is_empty() => text.push_str("[:]"),
         Value::Map(entries) => {
             text.push('[');
@@ -351,6 +369,9 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
             text.push_str("fn ");
             text.push_str(&program.code[*code as usize].name);
         }
+        Value::Task(_) => text.push_str("<task>"),
+        Value::Channel(_) => text.push_str("<channel>"),
+        Value::Fault(_) => text.push_str("<fault>"),
         Value::Hole => text.push_str("<moved>"),
     }
 }

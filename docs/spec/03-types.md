@@ -217,10 +217,13 @@ A primitive that panics says why in one line, naming the domain by its type name
 | a zero divisor of `%` | `modulo by zero` |
 | a shift count outside the width | `shift count 64 is outside 0..63` |
 | a conversion the target cannot hold | `Uint16 value 300 does not fit in Uint8` |
-| `xs[i]` or `xs[i] = v` outside the list | `index 5 is out of bounds (length 3)` |
+| `xs[i]` or `xs[i] = v` outside the list or the `Bytes` | `index 5 is out of bounds (length 3)` |
+| `xs[r]` or `xs[r] = v` with `r` not inside the list or the `Bytes` | `slice 3..1 is out of bounds (length 3)` (`..=` for an inclusive range), the length in elements or bytes |
 | `xs.swap(i, j)` outside the list | `swap(0, 4) is out of bounds (length 3)` |
 | `m[k]` used as a place when `k` is absent | `no value for this key` |
 | `text.slice(r)` outside the text | `slice 1..9 is out of bounds (length 3)` (`..=` for an inclusive range), the length in characters |
+| `text.byte_slice(r)` outside the text | `slice 1..9 is out of bounds (length 3)`, the length in UTF-8 bytes |
+| `io.read_bytes(n)` with `n < 0` | `read_bytes count -1 is negative` |
 | `code_point` on text that is not one character | `code_point expects one character, found 2` |
 | `Float` arithmetic with no finite result | ``Float overflow in `*` `` |
 | `sqrt` of a negative | `sqrt has no real result for -1.0` |
@@ -230,6 +233,11 @@ A primitive that panics says why in one line, naming the domain by its type name
 | `split` with an empty separator | `split separator must not be empty` |
 | `repeat` with a negative count | `repeat count -1 is negative` |
 | `exit(n)` outside `0..=255` | `invalid exit code 256` |
+| `channel(n)` with a negative capacity | `channel capacity -1 is negative` |
+| `send` on a closed channel | `sent on a closed channel` |
+| `join` of a handle whose scope has exited | `joined a task after the scope that started it exited` |
+| `join` of a handle its failed scope cancelled, reached through a function value | `joined a task that its scope cancelled` |
+| every task blocked ([chapter 11](11-concurrency.md#channelt)) | `every task is blocked: the program cannot make progress` |
 
 ## No null
 

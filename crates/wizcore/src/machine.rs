@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
@@ -8,19 +9,62 @@ use crate::term::{
     ArgKind, BinOp, Callee, Code, Loop, Mode, Pat, Place, Prim, Program, Proj, Root, Site, Stmt, T,
     Term, UnOp,
 };
-use crate::value::{Captured, Closure, Datum, Loc, Tag, Value, equal, leaves, owns_leaf, tags};
+use crate::value::{
+    Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
+};
+
+mod tasks;
+
+use tasks::{Chan, Handle, Op, ScopeState, Task};
 
 /// `[R-SCHEDULE]`: the fuel a task holds when it is selected, in units of back-edges and entries.
 pub const SLICE: u32 = 4000;
 
-/// What a launch gives the machine: the arguments `env.args` answers and `L`.
+/// What a launch gives the machine: `L`, and how `D.choose` answers.
 #[derive(Debug)]
 pub struct Input {
-    pub args: Vec<String>,
     pub limit: u32,
+    pub schedule: Schedule,
 }
 
-/// How far a run may go, and whether every step's owners are counted (the soak) or only the end.
+/// `[P-DRIVER]`'s host requests the machine issues, each answered by the world the run was given; the
+/// machine maps every reply to a guest value by `[P-HOST]`. A path is the text the guest named.
+pub trait Driver {
+    fn stdout(&mut self, octets: &[u8]) -> Result<(), HostError>;
+    fn stderr(&mut self, text: &str) -> Result<(), HostError>;
+    fn args(&mut self) -> Vec<String>;
+    fn fs_read(&mut self, path: &str) -> Result<String, HostError>;
+    fn fs_write(&mut self, path: &str, text: &str) -> Result<(), HostError>;
+    fn fs_exists(&mut self, path: &str) -> bool;
+    fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
+    /// `stdin-read(count)`: at most `count` octets of standard input, `None` once it has ended.
+    fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, HostError>;
+}
+
+/// A host request that failed, by the kind `[P-HOST]` maps and the host's own message.
+#[derive(Clone, Debug)]
+pub struct HostError {
+    pub kind: HostErrorKind,
+    pub message: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HostErrorKind {
+    NotFound,
+    PermissionDenied,
+    Unsupported,
+    Other,
+}
+
+/// `[R-SCHEDULE]`'s `D.choose`: production FIFO, or a recorded sequence of chosen task ids replayed.
+#[derive(Clone, Debug)]
+pub enum Schedule {
+    Fifo,
+    Replay(Vec<u32>),
+}
+
+/// How far a run may go, and whether the owners are counted every 64th step (the soak) or only at the end; a
+/// leaf retired twice is caught at the step either way.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     pub steps: u64,
@@ -34,12 +78,22 @@ pub struct Run {
     pub exit: u8,
     pub steps: u64,
     pub fired: Vec<Rule>,
+    /// The task each scheduling decision chose, in order.
+    pub decisions: Vec<u32>,
 }
 
 #[derive(Debug)]
 pub enum Stop {
-    Budget { steps: u64 },
+    Budget {
+        steps: u64,
+    },
     Stuck(Box<Stuck>),
+    /// A replayed decision named a task this machine did not list as runnable, or the replay ran out.
+    Diverged {
+        decision: usize,
+        wanted: Option<u32>,
+        runnable: Vec<u32>,
+    },
 }
 
 /// No rule applies, or a monitor saw a proposition fail: a counterexample to T1, T4, T10 or T11.
@@ -65,10 +119,17 @@ pub enum Monitor {
     RetiredTwice(Tag),
     /// T11: leaves built and never retired when the machine finished.
     Unretired(Vec<Tag>),
+    /// T7: a scope left, or the machine finished, while a task it owns could still run.
+    NotQuiescent,
 }
 
-pub fn run(program: &Program, input: &Input, budget: Budget) -> Result<Run, Stop> {
-    let mut machine = Machine::new(program, input);
+pub fn run(
+    program: &Program,
+    input: &Input,
+    driver: &mut dyn Driver,
+    budget: Budget,
+) -> Result<Run, Stop> {
+    let mut machine = Machine::new(program, input, driver);
     machine.start();
     while machine.finished.is_none() {
         if machine.steps >= budget.steps {
@@ -76,21 +137,30 @@ pub fn run(program: &Program, input: &Input, budget: Budget) -> Result<Run, Stop
                 steps: machine.steps,
             });
         }
-        machine
-            .step()
-            .map_err(|stuck| Stop::Stuck(Box::new(stuck)))?;
+        machine.step().map_err(Stop::from)?;
         if budget.watch && machine.steps.is_multiple_of(64) {
-            machine
-                .count_owners()
-                .map_err(|stuck| Stop::Stuck(Box::new(stuck)))?;
+            machine.count_owners().map_err(Stop::from)?;
         }
     }
-    machine
-        .count_owners()
-        .map_err(|stuck| Stop::Stuck(Box::new(stuck)))?;
+    if let Some(diverged) = machine.diverged.take() {
+        return Err(diverged);
+    }
+    machine.count_owners().map_err(Stop::from)?;
+    machine.quiescent().map_err(Stop::from)?;
+    if let Schedule::Replay(wanted) = &input.schedule
+        && machine.decisions.len() < wanted.len()
+    {
+        return Err(Stop::Diverged {
+            decision: machine.decisions.len(),
+            wanted: wanted.get(machine.decisions.len()).copied(),
+            runnable: Vec::new(),
+        });
+    }
+    let stranded = machine.stranded();
     let unretired: Vec<Tag> = (0..machine.retired.len())
         .filter(|&index| !machine.retired[index])
         .map(|index| Tag(index as u64))
+        .filter(|tag| !stranded.contains(tag))
         .collect();
     if !unretired.is_empty() {
         return Err(Stop::Stuck(Box::new(machine.stuck(
@@ -115,7 +185,14 @@ pub fn run(program: &Program, input: &Input, budget: Budget) -> Result<Run, Stop
             .copied()
             .filter(|rule| machine.fired[*rule as usize] > 0)
             .collect(),
+        decisions: std::mem::take(&mut machine.decisions),
     })
+}
+
+impl From<Stuck> for Stop {
+    fn from(stuck: Stuck) -> Self {
+        Self::Stuck(Box::new(stuck))
+    }
 }
 
 /// `[G-SIGNAL]`, for the signals the sequential fragment raises.
@@ -141,6 +218,8 @@ pub(crate) enum Kind {
     Panic,
     Limit { limit: u32, attempted: u64 },
     Terminate(u8),
+    Cancel,
+    Deadlock,
 }
 
 #[derive(Debug)]
@@ -148,7 +227,17 @@ enum Control {
     Eval(T),
     Value(Value),
     Signal(Signal),
+    /// A woken task performs the operation on top of its frames again.
+    Retry,
     Idle,
+}
+
+/// One entry of a running plan: a `Close[d]` of a leaf, or the release of a binding's channels, the step
+/// at which `[R-CHANNEL]` may retire one.
+#[derive(Debug)]
+enum Entry {
+    Close(Value),
+    Release(Vec<Rc<ChanRef>>),
 }
 
 #[derive(Clone, Debug)]
@@ -176,6 +265,13 @@ enum Step {
     Field(u32),
     Index(i64, Site),
     Key(Value, Site),
+    /// `p.index(range)`: the octets a `Bytes` range selects.
+    Range {
+        start: i64,
+        end: i64,
+        inclusive: bool,
+        site: Site,
+    },
 }
 
 /// A place whose indices are values: `[R-CALL]` fixes one before it takes or checks it.
@@ -251,6 +347,8 @@ struct Return {
     writeback: Vec<(Fixed, u32)>,
     temps: Vec<Value>,
     permit: bool,
+    /// A task's thunk, which has no line of its own on the stack.
+    root: bool,
 }
 
 #[derive(Debug)]
@@ -264,15 +362,22 @@ enum Iter {
         end: i64,
         inclusive: bool,
     },
+    /// A `Stride` counting down from `next` to `last`, which ends it.
+    Down {
+        next: i64,
+        last: i64,
+    },
     Done,
 }
 
-/// A running cleanup plan: its leaves are values, not places (`[S-CLEANUP-PLAN]`).
+/// A running cleanup plan: its leaves are values, not places (`[S-CLEANUP-PLAN]`). `floor` counts the
+/// scopes its task had open when it began, below which its shield keeps cancellation out.
 #[derive(Debug)]
 struct Clean {
-    plan: VecDeque<Value>,
+    plan: VecDeque<Entry>,
     site: Site,
     mode: CleanMode,
+    floor: usize,
 }
 
 #[derive(Debug)]
@@ -347,6 +452,15 @@ enum Frame {
         dep: usize,
     },
     ConstInit(u32),
+    /// A spawned task's root: its result is delivered to its handle here.
+    TaskRoot,
+    Spawn(Site),
+    /// An open `scope`, by its id.
+    ScopeBody(u32, Site),
+    SupervisePolicy(T),
+    SuperviseThunk(u32, Site),
+    /// A suspending operation, performed again when its task wakes.
+    Op(Op),
 }
 
 #[derive(Clone, Debug)]
@@ -357,9 +471,23 @@ enum Forced {
     Failed(Box<Failure>),
 }
 
+/// The registers of the running task; a task that is not running keeps them in its `Task`.
+#[derive(Debug)]
+struct Regs {
+    control: Control,
+    frames: Vec<Frame>,
+    acts: Vec<Act>,
+    store: Vec<Slot>,
+    stack: Vec<(Rc<str>, Site)>,
+    calls: u32,
+    fuel: u32,
+    due: bool,
+}
+
 struct Machine<'program> {
     program: &'program Program,
     input: &'program Input,
+    driver: &'program mut dyn Driver,
     control: Control,
     frames: Vec<Frame>,
     acts: Vec<Act>,
@@ -368,6 +496,20 @@ struct Machine<'program> {
     stack: Vec<(Rc<str>, Site)>,
     calls: u32,
     fuel: u32,
+    /// The fuel reached zero: the task is descheduled at its next step.
+    due: bool,
+    tasks: Vec<Option<Task>>,
+    current: Option<u32>,
+    ready: VecDeque<u32>,
+    decisions: Vec<u32>,
+    scopes: Vec<Option<ScopeState>>,
+    handles: Vec<Handle>,
+    chans: Vec<Option<Chan>>,
+    /// `[R-TERMINATE]`'s primary once a task requested it, and the causes suppressed on it so far.
+    primary: Option<Box<Failure>>,
+    initiator: Option<u32>,
+    terminated: Vec<Failure>,
+    diverged: Option<Stop>,
     consts: Vec<Forced>,
     stdout: Vec<u8>,
     stderr: String,
@@ -381,10 +523,15 @@ struct Machine<'program> {
 type Stepped = Result<(), Stuck>;
 
 impl<'program> Machine<'program> {
-    fn new(program: &'program Program, input: &'program Input) -> Self {
+    fn new(
+        program: &'program Program,
+        input: &'program Input,
+        driver: &'program mut dyn Driver,
+    ) -> Self {
         Self {
             program,
             input,
+            driver,
             control: Control::Idle,
             frames: Vec::new(),
             acts: Vec::new(),
@@ -393,6 +540,18 @@ impl<'program> Machine<'program> {
             stack: Vec::new(),
             calls: 0,
             fuel: SLICE,
+            due: false,
+            tasks: vec![Some(Task::root())],
+            current: Some(0),
+            ready: VecDeque::new(),
+            decisions: Vec::new(),
+            scopes: Vec::new(),
+            handles: Vec::new(),
+            chans: Vec::new(),
+            primary: None,
+            initiator: None,
+            terminated: Vec::new(),
+            diverged: None,
             consts: vec![Forced::Unforced; program.consts.len()],
             stdout: Vec::new(),
             stderr: String::new(),
@@ -437,21 +596,49 @@ impl<'program> Machine<'program> {
         self.enter(entry, None, Vec::new(), Vec::new(), Vec::new(), site, false);
     }
 
+    /// One transition: a scheduling decision when no task is current, otherwise one rule of the current task.
     fn step(&mut self) -> Stepped {
         self.steps += 1;
+        if self.current.is_none() {
+            return self.schedule();
+        }
+        if self.due {
+            self.due = false;
+            self.fuel = SLICE;
+            let atomic = self
+                .frames
+                .iter()
+                .any(|frame| matches!(frame, Frame::Constant { .. } | Frame::ConstInit(_)));
+            if !atomic {
+                self.yield_now();
+                return Ok(());
+            }
+        }
         match std::mem::replace(&mut self.control, Control::Idle) {
             Control::Eval(term) => self.eval(&term),
             Control::Value(value) => self.deliver(value),
             Control::Signal(signal) => self.propagate(signal),
+            Control::Retry => self.retry(),
             Control::Idle => Err(self.no_rule(Rule::GMachine, "an idle machine")),
+        }?;
+        if self.current.is_some() {
+            self.release_channels();
         }
+        Ok(())
     }
 
+    /// `[R-SCHEDULE]`: one unit of fuel; at zero the task is descheduled at its next step.
     fn tick(&mut self) {
         self.fuel -= 1;
         if self.fuel == 0 {
-            self.fuel = SLICE;
+            self.due = true;
         }
+    }
+
+    /// A loop back-edge: one unit of fuel, and level-triggered cancellation is checked.
+    fn back_edge(&mut self, site: Site) -> Option<Box<Failure>> {
+        self.tick();
+        self.checkpoint(site)
     }
 
     fn failure(&mut self, kind: Kind, message: String, site: Site) -> Failure {
@@ -467,7 +654,7 @@ impl<'program> Machine<'program> {
 
     fn panic(&mut self, message: String, site: Site) {
         let failure = Box::new(self.failure(Kind::Panic, message, site));
-        self.control = Control::Signal(Signal::Fail(failure));
+        self.raise(failure);
     }
 
     fn fault(&mut self, fault: Fault, rule: Rule) -> Stepped {
@@ -600,7 +787,12 @@ impl<'program> Machine<'program> {
                         continue;
                     }
                     let fixed = self.fixed(capture.from, Vec::new());
-                    let value = match self.read(&fixed) {
+                    let value = if capture.moved {
+                        self.take(&fixed)
+                    } else {
+                        self.read(&fixed)
+                    };
+                    let value = match value {
                         Ok(value) => value,
                         Err(fault) => return self.fault(fault, Rule::RLocal),
                     };
@@ -657,6 +849,24 @@ impl<'program> Machine<'program> {
                 }
             }
             Term::Const(id) => self.force(*id)?,
+            Term::Spawn(thunk, site) => {
+                self.context(Frame::Spawn(*site));
+                self.control = Control::Eval(Rc::clone(thunk));
+            }
+            Term::Scope(body, site) => {
+                let scope = self.open_scope(false);
+                self.frames.push(Frame::ScopeBody(scope, *site));
+                self.control = Control::Eval(Rc::clone(body));
+            }
+            Term::Supervise(policy, thunk, site) => {
+                if let Some(policy) = policy {
+                    self.context(Frame::SupervisePolicy(Rc::clone(term)));
+                    self.control = Control::Eval(Rc::clone(policy));
+                } else {
+                    self.context(Frame::SuperviseThunk(0, *site));
+                    self.control = Control::Eval(Rc::clone(thunk));
+                }
+            }
         }
         Ok(())
     }
@@ -706,7 +916,7 @@ impl<'program> Machine<'program> {
                     self.fire(Rule::RDrop);
                     let mut plan = Vec::new();
                     for old in displaced.into_iter().rev() {
-                        leaves(old, &mut plan);
+                        plan_of(old, &mut plan);
                     }
                     self.run_plan(plan, *site, Pending::Value(map));
                     return;
@@ -723,7 +933,33 @@ impl<'program> Machine<'program> {
             return Err(self.no_rule(Rule::RContext, "a value with no context"));
         };
         match frame {
-            Frame::Main => self.finish_value(&value),
+            Frame::Main => self.root_returned(value),
+            Frame::TaskRoot => self.finish_task(value),
+            Frame::Spawn(site) => self.spawn(value, site)?,
+            Frame::ScopeBody(scope, site) => {
+                self.leave(scope, Pending::Value(value), site, false)?;
+            }
+            Frame::SupervisePolicy(term) => {
+                let Term::Supervise(_, thunk, site) = &*term else {
+                    unreachable!("a policy frame holds its supervise")
+                };
+                let limit = match &value {
+                    Value::Datum(datum) => match datum.fields.first() {
+                        Some(Value::Int(limit)) => u32::try_from(*limit).ok(),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(limit) = limit else {
+                    return Err(self.no_rule(Rule::RSupervise, "a policy that is no restart limit"));
+                };
+                self.context(Frame::SuperviseThunk(limit, *site));
+                self.control = Control::Eval(Rc::clone(thunk));
+            }
+            Frame::SuperviseThunk(limit, site) => self.supervise(value, limit, site)?,
+            Frame::Op(_) => {
+                return Err(self.no_rule(Rule::GMachine, "a value for a parked operation"));
+            }
             Frame::Seq {
                 term,
                 next,
@@ -801,6 +1037,16 @@ impl<'program> Machine<'program> {
                 let Term::Index(_, _, site) = &*term else {
                     unreachable!("an index frame holds its term")
                 };
+                if let (Value::Bytes(octets), Value::Int(at)) = (&base, &value) {
+                    let Some(octet) = usize::try_from(*at).ok().and_then(|at| octets.get(at))
+                    else {
+                        self.panic(index_outside(*at, octets.len()), *site);
+                        return Ok(());
+                    };
+                    self.fire(Rule::PBytes);
+                    self.control = Control::Value(Value::Fixed(Width::U8, i128::from(*octet)));
+                    return Ok(());
+                }
                 let (Value::List(items), Value::Int(at)) = (&base, &value) else {
                     return Err(self.no_rule(Rule::RLocal, "an index of a value that is no list"));
                 };
@@ -809,10 +1055,7 @@ impl<'program> Machine<'program> {
                         self.fire(Rule::RLocal);
                         self.control = Control::Value(item.clone());
                     }
-                    None => self.panic(
-                        format!("index {at} is out of bounds (length {})", items.len()),
-                        *site,
-                    ),
+                    None => self.panic(index_outside(*at, items.len()), *site),
                 }
             }
             Frame::RangeStart(term) => {
@@ -902,6 +1145,19 @@ impl<'program> Machine<'program> {
                 match (&place.path[done.len()], value) {
                     (Proj::Key(..), key) => done.push(Step::Key(key, site)),
                     (_, Value::Int(at)) => done.push(Step::Index(at, site)),
+                    (_, Value::Datum(range)) if range.data == self.program.range => {
+                        let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+                            (&range.fields[0], &range.fields[1], &range.fields[2])
+                        else {
+                            return Err(self.no_rule(Rule::GPlace, "a malformed range"));
+                        };
+                        done.push(Step::Range {
+                            start: *start,
+                            end: *end,
+                            inclusive: *inclusive,
+                            site,
+                        });
+                    }
                     _ => return Err(self.no_rule(Rule::GPlace, "an index that is no Int")),
                 }
                 self.place(&place, done, then)?;
@@ -928,6 +1184,15 @@ impl<'program> Machine<'program> {
                         items: Rc::clone(items),
                         next: 0,
                     },
+                    Value::Bytes(octets) => Iter::List {
+                        items: Rc::new(
+                            octets
+                                .iter()
+                                .map(|octet| Value::Fixed(Width::U8, i128::from(*octet)))
+                                .collect(),
+                        ),
+                        next: 0,
+                    },
                     Value::Map(entries) => Iter::List {
                         items: Rc::new(
                             Rc::unwrap_or_clone(Rc::clone(entries))
@@ -949,12 +1214,37 @@ impl<'program> Machine<'program> {
                             inclusive: *inclusive,
                         }
                     }
+                    Value::Datum(datum) if Some(datum.data) == self.program.stride => {
+                        let Some(Value::Datum(range)) = datum.fields.first() else {
+                            return Err(self.no_rule(Rule::RControl, "a malformed stride"));
+                        };
+                        let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+                            (&range.fields[0], &range.fields[1], &range.fields[2])
+                        else {
+                            return Err(self.no_rule(Rule::RControl, "a malformed range"));
+                        };
+                        match (*inclusive, start.cmp(end)) {
+                            (true, Ordering::Less | Ordering::Equal) => Iter::Down {
+                                next: *end,
+                                last: *start,
+                            },
+                            (false, Ordering::Less) => Iter::Down {
+                                next: end - 1,
+                                last: *start,
+                            },
+                            _ => Iter::Done,
+                        }
+                    }
                     _ => return Err(self.no_rule(Rule::RControl, "an iteration of no iterable")),
                 };
                 self.pass(&term, iter)?;
             }
             Frame::Iterate(term, iter) => {
-                self.tick();
+                if let Some(failure) = self.back_edge(loop_site(&term)) {
+                    self.frames.push(Frame::Iterate(term, iter));
+                    self.raise(failure);
+                    return Ok(());
+                }
                 self.pass(&term, iter)?;
             }
             Frame::WhileCond(term) => {
@@ -974,7 +1264,10 @@ impl<'program> Machine<'program> {
                 }
             }
             Frame::WhileBody(term) => {
-                self.tick();
+                if let Some(failure) = self.back_edge(loop_site(&term)) {
+                    self.raise(failure);
+                    return Ok(());
+                }
                 self.fire(Rule::RControl);
                 let Term::Loop(Loop::Pretest(condition), _) = &*term else {
                     unreachable!("a loop frame holds its loop")
@@ -984,7 +1277,10 @@ impl<'program> Machine<'program> {
                 self.control = Control::Eval(condition);
             }
             Frame::Forever(term) => {
-                self.tick();
+                if let Some(failure) = self.back_edge(loop_site(&term)) {
+                    self.raise(failure);
+                    return Ok(());
+                }
                 self.fire(Rule::RControl);
                 let Term::Loop(_, body) = &*term else {
                     unreachable!("a loop frame holds its loop")
@@ -1012,9 +1308,16 @@ impl<'program> Machine<'program> {
         };
         match frame {
             Frame::Main => match signal {
-                Signal::Fail(failure) => self.finish_failure(&failure),
+                Signal::Fail(failure) => self.root_failed(failure),
                 _ => return Err(self.no_rule(Rule::RMain, "a signal that leaves main")),
             },
+            Frame::TaskRoot => self.task_failed(signal)?,
+            Frame::ScopeBody(scope, site) => {
+                self.leave(scope, Pending::Signal(signal), site, false)?;
+            }
+            Frame::Op(_) => {
+                return Err(self.no_rule(Rule::GMachine, "a signal for a parked operation"));
+            }
             Frame::Scope(scope) => self.leave_scope(&scope, Pending::Signal(signal))?,
             Frame::Return(ret) => match signal {
                 Signal::Return(value) => self.returned(ret, value)?,
@@ -1093,6 +1396,9 @@ impl<'program> Machine<'program> {
             | Frame::Assign(..)
             | Frame::Evaluate(_)
             | Frame::Place { .. }
+            | Frame::Spawn(_)
+            | Frame::SupervisePolicy(_)
+            | Frame::SuperviseThunk(..)
             | Frame::ReturnValue => self.control = Control::Signal(signal),
         }
         Ok(())
@@ -1107,7 +1413,7 @@ impl<'program> Machine<'program> {
     fn unwind_values(&mut self, held: Vec<Value>, site: Site, pending: Pending) {
         let mut plan = Vec::new();
         for value in held.into_iter().rev() {
-            leaves(value, &mut plan);
+            plan_of(value, &mut plan);
         }
         if !plan.is_empty() {
             self.fire(match pending {
@@ -1118,7 +1424,7 @@ impl<'program> Machine<'program> {
         self.run_plan(plan, site, pending);
     }
 
-    fn run_plan(&mut self, plan: Vec<Value>, site: Site, pending: Pending) {
+    fn run_plan(&mut self, plan: Vec<Entry>, site: Site, pending: Pending) {
         let mode = match pending {
             Pending::Signal(Signal::Fail(failure)) => CleanMode::Unwind(failure),
             pending => CleanMode::Normal(pending),
@@ -1127,10 +1433,12 @@ impl<'program> Machine<'program> {
             self.resume(mode);
             return;
         }
+        let floor = self.open_scopes();
         self.frames.push(Frame::Clean(Clean {
             plan: plan.into(),
             site,
             mode,
+            floor,
         }));
         self.control = Control::Value(Value::unit());
     }
@@ -1146,21 +1454,31 @@ impl<'program> Machine<'program> {
 
     /// `[R-DROP]`: an abandoned value's owner is cleared first, then its plan runs.
     fn abandon(&mut self, value: Value, site: Site, pending: Pending) {
-        if owns_leaf(&value) {
-            self.fire(Rule::RDrop);
-            let mut plan = Vec::new();
-            leaves(value, &mut plan);
-            self.run_plan(plan, site, pending);
-        } else {
+        let mut plan = Vec::new();
+        plan_of(value, &mut plan);
+        if plan.is_empty() {
             self.resume(CleanMode::Normal(pending));
+        } else {
+            self.fire(Rule::RDrop);
+            self.run_plan(plan, site, pending);
         }
     }
 
     /// The next entry of a running plan: `Close[d](v)` with the exempt admission of `[R-CALL]`.
     fn next_entry(&mut self, mut clean: Clean) -> Stepped {
-        let Some(leaf) = clean.plan.pop_front() else {
-            self.resume(clean.mode);
-            return Ok(());
+        let leaf = match clean.plan.pop_front() {
+            None => {
+                self.resume(clean.mode);
+                return Ok(());
+            }
+            Some(Entry::Release(reached)) => {
+                self.fire(Rule::RClean);
+                drop(reached);
+                self.frames.push(Frame::Clean(clean));
+                self.control = Control::Value(Value::unit());
+                return Ok(());
+            }
+            Some(Entry::Close(leaf)) => leaf,
         };
         let Value::Datum(datum) = &leaf else {
             return Err(self.no_rule(Rule::RClean, "a plan entry that is no resource"));
@@ -1201,9 +1519,10 @@ impl<'program> Machine<'program> {
                 };
                 if let Some(value) = carried {
                     let mut plan = Vec::new();
-                    leaves(value, &mut plan);
+                    plan_of(value, &mut plan);
                     clean.plan.extend(plan);
                 }
+                self.raised(&failure);
                 CleanMode::Unwind(failure)
             }
         };
@@ -1385,6 +1704,20 @@ impl<'program> Machine<'program> {
         for step in path {
             current = project(current, step)?;
         }
+        match (last, current) {
+            (Step::Index(at, site), Value::Bytes(octets)) => {
+                return usize::try_from(*at)
+                    .ok()
+                    .and_then(|at| octets.get(at))
+                    .map(|octet| Value::Fixed(Width::U8, i128::from(*octet)))
+                    .ok_or_else(|| Fault::Panic(index_outside(*at, octets.len()), *site));
+            }
+            (range @ Step::Range { .. }, Value::Bytes(octets)) => {
+                let (from, to) = selected(range, octets.len())?;
+                return Ok(Value::Bytes(Rc::new(octets[from..to].to_vec())));
+            }
+            _ => {}
+        }
         if let (Step::Key(key, _), Value::Map(entries)) = (last, current) {
             let found = entries
                 .iter()
@@ -1440,6 +1773,33 @@ impl<'program> Machine<'program> {
     }
 
     fn write(&mut self, fixed: &Fixed, value: Value) -> Result<(), Fault> {
+        if let Some((last @ (Step::Index(..) | Step::Range { .. }), path)) = fixed.path.split_last()
+        {
+            let prefix = Fixed {
+                base: fixed.base.clone(),
+                path: path.to_vec(),
+            };
+            if let Value::Bytes(octets) = self.at_mut(&prefix)? {
+                let octets = Rc::make_mut(octets);
+                match (last, value) {
+                    (Step::Index(at, site), Value::Fixed(_, octet)) => {
+                        let len = octets.len();
+                        let at = usize::try_from(*at)
+                            .ok()
+                            .filter(|index| *index < len)
+                            .ok_or_else(|| Fault::Panic(index_outside(*at, len), *site))?;
+                        octets[at] = u8::try_from(octet)
+                            .map_err(|_| Fault::NoRule("an octet outside 0..=255"))?;
+                    }
+                    (range @ Step::Range { .. }, Value::Bytes(more)) => {
+                        let (from, to) = selected(range, octets.len())?;
+                        octets.splice(from..to, more.iter().copied());
+                    }
+                    _ => return Err(Fault::NoRule("a write of no octets into Bytes")),
+                }
+                return Ok(());
+            }
+        }
         if let Some((Step::Key(key, _), path)) = fixed.path.split_last() {
             let prefix = Fixed {
                 base: fixed.base.clone(),
@@ -1515,6 +1875,13 @@ impl<'program> Machine<'program> {
             Term::Call(_, _, site) | Term::Primitive(_, _, site) => *site,
             _ => unreachable!("arguments belong to a call"),
         };
+        if matches!(&*term, Term::Call(..))
+            && let Some(failure) = self.checkpoint(site)
+        {
+            self.frames.push(Frame::Args(args));
+            self.raise(failure);
+            return Ok(());
+        }
         let invalid = args.got.iter().find_map(|(_, got)| match got {
             Got::Inout(fixed, _) | Got::Loan(fixed) => self.present(fixed).err(),
             Got::Value(_) | Got::Temp(_) => None,
@@ -1629,13 +1996,14 @@ impl<'program> Machine<'program> {
             writeback,
             temps,
             permit: admitted && !exempt,
+            root: false,
         }));
         self.frames.push(Frame::Scope(Scope {
             declared,
             site: target.site,
             kind: ScopeKind::Entry {
                 inout,
-                retiring: target.retiring,
+                retiring: target.retiring.filter(|_| admitted),
             },
         }));
         self.fire(Rule::RCall);
@@ -1651,7 +2019,7 @@ impl<'program> Machine<'program> {
                 attempted: u64::from(self.calls) + 1,
             };
             let failure = Box::new(self.failure(kind, String::new(), site));
-            self.control = Control::Signal(Signal::Fail(failure));
+            self.raise(failure);
         }
     }
 
@@ -1676,10 +2044,17 @@ impl<'program> Machine<'program> {
         if ret.permit {
             self.calls -= 1;
         }
-        let site = self.stack.pop().map_or(Site(0), |(_, site)| site);
+        let site = self.leave_frame(ret.root);
         self.fire(Rule::RCall);
         self.unwind_values(ret.temps, site, Pending::Value(value));
         Ok(())
+    }
+
+    fn leave_frame(&mut self, root: bool) -> Site {
+        if root {
+            return self.stack.last().map_or(Site(0), |(_, site)| *site);
+        }
+        self.stack.pop().map_or(Site(0), |(_, site)| site)
     }
 
     /// `[R-CALL]` step 6: nothing is written back; the callee's own cleanup has already run.
@@ -1689,7 +2064,7 @@ impl<'program> Machine<'program> {
         if ret.permit {
             self.calls -= 1;
         }
-        let site = self.stack.pop().map_or(Site(0), |(_, site)| site);
+        let site = self.leave_frame(ret.root);
         self.fire(Rule::RCall);
         self.unwind_values(ret.temps, site, Pending::Signal(Signal::Fail(failure)));
     }
@@ -1703,12 +2078,15 @@ impl<'program> Machine<'program> {
         site: Site,
     ) -> Stepped {
         self.fire(crate::prim::rule(prim));
-        if matches!(prim, Prim::Print | Prim::Eprint | Prim::Write) {
+        if tasks::concurrent(prim) {
+            return self.concurrent(prim, values, temps, site);
+        }
+        if crate::prim::requests(prim) {
             self.fire(Rule::PDriver);
         }
         let mut host = crate::prim::Host {
             program: self.program,
-            args: &self.input.args,
+            driver: &mut *self.driver,
             stdout: &mut self.stdout,
             stderr: &mut self.stderr,
         };
@@ -1722,6 +2100,7 @@ impl<'program> Machine<'program> {
                 let held = temps.into_iter().chain(rest).collect();
                 self.unwind_values(held, site, Pending::Value(value));
             }
+            Outcome::Undefined(what) => return Err(self.no_rule(crate::prim::rule(prim), what)),
             Outcome::Failed { fail, rest } => {
                 let failure = match fail {
                     Fail::Panic(message) => self.failure(Kind::Panic, message, site),
@@ -1731,6 +2110,7 @@ impl<'program> Machine<'program> {
                 };
                 let held = temps.into_iter().chain(rest).collect();
                 let failure = Box::new(failure);
+                self.raised(&failure);
                 self.unwind_values(held, site, Pending::Signal(Signal::Fail(failure)));
             }
         }
@@ -1768,11 +2148,11 @@ impl<'program> Machine<'program> {
                 }
                 self.retire(tag)?;
                 for field in datum.fields.iter().rev() {
-                    leaves(field.clone(), &mut plan);
+                    plan_of(field.clone(), &mut plan);
                 }
                 continue;
             }
-            leaves(value, &mut plan);
+            plan_of(value, &mut plan);
         }
         self.run_plan(plan, scope.site, pending);
         Ok(())
@@ -1858,7 +2238,7 @@ impl<'program> Machine<'program> {
     fn drop_parts(&mut self, drops: Vec<Value>, site: Site, pending: Pending) {
         let mut plan = Vec::new();
         for value in drops.into_iter().rev() {
-            leaves(value, &mut plan);
+            plan_of(value, &mut plan);
         }
         if !plan.is_empty() {
             self.fire(Rule::RDrop);
@@ -1868,14 +2248,16 @@ impl<'program> Machine<'program> {
 
     fn pass(&mut self, term: &T, mut iter: Iter) -> Stepped {
         self.fire(Rule::RControl);
-        let mut last = false;
+        let mut last_value = false;
         let item = match &mut iter {
             Iter::List { items, next } if *next < items.len() => {
                 let at = *next;
                 *next += 1;
                 Some(match Rc::get_mut(items) {
-                    Some(owned) => std::mem::replace(&mut owned[at], Value::Hole),
-                    None => items[at].clone(),
+                    Some(owned) if owns_leaf(&owned[at]) => {
+                        std::mem::replace(&mut owned[at], Value::Hole)
+                    }
+                    _ => items[at].clone(),
                 })
             }
             Iter::Range {
@@ -1885,7 +2267,7 @@ impl<'program> Machine<'program> {
             } if *next <= *end => {
                 let item = *next;
                 if item == *end {
-                    last = true;
+                    last_value = true;
                 } else {
                     *next += 1;
                 }
@@ -1900,13 +2282,26 @@ impl<'program> Machine<'program> {
                 *next += 1;
                 Some(Value::Int(item))
             }
+            Iter::Down { next, last } => {
+                let item = *next;
+                if item == *last {
+                    last_value = true;
+                } else {
+                    *next -= 1;
+                }
+                Some(Value::Int(item))
+            }
             Iter::List { .. } | Iter::Range { .. } | Iter::Done => None,
         };
-        if last {
+        if last_value {
             iter = Iter::Done;
         }
         let Some(item) = item else {
-            self.control = Control::Value(Value::unit());
+            self.unwind_values(
+                remainder(iter),
+                loop_site(term),
+                Pending::Value(Value::unit()),
+            );
             return Ok(());
         };
         let Term::Loop(Loop::Iterate(pat, _), body) = &**term else {
@@ -1932,7 +2327,7 @@ impl<'program> Machine<'program> {
             }
             Forced::Failed(failure) => {
                 self.fire(Rule::RConst);
-                self.control = Control::Signal(Signal::Fail(failure));
+                self.raise(failure);
             }
             Forced::Forcing => return Err(self.no_rule(Rule::RConst, "a constant forcing itself")),
             Forced::Unforced => {
@@ -1971,7 +2366,18 @@ impl<'program> Machine<'program> {
         self.control = Control::Signal(signal);
     }
 
-    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0.
+    /// `[R-MAIN]` for a root value: `Err(e)` is code 1 with `Show(e)`, anything else code 0. A cancelled
+    /// root that reaches its last return before a checkpoint receives the cancellation there.
+    fn root_returned(&mut self, value: Value) {
+        if let Some(failure) = self.cancelled_at_return() {
+            self.frames.push(Frame::Main);
+            self.raised(&failure);
+            self.unwind_held(vec![value], Signal::Fail(failure));
+            return;
+        }
+        self.finish_value(&value);
+    }
+
     fn finish_value(&mut self, value: &Value) {
         self.fire(Rule::RMain);
         let error = match value {
@@ -1987,29 +2393,22 @@ impl<'program> Machine<'program> {
         self.fire(Rule::RMain);
         self.finished = Some(match failure.kind {
             Kind::Terminate(code) => {
-                let cleanup_failed =
-                    render::causes(failure).any(|cause| !matches!(cause.kind, Kind::Terminate(_)));
+                let cleanup_failed = render::causes(failure)
+                    .any(|cause| !matches!(cause.kind, Kind::Terminate(_) | Kind::Cancel));
                 let code = if code == 0 && cleanup_failed { 1 } else { code };
                 (code, render::suppressed(self.program, failure))
             }
-            Kind::Panic | Kind::Limit { .. } => (1, Some(render::failure(self.program, failure))),
+            Kind::Panic | Kind::Limit { .. } | Kind::Cancel | Kind::Deadlock => {
+                (1, Some(render::failure(self.program, failure)))
+            }
         });
     }
 
     /// T10: every live tag has exactly one owner, and a retired one none.
     fn count_owners(&self) -> Stepped {
         let mut found = Vec::new();
-        for slot in &self.store {
-            if let Slot::Val(value) = slot {
-                tags(value, &mut found);
-            }
-        }
-        if let Control::Value(value) | Control::Signal(Signal::Return(value)) = &self.control {
-            tags(value, &mut found);
-        }
-        for frame in &self.frames {
-            frame_tags(frame, &mut found);
-        }
+        registers_tags(&self.control, &self.frames, &self.store, &mut found);
+        self.held_tags(&mut found);
         let mut counts: HashMap<Tag, usize> = HashMap::new();
         for tag in found {
             *counts.entry(tag).or_default() += 1;
@@ -2027,6 +2426,59 @@ impl<'program> Machine<'program> {
             }
         }
         Ok(())
+    }
+}
+
+/// The owners one task's registers hold.
+fn registers_tags(control: &Control, frames: &[Frame], store: &[Slot], found: &mut Vec<Tag>) {
+    for slot in store {
+        if let Slot::Val(value) = slot {
+            tags(value, found);
+        }
+    }
+    if let Control::Value(value) | Control::Signal(Signal::Return(value)) = control {
+        tags(value, found);
+    }
+    for frame in frames {
+        frame_tags(frame, found);
+    }
+}
+
+/// `[S-CLEANUP-PLAN]` as entries, in the order `leaves` closes them: each resource leaf's close, and the
+/// release of each channel handle outside the leaves at its own position.
+fn plan_of(value: Value, plan: &mut Vec<Entry>) {
+    match value {
+        Value::Channel(chan) => plan.push(Entry::Release(vec![chan])),
+        Value::Datum(datum) if datum.tag.is_some() => plan.push(Entry::Close(Value::Datum(datum))),
+        Value::Datum(datum) => {
+            for field in Rc::unwrap_or_clone(datum).fields.into_iter().rev() {
+                plan_of(field, plan);
+            }
+        }
+        Value::Tuple(items) | Value::List(items) | Value::Deque(items) => {
+            for item in Rc::unwrap_or_clone(items).into_iter().rev() {
+                plan_of(item, plan);
+            }
+        }
+        Value::Map(entries) => {
+            for (_, item) in Rc::unwrap_or_clone(entries).into_iter().rev() {
+                plan_of(item, plan);
+            }
+        }
+        Value::Closure(closure) => {
+            for captured in Rc::unwrap_or_clone(closure).captures.into_iter().rev() {
+                if let Captured::Value(value) = captured {
+                    plan_of(value, plan);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn pending_tags(pending: &Pending, found: &mut Vec<Tag>) {
+    if let Pending::Value(value) | Pending::Signal(Signal::Return(value)) = pending {
+        tags(value, found);
     }
 }
 
@@ -2061,17 +2513,42 @@ fn frame_tags(frame: &Frame, found: &mut Vec<Tag>) {
             }
         }
         Frame::Clean(clean) => {
-            for value in &clean.plan {
-                tags(value, found);
+            for entry in &clean.plan {
+                if let Entry::Close(value) = entry {
+                    tags(value, found);
+                }
             }
-            if let CleanMode::Normal(
-                Pending::Value(value) | Pending::Signal(Signal::Return(value)),
-            ) = &clean.mode
-            {
-                tags(value, found);
+            if let CleanMode::Normal(pending) = &clean.mode {
+                pending_tags(pending, found);
             }
         }
+        Frame::Op(op) => op.tags(found),
         _ => {}
+    }
+}
+
+fn index_outside(at: i64, length: usize) -> String {
+    format!("index {at} is out of bounds (length {length})")
+}
+
+/// The octets a `Bytes` range step selects, or spec/03's slice panic when its bounds do not lie in `0..=len`.
+fn selected(step: &Step, len: usize) -> Result<(usize, usize), Fault> {
+    let Step::Range {
+        start,
+        end,
+        inclusive,
+        site,
+    } = step
+    else {
+        return Err(Fault::NoRule("a range step that is no range"));
+    };
+    let past = i128::from(*end) + i128::from(*inclusive);
+    match (usize::try_from(*start), usize::try_from(past)) {
+        (Ok(from), Ok(to)) if from <= to && to <= len => Ok((from, to)),
+        _ => Err(Fault::Panic(
+            crate::prim::slice_outside(*start, *end, *inclusive, len),
+            *site,
+        )),
     }
 }
 
@@ -2088,12 +2565,7 @@ fn project<'value>(value: &'value Value, step: &Step) -> Result<&'value Value, F
         (Value::List(items), Step::Index(at, site)) => usize::try_from(*at)
             .ok()
             .and_then(|at| items.get(at))
-            .ok_or_else(|| {
-                Fault::Panic(
-                    format!("index {at} is out of bounds (length {})", items.len()),
-                    *site,
-                )
-            }),
+            .ok_or_else(|| Fault::Panic(index_outside(*at, items.len()), *site)),
         (Value::Map(entries), Step::Key(key, site)) => entries
             .iter()
             .find(|(stored, _)| equal(stored, key))
@@ -2117,10 +2589,7 @@ fn project_mut<'value>(value: &'value mut Value, step: &Step) -> Result<&'value 
             let len = items.len();
             match usize::try_from(*at).ok().filter(|at| *at < len) {
                 Some(at) => Ok(&mut Rc::make_mut(items)[at]),
-                None => Err(Fault::Panic(
-                    format!("index {at} is out of bounds (length {len})"),
-                    *site,
-                )),
+                None => Err(Fault::Panic(index_outside(*at, len), *site)),
             }
         }
         (Value::Map(entries), Step::Key(key, site)) => {
@@ -2195,9 +2664,13 @@ fn loop_site(term: &T) -> Site {
     }
 }
 
+/// What the loop still holds: a linear list's unvisited items, or the whole of a non-linear one.
 fn remainder(iter: Iter) -> Vec<Value> {
     match iter {
-        Iter::List { items, next } => Rc::unwrap_or_clone(items).split_off(next),
-        Iter::Range { .. } | Iter::Done => Vec::new(),
+        Iter::List { items, next } if items.iter().any(owns_leaf) => {
+            Rc::unwrap_or_clone(items).split_off(next)
+        }
+        Iter::List { items, .. } => vec![Value::List(items)],
+        Iter::Range { .. } | Iter::Down { .. } | Iter::Done => Vec::new(),
     }
 }

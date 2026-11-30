@@ -1,0 +1,60 @@
+use std::io;
+
+use wizc::runtime::{RuntimeDriver, SimulationDriver};
+
+/// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
+/// requests of `[P-DRIVER]` that the oracle issues. Its host occurrences are the requests in order.
+pub(super) struct World(pub(super) SimulationDriver);
+
+fn failed(error: &io::Error) -> wizcore::HostError {
+    let kind = match error.kind() {
+        io::ErrorKind::NotFound => wizcore::HostErrorKind::NotFound,
+        io::ErrorKind::PermissionDenied => wizcore::HostErrorKind::PermissionDenied,
+        io::ErrorKind::Unsupported => wizcore::HostErrorKind::Unsupported,
+        _ => wizcore::HostErrorKind::Other,
+    };
+    wizcore::HostError {
+        kind,
+        message: error.to_string(),
+    }
+}
+
+impl wizcore::Driver for World {
+    fn stdout(&mut self, octets: &[u8]) -> Result<(), wizcore::HostError> {
+        self.0.stdout(octets).map_err(|error| failed(&error))
+    }
+
+    fn stderr(&mut self, text: &str) -> Result<(), wizcore::HostError> {
+        self.0.stderr(text).map_err(|error| failed(&error))
+    }
+
+    fn args(&mut self) -> Vec<String> {
+        self.0.args().to_vec()
+    }
+
+    fn fs_read(&mut self, path: &str) -> Result<String, wizcore::HostError> {
+        self.0
+            .fs_read_text(&path.into())
+            .map_err(|error| failed(&error))
+    }
+
+    fn fs_write(&mut self, path: &str, text: &str) -> Result<(), wizcore::HostError> {
+        self.0
+            .fs_write_text(&path.into(), text)
+            .map_err(|error| failed(&error))
+    }
+
+    fn fs_exists(&mut self, path: &str) -> bool {
+        self.0.fs_exists(&path.into())
+    }
+
+    fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, wizcore::HostError> {
+        self.0.read_bytes(count).map_err(|error| failed(&error))
+    }
+
+    fn fs_list(&mut self, path: &str) -> Result<Vec<String>, wizcore::HostError> {
+        self.0
+            .fs_list_dir(&path.into())
+            .map_err(|error| failed(&error))
+    }
+}

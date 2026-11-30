@@ -90,7 +90,7 @@ impl Vm<'_> {
                 );
             }
         }
-        if refusal.is_none() {
+        if refusal.is_none() && admission != CallAdmission::Synthetic {
             self.fuel = self.fuel.saturating_sub(1);
         }
         self.push_owned_frame(body, args, captures, ret, site, ownership);

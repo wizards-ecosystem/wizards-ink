@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+use crate::machine::{Driver, HostError, HostErrorKind};
 use crate::rule::Rule;
 use crate::term::{Align, BinOp, Family, Format, IntOp, Prim, Program, Radix, UnOp};
 use crate::value::{Value, Width, compare, display, domain_name, equal};
@@ -8,7 +9,7 @@ use crate::value::{Value, Width, compare, display, domain_name, equal};
 /// What a primitive step reaches outside the store: the program it shows values by and the driver.
 pub(crate) struct Host<'run> {
     pub(crate) program: &'run Program,
-    pub(crate) args: &'run [String],
+    pub(crate) driver: &'run mut dyn Driver,
     pub(crate) stdout: &'run mut Vec<u8>,
     pub(crate) stderr: &'run mut String,
 }
@@ -25,6 +26,8 @@ pub(crate) enum Outcome {
         fail: Fail,
         rest: Vec<Value>,
     },
+    /// The law gives this step no result: the machine stops on it as a law-text finding.
+    Undefined(&'static str),
 }
 
 pub(crate) enum Fail {
@@ -34,7 +37,36 @@ pub(crate) enum Fail {
 
 pub(crate) fn rule(prim: Prim) -> Rule {
     match prim {
-        Prim::Print | Prim::Eprint | Prim::Write | Prim::Exit | Prim::Args => Rule::PHost,
+        Prim::Print
+        | Prim::Eprint
+        | Prim::Write
+        | Prim::Exit
+        | Prim::Args
+        | Prim::FsRead
+        | Prim::FsWrite
+        | Prim::FsExists
+        | Prim::FsList
+        | Prim::ReadBytes => Rule::PHost,
+        Prim::BytesNew
+        | Prim::BytesLen
+        | Prim::BytesGet
+        | Prim::BytesPush
+        | Prim::BytesConcat
+        | Prim::ListToBytes
+        | Prim::EncodeUtf8
+        | Prim::DecodeUtf8 => Rule::PBytes,
+        Prim::ChanNew => Rule::RChannel,
+        Prim::ChanSend => Rule::RSend,
+        Prim::ChanReceive => Rule::RReceive,
+        Prim::ChanClose => Rule::RCloseChannel,
+        Prim::TaskJoin(_) => Rule::RJoin,
+        Prim::FaultMessage
+        | Prim::FaultSummary
+        | Prim::FaultReport
+        | Prim::FaultSite
+        | Prim::FaultRestarts
+        | Prim::FaultSuppressed
+        | Prim::FaultPropagate => Rule::RDomainFail,
         _ => Rule::PPure,
     }
 }
@@ -83,6 +115,20 @@ fn list(value: Value) -> Vec<Value> {
     match value {
         Value::List(items) => Rc::unwrap_or_clone(items),
         _ => Vec::new(),
+    }
+}
+
+fn octets(value: &Value) -> &[u8] {
+    match value {
+        Value::Bytes(octets) => octets,
+        _ => &[],
+    }
+}
+
+fn byte(value: &Value) -> Option<u8> {
+    match value {
+        Value::Fixed(_, octet) => u8::try_from(*octet).ok(),
+        _ => None,
     }
 }
 
@@ -139,6 +185,81 @@ fn answered(value: Value, inout: Value) -> Outcome {
     }
 }
 
+/// `[P-HOST]`: a standard output or error request that fails panics, and one that succeeds extends the stream.
+fn emitted(reply: Result<(), HostError>, extend: impl FnOnce()) -> Outcome {
+    match reply {
+        Ok(()) => {
+            extend();
+            done(Value::unit())
+        }
+        Err(error) => panic(error.message),
+    }
+}
+
+/// `byte_slice(range)` of spec/08 in UTF-8 bytes. Outside the text it panics as a slice does; a bound inside a
+/// character panics (ADR-0057) with a message the language has not fixed, so the machine stops there.
+fn byte_slice(whole: &str, range: &Value) -> Outcome {
+    let Value::Datum(range) = range else {
+        return Outcome::Undefined("a byte slice by something other than a range");
+    };
+    let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+        (&range.fields[0], &range.fields[1], &range.fields[2])
+    else {
+        return Outcome::Undefined("a byte slice by a malformed range");
+    };
+    match selection(*start, *end, *inclusive, whole.len()) {
+        Some((from, to)) => match whole.get(from..to) {
+            Some(part) => done(Value::str(part)),
+            None => Outcome::Undefined(
+                "a byte slice inside a character: ADR-0057 has it panic and fixes no message",
+            ),
+        },
+        None => panic(slice_outside(*start, *end, *inclusive, whole.len())),
+    }
+}
+
+/// Whether the primitive is a `[P-DRIVER]` request.
+pub(crate) fn requests(prim: Prim) -> bool {
+    matches!(
+        prim,
+        Prim::Print
+            | Prim::Eprint
+            | Prim::Write
+            | Prim::Exit
+            | Prim::Args
+            | Prim::FsRead
+            | Prim::FsWrite
+            | Prim::FsExists
+            | Prim::FsList
+            | Prim::ReadBytes
+    )
+}
+
+/// `[P-HOST]`'s filesystem result: `NotFound`, `PermissionDenied` and `Unsupported` carry the requested path,
+/// `Other` carries `"{path}: {host-message}"`.
+fn fs_result(program: &Program, path: &str, reply: Result<Value, HostError>) -> Outcome {
+    match reply {
+        Ok(value) => done(Value::datum(program.result, 0, vec![value])),
+        Err(error) => {
+            let (variant, payload) = match error.kind {
+                HostErrorKind::NotFound => ("NotFound", path.to_string()),
+                HostErrorKind::PermissionDenied => ("PermissionDenied", path.to_string()),
+                HostErrorKind::Unsupported => ("Unsupported", path.to_string()),
+                HostErrorKind::Other => ("Other", format!("{path}: {}", error.message)),
+            };
+            let Some(ctor) = program.data[program.fs_error as usize]
+                .ctors
+                .iter()
+                .position(|ctor| &*ctor.name == variant)
+            else {
+                return panic(format!("the program's fs.Error has no variant {variant}"));
+            };
+            let error = Value::datum(program.fs_error, ctor as u32, vec![Value::str(&payload)]);
+            done(Value::datum(program.result, 1, vec![error]))
+        }
+    }
+}
+
 /// The constructor index and payload of an `Option` or `Result` value.
 fn variant(value: Value) -> (u32, Option<Value>) {
     match value {
@@ -158,17 +279,22 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
     let mut next = || args.next().unwrap_or(Value::Hole);
     match prim {
         Prim::Print => {
-            host.stdout.extend_from_slice(text(&next()).as_bytes());
-            host.stdout.push(b'\n');
-            done(Value::unit())
+            let line = format!("{}\n", text(&next()));
+            emitted(host.driver.stdout(line.as_bytes()), || {
+                host.stdout.extend_from_slice(line.as_bytes());
+            })
         }
         Prim::Write => {
-            host.stdout.extend_from_slice(text(&next()).as_bytes());
-            done(Value::unit())
+            let value = next();
+            let octets = text(&value).as_bytes();
+            emitted(host.driver.stdout(octets), || {
+                host.stdout.extend_from_slice(octets);
+            })
         }
         Prim::Eprint => {
-            host.stderr.push_str(text(&next()));
-            done(Value::unit())
+            let value = next();
+            let shown = text(&value);
+            emitted(host.driver.stderr(shown), || host.stderr.push_str(shown))
         }
         Prim::Panic => panic(text(&next()).to_string()),
         Prim::Exit => {
@@ -182,8 +308,38 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             }
         }
         Prim::Args => done(Value::List(Rc::new(
-            host.args.iter().map(|arg| Value::str(arg)).collect(),
+            host.driver
+                .args()
+                .iter()
+                .map(|arg| Value::str(arg))
+                .collect(),
         ))),
+        Prim::FsRead => {
+            let path = next();
+            let path = text(&path);
+            let reply = host.driver.fs_read(path).map(|read| Value::str(&read));
+            fs_result(program, path, reply)
+        }
+        Prim::FsWrite => {
+            let (path, written) = (next(), next());
+            let path = text(&path);
+            let reply = host
+                .driver
+                .fs_write(path, text(&written))
+                .map(|()| Value::unit());
+            fs_result(program, path, reply)
+        }
+        Prim::FsExists => done(Value::Bool(host.driver.fs_exists(text(&next())))),
+        Prim::FsList => {
+            let path = next();
+            let path = text(&path);
+            let reply = host.driver.fs_list(path).map(|mut names| {
+                names.sort();
+                Value::List(Rc::new(names.iter().map(|name| Value::str(name)).collect()))
+            });
+            fs_result(program, path, reply)
+        }
+
         Prim::Show(format) => done(Value::str(&show(program, &next(), format))),
         Prim::Concat => {
             let mut joined = String::new();
@@ -342,6 +498,87 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let mut items = list(next());
             items.sort_by(|left, right| compare(program, left, right));
             done(Value::List(Rc::new(items)))
+        }
+        Prim::BytesNew => done(Value::Bytes(Rc::new(Vec::new()))),
+        Prim::ReadBytes => {
+            let count = int(&next());
+            let Ok(count) = usize::try_from(count) else {
+                return panic(format!("read_bytes count {count} is negative"));
+            };
+            match host.driver.stdin_read(count) {
+                Ok(read) => done(option(
+                    program,
+                    read.map(|octets| Value::Bytes(Rc::new(octets))),
+                )),
+                Err(_) => Outcome::Undefined(
+                    "a failed read of standard input: the language has not decided what a program observes",
+                ),
+            }
+        }
+        Prim::BytesLen => done(Value::Int(octets(&next()).len() as i64)),
+        Prim::BytesGet => {
+            let (data, at) = (next(), int(&next()));
+            let found = usize::try_from(at)
+                .ok()
+                .and_then(|at| octets(&data).get(at))
+                .map(|octet| Value::Fixed(Width::U8, i128::from(*octet)));
+            done(option(program, found))
+        }
+        Prim::BytesPush => {
+            let (data, octet) = (next(), next());
+            let Some(octet) = byte(&octet) else {
+                return Outcome::Undefined("a push of no octet");
+            };
+            let mut data = octets(&data).to_vec();
+            data.push(octet);
+            written(Value::Bytes(Rc::new(data)))
+        }
+        Prim::BytesConcat => {
+            let (left, right) = (next(), next());
+            let mut joined = octets(&left).to_vec();
+            joined.extend_from_slice(octets(&right));
+            done(Value::Bytes(Rc::new(joined)))
+        }
+        Prim::ListToBytes => {
+            let xs = next();
+            let Some(data) = items(&xs).iter().map(byte).collect::<Option<Vec<u8>>>() else {
+                return Outcome::Undefined("a list of something other than octets");
+            };
+            done(Value::Bytes(Rc::new(data)))
+        }
+        Prim::EncodeUtf8 => done(Value::Bytes(Rc::new(text(&next()).as_bytes().to_vec()))),
+        Prim::DecodeUtf8 => {
+            let data = next();
+            done(match std::str::from_utf8(octets(&data)) {
+                Ok(decoded) => Value::datum(program.result, 0, vec![Value::str(decoded)]),
+                Err(error) => {
+                    let at = Value::Int(error.valid_up_to() as i64);
+                    let error = Value::datum(program.utf8_error, 0, vec![at]);
+                    Value::datum(program.result, 1, vec![error])
+                }
+            })
+        }
+        Prim::ListSlice => {
+            let (xs, window) = (next(), next());
+            let Value::Datum(window) = window else {
+                return Outcome::Undefined("a slice by something other than a range");
+            };
+            let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
+                (&window.fields[0], &window.fields[1], &window.fields[2])
+            else {
+                return Outcome::Undefined("a slice by a malformed range");
+            };
+            if let Value::Bytes(data) = &xs {
+                return match selection(*start, *end, *inclusive, data.len()) {
+                    Some((from, to)) => done(Value::Bytes(Rc::new(data[from..to].to_vec()))),
+                    None => panic(slice_outside(*start, *end, *inclusive, data.len())),
+                };
+            }
+            let items = items(&xs);
+            match selection(*start, *end, *inclusive, items.len()) {
+                Some((from, to)) => done(Value::List(Rc::new(items[from..to].to_vec()))),
+                None => panic(slice_outside(*start, *end, *inclusive, items.len())),
+            }
         }
         Prim::ListGet => {
             let (xs, at) = (next(), int(&next()));
@@ -532,6 +769,10 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             let (whole, range) = (next(), next());
             slice(text(&whole), &range)
         }
+        Prim::StrByteSlice => {
+            let (whole, range) = (next(), next());
+            byte_slice(text(&whole), &range)
+        }
         Prim::StrCodePoint => {
             let whole = next();
             let mut characters = text(&whole).chars();
@@ -671,6 +912,18 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::OptIsNone | Prim::ResIsErr => done(Value::Bool(
             matches!(&next(), Value::Datum(datum) if datum.ctor == 1),
         )),
+        Prim::ChanNew
+        | Prim::ChanSend
+        | Prim::ChanReceive
+        | Prim::ChanClose
+        | Prim::TaskJoin(_)
+        | Prim::FaultMessage
+        | Prim::FaultSummary
+        | Prim::FaultReport
+        | Prim::FaultSite
+        | Prim::FaultRestarts
+        | Prim::FaultSuppressed
+        | Prim::FaultPropagate => unreachable!("the machine runs the concurrency primitives"),
     }
 }
 
@@ -1033,33 +1286,37 @@ fn parse_integer(text: &str) -> Option<i64> {
     Some(value)
 }
 
+/// spec/03's slice panic, the length counted in the slice's own units.
+pub(crate) fn slice_outside(start: i64, end: i64, inclusive: bool, length: usize) -> String {
+    let operator = if inclusive { "..=" } else { ".." };
+    format!("slice {start}{operator}{end} is out of bounds (length {length})")
+}
+
+/// The range a slice takes, as the first index and the one past its last; `None` when its bounds do not lie in
+/// `0..=length` or cross.
+fn selection(start: i64, end: i64, inclusive: bool, length: usize) -> Option<(usize, usize)> {
+    let past = i128::from(end) + i128::from(inclusive);
+    match (usize::try_from(start), usize::try_from(past)) {
+        (Ok(from), Ok(to)) if from <= to && to <= length => Some((from, to)),
+        _ => None,
+    }
+}
+
 /// `text[range]` in characters: a range whose bounds lie in `0..=n` and do not cross.
 fn slice(whole: &str, range: &Value) -> Outcome {
     let Value::Datum(range) = range else {
-        return panic("a slice by no range".to_string());
+        return Outcome::Undefined("a slice by something other than a range");
     };
     let (Value::Int(start), Value::Int(end), Value::Bool(inclusive)) =
         (&range.fields[0], &range.fields[1], &range.fields[2])
     else {
-        return panic("a slice by no range".to_string());
+        return Outcome::Undefined("a slice by a malformed range");
     };
     let count = whole.chars().count();
-    let stop = if *inclusive {
-        end.checked_add(1)
-    } else {
-        Some(*end)
-    };
-    let bounds = usize::try_from(*start)
-        .ok()
-        .zip(stop.and_then(|stop| usize::try_from(stop).ok()))
-        .filter(|(from, to)| from <= to && *to <= count);
-    if let Some((from, to)) = bounds {
-        return done(Value::str(
+    match selection(*start, *end, *inclusive, count) {
+        Some((from, to)) => done(Value::str(
             &whole.chars().skip(from).take(to - from).collect::<String>(),
-        ));
+        )),
+        None => panic(slice_outside(*start, *end, *inclusive, count)),
     }
-    let operator = if *inclusive { "..=" } else { ".." };
-    panic(format!(
-        "slice {start}{operator}{end} is out of bounds (length {count})"
-    ))
 }

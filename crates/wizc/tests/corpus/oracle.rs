@@ -2,26 +2,182 @@ use super::*;
 
 #[path = "../support/elaborate.rs"]
 mod elaborate;
+#[path = "../support/world.rs"]
+mod world;
 
-const ORACLE_STEPS: u64 = 5_000_000;
+// A run of the oracle that has not finished after this many steps fails, naming its program: every corpus
+// program ends, under every schedule the sweeps replay, inside a third of it.
+const ORACLE_STEPS: u64 = 100_000_000;
 
 // The oracle's values recurse as deep as the data a program builds.
 pub(super) const WORKER_STACK: usize = 64 << 20;
 
-#[derive(Default)]
+const LAWS: &str = "crates/wizc/tests/programs/laws/";
+
+// The run programs the full sweep judges, at least: raised when coverage grows, so it never erodes unnoticed.
+const JUDGED: usize = 359;
+
 struct OracleTally {
     agreed: usize,
-    outside: BTreeMap<String, usize>,
-    over_budget: Vec<String>,
+    failed: usize,
+    not_judged: BTreeMap<String, String>,
     fired: BTreeSet<Rule>,
+    claimed: BTreeSet<Rule>,
+    laws: BTreeMap<String, String>,
 }
 
-static ORACLE: Mutex<OracleTally> = Mutex::new(OracleTally {
-    agreed: 0,
-    outside: BTreeMap::new(),
-    over_budget: Vec::new(),
-    fired: BTreeSet::new(),
-});
+impl OracleTally {
+    const fn new() -> Self {
+        Self {
+            agreed: 0,
+            failed: 0,
+            not_judged: BTreeMap::new(),
+            fired: BTreeSet::new(),
+            claimed: BTreeSet::new(),
+            laws: BTreeMap::new(),
+        }
+    }
+
+    /// Counts a program as agreeing, failing or not judged: a covered program must agree, and every
+    /// dynamic rule it claims that the oracle implements must have fired.
+    fn record(&mut self, case: &Case, judgement: Judgement) -> Option<String> {
+        self.claimed
+            .extend(case.claims.iter().filter_map(|claim| Rule::named(claim)));
+        let (verdict, failure) = match judgement {
+            Judgement::Agree(fired) => {
+                let unfired: Vec<&str> = case
+                    .claims
+                    .iter()
+                    .filter_map(|claim| Rule::named(claim))
+                    .filter(|rule| !rule.is_static() && IMPLEMENTED.contains(rule))
+                    .filter(|rule| !fired.contains(rule))
+                    .map(Rule::id)
+                    .collect();
+                self.fired.extend(fired);
+                if unfired.is_empty() {
+                    self.agreed += 1;
+                    ("agrees".to_string(), None)
+                } else {
+                    self.failed += 1;
+                    let failure =
+                        format!("claims {unfired:?}, which the oracle never fired running it");
+                    ("fails".to_string(), Some(failure))
+                }
+            }
+            Judgement::NotJudged(why) => {
+                let verdict = format!("not judged: {why}");
+                self.not_judged.insert(case.label.clone(), why);
+                (verdict, None)
+            }
+            Judgement::Fails(failure) => {
+                self.failed += 1;
+                ("fails".to_string(), Some(failure))
+            }
+        };
+        if let Some(law) = case.label.strip_prefix(LAWS) {
+            self.laws.insert(law.to_string(), verdict);
+        }
+        failure
+    }
+
+    /// Prints every program the oracle did not judge with its reason, the law programs one by one, the
+    /// rules that fired and the rules no judged program fired; every rule the oracle implements must have
+    /// fired, and no other. `floor` holds the full sweep to `JUDGED`.
+    fn summary(&self, floor: bool) -> Vec<String> {
+        let judged = self.agreed + self.failed;
+        println!(
+            "oracle: {judged} judged ({} agree, {} fail), {} not judged",
+            self.agreed,
+            self.failed,
+            self.not_judged.len()
+        );
+        let mut reasons: BTreeMap<&str, usize> = BTreeMap::new();
+        for why in self.not_judged.values() {
+            *reasons.entry(why).or_default() += 1;
+        }
+        for (why, count) in &reasons {
+            println!("  not judged: {count} {why}");
+        }
+        for (label, why) in &self.not_judged {
+            println!("  not judged: {label}: {why}");
+        }
+        let laws = self
+            .laws
+            .values()
+            .filter(|verdict| *verdict == "agrees")
+            .count();
+        println!("oracle laws: {laws} of {} agree", self.laws.len());
+        for (law, verdict) in &self.laws {
+            println!("  {law}: {verdict}");
+        }
+        let ids = |rules: &mut dyn Iterator<Item = &Rule>| {
+            rules.map(|rule| rule.id()).collect::<Vec<_>>().join(" ")
+        };
+        println!(
+            "oracle rules fired: {} of {}: {}",
+            self.fired.len(),
+            Rule::COUNT,
+            ids(&mut self.fired.iter())
+        );
+        let unfired: Vec<&Rule> = Rule::ALL
+            .iter()
+            .filter(|rule| !self.fired.contains(rule))
+            .collect();
+        let dynamic: Vec<&Rule> = unfired
+            .iter()
+            .copied()
+            .filter(|rule| !rule.is_static())
+            .collect();
+        println!(
+            "oracle rules no judged program fired: {} of {} ({} static, judged by the checker; {} dynamic): {}",
+            unfired.len(),
+            Rule::COUNT,
+            unfired.len() - dynamic.len(),
+            dynamic.len(),
+            ids(&mut unfired.iter().copied())
+        );
+        let claimed_unjudged: Vec<&Rule> = unfired
+            .iter()
+            .copied()
+            .filter(|rule| self.claimed.contains(rule))
+            .collect();
+        println!(
+            "oracle rules claimed by programs but fired by no judged one: {}: {}",
+            claimed_unjudged.len(),
+            ids(&mut claimed_unjudged.iter().copied())
+        );
+        let mut failures = Vec::new();
+        let never: Vec<&str> = IMPLEMENTED
+            .iter()
+            .filter(|rule| !self.fired.contains(rule))
+            .map(|rule| rule.id())
+            .collect();
+        if !never.is_empty() {
+            failures.push(format!(
+                "no program the oracle ran fired the Core rules {never:?}"
+            ));
+        }
+        let unlisted: Vec<&str> = self
+            .fired
+            .iter()
+            .filter(|rule| !IMPLEMENTED.contains(rule))
+            .map(|rule| rule.id())
+            .collect();
+        if !unlisted.is_empty() {
+            failures.push(format!(
+                "the oracle fired the Core rules {unlisted:?}, which IMPLEMENTED does not list"
+            ));
+        }
+        if floor && judged < JUDGED {
+            failures.push(format!(
+                "the oracle judged {judged} run programs, fewer than the {JUDGED} it judged before"
+            ));
+        }
+        failures
+    }
+}
+
+static ORACLE: Mutex<OracleTally> = Mutex::new(OracleTally::new());
 
 // The commit tier judges every program that claims a rule and a deterministic third of the rest.
 pub(super) fn oracle_sampled(case: &Case) -> bool {
@@ -31,29 +187,39 @@ pub(super) fn oracle_sampled(case: &Case) -> bool {
     !case.claims.is_empty() || hash % 3 == 0
 }
 
-enum Judgement {
+pub(super) enum Judgement {
     Agree(BTreeSet<Rule>),
-    Outside(String),
-    OverBudget(u64),
-    Differ(String),
-    Counterexample(String),
+    NotJudged(String),
+    Fails(String),
 }
 
-/// The program elaborated into Core and run on the oracle, against what the VM observed.
-fn judge(case: &Case, built: &Built, vm: &Observed, watch: bool) -> Judgement {
+/// The program elaborated into Core and run on the oracle under `schedule`, against what the VM observed
+/// and, when given, the task the VM's driver chose at each scheduling decision.
+fn judge(
+    built: &Built,
+    case: &Case,
+    vm: &Observed,
+    requests: &[HostOccurrence],
+    schedule: wizcore::Schedule,
+    decisions: Option<&[usize]>,
+    watch: bool,
+) -> Judgement {
     let elaborated = match elaborate::elaborate(&built.checked, &built.modules) {
         Ok(elaborated) => elaborated,
-        Err(elaborate::Outside(why)) => return Judgement::Outside(why),
+        Err(elaborate::Outside(why)) => {
+            return Judgement::NotJudged(format!("outside its coverage: {why}"));
+        }
     };
     let input = wizcore::Input {
-        args: case.args.clone(),
         limit: ExecutionProfile::default().max_call_depth(),
+        schedule,
     };
+    let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
     let budget = wizcore::Budget {
         steps: ORACLE_STEPS,
         watch,
     };
-    match wizcore::run(&elaborated.program, &input, budget) {
+    match wizcore::run(&elaborated.program, &input, &mut world, budget) {
         Ok(run) => {
             let oracle = Observed {
                 stdout: run.stdout,
@@ -61,18 +227,65 @@ fn judge(case: &Case, built: &Built, vm: &Observed, watch: bool) -> Judgement {
                 exit: run.exit,
                 counted: Counted::default(),
             };
-            match first_difference(vm, &oracle) {
-                None => {
-                    let mut fired = elaborated.fired;
-                    fired.extend(run.fired);
-                    Judgement::Agree(fired)
-                }
-                Some(difference) => Judgement::Differ(difference),
+            if let Some(difference) = first_difference(vm, &oracle) {
+                let alike = match &input.schedule {
+                    wizcore::Schedule::Fifo => String::new(),
+                    wizcore::Schedule::Replay(decisions) => {
+                        format!(
+                            "
+  with all {} decisions taken alike",
+                            decisions.len()
+                        )
+                    }
+                };
+                return Judgement::Fails(format!("the oracle disagrees: {difference}{alike}"));
             }
+            let asked = world.0.host_occurrences();
+            if asked != requests {
+                let at = asked
+                    .iter()
+                    .zip(requests)
+                    .position(|(oracle, vm)| oracle != vm)
+                    .unwrap_or_else(|| asked.len().min(requests.len()));
+                return Judgement::Fails(format!(
+                    "the oracle disagrees: host request {at} of {} (vm) and {} (oracle): vm {:?}, oracle {:?}",
+                    requests.len(),
+                    asked.len(),
+                    requests.get(at).map(|request| &request.request),
+                    asked.get(at).map(|request| &request.request)
+                ));
+            }
+            let chosen: Vec<usize> = run.decisions.iter().map(|task| *task as usize).collect();
+            if let Some(decisions) = decisions.filter(|decisions| **decisions != chosen) {
+                let at = decisions
+                    .iter()
+                    .zip(&chosen)
+                    .position(|(vm, oracle)| vm != oracle)
+                    .unwrap_or_else(|| decisions.len().min(chosen.len()));
+                return Judgement::Fails(format!(
+                    "the oracle disagrees: the scheduling decisions differ at decision {at} of {} (vm) and {} (oracle): vm chose {:?}, oracle {:?}",
+                    decisions.len(),
+                    chosen.len(),
+                    decisions.get(at),
+                    chosen.get(at)
+                ));
+            }
+            let mut fired = elaborated.fired;
+            fired.extend(run.fired);
+            Judgement::Agree(fired)
         }
-        Err(wizcore::Stop::Budget { steps }) => Judgement::OverBudget(steps),
-        Err(wizcore::Stop::Stuck(stuck)) => Judgement::Counterexample(format!(
-            "{:?} at {}: {}; last rules {}",
+        Err(wizcore::Stop::Diverged {
+            decision,
+            wanted,
+            runnable,
+        }) => Judgement::Fails(format!(
+            "the oracle disagrees: the replayed schedule diverged at decision {decision}: the engine chose task {wanted:?}, the oracle could run {runnable:?}"
+        )),
+        Err(wizcore::Stop::Budget { steps }) => {
+            Judgement::Fails(format!("the oracle did not finish within {steps} steps"))
+        }
+        Err(wizcore::Stop::Stuck(stuck)) => Judgement::Fails(format!(
+            "the oracle is stuck: {:?} at {}: {}; last rules {}",
             stuck.monitor,
             stuck.rule,
             stuck.redex,
@@ -123,80 +336,41 @@ fn first_difference(vm: &Observed, oracle: &Observed) -> Option<String> {
     })
 }
 
-/// A covered program must agree, and every dynamic rule it claims that the oracle implements must have fired.
-pub(super) fn oracle_check(case: &Case, built: &Built, vm: &Observed, watch: bool) -> Vec<String> {
-    let judgement = judge(case, built, vm, watch);
-    let mut tally = ORACLE.lock().unwrap();
-    match judgement {
-        Judgement::Agree(fired) => {
-            tally.agreed += 1;
-            let unfired: Vec<&str> = case
-                .claims
-                .iter()
-                .filter_map(|claim| Rule::named(claim))
-                .filter(|rule| !rule.is_static() && IMPLEMENTED.contains(rule))
-                .filter(|rule| !fired.contains(rule))
-                .map(Rule::id)
-                .collect();
-            tally.fired.extend(fired);
-            if unfired.is_empty() {
-                Vec::new()
-            } else {
-                vec![format!(
-                    "claims {unfired:?}, which the oracle never fired running it"
-                )]
-            }
-        }
-        Judgement::Outside(why) => {
-            *tally.outside.entry(why).or_default() += 1;
-            Vec::new()
-        }
-        Judgement::OverBudget(steps) => {
-            tally
-                .over_budget
-                .push(format!("{} ({steps} steps)", case.label));
-            Vec::new()
-        }
-        Judgement::Differ(difference) => vec![format!("the oracle disagrees: {difference}")],
-        Judgement::Counterexample(stuck) => vec![format!("the oracle is stuck: {stuck}")],
-    }
-}
-
-fn print_tally(tally: &OracleTally) {
-    let outside: usize = tally.outside.values().sum();
-    println!(
-        "oracle: {} agreed, {outside} outside its coverage, {} over budget",
-        tally.agreed,
-        tally.over_budget.len()
+pub(super) fn oracle_check(
+    case: &Case,
+    built: &Built,
+    vm: &Observed,
+    requests: &[HostOccurrence],
+) -> Option<String> {
+    let judgement = judge(
+        built,
+        case,
+        vm,
+        requests,
+        wizcore::Schedule::Fifo,
+        None,
+        false,
     );
-    for (why, count) in &tally.outside {
-        println!("  outside: {count} {why}");
-    }
-    for over in &tally.over_budget {
-        println!("  over budget: {over}");
-    }
+    ORACLE.lock().unwrap().record(case, judgement)
 }
 
 pub(super) fn oracle_summary() -> Vec<String> {
-    let tally = ORACLE.lock().unwrap();
-    print_tally(&tally);
-    let unfired: Vec<&str> = IMPLEMENTED
-        .iter()
-        .filter(|rule| !tally.fired.contains(rule))
-        .map(|rule| rule.id())
-        .collect();
-    if unfired.is_empty() {
-        Vec::new()
-    } else {
-        vec![format!(
-            "no program the oracle ran fired the Core rules {unfired:?}"
-        )]
-    }
+    ORACLE.lock().unwrap().summary(false)
 }
 
-fn built_for(case: &Case) -> Option<Built> {
-    let built = built_of(case, case.project.as_deref()).ok()?;
-    (!built.checked.has_errors() && built.checked.main_entry().is_some()).then_some(built)
+/// A PCT run of a concurrent program replayed on the oracle: `[R-SCHEDULE]`'s `D.choose` answers with the
+/// task the engine's driver chose at each decision, the oracle refuses one it does not list as runnable, must
+/// take every decision and no more, and must observe what the engine observed with its monitors holding.
+pub(super) fn oracle_replays(
+    case: &Case,
+    built: &Built,
+    engine: &Observed,
+    requests: &[HostOccurrence],
+    decisions: &[usize],
+    watch: bool,
+) -> Judgement {
+    let schedule = wizcore::Schedule::Replay(decisions.iter().map(|task| *task as u32).collect());
+    judge(built, case, engine, requests, schedule, None, watch)
 }
 
 #[test]
@@ -206,7 +380,7 @@ fn every_covered_program_agrees_with_the_oracle() {
     let cases: Vec<Case> = cases().into_iter().filter(runs).collect();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
-    let tally = Mutex::new(OracleTally::default());
+    let tally = Mutex::new(OracleTally::new());
     let workers = std::thread::available_parallelism().map_or(4, usize::from);
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -215,35 +389,36 @@ fn every_covered_program_agrees_with_the_oracle() {
                 .spawn_scoped(scope, || {
                     while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let judged = catch_unwind(AssertUnwindSafe(|| {
-                            let built = built_for(case)?;
-                            let vm = observe(&built, case, Engine::Vm);
-                            Some(judge(case, &built, &vm, true))
+                            let built = match built_of(case, case.project.as_deref()) {
+                                Ok(built) if built.checked.has_errors() => {
+                                    return Judgement::NotJudged("it does not check".to_string());
+                                }
+                                Ok(built) if built.checked.main_entry().is_none() => {
+                                    return Judgement::NotJudged("it has no main".to_string());
+                                }
+                                Ok(built) => built,
+                                Err(error) => {
+                                    return Judgement::NotJudged(format!(
+                                        "it does not build: {}",
+                                        error.lines().next().unwrap_or_default()
+                                    ));
+                                }
+                            };
+                            let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+                            let vm = run_on(&built, Engine::Vm, &mut driver);
+                            let decisions = driver.decisions().to_vec();
+                            judge(
+                                &built,
+                                case,
+                                &vm,
+                                driver.host_occurrences(),
+                                wizcore::Schedule::Fifo,
+                                Some(&decisions),
+                                true,
+                            )
                         }));
-                        let mut tally = tally.lock().unwrap();
                         let failure = match judged {
-                            Ok(None) => None,
-                            Ok(Some(Judgement::Agree(_))) => {
-                                tally.agreed += 1;
-                                println!("  agreed: {}", case.label);
-                                None
-                            }
-                            Ok(Some(Judgement::Outside(why))) => {
-                                println!("  outside: {} ({why})", case.label);
-                                *tally.outside.entry(why).or_default() += 1;
-                                None
-                            }
-                            Ok(Some(Judgement::OverBudget(steps))) => {
-                                tally
-                                    .over_budget
-                                    .push(format!("{} ({steps} steps)", case.label));
-                                None
-                            }
-                            Ok(Some(Judgement::Differ(difference))) => {
-                                Some(format!("the oracle disagrees: {difference}"))
-                            }
-                            Ok(Some(Judgement::Counterexample(stuck))) => {
-                                Some(format!("the oracle is stuck: {stuck}"))
-                            }
+                            Ok(judgement) => tally.lock().unwrap().record(case, judgement),
                             Err(_) => {
                                 Some("the compiler, the VM or the oracle panicked".to_string())
                             }
@@ -259,13 +434,13 @@ fn every_covered_program_agrees_with_the_oracle() {
                 .expect("oracle worker");
         }
     });
-    print_tally(&tally.into_inner().unwrap());
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
+    failures.extend(tally.into_inner().unwrap().summary(true));
     println!(
         "oracle sweep: {} run programs in {:.1} s",
         cases.len(),
         started.elapsed().as_secs_f64()
     );
-    let mut failures = failures.into_inner().unwrap();
-    failures.sort();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

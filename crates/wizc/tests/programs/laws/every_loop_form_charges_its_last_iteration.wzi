@@ -1,0 +1,64 @@
+// run
+// rules: R-SCHEDULE, R-CONTROL
+// Every loop form charges one unit for every body value, its last included ([R-CONTROL]). A spawned
+// `spin` pays three entries, its thunk's, its own and the form's, so 3,996 iterations end inside a
+// 4,000-unit slice and 3,997 are preempted at their last body value, letting `last` log between them.
+fn inclusive(count: Int) -> Int {
+    var total = 0
+    for i in 0..=count - 1 {
+        total += i % 7
+    }
+    total
+}
+
+fn reversed(count: Int) -> Int {
+    var total = 0
+    for i in (0..count).reversed() {
+        total += i % 7
+    }
+    total
+}
+
+fn ranged(count: Int) -> Int {
+    let window = 0..=count - 1
+    var total = 0
+    for i in window {
+        total += i % 7
+    }
+    total
+}
+
+fn spin(name: String, form: String, count: Int, log: Channel<String>) {
+    let total = match form {
+        "inclusive" => inclusive(count)
+        "reversed" => reversed(count)
+        _ => ranged(count)
+    }
+    log.send("{name} {total}")
+}
+
+fn note(name: String, log: Channel<String>) {
+    log.send(name)
+}
+
+fn race(form: String) uses io {
+    let log: Channel<String> = channel(3)
+    scope {
+        let _ = spawn spin("{form} ahead", form, 3996, log)
+        let _ = spawn spin("{form} behind", form, 3997, log)
+        let _ = spawn note("{form} last", log)
+    }
+    log.close()
+    loop {
+        match log.receive() {
+            Some(line) => print(line)
+            None => break
+        }
+    }
+}
+
+fn main() uses io {
+    race("inclusive")
+    race("reversed")
+    race("ranged")
+}

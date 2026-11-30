@@ -16,8 +16,12 @@ pub struct Program {
     pub result: u32,
     pub option: u32,
     pub range: u32,
+    /// The prelude's `Stride`, where the prelude publishes one.
+    pub stride: Option<u32>,
     pub desc: u32,
     pub parse_error: u32,
+    pub fs_error: u32,
+    pub utf8_error: u32,
 }
 
 #[derive(Debug)]
@@ -49,6 +53,8 @@ pub struct Code {
     pub site: Site,
     /// `[S-CLOSE]`: the retiring argument's slot when this is `Close[d]`.
     pub retiring: Option<u32>,
+    /// A task's thunk: each linear capture and the slot it moves into when the task starts.
+    pub entry: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -103,6 +109,11 @@ pub enum Term {
     Continue,
     Loop(Loop, T),
     Const(u32),
+    /// `spawn(e)`: the thunk closure, made in the parent, which the child enters.
+    Spawn(T, Site),
+    Scope(T, Site),
+    /// `supervise(p?, e)`: the policy and the thunk closure.
+    Supervise(Option<T>, T, Site),
 }
 
 #[derive(Debug)]
@@ -188,6 +199,8 @@ pub struct Capture {
     /// Shared with the creating frame: a nonescaping closure's cell, or an escaping closure's own.
     pub cell: bool,
     pub escaping: bool,
+    /// A linear `Transfer` capture of a thunk: taken from its place, not copied (`[R-SPAWN]`).
+    pub moved: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -249,6 +262,12 @@ pub enum Prim {
     Panic,
     Exit,
     Args,
+    FsRead,
+    FsWrite,
+    FsExists,
+    FsList,
+    /// `xs[range]` read as a value.
+    ListSlice,
     /// Interpolation: one value shown, then the pieces joined.
     Show(Format),
     Concat,
@@ -306,6 +325,16 @@ pub enum Prim {
     HeapPeek,
     HeapLen,
     StrSlice,
+    StrByteSlice,
+    BytesNew,
+    ReadBytes,
+    BytesLen,
+    BytesGet,
+    BytesPush,
+    BytesConcat,
+    ListToBytes,
+    EncodeUtf8,
+    DecodeUtf8,
     StrCodePoint,
     StrParseInt,
     StrLen,
@@ -334,6 +363,19 @@ pub enum Prim {
     ResUnwrapOr,
     ResIsOk,
     ResIsErr,
+    ChanNew,
+    ChanSend,
+    ChanReceive,
+    ChanClose,
+    /// `join`, and whether the result type is linear, so the result moves out rather than being copied.
+    TaskJoin(bool),
+    FaultMessage,
+    FaultSummary,
+    FaultReport,
+    FaultSite,
+    FaultRestarts,
+    FaultSuppressed,
+    FaultPropagate,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

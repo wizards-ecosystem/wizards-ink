@@ -431,12 +431,15 @@ impl Compiler<'_> {
                 self.emit(Op::BackEdge(top), span);
             }
         }
+        // The last value's iteration leaves past its step, and its body value still consumes the loop's unit.
+        let last = done.map(|jump| (jump, self.emit(Op::BackEdge(0), span)));
         let exhausted = self.here();
         for exit in exits {
             self.patch(exit, exhausted);
         }
-        if let Some(jump) = done {
-            self.patch(jump, exhausted);
+        if let Some((jump, charge)) = last {
+            self.patch(jump, charge as u32);
+            self.patch(charge, exhausted);
         }
         if owned {
             self.abandon(span);

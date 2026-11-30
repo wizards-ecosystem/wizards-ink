@@ -754,9 +754,10 @@ pure relation.
 `[P-BYTES]` Byte primitives are pure steps over `bytes(o_0 ... o_(n-1))`:
 
 - `index(bytes, i)` is `fixed(u8, o_i)` when `0 <= i < n` and otherwise panics with the
-  out-of-bounds message of [spec/03](../spec/03-types.md#bytes); `get` answers
-  `None` instead. A range index whose bounds lie in `0..=n` is the contiguous
-  subsequence they select, and any other range panics with the slice message.
+  index message of [spec/03](../spec/03-types.md#what-a-panic-says); `get` answers
+  `None` instead. A range index whose bounds lie in `0..=n` and do not cross is the contiguous
+  subsequence they select, and any other range panics with spec/03's slice message, the length
+  in octets. A list's range index is the same with elements for octets.
 - An assignment through `p.index(i)` replaces exactly octet `i`; through `p.index(range)`
   it replaces the selected subsequence with the assigned octets, whose count may differ.
   `push`, `concat` and `to_bytes` append or build octets in order.
@@ -855,7 +856,8 @@ does not serve is refused by name, never answered with a default.
   ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md));
 - standard input is one octet stream `σ` that both reads consume. `stdin` takes `σ` up to and
   including its first LF, or to its end, removes one CR/LF line ending, returns `None` when `σ` is
-  empty, and fails as a host read on a line that is not UTF-8. `io.read_bytes(n)` traps for `n < 0`,
+  empty, and fails as a host read on a line that is not UTF-8. `io.read_bytes(n)` panics for `n < 0`
+  with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md)),
   returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
   `Some(take(n, σ))` and leaves `drop(n, σ)`, so it returns fewer than `n` octets only when `σ` ends;
 - each `Console` form of these calls is its ambient form after the `io.Console` use is recorded
@@ -1147,7 +1149,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 | interpolated string | left-to-right `show/format` primitive calls joined as a string |
 | resolved name | `[E-PLACE]`, constant force, function closure, builtin, or constructor |
 | field / index | `[E-PLACE]` when place-rooted; otherwise `field(E(base), i)` / `index(E(base), E(index))` |
-| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)` |
+| optional field/call | one `match` on the receiver: `None => None`, `Some(x) => Some(...)`, or `Some(x) => ...` when the member is itself an `Option`, which the chain flattens ([spec/03](../spec/03-types.md)) |
 | method call | the resolved call with receiver inserted as argument zero; a call through an interface bound is `[E-REQUIRE]` |
 | call | `call` or `primitive`; labels/defaults reorder/fill arguments; read arguments follow `[E-PLACE]`; `&` arguments become places; a labeled variant's constructor takes the struct construction rules and becomes `ctor` in declaration order |
 | struct update `T(..b, f: e, ...)` | `block` that binds a fresh `x = E(b)`, then binds each replacement `E(e)` left to right, then builds `ctor` in field order from the replacements and `move(local(x).field(i))` or `read(local(x).field(i))` for each kept field; replaced fields are never linear, so no old value needs cleanup |
@@ -1168,7 +1170,11 @@ parameter follows the same rule. No borrowed value type is introduced.
 | list, map, tuple | componentwise constructors in written order |
 
 `[E-STMT]` `let`/`var` become `bind`; plain/compound assignment becomes one assignment
-whose old value is read exactly once for the compound operation; an expression statement
+whose old value is read exactly once for the compound operation; a destructuring assignment
+`(p_1, ..., p_n) = e` becomes a `block` that binds fresh `x_1 ... x_n` by the tuple pattern
+from `E(e)` and then assigns each `x_i` to `p_i` from left to right, so the right side is
+whole before any target is written
+([ADR-0022](../decisions/0022-shortcuts.md)); an expression statement
 becomes `evaluate`; `assert c, m` becomes `if(c, (), panic(m))`, with the compiler's
 standard comparison message when absent. The three loop surfaces elaborate explicitly:
 
@@ -1395,11 +1401,13 @@ non-linear bindings among them, so every exit of a block releases one sequence.
 `cleanup-shield` is incremented while a plan runs, so cancel checkpoints do not replace
 the active signal. A cleanup panic, resource-limit or termination is appended to the
 primary signal's suppressed list, its own cleanup plan is run, and the remaining original plan continues.
-Thus one failing `close` cannot skip a later one. A frame of `Close[d]` whose retiring
+Thus one failing `close` cannot skip a later one. An admitted frame of `Close[d]` whose retiring
 argument `x` is still live (`[S-CLOSE]`) binds `x` to `ctor(d, c, v*)`; its plan runs every
 other owner of the frame first and then the field plans `cleanup(v_i, tau_i)` in reverse
 field order, never `Close[d]` of `x`. So a failing close never closes its own argument
-again, and the argument's linear fields are each cleaned exactly once. When the last
+again, and the argument's linear fields are each cleaned exactly once. An explicit `Close[d]`
+call that `[R-CALL]` refuses ran no body, so its transferred argument's plan is `Close[d]` of it
+under the exempt admission, as for any refused call's argument. When the last
 affected frame/scope is
 quiescent, the primary signal resumes propagation. Retiring each admitted call owner
 releases its permit once; exempt or refused owners release none.
@@ -1430,7 +1438,12 @@ unit and checks level-triggered cancellation, and each admitted function entry c
 an exempt implicit close included; a refused entry consumes none. Function entries obey
 `[R-CALL]`'s atomic ownership/admission boundary. Fuel is renewable scheduling state, not
 the immutable depth allowance; resumption keeps a task's remaining fuel and never
-re-admits an already-live semantic call.
+re-admits an already-live semantic call. A synthetic constant or default evaluation is not a
+function entry and consumes none. A child starts with a full slice, and the root entry
+`[R-SPAWN]` admitted at registration consumes one unit of it at the child's first step. Being
+chosen is a suspension point: a chosen task that was not parked in an operation takes a pending
+cancellation, deadlock or scope failure where it resumes, and one parked in an operation takes it
+when it performs that operation again (`[R-CANCEL]`).
 
 `[R-SPAWN]` In an open lexical scope, `spawn(thunk)` copies the checked `Copy` captures,
 moves the linear `Transfer` captures out of their places into the prepared child,
@@ -1500,7 +1513,9 @@ A lexical task cannot outlive either transition, and no result is closed by any 
 its scope's owner.
 
 `[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
-siblings and their descendant scopes are marked cancelled, and the owner becomes waiting.
+siblings and their descendant scopes are cancelled in spawn order, and the owner becomes waiting:
+it leaves any wait or `ready` and becomes runnable again when the scope's last child retires, after
+that child's joiners.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
 After every child retires, the owner unwinds with the stored failure, unless the scope is a
@@ -1508,9 +1523,12 @@ domain, whose owner takes it under `[R-DOMAIN-FAIL]`. A child returning `Err` is
 ordinary value and does not trigger this rule.
 
 `[R-CANCEL]` A cancelled task receives `cancel` at its next suspension or fuel checkpoint.
-It begins `[R-UNWIND]`. Cancelling a task blocked in a send, a receive or a join, or
-`[R-DEADLOCK]` waking one, removes it from that channel's or task's waiter list and makes it
-runnable in the same step, so no later step hands it a payload as a waiter; it resumes at the
+It begins `[R-UNWIND]`. Cancelling a task marks it, then the live children of each scope it has
+open, outermost scope first and in spawn order, each child before the children of its own scopes;
+a task already marked is passed over. Cancelling a task parked in any wait (a send, a receive, a
+join, a scope's exit, a `supervise`, or held under `[R-CHILD-FAIL]`), or `[R-DEADLOCK]` waking
+one, removes it from that channel's or task's waiter list and appends it to `ready` in the same
+step, in that marking order, so no later step hands it a payload as a waiter; it resumes at the
 operation, which delivers `cancel` there unless `cleanup-shield > 0`, when it performs the
 operation again and may block again. A sender still owns its value and a receiver owns a value
 already delivered to it. A task parked on a host operation inside a shielded cleanup stays
