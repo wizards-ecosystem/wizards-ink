@@ -20,7 +20,7 @@ import { stageDocs } from "./scripts/stage-docs.mjs";
 await stageDocs();
 const wziGrammar = JSON.parse(
   await readFile(
-    new URL("./src/languages/wzi.tmLanguage.json", import.meta.url),
+    new URL("../editors/vscode/syntaxes/wzi.tmLanguage.json", import.meta.url),
     "utf8",
   ),
 );

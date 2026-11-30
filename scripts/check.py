@@ -203,6 +203,8 @@ JOBS: dict[str, tuple[Step, ...]] = {
         ("pnpm", "--dir", "site", "check"),
         ("pnpm", "--dir", "site", "build"),
         ("pnpm", "--dir", "site", "examples:verify"),
+        ("pnpm", "--dir", "editors/vscode", "install", "--frozen-lockfile"),
+        ("pnpm", "--dir", "editors/vscode", "check"),
         wrangler_dry_run,
     ),
     "identity": (identity,),

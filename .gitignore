@@ -39,6 +39,11 @@ desktop.ini
 /site/src/generated/
 /site/public/canonical-assets/
 
+# Editor extension
+/editors/vscode/node_modules/
+/editors/vscode/dist/
+/editors/vscode/*.vsix
+
 # Evidence kept at its tag (ADR-0174), so a restored copy leaves a clean tree
 /docs/research/
 /evals/leetcode/results/

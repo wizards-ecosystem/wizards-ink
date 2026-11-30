@@ -1,0 +1,105 @@
+{
+  "name": "wizzy",
+  "displayName": "Wizzy",
+  "description": "Wizzy language support: syntax highlighting and the wzi language server.",
+  "version": "0.3.0",
+  "publisher": "wizards-ecosystem",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wizards-ecosystem/wizards-ink",
+    "directory": "editors/vscode"
+  },
+  "icon": "icons/wizzy.png",
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "engines": {
+    "vscode": "^1.145.0"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "main": "./dist/extension.js",
+  "files": [
+    "dist/extension.js",
+    "icons",
+    "syntaxes",
+    "language-configuration.json"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Highlighting works everywhere; the language server starts only in a trusted workspace.",
+      "restrictedConfigurations": [
+        "wizzy.server.path"
+      ]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "wzi",
+        "aliases": [
+          "Wizzy",
+          "wzi"
+        ],
+        "extensions": [
+          ".wzi"
+        ],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/wzi-light.svg",
+          "dark": "./icons/wzi-dark.svg"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "wzi",
+        "scopeName": "source.wzi",
+        "path": "./syntaxes/wzi.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Wizzy",
+      "properties": {
+        "wizzy.server.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "markdownDescription": "Path to the `wzi` binary that serves `wzi lsp`. Empty uses `wzi` on `PATH`."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "[wzi]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true
+      }
+    },
+    "commands": [
+      {
+        "command": "wizzy.restartServer",
+        "title": "Restart Language Server",
+        "category": "Wizzy"
+      }
+    ]
+  },
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --minify",
+    "vscode:prepublish": "pnpm run build",
+    "package": "vsce package --no-dependencies --skip-license --out wizzy.vsix"
+  },
+  "dependencies": {
+    "vscode-languageclient": "11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/vscode": "1.145.0",
+    "@vscode/vsce": "4.1.1",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

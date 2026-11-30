@@ -61,5 +61,6 @@ expect ``linking with `link.exe` failed``. On a Mac without the Command Line Too
 dialog.
 
 The source-build contribution checks are in
-[Contributing](../../project/contributing/#getting-set-up). To write and run a program,
-continue with [Your first project](../first-project/).
+[Contributing](../../project/contributing/#getting-set-up). For highlighting and
+diagnostics as you type, set up your editor with [Editor setup](../../guides/editor-setup/).
+To write and run a program, continue with [Your first project](../first-project/).

@@ -217,8 +217,16 @@
       "match": "\\b(?:Int|Float|Bool|String|List|Map|Set|Deque|Option|Result|Task|Channel|Ok|Err|Some|None|[A-Z](?:[a-z0-9]+[A-Z]?)*)\\b"
     },
     "numbers": {
-      "name": "constant.numeric.wzi",
-      "match": "(?<![A-Za-z0-9_])[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?(?![A-Za-z0-9_])"
+      "patterns": [
+        {
+          "name": "constant.numeric.radix.wzi",
+          "match": "(?<![A-Za-z0-9_])0[xb][A-Za-z0-9_]*"
+        },
+        {
+          "name": "constant.numeric.wzi",
+          "match": "(?<![A-Za-z0-9_])[0-9](?:_?[0-9])*(?:\\.[0-9](?:_?[0-9])*)?(?:[eE][+-]?[0-9](?:_?[0-9])*)?(?![A-Za-z0-9_])"
+        }
+      ]
     },
     "labels": {
       "name": "variable.other.label.wzi",
@@ -226,11 +234,11 @@
     },
     "closed-operators": {
       "name": "invalid.illegal.closed-operator.wzi",
-      "match": "\\+\\+|--|<<|>>|\\^|::"
+      "match": "\\+\\+|--|::"
     },
     "operators": {
       "name": "keyword.operator.wzi",
-      "match": "\\?\\?|\\?\\.|\\?|\\.\\.=|\\.\\.|->|=>|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|/=|%=|[-+*/%<>=!&|.]"
+      "match": "\\?\\?|\\?\\.|\\?|\\.\\.=|\\.\\.|->|=>|==|!=|<=|>=|<<|&&|\\|\\||\\+=|-=|\\*=|/=|%=|[-+*/%<>=!&|^~.]"
     }
   }
 }

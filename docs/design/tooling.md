@@ -782,13 +782,15 @@ CLI surface), and fuzzing.
 
 ## Editor integrations
 
-The planned 1.0 extension is a thin client: syntax highlighting plus `wzi lsp`, with no
-bundled compiler. It resolves an explicit `wizzy.server.path` before `wzi` on `PATH`
-and starts the server only in trusted workspaces. This is a planned configuration
-surface, not a setting consumed by the current toolchain.
+The Visual Studio Code extension in [editors/vscode](../../editors/vscode/README.md) is
+a thin client: syntax highlighting plus `wzi lsp`, with no bundled compiler. It resolves
+an explicit `wizzy.server.path` before `wzi` on `PATH` and starts the server only in
+trusted workspaces; highlighting works in any workspace. Its TextMate grammar is the one
+the site highlights code blocks with, so the two cannot drift apart.
 
-Until an extension is released, use a generic Language Server Protocol client as
-explained in [editor setup](../../site/src/content/docs/guides/editor-setup.md).
+Visual Studio Code is the one reference integration until the public preview; other
+editors connect a generic Language Server Protocol client as explained in
+[editor setup](../../site/src/content/docs/guides/editor-setup.md).
 [STATUS.md](../../STATUS.md) owns release and implementation status.
 
 ## Distribution

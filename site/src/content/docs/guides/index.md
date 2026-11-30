@@ -10,6 +10,7 @@ sidebar:
   rebuild offline.
 - [Structured concurrency](./structured-concurrency/): failure, cancellation, `supervise`
   and the scheduler.
-- [Editor setup](./editor-setup/): connect an editor to `wzi lsp`.
+- [Editor setup](./editor-setup/): install the Visual Studio Code extension, or connect
+  another editor to `wzi lsp`.
 - [Language Server Protocol](./lsp/): what the server answers.
 - [Compiler queries for agents](./agents/): `wzi serve`, `wzi mcp` and the agent skill.

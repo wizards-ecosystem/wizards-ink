@@ -723,7 +723,7 @@ mostly use a compiler through a generate, compile, read structured diagnostics, 
 exposing both, (4) `allowedEffects`, (5) `possible_tokens` **last**. The first four are
 built. Logit masking only pays inside an inference server, so `possible_tokens` waits for a
 completion/FIM integration. That record also asks for a machine-readable grammar; none is
-published yet beyond the highlighting grammar `site/src/languages/wzi.tmLanguage.json`.
+published yet beyond the highlighting grammar `editors/vscode/syntaxes/wzi.tmLanguage.json`.
 
 **Generation-time queries (committed in ADR-0023 decision 5, from the 2026 alignment
 audit [research/alignment.md](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/alignment.md)):** research from 2024 and
