@@ -1,0 +1,10 @@
+// run
+// stdin: abc
+// rules: P-DRIVER, P-HOST
+import std.io
+
+fn main() uses io {
+    print("asking for -1 bytes")
+    let read = io.read_bytes(-1)
+    print("never reached: {read.is_some()}")
+}

@@ -84,15 +84,19 @@ pub fn run_main_on(
     #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
 ) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
-        driver.finish();
-        return crate::interp::RunOutcome::failed(format!("error: {error}"));
+        return crate::interp::finished(
+            driver,
+            crate::interp::RunOutcome::failed(format!("error: {error}")),
+        );
     }
     if checked.main_entry().is_none() {
-        driver.finish();
-        return crate::interp::RunOutcome::failed(format!(
-            "error: `{}` has no `fn main()`",
-            units[checked.entry.0 as usize - crate::check::world::STD_MODULES].path
-        ));
+        return crate::interp::finished(
+            driver,
+            crate::interp::RunOutcome::failed(format!(
+                "error: `{}` has no `fn main()`",
+                units[checked.entry.0 as usize - crate::check::world::STD_MODULES].path
+            )),
+        );
     }
     let compiled;
     let program = match native {
@@ -106,17 +110,21 @@ pub fn run_main_on(
                 &compiled
             }
             Err(error) => {
-                driver.finish();
-                return crate::interp::RunOutcome::failed(format!("error: {error}"));
+                return crate::interp::finished(
+                    driver,
+                    crate::interp::RunOutcome::failed(format!("error: {error}")),
+                );
             }
         },
     };
     if !program.belongs_to(checked) {
-        driver.finish();
-        return crate::interp::RunOutcome::failed(format!(
-            "error: {}",
-            crate::interp::ExecutionError::ProgramMismatch
-        ));
+        return crate::interp::finished(
+            driver,
+            crate::interp::RunOutcome::failed(format!(
+                "error: {}",
+                crate::interp::ExecutionError::ProgramMismatch
+            )),
+        );
     }
     launch_main(program, launch, driver, profile, native)
 }
@@ -129,9 +137,9 @@ pub fn run_compiled_main(
     profile: crate::execution::ExecutionProfile,
 ) -> crate::interp::RunOutcome {
     if program.main.is_none() {
-        driver.finish();
-        return crate::interp::RunOutcome::failed(
-            "error: the program has no `fn main()`".to_string(),
+        return crate::interp::finished(
+            driver,
+            crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
     }
     launch_main(program, launch, driver, profile, None)
@@ -165,17 +173,16 @@ fn launch_main(
             crate::interp::main_outcome(result, &program.world, &program.locations, driver)
         }
         Ok(Err(refusal)) => {
-            driver.finish();
-            crate::interp::RunOutcome::failed(refusal)
+            crate::interp::finished(driver, crate::interp::RunOutcome::failed(refusal))
         }
         Err(error) => {
-            driver.finish();
-            match error {
+            let outcome = match error {
                 crate::interp::ExecutionError::Configuration(error) => {
                     crate::interp::RunOutcome::configuration_refusal(error)
                 }
                 error => crate::interp::RunOutcome::failed(format!("error: {error}")),
-            }
+            };
+            crate::interp::finished(driver, outcome)
         }
     }
 }

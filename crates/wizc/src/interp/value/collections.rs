@@ -35,11 +35,12 @@ impl SliceRequest {
     }
 
     fn invalid(self, len: usize) -> String {
+        format!("slice {} is out of bounds (length {len})", self.shown())
+    }
+
+    fn shown(self) -> String {
         let operator = if self.inclusive { "..=" } else { ".." };
-        format!(
-            "slice {}{operator}{} is out of bounds (length {len})",
-            self.start, self.end
-        )
+        format!("{}{operator}{}", self.start, self.end)
     }
 }
 
@@ -332,9 +333,10 @@ pub(crate) fn byte_slice_string(
     range: &Value,
     range_id: StructId,
 ) -> Result<Value, String> {
-    let (start, end) = range_slice_bounds(range, range_id, text.len())?;
+    let request = slice_request(range, range_id);
+    let (start, end) = request.bounds(text.len())?;
     if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
-        return Err("string byte slice does not fall on character boundaries".to_string());
+        return Err(format!("byte_slice {} splits a character", request.shown()));
     }
     Ok(Value::str(&text[start..end]))
 }

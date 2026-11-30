@@ -155,11 +155,9 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
                 let id = domain_of(text).unwrap();
                 assert!(facts.failure.is_none(), "{target:?}: {:?}", facts.failure);
                 assert_eq!(faulted, 1, "{target:?}");
-                assert!(
-                    facts
-                        .stdout
-                        .contains(&format!("result {id} faulted: stdout failed"))
-                );
+                assert!(facts.stdout.contains(&format!(
+                    "result {id} faulted: write to standard output failed"
+                )));
                 assert!(!facts.files.contains_key(&format!("releases/{id}")));
                 for (other, key, _) in REQUESTS.iter().filter(|(other, _, _)| *other != id) {
                     assert!(
@@ -174,7 +172,10 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
             }
             HostRequest::Stdout { .. } => {
                 let failure = facts.failure.as_ref().unwrap();
-                assert!(failure.message.starts_with("stdout failed:"), "{target:?}");
+                assert_eq!(
+                    failure.message, "write to standard output failed",
+                    "{target:?}"
+                );
                 assert_eq!(faulted, 0, "{target:?}");
             }
             _ => {

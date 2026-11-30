@@ -447,7 +447,7 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.exercised("io", "stderr", None);
         self.inner.stderr(text)
     }
-    fn read_line(&mut self) -> io::Result<Option<String>> {
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
         self.exercised("io", "stdin.read_line", None);
         self.inner.read_line()
     }
@@ -459,7 +459,7 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.exercised("env", "env.var", Some(name.to_string()));
         self.inner.env_var(name)
     }
-    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
         self.exercised("env", "env.names", None);
         self.inner.env_names(allowed)
     }
@@ -686,9 +686,9 @@ impl RuntimeDriver for AuditDriver<'_> {
     fn requested_exits(&self) -> &[u8] {
         self.inner.requested_exits()
     }
-    fn finish(&mut self) {
+    fn finish(&mut self) -> std::io::Result<()> {
         self.site = None;
         self.task = None;
-        self.inner.finish();
+        self.inner.finish()
     }
 }

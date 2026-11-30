@@ -225,9 +225,11 @@ impl RunOutcome {
         }
     }
 
-    pub(super) fn failed(text: String) -> Self {
+    /// A failure of one line, ended as every rendered failure is.
+    pub(super) fn failed(mut line: String) -> Self {
+        line.push('\n');
         Self {
-            failure: Some(text),
+            failure: Some(line),
             ..Self::exited(1)
         }
     }
@@ -297,16 +299,17 @@ pub fn run_main_with_profile(
     profile: ExecutionProfile,
 ) -> RunOutcome {
     if let Err(error) = validate_execution(checked, units) {
-        driver.finish();
-        return RunOutcome::failed(format!("error: {error}"));
+        return finished(driver, RunOutcome::failed(format!("error: {error}")));
     }
     let entry = checked.entry;
     let Some(main) = checked.main_entry() else {
-        driver.finish();
-        return RunOutcome::failed(format!(
-            "error: `{}` has no `fn main()`",
-            unit_of(units, entry).path
-        ));
+        return finished(
+            driver,
+            RunOutcome::failed(format!(
+                "error: `{}` has no `fn main()`",
+                unit_of(units, entry).path
+            )),
+        );
     };
     let result = Interp::with_profile(checked, units, driver, profile).map(|mut interp| {
         let args = entry_args(checked.world.caps, main, launch);
@@ -315,8 +318,7 @@ pub fn run_main_with_profile(
     let result = match result {
         Ok(result) => result,
         Err(ExecutionError::Configuration(error)) => {
-            driver.finish();
-            return RunOutcome::configuration_refusal(error);
+            return finished(driver, RunOutcome::configuration_refusal(error));
         }
         Err(_) => unreachable!("the interpreter constructor only validates the driver profile"),
     }
@@ -388,16 +390,34 @@ pub(super) fn main_outcome(
                     ..RunOutcome::exited(code)
                 }
             } else {
-                let failure = render_with(&panic, units);
                 RunOutcome {
+                    failure: Some(render_with(&panic, units)),
                     failure_detail: Some(*panic),
-                    ..RunOutcome::failed(failure)
+                    ..RunOutcome::exited(1)
                 }
             }
         }
     };
-    driver.finish();
-    outcome
+    finished(driver, outcome)
+}
+
+/// A run's outcome once its driver has finished: a final flush that fails, as any failed write does, fails a run
+/// that had succeeded.
+pub(super) fn finished(
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    outcome: RunOutcome,
+) -> RunOutcome {
+    match driver.finish() {
+        Err(_) if outcome.code == 0 => {
+            let flush = format!("panic: {}\n", builtins::STDOUT_FAILED);
+            RunOutcome {
+                code: 1,
+                failure: Some(outcome.failure.unwrap_or_default() + &flush),
+                ..outcome
+            }
+        }
+        _ => outcome,
+    }
 }
 
 pub(super) fn validate_execution(

@@ -269,7 +269,9 @@ with write rights, `env.vars(caps)`, `time.clock(caps)`, `random.source(caps)` a
 `io.console(caps)` answer `env.Vars`, `time.Clock`, `random.Source` and `io.Console`.
 Each is an ordinary `pub opaque` value, `Copy`, and a function that takes one carries its
 effect: `dir.read_text(path)` resolves to `fs.read_text(dir, path)` through the type's home
-module, and `fs.read_only(dir, path)` narrows a directory to a subdirectory. A
+module, and `fs.read_only(dir, path)` narrows a directory to a subdirectory.
+`env.names(vars)` lists the variable names `vars` may see in String order, leaving out any name
+that is not valid Unicode, since no `String` can name it; it has no failure. A
 capability holds the rights it was narrowed to, and an operation outside them is
 `Err(fs.Error.Denied(Denial))` rather than a panic: the `Denial` names the `operation`, the
 `required` right, what is `granted`, and the `Enforcer` that stopped it. A path that is

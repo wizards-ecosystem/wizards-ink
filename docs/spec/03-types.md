@@ -223,7 +223,12 @@ A primitive that panics says why in one line, naming the domain by its type name
 | `m[k]` used as a place when `k` is absent | `no value for this key` |
 | `text.slice(r)` outside the text | `slice 1..9 is out of bounds (length 3)` (`..=` for an inclusive range), the length in characters |
 | `text.byte_slice(r)` outside the text | `slice 1..9 is out of bounds (length 3)`, the length in UTF-8 bytes |
+| `text.byte_slice(r)` with a bound inside a character | `byte_slice 1..2 splits a character` (`..=` for an inclusive range) |
 | `io.read_bytes(n)` with `n < 0` | `read_bytes count -1 is negative` |
+| `io.read_line()` reads a line that is not UTF-8 | `read_line found a line that is not UTF-8` (read such input with `io.read_bytes`) |
+| `io.read_line()` or `io.read_bytes(n)` when the host cannot read standard input | `read from standard input failed` |
+| a write to standard output (`print`, `io.write`, `io.write_bytes`, `io.flush`) the host cannot make | `write to standard output failed` |
+| a write to standard error (`io.eprint`) the host cannot make | `write to standard error failed` |
 | `code_point` on text that is not one character | `code_point expects one character, found 2` |
 | `Float` arithmetic with no finite result | ``Float overflow in `*` `` |
 | `sqrt` of a negative | `sqrt has no real result for -1.0` |
@@ -232,12 +237,20 @@ A primitive that panics says why in one line, naming the domain by its type name
 | `unwrap` on `Err(e)` | `unwrap on Err(...)`, with `e` shown as it shows inside a value, so a string is quoted |
 | `split` with an empty separator | `split separator must not be empty` |
 | `repeat` with a negative count | `repeat count -1 is negative` |
+| `random.int(low, high)` or `secrets.int(low, high)` with `low > high` | `random.int(6, 1) has its low bound above its high bound` (the function as called) |
 | `exit(n)` outside `0..=255` | `invalid exit code 256` |
 | `channel(n)` with a negative capacity | `channel capacity -1 is negative` |
 | `send` on a closed channel | `sent on a closed channel` |
 | `join` of a handle whose scope has exited | `joined a task after the scope that started it exited` |
 | `join` of a handle its failed scope cancelled, reached through a function value | `joined a task that its scope cancelled` |
 | every task blocked ([chapter 11](11-concurrency.md#channelt)) | `every task is blocked: the program cannot make progress` |
+
+A panic over standard input or output never carries the host's own message, which differs
+by host. When the reader of standard output or error has gone, the write fails this way: the
+program's cleanup runs as for any panic, and `wzi run` and `wizrun` then end with status 141
+and report nothing. The flush at the end of a run is such a write: when it fails, a run that
+had succeeded fails with the standard-output message and status 1, or ends with 141 when the
+reader has gone.
 
 ## No null
 

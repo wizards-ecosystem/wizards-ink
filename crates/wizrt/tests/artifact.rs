@@ -1,6 +1,6 @@
 use wizrt::{
-    Body, Builtin, Callee, Image, Instruction as I, TargetDriver, ValueType as T, decode, encode,
-    run,
+    Body, Builtin, Callee, Image, Instruction as I, TargetDriver, ValueType as T, WriteFailed,
+    decode, encode, run,
 };
 
 #[derive(Default)]
@@ -11,21 +11,19 @@ struct Capture {
 }
 
 impl TargetDriver for Capture {
-    type Error = &'static str;
-
     wizrt::refuse_all_but_console!();
 
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
+    fn stdout(&mut self, text: &str) -> Result<(), WriteFailed> {
         if self.fail {
-            return Err("write refused");
+            return Err(WriteFailed);
         }
         self.stdout.push_str(text);
         Ok(())
     }
 
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
+    fn stderr(&mut self, text: &str) -> Result<(), WriteFailed> {
         if self.fail {
-            return Err("write refused");
+            return Err(WriteFailed);
         }
         self.stderr.push_str(text);
         Ok(())

@@ -199,30 +199,25 @@ impl fmt::Display for Trap {
 impl core::error::Error for Trap {}
 
 #[derive(Debug)]
-pub enum ExecutionError<E> {
+pub enum ExecutionError {
     Decode(DecodeError),
     ResourceLimit(ResourceLimit),
     Trap(Trap),
-    Driver(E),
 }
 
-impl<E: fmt::Display> fmt::Display for ExecutionError<E> {
+impl fmt::Display for ExecutionError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Decode(error) => write!(formatter, "cannot decode artifact: {error}"),
             Self::ResourceLimit(error) => error.fmt(formatter),
             Self::Trap(error) => write!(formatter, "runtime trap: {error}"),
-            Self::Driver(error) => write!(formatter, "driver operation failed: {error}"),
         }
     }
 }
 
-impl<E: fmt::Debug + fmt::Display> core::error::Error for ExecutionError<E> {}
+impl core::error::Error for ExecutionError {}
 
-pub fn run<P: TargetDriver>(
-    bytes: &[u8],
-    driver: &mut P,
-) -> Result<Outcome, ExecutionError<P::Error>> {
+pub fn run<P: TargetDriver>(bytes: &[u8], driver: &mut P) -> Result<Outcome, ExecutionError> {
     run_with_limits(bytes, driver, ExecutionLimits::default())
 }
 
@@ -230,15 +225,12 @@ pub fn run_with_limits<P: TargetDriver>(
     bytes: &[u8],
     driver: &mut P,
     limits: ExecutionLimits,
-) -> Result<Outcome, ExecutionError<P::Error>> {
+) -> Result<Outcome, ExecutionError> {
     let image = decode(bytes).map_err(ExecutionError::Decode)?;
     execute_with_limits(&image, driver, limits)
 }
 
-pub fn execute<P: TargetDriver>(
-    image: &Image,
-    driver: &mut P,
-) -> Result<Outcome, ExecutionError<P::Error>> {
+pub fn execute<P: TargetDriver>(image: &Image, driver: &mut P) -> Result<Outcome, ExecutionError> {
     execute_with_limits(image, driver, ExecutionLimits::default())
 }
 
@@ -246,15 +238,15 @@ pub fn execute_with_limits<P: TargetDriver>(
     image: &Image,
     driver: &mut P,
     limits: ExecutionLimits,
-) -> Result<Outcome, ExecutionError<P::Error>> {
+) -> Result<Outcome, ExecutionError> {
     let (frames, budget) = entry_state(image, limits)?;
     dispatch(image, driver, frames, budget)
 }
 
-fn entry_state<E>(
+fn entry_state(
     image: &Image,
     limits: ExecutionLimits,
-) -> Result<(Vec<Frame>, ExecutionBudget), ExecutionError<E>> {
+) -> Result<(Vec<Frame>, ExecutionBudget), ExecutionError> {
     let entry = image.entry();
     admit_call(limits, 0, entry, None)?;
     let entry_registers = image
@@ -292,7 +284,7 @@ fn dispatch<P: TargetDriver>(
     driver: &mut P,
     mut frames: Vec<Frame>,
     mut budget: ExecutionBudget,
-) -> Result<Outcome, ExecutionError<P::Error>> {
+) -> Result<Outcome, ExecutionError> {
     use Instruction as I;
 
     loop {
@@ -415,12 +407,12 @@ fn dispatch<P: TargetDriver>(
     }
 }
 
-fn admit_call<E>(
+fn admit_call(
     limits: ExecutionLimits,
     depth: usize,
     callee: u32,
     site: Option<CallSite>,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     if depth >= limits.max_frames {
         let attempted = u64::try_from(depth)
             .ok()
@@ -447,10 +439,7 @@ fn blank_registers(count: u32) -> Result<Vec<Value>, Trap> {
 }
 
 #[inline]
-fn next_instruction<E>(
-    image: &Image,
-    frames: &mut [Frame],
-) -> Result<Instruction, ExecutionError<E>> {
+fn next_instruction(image: &Image, frames: &mut [Frame]) -> Result<Instruction, ExecutionError> {
     let frame = frames
         .last_mut()
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
@@ -470,14 +459,14 @@ fn next_instruction<E>(
     Ok(instruction)
 }
 
-fn set<E>(frames: &mut [Frame], register: u32, value: Value) -> Result<(), ExecutionError<E>> {
+fn set(frames: &mut [Frame], register: u32, value: Value) -> Result<(), ExecutionError> {
     let frame = frames
         .last_mut()
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
     write_register(frame, register, value)
 }
 
-fn read<E>(frames: &[Frame], register: u32) -> Result<Value, ExecutionError<E>> {
+fn read(frames: &[Frame], register: u32) -> Result<Value, ExecutionError> {
     let value = frames
         .last()
         .and_then(|frame| frame.registers.get(register as usize))
@@ -489,7 +478,7 @@ fn read<E>(frames: &[Frame], register: u32) -> Result<Value, ExecutionError<E>> 
     Ok(value)
 }
 
-fn take<E>(frames: &mut [Frame], register: u32) -> Result<Value, ExecutionError<E>> {
+fn take(frames: &mut [Frame], register: u32) -> Result<Value, ExecutionError> {
     let slot = frames
         .last_mut()
         .and_then(|frame| frame.registers.get_mut(register as usize))
@@ -501,73 +490,73 @@ fn take<E>(frames: &mut [Frame], register: u32) -> Result<Value, ExecutionError<
     Ok(value)
 }
 
-fn integer_binary<E>(
+fn integer_binary(
     frames: &mut [Frame],
     dst: u32,
     lhs: u32,
     rhs: u32,
     operation: fn(i64, i64) -> Option<i64>,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     let lhs = integer(read(frames, lhs)?)?;
     let rhs = integer(read(frames, rhs)?)?;
     let value = operation(lhs, rhs).ok_or(ExecutionError::Trap(Trap::ArithmeticOverflow))?;
     set(frames, dst, Value::Int(value))
 }
 
-fn integer_division<E>(
+fn integer_division(
     frames: &mut [Frame],
     dst: u32,
     lhs: u32,
     rhs: u32,
     operation: fn(i64, i64) -> Option<i64>,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     if integer(read(frames, rhs)?)? == 0 {
         return Err(ExecutionError::Trap(Trap::DivisionByZero));
     }
     integer_binary(frames, dst, lhs, rhs, operation)
 }
 
-fn integer_immediate<E>(
+fn integer_immediate(
     frames: &mut [Frame],
     dst: u32,
     src: u32,
     immediate: i64,
     operation: fn(i64, i64) -> Option<i64>,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     let source = integer(read(frames, src)?)?;
     let value =
         operation(source, immediate).ok_or(ExecutionError::Trap(Trap::ArithmeticOverflow))?;
     set(frames, dst, Value::Int(value))
 }
 
-fn integer_immediate_division<E>(
+fn integer_immediate_division(
     frames: &mut [Frame],
     dst: u32,
     src: u32,
     immediate: i64,
     operation: fn(i64, i64) -> Option<i64>,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     if immediate == 0 {
         return Err(ExecutionError::Trap(Trap::DivisionByZero));
     }
     integer_immediate(frames, dst, src, immediate, operation)
 }
 
-fn integer<E>(value: Value) -> Result<i64, ExecutionError<E>> {
+fn integer(value: Value) -> Result<i64, ExecutionError> {
     match value {
         Value::Int(value) => Ok(value),
         _ => Err(ExecutionError::Trap(Trap::TypeMismatch)),
     }
 }
 
-fn boolean<E>(value: Value) -> Result<bool, ExecutionError<E>> {
+fn boolean(value: Value) -> Result<bool, ExecutionError> {
     match value {
         Value::Bool(value) => Ok(value),
         _ => Err(ExecutionError::Trap(Trap::TypeMismatch)),
     }
 }
 
-fn equal<E>(image: &Image, lhs: Value, rhs: Value) -> Result<bool, ExecutionError<E>> {
+fn equal(image: &Image, lhs: Value, rhs: Value) -> Result<bool, ExecutionError> {
     match (lhs, rhs) {
         (Value::Int(lhs), Value::Int(rhs)) => Ok(lhs == rhs),
         (Value::Bool(lhs), Value::Bool(rhs)) => Ok(lhs == rhs),
@@ -581,14 +570,14 @@ fn equal<E>(image: &Image, lhs: Value, rhs: Value) -> Result<bool, ExecutionErro
     }
 }
 
-fn comparison<E>(
+fn comparison(
     frames: &mut [Frame],
     image: &Image,
     dst: u32,
     lhs: u32,
     rhs: u32,
     predicate: fn(Ordering) -> bool,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     let ordering = match (read(frames, lhs)?, read(frames, rhs)?) {
         (Value::Int(lhs), Value::Int(rhs)) => lhs.cmp(&rhs),
         (Value::String(lhs), Value::String(rhs)) => {
@@ -601,7 +590,7 @@ fn comparison<E>(
     set(frames, dst, Value::Bool(predicate(ordering)))
 }
 
-fn jump<E>(frames: &mut [Frame], target: u32) -> Result<(), ExecutionError<E>> {
+fn jump(frames: &mut [Frame], target: u32) -> Result<(), ExecutionError> {
     let frame = frames
         .last_mut()
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
@@ -609,7 +598,7 @@ fn jump<E>(frames: &mut [Frame], target: u32) -> Result<(), ExecutionError<E>> {
     Ok(())
 }
 
-fn call_body<E>(
+fn call_body(
     frames: &mut Vec<Frame>,
     image: &Image,
     dst: u32,
@@ -617,7 +606,7 @@ fn call_body<E>(
     arguments: u32,
     count: u32,
     budget: &mut ExecutionBudget,
-) -> Result<(), ExecutionError<E>> {
+) -> Result<(), ExecutionError> {
     let caller = frames
         .last()
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
@@ -681,7 +670,7 @@ fn call_builtin<P: TargetDriver>(
     builtin: Builtin,
     arguments: u32,
     budget: &mut ExecutionBudget,
-) -> Result<(), ExecutionError<P::Error>> {
+) -> Result<(), ExecutionError> {
     let string = match read(frames, arguments)? {
         Value::String(index) => string_at(image, index)?,
         _ => return Err(ExecutionError::Trap(Trap::TypeMismatch)),
@@ -698,30 +687,36 @@ fn call_builtin<P: TargetDriver>(
                 .map_err(|_| ExecutionError::Trap(Trap::AllocationFailed))?;
             line.push_str(string);
             line.push('\n');
-            driver.stdout(&line).map_err(ExecutionError::Driver)?;
+            driver
+                .stdout(&line)
+                .map_err(|_| panic("write to standard output failed"))?;
         }
         Builtin::Eprint => {
             budget.output(string.len()).map_err(ExecutionError::Trap)?;
-            driver.stderr(string).map_err(ExecutionError::Driver)?;
+            driver
+                .stderr(string)
+                .map_err(|_| panic("write to standard error failed"))?;
         }
-        Builtin::Panic => {
-            let mut message = String::new();
-            message
-                .try_reserve_exact(string.len())
-                .map_err(|_| ExecutionError::Trap(Trap::AllocationFailed))?;
-            message.push_str(string);
-            return Err(ExecutionError::Trap(Trap::Panic(message)));
-        }
+        Builtin::Panic => return Err(panic(string)),
     }
     set(frames, dst, Value::Unit)
 }
 
+fn panic(text: &str) -> ExecutionError {
+    let mut message = String::new();
+    if message.try_reserve_exact(text.len()).is_err() {
+        return ExecutionError::Trap(Trap::AllocationFailed);
+    }
+    message.push_str(text);
+    ExecutionError::Trap(Trap::Panic(message))
+}
+
 #[inline]
-fn return_from_frame<E>(
+fn return_from_frame(
     frames: &mut Vec<Frame>,
     src: u32,
     budget: &mut ExecutionBudget,
-) -> Result<Option<Outcome>, ExecutionError<E>> {
+) -> Result<Option<Outcome>, ExecutionError> {
     let value = take(frames, src)?;
     let frame = frames
         .pop()
@@ -739,11 +734,7 @@ fn return_from_frame<E>(
     Ok(None)
 }
 
-fn write_register<E>(
-    frame: &mut Frame,
-    register: u32,
-    value: Value,
-) -> Result<(), ExecutionError<E>> {
+fn write_register(frame: &mut Frame, register: u32, value: Value) -> Result<(), ExecutionError> {
     let slot = frame
         .registers
         .get_mut(register as usize)
@@ -752,7 +743,7 @@ fn write_register<E>(
     Ok(())
 }
 
-fn string_at<E>(image: &Image, index: u32) -> Result<&str, ExecutionError<E>> {
+fn string_at(image: &Image, index: u32) -> Result<&str, ExecutionError> {
     image
         .strings()
         .get(index as usize)

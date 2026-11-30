@@ -10,7 +10,7 @@ use crate::term::{
     Term, UnOp,
 };
 use crate::value::{
-    Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
+    Capability, Captured, ChanRef, Closure, Datum, Loc, Tag, Value, Width, equal, owns_leaf, tags,
 };
 
 mod tasks;
@@ -32,13 +32,24 @@ pub struct Input {
 pub trait Driver {
     fn stdout(&mut self, octets: &[u8]) -> Result<(), HostError>;
     fn stderr(&mut self, text: &str) -> Result<(), HostError>;
+    fn flush(&mut self) -> Result<(), HostError>;
     fn args(&mut self) -> Vec<String>;
     fn fs_read(&mut self, path: &str) -> Result<String, HostError>;
     fn fs_write(&mut self, path: &str, text: &str) -> Result<(), HostError>;
     fn fs_exists(&mut self, path: &str) -> bool;
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, HostError>;
+    /// `stdin`: the octets of standard input through its first LF, or to its end; `None` once it has ended.
+    fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, HostError>;
     /// `stdin-read(count)`: at most `count` octets of standard input, `None` once it has ended.
     fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, HostError>;
+    /// `env(name)`.
+    fn env_var(&mut self, name: &str) -> Option<String>;
+    /// `env-vars`: the names `admits` lets the capability see that are valid Unicode.
+    fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String>;
+    fn monotonic(&mut self) -> i64;
+    fn entropy(&mut self) -> u64;
+    /// `exit(code)`, recorded before the run terminates.
+    fn exit(&mut self, code: u8);
 }
 
 /// A host request that failed, by the kind `[P-HOST]` maps and the host's own message.
@@ -592,8 +603,15 @@ impl<'program> Machine<'program> {
         self.fire(Rule::GMachine);
         self.frames.push(Frame::Main);
         let entry = self.program.entry;
-        let site = self.code(entry).site;
-        self.enter(entry, None, Vec::new(), Vec::new(), Vec::new(), site, false);
+        let code = self.code(entry);
+        let mut root = Vec::new();
+        if !code.params.is_empty() {
+            self.fire(Rule::ERoot);
+            root.push(Slot::Val(Value::Capability(Capability::Root(Rc::clone(
+                &self.program.root,
+            )))));
+        }
+        self.enter(entry, None, root, Vec::new(), Vec::new(), code.site, false);
     }
 
     /// One transition: a scheduling decision when no task is current, otherwise one rule of the current task.
@@ -2078,19 +2096,23 @@ impl<'program> Machine<'program> {
         site: Site,
     ) -> Stepped {
         self.fire(crate::prim::rule(prim));
+        if let Prim::Through(call) = prim {
+            self.fire(crate::prim::rule(call.ambient()));
+        }
         if tasks::concurrent(prim) {
             return self.concurrent(prim, values, temps, site);
         }
-        if crate::prim::requests(prim) {
+        let mut host = crate::prim::Host::new(
+            self.program,
+            &mut *self.driver,
+            &mut self.stdout,
+            &mut self.stderr,
+        );
+        let outcome = crate::prim::apply(&mut host, prim, values);
+        if host.requested() {
             self.fire(Rule::PDriver);
         }
-        let mut host = crate::prim::Host {
-            program: self.program,
-            driver: &mut *self.driver,
-            stdout: &mut self.stdout,
-            stderr: &mut self.stderr,
-        };
-        match crate::prim::apply(&mut host, prim, values) {
+        match outcome {
             Outcome::Done { value, inout, rest } => {
                 for ((fixed, _), value) in writeback.into_iter().zip(inout) {
                     if let Err(fault) = self.write(&fixed, value) {

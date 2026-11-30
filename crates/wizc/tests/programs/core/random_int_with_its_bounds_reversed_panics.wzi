@@ -1,0 +1,10 @@
+// run
+// rules: P-CAP, P-HOST
+import std.random
+
+fn main(caps: Caps) uses io, random {
+    let source = random.source(caps)
+    print("drawing from 6 down to 1")
+    let drawn = random.int(source, 6, 1)
+    print("never reached: {drawn}")
+}

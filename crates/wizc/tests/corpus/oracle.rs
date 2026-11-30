@@ -15,7 +15,7 @@ pub(super) const WORKER_STACK: usize = 64 << 20;
 const LAWS: &str = "crates/wizc/tests/programs/laws/";
 
 // The run programs the full sweep judges, at least: raised when coverage grows, so it never erodes unnoticed.
-const JUDGED: usize = 359;
+const JUDGED: usize = 374;
 
 struct OracleTally {
     agreed: usize,

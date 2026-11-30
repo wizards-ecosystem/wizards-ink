@@ -28,6 +28,10 @@ impl wizcore::Driver for World {
         self.0.stderr(text).map_err(|error| failed(&error))
     }
 
+    fn flush(&mut self) -> Result<(), wizcore::HostError> {
+        self.0.flush().map_err(|error| failed(&error))
+    }
+
     fn args(&mut self) -> Vec<String> {
         self.0.args().to_vec()
     }
@@ -48,8 +52,32 @@ impl wizcore::Driver for World {
         self.0.fs_exists(&path.into())
     }
 
+    fn stdin_line(&mut self) -> Result<Option<Vec<u8>>, wizcore::HostError> {
+        self.0.read_line().map_err(|error| failed(&error))
+    }
+
     fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, wizcore::HostError> {
         self.0.read_bytes(count).map_err(|error| failed(&error))
+    }
+
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        self.0.env_var(name)
+    }
+
+    fn env_names(&mut self, admits: &dyn Fn(&str) -> bool) -> Vec<String> {
+        self.0.env_names(admits)
+    }
+
+    fn monotonic(&mut self) -> i64 {
+        self.0.monotonic_ms()
+    }
+
+    fn entropy(&mut self) -> u64 {
+        self.0.entropy()
+    }
+
+    fn exit(&mut self, code: u8) {
+        self.0.request_exit(code);
     }
 
     fn fs_list(&mut self, path: &str) -> Result<Vec<String>, wizcore::HostError> {

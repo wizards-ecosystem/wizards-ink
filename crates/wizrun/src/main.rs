@@ -14,16 +14,18 @@ struct Host {
 }
 
 impl wizrt::TargetDriver for Host {
-    type Error = std::io::Error;
-
     wizrt::refuse_all_but_console!();
 
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.stdout.write_all(text.as_bytes())
+    fn stdout(&mut self, text: &str) -> Result<(), wizrt::WriteFailed> {
+        self.stdout
+            .write_all(text.as_bytes())
+            .map_err(|_| wizrt::WriteFailed)
     }
 
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.stderr.write_all(text.as_bytes())
+    fn stderr(&mut self, text: &str) -> Result<(), wizrt::WriteFailed> {
+        self.stderr
+            .write_all(text.as_bytes())
+            .map_err(|_| wizrt::WriteFailed)
     }
 }
 

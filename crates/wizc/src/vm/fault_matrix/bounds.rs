@@ -481,6 +481,12 @@ impl Payload for crate::vm::coverage::CleanupObservation {
     }
 }
 
+impl Payload for crate::runtime::StdinLine {
+    fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
+        self.0.extra(weight)
+    }
+}
+
 impl Payload for crate::vm::coverage::HostResult {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {

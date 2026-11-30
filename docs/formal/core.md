@@ -757,7 +757,9 @@ pure relation.
   index message of [spec/03](../spec/03-types.md#what-a-panic-says); `get` answers
   `None` instead. A range index whose bounds lie in `0..=n` and do not cross is the contiguous
   subsequence they select, and any other range panics with spec/03's slice message, the length
-  in octets. A list's range index is the same with elements for octets.
+  in octets. A list's range index is the same with elements for octets. `text.byte_slice(r)` is
+  the same over `encode_utf8(text)`, answering the text those octets encode; a bound inside a
+  character panics with spec/03's `byte_slice` message.
 - An assignment through `p.index(i)` replaces exactly octet `i`; through `p.index(range)`
   it replaces the selected subsequence with the assigned octets, whose count may differ.
   `push`, `concat` and `to_bytes` append or build octets in order.
@@ -849,14 +851,18 @@ does not serve is refused by name, never answered with a default.
 
 `[P-HOST]` Guest mapping is exact:
 
-- stdout/stderr failure panics; `print` appends `"\n"`, while `eprint` does not;
+- a stdout or stderr request that fails, a `flush` included, panics with spec/03's message for its
+  stream and never the host's message; a reader that has gone is such a failure, and the run's
+  cleanup runs as for any panic. `print` appends `"\n"`, while `eprint` does not;
 - standard output is one octet stream `ω`: `io.write(s)` and `io.write_bytes(b)` make it `ω·s` and
   `ω·b` exactly, and `print(s)` is `io.write(s ++ "\n")`; `flush` delivers what the host holds and
-  leaves `ω` as it is, and the end of a run flushes
+  leaves `ω` as it is, and the end of a run flushes: when that flush fails, a run that had
+  succeeded fails with spec/03's standard-output message
   ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md));
 - standard input is one octet stream `σ` that both reads consume. `stdin` takes `σ` up to and
   including its first LF, or to its end, removes one CR/LF line ending, returns `None` when `σ` is
-  empty, and fails as a host read on a line that is not UTF-8. `io.read_bytes(n)` panics for `n < 0`
+  empty, and panics with spec/03's `read_line` message on a line that is not UTF-8. Either read
+  whose request fails panics with spec/03's standard-input message. `io.read_bytes(n)` panics for `n < 0`
   with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md)),
   returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns
   `Some(take(n, σ))` and leaves `drop(n, σ)`, so it returns fewer than `n` octets only when `σ` ends;
@@ -884,8 +890,9 @@ does not serve is refused by name, never answered with a default.
 - `net-read(socket, max)` and `net-write(socket, octets)` complete as the pipe operations do; `net-connect`
   completes with a socket or the failure `NotFound` (the name did not resolve), `Refused`, `TimedOut`,
   `Other("{what}: {host-message}")` or `Denied`; `net-accept` completes with the next connection;
-- random integer maps one entropy word into the checked inclusive bounds with
-  `low + entropy mod (high - low + 1)`;
+- random integer maps one entropy word into the inclusive bounds with
+  `low + entropy mod (high - low + 1)`, and panics with spec/03's `random.int` message, drawing
+  nothing, when `low > high`;
   random float is finite in `[0, 1)`; entropy and scheduler draws use independent streams;
 - `secret-bytes(n)` answers exactly `n` octets for `0 <= n <= 1048576` and panics outside that
   range; the simulation answers them from a stream of its own, independent of the entropy
@@ -942,7 +949,10 @@ file issues `fs-close` once. A directory handle is reference-counted: the driver
 with no request and no trace event, when the last copy of the value drops. `fs-create-private`
 creates a file only its owner can open: mode 0600 on Unix, and on Windows a protected
 DACL of one entry for the caller, set at creation; a host that cannot do that answers
-`Unsupported`. `env-vars` lists, and traces, only the names the capability may see.
+`Unsupported`. `env-vars` lists, and traces, only the names the capability may see, leaving out
+any name that is not valid Unicode, since no `String` names it and no `env.get` reaches it; it
+has no failure. `env.get(vars, name)` of a name `vars` does not admit answers `None` and
+issues no request.
 
 `[P-COMPONENT]` `instantiate(c, g_1 ... g_n)` of a component `c` with imports `i_1 ... i_n`,
 each `g_k` a function or closure, reads the artifact of `c`, checks its sha256 against the lock
@@ -1030,7 +1040,7 @@ octets and is `Copy` and `Transfer`, with no `Eq`, `Ord`, `Hash`, `Data` or `Jso
 `secret-bytes(n)` answers, `secrets.bytes(n)` holds them, and `secrets.int(low, high)` is
 the least `low + w mod (high - low + 1)` over the 64-bit little-endian words `w` of successive
 `secret-bytes(8)` replies that fall below the largest multiple of `high - low + 1` that
-fits in 2^64. `secrets.wrap` and `secrets.wrap_bytes` hold the octets of a `String` or
+fits in 2^64, and panics like `random.int` when `low > high`. `secrets.wrap` and `secrets.wrap_bytes` hold the octets of a `String` or
 `Bytes`; `secrets.expose` is `Ok` of the `String` those octets decode to and otherwise
 `Err(Utf8Error(at))` by the rule of `decode_utf8`; `secrets.expose_bytes` is the octets.
 `secrets.equal(a, b)` is true exactly when the octet sequences are equal, and the work it

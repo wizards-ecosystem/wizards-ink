@@ -251,7 +251,7 @@ pub(super) fn root_bounds<'caps>(
 }
 
 impl dyn Host + '_ {
-    fn read_through_console(&mut self) -> std::io::Result<Option<String>> {
+    fn read_through_console(&mut self) -> std::io::Result<Option<Vec<u8>>> {
         self.driver().through("io.Console");
         self.driver().read_line()
     }
@@ -386,12 +386,7 @@ impl dyn Host + '_ {
             }
             C::EnvNames => {
                 self.driver().through("env.Vars");
-                let names = self
-                    .driver()
-                    .env_names(&|name| visible(&args[0], name))
-                    .map_err(|error| {
-                        self.panic_at(module, span, format!("environment listing failed: {error}"))
-                    })?;
+                let names = self.driver().env_names(&|name| visible(&args[0], name));
                 plain(Value::List(WzList::new(
                     names.into_iter().map(Value::str).collect(),
                 )))
@@ -440,24 +435,23 @@ impl dyn Host + '_ {
             C::IoPrint => {
                 self.driver().through("io.Console");
                 let line = format!("{}\n", args.text(1));
-                self.driver().stdout(line.as_bytes()).map_err(|error| {
-                    self.panic_at(module, span, format!("stdout failed: {error}"))
-                })?;
+                self.driver()
+                    .stdout(line.as_bytes())
+                    .map_err(|_| self.panic_at(module, span, super::STDOUT_FAILED))?;
                 plain(Value::unit())
             }
             C::IoEprint => {
                 self.driver().through("io.Console");
                 let text = args.text(1);
-                self.driver().stderr(text).map_err(|error| {
-                    self.panic_at(module, span, format!("stderr failed: {error}"))
-                })?;
+                self.driver()
+                    .stderr(text)
+                    .map_err(|_| self.panic_at(module, span, super::STDERR_FAILED))?;
                 plain(Value::unit())
             }
-            C::IoReadLine => match self.read_through_console() {
-                Ok(None) => plain(self.none_value()),
-                Ok(Some(line)) => plain(self.some_value(Value::str(line))),
-                Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
-            },
+            C::IoReadLine => {
+                let read = self.read_through_console();
+                self.line_read(read, module, span)
+            }
             C::IoWrite => {
                 self.driver().through("io.Console");
                 self.write_out(args.text(1).as_bytes(), module, span)

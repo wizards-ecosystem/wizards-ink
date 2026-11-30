@@ -606,7 +606,8 @@ impl Repl {
             Ok(mut machine) => Ok(machine.resume_main(checked, main, from, &self.state)),
             Err(error) => Err(error),
         };
-        crate::runtime::RuntimeDriver::finish(&mut driver);
+        // The transcript is in memory, whose flush cannot fail.
+        let _ = crate::runtime::RuntimeDriver::finish(&mut driver);
         outcome
     }
 

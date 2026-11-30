@@ -266,16 +266,14 @@ struct Console {
 }
 
 impl wizrt::TargetDriver for Console {
-    type Error = std::convert::Infallible;
-
     wizrt::refuse_all_but_console!();
 
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
+    fn stdout(&mut self, text: &str) -> Result<(), wizrt::WriteFailed> {
         self.written += text.len();
         Ok(())
     }
 
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
+    fn stderr(&mut self, text: &str) -> Result<(), wizrt::WriteFailed> {
         self.written += text.len();
         Ok(())
     }

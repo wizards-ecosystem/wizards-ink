@@ -22,6 +22,8 @@ pub struct Program {
     pub parse_error: u32,
     pub fs_error: u32,
     pub utf8_error: u32,
+    /// What the root `[E-ROOT]` makes for an entry that takes one holds: its ground effects, sorted.
+    pub root: Rc<[String]>,
 }
 
 #[derive(Debug)]
@@ -327,7 +329,22 @@ pub enum Prim {
     StrSlice,
     StrByteSlice,
     BytesNew,
+    ReadLine,
     ReadBytes,
+    WriteBytes,
+    Flush,
+    Monotonic,
+    RandomInt,
+    /// A capability narrowed from the root.
+    Mint(Mint),
+    /// An ambient primitive called through the capability that holds its effect, its first argument.
+    Through(Held),
+    EnvOnly,
+    EnvGet,
+    EnvNames,
+    /// `delegate(c)`: `ctor(Delegated, c)` of this datatype.
+    Delegate(u32),
+    Receive,
     BytesLen,
     BytesGet,
     BytesPush,
@@ -376,6 +393,52 @@ pub enum Prim {
     FaultRestarts,
     FaultSuppressed,
     FaultPropagate,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mint {
+    Console,
+    Vars,
+    Clock,
+    Source,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Held {
+    Print,
+    Eprint,
+    Write,
+    WriteBytes,
+    Flush,
+    ReadLine,
+    ReadBytes,
+    Monotonic,
+    RandomInt,
+}
+
+impl Held {
+    pub fn ambient(self) -> Prim {
+        match self {
+            Self::Print => Prim::Print,
+            Self::Eprint => Prim::Eprint,
+            Self::Write => Prim::Write,
+            Self::WriteBytes => Prim::WriteBytes,
+            Self::Flush => Prim::Flush,
+            Self::ReadLine => Prim::ReadLine,
+            Self::ReadBytes => Prim::ReadBytes,
+            Self::Monotonic => Prim::Monotonic,
+            Self::RandomInt => Prim::RandomInt,
+        }
+    }
+
+    /// The capability that holds the call's effect.
+    pub fn holder(self) -> Mint {
+        match self {
+            Self::Monotonic => Mint::Clock,
+            Self::RandomInt => Mint::Source,
+            _ => Mint::Console,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -82,7 +82,8 @@ pub fn run_tests_launched(
                     .map(|failure| *failure)
             })
         });
-        crate::runtime::RuntimeDriver::finish(&mut driver);
+        // A test's output is captured in memory, whose flush cannot fail.
+        let _ = crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = prepared?;
         tests.push(test_run(
@@ -137,7 +138,8 @@ pub fn run_tests_observed_launched(
                     .expect("enabled coverage"),
             ))
         })?;
-        crate::runtime::RuntimeDriver::finish(&mut driver);
+        // A test's output is captured in memory, whose flush cannot fail.
+        let _ = crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         coverage.merge(report);
         tests.push(test_run(

@@ -3,15 +3,43 @@ use std::rc::Rc;
 
 use crate::machine::{Driver, HostError, HostErrorKind};
 use crate::rule::Rule;
-use crate::term::{Align, BinOp, Family, Format, IntOp, Prim, Program, Radix, UnOp};
-use crate::value::{Value, Width, compare, display, domain_name, equal};
+use crate::term::{Align, BinOp, Family, Format, IntOp, Mint, Prim, Program, Radix, UnOp};
+use crate::value::{Capability, Value, Width, compare, display, domain_name, equal};
 
-/// What a primitive step reaches outside the store: the program it shows values by and the driver.
+/// What a primitive step reaches outside the store: the program it shows values by and the driver, and whether
+/// the step made a `[P-DRIVER]` request.
 pub(crate) struct Host<'run> {
-    pub(crate) program: &'run Program,
-    pub(crate) driver: &'run mut dyn Driver,
-    pub(crate) stdout: &'run mut Vec<u8>,
-    pub(crate) stderr: &'run mut String,
+    program: &'run Program,
+    driver: &'run mut dyn Driver,
+    stdout: &'run mut Vec<u8>,
+    stderr: &'run mut String,
+    requested: bool,
+}
+
+impl<'run> Host<'run> {
+    pub(crate) fn new(
+        program: &'run Program,
+        driver: &'run mut dyn Driver,
+        stdout: &'run mut Vec<u8>,
+        stderr: &'run mut String,
+    ) -> Self {
+        Self {
+            program,
+            driver,
+            stdout,
+            stderr,
+            requested: false,
+        }
+    }
+
+    pub(crate) fn requested(&self) -> bool {
+        self.requested
+    }
+
+    fn driver(&mut self) -> &mut dyn Driver {
+        self.requested = true;
+        &mut *self.driver
+    }
 }
 
 /// A primitive's outcome. `inout` holds the new value of each `inout` parameter in order; `rest` holds
@@ -46,7 +74,19 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::FsWrite
         | Prim::FsExists
         | Prim::FsList
-        | Prim::ReadBytes => Rule::PHost,
+        | Prim::ReadLine
+        | Prim::ReadBytes
+        | Prim::WriteBytes
+        | Prim::Flush
+        | Prim::Monotonic
+        | Prim::RandomInt => Rule::PHost,
+        Prim::Mint(_)
+        | Prim::Through(_)
+        | Prim::EnvOnly
+        | Prim::EnvGet
+        | Prim::EnvNames
+        | Prim::Delegate(_)
+        | Prim::Receive => Rule::PCap,
         Prim::BytesNew
         | Prim::BytesLen
         | Prim::BytesGet
@@ -54,7 +94,8 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::BytesConcat
         | Prim::ListToBytes
         | Prim::EncodeUtf8
-        | Prim::DecodeUtf8 => Rule::PBytes,
+        | Prim::DecodeUtf8
+        | Prim::StrByteSlice => Rule::PBytes,
         Prim::ChanNew => Rule::RChannel,
         Prim::ChanSend => Rule::RSend,
         Prim::ChanReceive => Rule::RReceive,
@@ -185,19 +226,41 @@ fn answered(value: Value, inout: Value) -> Outcome {
     }
 }
 
-/// `[P-HOST]`: a standard output or error request that fails panics, and one that succeeds extends the stream.
-fn emitted(reply: Result<(), HostError>, extend: impl FnOnce()) -> Outcome {
-    match reply {
-        Ok(()) => {
-            extend();
-            done(Value::unit())
-        }
-        Err(error) => panic(error.message),
+/// `[P-HOST]`: a standard output or error request that fails panics with spec/03's message for its stream, which
+/// names no host message, and one that succeeds extends the stream.
+fn emitted(delivered: bool, failed: &str, extend: impl FnOnce()) -> Outcome {
+    if delivered {
+        extend();
+        done(Value::unit())
+    } else {
+        panic(failed.to_string())
     }
 }
 
-/// `byte_slice(range)` of spec/08 in UTF-8 bytes. Outside the text it panics as a slice does; a bound inside a
-/// character panics (ADR-0057) with a message the language has not fixed, so the machine stops there.
+const STDOUT_FAILED: &str = "write to standard output failed";
+const STDIN_FAILED: &str = "read from standard input failed";
+
+/// `[P-HOST]`'s `stdin`: one line's octets lose one CR/LF ending and are text only if they are UTF-8.
+fn line(program: &Program, read: Result<Option<Vec<u8>>, HostError>) -> Outcome {
+    let mut octets = match read {
+        Ok(None) => return done(option(program, None)),
+        Ok(Some(octets)) => octets,
+        Err(_) => return panic(STDIN_FAILED.to_string()),
+    };
+    if octets.last() == Some(&b'\n') {
+        octets.pop();
+        if octets.last() == Some(&b'\r') {
+            octets.pop();
+        }
+    }
+    match String::from_utf8(octets) {
+        Ok(text) => done(option(program, Some(Value::str(&text)))),
+        Err(_) => panic("read_line found a line that is not UTF-8".to_string()),
+    }
+}
+
+/// `byte_slice(range)` of spec/08 in UTF-8 bytes: outside the text it panics as a slice does, and a bound inside a
+/// character panics with spec/03's `byte_slice` message.
 fn byte_slice(whole: &str, range: &Value) -> Outcome {
     let Value::Datum(range) = range else {
         return Outcome::Undefined("a byte slice by something other than a range");
@@ -210,29 +273,13 @@ fn byte_slice(whole: &str, range: &Value) -> Outcome {
     match selection(*start, *end, *inclusive, whole.len()) {
         Some((from, to)) => match whole.get(from..to) {
             Some(part) => done(Value::str(part)),
-            None => Outcome::Undefined(
-                "a byte slice inside a character: ADR-0057 has it panic and fixes no message",
-            ),
+            None => panic(format!(
+                "byte_slice {} splits a character",
+                shown_range(*start, *end, *inclusive)
+            )),
         },
         None => panic(slice_outside(*start, *end, *inclusive, whole.len())),
     }
-}
-
-/// Whether the primitive is a `[P-DRIVER]` request.
-pub(crate) fn requests(prim: Prim) -> bool {
-    matches!(
-        prim,
-        Prim::Print
-            | Prim::Eprint
-            | Prim::Write
-            | Prim::Exit
-            | Prim::Args
-            | Prim::FsRead
-            | Prim::FsWrite
-            | Prim::FsExists
-            | Prim::FsList
-            | Prim::ReadBytes
-    )
 }
 
 /// `[P-HOST]`'s filesystem result: `NotFound`, `PermissionDenied` and `Unsupported` carry the requested path,
@@ -280,35 +327,46 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
     match prim {
         Prim::Print => {
             let line = format!("{}\n", text(&next()));
-            emitted(host.driver.stdout(line.as_bytes()), || {
-                host.stdout.extend_from_slice(line.as_bytes());
-            })
+            emitted(
+                host.driver().stdout(line.as_bytes()).is_ok(),
+                STDOUT_FAILED,
+                || {
+                    host.stdout.extend_from_slice(line.as_bytes());
+                },
+            )
         }
         Prim::Write => {
             let value = next();
             let octets = text(&value).as_bytes();
-            emitted(host.driver.stdout(octets), || {
+            emitted(host.driver().stdout(octets).is_ok(), STDOUT_FAILED, || {
                 host.stdout.extend_from_slice(octets);
             })
         }
         Prim::Eprint => {
             let value = next();
             let shown = text(&value);
-            emitted(host.driver.stderr(shown), || host.stderr.push_str(shown))
+            emitted(
+                host.driver().stderr(shown).is_ok(),
+                "write to standard error failed",
+                || host.stderr.push_str(shown),
+            )
         }
         Prim::Panic => panic(text(&next()).to_string()),
         Prim::Exit => {
             let code = int(&next());
             match u8::try_from(code) {
-                Ok(code) => Outcome::Failed {
-                    fail: Fail::Exit(code),
-                    rest: Vec::new(),
-                },
+                Ok(code) => {
+                    host.driver().exit(code);
+                    Outcome::Failed {
+                        fail: Fail::Exit(code),
+                        rest: Vec::new(),
+                    }
+                }
                 Err(_) => panic(format!("invalid exit code {code}")),
             }
         }
         Prim::Args => done(Value::List(Rc::new(
-            host.driver
+            host.driver()
                 .args()
                 .iter()
                 .map(|arg| Value::str(arg))
@@ -317,23 +375,23 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::FsRead => {
             let path = next();
             let path = text(&path);
-            let reply = host.driver.fs_read(path).map(|read| Value::str(&read));
+            let reply = host.driver().fs_read(path).map(|read| Value::str(&read));
             fs_result(program, path, reply)
         }
         Prim::FsWrite => {
             let (path, written) = (next(), next());
             let path = text(&path);
             let reply = host
-                .driver
+                .driver()
                 .fs_write(path, text(&written))
                 .map(|()| Value::unit());
             fs_result(program, path, reply)
         }
-        Prim::FsExists => done(Value::Bool(host.driver.fs_exists(text(&next())))),
+        Prim::FsExists => done(Value::Bool(host.driver().fs_exists(text(&next())))),
         Prim::FsList => {
             let path = next();
             let path = text(&path);
-            let reply = host.driver.fs_list(path).map(|mut names| {
+            let reply = host.driver().fs_list(path).map(|mut names| {
                 names.sort();
                 Value::List(Rc::new(names.iter().map(|name| Value::str(name)).collect()))
             });
@@ -499,20 +557,116 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
             items.sort_by(|left, right| compare(program, left, right));
             done(Value::List(Rc::new(items)))
         }
+        Prim::ReadLine => line(program, host.driver().stdin_line()),
+        Prim::WriteBytes => {
+            let value = next();
+            let written = octets(&value);
+            emitted(host.driver().stdout(written).is_ok(), STDOUT_FAILED, || {
+                host.stdout.extend_from_slice(written);
+            })
+        }
+        Prim::Flush => emitted(host.driver().flush().is_ok(), STDOUT_FAILED, || {}),
+        Prim::Monotonic => done(Value::Int(host.driver().monotonic())),
+        Prim::RandomInt => {
+            let (low, high) = (int(&next()), int(&next()));
+            if low > high {
+                return panic(format!(
+                    "random.int({low}, {high}) has its low bound above its high bound"
+                ));
+            }
+            let span = i128::from(high) - i128::from(low) + 1;
+            let drawn = i128::from(low) + i128::from(host.driver().entropy()) % span;
+            done(Value::Int(drawn as i64))
+        }
+        Prim::Mint(mint) => match (mint, next()) {
+            (Mint::Vars, Value::Capability(Capability::Root(effects))) => {
+                if effects.iter().any(|effect| effect == "env") {
+                    done(Value::Capability(Capability::Vars(None)))
+                } else {
+                    Outcome::Undefined("env.vars of a root that holds no env and no env bound")
+                }
+            }
+            (Mint::Console, Value::Capability(Capability::Root(_))) => {
+                done(Value::Capability(Capability::Console))
+            }
+            (Mint::Clock, Value::Capability(Capability::Root(_))) => {
+                done(Value::Capability(Capability::Clock))
+            }
+            (Mint::Source, Value::Capability(Capability::Root(_))) => {
+                done(Value::Capability(Capability::Source))
+            }
+            _ => Outcome::Undefined("a capability narrowed from no root"),
+        },
+        Prim::EnvOnly => {
+            let Value::Capability(Capability::Vars(seen)) = next() else {
+                return Outcome::Undefined("env.only of no env.Vars");
+            };
+            let asked = list(next());
+            let kept = asked
+                .iter()
+                .map(text)
+                .filter(|name| seen.as_ref().is_none_or(|seen| seen.contains(*name)))
+                .map(str::to_string)
+                .collect();
+            done(Value::Capability(Capability::Vars(Some(Rc::new(kept)))))
+        }
+        Prim::EnvGet => {
+            let Value::Capability(Capability::Vars(seen)) = next() else {
+                return Outcome::Undefined("env.get of no env.Vars");
+            };
+            let value = next();
+            let name = text(&value);
+            let found = if seen.is_none_or(|seen| seen.contains(name)) {
+                host.driver().env_var(name).map(|found| Value::str(&found))
+            } else {
+                None
+            };
+            done(option(program, found))
+        }
+        Prim::EnvNames => {
+            let Value::Capability(Capability::Vars(seen)) = next() else {
+                return Outcome::Undefined("env.names of no env.Vars");
+            };
+            let admits = |name: &str| seen.as_ref().is_none_or(|seen| seen.contains(name));
+            let mut names = host.driver().env_names(&admits);
+            names.sort();
+            done(Value::List(Rc::new(
+                names.iter().map(|name| Value::str(name)).collect(),
+            )))
+        }
+        Prim::Delegate(delegated) => done(Value::datum(delegated, 0, vec![next()])),
+        Prim::Receive => match next() {
+            Value::Datum(datum) => match Rc::unwrap_or_clone(datum).fields.into_iter().next() {
+                Some(held) => done(held),
+                None => Outcome::Undefined("receive of an empty Delegated"),
+            },
+            _ => Outcome::Undefined("receive of no Delegated"),
+        },
+        Prim::Through(call) => {
+            let holds = matches!(
+                (call.holder(), next()),
+                (Mint::Console, Value::Capability(Capability::Console))
+                    | (Mint::Clock, Value::Capability(Capability::Clock))
+                    | (Mint::Source, Value::Capability(Capability::Source))
+            );
+            if holds {
+                apply(host, call.ambient(), args.collect())
+            } else {
+                Outcome::Undefined("a call through a capability that does not hold its effect")
+            }
+        }
         Prim::BytesNew => done(Value::Bytes(Rc::new(Vec::new()))),
         Prim::ReadBytes => {
             let count = int(&next());
             let Ok(count) = usize::try_from(count) else {
                 return panic(format!("read_bytes count {count} is negative"));
             };
-            match host.driver.stdin_read(count) {
+            match host.driver().stdin_read(count) {
                 Ok(read) => done(option(
                     program,
                     read.map(|octets| Value::Bytes(Rc::new(octets))),
                 )),
-                Err(_) => Outcome::Undefined(
-                    "a failed read of standard input: the language has not decided what a program observes",
-                ),
+                Err(_) => panic(STDIN_FAILED.to_string()),
             }
         }
         Prim::BytesLen => done(Value::Int(octets(&next()).len() as i64)),
@@ -1288,8 +1442,15 @@ fn parse_integer(text: &str) -> Option<i64> {
 
 /// spec/03's slice panic, the length counted in the slice's own units.
 pub(crate) fn slice_outside(start: i64, end: i64, inclusive: bool, length: usize) -> String {
+    format!(
+        "slice {} is out of bounds (length {length})",
+        shown_range(start, end, inclusive)
+    )
+}
+
+fn shown_range(start: i64, end: i64, inclusive: bool) -> String {
     let operator = if inclusive { "..=" } else { ".." };
-    format!("slice {start}{operator}{end} is out of bounds (length {length})")
+    format!("{start}{operator}{end}")
 }
 
 /// The range a slice takes, as the first index and the one past its last; `None` when its bounds do not lie in

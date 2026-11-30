@@ -1,0 +1,17 @@
+// run
+// stdin: fine\r\n\xff\xfe\nnever read\n
+// rules: P-DRIVER, P-HOST
+import std.io
+
+fn shown(read: String?) -> String {
+    match read {
+        Some(line) => "[{line}]"
+        None => "ended"
+    }
+}
+
+fn main() uses io {
+    print(shown(io.read_line()))
+    print(shown(io.read_line()))
+    print(shown(io.read_line()))
+}

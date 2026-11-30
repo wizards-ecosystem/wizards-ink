@@ -1,0 +1,4 @@
+panic: random.int(6, 1) has its low bound above its high bound
+  --> random_int_with_its_bounds_reversed_panics.wzi:8:17
+  in main at random_int_with_its_bounds_reversed_panics.wzi:5:1
+

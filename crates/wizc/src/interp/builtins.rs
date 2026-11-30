@@ -30,6 +30,10 @@ use crate::span::Span;
 pub type Outcome = Result<BuiltinSuccess, BuiltinFailure>;
 type RawOutcome = Result<(Value, Option<Value>), Box<Panic>>;
 
+pub(super) const STDOUT_FAILED: &str = "write to standard output failed";
+const STDERR_FAILED: &str = "write to standard error failed";
+const STDIN_FAILED: &str = "read from standard input failed";
+
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
     fn world(&self) -> &RunWorld;
@@ -349,9 +353,7 @@ impl dyn Host + '_ {
                 let text = args.text(0);
                 self.driver()
                     .stdout(format!("{text}\n").as_bytes())
-                    .map_err(|error| {
-                        self.panic_at(module, span, format!("stdout failed: {error}"))
-                    })?;
+                    .map_err(|_| self.panic_at(module, span, STDOUT_FAILED))?;
                 plain(Value::unit())
             }
             B::Panic => {
@@ -830,16 +832,15 @@ impl dyn Host + '_ {
                 Err(self.panic_at(module, span, crate::interp::NATIVE_VM_ONLY))
             }
             B::RandomFloat => plain(self.random_unit()),
-            B::IoReadLine => match self.driver().read_line() {
-                Ok(None) => plain(self.none_value()),
-                Ok(Some(line)) => plain(self.some_value(Value::str(line))),
-                Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
-            },
+            B::IoReadLine => {
+                let read = self.driver().read_line();
+                self.line_read(read, module, span)
+            }
             B::IoEprint => {
                 let text = args.text(0);
-                self.driver().stderr(text).map_err(|error| {
-                    self.panic_at(module, span, format!("stderr failed: {error}"))
-                })?;
+                self.driver()
+                    .stderr(text)
+                    .map_err(|_| self.panic_at(module, span, STDERR_FAILED))?;
                 plain(Value::unit())
             }
             B::IoWrite => self.write_out(args.text(0).as_bytes(), module, span),
@@ -881,14 +882,14 @@ impl dyn Host + '_ {
     fn write_out(&mut self, bytes: &[u8], module: ModuleId, span: Span) -> RawOutcome {
         self.driver()
             .stdout(bytes)
-            .map_err(|error| self.panic_at(module, span, format!("stdout failed: {error}")))?;
+            .map_err(|_| self.panic_at(module, span, STDOUT_FAILED))?;
         Ok((Value::unit(), None))
     }
 
     fn flush_out(&mut self, module: ModuleId, span: Span) -> RawOutcome {
         self.driver()
             .flush()
-            .map_err(|error| self.panic_at(module, span, format!("stdout failed: {error}")))?;
+            .map_err(|_| self.panic_at(module, span, STDOUT_FAILED))?;
         Ok((Value::unit(), None))
     }
 
@@ -898,13 +899,37 @@ impl dyn Host + '_ {
             return Err(self.panic_at(
                 module,
                 span,
-                format!("read_bytes needs a count of zero or more, not {count}"),
+                format!("read_bytes count {count} is negative"),
             ));
         };
         match self.driver().read_bytes(count) {
             Ok(None) => Ok((self.none_value(), None)),
             Ok(Some(bytes)) => Ok((self.some_value(Value::Bytes(WzBytes::new(bytes))), None)),
-            Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
+            Err(_) => Err(self.panic_at(module, span, STDIN_FAILED)),
+        }
+    }
+
+    /// `read_line`'s answer from one line's octets: its one CR/LF ending removed, and text only if it is UTF-8.
+    fn line_read(
+        &mut self,
+        read: std::io::Result<Option<Vec<u8>>>,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
+        let mut line = match read {
+            Ok(None) => return Ok((self.none_value(), None)),
+            Ok(Some(line)) => line,
+            Err(_) => return Err(self.panic_at(module, span, STDIN_FAILED)),
+        };
+        if line.last() == Some(&b'\n') {
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+        }
+        match String::from_utf8(line) {
+            Ok(line) => Ok((self.some_value(Value::str(line)), None)),
+            Err(_) => Err(self.panic_at(module, span, "read_line found a line that is not UTF-8")),
         }
     }
 
@@ -1132,7 +1157,7 @@ impl dyn Host + '_ {
             return Err(self.panic_at(
                 module,
                 span,
-                format!("random.int needs low <= high, got {low} and {high}"),
+                format!("random.int({low}, {high}) has its low bound above its high bound"),
             ));
         }
         let range_width = (i128::from(high) - i128::from(low) + 1) as u128;

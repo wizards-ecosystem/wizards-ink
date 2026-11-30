@@ -1124,7 +1124,7 @@ fn execute(
 ) -> Result<Result<(CaseFacts, usize), AggregateReason>, String> {
     use crate::runtime::RuntimeDriver;
     let run = run_in_vm(subject, request, driver, ledger)?;
-    driver.finish();
+    driver.finish().map_err(|error| error.to_string())?;
     ledger.cleanup_incomplete = !run.coverage.cleanup_complete;
     Ok(collect_facts(run, driver, ledger))
 }

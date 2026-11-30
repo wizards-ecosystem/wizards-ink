@@ -117,6 +117,8 @@ pub const IMPLEMENTED: &[Rule] = &[
     Rule::PBytes,
     Rule::PDriver,
     Rule::PHost,
+    Rule::PCap,
+    Rule::ERoot,
     Rule::EProgram,
     Rule::EType,
     Rule::EPattern,

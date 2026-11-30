@@ -111,7 +111,7 @@ impl dyn Host + '_ {
             return Err(self.panic_at(
                 module,
                 span,
-                format!("secrets.int needs low <= high, got {low} and {high}"),
+                format!("secrets.int({low}, {high}) has its low bound above its high bound"),
             ));
         }
         let width = (i128::from(high) - i128::from(low) + 1) as u128;

@@ -9,12 +9,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use wizrt::{Completion, FailureKind, Fault, Handle, RingOp, Ticket};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BufferError {
-    AllocationFailed,
-}
+use wizrt::{Completion, FailureKind, Fault, Handle, RingOp, Ticket, WriteFailed};
 
 #[derive(Default, Debug)]
 struct Channel {
@@ -136,23 +131,19 @@ impl BufferPlatform {
         }
     }
 
-    fn append(output: &mut String, text: &str) -> Result<(), BufferError> {
-        output
-            .try_reserve(text.len())
-            .map_err(|_| BufferError::AllocationFailed)?;
+    fn append(output: &mut String, text: &str) -> Result<(), WriteFailed> {
+        output.try_reserve(text.len()).map_err(|_| WriteFailed)?;
         output.push_str(text);
         Ok(())
     }
 }
 
 impl wizrt::TargetDriver for BufferPlatform {
-    type Error = BufferError;
-
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
+    fn stdout(&mut self, text: &str) -> Result<(), WriteFailed> {
         Self::append(&mut self.stdout, text)
     }
 
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
+    fn stderr(&mut self, text: &str) -> Result<(), WriteFailed> {
         Self::append(&mut self.stderr, text)
     }
     fn close(&mut self, handle: Handle) -> Result<(), Fault> {

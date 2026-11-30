@@ -34,6 +34,16 @@ fn child(mode: &str) {
             std::thread::sleep(Duration::from_mins(10));
         }
         "exit" => std::process::exit(std::env::var("WZ_CODE").unwrap().parse().unwrap()),
+        "env-names" => {
+            let (modules, checked) = checked(ENV_NAMES);
+            let units = units(&modules);
+            let launch = Launch::unflagged(&checked);
+            let mut stdout = std::io::stdout();
+            let mut stderr = std::io::stderr();
+            let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
+            let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+            std::process::exit(i32::from(outcome.code));
+        }
         "interrupt-twice" => {
             signals::install().unwrap();
             signals::deliver(HostSignal::Interrupt);
@@ -472,6 +482,61 @@ fn a_path_that_is_not_utf8_is_the_hosts_to_name_or_refuse() {
     assert_eq!(error.kind(), expected);
 }
 
+/// Standard output that takes every write and loses it at the flush.
+struct Unflushed;
+
+impl Write for Unflushed {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::Error::other("the device is full"))
+    }
+}
+
+fn a_failed_final_flush_fails_the_run() {
+    let (modules, checked) = checked("fn main() uses io {\n    print(\"held\")\n}\n");
+    let units = units(&modules);
+    let launch = Launch::unflagged(&checked);
+    let mut stdout = Unflushed;
+    let mut stderr = Vec::new();
+    let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
+    let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+    assert_eq!(outcome.code, 1);
+    assert_eq!(
+        outcome.failure.as_deref(),
+        Some("panic: write to standard output failed\n")
+    );
+}
+
+const ENV_NAMES: &str = "import std.env\n\nfn main(caps: Caps) uses env, io {\n    let seen = env.names(env.only(env.vars(caps), [\"WZ_SEEN\", \"WZ_UNSEEN\"]))\n    print(\"{seen}\")\n}\n";
+
+/// A name that is not valid Unicode, where the host can hold one in its environment.
+fn unnamed_variable() -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::ffi::OsStr::from_bytes(b"WZ_BAD_\xff").to_owned()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt as _;
+        std::ffi::OsString::from_wide(&[0x57, 0x5A, 0xD800])
+    }
+}
+
+fn env_names_leaves_out_a_name_that_is_not_unicode() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .env(MODE, "env-names")
+        .env("WZ_SEEN", "1")
+        .env(unnamed_variable(), "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "[\"WZ_SEEN\"]\n");
+}
+
 fn main() -> ExitCode {
     if let Ok(mode) = std::env::var(MODE) {
         child(&mode);
@@ -498,6 +563,14 @@ fn main() -> ExitCode {
         (
             "a_path_that_is_not_utf8_is_the_hosts_to_name_or_refuse",
             a_path_that_is_not_utf8_is_the_hosts_to_name_or_refuse,
+        ),
+        (
+            "env_names_leaves_out_a_name_that_is_not_unicode",
+            env_names_leaves_out_a_name_that_is_not_unicode,
+        ),
+        (
+            "a_failed_final_flush_fails_the_run",
+            a_failed_final_flush_fails_the_run,
         ),
         (
             "the_cell_decides_what_the_two_drivers_must_show",

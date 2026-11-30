@@ -307,13 +307,14 @@ pub trait RuntimeDriver {
     fn stderr(&mut self, text: &str) -> io::Result<()>;
     /// Delivers what standard output holds to the host.
     fn flush(&mut self) -> io::Result<()>;
-    fn read_line(&mut self) -> io::Result<Option<String>>;
+    /// The octets of standard input through its next `\n`, or to its end; `None` once it has ended.
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>;
     /// `count` bytes of standard input, fewer only where it ends; `None` once it has ended.
     fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>>;
     fn args(&mut self) -> &[String];
     fn env_var(&mut self, name: &str) -> Option<String>;
-    /// The names `allowed` admits; the trace holds only those.
-    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>>;
+    /// The names `allowed` admits, leaving out any that is not valid Unicode; the trace holds only those.
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String>;
     fn fs(&mut self, request: FsRequest) -> FsOutcome;
     fn revoked(&mut self, revoker: i64);
     /// Whether a program's native libraries are opened; a driver that answers every binding call from a twin never opens one.
@@ -371,7 +372,8 @@ pub trait RuntimeDriver {
     }
     fn effect_trace(&self) -> &[EffectEvent];
     fn requested_exits(&self) -> &[u8];
-    fn finish(&mut self);
+    /// The run is over: standard output is flushed, which fails as any write does.
+    fn finish(&mut self) -> io::Result<()>;
 }
 
 /// Runs one host operation to completion on the calling thread, for a machine with no scheduler.
@@ -510,16 +512,15 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result
     }
 
-    fn read_line(&mut self) -> io::Result<Option<String>> {
-        let mut line = String::new();
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        use std::io::BufRead as _;
+        let mut line = Vec::new();
         let result = std::io::stdin()
-            .read_line(&mut line)
-            .map(|read| match read {
-                0 => None,
-                _ => Some(trim_line_end(line)),
-            });
+            .lock()
+            .read_until(b'\n', &mut line)
+            .map(|read| (read > 0).then_some(StdinLine(line)));
         trace!(self, format!("stdin.read_line=>{}", io_result(&result)));
-        result
+        result.map(|line| line.map(|StdinLine(octets)| octets))
     }
 
     fn args(&mut self) -> &[String] {
@@ -533,17 +534,14 @@ impl RuntimeDriver for ProductionDriver<'_> {
         value
     }
 
-    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
-        let mut names = Vec::new();
-        for (name, _) in std::env::vars_os() {
-            let name = directory_entry_name(name)?;
-            if allowed(&name) {
-                names.push(name);
-            }
-        }
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let mut names: Vec<String> = std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .filter(|name| allowed(name))
+            .collect();
         names.sort();
         trace!(self, format!("env.names=>{names:?}"));
-        Ok(names)
+        names
     }
 
     fn revoked(&mut self, revoker: i64) {
@@ -737,11 +735,11 @@ impl RuntimeDriver for ProductionDriver<'_> {
         &self.exits
     }
 
-    fn finish(&mut self) {
-        // The run is over, so a failed final flush has no program left to report to.
-        let _ = self.stdout.flush();
+    fn finish(&mut self) -> io::Result<()> {
+        let flushed = self.stdout.flush();
         self.leaked_handles = self.host.finish();
         self.files.release_directories();
+        flushed
     }
 }
 
@@ -853,25 +851,13 @@ impl SimulationDriver {
         String::from_utf8_lossy(&self.stdout).into_owned()
     }
 
-    /// One line of the input stream, its line end trimmed; a line that is not UTF-8 fails as a host read would.
-    fn stdin_line(&mut self) -> io::Result<Option<String>> {
-        if self.stdin.is_empty() {
-            return Ok(None);
-        }
+    fn stdin_line(&mut self) -> Option<Vec<u8>> {
         let end = self
             .stdin
             .iter()
             .position(|&byte| byte == b'\n')
             .map_or(self.stdin.len(), |at| at + 1);
-        let line: Vec<u8> = self.stdin.drain(..end).collect();
-        String::from_utf8(line)
-            .map(|line| Some(trim_line_end(line)))
-            .map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "stream did not contain valid UTF-8",
-                )
-            })
+        (end > 0).then(|| self.stdin.drain(..end).collect())
     }
 
     pub fn replay(recording: Recording) -> Self {
@@ -1264,14 +1250,15 @@ impl RuntimeDriver for SimulationDriver {
         self.finish_host(&operation, result)
     }
 
-    fn read_line(&mut self) -> io::Result<Option<String>> {
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
         let request = HostRequest::ReadLine;
         let operation = request.operation();
         let result = match self.record_host_request(&operation, request) {
             Some(error) => Err(error),
-            None => self.stdin_line(),
+            None => Ok(self.stdin_line().map(StdinLine)),
         };
         self.finish_host(&operation, result)
+            .map(|line| line.map(|StdinLine(octets)| octets))
     }
 
     fn args(&mut self) -> &[String] {
@@ -1285,7 +1272,7 @@ impl RuntimeDriver for SimulationDriver {
         value
     }
 
-    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> io::Result<Vec<String>> {
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
         let names: Vec<String> = self
             .env
             .keys()
@@ -1293,7 +1280,7 @@ impl RuntimeDriver for SimulationDriver {
             .cloned()
             .collect();
         self.event(format!("env.names=>{names:?}"));
-        Ok(names)
+        names
     }
 
     fn release_directory(&mut self, handle: u64) {
@@ -1575,10 +1562,10 @@ impl RuntimeDriver for SimulationDriver {
         &self.exits
     }
 
-    fn finish(&mut self) {
+    fn finish(&mut self) -> io::Result<()> {
         self.handles.release_directories();
         if self.admission_refused || self.divergence.is_some() {
-            return;
+            return Ok(());
         }
         if let Some(expected) = &self.expected_effects
             && self.trace.len() < expected.len()
@@ -1588,7 +1575,7 @@ impl RuntimeDriver for SimulationDriver {
                 self.trace.len(),
                 expected.len() - self.trace.len()
             ));
-            return;
+            return Ok(());
         }
         if let ScheduleStrategy::Replay(expected) = &self.strategy
             && self.replay_at < expected.len()
@@ -1599,6 +1586,7 @@ impl RuntimeDriver for SimulationDriver {
                 expected.len() - self.replay_at
             ));
         }
+        Ok(())
     }
 }
 
@@ -1624,6 +1612,25 @@ fn io_result<T: fmt::Debug>(result: &io::Result<T>) -> String {
     }
 }
 
+/// A line of standard input as traces and reports show it: quoted text when it is UTF-8, `Bytes[..]` otherwise.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StdinLine(pub Vec<u8>);
+
+impl fmt::Debug for StdinLine {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match std::str::from_utf8(&self.0) {
+            Ok(text) => write!(formatter, "{text:?}"),
+            Err(_) => formatter.write_str(&hex(&self.0)),
+        }
+    }
+}
+
+impl serde::Serialize for StdinLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{self:?}"))
+    }
+}
+
 pub(crate) fn stdout_request(bytes: &[u8]) -> HostRequest {
     match std::str::from_utf8(bytes) {
         Ok(text) => HostRequest::Stdout {
@@ -1633,16 +1640,6 @@ pub(crate) fn stdout_request(bytes: &[u8]) -> HostRequest {
             bytes: bytes.to_vec(),
         },
     }
-}
-
-fn trim_line_end(mut line: String) -> String {
-    if line.ends_with('\n') {
-        line.pop();
-        if line.ends_with('\r') {
-            line.pop();
-        }
-    }
-    line
 }
 
 fn bytes_result(result: &io::Result<Vec<u8>>) -> String {

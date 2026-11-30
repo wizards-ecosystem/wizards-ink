@@ -10,10 +10,10 @@ use std::rc::Rc;
 use wizc::ast::{self, ExprId, ExprKind, PatId, PatKind, StmtKind, StrPart};
 use wizc::check::traits::Trait;
 use wizc::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
-use wizc::check::world::{Builtin, Close, STD_MODULES, World};
+use wizc::check::world::{Builtin, CapOp, Close, DELEGATED, STD_MODULES, World};
 use wizc::check::{
-    ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, MainAbi, ModuleTables,
-    NameRes, PatRes,
+    ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
+    PatRes,
 };
 use wizc::numeric::{self, IntKind, Target};
 use wizc::project::ModuleData;
@@ -21,8 +21,8 @@ use wizc::span::Span;
 use wizcore::Rule;
 use wizcore::term::{
     Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Family, Format,
-    IntOp, Loop, Mode, Param, Pat, Place, Prim, Program, Proj, Radix, Root, Site, Stmt, T, Term,
-    UnOp,
+    Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim, Program, Proj, Radix, Root, Site, Stmt,
+    T, Term, UnOp,
 };
 use wizcore::value::{Value, Width};
 
@@ -123,9 +123,6 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
     let Some(main) = checked.main_entry() else {
         return outside("no main");
     };
-    if main.abi == MainAbi::RootCaps {
-        return outside("main(caps: Caps)");
-    }
     let world = checked.world();
     let mut elaborator = Elaborator {
         checked,
@@ -203,9 +200,21 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
             parse_error,
             fs_error,
             utf8_error,
+            root: ground_effects(checked, main.function),
         },
         fired,
     })
+}
+
+/// `[E-ROOT]`'s root of an open launch: the entry's ground effects from its static summary, as a sorted set.
+fn ground_effects(checked: &Checked, entry: FnId) -> Rc<[String]> {
+    let world = checked.world();
+    let effects: BTreeSet<String> = checked.effects().fns[entry.0 as usize]
+        .ground
+        .iter()
+        .map(|id| world.effects.path(id).to_string())
+        .collect();
+    effects.into_iter().collect()
 }
 
 /// Each module shown by a path that does not depend on the checkout, as the engines show it.
@@ -388,7 +397,29 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::StrSlice => Prim::StrSlice,
         Builtin::StrByteSlice => Prim::StrByteSlice,
         Builtin::BytesNew => Prim::BytesNew,
+        Builtin::IoReadLine => Prim::ReadLine,
         Builtin::IoReadBytes => Prim::ReadBytes,
+        Builtin::IoWriteBytes => Prim::WriteBytes,
+        Builtin::IoFlush => Prim::Flush,
+        Builtin::TimeMonotonicMs => Prim::Monotonic,
+        Builtin::RandomInt => Prim::RandomInt,
+        Builtin::Cap(CapOp::IoConsole) => Prim::Mint(Mint::Console),
+        Builtin::Cap(CapOp::EnvVars) => Prim::Mint(Mint::Vars),
+        Builtin::Cap(CapOp::TimeClock) => Prim::Mint(Mint::Clock),
+        Builtin::Cap(CapOp::RandomSource) => Prim::Mint(Mint::Source),
+        Builtin::Cap(CapOp::IoPrint) => Prim::Through(Held::Print),
+        Builtin::Cap(CapOp::IoEprint) => Prim::Through(Held::Eprint),
+        Builtin::Cap(CapOp::IoWrite) => Prim::Through(Held::Write),
+        Builtin::Cap(CapOp::IoWriteBytes) => Prim::Through(Held::WriteBytes),
+        Builtin::Cap(CapOp::IoFlush) => Prim::Through(Held::Flush),
+        Builtin::Cap(CapOp::IoReadLine) => Prim::Through(Held::ReadLine),
+        Builtin::Cap(CapOp::IoReadBytes) => Prim::Through(Held::ReadBytes),
+        Builtin::Cap(CapOp::TimeMonotonic) => Prim::Through(Held::Monotonic),
+        Builtin::Cap(CapOp::RandomInt) => Prim::Through(Held::RandomInt),
+        Builtin::Cap(CapOp::EnvOnly) => Prim::EnvOnly,
+        Builtin::Cap(CapOp::EnvGet) => Prim::EnvGet,
+        Builtin::Cap(CapOp::EnvNames) => Prim::EnvNames,
+        Builtin::Cap(CapOp::Receive) => Prim::Receive,
         Builtin::BytesLen => Prim::BytesLen,
         Builtin::BytesGet => Prim::BytesGet,
         Builtin::BytesPush => Prim::BytesPush,
@@ -1940,7 +1971,11 @@ impl<'checked> Elaborator<'checked> {
                 ))
             }
             CallTarget::Builtin(builtin) => {
-                let mut prim = primitive(self.world.builtin(*builtin).kind)?;
+                let kind = self.world.builtin(*builtin).kind;
+                let mut prim = match kind {
+                    Builtin::Cap(CapOp::Delegate) => Prim::Delegate(self.data_struct(DELEGATED)?),
+                    _ => primitive(kind)?,
+                };
                 if let Prim::TaskJoin(_) = prim {
                     let handle = receiver.or_else(|| args.first().map(|arg| arg.value));
                     let result = match handle.and_then(|handle| body.tables.expr_tys.get(&handle)) {

@@ -1,0 +1,8 @@
+// run
+// rules: P-BYTES
+fn main() uses io {
+    let word = "héllo"
+    print(word.byte_slice(0..1))
+    print(word.byte_slice(1..=2))
+    print(word.byte_slice(1..2))
+}

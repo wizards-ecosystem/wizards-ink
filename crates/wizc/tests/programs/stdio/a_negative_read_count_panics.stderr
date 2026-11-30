@@ -1,0 +1,4 @@
+panic: read_bytes count -1 is negative
+  --> a_negative_read_count_panics.wzi:8:16
+  in main at a_negative_read_count_panics.wzi:6:1
+

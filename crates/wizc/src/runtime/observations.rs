@@ -997,7 +997,7 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         host!(self, Stderr, self.inner.stderr(text), io_outcome)
     }
-    fn read_line(&mut self) -> io::Result<Option<String>> {
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
         host!(self, ReadLine, self.inner.read_line(), io_outcome)
     }
     fn args(&mut self) -> &[String] {
@@ -1011,7 +1011,7 @@ impl RuntimeDriver for ObservedDriver<'_> {
         interval.finish(HostOutcome::Returned);
         result
     }
-    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<String>> {
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
         self.inner.env_names(allowed)
     }
     fn fs(
@@ -1163,10 +1163,10 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn requested_exits(&self) -> &[u8] {
         self.inner.requested_exits()
     }
-    fn finish(&mut self) {
+    fn finish(&mut self) -> std::io::Result<()> {
         self.site = None;
         self.task = None;
-        self.inner.finish();
+        self.inner.finish()
     }
 }
 

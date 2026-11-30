@@ -186,7 +186,7 @@ pub enum HostResult {
         value: Vec<u8>,
     },
     Line {
-        value: Option<String>,
+        value: Option<crate::runtime::StdinLine>,
     },
     Directory {
         entries: Vec<String>,
@@ -694,13 +694,13 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn read_line(&mut self) -> std::io::Result<Option<String>> {
+    fn read_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
         let result = self.inner.read_line();
         self.observed(
             || crate::runtime::HostRequest::ReadLine,
             &result,
             |value| HostResult::Line {
-                value: value.clone(),
+                value: value.clone().map(crate::runtime::StdinLine),
             },
         );
         result
@@ -708,7 +708,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn args(&mut self) -> &[String] {
         self.inner.args()
     }
-    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> std::io::Result<Vec<String>> {
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
         self.inner.env_names(allowed)
     }
     fn fs(
@@ -878,8 +878,8 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn requested_exits(&self) -> &[u8] {
         self.inner.requested_exits()
     }
-    fn finish(&mut self) {
-        self.inner.finish();
+    fn finish(&mut self) -> std::io::Result<()> {
+        self.inner.finish()
     }
 }
 

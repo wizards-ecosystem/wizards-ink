@@ -45,11 +45,13 @@ pub enum Fault {
     BadImage,
 }
 
-pub trait TargetDriver {
-    type Error;
+/// A console write the host could not make; the runtime panics with spec/03's text for the stream.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WriteFailed;
 
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error>;
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
+pub trait TargetDriver {
+    fn stdout(&mut self, text: &str) -> Result<(), WriteFailed>;
+    fn stderr(&mut self, text: &str) -> Result<(), WriteFailed>;
 
     fn close(&mut self, handle: Handle) -> Result<(), Fault>;
     fn submit(&mut self, op: RingOp) -> Result<Ticket, Fault>;

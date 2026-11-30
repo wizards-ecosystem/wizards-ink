@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
@@ -35,7 +36,20 @@ pub enum Value {
     /// reference it keeps.
     Channel(Rc<ChanRef>),
     Fault(Rc<Fault>),
+    Capability(Capability),
     Hole,
+}
+
+/// A sealed value of `[P-CAP]`, which only its minting primitive builds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Capability {
+    /// The `Caps` a launch hands `main` (`[E-ROOT]`): the entry's ground effects, sorted; an open launch has no bounds.
+    Root(Rc<[String]>),
+    Console,
+    /// `env.Vars`: the names it may see, every name when `None`.
+    Vars(Option<Rc<BTreeSet<String>>>),
+    Clock,
+    Source,
 }
 
 #[derive(Debug)]
@@ -372,6 +386,7 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
         Value::Task(_) => text.push_str("<task>"),
         Value::Channel(_) => text.push_str("<channel>"),
         Value::Fault(_) => text.push_str("<fault>"),
+        Value::Capability(_) => text.push_str("<capability>"),
         Value::Hole => text.push_str("<moved>"),
     }
 }

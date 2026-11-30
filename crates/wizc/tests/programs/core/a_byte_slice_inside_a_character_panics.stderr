@@ -1,0 +1,4 @@
+panic: byte_slice 1..2 splits a character
+  --> a_byte_slice_inside_a_character_panics.wzi:7:11
+  in main at a_byte_slice_inside_a_character_panics.wzi:3:1
+

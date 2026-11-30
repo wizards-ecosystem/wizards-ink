@@ -5,7 +5,7 @@ use wizc::execution::FailureCause;
 const PCT_DEPTH: u32 = 3;
 
 // The concurrent programs the full sweep's oracle replays judge, at least: raised when coverage grows.
-const REPLAYED: usize = 44;
+const REPLAYED: usize = 48;
 
 /// Each concurrent program's oracle verdict: how many distinct schedules it replayed, or why it judged none.
 #[derive(Default)]
