@@ -59,6 +59,7 @@ def targets():
     return [
         target["name"]
         for package in json.loads(done.stdout)["packages"]
+        if Path(package["manifest_path"]) == MANIFEST
         for target in package["targets"]
         if "bin" in target["kind"]
     ]
