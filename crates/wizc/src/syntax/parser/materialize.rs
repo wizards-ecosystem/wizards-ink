@@ -1,5 +1,5 @@
 use crate::compiler_control::CompilerError;
-use crate::db::phase::PhaseMeter;
+use crate::compiler_control::budget::Budget;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
@@ -17,12 +17,12 @@ struct TreeFrame {
 }
 
 impl TreeFrame {
-    fn push(
+    fn push<M: Budget>(
         &mut self,
         child: Child,
         span: Span,
         significant: bool,
-        meter: &PhaseMeter<'_>,
+        meter: &M,
     ) -> Result<(), CompilerError> {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -39,7 +39,7 @@ impl TreeFrame {
     }
 }
 
-struct TreeBuilder<'lexed, 'meter, 'db> {
+struct TreeBuilder<'lexed, 'meter, M> {
     wrappers: Vec<NodeKind>,
     wrapper_capacity: u64,
     stack: Vec<TreeFrame>,
@@ -48,10 +48,10 @@ struct TreeBuilder<'lexed, 'meter, 'db> {
     node_capacity: u64,
     raw: &'lexed [Token],
     raw_position: usize,
-    meter: &'meter PhaseMeter<'db>,
+    meter: &'meter M,
 }
 
-impl TreeBuilder<'_, '_, '_> {
+impl<M: Budget> TreeBuilder<'_, '_, M> {
     fn open_nodes(
         &mut self,
         events: &mut [Event],
@@ -142,10 +142,10 @@ impl TreeBuilder<'_, '_, '_> {
     }
 }
 
-pub(super) fn materialize_tree(
+pub(super) fn materialize_tree<M: Budget>(
     lexed: &Lexed,
     events: &mut [Event],
-    meter: &PhaseMeter<'_>,
+    meter: &M,
 ) -> Result<SyntaxTree, CompilerError> {
     let mut builder = TreeBuilder {
         wrappers: Vec::new(),
@@ -178,11 +178,11 @@ pub(super) fn materialize_tree(
     })
 }
 
-fn attach_token(
+fn attach_token<M: Budget>(
     frame: &mut TreeFrame,
     raw: &[Token],
     position: usize,
-    meter: &PhaseMeter<'_>,
+    meter: &M,
 ) -> Result<bool, CompilerError> {
     meter.work(1)?;
     let raw_token = &raw[position];

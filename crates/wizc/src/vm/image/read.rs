@@ -16,11 +16,11 @@ use crate::span::Span;
 #[cfg(not(target_family = "wasm"))]
 use crate::vm::code::{BindingSite, ComponentSite};
 use crate::vm::code::{
-    Body, BodyId, BoundCallDecl, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupDrop,
-    CleanupPlan, Decomposition, DictionaryCallDecl, FailureDeclaration, FailureMetadata,
-    FailureProbe, FailureProbePhase, FailureSiteId, FailureSiteKind, Mode, Number, Numeric, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root,
-    ScalarType, Writeback,
+    Body, BodyId, BoundCallDecl, BuiltinDeclaration, Callee, CaptureDecl, CaptureSrc,
+    CaptureStorage, CleanupDrop, CleanupPlan, Decomposition, DictionaryCallDecl,
+    FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSiteId,
+    FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass, ParamDecl, ParamMode,
+    Place, PlanKind, Program, Proj, Root, ScalarType, Writeback,
 };
 
 use super::{
@@ -33,8 +33,8 @@ type Read<T> = Result<T, ImageError>;
 struct Reader<'bytes> {
     bytes: &'bytes [u8],
     at: usize,
-    /// The image's builtin table: each entry's catalogue index, and whether anything named it.
-    builtins: Vec<(u32, bool)>,
+    /// The image's builtin table, and whether anything named each entry.
+    builtins: Vec<(BuiltinDeclaration, bool)>,
     cells: u64,
 }
 
@@ -167,20 +167,20 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     if reader.builtins.iter().any(|(_, used)| !used) {
         return reader.fail("every entry of the builtin table is named");
     }
-    world.builtins = catalogue
+    world.builtins = reader
         .builtins
         .iter()
-        .map(|provided| provided.name)
+        .map(|(builtin, _)| builtin.row.name)
         .collect();
     if !world.index_sites() {
         return reader.fail("each function has its own site");
     }
     let program = Program {
         bodies,
-        builtins: catalogue
+        builtins: reader
             .builtins
             .iter()
-            .map(|provided| provided.declaration)
+            .map(|(builtin, _)| *builtin)
             .collect(),
         decompositions,
         dictionary_calls,
@@ -461,23 +461,24 @@ impl Reader<'_> {
             {
                 return self.fail("the builtin table is in ascending signature order");
             }
-            let Some(&id) = catalogue.by_signature.get(&signature) else {
+            let Some(id) = catalogue.builtin(&signature) else {
                 return Err(ImageError::UnknownBuiltin(signature));
             };
-            self.builtins.push((id, false));
+            let row = catalogue.world.builtin(id);
+            self.builtins.push((BuiltinDeclaration { id, row }, false));
             previous = Some(signature);
         }
         Ok(())
     }
 
     fn builtin(&mut self) -> Read<BuiltinId> {
-        let index = self.u32()? as usize;
-        let Some((id, used)) = self.builtins.get_mut(index) else {
+        let index = self.u32()?;
+        let Some((_, used)) = self.builtins.get_mut(index as usize) else {
             self.at -= 4;
             return self.fail("a builtin index names an entry of the builtin table");
         };
         *used = true;
-        Ok(BuiltinId(*id))
+        Ok(BuiltinId(index))
     }
 
     fn world(&mut self, catalogue: &Catalogue) -> Read<(RunWorld, Vec<Vec<u32>>)> {

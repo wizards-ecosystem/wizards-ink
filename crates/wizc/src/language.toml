@@ -1,0 +1,5271 @@
+# The facts that define the language, read by both compilers (ADR-0226).
+
+[[function]]
+name = "List"
+generics = ["resource T"]
+result = "List<T>"
+allocates = true
+implementation = "list-new"
+
+[[function]]
+name = "Map"
+generics = ["T: Hash", "resource U"]
+result = "Map<T, U>"
+allocates = true
+implementation = "map-new"
+
+[[function]]
+name = "Set"
+generics = ["T: Hash"]
+result = "Set<T>"
+allocates = true
+implementation = "set-new"
+
+[[function]]
+name = "Deque"
+generics = ["resource T"]
+result = "Deque<T>"
+allocates = true
+implementation = "deque-new"
+
+[[function]]
+name = "print"
+params = ["String"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "print"
+
+[[function]]
+name = "panic"
+params = ["String"]
+result = "Never"
+implementation = "panic"
+
+[[function]]
+name = "sqrt"
+params = ["Float"]
+result = "Float"
+implementation = "sqrt"
+
+[[function]]
+name = "abs"
+params = ["Int"]
+result = "Int"
+implementation = "abs-int"
+
+[[function]]
+name = "abs"
+params = ["Float"]
+result = "Float"
+implementation = "abs-float"
+
+[[function]]
+name = "min"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "min-int"
+
+[[function]]
+name = "min"
+params = ["Float", "Float"]
+result = "Float"
+implementation = "min-float"
+
+[[function]]
+name = "max"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "max-int"
+
+[[function]]
+name = "max"
+params = ["Float", "Float"]
+result = "Float"
+implementation = "max-float"
+
+[[function]]
+name = "checked_add"
+params = ["Float", "Float"]
+result = "Float?"
+allocates = true
+implementation = "checked-add-float"
+
+[[function]]
+name = "checked_sub"
+params = ["Float", "Float"]
+result = "Float?"
+allocates = true
+implementation = "checked-sub-float"
+
+[[function]]
+name = "checked_mul"
+params = ["Float", "Float"]
+result = "Float?"
+allocates = true
+implementation = "checked-mul-float"
+
+[[function]]
+name = "checked_div"
+params = ["Float", "Float"]
+result = "Float?"
+allocates = true
+implementation = "checked-div-float"
+
+[[function]]
+name = "checked_rem"
+params = ["Float", "Float"]
+result = "Float?"
+allocates = true
+implementation = "checked-rem-float"
+
+[[function]]
+name = "checked_sqrt"
+params = ["Float"]
+result = "Float?"
+allocates = true
+implementation = "checked-sqrt"
+
+[[function]]
+name = "Int8"
+params = ["Int16"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Int16"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Int32"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Int32"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Int"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Int"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Int128"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Int128"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Uint8"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Uint8"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Uint16"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Uint16"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Uint32"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Uint32"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Uint64"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Uint64"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Uint128"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Uint128"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int8"
+params = ["Float"]
+result = "Int8"
+implementation = "convert Int8"
+
+[[function]]
+name = "checked_int8"
+params = ["Float"]
+result = "Int8?"
+allocates = true
+implementation = "checked-convert Int8"
+
+[[function]]
+name = "Int16"
+params = ["Int8"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Int8"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Int32"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Int32"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Int"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Int"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Int128"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Int128"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Uint8"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Uint8"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Uint16"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Uint16"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Uint32"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Uint32"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Uint64"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Uint64"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Uint128"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Uint128"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int16"
+params = ["Float"]
+result = "Int16"
+implementation = "convert Int16"
+
+[[function]]
+name = "checked_int16"
+params = ["Float"]
+result = "Int16?"
+allocates = true
+implementation = "checked-convert Int16"
+
+[[function]]
+name = "Int32"
+params = ["Int8"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Int8"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Int16"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Int16"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Int"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Int"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Int128"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Int128"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Uint8"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Uint8"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Uint16"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Uint16"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Uint32"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Uint32"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Uint64"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Uint64"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Uint128"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Uint128"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int32"
+params = ["Float"]
+result = "Int32"
+implementation = "convert Int32"
+
+[[function]]
+name = "checked_int32"
+params = ["Float"]
+result = "Int32?"
+allocates = true
+implementation = "checked-convert Int32"
+
+[[function]]
+name = "Int"
+params = ["Int8"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Int8"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Int16"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Int16"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Int32"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Int32"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Int128"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Int128"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Uint8"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Uint8"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Uint16"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Uint16"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Uint32"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Uint32"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Uint64"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Uint64"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Uint128"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Uint128"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int"
+params = ["Float"]
+result = "Int"
+implementation = "convert Int"
+
+[[function]]
+name = "checked_int"
+params = ["Float"]
+result = "Int?"
+allocates = true
+implementation = "checked-convert Int"
+
+[[function]]
+name = "Int128"
+params = ["Int8"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Int8"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Int16"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Int16"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Int32"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Int32"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Int"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Int"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Uint8"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Uint8"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Uint16"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Uint16"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Uint32"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Uint32"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Uint64"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Uint64"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Uint128"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Uint128"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Int128"
+params = ["Float"]
+result = "Int128"
+implementation = "convert Int128"
+
+[[function]]
+name = "checked_int128"
+params = ["Float"]
+result = "Int128?"
+allocates = true
+implementation = "checked-convert Int128"
+
+[[function]]
+name = "Uint8"
+params = ["Int8"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Int8"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Int16"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Int16"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Int32"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Int32"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Int"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Int"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Int128"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Int128"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Uint16"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Uint16"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Uint32"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Uint32"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Uint64"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Uint64"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Uint128"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Uint128"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint8"
+params = ["Float"]
+result = "Uint8"
+implementation = "convert Uint8"
+
+[[function]]
+name = "checked_uint8"
+params = ["Float"]
+result = "Uint8?"
+allocates = true
+implementation = "checked-convert Uint8"
+
+[[function]]
+name = "Uint16"
+params = ["Int8"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Int8"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Int16"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Int16"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Int32"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Int32"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Int"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Int"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Int128"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Int128"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Uint8"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Uint8"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Uint32"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Uint32"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Uint64"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Uint64"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Uint128"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Uint128"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint16"
+params = ["Float"]
+result = "Uint16"
+implementation = "convert Uint16"
+
+[[function]]
+name = "checked_uint16"
+params = ["Float"]
+result = "Uint16?"
+allocates = true
+implementation = "checked-convert Uint16"
+
+[[function]]
+name = "Uint32"
+params = ["Int8"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Int8"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Int16"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Int16"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Int32"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Int32"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Int"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Int"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Int128"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Int128"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Uint8"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Uint8"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Uint16"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Uint16"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Uint64"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Uint64"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Uint128"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Uint128"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint32"
+params = ["Float"]
+result = "Uint32"
+implementation = "convert Uint32"
+
+[[function]]
+name = "checked_uint32"
+params = ["Float"]
+result = "Uint32?"
+allocates = true
+implementation = "checked-convert Uint32"
+
+[[function]]
+name = "Uint64"
+params = ["Int8"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Int8"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Int16"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Int16"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Int32"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Int32"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Int"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Int"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Int128"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Int128"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Uint8"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Uint8"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Uint16"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Uint16"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Uint32"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Uint32"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Uint128"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Uint128"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint64"
+params = ["Float"]
+result = "Uint64"
+implementation = "convert Uint64"
+
+[[function]]
+name = "checked_uint64"
+params = ["Float"]
+result = "Uint64?"
+allocates = true
+implementation = "checked-convert Uint64"
+
+[[function]]
+name = "Uint128"
+params = ["Int8"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Int8"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Int16"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Int16"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Int32"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Int32"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Int"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Int"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Int128"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Int128"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Uint8"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Uint8"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Uint16"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Uint16"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Uint32"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Uint32"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Uint64"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Uint64"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Uint128"
+params = ["Float"]
+result = "Uint128"
+implementation = "convert Uint128"
+
+[[function]]
+name = "checked_uint128"
+params = ["Float"]
+result = "Uint128?"
+allocates = true
+implementation = "checked-convert Uint128"
+
+[[function]]
+name = "Float"
+params = ["Int8"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Int16"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Int32"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Int"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Int128"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Uint8"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Uint16"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Uint32"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Uint64"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Uint128"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "Float"
+params = ["Float32"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "checked_float"
+params = ["Float32"]
+result = "Float?"
+allocates = true
+implementation = "checked-convert Float"
+
+[[function]]
+name = "Float"
+params = ["Float64"]
+result = "Float"
+implementation = "convert Float"
+
+[[function]]
+name = "checked_float"
+params = ["Float64"]
+result = "Float?"
+allocates = true
+implementation = "checked-convert Float"
+
+[[function]]
+name = "Float32"
+params = ["Float"]
+result = "Float32"
+implementation = "convert Float32"
+
+[[function]]
+name = "Float32"
+params = ["Float64"]
+result = "Float32"
+implementation = "convert Float32"
+
+[[function]]
+name = "Float64"
+params = ["Float"]
+result = "Float64"
+implementation = "convert Float64"
+
+[[function]]
+name = "Float64"
+params = ["Float32"]
+result = "Float64"
+implementation = "convert Float64"
+
+[[function]]
+name = "checked_add"
+params = ["Int8", "Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Int8", "Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Int8", "Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Int8", "Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Int8", "Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_neg"
+params = ["Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked neg"
+
+[[function]]
+name = "checked_abs"
+params = ["Int8"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked abs"
+
+[[function]]
+name = "checked_shl"
+params = ["Int8", "Int"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Int8", "Int"]
+result = "Int8?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "wrapping_div"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer wrapping div"
+
+[[function]]
+name = "wrapping_neg"
+module = "num"
+params = ["Int8"]
+result = "Int8"
+implementation = "integer wrapping neg"
+
+[[function]]
+name = "wrapping_abs"
+module = "num"
+params = ["Int8"]
+result = "Int8"
+implementation = "integer wrapping abs"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "saturating_div"
+module = "num"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "integer saturating div"
+
+[[function]]
+name = "saturating_neg"
+module = "num"
+params = ["Int8"]
+result = "Int8"
+implementation = "integer saturating neg"
+
+[[function]]
+name = "saturating_abs"
+module = "num"
+params = ["Int8"]
+result = "Int8"
+implementation = "integer saturating abs"
+
+[[function]]
+name = "count_ones"
+params = ["Int8"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "abs"
+params = ["Int8"]
+result = "Int8"
+implementation = "abs-int"
+
+[[function]]
+name = "min"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Int8", "Int8"]
+result = "Int8"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Int16", "Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Int16", "Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Int16", "Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Int16", "Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Int16", "Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_neg"
+params = ["Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked neg"
+
+[[function]]
+name = "checked_abs"
+params = ["Int16"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked abs"
+
+[[function]]
+name = "checked_shl"
+params = ["Int16", "Int"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Int16", "Int"]
+result = "Int16?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "wrapping_div"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer wrapping div"
+
+[[function]]
+name = "wrapping_neg"
+module = "num"
+params = ["Int16"]
+result = "Int16"
+implementation = "integer wrapping neg"
+
+[[function]]
+name = "wrapping_abs"
+module = "num"
+params = ["Int16"]
+result = "Int16"
+implementation = "integer wrapping abs"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "saturating_div"
+module = "num"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "integer saturating div"
+
+[[function]]
+name = "saturating_neg"
+module = "num"
+params = ["Int16"]
+result = "Int16"
+implementation = "integer saturating neg"
+
+[[function]]
+name = "saturating_abs"
+module = "num"
+params = ["Int16"]
+result = "Int16"
+implementation = "integer saturating abs"
+
+[[function]]
+name = "count_ones"
+params = ["Int16"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "abs"
+params = ["Int16"]
+result = "Int16"
+implementation = "abs-int"
+
+[[function]]
+name = "min"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Int16", "Int16"]
+result = "Int16"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Int32", "Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Int32", "Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Int32", "Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Int32", "Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Int32", "Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_neg"
+params = ["Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked neg"
+
+[[function]]
+name = "checked_abs"
+params = ["Int32"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked abs"
+
+[[function]]
+name = "checked_shl"
+params = ["Int32", "Int"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Int32", "Int"]
+result = "Int32?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "wrapping_div"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer wrapping div"
+
+[[function]]
+name = "wrapping_neg"
+module = "num"
+params = ["Int32"]
+result = "Int32"
+implementation = "integer wrapping neg"
+
+[[function]]
+name = "wrapping_abs"
+module = "num"
+params = ["Int32"]
+result = "Int32"
+implementation = "integer wrapping abs"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "saturating_div"
+module = "num"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "integer saturating div"
+
+[[function]]
+name = "saturating_neg"
+module = "num"
+params = ["Int32"]
+result = "Int32"
+implementation = "integer saturating neg"
+
+[[function]]
+name = "saturating_abs"
+module = "num"
+params = ["Int32"]
+result = "Int32"
+implementation = "integer saturating abs"
+
+[[function]]
+name = "count_ones"
+params = ["Int32"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "abs"
+params = ["Int32"]
+result = "Int32"
+implementation = "abs-int"
+
+[[function]]
+name = "min"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Int32", "Int32"]
+result = "Int32"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_neg"
+params = ["Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked neg"
+
+[[function]]
+name = "checked_abs"
+params = ["Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked abs"
+
+[[function]]
+name = "checked_shl"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Int", "Int"]
+result = "Int?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "checked_pow"
+params = ["Int", "Uint32"]
+result = "Int?"
+allocates = true
+implementation = "integer checked pow"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "wrapping_div"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer wrapping div"
+
+[[function]]
+name = "wrapping_neg"
+module = "num"
+params = ["Int"]
+result = "Int"
+implementation = "integer wrapping neg"
+
+[[function]]
+name = "wrapping_abs"
+module = "num"
+params = ["Int"]
+result = "Int"
+implementation = "integer wrapping abs"
+
+[[function]]
+name = "wrapping_pow"
+module = "num"
+params = ["Int", "Uint32"]
+result = "Int"
+implementation = "integer wrapping pow"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "saturating_div"
+module = "num"
+params = ["Int", "Int"]
+result = "Int"
+implementation = "integer saturating div"
+
+[[function]]
+name = "saturating_neg"
+module = "num"
+params = ["Int"]
+result = "Int"
+implementation = "integer saturating neg"
+
+[[function]]
+name = "saturating_abs"
+module = "num"
+params = ["Int"]
+result = "Int"
+implementation = "integer saturating abs"
+
+[[function]]
+name = "saturating_pow"
+module = "num"
+params = ["Int", "Uint32"]
+result = "Int"
+implementation = "integer saturating pow"
+
+[[function]]
+name = "count_ones"
+params = ["Int"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "checked_add"
+params = ["Int128", "Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Int128", "Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Int128", "Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Int128", "Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Int128", "Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_neg"
+params = ["Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked neg"
+
+[[function]]
+name = "checked_abs"
+params = ["Int128"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked abs"
+
+[[function]]
+name = "checked_shl"
+params = ["Int128", "Int"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Int128", "Int"]
+result = "Int128?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "wrapping_div"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer wrapping div"
+
+[[function]]
+name = "wrapping_neg"
+module = "num"
+params = ["Int128"]
+result = "Int128"
+implementation = "integer wrapping neg"
+
+[[function]]
+name = "wrapping_abs"
+module = "num"
+params = ["Int128"]
+result = "Int128"
+implementation = "integer wrapping abs"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "saturating_div"
+module = "num"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "integer saturating div"
+
+[[function]]
+name = "saturating_neg"
+module = "num"
+params = ["Int128"]
+result = "Int128"
+implementation = "integer saturating neg"
+
+[[function]]
+name = "saturating_abs"
+module = "num"
+params = ["Int128"]
+result = "Int128"
+implementation = "integer saturating abs"
+
+[[function]]
+name = "count_ones"
+params = ["Int128"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "abs"
+params = ["Int128"]
+result = "Int128"
+implementation = "abs-int"
+
+[[function]]
+name = "min"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Int128", "Int128"]
+result = "Int128"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Uint8", "Uint8"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Uint8", "Uint8"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Uint8", "Uint8"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Uint8", "Uint8"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Uint8", "Uint8"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_shl"
+params = ["Uint8", "Int"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Uint8", "Int"]
+result = "Uint8?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "count_ones"
+params = ["Uint8"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "min"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Uint8", "Uint8"]
+result = "Uint8"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Uint16", "Uint16"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Uint16", "Uint16"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Uint16", "Uint16"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Uint16", "Uint16"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Uint16", "Uint16"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_shl"
+params = ["Uint16", "Int"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Uint16", "Int"]
+result = "Uint16?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "count_ones"
+params = ["Uint16"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "min"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Uint16", "Uint16"]
+result = "Uint16"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Uint32", "Uint32"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Uint32", "Uint32"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Uint32", "Uint32"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Uint32", "Uint32"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Uint32", "Uint32"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_shl"
+params = ["Uint32", "Int"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Uint32", "Int"]
+result = "Uint32?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "count_ones"
+params = ["Uint32"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "min"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Uint32", "Uint32"]
+result = "Uint32"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Uint64", "Uint64"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Uint64", "Uint64"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Uint64", "Uint64"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Uint64", "Uint64"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Uint64", "Uint64"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_shl"
+params = ["Uint64", "Int"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Uint64", "Int"]
+result = "Uint64?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "count_ones"
+params = ["Uint64"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "min"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Uint64", "Uint64"]
+result = "Uint64"
+implementation = "max-int"
+
+[[function]]
+name = "checked_add"
+params = ["Uint128", "Uint128"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked add"
+
+[[function]]
+name = "checked_sub"
+params = ["Uint128", "Uint128"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked sub"
+
+[[function]]
+name = "checked_mul"
+params = ["Uint128", "Uint128"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked mul"
+
+[[function]]
+name = "checked_div"
+params = ["Uint128", "Uint128"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked div"
+
+[[function]]
+name = "checked_rem"
+params = ["Uint128", "Uint128"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked rem"
+
+[[function]]
+name = "checked_shl"
+params = ["Uint128", "Int"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked shl"
+
+[[function]]
+name = "checked_shr"
+params = ["Uint128", "Int"]
+result = "Uint128?"
+allocates = true
+implementation = "integer checked shr"
+
+[[function]]
+name = "wrapping_add"
+module = "num"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "integer wrapping add"
+
+[[function]]
+name = "wrapping_sub"
+module = "num"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "integer wrapping sub"
+
+[[function]]
+name = "wrapping_mul"
+module = "num"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "integer wrapping mul"
+
+[[function]]
+name = "saturating_add"
+module = "num"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "integer saturating add"
+
+[[function]]
+name = "saturating_sub"
+module = "num"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "integer saturating sub"
+
+[[function]]
+name = "saturating_mul"
+module = "num"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "integer saturating mul"
+
+[[function]]
+name = "count_ones"
+params = ["Uint128"]
+result = "Int"
+implementation = "count-ones"
+
+[[function]]
+name = "min"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "min-int"
+
+[[function]]
+name = "max"
+params = ["Uint128", "Uint128"]
+result = "Uint128"
+implementation = "max-int"
+
+[[function]]
+name = "to_bits"
+module = "num"
+params = ["Float32"]
+result = "Uint32"
+implementation = "to-bits"
+
+[[function]]
+name = "from_bits"
+module = "num"
+params = ["Uint32"]
+result = "Float32"
+implementation = "from-bits"
+
+[[function]]
+name = "total_key"
+module = "num"
+params = ["Float32"]
+result = "Int32"
+implementation = "total-key"
+
+[[function]]
+name = "to_bits"
+module = "num"
+params = ["Float64"]
+result = "Uint64"
+implementation = "to-bits"
+
+[[function]]
+name = "from_bits"
+module = "num"
+params = ["Uint64"]
+result = "Float64"
+implementation = "from-bits"
+
+[[function]]
+name = "total_key"
+module = "num"
+params = ["Float64"]
+result = "Int"
+implementation = "total-key"
+
+[[function]]
+name = "push"
+generics = ["resource T"]
+params = ["inout List<T>", "T"]
+result = "()"
+allocates = true
+implementation = "list-push"
+
+[[function]]
+name = "pop"
+generics = ["resource T"]
+params = ["inout List<T>"]
+result = "T?"
+allocates = true
+implementation = "list-pop"
+
+[[function]]
+name = "len"
+generics = ["resource T"]
+params = ["read List<T>"]
+result = "Int"
+implementation = "list-len"
+
+[[function]]
+name = "contains"
+generics = ["T: Eq"]
+params = ["List<T>", "T"]
+result = "Bool"
+implementation = "list-contains"
+
+[[function]]
+name = "swap"
+generics = ["resource T"]
+params = ["inout List<T>", "Int", "Int"]
+result = "()"
+implementation = "list-swap"
+
+[[function]]
+name = "get"
+generics = ["T"]
+params = ["List<T>", "Int"]
+result = "T?"
+allocates = true
+implementation = "list-get"
+
+[[function]]
+name = "sort"
+generics = ["T: Ord"]
+params = ["inout List<T>"]
+result = "()"
+allocates = true
+implementation = "list-sort"
+
+[[function]]
+name = "join"
+params = ["List<String>", "String"]
+result = "String"
+allocates = true
+implementation = "list-join"
+
+[[function]]
+name = "concat"
+generics = ["resource T"]
+params = ["List<T>", "List<T>"]
+result = "List<T>"
+allocates = true
+implementation = "list-concat"
+
+[[function]]
+name = "index_of"
+generics = ["T: Eq"]
+params = ["List<T>", "T"]
+result = "Int?"
+allocates = true
+implementation = "list-index-of"
+
+[[function]]
+name = "insertion_point"
+generics = ["T: Ord"]
+params = ["List<T>", "T"]
+result = "Int"
+implementation = "list-insertion-point"
+
+[[function]]
+name = "sorted"
+generics = ["T: Ord"]
+params = ["List<T>"]
+result = "List<T>"
+allocates = true
+implementation = "list-sorted"
+
+[[function]]
+name = "min"
+generics = ["T: Ord"]
+params = ["List<T>"]
+result = "T?"
+allocates = true
+implementation = "list-min"
+
+[[function]]
+name = "max"
+generics = ["T: Ord"]
+params = ["List<T>"]
+result = "T?"
+allocates = true
+implementation = "list-max"
+
+[[function]]
+name = "len"
+generics = ["T: Hash", "resource U"]
+params = ["read Map<T, U>"]
+result = "Int"
+implementation = "map-len"
+
+[[function]]
+name = "contains_key"
+generics = ["T: Hash", "resource U"]
+params = ["read Map<T, U>", "T"]
+result = "Bool"
+implementation = "map-contains-key"
+
+[[function]]
+name = "remove"
+generics = ["T: Hash", "resource U"]
+params = ["inout Map<T, U>", "T"]
+result = "U?"
+allocates = true
+implementation = "map-remove"
+
+[[function]]
+name = "keys"
+generics = ["T: Hash", "resource U"]
+params = ["read Map<T, U>"]
+result = "List<T>"
+allocates = true
+implementation = "map-keys"
+
+[[function]]
+name = "values"
+generics = ["T: Hash", "U"]
+params = ["Map<T, U>"]
+result = "List<U>"
+allocates = true
+implementation = "map-values"
+
+[[function]]
+name = "first_entry"
+generics = ["T: Hash", "U"]
+params = ["Map<T, U>"]
+result = "(T, U)?"
+allocates = true
+implementation = "map-first"
+
+[[function]]
+name = "add"
+generics = ["T: Hash"]
+params = ["inout Set<T>", "T"]
+result = "()"
+allocates = true
+implementation = "set-add"
+
+[[function]]
+name = "remove"
+generics = ["T: Hash"]
+params = ["inout Set<T>", "T"]
+result = "Bool"
+implementation = "set-remove"
+
+[[function]]
+name = "len"
+generics = ["T: Hash"]
+params = ["Set<T>"]
+result = "Int"
+implementation = "set-len"
+
+[[function]]
+name = "contains"
+generics = ["T: Hash"]
+params = ["Set<T>", "T"]
+result = "Bool"
+implementation = "set-contains"
+
+[[function]]
+name = "union"
+generics = ["T: Hash"]
+params = ["Set<T>", "Set<T>"]
+result = "Set<T>"
+allocates = true
+implementation = "set-union"
+
+[[function]]
+name = "intersect"
+generics = ["T: Hash"]
+params = ["Set<T>", "Set<T>"]
+result = "Set<T>"
+allocates = true
+implementation = "set-intersect"
+
+[[function]]
+name = "difference"
+generics = ["T: Hash"]
+params = ["Set<T>", "Set<T>"]
+result = "Set<T>"
+allocates = true
+implementation = "set-difference"
+
+[[function]]
+name = "push_front"
+generics = ["resource T"]
+params = ["inout Deque<T>", "T"]
+result = "()"
+allocates = true
+implementation = "deque-push-front"
+
+[[function]]
+name = "push_back"
+generics = ["resource T"]
+params = ["inout Deque<T>", "T"]
+result = "()"
+allocates = true
+implementation = "deque-push-back"
+
+[[function]]
+name = "pop_front"
+generics = ["resource T"]
+params = ["inout Deque<T>"]
+result = "T?"
+allocates = true
+implementation = "deque-pop-front"
+
+[[function]]
+name = "pop_back"
+generics = ["resource T"]
+params = ["inout Deque<T>"]
+result = "T?"
+allocates = true
+implementation = "deque-pop-back"
+
+[[function]]
+name = "front"
+generics = ["T"]
+params = ["Deque<T>"]
+result = "T?"
+allocates = true
+implementation = "deque-front"
+
+[[function]]
+name = "back"
+generics = ["T"]
+params = ["Deque<T>"]
+result = "T?"
+allocates = true
+implementation = "deque-back"
+
+[[function]]
+name = "len"
+generics = ["resource T"]
+params = ["read Deque<T>"]
+result = "Int"
+implementation = "deque-len"
+
+[[function]]
+name = "Heap"
+generics = ["T: Ord"]
+result = "Heap<T>"
+allocates = true
+implementation = "heap-new"
+
+[[function]]
+name = "push"
+generics = ["T: Ord"]
+params = ["inout Heap<T>", "T"]
+result = "()"
+allocates = true
+implementation = "heap-push"
+
+[[function]]
+name = "pop"
+generics = ["T: Ord"]
+params = ["inout Heap<T>"]
+result = "T?"
+allocates = true
+implementation = "heap-pop"
+
+[[function]]
+name = "peek"
+generics = ["T: Ord"]
+params = ["Heap<T>"]
+result = "T?"
+allocates = true
+implementation = "heap-peek"
+
+[[function]]
+name = "len"
+generics = ["resource T"]
+params = ["Heap<T>"]
+result = "Int"
+cleanup = ["T"]
+normal-cleanup = ["T"]
+implementation = "heap-len"
+
+[[function]]
+name = "len"
+params = ["String"]
+result = "Int"
+implementation = "str-len"
+
+[[function]]
+name = "byte_count"
+params = ["String"]
+result = "Int"
+implementation = "str-byte-count"
+
+[[function]]
+name = "slice"
+params = ["String", "Range"]
+result = "String"
+allocates = true
+implementation = "str-slice"
+
+[[function]]
+name = "byte_slice"
+params = ["String", "Range"]
+result = "String"
+allocates = true
+implementation = "str-byte-slice"
+
+[[function]]
+name = "chars"
+params = ["String"]
+result = "List<String>"
+allocates = true
+implementation = "str-chars"
+
+[[function]]
+name = "code_point"
+params = ["String"]
+result = "Int"
+implementation = "str-code-point"
+
+[[function]]
+name = "character"
+params = ["Int"]
+result = "String?"
+allocates = true
+implementation = "int-character"
+
+[[function]]
+name = "repeat"
+params = ["String", "Int"]
+result = "String"
+allocates = true
+implementation = "str-repeat"
+
+[[function]]
+name = "is_ascii_digit"
+params = ["String"]
+result = "Bool"
+implementation = "str-is-ascii-digit"
+
+[[function]]
+name = "is_ascii_alpha"
+params = ["String"]
+result = "Bool"
+implementation = "str-is-ascii-alpha"
+
+[[function]]
+name = "is_ascii_alphanumeric"
+params = ["String"]
+result = "Bool"
+implementation = "str-is-ascii-alphanumeric"
+
+[[function]]
+name = "is_ascii_space"
+params = ["String"]
+result = "Bool"
+implementation = "str-is-ascii-space"
+
+[[function]]
+name = "lines"
+params = ["String"]
+result = "List<String>"
+allocates = true
+implementation = "str-lines"
+
+[[function]]
+name = "split"
+params = ["String", "String"]
+result = "List<String>"
+allocates = true
+implementation = "str-split"
+
+[[function]]
+name = "trim"
+params = ["String"]
+result = "String"
+allocates = true
+implementation = "str-trim"
+
+[[function]]
+name = "contains"
+params = ["String", "String"]
+result = "Bool"
+implementation = "str-contains"
+
+[[function]]
+name = "starts_with"
+params = ["String", "String"]
+result = "Bool"
+implementation = "str-starts-with"
+
+[[function]]
+name = "ends_with"
+params = ["String", "String"]
+result = "Bool"
+implementation = "str-ends-with"
+
+[[function]]
+name = "replace"
+params = ["String", "String", "String"]
+result = "String"
+allocates = true
+implementation = "str-replace"
+
+[[function]]
+name = "to_upper"
+params = ["String"]
+result = "String"
+allocates = true
+implementation = "str-to-upper"
+
+[[function]]
+name = "to_lower"
+params = ["String"]
+result = "String"
+allocates = true
+implementation = "str-to-lower"
+
+[[function]]
+name = "parse_int"
+params = ["String"]
+result = "Result<Int, ParseError>"
+allocates = true
+implementation = "str-parse-int"
+
+[[function]]
+name = "parse_float"
+params = ["String"]
+result = "Result<Float, ParseError>"
+allocates = true
+implementation = "str-parse-float"
+
+[[function]]
+name = "Bytes"
+result = "Bytes"
+allocates = true
+implementation = "bytes-new"
+
+[[function]]
+name = "len"
+params = ["Bytes"]
+result = "Int"
+implementation = "bytes-len"
+
+[[function]]
+name = "get"
+params = ["Bytes", "Int"]
+result = "Uint8?"
+allocates = true
+implementation = "bytes-get"
+
+[[function]]
+name = "push"
+params = ["inout Bytes", "Uint8"]
+result = "()"
+allocates = true
+implementation = "bytes-push"
+
+[[function]]
+name = "concat"
+params = ["Bytes", "Bytes"]
+result = "Bytes"
+allocates = true
+implementation = "bytes-concat"
+
+[[function]]
+name = "to_bytes"
+params = ["List<Uint8>"]
+result = "Bytes"
+allocates = true
+implementation = "list-to-bytes"
+
+[[function]]
+name = "encode_utf8"
+params = ["String"]
+result = "Bytes"
+allocates = true
+implementation = "str-encode-utf8"
+
+[[function]]
+name = "decode_utf8"
+params = ["Bytes"]
+result = "Result<String, Utf8Error>"
+allocates = true
+implementation = "bytes-decode-utf8"
+
+[[function]]
+name = "read_int8"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int8?"
+allocates = true
+implementation = "bytes-number read Int8 little"
+
+[[function]]
+name = "write_int8"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int8"]
+result = "()"
+implementation = "bytes-number write Int8 little"
+
+[[function]]
+name = "push_int8"
+module = "bytes"
+params = ["inout Bytes", "Int8"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int8 little"
+
+[[function]]
+name = "read_int16_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int16?"
+allocates = true
+implementation = "bytes-number read Int16 little"
+
+[[function]]
+name = "write_int16_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int16"]
+result = "()"
+implementation = "bytes-number write Int16 little"
+
+[[function]]
+name = "push_int16_le"
+module = "bytes"
+params = ["inout Bytes", "Int16"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int16 little"
+
+[[function]]
+name = "read_int16_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int16?"
+allocates = true
+implementation = "bytes-number read Int16 big"
+
+[[function]]
+name = "write_int16_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int16"]
+result = "()"
+implementation = "bytes-number write Int16 big"
+
+[[function]]
+name = "push_int16_be"
+module = "bytes"
+params = ["inout Bytes", "Int16"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int16 big"
+
+[[function]]
+name = "read_int32_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int32?"
+allocates = true
+implementation = "bytes-number read Int32 little"
+
+[[function]]
+name = "write_int32_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int32"]
+result = "()"
+implementation = "bytes-number write Int32 little"
+
+[[function]]
+name = "push_int32_le"
+module = "bytes"
+params = ["inout Bytes", "Int32"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int32 little"
+
+[[function]]
+name = "read_int32_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int32?"
+allocates = true
+implementation = "bytes-number read Int32 big"
+
+[[function]]
+name = "write_int32_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int32"]
+result = "()"
+implementation = "bytes-number write Int32 big"
+
+[[function]]
+name = "push_int32_be"
+module = "bytes"
+params = ["inout Bytes", "Int32"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int32 big"
+
+[[function]]
+name = "read_int64_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int?"
+allocates = true
+implementation = "bytes-number read Int little"
+
+[[function]]
+name = "write_int64_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int"]
+result = "()"
+implementation = "bytes-number write Int little"
+
+[[function]]
+name = "push_int64_le"
+module = "bytes"
+params = ["inout Bytes", "Int"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int little"
+
+[[function]]
+name = "read_int64_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int?"
+allocates = true
+implementation = "bytes-number read Int big"
+
+[[function]]
+name = "write_int64_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int"]
+result = "()"
+implementation = "bytes-number write Int big"
+
+[[function]]
+name = "push_int64_be"
+module = "bytes"
+params = ["inout Bytes", "Int"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int big"
+
+[[function]]
+name = "read_int128_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int128?"
+allocates = true
+implementation = "bytes-number read Int128 little"
+
+[[function]]
+name = "write_int128_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int128"]
+result = "()"
+implementation = "bytes-number write Int128 little"
+
+[[function]]
+name = "push_int128_le"
+module = "bytes"
+params = ["inout Bytes", "Int128"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int128 little"
+
+[[function]]
+name = "read_int128_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Int128?"
+allocates = true
+implementation = "bytes-number read Int128 big"
+
+[[function]]
+name = "write_int128_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Int128"]
+result = "()"
+implementation = "bytes-number write Int128 big"
+
+[[function]]
+name = "push_int128_be"
+module = "bytes"
+params = ["inout Bytes", "Int128"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Int128 big"
+
+[[function]]
+name = "read_uint16_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint16?"
+allocates = true
+implementation = "bytes-number read Uint16 little"
+
+[[function]]
+name = "write_uint16_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint16"]
+result = "()"
+implementation = "bytes-number write Uint16 little"
+
+[[function]]
+name = "push_uint16_le"
+module = "bytes"
+params = ["inout Bytes", "Uint16"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint16 little"
+
+[[function]]
+name = "read_uint16_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint16?"
+allocates = true
+implementation = "bytes-number read Uint16 big"
+
+[[function]]
+name = "write_uint16_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint16"]
+result = "()"
+implementation = "bytes-number write Uint16 big"
+
+[[function]]
+name = "push_uint16_be"
+module = "bytes"
+params = ["inout Bytes", "Uint16"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint16 big"
+
+[[function]]
+name = "read_uint32_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint32?"
+allocates = true
+implementation = "bytes-number read Uint32 little"
+
+[[function]]
+name = "write_uint32_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint32"]
+result = "()"
+implementation = "bytes-number write Uint32 little"
+
+[[function]]
+name = "push_uint32_le"
+module = "bytes"
+params = ["inout Bytes", "Uint32"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint32 little"
+
+[[function]]
+name = "read_uint32_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint32?"
+allocates = true
+implementation = "bytes-number read Uint32 big"
+
+[[function]]
+name = "write_uint32_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint32"]
+result = "()"
+implementation = "bytes-number write Uint32 big"
+
+[[function]]
+name = "push_uint32_be"
+module = "bytes"
+params = ["inout Bytes", "Uint32"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint32 big"
+
+[[function]]
+name = "read_uint64_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint64?"
+allocates = true
+implementation = "bytes-number read Uint64 little"
+
+[[function]]
+name = "write_uint64_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint64"]
+result = "()"
+implementation = "bytes-number write Uint64 little"
+
+[[function]]
+name = "push_uint64_le"
+module = "bytes"
+params = ["inout Bytes", "Uint64"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint64 little"
+
+[[function]]
+name = "read_uint64_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint64?"
+allocates = true
+implementation = "bytes-number read Uint64 big"
+
+[[function]]
+name = "write_uint64_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint64"]
+result = "()"
+implementation = "bytes-number write Uint64 big"
+
+[[function]]
+name = "push_uint64_be"
+module = "bytes"
+params = ["inout Bytes", "Uint64"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint64 big"
+
+[[function]]
+name = "read_uint128_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint128?"
+allocates = true
+implementation = "bytes-number read Uint128 little"
+
+[[function]]
+name = "write_uint128_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint128"]
+result = "()"
+implementation = "bytes-number write Uint128 little"
+
+[[function]]
+name = "push_uint128_le"
+module = "bytes"
+params = ["inout Bytes", "Uint128"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint128 little"
+
+[[function]]
+name = "read_uint128_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Uint128?"
+allocates = true
+implementation = "bytes-number read Uint128 big"
+
+[[function]]
+name = "write_uint128_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Uint128"]
+result = "()"
+implementation = "bytes-number write Uint128 big"
+
+[[function]]
+name = "push_uint128_be"
+module = "bytes"
+params = ["inout Bytes", "Uint128"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Uint128 big"
+
+[[function]]
+name = "read_float32_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Float32?"
+allocates = true
+implementation = "bytes-number read Float32 little"
+
+[[function]]
+name = "write_float32_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Float32"]
+result = "()"
+implementation = "bytes-number write Float32 little"
+
+[[function]]
+name = "push_float32_le"
+module = "bytes"
+params = ["inout Bytes", "Float32"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Float32 little"
+
+[[function]]
+name = "read_float32_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Float32?"
+allocates = true
+implementation = "bytes-number read Float32 big"
+
+[[function]]
+name = "write_float32_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Float32"]
+result = "()"
+implementation = "bytes-number write Float32 big"
+
+[[function]]
+name = "push_float32_be"
+module = "bytes"
+params = ["inout Bytes", "Float32"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Float32 big"
+
+[[function]]
+name = "read_float64_le"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Float64?"
+allocates = true
+implementation = "bytes-number read Float64 little"
+
+[[function]]
+name = "write_float64_le"
+module = "bytes"
+params = ["inout Bytes", "Int", "Float64"]
+result = "()"
+implementation = "bytes-number write Float64 little"
+
+[[function]]
+name = "push_float64_le"
+module = "bytes"
+params = ["inout Bytes", "Float64"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Float64 little"
+
+[[function]]
+name = "read_float64_be"
+module = "bytes"
+params = ["Bytes", "Int"]
+result = "Float64?"
+allocates = true
+implementation = "bytes-number read Float64 big"
+
+[[function]]
+name = "write_float64_be"
+module = "bytes"
+params = ["inout Bytes", "Int", "Float64"]
+result = "()"
+implementation = "bytes-number write Float64 big"
+
+[[function]]
+name = "push_float64_be"
+module = "bytes"
+params = ["inout Bytes", "Float64"]
+result = "()"
+allocates = true
+implementation = "bytes-number push Float64 big"
+
+[[function]]
+name = "unwrap"
+generics = ["resource T"]
+params = ["T?"]
+result = "T"
+allocates = true
+implementation = "opt-unwrap"
+
+[[function]]
+name = "unwrap_or"
+generics = ["resource T"]
+params = ["T?", "T"]
+result = "T"
+cleanup = ["T"]
+normal-cleanup = ["T"]
+allocates = true
+implementation = "opt-unwrap-or"
+
+[[function]]
+name = "is_some"
+generics = ["resource T"]
+params = ["read T?"]
+result = "Bool"
+implementation = "opt-is-some"
+
+[[function]]
+name = "is_none"
+generics = ["resource T"]
+params = ["read T?"]
+result = "Bool"
+implementation = "opt-is-none"
+
+[[function]]
+name = "unwrap"
+generics = ["resource T", "resource U"]
+params = ["Result<T, U>"]
+result = "T"
+cleanup = ["U"]
+allocates = true
+implementation = "res-unwrap"
+
+[[function]]
+name = "unwrap_or"
+generics = ["resource T", "resource U"]
+params = ["Result<T, U>", "T"]
+result = "T"
+cleanup = ["T", "U"]
+normal-cleanup = ["T", "U"]
+allocates = true
+implementation = "res-unwrap-or"
+
+[[function]]
+name = "is_ok"
+generics = ["resource T", "resource U"]
+params = ["read Result<T, U>"]
+result = "Bool"
+implementation = "res-is-ok"
+
+[[function]]
+name = "is_err"
+generics = ["resource T", "resource U"]
+params = ["read Result<T, U>"]
+result = "Bool"
+implementation = "res-is-err"
+
+[[function]]
+name = "read_text"
+module = "fs"
+params = ["String"]
+result = "Result<String, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-read-text"
+
+[[function]]
+name = "write_text"
+module = "fs"
+params = ["String", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-write-text"
+
+[[function]]
+name = "read_bytes"
+module = "fs"
+params = ["String"]
+result = "Result<Bytes, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-read-bytes"
+
+[[function]]
+name = "write_bytes"
+module = "fs"
+params = ["String", "Bytes"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-write-bytes"
+
+[[function]]
+name = "exists"
+module = "fs"
+params = ["String"]
+result = "Bool"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+implementation = "fs-exists"
+
+[[function]]
+name = "list_dir"
+module = "fs"
+params = ["String"]
+result = "Result<List<String>, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "fs-list-dir"
+
+[[function]]
+name = "args"
+module = "env"
+result = "List<String>"
+uses = ["env"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "env-args"
+
+[[function]]
+name = "var"
+module = "env"
+params = ["String"]
+result = "String?"
+uses = ["env"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "env-var"
+
+[[function]]
+name = "read_line"
+module = "io"
+result = "String?"
+uses = ["io"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "io-read-line"
+
+[[function]]
+name = "eprint"
+module = "io"
+params = ["String"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "io-eprint"
+
+[[function]]
+name = "now_ms"
+module = "time"
+result = "Int"
+uses = ["time"]
+behavior = ["state"]
+implementation = "time-now-ms"
+
+[[function]]
+name = "monotonic_ms"
+module = "time"
+result = "Int"
+uses = ["time"]
+behavior = ["state"]
+implementation = "time-monotonic-ms"
+
+[[function]]
+name = "sleep_ms"
+module = "time"
+params = ["Int"]
+result = "()"
+uses = ["time"]
+behavior = ["state", "suspend"]
+implementation = "time-sleep-ms"
+
+[[function]]
+name = "int"
+module = "random"
+params = ["Int", "Int"]
+result = "Int"
+uses = ["random"]
+behavior = ["state", "nondeterministic"]
+implementation = "random-int"
+
+[[function]]
+name = "float"
+module = "random"
+result = "Float"
+uses = ["random"]
+behavior = ["state", "nondeterministic"]
+implementation = "random-float"
+
+[[function]]
+name = "exit"
+params = ["Int"]
+result = "Never"
+uses = ["proc"]
+behavior = ["terminate"]
+implementation = "exit"
+
+[[function]]
+name = "write"
+module = "io"
+params = ["String"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "io-write"
+
+[[function]]
+name = "write_bytes"
+module = "io"
+params = ["Bytes"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "io-write-bytes"
+
+[[function]]
+name = "flush"
+module = "io"
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "io-flush"
+
+[[function]]
+name = "read_bytes"
+module = "io"
+params = ["Int"]
+result = "Bytes?"
+uses = ["io"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "io-read-bytes"
+
+[[function]]
+name = "join"
+generics = ["resource T"]
+params = ["Task<T>"]
+result = "T"
+behavior = ["suspend"]
+cleanup = ["T"]
+normal-cleanup = ["T"]
+allocates = true
+implementation = "task-join"
+
+[[function]]
+name = "channel"
+generics = ["resource T: Transfer"]
+params = ["Int"]
+result = "Channel<T>"
+behavior = ["state"]
+allocates = true
+implementation = "chan-new"
+
+[[function]]
+name = "send"
+generics = ["resource T"]
+params = ["Channel<T>", "T"]
+result = "()"
+behavior = ["state", "suspend"]
+cleanup = ["T"]
+normal-cleanup = ["T"]
+allocates = true
+implementation = "chan-send"
+
+[[function]]
+name = "receive"
+generics = ["resource T"]
+params = ["Channel<T>"]
+result = "T?"
+behavior = ["state", "suspend"]
+cleanup = ["T"]
+normal-cleanup = ["T"]
+allocates = true
+implementation = "chan-receive"
+
+[[function]]
+name = "close"
+generics = ["resource T"]
+params = ["Channel<T>"]
+result = "()"
+behavior = ["state"]
+implementation = "chan-close"
+
+[[function]]
+name = "kind"
+params = ["Fault"]
+result = "FaultKind"
+allocates = true
+implementation = "fault-kind"
+
+[[function]]
+name = "message"
+params = ["Fault"]
+result = "String"
+allocates = true
+implementation = "fault-message"
+
+[[function]]
+name = "summary"
+params = ["Fault"]
+result = "String"
+allocates = true
+implementation = "fault-summary"
+
+[[function]]
+name = "report"
+params = ["Fault"]
+result = "String"
+allocates = true
+implementation = "fault-report"
+
+[[function]]
+name = "site"
+params = ["Fault"]
+result = "String"
+allocates = true
+implementation = "fault-site"
+
+[[function]]
+name = "restarts"
+params = ["Fault"]
+result = "Int"
+implementation = "fault-restarts"
+
+[[function]]
+name = "suppressed"
+params = ["Fault"]
+result = "List<Fault>"
+allocates = true
+implementation = "fault-suppressed"
+
+[[function]]
+name = "propagate"
+params = ["Fault"]
+result = "Never"
+implementation = "fault-propagate"
+
+[[function]]
+name = "component_instantiate"
+generics = ["resource T"]
+params = ["T"]
+result = "Int"
+behavior = ["state", "nonportable"]
+allocates = true
+wrapper-only = true
+implementation = "component-instantiate"
+
+[[function]]
+name = "component_call"
+generics = ["resource T", "resource U"]
+params = ["T"]
+result = "U"
+behavior = ["state", "nonportable"]
+allocates = true
+wrapper-only = true
+implementation = "component-call"
+
+[[function]]
+name = "component_close"
+generics = ["resource T"]
+params = ["T"]
+result = "()"
+behavior = ["state", "nonportable"]
+allocates = true
+wrapper-only = true
+implementation = "component-close"
+
+[[function]]
+name = "native_call"
+generics = ["resource T", "resource U"]
+params = ["T"]
+result = "U"
+behavior = ["state", "nonportable"]
+allocates = true
+wrapper-only = true
+implementation = "native-call"
+
+[[function]]
+name = "native_twin"
+generics = ["resource T"]
+params = ["T"]
+result = "Bool"
+behavior = ["state", "nonportable"]
+allocates = true
+wrapper-only = true
+implementation = "native-twin"
+
+[[function]]
+name = "read_only"
+module = "fs"
+params = ["Caps", "String"]
+result = "Result<fs.Dir, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-dir"
+
+[[function]]
+name = "read_only"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.Dir, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-dir"
+
+[[function]]
+name = "read_write"
+module = "fs"
+params = ["Caps", "String"]
+result = "Result<fs.Dir, fs.Error>"
+uses = ["fs.read", "fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-dir write"
+
+[[function]]
+name = "read_write"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.Dir, fs.Error>"
+uses = ["fs.read", "fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-dir write"
+
+[[function]]
+name = "read_text"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<String, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap read-text"
+
+[[function]]
+name = "write_text"
+module = "fs"
+params = ["fs.Dir", "String", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap write-text"
+
+[[function]]
+name = "read_bytes"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<Bytes, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap read-bytes"
+
+[[function]]
+name = "write_bytes"
+module = "fs"
+params = ["fs.Dir", "String", "Bytes"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap write-bytes"
+
+[[function]]
+name = "exists"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<Bool, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap exists"
+
+[[function]]
+name = "list_dir"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<List<String>, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap list-dir"
+
+[[function]]
+name = "stat"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.Metadata, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap stat"
+
+[[function]]
+name = "mkdir_all"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap mkdir-all"
+
+[[function]]
+name = "remove_file"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap remove-file"
+
+[[function]]
+name = "remove_dir_all"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap remove-dir-all"
+
+[[function]]
+name = "rename_replace"
+module = "fs"
+params = ["fs.Dir", "String", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap rename-replace"
+
+[[function]]
+name = "open_read"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.File, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-read"
+
+[[function]]
+name = "open_write"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.File, fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-write"
+
+[[function]]
+name = "open_append"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.File, fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-append"
+
+[[function]]
+name = "create_new"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.File, fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap create-new"
+
+[[function]]
+name = "create_private"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.File, fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap create-private"
+
+[[function]]
+name = "read"
+module = "fs"
+params = ["inout fs.File", "Int"]
+result = "Result<Bytes, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap file-read"
+
+[[function]]
+name = "write"
+module = "fs"
+params = ["inout fs.File", "Bytes"]
+result = "Result<Int, fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap file-write"
+
+[[function]]
+name = "sync"
+module = "fs"
+params = ["inout fs.File"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap file-sync"
+
+[[function]]
+name = "try_lock_exclusive"
+module = "fs"
+params = ["inout fs.File"]
+result = "Result<Bool, fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap try-lock"
+
+[[function]]
+name = "close"
+params = ["fs.File"]
+result = "()"
+behavior = ["state"]
+implementation = "cap file-release"
+
+[[function]]
+name = "vars"
+module = "env"
+params = ["Caps"]
+result = "env.Vars"
+allocates = true
+implementation = "cap env-vars"
+
+[[function]]
+name = "only"
+module = "env"
+params = ["env.Vars", "List<String>"]
+result = "env.Vars"
+allocates = true
+implementation = "cap env-only"
+
+[[function]]
+name = "get"
+module = "env"
+params = ["env.Vars", "String"]
+result = "String?"
+uses = ["env"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap env-get"
+
+[[function]]
+name = "names"
+module = "env"
+params = ["env.Vars"]
+result = "List<String>"
+uses = ["env"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap env-names"
+
+[[function]]
+name = "clock"
+module = "time"
+params = ["Caps"]
+result = "time.Clock"
+allocates = true
+implementation = "cap time-clock"
+
+[[function]]
+name = "now_ms"
+module = "time"
+params = ["time.Clock"]
+result = "Int"
+uses = ["time"]
+behavior = ["state"]
+implementation = "cap time-now"
+
+[[function]]
+name = "monotonic_ms"
+module = "time"
+params = ["time.Clock"]
+result = "Int"
+uses = ["time"]
+behavior = ["state"]
+implementation = "cap time-monotonic"
+
+[[function]]
+name = "sleep_ms"
+module = "time"
+params = ["time.Clock", "Int"]
+result = "()"
+uses = ["time"]
+behavior = ["state", "suspend"]
+implementation = "cap time-sleep"
+
+[[function]]
+name = "source"
+module = "random"
+params = ["Caps"]
+result = "random.Source"
+allocates = true
+implementation = "cap random-source"
+
+[[function]]
+name = "int"
+module = "random"
+params = ["random.Source", "Int", "Int"]
+result = "Int"
+uses = ["random"]
+behavior = ["state", "nondeterministic"]
+implementation = "cap random-int"
+
+[[function]]
+name = "float"
+module = "random"
+params = ["random.Source"]
+result = "Float"
+uses = ["random"]
+behavior = ["state", "nondeterministic"]
+implementation = "cap random-float"
+
+[[function]]
+name = "source"
+module = "secrets"
+params = ["Caps"]
+result = "secrets.Source"
+allocates = true
+implementation = "cap secrets-source"
+
+[[function]]
+name = "token"
+module = "secrets"
+params = ["Int"]
+result = "secrets.Secret"
+uses = ["secrets"]
+behavior = ["state", "nondeterministic"]
+allocates = true
+implementation = "cap secret-token"
+
+[[function]]
+name = "token"
+module = "secrets"
+params = ["secrets.Source", "Int"]
+result = "secrets.Secret"
+uses = ["secrets"]
+behavior = ["state", "nondeterministic"]
+allocates = true
+implementation = "cap secret-token source"
+
+[[function]]
+name = "bytes"
+module = "secrets"
+params = ["Int"]
+result = "secrets.Secret"
+uses = ["secrets"]
+behavior = ["state", "nondeterministic"]
+allocates = true
+implementation = "cap secret-bytes"
+
+[[function]]
+name = "bytes"
+module = "secrets"
+params = ["secrets.Source", "Int"]
+result = "secrets.Secret"
+uses = ["secrets"]
+behavior = ["state", "nondeterministic"]
+allocates = true
+implementation = "cap secret-bytes source"
+
+[[function]]
+name = "int"
+module = "secrets"
+params = ["Int", "Int"]
+result = "Int"
+uses = ["secrets"]
+behavior = ["state", "nondeterministic"]
+allocates = true
+implementation = "cap secret-int"
+
+[[function]]
+name = "int"
+module = "secrets"
+params = ["secrets.Source", "Int", "Int"]
+result = "Int"
+uses = ["secrets"]
+behavior = ["state", "nondeterministic"]
+allocates = true
+implementation = "cap secret-int source"
+
+[[function]]
+name = "wrap"
+module = "secrets"
+params = ["String"]
+result = "secrets.Secret"
+allocates = true
+implementation = "cap secret-wrap"
+
+[[function]]
+name = "wrap_bytes"
+module = "secrets"
+params = ["Bytes"]
+result = "secrets.Secret"
+allocates = true
+implementation = "cap secret-wrap-bytes"
+
+[[function]]
+name = "equal"
+module = "secrets"
+params = ["secrets.Secret", "secrets.Secret"]
+result = "Bool"
+allocates = true
+implementation = "cap secret-equal"
+
+[[function]]
+name = "expose"
+module = "secrets"
+params = ["secrets.Secret"]
+result = "Result<String, Utf8Error>"
+allocates = true
+implementation = "cap secret-expose"
+
+[[function]]
+name = "expose_bytes"
+module = "secrets"
+params = ["secrets.Secret"]
+result = "Bytes"
+allocates = true
+implementation = "cap secret-expose-bytes"
+
+[[function]]
+name = "console"
+module = "io"
+params = ["Caps"]
+result = "io.Console"
+allocates = true
+implementation = "cap io-console"
+
+[[function]]
+name = "print"
+module = "io"
+params = ["io.Console", "String"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "cap io-print"
+
+[[function]]
+name = "eprint"
+module = "io"
+params = ["io.Console", "String"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "cap io-eprint"
+
+[[function]]
+name = "read_line"
+module = "io"
+params = ["io.Console"]
+result = "String?"
+uses = ["io"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap io-read-line"
+
+[[function]]
+name = "write"
+module = "io"
+params = ["io.Console", "String"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "cap io-write"
+
+[[function]]
+name = "write_bytes"
+module = "io"
+params = ["io.Console", "Bytes"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "cap io-write-bytes"
+
+[[function]]
+name = "flush"
+module = "io"
+params = ["io.Console"]
+result = "()"
+uses = ["io"]
+behavior = ["state"]
+implementation = "cap io-flush"
+
+[[function]]
+name = "read_bytes"
+module = "io"
+params = ["io.Console", "Int"]
+result = "Bytes?"
+uses = ["io"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap io-read-bytes"
+
+[[function]]
+name = "%test_root"
+result = "Caps"
+allocates = true
+implementation = "cap test-root"
+
+[[function]]
+name = "revocable"
+params = ["fs.Dir"]
+result = "(fs.Dir, Revoker)"
+behavior = ["state"]
+allocates = true
+implementation = "cap revocable"
+
+[[function]]
+name = "revocable"
+params = ["net.Host"]
+result = "(net.Host, Revoker)"
+behavior = ["state"]
+allocates = true
+implementation = "cap revocable"
+
+[[function]]
+name = "close"
+params = ["Revoker"]
+result = "()"
+behavior = ["state"]
+implementation = "cap revoke"
+
+[[function]]
+name = "runner"
+module = "process"
+params = ["Caps"]
+result = "process.Runner"
+allocates = true
+implementation = "cap proc-runner"
+
+[[function]]
+name = "spawn"
+module = "process"
+params = ["process.Runner", "process.Command"]
+result = "Result<process.Child, process.Error>"
+uses = ["process"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap proc-spawn"
+
+[[function]]
+name = "take_stdin"
+module = "process"
+params = ["inout process.Child"]
+result = "process.Pipe?"
+behavior = ["state"]
+implementation = "cap proc-take-stdin"
+
+[[function]]
+name = "take_stdout"
+module = "process"
+params = ["inout process.Child"]
+result = "process.Pipe?"
+behavior = ["state"]
+implementation = "cap proc-take-stdout"
+
+[[function]]
+name = "take_stderr"
+module = "process"
+params = ["inout process.Child"]
+result = "process.Pipe?"
+behavior = ["state"]
+implementation = "cap proc-take-stderr"
+
+[[function]]
+name = "read"
+module = "process"
+params = ["inout process.Pipe", "Int"]
+result = "Result<Bytes, process.Error>"
+uses = ["process"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap proc-read"
+
+[[function]]
+name = "write"
+module = "process"
+params = ["inout process.Pipe", "Bytes"]
+result = "Result<Int, process.Error>"
+uses = ["process"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap proc-write"
+
+[[function]]
+name = "wait"
+module = "process"
+params = ["process.Child"]
+result = "Result<process.Status, process.Error>"
+uses = ["process"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap proc-wait"
+
+[[function]]
+name = "identity"
+module = "process"
+params = ["read process.Child"]
+result = "process.Identity"
+allocates = true
+implementation = "cap proc-identity"
+
+[[function]]
+name = "liveness"
+module = "process"
+params = ["process.Runner", "process.Identity"]
+result = "Result<process.Liveness, process.Error>"
+uses = ["process"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap proc-liveness"
+
+[[function]]
+name = "terminate"
+module = "process"
+params = ["process.Runner", "process.Identity"]
+result = "Result<(), process.Error>"
+uses = ["process"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap proc-terminate"
+
+[[function]]
+name = "close"
+params = ["process.Pipe"]
+result = "()"
+behavior = ["state"]
+implementation = "cap pipe-release"
+
+[[function]]
+name = "close"
+params = ["process.Child"]
+result = "()"
+behavior = ["state"]
+implementation = "cap child-release"
+
+[[function]]
+name = "host"
+module = "net"
+params = ["Caps", "String"]
+result = "Result<net.Host, net.Error>"
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap net-host"
+
+[[function]]
+name = "host"
+module = "net"
+params = ["net.Host", "Int"]
+result = "Result<net.Host, net.Error>"
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap net-host"
+
+[[function]]
+name = "name"
+module = "net"
+params = ["net.Host"]
+result = "String"
+allocates = true
+implementation = "cap net-name"
+
+[[function]]
+name = "connect"
+module = "net"
+params = ["net.Host", "Int"]
+result = "Result<net.Socket, net.Error>"
+uses = ["net.connect"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap net-connect"
+
+[[function]]
+name = "listen"
+module = "net"
+params = ["net.Host", "Int"]
+result = "Result<net.Listener, net.Error>"
+uses = ["net.listen"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap net-listen"
+
+[[function]]
+name = "accept"
+module = "net"
+params = ["inout net.Listener"]
+result = "Result<net.Socket, net.Error>"
+uses = ["net.listen"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap net-accept"
+
+[[function]]
+name = "local_port"
+module = "net"
+params = ["read net.Listener"]
+result = "Int"
+behavior = ["state", "nonportable"]
+implementation = "cap net-local-port"
+
+[[function]]
+name = "read"
+module = "net"
+params = ["inout net.Socket", "Int"]
+result = "Result<Bytes, net.Error>"
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap net-read"
+
+[[function]]
+name = "write"
+module = "net"
+params = ["inout net.Socket", "Bytes"]
+result = "Result<Int, net.Error>"
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap net-write"
+
+[[function]]
+name = "shutdown_write"
+module = "net"
+params = ["inout net.Socket"]
+result = "Result<(), net.Error>"
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap net-shutdown"
+
+[[function]]
+name = "close"
+params = ["net.Listener"]
+result = "()"
+behavior = ["state"]
+implementation = "cap listener-release"
+
+[[function]]
+name = "close"
+params = ["net.Socket"]
+result = "()"
+behavior = ["state"]
+implementation = "cap socket-release"
+
+[[function]]
+name = "delegate"
+params = ["Caps"]
+result = "Delegated<Caps>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<Caps>"]
+result = "Caps"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["fs.Dir"]
+result = "Delegated<fs.Dir>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<fs.Dir>"]
+result = "fs.Dir"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["env.Vars"]
+result = "Delegated<env.Vars>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<env.Vars>"]
+result = "env.Vars"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["time.Clock"]
+result = "Delegated<time.Clock>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<time.Clock>"]
+result = "time.Clock"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["random.Source"]
+result = "Delegated<random.Source>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<random.Source>"]
+result = "random.Source"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["io.Console"]
+result = "Delegated<io.Console>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<io.Console>"]
+result = "io.Console"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["process.Runner"]
+result = "Delegated<process.Runner>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<process.Runner>"]
+result = "process.Runner"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["secrets.Source"]
+result = "Delegated<secrets.Source>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<secrets.Source>"]
+result = "secrets.Source"
+allocates = true
+implementation = "cap receive"
+
+[[function]]
+name = "delegate"
+params = ["net.Host"]
+result = "Delegated<net.Host>"
+allocates = true
+implementation = "cap delegate"
+
+[[function]]
+name = "receive"
+params = ["Delegated<net.Host>"]
+result = "net.Host"
+allocates = true
+implementation = "cap receive"

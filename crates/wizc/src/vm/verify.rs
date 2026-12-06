@@ -9,7 +9,6 @@ mod representations;
 use std::collections::{HashMap, HashSet};
 
 use crate::check::types::ModuleId;
-use crate::check::world::{builtin_first_inout, builtin_first_read};
 use crate::execution::FailureSite;
 use crate::interp::ExecutionError;
 use crate::vm::code::{
@@ -782,7 +781,7 @@ impl BodyVerifier<'_> {
                     "a call names an existing builtin",
                 )?;
                 self.site.require(
-                    declaration.params == count,
+                    declaration.row.params.len() == count as usize,
                     "a builtin call supplies every parameter",
                 )?;
             }
@@ -869,7 +868,7 @@ impl BodyVerifier<'_> {
                 inout_parameters(&self.program.bound_calls[index as usize].params)
             }
             Callee::Builtin(id) => {
-                if self.program.builtins[id.0 as usize].first_inout {
+                if self.program.builtins[id.0 as usize].row.first_inout {
                     vec![0]
                 } else {
                     Vec::new()
@@ -912,7 +911,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     table_anchors(program)?;
     dictionary_declarations(program)?;
     bound_declarations(program)?;
-    builtin_declarations(program)?;
     body_maps(program)?;
     argumentless_bodies(program)?;
     closure_maps(program)?;
@@ -1169,17 +1167,6 @@ fn bound_declarations(program: &Program) -> Result<(), ExecutionError> {
                 "a bound call's arm takes its erased parameters, then its dictionaries",
             )?;
         }
-    }
-    Ok(())
-}
-
-fn builtin_declarations(program: &Program) -> Result<(), ExecutionError> {
-    for builtin in &program.builtins {
-        CodeLocation::default().require(
-            builtin.first_inout == builtin_first_inout(builtin.kind)
-                && builtin.first_read == builtin_first_read(builtin.kind),
-            "a builtin declaration matches its canonical parameter mode",
-        )?;
     }
     Ok(())
 }

@@ -143,7 +143,7 @@ impl Lowering<'_> {
                 .program
                 .builtins
                 .get(builtin.0 as usize)
-                .map(|builtin| &builtin.kind)
+                .map(|builtin| &builtin.row.kind)
             {
                 Some(CompilerBuiltin::Print) => Ok(Callee::Builtin(Builtin::Print)),
                 Some(CompilerBuiltin::IoEprint) => Ok(Callee::Builtin(Builtin::Eprint)),

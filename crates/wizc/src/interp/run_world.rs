@@ -78,7 +78,19 @@ impl Default for RunWorld {
 }
 
 impl RunWorld {
+    /// The world for code whose builtin ids are the world's.
     pub fn of(world: &World) -> Self {
+        Self::with_builtins(
+            world,
+            world
+                .builtins
+                .iter()
+                .map(|builtin| &*builtin.name)
+                .collect(),
+        )
+    }
+
+    pub(crate) fn with_builtins(world: &World, builtins: Vec<&'static str>) -> Self {
         let mut run = Self {
             modules: world
                 .modules
@@ -113,7 +125,7 @@ impl RunWorld {
                     span: info.span,
                 })
                 .collect(),
-            builtins: world.builtins.iter().map(|builtin| builtin.name).collect(),
+            builtins,
             range: world.range,
             caps: world.caps,
             utf8_error: world.utf8_error,

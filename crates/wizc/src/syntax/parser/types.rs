@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::kind::NodeKind::{
     ErrorTree, FnType, OptionalType, PathType, TupleType, TypeArgList, UsesClause,
@@ -32,11 +33,11 @@ pub(super) enum Frame {
     FunctionReturn(MarkOpened),
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn type_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.type_atom(work)?,
@@ -104,7 +105,7 @@ impl Parser<'_, '_, '_> {
         self.parse_rule(Rule::Type)
     }
 
-    fn type_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn type_atom(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         match self.nth(0)? {
             T::Fn | T::LParen => {
                 let mark = self.open()?;
@@ -162,7 +163,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn pointer_type(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn pointer_type(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         if self.at(T::Star)? {
             self.error_here(

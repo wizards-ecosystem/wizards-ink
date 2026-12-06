@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::syntax::kind::NodeKind::{
     LiteralPat, OrPat, PatArg, PatArgList, PathPat, RangePat, RestPat, TuplePat,
 };
@@ -20,11 +21,11 @@ pub(super) enum Frame {
     EndList(PatternList),
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn pattern_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.pattern_atom(work)?,
@@ -60,7 +61,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn pattern_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn pattern_atom(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         match self.nth(0)? {
             _ if self.signed_int_width(0)? > 0 => {
                 let mark = self.open()?;
@@ -113,7 +114,7 @@ impl Parser<'_, '_, '_> {
     fn pattern_list(
         &mut self,
         list: PatternList,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at(T::RParen)? || self.at_eof()? {
@@ -153,7 +154,7 @@ impl Parser<'_, '_, '_> {
     fn open_pattern_list(
         &mut self,
         arguments: bool,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;

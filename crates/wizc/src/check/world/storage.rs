@@ -9,7 +9,6 @@ pub(super) struct WorldStorage {
     pub(super) modules: u64,
     pub(super) structs: u64,
     pub(super) enums: u64,
-    pub(super) builtins: u64,
     pub(super) prelude_values: MapStorage,
     pub(super) prelude_fns: MapStorage,
     pub(super) fns: u64,

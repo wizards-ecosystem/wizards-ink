@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::syntax::kind::NodeKind::{
     AssertStmt, AssignStmt, Block, BreakStmt, ContinueStmt, ErrorTree, ExprStmt, ForStmt, LetStmt,
     LoopStmt, ReturnStmt, WhileStmt,
@@ -27,11 +28,11 @@ pub(super) enum Frame {
     Jump,
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn statement_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Block => {
@@ -124,7 +125,7 @@ impl Parser<'_, '_, '_> {
     fn block_next(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at_block_end()? {
@@ -145,7 +146,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         delimited: Delimited,
         before: usize,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if !self.at_statement_end()? {
             self.error_here(
@@ -163,7 +164,7 @@ impl Parser<'_, '_, '_> {
         work.push(Step::Statement(Frame::BlockNext(delimited)))
     }
 
-    fn statement_start(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn statement_start(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         self.reported_too_deep = false;
         match self.nth(0)? {
             T::Fn if self.nth(1)? == T::Ident => {
@@ -233,7 +234,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         mark: MarkOpened,
         refused_inout: Option<MarkOpened>,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.expect(T::In)?;
         let Some(statement) = refused_inout else {
@@ -255,7 +256,7 @@ impl Parser<'_, '_, '_> {
         ])
     }
 
-    fn jump(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn jump(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         let kind = match self.nth(0)? {
             T::Break => BreakStmt,
@@ -298,7 +299,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn while_statement(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn while_statement(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
         work.schedule([Step::Parse(Rule::Block), Step::Close(mark, WhileStmt)])?;
@@ -315,7 +316,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn loop_statement(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn loop_statement(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
         work.push(Step::Statement(Frame::LoopBody(mark)))?;

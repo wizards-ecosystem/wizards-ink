@@ -1,5 +1,5 @@
 use crate::compiler_control::CompilerError;
-use crate::db::phase::PhaseMeter;
+use crate::compiler_control::budget::Budget;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::kind::NodeKind::{ErrorTree, LetCondition, TypeArgList};
 
@@ -42,14 +42,14 @@ pub(super) enum Step {
     Type(types::Frame),
 }
 
-pub(super) struct Work<'meter, 'db> {
-    meter: &'meter PhaseMeter<'db>,
+pub(super) struct Work<'meter, M> {
+    meter: &'meter M,
     steps: Vec<Step>,
     capacity: u64,
     closed: Option<MarkClosed>,
 }
 
-impl Work<'_, '_> {
+impl<M: Budget> Work<'_, M> {
     pub(super) fn push(&mut self, step: Step) -> Result<(), CompilerError> {
         self.meter.nodes(1)?;
         self.meter.work(1)?;
@@ -90,7 +90,7 @@ impl Work<'_, '_> {
     }
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn parse_rule(&mut self, rule: Rule) -> Result<MarkClosed, CompilerError> {
         self.meter.nodes(1)?;
         let mut work = Work {
@@ -139,14 +139,14 @@ impl Parser<'_, '_, '_> {
         delimited: Delimited,
         closer: T,
         kind: NodeKind,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.expect(closer)?;
         self.restore_newlines(delimited.saved_newlines)?;
         work.emit(self.close(delimited.mark, kind)?)
     }
 
-    fn start_rule(&mut self, rule: Rule, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn start_rule(&mut self, rule: Rule, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         if matches!(
             rule,
             Rule::Expression(_) | Rule::Block | Rule::Pattern | Rule::Type | Rule::NestedIf

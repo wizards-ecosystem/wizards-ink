@@ -1,7 +1,7 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::next_len;
-use crate::db::phase::{PhaseMeter, scan};
+use crate::db::phase::scan;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::level::Level;
 use crate::span::Span;
@@ -47,8 +47,8 @@ enum HiddenIn {
     Code,
 }
 
-struct Lexer<'source, 'meter, 'db> {
-    meter: &'meter PhaseMeter<'db>,
+struct Lexer<'source, 'meter, M> {
+    meter: &'meter M,
     token_capacity: u64,
     diagnostic_capacity: u64,
     stack_capacity: u64,
@@ -64,7 +64,7 @@ struct Lexer<'source, 'meter, 'db> {
     stack: Vec<Frame>,
 }
 
-impl<'source> Lexer<'source, '_, '_> {
+impl<'source, M: Budget> Lexer<'source, '_, M> {
     fn run(mut self) -> Result<Lexed, CompilerError> {
         if scan::starts_with(self.meter, self.rest(), "\u{FEFF}")? {
             self.bump()?;
@@ -1515,10 +1515,10 @@ impl<'source> Lexer<'source, '_, '_> {
     }
 }
 
-pub(crate) fn lex_with(
+pub(crate) fn lex_with<M: Budget>(
     source: &str,
     level: Level,
-    meter: &PhaseMeter<'_>,
+    meter: &M,
 ) -> Result<Lexed, CompilerError> {
     meter.poll()?;
     u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;

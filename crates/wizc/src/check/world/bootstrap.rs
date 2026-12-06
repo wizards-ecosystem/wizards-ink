@@ -24,15 +24,10 @@ macro_rules! append_sequence {
     }};
 }
 
-mod builtins;
-mod bytes;
 mod capabilities;
-mod checked;
-mod collections;
 mod nominals;
-mod numeric;
-mod runtime;
-mod strings;
+
+pub(super) use nominals::nominals;
 
 use std::collections::HashMap;
 
@@ -42,18 +37,18 @@ use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary}
 use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::numeric::{Family, IntOp};
 
-use super::builtins::{Builtin, PRELUDE_ENUMS, STD_EFFECTS, STD_MODULES, is_std_builtin};
+use super::builtins::{PRELUDE_ENUMS, STD_EFFECTS, STD_MODULE_NAMES};
 use super::functions::FunctionSet;
+use super::language::{FunctionEntry, functions};
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::shapes::{Reach, Shapes, UnboundedShapes};
-use super::storage::{ModuleStorage, WorldStorage};
-use super::{BuiltinSig, Close, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
+use super::storage::{MapStorage, ModuleStorage, WorldStorage};
 use super::{
-    CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA,
+    CHILD, CLOCK, COMMAND, CONSOLE, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA,
     NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
+use super::{Close, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 
 pub(super) const RANGE: StructId = StructId(0);
 pub(super) const CAPS: StructId = StructId(1);
@@ -65,161 +60,6 @@ pub(super) const RESULT: EnumId = EnumId(1);
 pub(super) const PARSE_ERROR: EnumId = EnumId(2);
 const FS_ERROR: EnumId = EnumId(3);
 pub(super) const DESC: EnumId = EnumId(4);
-
-const PRELUDE_BUILTINS: &[&str] = &[
-    "%test_root",
-    "delegate",
-    "receive",
-    "revocable",
-    "print",
-    "List",
-    "Map",
-    "Set",
-    "Deque",
-    "panic",
-    "sqrt",
-    "abs",
-    "min",
-    "max",
-    "Float",
-    "Int",
-    "checked_add",
-    "checked_sub",
-    "checked_mul",
-    "checked_div",
-    "checked_rem",
-    "checked_neg",
-    "checked_abs",
-    "checked_shl",
-    "checked_shr",
-    "checked_pow",
-    "checked_sqrt",
-    "checked_int",
-    "Int8",
-    "Int16",
-    "Int32",
-    "Int128",
-    "Uint8",
-    "Uint16",
-    "Uint32",
-    "Uint64",
-    "Uint128",
-    "Float32",
-    "Float64",
-    "checked_int8",
-    "checked_int16",
-    "checked_int32",
-    "checked_int128",
-    "checked_uint8",
-    "checked_uint16",
-    "checked_uint32",
-    "checked_uint64",
-    "checked_uint128",
-    "checked_float",
-    "count_ones",
-    "push",
-    "pop",
-    "len",
-    "contains",
-    "map",
-    "filter",
-    "swap",
-    "sort",
-    "get",
-    "join",
-    "contains_key",
-    "remove",
-    "keys",
-    "values",
-    "add",
-    "union",
-    "intersect",
-    "difference",
-    "push_front",
-    "push_back",
-    "pop_front",
-    "pop_back",
-    "front",
-    "back",
-    "Heap",
-    "peek",
-    "first_entry",
-    "byte_count",
-    "slice",
-    "byte_slice",
-    "chars",
-    "code_point",
-    "character",
-    "concat",
-    "index_of",
-    "insertion_point",
-    "sorted",
-    "min",
-    "max",
-    "repeat",
-    "is_ascii_digit",
-    "is_ascii_alpha",
-    "is_ascii_alphanumeric",
-    "is_ascii_space",
-    "lines",
-    "split",
-    "trim",
-    "starts_with",
-    "ends_with",
-    "replace",
-    "to_upper",
-    "to_lower",
-    "parse_int",
-    "parse_float",
-    "Bytes",
-    "to_bytes",
-    "encode_utf8",
-    "decode_utf8",
-    "unwrap",
-    "unwrap_or",
-    "is_some",
-    "is_none",
-    "is_ok",
-    "is_err",
-    "channel",
-    "send",
-    "receive",
-    "close",
-    "exit",
-    "component_instantiate",
-    "component_call",
-    "component_close",
-    "native_call",
-    "native_twin",
-    "kind",
-    "message",
-    "summary",
-    "report",
-    "site",
-    "restarts",
-    "suppressed",
-    "propagate",
-];
-
-const NUM_BUILTINS: [Builtin; 17] = [
-    Builtin::Integer(Family::Wrapping, IntOp::Add),
-    Builtin::Integer(Family::Wrapping, IntOp::Sub),
-    Builtin::Integer(Family::Wrapping, IntOp::Mul),
-    Builtin::Integer(Family::Wrapping, IntOp::Div),
-    Builtin::Integer(Family::Wrapping, IntOp::Neg),
-    Builtin::Integer(Family::Wrapping, IntOp::Abs),
-    Builtin::Integer(Family::Wrapping, IntOp::Pow),
-    Builtin::Integer(Family::Saturating, IntOp::Add),
-    Builtin::Integer(Family::Saturating, IntOp::Sub),
-    Builtin::Integer(Family::Saturating, IntOp::Mul),
-    Builtin::Integer(Family::Saturating, IntOp::Div),
-    Builtin::Integer(Family::Saturating, IntOp::Neg),
-    Builtin::Integer(Family::Saturating, IntOp::Abs),
-    Builtin::Integer(Family::Saturating, IntOp::Pow),
-    Builtin::ToBits,
-    Builtin::FromBits,
-    Builtin::TotalKey,
-];
 
 impl World {
     pub fn new() -> Self {
@@ -316,9 +156,8 @@ impl World {
 
 pub(super) fn module<M: Producer>(
     meter: &M,
-    builtins: &[BuiltinSig],
+    builtins: &[FunctionEntry],
     name: &str,
-    fns: &[Builtin],
     types: &[(&str, TypeDef)],
 ) -> Result<ModuleInfo, M::Error> {
     let mut info = record(meter, || {
@@ -339,24 +178,45 @@ pub(super) fn module<M: Producer>(
             .types
             .insert(meter, &mut info.types, name, || record(meter, || Ok(*ty)))?;
     }
-    for kind in fns {
+    for (index, builtin) in builtins.iter().enumerate() {
         meter.work(1)?;
-        let mut ids = ids_of_kind(meter, builtins, *kind)?;
-        meter.work(1)?;
-        let name = builtins[ids[0].0 as usize].name;
-        if let Some(ValueDef::Builtins(earlier)) = info.values.get_mut(name) {
-            meter.grow(earlier, &mut 0, ids.len())?;
-            earlier.append(&mut ids);
-            continue;
+        if builtin.module == Some(name) {
+            publish(
+                meter,
+                &mut info.storage.values,
+                &mut info.values,
+                &builtin.name,
+                index,
+            )?;
         }
-        info.storage
-            .values
-            .insert(meter, &mut info.values, name, || {
-                record(meter, || Ok(ValueDef::Builtins(ids)))
-            })?;
     }
     meter.poll()?;
     Ok(info)
+}
+
+fn publish<M: Producer>(
+    meter: &M,
+    storage: &mut MapStorage,
+    values: &mut HashMap<String, ValueDef>,
+    name: &str,
+    index: usize,
+) -> Result<(), M::Error> {
+    let id = BuiltinId(meter.index(index)?);
+    meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
+    if let Some(ValueDef::Builtins(earlier)) = values.get_mut(name) {
+        meter.grow(earlier, &mut 0, 1)?;
+        earlier.push(id);
+        return Ok(());
+    }
+    storage.insert(meter, values, name, || {
+        record(meter, || {
+            let mut ids = vector(meter)?;
+            meter.grow(&mut ids, &mut 0, 1)?;
+            ids.push(id);
+            Ok(ValueDef::Builtins(ids))
+        })
+    })
 }
 
 fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
@@ -364,11 +224,10 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     meter.nodes(1)?;
     let mut storage = record(meter, || Ok(WorldStorage::default()))?;
     let (mut structs, enums) = nominals::nominals(meter, &mut storage)?;
-    let builtins = builtins::builtins(meter, &mut storage.builtins)?;
-    register_closes(meter, &builtins, &mut structs)?;
-    let prelude_values = prelude_values(meter, &builtins, &mut storage)?;
-    let modules = modules(meter, &builtins, &mut storage.modules)?;
-    debug_assert_eq!(modules.len(), STD_MODULES);
+    let builtins = functions();
+    register_closes(meter, builtins, &mut structs)?;
+    let prelude_values = prelude_values(meter, builtins, &mut storage)?;
+    let modules = modules(meter, builtins, &mut storage.modules)?;
     assert_eq!(enums.len(), PRELUDE_ENUMS);
     let mut effects = Effects::new_with(meter)?;
     for path in STD_EFFECTS {
@@ -423,7 +282,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
 
 fn register_closes<M: Producer>(
     meter: &M,
-    builtins: &[BuiltinSig],
+    builtins: &'static [FunctionEntry],
     structs: &mut [StructInfo],
 ) -> Result<(), M::Error> {
     for (index, builtin) in builtins.iter().enumerate() {
@@ -431,7 +290,7 @@ fn register_closes<M: Producer>(
         if builtin.name != "close" {
             continue;
         }
-        let [Ty::Struct(id, _)] = builtin.params.as_slice() else {
+        let [Ty::Struct(id, _)] = builtin.row().params.as_slice() else {
             continue;
         };
         let info = &mut structs[id.0 as usize];
@@ -442,60 +301,22 @@ fn register_closes<M: Producer>(
     meter.poll()
 }
 
-fn ids_of_kind<M: Producer>(
-    meter: &M,
-    builtins: &[BuiltinSig],
-    kind: Builtin,
-) -> Result<Vec<BuiltinId>, M::Error> {
-    let mut ids = vector(meter)?;
-    let mut capacity = 0;
-    for (index, builtin) in builtins.iter().enumerate() {
-        meter.work(2)?;
-        if builtin.kind == kind {
-            meter.nodes(1)?;
-            meter.grow(&mut ids, &mut capacity, 1)?;
-            meter.prepay_retirement(1)?;
-            ids.push(BuiltinId(meter.index(index)?));
-        }
-    }
-    Ok(ids)
-}
-
-fn encoded_number_kinds<M: Producer>(
-    meter: &M,
-    builtins: &[BuiltinSig],
-) -> Result<Vec<Builtin>, M::Error> {
-    let mut kinds = vector(meter)?;
-    let mut capacity = 0;
-    for builtin in builtins {
-        meter.work(1)?;
-        if matches!(builtin.kind, Builtin::BytesNumber(..)) {
-            meter.grow(&mut kinds, &mut capacity, 1)?;
-            kinds.push(builtin.kind);
-        }
-    }
-    Ok(kinds)
-}
-
 fn prelude_values<M: Producer>(
     meter: &M,
-    builtins: &[BuiltinSig],
+    builtins: &[FunctionEntry],
     storage: &mut WorldStorage,
 ) -> Result<HashMap<String, ValueDef>, M::Error> {
     let mut values = dictionary(meter)?;
-    for name in PRELUDE_BUILTINS.iter().copied() {
+    for (index, builtin) in builtins.iter().enumerate() {
         meter.work(1)?;
-        let ids = ids_of(meter, builtins, name)?;
-        meter.work(1)?;
-        if ids.is_empty() {
-            meter.work(1)?;
-            drop(ids);
-        } else {
-            storage
-                .prelude_values
-                .insert(meter, &mut values, name, || {
-                    record(meter, || Ok(ValueDef::Builtins(ids)))
-                })?;
+        if builtin.module.is_none() {
+            publish(
+                meter,
+                &mut storage.prelude_values,
+                &mut values,
+                &builtin.name,
+                index,
+            )?;
         }
     }
     for (name, id, variant) in [
@@ -516,218 +337,50 @@ fn prelude_values<M: Producer>(
     Ok(values)
 }
 
-#[expect(clippy::too_many_lines, reason = "one entry per standard module")]
 fn modules<M: Producer>(
     meter: &M,
-    builtins: &[BuiltinSig],
+    builtins: &[FunctionEntry],
     capacity: &mut u64,
 ) -> Result<Vec<ModuleInfo>, M::Error> {
-    use Builtin as B;
-    use CapOp as C;
-    let encoded = encoded_number_kinds(meter, builtins)?;
-    Ok(sequence![meter, capacity;
-        module(meter, builtins, "std", &[], &[])?,
-        module(
-            meter,
-            builtins,
-            "fs",
-            &[
-                B::FsReadText,
-                B::FsWriteText,
-                B::FsReadBytes,
-                B::FsWriteBytes,
-                B::FsExists,
-                B::FsListDir,
-                B::Cap(C::OpenDir { write: false }),
-                B::Cap(C::OpenDir { write: true }),
-                B::Cap(C::ReadText),
-                B::Cap(C::WriteText),
-                B::Cap(C::ReadBytes),
-                B::Cap(C::WriteBytes),
-                B::Cap(C::Exists),
-                B::Cap(C::ListDir),
-                B::Cap(C::Stat),
-                B::Cap(C::MkdirAll),
-                B::Cap(C::RemoveFile),
-                B::Cap(C::RemoveDirAll),
-                B::Cap(C::RenameReplace),
-                B::Cap(C::OpenRead),
-                B::Cap(C::OpenWrite),
-                B::Cap(C::OpenAppend),
-                B::Cap(C::CreateNew),
-                B::Cap(C::CreatePrivate),
-                B::Cap(C::FileRead),
-                B::Cap(C::FileWrite),
-                B::Cap(C::FileSync),
-                B::Cap(C::TryLock),
-            ],
-            &[
-                ("Error", TypeDef::Enum(FS_ERROR)),
-                ("Dir", TypeDef::Struct(DIR)),
-                ("File", TypeDef::Struct(FILE)),
-                ("Metadata", TypeDef::Struct(METADATA)),
-            ],
-        )?,
-        module(
-            meter,
-            builtins,
-            "env",
-            &[
-                B::EnvArgs,
-                B::EnvVar,
-                B::Cap(C::EnvVars),
-                B::Cap(C::EnvOnly),
-                B::Cap(C::EnvGet),
-                B::Cap(C::EnvNames),
-            ],
-            &[("Vars", TypeDef::Struct(VARS))],
-        )?,
-        module(
-            meter,
-            builtins,
-            "io",
-            &[
-                B::IoReadLine,
-                B::IoEprint,
-                B::IoWrite,
-                B::IoWriteBytes,
-                B::IoFlush,
-                B::IoReadBytes,
-                B::Cap(C::IoConsole),
-                B::Cap(C::IoPrint),
-                B::Cap(C::IoEprint),
-                B::Cap(C::IoReadLine),
-                B::Cap(C::IoWrite),
-                B::Cap(C::IoWriteBytes),
-                B::Cap(C::IoFlush),
-                B::Cap(C::IoReadBytes),
-            ],
-            &[("Console", TypeDef::Struct(CONSOLE))],
-        )?,
-        module(
-            meter,
-            builtins,
-            "time",
-            &[
-                B::TimeNowMs,
-                B::TimeMonotonicMs,
-                B::TimeSleepMs,
-                B::Cap(C::TimeClock),
-                B::Cap(C::TimeNow),
-                B::Cap(C::TimeMonotonic),
-                B::Cap(C::TimeSleep),
-            ],
-            &[("Clock", TypeDef::Struct(CLOCK))],
-        )?,
-        module(
-            meter,
-            builtins,
-            "random",
-            &[
-                B::RandomInt,
-                B::RandomFloat,
-                B::Cap(C::RandomSource),
-                B::Cap(C::RandomInt),
-                B::Cap(C::RandomFloat),
-            ],
-            &[("Source", TypeDef::Struct(SOURCE))],
-        )?,
-        module(meter, builtins, "bytes", &encoded, &[])?,
-        module(meter, builtins, "num", &NUM_BUILTINS, &[])?,
-        module(
-            meter,
-            builtins,
-            "process",
-            &[
-                B::Cap(C::ProcRunner),
-                B::Cap(C::ProcSpawn),
-                B::Cap(C::ProcTakeStdin),
-                B::Cap(C::ProcTakeStdout),
-                B::Cap(C::ProcTakeStderr),
-                B::Cap(C::ProcRead),
-                B::Cap(C::ProcWrite),
-                B::Cap(C::ProcWait),
-                B::Cap(C::ProcIdentity),
-                B::Cap(C::ProcLiveness),
-                B::Cap(C::ProcTerminate),
-            ],
-            &[
-                ("Runner", TypeDef::Struct(RUNNER)),
-                ("Command", TypeDef::Struct(COMMAND)),
-                ("Child", TypeDef::Struct(CHILD)),
-                ("Pipe", TypeDef::Struct(PIPE)),
-                ("Identity", TypeDef::Struct(IDENTITY)),
-                ("Stdio", TypeDef::Enum(STDIO)),
-                ("Status", TypeDef::Enum(STATUS)),
-                ("Liveness", TypeDef::Enum(LIVENESS)),
-                ("Error", TypeDef::Enum(PROCESS_ERROR)),
-            ],
-        )?,
-        module(
-            meter,
-            builtins,
-            "secrets",
-            &[
-                B::Cap(C::SecretsSource),
-                B::Cap(C::SecretToken { source: false }),
-                B::Cap(C::SecretToken { source: true }),
-                B::Cap(C::SecretBytes { source: false }),
-                B::Cap(C::SecretBytes { source: true }),
-                B::Cap(C::SecretInt { source: false }),
-                B::Cap(C::SecretInt { source: true }),
-                B::Cap(C::SecretWrap),
-                B::Cap(C::SecretWrapBytes),
-                B::Cap(C::SecretEqual),
-                B::Cap(C::SecretExpose),
-                B::Cap(C::SecretExposeBytes),
-            ],
-            &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
-        )?,
-        module(
-            meter,
-            builtins,
-            "net",
-            &[
-                B::Cap(C::NetHost),
-                B::Cap(C::NetName),
-                B::Cap(C::NetConnect),
-                B::Cap(C::NetListen),
-                B::Cap(C::NetAccept),
-                B::Cap(C::NetLocalPort),
-                B::Cap(C::NetRead),
-                B::Cap(C::NetWrite),
-                B::Cap(C::NetShutdown),
-            ],
-            &[
-                ("Host", TypeDef::Struct(HOST)),
-                ("Listener", TypeDef::Struct(LISTENER)),
-                ("Socket", TypeDef::Struct(SOCKET)),
-                ("Error", TypeDef::Enum(NET_ERROR)),
-            ],
-        )?
-    ])
+    let mut modules = vector(meter)?;
+    for name in STD_MODULE_NAMES {
+        meter.work(1)?;
+        meter.grow(&mut modules, capacity, 1)?;
+        modules.push(module(meter, builtins, name, module_types(name))?);
+    }
+    Ok(modules)
 }
 
-fn ids_of<M: Producer>(
-    meter: &M,
-    builtins: &[BuiltinSig],
-    name: &str,
-) -> Result<Vec<BuiltinId>, M::Error> {
-    let mut ids = vector(meter)?;
-    let mut capacity = 0;
-    for (index, builtin) in builtins.iter().enumerate() {
-        meter.work(1)?;
-        if meter.text_eq(builtin.name, name)? {
-            meter.work(1)?;
-            if !is_std_builtin(builtin.kind) {
-                meter.work(1)?;
-                meter.nodes(1)?;
-                meter.grow(&mut ids, &mut capacity, 1)?;
-                meter.prepay_retirement(1)?;
-                ids.push(BuiltinId(meter.index(index)?));
-            }
-        }
+fn module_types(name: &str) -> &'static [(&'static str, TypeDef)] {
+    match name {
+        "fs" => &[
+            ("Error", TypeDef::Enum(FS_ERROR)),
+            ("Dir", TypeDef::Struct(DIR)),
+            ("File", TypeDef::Struct(FILE)),
+            ("Metadata", TypeDef::Struct(METADATA)),
+        ],
+        "env" => &[("Vars", TypeDef::Struct(VARS))],
+        "io" => &[("Console", TypeDef::Struct(CONSOLE))],
+        "time" => &[("Clock", TypeDef::Struct(CLOCK))],
+        "random" => &[("Source", TypeDef::Struct(SOURCE))],
+        "process" => &[
+            ("Runner", TypeDef::Struct(RUNNER)),
+            ("Command", TypeDef::Struct(COMMAND)),
+            ("Child", TypeDef::Struct(CHILD)),
+            ("Pipe", TypeDef::Struct(PIPE)),
+            ("Identity", TypeDef::Struct(IDENTITY)),
+            ("Stdio", TypeDef::Enum(STDIO)),
+            ("Status", TypeDef::Enum(STATUS)),
+            ("Liveness", TypeDef::Enum(LIVENESS)),
+            ("Error", TypeDef::Enum(PROCESS_ERROR)),
+        ],
+        "secrets" => &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
+        "net" => &[
+            ("Host", TypeDef::Struct(HOST)),
+            ("Listener", TypeDef::Struct(LISTENER)),
+            ("Socket", TypeDef::Struct(SOCKET)),
+            ("Error", TypeDef::Enum(NET_ERROR)),
+        ],
+        _ => &[],
     }
-    meter.poll()?;
-    Ok(ids)
 }

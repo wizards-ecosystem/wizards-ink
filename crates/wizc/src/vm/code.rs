@@ -102,7 +102,7 @@ use std::sync::Arc;
 
 use crate::ast::{ClosureId, FormatSpec};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
-use crate::check::world::Builtin;
+use crate::check::world::FunctionRow;
 use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 
@@ -625,13 +625,11 @@ pub struct CaptureDecl {
     pub ownership: OwnershipClass,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct BuiltinDeclaration {
-    pub kind: Builtin,
-    pub first_inout: bool,
-    pub first_read: bool,
-    /// How many arguments a call passes it.
-    pub params: u32,
+    /// Its place in the world's builtins.
+    pub id: BuiltinId,
+    pub row: &'static FunctionRow,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.
@@ -722,6 +720,7 @@ pub(crate) fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
 #[derive(Debug)]
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
+    /// The builtins the program uses; a `BuiltinId` in its code and world names an entry here.
     pub(crate) builtins: Vec<BuiltinDeclaration>,
     pub(crate) decompositions: Vec<Decomposition>,
     pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
@@ -831,7 +830,7 @@ impl Program {
     /// Whether a call's parameter is `read`, so its argument may be borrowed.
     pub(super) fn reads_param(&self, callee: Callee, param: usize) -> bool {
         match callee {
-            Callee::Builtin(id) => param == 0 && self.builtins[id.0 as usize].first_read,
+            Callee::Builtin(id) => param == 0 && self.builtins[id.0 as usize].row.first_read,
             _ => self
                 .call_params(callee)
                 .and_then(|params| params.get(param))

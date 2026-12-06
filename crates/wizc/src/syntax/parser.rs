@@ -16,7 +16,6 @@ use TokenKind as T;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::next_len;
 use crate::compiler_control::{CompilerError, CompilerUsage};
-use crate::db::phase::PhaseMeter;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
@@ -142,8 +141,8 @@ struct MarkClosed {
     index: usize,
 }
 
-struct Parser<'source, 'meter, 'db> {
-    meter: &'meter PhaseMeter<'db>,
+struct Parser<'source, 'meter, M> {
+    meter: &'meter M,
     source: &'source str,
     lexed: &'source Lexed,
     significant: Vec<usize>,
@@ -164,7 +163,7 @@ struct Parser<'source, 'meter, 'db> {
     reported_too_deep: bool,
 }
 
-impl<'source> Parser<'source, '_, '_> {
+impl<'source, M: Budget> Parser<'source, '_, M> {
     fn open(&mut self) -> Result<MarkOpened, CompilerError> {
         self.meter.nodes(1)?;
         self.push_event(Event::Open {
@@ -770,10 +769,65 @@ impl<'source> Parser<'source, '_, '_> {
     }
 }
 
-pub(crate) fn parse_with(
+/// A piece of a signature that the language tables write as text.
+#[derive(Clone, Copy)]
+pub(crate) enum Fragment {
+    Generic,
+    Parameter,
+    Type,
+}
+
+impl<M: Budget> Parser<'_, '_, M> {
+    /// The fragment under a `Module` root, read by the rule a function reads it with; anything after it is refused.
+    fn fragment(&mut self, fragment: Fragment) -> Result<(), CompilerError> {
+        let mark = self.open()?;
+        match fragment {
+            Fragment::Generic => self.generic_param()?,
+            Fragment::Parameter => {
+                let parameter = self.open()?;
+                self.passing()?;
+                self.type_ref()?;
+                self.close(parameter, NodeKind::Param)?;
+            }
+            Fragment::Type => {
+                self.type_ref()?;
+            }
+        }
+        if !self.at_eof()? {
+            self.error_here("expected", format_args!("expected the end of the text"))?;
+            let rest = self.open()?;
+            while !self.at_eof()? {
+                self.advance()?;
+            }
+            self.close(rest, ErrorTree)?;
+        }
+        self.close(mark, NodeKind::Module)?;
+        Ok(())
+    }
+}
+
+pub(crate) fn parse_with<M: Budget>(
     source: &str,
     lexed: &Lexed,
-    meter: &PhaseMeter<'_>,
+    meter: &M,
+) -> Result<Parsed, CompilerError> {
+    parse_rooted(source, lexed, meter, |parser| parser.module())
+}
+
+pub(crate) fn parse_fragment<M: Budget>(
+    source: &str,
+    lexed: &Lexed,
+    meter: &M,
+    fragment: Fragment,
+) -> Result<Parsed, CompilerError> {
+    parse_rooted(source, lexed, meter, |parser| parser.fragment(fragment))
+}
+
+fn parse_rooted<'source, M: Budget>(
+    source: &'source str,
+    lexed: &'source Lexed,
+    meter: &M,
+    root: impl FnOnce(&mut Parser<'source, '_, M>) -> Result<(), CompilerError>,
 ) -> Result<Parsed, CompilerError> {
     meter.poll()?;
     meter.nodes(1)?;
@@ -808,7 +862,7 @@ pub(crate) fn parse_with(
         depth_refusals: 0,
         reported_too_deep: false,
     };
-    parser.module()?;
+    root(&mut parser)?;
     let tree = materialize_tree(lexed, &mut parser.events, meter)?;
     #[cfg(debug_assertions)]
     assert!(
@@ -844,10 +898,10 @@ pub(crate) fn parse_with(
 }
 
 /// The lexer made its diagnostics inside holes as a speculation: those in a hole this parse keeps are charged now.
-fn charge_kept_hole_diagnostics(
+fn charge_kept_hole_diagnostics<M: Budget>(
     lexed: &Lexed,
     parsed: &Parsed,
-    meter: &PhaseMeter<'_>,
+    meter: &M,
 ) -> Result<(), CompilerError> {
     if meter.speculating() {
         return Ok(());

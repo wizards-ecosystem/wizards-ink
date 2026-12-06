@@ -1,7 +1,7 @@
 use crate::ast::{self, ExprId, ExprKind};
 use crate::check::effects::{BehaviorFacet, EffectAnalysis};
 use crate::check::types::{FnId, ModuleId};
-use crate::check::world::{STD_MODULES, World, builtin_behavior};
+use crate::check::world::{STD_MODULES, World};
 use crate::check::{CallTarget, Checked, ModuleTables};
 use crate::diagnostics::Diagnostic;
 use crate::interp::ModuleUnit;
@@ -145,7 +145,7 @@ fn scan(
                 match call.target {
                     CallTarget::Builtin(builtin) => {
                         let sig = world.builtin(builtin);
-                        if !builtin_behavior(sig.kind).suspend {
+                        if !sig.behavior.suspend {
                             continue;
                         }
                         vec![sig.name.to_string()]

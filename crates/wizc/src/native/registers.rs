@@ -344,7 +344,7 @@ pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: Builtin) -> boo
     program
         .builtins
         .get(id.0 as usize)
-        .map(|builtin| builtin.kind)
+        .map(|builtin| builtin.row.kind)
         == Some(kind)
 }
 

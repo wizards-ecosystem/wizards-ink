@@ -89,7 +89,7 @@ impl Checker<'_> {
                         self.instantiate_ty(param, &args)
                     })?;
                     let return_type = self.instantiate_ty(&signature.return_type, &args)?;
-                    let row = Row::Uses(world.builtin_row_in(self.budget, signature.kind)?);
+                    let row = Row::Uses(world.builtin_row_in(self.budget, signature)?);
                     Resolved::Value(
                         NameRes::Builtin(set[0]),
                         self.function_type(params, return_type, row)?,

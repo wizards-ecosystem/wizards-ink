@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
@@ -10,7 +11,7 @@ use crate::syntax::kind::NodeKind::{
 use super::driver::Rule;
 use super::{Parser, T};
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn module(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         loop {

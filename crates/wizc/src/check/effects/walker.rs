@@ -607,15 +607,15 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn primitive_summary(
         &self,
-        kind: world::Builtin,
+        builtin: &world::FunctionRow,
     ) -> Result<FnEffects, CompilerError> {
         let mut found = FnEffects::new_in(self.budget)?;
         self.budget.work(1)?;
-        for path in world::builtin_effects(kind) {
+        for path in &builtin.effects {
             self.budget.work(1)?;
             if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
-                if !matches!(kind, world::Builtin::Cap(op) if !op.is_ambient()) {
+                if !matches!(builtin.kind, world::Builtin::Cap(op) if !op.is_ambient()) {
                     found.ambient.insert_in(self.budget, effect)?;
                 }
                 found.origins.insert_in(
@@ -628,7 +628,7 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
-        let behavior = world::builtin_behavior(kind);
+        let behavior = builtin.behavior;
         for (enabled, facet) in [
             (behavior.state, BehaviorFacet::State),
             (behavior.suspend, BehaviorFacet::Suspend),
@@ -642,12 +642,12 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
-        if world::builtin_allocates(kind) {
+        if builtin.allocates {
             found
                 .facets
                 .insert_in(self.budget, BehaviorFacet::Allocate)?;
         }
-        for &param in world::builtin_cleanup_params(kind) {
+        for &param in &builtin.cleanup {
             self.budget.work(1)?;
             found.cleanup_params.insert_in(self.budget, param)?;
         }
@@ -711,7 +711,7 @@ impl<'budget> Walk<'budget> {
                     self.absorb_direct(&self.analysis.fns[close.0 as usize])?;
                 }
                 world::Close::Builtin(close) => {
-                    let found = self.primitive_summary(self.world.builtin(close).kind)?;
+                    let found = self.primitive_summary(self.world.builtin(close))?;
                     self.absorb_direct(&found)?;
                     retire_effects(self.budget, found)?;
                 }
@@ -788,8 +788,8 @@ impl<'budget> Walk<'budget> {
     fn builtin_value_effects(&self, id: BuiltinId) -> Result<FnEffects, CompilerError> {
         self.budget.work(1)?;
         let builtin = self.world.builtin(id);
-        let mut found = self.primitive_summary(builtin.kind)?;
-        for &param in world::builtin_value_cleanup_params(builtin.kind) {
+        let mut found = self.primitive_summary(builtin)?;
+        for &param in &builtin.value_cleanup {
             self.budget.work(1)?;
             found.cleanup_params.insert_in(self.budget, param)?;
         }

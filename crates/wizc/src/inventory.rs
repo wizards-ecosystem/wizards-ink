@@ -8,10 +8,7 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{
     BuiltinId, EnumId, FnId, StructId, TypeNames, WithParams, with_display_in,
 };
-use crate::check::world::{
-    self, InterfaceInfo, RequirementNames, ValueDef, builtin_behavior, builtin_cleanup_params,
-    builtin_effects, builtin_normal_cleanup_params,
-};
+use crate::check::world::{self, InterfaceInfo, RequirementNames, ValueDef};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     COLLECTION_ELEMENT_RETIREMENT_WORK, PrepaidTextBuffer, TEXT_RETIREMENT_WORK,
@@ -425,8 +422,9 @@ fn push_builtin_entries(
     builtin_scopes: &HashMap<BuiltinId, String>,
     rows: &mut CollectedEntries<'_>,
 ) -> Result<(), CompilerError> {
-    for (index, builtin) in world.builtins.iter().enumerate() {
+    for (index, entry) in world.builtins.iter().enumerate() {
         budget.work(1)?;
+        let builtin = entry.row();
         let id = BuiltinId(
             u32::try_from(index).map_err(|_| budget.stop_error(CompilerError::Invalidated))?,
         );
@@ -442,8 +440,8 @@ fn push_builtin_entries(
             name: copy_prepaid_text(budget, builtin.name)?,
             signature: builtin_signature(budget, world, builtin)?,
             implementation: "primitive",
-            authority: list_or_none(budget, builtin_effects(builtin.kind).iter().copied())?,
-            behavior: builtin_behavior_description(budget, builtin.kind)?,
+            authority: list_or_none(budget, builtin.effects.iter().copied())?,
+            behavior: builtin_behavior_description(budget, builtin)?,
         };
         rows.push(budget, entry)?;
     }
@@ -637,7 +635,7 @@ fn admit_inventory_entry(budget: &dyn Budget) -> Result<(), CompilerError> {
 fn builtin_signature(
     budget: &dyn Budget,
     world: &world::World,
-    builtin: &world::BuiltinSig,
+    builtin: &world::FunctionRow,
 ) -> Result<String, CompilerError> {
     let names = type_parameter_names(budget, builtin.generics)?;
     let mut bounds = OwnedVec::default();
@@ -646,7 +644,7 @@ fn builtin_signature(
         let set = TraitSet::new_in(budget)?;
         bounds.push(budget, set)?;
     }
-    for (parameter, bound) in world::builtin_bounds(builtin.kind) {
+    for (parameter, bound) in &builtin.bounds {
         budget.work(1)?;
         let Some(set) = bounds.values.get_mut(*parameter as usize) else {
             return Err(budget.stop_error(CompilerError::Invalidated));
@@ -703,9 +701,9 @@ fn list_or_none<'values>(
 
 fn builtin_behavior_description(
     budget: &dyn Budget,
-    kind: world::Builtin,
+    row: &world::FunctionRow,
 ) -> Result<String, CompilerError> {
-    let facts = builtin_behavior(kind);
+    let facts = row.behavior;
     let mut output = PrepaidTextBuffer::default();
     let mut any = false;
     for (present, name) in [
@@ -720,8 +718,8 @@ fn builtin_behavior_description(
             append_delimited(budget, &mut output, &mut any, name)?;
         }
     }
-    let cleanup = builtin_cleanup_params(kind);
-    let normal = builtin_normal_cleanup_params(kind);
+    let cleanup = &row.cleanup;
+    let normal = &row.normal_cleanup;
     for (on_normal_exit, prefix) in [
         (true, "forwards cleanup"),
         (false, "forwards cleanup on panic"),

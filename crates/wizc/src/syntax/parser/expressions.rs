@@ -35,11 +35,11 @@ pub(super) enum Frame {
     },
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn expression_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.expression_atom(work)?,
@@ -108,7 +108,7 @@ impl Parser<'_, '_, '_> {
                 || self.spelled(self.text_at(2)?, "mut")?))
     }
 
-    fn expression_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn expression_atom(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         match self.nth(0)? {
             T::Ident
                 if self.spelled(self.current_text()?, "not")?
@@ -179,7 +179,7 @@ impl Parser<'_, '_, '_> {
     fn expression_chain(
         &mut self,
         mut chain: Chain,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if chain.refused.is_none() && self.depth >= MAX_NESTING {
             self.too_deep()?;
@@ -231,7 +231,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn not_word(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn not_word(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         let span = self.current_span()?;
         self.advance()?;
@@ -240,7 +240,7 @@ impl Parser<'_, '_, '_> {
         Self::unary_operand(mark, work)
     }
 
-    fn raw_pointer_expression(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn raw_pointer_expression(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.error_here(
             "no-pointers",
@@ -255,7 +255,7 @@ impl Parser<'_, '_, '_> {
         Self::unary_operand(mark, work)
     }
 
-    fn dereference(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn dereference(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.error_here(
             "no-pointers",
@@ -269,7 +269,7 @@ impl Parser<'_, '_, '_> {
         Self::unary_operand(mark, work)
     }
 
-    fn loop_as_value(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn loop_as_value(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.error_here(
             "no-loop-values",
@@ -282,7 +282,7 @@ impl Parser<'_, '_, '_> {
         work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])
     }
 
-    fn try_or_spawn(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn try_or_spawn(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let kind = if self.at(T::Try)? { TryExpr } else { SpawnExpr };
         let mark = self.open()?;
         self.advance()?;
@@ -309,7 +309,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn prefix_operator(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn prefix_operator(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         if !self.flush_right()? {
             let operator = self.current_text()?;
@@ -322,7 +322,7 @@ impl Parser<'_, '_, '_> {
         Self::unary_operand(mark, work)
     }
 
-    fn reserved_expression(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn reserved_expression(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let text = self.current_text()?;
         let diagnostic = self.reserved_diagnostic()?;
         self.push_diagnostic(diagnostic)?;
@@ -367,7 +367,7 @@ impl Parser<'_, '_, '_> {
         Ok(continues_before(kind, self.flush_right_at(ahead)?))
     }
 
-    fn finish_chain(&mut self, chain: Chain, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn finish_chain(&mut self, chain: Chain, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         work.emit(match chain.refused {
             Some(mark) => self.close(mark, ErrorTree)?,
             None => chain.left,
@@ -395,7 +395,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn index_suffix(&mut self, chain: Chain, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn index_suffix(&mut self, chain: Chain, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.chain_mark(&chain, true)?;
         self.advance()?;
         let saved = self.set_newlines(false)?;
@@ -412,7 +412,7 @@ impl Parser<'_, '_, '_> {
     fn question_suffix(
         &mut self,
         chain: Chain,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.error_here(
             "bare-question",
@@ -433,7 +433,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         chain: Chain,
         token: TokenKind,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if matches!(token, T::Amp | T::Pipe) && self.nth(1)? == T::Eq && self.flush_right()? {
             return self.bit_assignment(chain, token, work);
@@ -509,7 +509,7 @@ impl Parser<'_, '_, '_> {
         self.push_diagnostic(diagnostic)
     }
 
-    fn unary_operand(mark: MarkOpened, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn unary_operand(mark: MarkOpened, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         work.schedule([
             Step::Parse(Rule::Expression(PREFIX_POWER)),
             Step::Close(mark, UnaryExpr),
@@ -520,7 +520,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         chain: Chain,
         token: TokenKind,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if chain.min_power > 0 {
             return self.finish_chain(chain, work);
@@ -550,7 +550,7 @@ impl Parser<'_, '_, '_> {
     fn flush_right_shift(
         &mut self,
         chain: Chain,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let (left, right) = SHIFT_POWER;
         if left < chain.min_power {

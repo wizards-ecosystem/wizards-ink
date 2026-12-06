@@ -716,7 +716,7 @@ impl Vm<'_> {
         else {
             return false;
         };
-        let kind = self.program.builtins[id.0 as usize].kind;
+        let kind = self.program.builtins[id.0 as usize].row.kind;
         matches!(
             kind,
             Builtin::TaskJoin | Builtin::ChanSend | Builtin::ChanReceive

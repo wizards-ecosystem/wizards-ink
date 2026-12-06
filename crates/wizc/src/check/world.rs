@@ -7,6 +7,7 @@ mod derived;
 mod effect_resolution;
 mod functions;
 mod imports;
+mod language;
 mod materialize;
 mod overlap;
 mod policy;
@@ -21,11 +22,8 @@ mod visibility;
 
 pub use builtins::{
     AMBIENT, Builtin, BuiltinBehavior, PRELUDE_ENUMS, PRELUDE_TYPE_NAMES, RESERVED_TYPE_NAMES,
-    STD_EFFECTS, STD_MODULES, builtin_allocates, builtin_behavior, builtin_bounds,
-    builtin_cleanup_params, builtin_effects, builtin_normal_cleanup_params,
-    builtin_value_cleanup_params,
+    STD_EFFECTS, STD_MODULE_NAMES, STD_MODULES,
 };
-pub(crate) use builtins::{builtin_first_inout, builtin_first_read};
 pub use capabilities::{
     CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, Capability, DELEGATED, DENIAL, DIR,
     ENFORCER, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR,
@@ -38,6 +36,7 @@ pub use conformances::{
 };
 pub use declarations::key_of;
 pub use functions::FunctionSet;
+pub use language::{FunctionEntry, FunctionRow, carriable_effects, functions, reading_usage};
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
 pub(super) use shapes::Reach;
 pub(super) use type_lowering::TypeLoweringScope;
@@ -98,7 +97,7 @@ pub struct World {
     pub tests: Vec<TestInfo>,
     pub interfaces: Vec<InterfaceInfo>,
     pub conformances: Vec<ConformanceInfo>,
-    pub builtins: Vec<BuiltinSig>,
+    pub builtins: &'static [FunctionEntry],
     pub prelude_values: HashMap<String, ValueDef>,
     /// What the prelude module itself defines, beside the builtins in `prelude_values`.
     pub prelude_fns: HashMap<String, FunctionSet>,
@@ -168,10 +167,6 @@ impl World {
         meter.work(1)?;
         for info in &self.conformances {
             info.prepare_drop(meter)?;
-        }
-        meter.work(1)?;
-        for signature in &self.builtins {
-            signature.prepare_drop(meter)?;
         }
         MapStorage::prepare_drop(meter, &self.prelude_values)?;
         MapStorage::prepare_drop(meter, &self.prelude_fns)?;
@@ -358,8 +353,8 @@ impl World {
         &self.consts[id.0 as usize]
     }
 
-    pub fn builtin(&self, id: BuiltinId) -> &BuiltinSig {
-        &self.builtins[id.0 as usize]
+    pub fn builtin(&self, id: BuiltinId) -> &'static FunctionRow {
+        self.builtins[id.0 as usize].row()
     }
 
     pub fn module(&self, id: ModuleId) -> &ModuleInfo {
@@ -433,7 +428,7 @@ impl World {
             param_bounds.push(bounds);
         }
         budget.work(1)?;
-        for &(index, wanted) in builtin_bounds(info.kind) {
+        for &(index, wanted) in &info.bounds {
             budget.work(2)?;
             if let Some(slot) = param_bounds.get_mut(index as usize) {
                 let closed = traits::close_in(budget, &[wanted])?;
@@ -537,10 +532,10 @@ impl World {
     pub(super) fn builtin_row_in(
         &self,
         budget: &dyn Budget,
-        kind: Builtin,
+        builtin: &FunctionRow,
     ) -> Result<EffectRow, CompilerError> {
         let mut set = EffectSet::new_in(budget)?;
-        for path in builtin_effects(kind) {
+        for path in &builtin.effects {
             budget.work(1)?;
             if let Some(effect) = self.effects.lookup_in(budget, path)? {
                 set.insert_in(budget, effect)?;
@@ -956,27 +951,6 @@ pub(super) enum SignatureTypeCheck {
         owner: String,
         span: Span,
     },
-}
-
-#[derive(Debug)]
-pub struct BuiltinSig {
-    pub name: &'static str,
-    pub generics: u32,
-    pub params: Vec<Ty>,
-    pub return_type: Ty,
-    pub first_inout: bool,
-    pub first_read: bool,
-    pub kind: Builtin,
-}
-
-impl BuiltinSig {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(2)?;
-        for ty in &self.params {
-            prepare_ty_drop(ty, meter)?;
-        }
-        prepare_ty_drop(&self.return_type, meter)
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

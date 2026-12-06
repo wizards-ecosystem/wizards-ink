@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
@@ -35,11 +36,11 @@ pub(super) enum Frame {
     ClosureReturn(ClosureHead),
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn control_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::If => {
@@ -136,7 +137,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         mark: MarkOpened,
         refusals: u32,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
             self.else_on_its_own_line()?;
@@ -159,7 +160,7 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn refuse_after(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn refuse_after(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         if !self.at(T::Else)? && self.at_past_newlines(T::Else)? {
             self.skip_newlines()?;
         }
@@ -176,7 +177,7 @@ impl Parser<'_, '_, '_> {
     fn match_next(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_separators()?;
         if self.at_block_end()? {
@@ -200,7 +201,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         mark: MarkOpened,
         first: usize,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if !self.eat(T::FatArrow)? {
             self.swallowed_arrow(first)?;
@@ -223,7 +224,7 @@ impl Parser<'_, '_, '_> {
     fn match_arm_value(
         &mut self,
         mark: MarkOpened,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if !matches!(
             self.nth(0)?,
@@ -252,7 +253,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         delimited: Delimited,
         before: usize,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         if !matches!(
             self.nth(0)?,
@@ -273,7 +274,7 @@ impl Parser<'_, '_, '_> {
         work.push(Step::Control(Frame::MatchNext(delimited)))
     }
 
-    fn closure(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn closure(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.expect(T::Fn)?;
         let params = self.open()?;
@@ -289,7 +290,7 @@ impl Parser<'_, '_, '_> {
     fn closure_next(
         &mut self,
         closure: ClosureHead,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at(T::RParen)? || self.at_eof()? {
@@ -311,7 +312,7 @@ impl Parser<'_, '_, '_> {
     fn closure_return(
         &mut self,
         closure: ClosureHead,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.expect(T::RParen)?;
         self.restore_newlines(closure.saved_newlines)?;

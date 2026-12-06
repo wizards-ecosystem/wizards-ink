@@ -2,8 +2,6 @@ use std::collections::HashMap;
 
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer};
 use crate::check::types::{Row, Ty};
-use crate::check::world::BuiltinSig;
-use crate::check::world::builtins::Builtin;
 
 pub(in crate::check::world) trait WorldProducer: Producer {
     fn box_ty(&self, value: Ty) -> Result<Box<Ty>, Self::Error>;
@@ -123,39 +121,6 @@ pub(in crate::check::world) fn nominal<M: Producer, Id>(
     make: impl FnOnce(Id, Vec<Ty>) -> Ty,
 ) -> Result<Ty, M::Error> {
     record(meter, || Ok(make(id, children)))
-}
-
-pub(in crate::check::world) fn signature<M: Producer>(
-    meter: &M,
-    name: &'static str,
-    generics: u32,
-    params: Vec<Ty>,
-    return_type: Ty,
-    kind: Builtin,
-) -> Result<BuiltinSig, M::Error> {
-    record(meter, || {
-        Ok(BuiltinSig {
-            name,
-            generics,
-            params,
-            return_type,
-            kind,
-            first_inout: crate::check::world::builtin_first_inout(kind),
-            first_read: crate::check::world::builtin_first_read(kind),
-        })
-    })
-}
-
-pub(in crate::check::world) fn push<M: Producer>(
-    meter: &M,
-    signatures: &mut Vec<BuiltinSig>,
-    capacity: &mut u64,
-    sig: BuiltinSig,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.grow(signatures, capacity, 1)?;
-    signatures.push(sig);
-    Ok(())
 }
 
 pub(in crate::check::world) fn record<M: Producer, T>(

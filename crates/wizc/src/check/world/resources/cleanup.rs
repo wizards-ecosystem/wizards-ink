@@ -21,10 +21,6 @@ impl<T> PrepaidSequence<T> {
         })
     }
 
-    pub(in crate::check::world) fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
-
     pub(in crate::check::world) fn len(&self) -> usize {
         self.values.len()
     }

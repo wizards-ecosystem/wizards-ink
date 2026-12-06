@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 
@@ -65,7 +66,8 @@ pub struct Doc {
     pub sections: Vec<Section>,
 }
 
-pub(super) struct Syntax {
+#[derive(Debug)]
+pub struct Syntax {
     pub pos: Pos,
     pub message: String,
 }
@@ -81,13 +83,124 @@ impl From<CompilerError> for Failure {
     }
 }
 
+impl From<Syntax> for Failure {
+    fn from(syntax: Syntax) -> Self {
+        Self::Syntax(syntax)
+    }
+}
+
+/// One line read in place: its text is borrowed unless an escape makes a copy.
+#[derive(Debug)]
+pub enum Line<'text> {
+    Blank,
+    Header {
+        name: Cow<'text, str>,
+        array: bool,
+        pos: Pos,
+        rest: Result<(), Syntax>,
+    },
+    Entry(EntryLine<'text>),
+}
+
+/// An entry whose key is read and whose value is read as its reader expects it.
+#[derive(Debug)]
+pub struct EntryLine<'text> {
+    pub key: Cow<'text, str>,
+    pub pos: Pos,
+    cursor: Cursor<'text>,
+}
+
+impl<'text> EntryLine<'text> {
+    fn value(mut self) -> Result<Entry, Syntax> {
+        let value_pos = self.cursor.pos();
+        let value = self.cursor.value(0)?;
+        self.cursor.end_of_line()?;
+        Ok(Entry {
+            key: self.key.into_owned(),
+            pos: self.pos,
+            value_pos,
+            value,
+        })
+    }
+
+    pub fn string(mut self) -> Result<Cow<'text, str>, Syntax> {
+        let text = self.cursor.text()?;
+        self.cursor.end_of_line()?;
+        Ok(text)
+    }
+
+    pub fn strings(mut self, mut each: impl FnMut(Pos, Cow<'text, str>)) -> Result<(), Syntax> {
+        self.cursor.expect('[')?;
+        let mut count = 0;
+        loop {
+            self.cursor.skip_space();
+            if self.cursor.peek() == Some(']') {
+                self.cursor.at += 1;
+                return self.cursor.end_of_line();
+            }
+            if count == MAX_ARRAY_ELEMENTS {
+                return Err(syntax(
+                    self.cursor.pos(),
+                    format_args!("an array holds at most {MAX_ARRAY_ELEMENTS} elements"),
+                ));
+            }
+            count += 1;
+            let pos = self.cursor.pos();
+            each(pos, self.cursor.text()?);
+            self.cursor.skip_space();
+            match self.cursor.peek() {
+                Some(',') => self.cursor.at += 1,
+                Some(']') => {}
+                _ => {
+                    return Err(syntax(
+                        self.cursor.pos(),
+                        format_args!("expected `,` or `]`"),
+                    ));
+                }
+            }
+        }
+    }
+
+    pub fn boolean(mut self) -> Result<bool, Syntax> {
+        let value = self.cursor.boolean()?;
+        self.cursor.end_of_line()?;
+        Ok(value)
+    }
+}
+
+pub fn read_line(raw: &str, line: u32) -> Result<Line<'_>, Syntax> {
+    let raw = raw.strip_suffix('\r').unwrap_or(raw);
+    let mut cursor = Cursor::new(raw, line);
+    cursor.skip_space();
+    if cursor.at_end() || cursor.peek() == Some('#') {
+        return Ok(Line::Blank);
+    }
+    if cursor.peek() == Some('[') {
+        let pos = cursor.pos();
+        let (name, array) = cursor.header()?;
+        return Ok(Line::Header {
+            name,
+            array,
+            pos,
+            rest: cursor.end_of_line(),
+        });
+    }
+    let pos = cursor.pos();
+    let key = cursor.key()?;
+    cursor.skip_space();
+    cursor.expect('=')?;
+    cursor.skip_space();
+    Ok(Line::Entry(EntryLine { key, pos, cursor }))
+}
+
 pub(super) fn parse(request: &CompilerRequest, text: &str) -> Result<Doc, Failure> {
     request.poll()?;
     if text.len() > MAX_FILE_BYTES {
         return Err(syntax(
             Pos { line: 1, col: 1 },
             format_args!("a package file is at most {MAX_FILE_BYTES} bytes"),
-        ));
+        )
+        .into());
     }
     request.work(text.len() as u64 / 64 + 1)?;
     let mut doc = Doc::default();
@@ -97,50 +210,52 @@ pub(super) fn parse(request: &CompilerRequest, text: &str) -> Result<Doc, Failur
         if index % 256 == 255 {
             request.poll()?;
         }
-        let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
-        let raw = raw.strip_suffix('\r').unwrap_or(raw);
-        let mut cursor = Cursor::new(raw, line);
-        cursor.skip_space();
-        if cursor.at_end() || cursor.peek() == Some('#') {
-            continue;
-        }
-        if cursor.peek() == Some('[') {
-            let section = cursor.header()?;
-            request.work(section.name.len() as u64 / 16)?;
-            if tables
-                .get(&section.name)
-                .is_some_and(|array| !section.array || !array)
-            {
-                return Err(syntax(
-                    section.pos,
-                    format_args!("`{}` is already a table", section.name),
-                ));
+        let number = u32::try_from(index + 1).unwrap_or(u32::MAX);
+        match read_line(raw, number)? {
+            Line::Blank => {}
+            Line::Header {
+                name,
+                array,
+                pos,
+                rest,
+            } => {
+                request.work(name.len() as u64 / 16)?;
+                if tables.get(&*name).is_some_and(|earlier| !array || !earlier) {
+                    return Err(syntax(pos, format_args!("`{name}` is already a table")).into());
+                }
+                let name = name.into_owned();
+                tables.insert(name.clone(), array);
+                request.nodes(1)?;
+                doc.sections.push(Section {
+                    name,
+                    array,
+                    pos,
+                    entries: Vec::new(),
+                });
+                rest?;
             }
-            tables.insert(section.name.clone(), section.array);
-            request.nodes(1)?;
-            doc.sections.push(section);
-            cursor.end_of_line()?;
-            continue;
+            Line::Entry(entry) => {
+                let entry = entry.value()?;
+                request.nodes(1)?;
+                let entries = match doc.sections.last_mut() {
+                    Some(section) => &mut section.entries,
+                    None => &mut doc.root,
+                };
+                entries.push(entry);
+            }
         }
-        let entry = cursor.entry()?;
-        cursor.end_of_line()?;
-        request.nodes(1)?;
-        let entries = match doc.sections.last_mut() {
-            Some(section) => &mut section.entries,
-            None => &mut doc.root,
-        };
-        entries.push(entry);
     }
     Ok(doc)
 }
 
-fn syntax(pos: Pos, message: fmt::Arguments<'_>) -> Failure {
-    Failure::Syntax(Syntax {
+fn syntax(pos: Pos, message: fmt::Arguments<'_>) -> Syntax {
+    Syntax {
         pos,
         message: message.to_string(),
-    })
+    }
 }
 
+#[derive(Debug)]
 struct Cursor<'text> {
     text: &'text str,
     at: usize,
@@ -180,7 +295,7 @@ impl<'text> Cursor<'text> {
         }
     }
 
-    fn expect(&mut self, wanted: char) -> Result<(), Failure> {
+    fn expect(&mut self, wanted: char) -> Result<(), Syntax> {
         if self.peek() == Some(wanted) {
             self.at += 1;
             Ok(())
@@ -189,7 +304,7 @@ impl<'text> Cursor<'text> {
         }
     }
 
-    fn end_of_line(&mut self) -> Result<(), Failure> {
+    fn end_of_line(&mut self) -> Result<(), Syntax> {
         self.skip_space();
         if self.at_end() || self.peek() == Some('#') {
             Ok(())
@@ -201,8 +316,7 @@ impl<'text> Cursor<'text> {
         }
     }
 
-    fn header(&mut self) -> Result<Section, Failure> {
-        let pos = self.pos();
+    fn header(&mut self) -> Result<(Cow<'text, str>, bool), Syntax> {
         self.expect('[')?;
         let array = self.peek() == Some('[');
         if array {
@@ -212,23 +326,20 @@ impl<'text> Cursor<'text> {
         let mut name = self.key()?;
         while self.peek() == Some('.') {
             self.at += 1;
-            name.push('.');
-            name.push_str(&self.key()?);
+            let part = self.key()?;
+            let joined = name.to_mut();
+            joined.push('.');
+            joined.push_str(&part);
         }
         self.skip_space();
         self.expect(']')?;
         if array {
             self.expect(']')?;
         }
-        Ok(Section {
-            name,
-            array,
-            pos,
-            entries: Vec::new(),
-        })
+        Ok((name, array))
     }
 
-    fn key(&mut self) -> Result<String, Failure> {
+    fn key(&mut self) -> Result<Cow<'text, str>, Syntax> {
         if self.peek() == Some('"') {
             return self.string();
         }
@@ -239,32 +350,15 @@ impl<'text> Cursor<'text> {
         if start == self.at {
             return Err(syntax(self.pos(), format_args!("expected a key")));
         }
-        Ok(self.text[start..self.at].to_string())
+        Ok(Cow::Borrowed(&self.text[start..self.at]))
     }
 
-    fn entry(&mut self) -> Result<Entry, Failure> {
-        let pos = self.pos();
-        let key = self.key()?;
-        self.skip_space();
-        self.expect('=')?;
-        self.skip_space();
-        let value_pos = self.pos();
-        let value = self.value(0)?;
-        Ok(Entry {
-            key,
-            pos,
-            value_pos,
-            value,
-        })
-    }
-
-    fn value(&mut self, depth: u8) -> Result<Value, Failure> {
+    fn value(&mut self, depth: u8) -> Result<Value, Syntax> {
         match self.peek() {
-            Some('"') => self.string().map(Value::Str),
-            Some('\'') => self.literal().map(Value::Str),
+            Some('"' | '\'') => Ok(Value::Str(self.text()?.into_owned())),
             Some('[') if depth < 2 => self.array(),
             Some('{') if depth == 0 => self.inline(),
-            Some('t' | 'f') => self.boolean(),
+            Some('t' | 'f') => self.boolean().map(Value::Bool),
             Some('[' | '{') => Err(syntax(
                 self.pos(),
                 format_args!("values nest no deeper than an array inside an inline table"),
@@ -273,18 +367,26 @@ impl<'text> Cursor<'text> {
         }
     }
 
-    fn boolean(&mut self) -> Result<Value, Failure> {
+    fn text(&mut self) -> Result<Cow<'text, str>, Syntax> {
+        match self.peek() {
+            Some('"') => self.string(),
+            Some('\'') => self.literal(),
+            _ => Err(syntax(self.pos(), format_args!("expected a string"))),
+        }
+    }
+
+    fn boolean(&mut self) -> Result<bool, Syntax> {
         let pos = self.pos();
         for (word, value) in [("true", true), ("false", false)] {
             if self.text[self.at..].starts_with(word) {
                 self.at += word.len();
-                return Ok(Value::Bool(value));
+                return Ok(value);
             }
         }
         Err(syntax(pos, format_args!("expected a value")))
     }
 
-    fn literal(&mut self) -> Result<String, Failure> {
+    fn literal(&mut self) -> Result<Cow<'text, str>, Syntax> {
         let pos = self.pos();
         self.expect('\'')?;
         let start = self.at;
@@ -298,17 +400,35 @@ impl<'text> Cursor<'text> {
                 None => return Err(syntax(pos, format_args!("unterminated string"))),
             }
         }
-        let text = &self.text[start..self.at - 1];
-        bounded(pos, text.to_string())
+        bounded(pos, Cow::Borrowed(&self.text[start..self.at - 1]))
     }
 
-    fn string(&mut self) -> Result<String, Failure> {
+    fn string(&mut self) -> Result<Cow<'text, str>, Syntax> {
         let pos = self.pos();
         self.expect('"')?;
-        let mut out = String::new();
+        let start = self.at;
+        loop {
+            if self.at - start > MAX_STRING_BYTES {
+                return bounded(pos, Cow::Borrowed(&self.text[start..self.at]));
+            }
+            match self.peek() {
+                Some('"') => {
+                    let text = &self.text[start..self.at];
+                    self.at += 1;
+                    return bounded(pos, Cow::Borrowed(text));
+                }
+                Some('\\') => break,
+                Some(c) if c.is_control() && c != '\t' => {
+                    return Err(syntax(pos, format_args!("control character in a string")));
+                }
+                Some(c) => self.at += c.len_utf8(),
+                None => return Err(syntax(pos, format_args!("unterminated string"))),
+            }
+        }
+        let mut out = self.text[start..self.at].to_string();
         loop {
             match self.bump() {
-                Some('"') => return bounded(pos, out),
+                Some('"') => return bounded(pos, Cow::Owned(out)),
                 Some('\\') => {
                     let escape_pos = self.pos();
                     match self.bump() {
@@ -343,12 +463,12 @@ impl<'text> Cursor<'text> {
                 None => return Err(syntax(pos, format_args!("unterminated string"))),
             }
             if out.len() > MAX_STRING_BYTES {
-                return bounded(pos, out);
+                return bounded(pos, Cow::Owned(out));
             }
         }
     }
 
-    fn array(&mut self) -> Result<Value, Failure> {
+    fn array(&mut self) -> Result<Value, Syntax> {
         self.expect('[')?;
         let mut items = Vec::new();
         loop {
@@ -375,7 +495,7 @@ impl<'text> Cursor<'text> {
         }
     }
 
-    fn inline(&mut self) -> Result<Value, Failure> {
+    fn inline(&mut self) -> Result<Value, Syntax> {
         self.expect('{')?;
         let mut entries = Vec::new();
         loop {
@@ -391,7 +511,7 @@ impl<'text> Cursor<'text> {
                 ));
             }
             let pos = self.pos();
-            let key = self.key()?;
+            let key = self.key()?.into_owned();
             self.skip_space();
             self.expect('=')?;
             self.skip_space();
@@ -413,7 +533,7 @@ impl<'text> Cursor<'text> {
     }
 }
 
-fn bounded(pos: Pos, text: String) -> Result<String, Failure> {
+fn bounded(pos: Pos, text: Cow<'_, str>) -> Result<Cow<'_, str>, Syntax> {
     if text.len() > MAX_STRING_BYTES {
         Err(syntax(
             pos,

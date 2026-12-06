@@ -21,7 +21,7 @@ use super::{Catalogue, FIRST_LEVEL, FORMAT_VERSION, ImageError, MAGIC, MAX_IMAGE
 
 struct Writer {
     bytes: Vec<u8>,
-    /// Catalogue builtin to its index in the image's own builtin table.
+    /// The program's builtin to its index in the image's own builtin table.
     builtins: BTreeMap<u32, u32>,
 }
 
@@ -205,30 +205,19 @@ impl Writer {
     ) -> Result<(), ImageError> {
         let mut table = Vec::new();
         for id in used_builtins(program) {
-            let declared = program
+            let signature = program
                 .builtins
                 .get(id as usize)
+                .and_then(|declared| catalogue.signature(declared.id))
                 .ok_or(ImageError::Unrepresentable(
-                    "a builtin outside the program's table",
+                    "a builtin outside the program's table or this toolchain's catalogue",
                 ))?;
-            let provided = catalogue
-                .builtins
-                .get(id as usize)
-                .filter(|provided| provided.declaration == *declared)
-                .ok_or(ImageError::Unrepresentable(
-                    "a builtin this toolchain's catalogue does not hold at its index",
-                ))?;
-            if catalogue.by_signature.get(&provided.signature) != Some(&id) {
-                return Err(ImageError::Unrepresentable(
-                    "two builtins of the catalogue share one signature",
-                ));
-            }
-            table.push((provided.signature.as_str(), id));
+            table.push((signature, id));
         }
         table.sort_unstable();
         self.len(table.len());
         for (index, (signature, id)) in table.into_iter().enumerate() {
-            self.str(signature);
+            self.str(&signature);
             self.builtins.insert(id, index as u32);
         }
         Ok(())
@@ -241,9 +230,14 @@ impl Writer {
                 "every module after the standard ones has a location",
             ));
         }
-        if world.builtins.len() != catalogue.builtins.len() {
+        if !world
+            .builtins
+            .iter()
+            .copied()
+            .eq(program.builtins.iter().map(|builtin| builtin.row.name))
+        {
             return Err(ImageError::Unrepresentable(
-                "the program's builtins are not this toolchain's catalogue",
+                "the program's builtin names are not its table's",
             ));
         }
         let structs_lead = world.structs.len() >= catalogue.structs.len()

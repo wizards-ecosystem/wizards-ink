@@ -577,9 +577,7 @@ impl Projection<'_, '_> {
             let ValueDef::Builtins(functions) = definition else {
                 continue;
             };
-            let reachable = functions
-                .iter()
-                .any(|id| !world.builtin(*id).kind.is_wrapper_primitive());
+            let reachable = functions.iter().any(|id| !world.builtin(*id).wrapper_only);
             if reachable {
                 insert_text(meter, &mut names, &mut names_capacity, name)?;
             }

@@ -66,7 +66,7 @@ struct StagedModule {
 impl StagedModule {
     fn new<M: DeclarationPolicy>(meter: &M, name: &str) -> Result<Self, M::Error> {
         Ok(Self {
-            info: bootstrap::module(meter, &[], name, &[], &[])?,
+            info: bootstrap::module(meter, &[], name, &[])?,
             structs: vector(meter)?,
             structs_capacity: 0,
             enums: vector(meter)?,

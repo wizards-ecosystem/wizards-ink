@@ -17,7 +17,8 @@ use std::collections::HashMap;
 
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::traits::TraitSet;
-use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
+use crate::check::world::Close;
 use crate::check::{Checked, ModuleTables, NameRes};
 use crate::interp::{ExecutionError, ModuleUnit};
 use crate::numeric::{IntKind, NumKind, NumOp};
@@ -123,9 +124,39 @@ struct Compiler<'checked> {
     closures: HashMap<(u32, u32), BodyId>,
     defaults: HashMap<(u32, u32), BodyId>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
+    /// Each world builtin the program uses, to its entry in `program.builtins`.
+    builtins: HashMap<BuiltinId, BuiltinId>,
 }
 
 impl<'checked> Compiler<'checked> {
+    fn builtin(&mut self, id: BuiltinId) -> BuiltinId {
+        let next = BuiltinId(self.program.builtins.len() as u32);
+        *self.builtins.entry(id).or_insert_with(|| {
+            self.program.builtins.push(BuiltinDeclaration {
+                id,
+                row: self.checked.world.builtin(id),
+            });
+            next
+        })
+    }
+
+    /// Points each built-in resource's `close` at the program's table and names the table's entries.
+    fn bind_builtins(&mut self) {
+        let mut structs = std::mem::take(&mut self.program.world.structs);
+        for info in &mut structs {
+            if let Some(Close::Builtin(id)) = &mut info.close {
+                *id = self.builtin(*id);
+            }
+        }
+        self.program.world.structs = structs;
+        self.program.world.builtins = self
+            .program
+            .builtins
+            .iter()
+            .map(|builtin| builtin.row.name)
+            .collect();
+    }
+
     fn module(&self) -> ModuleId {
         self.frame().module
     }
@@ -207,7 +238,7 @@ impl<'checked> Compiler<'checked> {
             NameRes::Capture(index) => Op::Load(dst, Operand::new(self.capture_root(index), mode)),
             NameRes::Const(id) => Op::ConstRef(dst, id),
             NameRes::Fn(id) => Op::FnRef(dst, id),
-            NameRes::Builtin(id) => Op::BuiltinRef(dst, id),
+            NameRes::Builtin(id) => Op::BuiltinRef(dst, self.builtin(id)),
             NameRes::Variant(enumeration, index) => Op::VariantRef(dst, enumeration, index),
             NameRes::StructCtor(id) => Op::StructCtorRef(dst, id),
         };
@@ -483,6 +514,7 @@ fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, Executi
     let mut compiler = new_compiler(checked, units)?;
     compiler.reserve_checked_bodies();
     compiler.compile_pending_bodies();
+    compiler.bind_builtins();
     crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
     compiler.program.complete_failure_metadata();
     Ok(compiler.program)
@@ -539,19 +571,8 @@ fn new_compiler<'checked>(
         program: Program {
             paths: vec![Vec::new()],
             enum_variant_arities: enum_variant_arities(checked)?,
-            builtins: checked
-                .world
-                .builtins
-                .iter()
-                .map(|builtin| BuiltinDeclaration {
-                    kind: builtin.kind,
-                    first_inout: builtin.first_inout,
-                    first_read: builtin.first_read,
-                    params: builtin.params.len() as u32,
-                })
-                .collect(),
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
-            world: crate::interp::RunWorld::of(&checked.world),
+            world: crate::interp::RunWorld::with_builtins(&checked.world, Vec::new()),
             main: checked.main_entry(),
             entry_effects: crate::authority::granted(checked),
             #[cfg(not(target_family = "wasm"))]
@@ -573,6 +594,7 @@ fn new_compiler<'checked>(
         closures: HashMap::new(),
         defaults: HashMap::new(),
         lexical_fns: HashMap::new(),
+        builtins: HashMap::new(),
     })
 }
 

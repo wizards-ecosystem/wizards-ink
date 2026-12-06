@@ -1,53 +1,7 @@
 //! The numbers a `Bytes` value reads and writes at an offset, and their byte order
 //! ([ADR-0134]).
 
-use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat, Target};
-
-macro_rules! spelled {
-    ($operation:literal, $target:expr, $endian:expr) => {
-        match ($target, $endian) {
-            (Target::Int(IntKind::I8), _) => concat!($operation, "_int8"),
-            (Target::Int(IntKind::I16), Endian::Little) => concat!($operation, "_int16_le"),
-            (Target::Int(IntKind::I16), Endian::Big) => concat!($operation, "_int16_be"),
-            (Target::Int(IntKind::I32), Endian::Little) => concat!($operation, "_int32_le"),
-            (Target::Int(IntKind::I32), Endian::Big) => concat!($operation, "_int32_be"),
-            (Target::Int(IntKind::I64), Endian::Little) => concat!($operation, "_int64_le"),
-            (Target::Int(IntKind::I64), Endian::Big) => concat!($operation, "_int64_be"),
-            (Target::Int(IntKind::I128), Endian::Little) => concat!($operation, "_int128_le"),
-            (Target::Int(IntKind::I128), Endian::Big) => concat!($operation, "_int128_be"),
-            (Target::Int(IntKind::U16), Endian::Little) => concat!($operation, "_uint16_le"),
-            (Target::Int(IntKind::U16), Endian::Big) => concat!($operation, "_uint16_be"),
-            (Target::Int(IntKind::U32), Endian::Little) => concat!($operation, "_uint32_le"),
-            (Target::Int(IntKind::U32), Endian::Big) => concat!($operation, "_uint32_be"),
-            (Target::Int(IntKind::U64), Endian::Little) => concat!($operation, "_uint64_le"),
-            (Target::Int(IntKind::U64), Endian::Big) => concat!($operation, "_uint64_be"),
-            (Target::Int(IntKind::U128), Endian::Little) => concat!($operation, "_uint128_le"),
-            (Target::Int(IntKind::U128), Endian::Big) => concat!($operation, "_uint128_be"),
-            (Target::Raw(FloatKind::F32), Endian::Little) => concat!($operation, "_float32_le"),
-            (Target::Raw(FloatKind::F32), Endian::Big) => concat!($operation, "_float32_be"),
-            (Target::Raw(FloatKind::F64), Endian::Little) => concat!($operation, "_float64_le"),
-            (Target::Raw(FloatKind::F64), Endian::Big) => concat!($operation, "_float64_be"),
-            (Target::Int(IntKind::U8) | Target::Float, _) => {
-                unreachable!("a Byte and a finite Float have no encoded operation")
-            }
-        }
-    };
-}
-
-/// What reads and writes as a fixed number of bytes; a `Byte` is `b[i]`, `b.get(i)` and `b.push(v)`.
-pub const ENCODED: [Target; 11] = [
-    Target::Int(IntKind::I8),
-    Target::Int(IntKind::I16),
-    Target::Int(IntKind::I32),
-    Target::Int(IntKind::I64),
-    Target::Int(IntKind::I128),
-    Target::Int(IntKind::U16),
-    Target::Int(IntKind::U32),
-    Target::Int(IntKind::U64),
-    Target::Int(IntKind::U128),
-    Target::Raw(FloatKind::F32),
-    Target::Raw(FloatKind::F64),
-];
+use crate::numeric::{FixedInt, FloatKind, RawFloat, Target};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Endian {
@@ -66,24 +20,6 @@ pub enum Operation {
 pub enum Encoded {
     Int(FixedInt),
     Raw(RawFloat),
-}
-
-/// The byte orders a target has: one byte has no order.
-pub fn orders(target: Target) -> &'static [Endian] {
-    if width(target) == 1 {
-        &[Endian::Little]
-    } else {
-        &[Endian::Little, Endian::Big]
-    }
-}
-
-/// `read_uint32_le`, `write_int8`, `push_float64_be`: operation, type with width, order if it has one.
-pub fn name(operation: Operation, target: Target, endian: Endian) -> &'static str {
-    match operation {
-        Operation::Read => spelled!("read", target, endian),
-        Operation::Write => spelled!("write", target, endian),
-        Operation::Push => spelled!("push", target, endian),
-    }
 }
 
 /// The value `bytes` encode, which are exactly `width(target)` long.

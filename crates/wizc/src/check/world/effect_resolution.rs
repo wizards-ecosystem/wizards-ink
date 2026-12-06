@@ -7,20 +7,12 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 
+use super::World;
 use super::materialize;
-use super::resources::cleanup::PrepaidSequence;
 use super::type_lowering::report_error;
 use super::{STD_MODULES, dotted_text, joined_text};
-use super::{World, builtin_effects};
 
 impl World {
-    pub(in crate::check) fn carriable_effects_in(
-        &self,
-        budget: &dyn Budget,
-    ) -> Result<Vec<&'static str>, CompilerError> {
-        self.carriable_effects_with(&Controlled(budget))
-    }
-
     /// A written `uses` clause, resolved against the declared effect forest.
     pub(super) fn resolve_uses_with(
         &self,
@@ -110,49 +102,6 @@ impl World {
         segments: &[String],
     ) -> Option<effects::EffectId> {
         ordinary(self.resolve_effect_with(&Ordinary, module, segments))
-    }
-
-    fn carriable_effects_with<M: Producer>(
-        &self,
-        meter: &M,
-    ) -> Result<Vec<&'static str>, M::Error> {
-        meter.work(1)?;
-        meter.nodes(1)?;
-        let mut paths = PrepaidSequence::new_with(meter)?;
-        let mut key_bytes = 0;
-        for index in 0..self.builtins.len() {
-            meter.work(1)?;
-            let effects = builtin_effects(self.builtins[index].kind);
-            for &path in effects {
-                meter.work(1)?;
-                meter.grow(&mut paths.values, &mut paths.capacity, 1)?;
-                meter.prepay_retirement(1)?;
-                key_bytes = meter.add(key_bytes, path.len())?;
-                meter.poll()?;
-                paths.values.push(path);
-            }
-        }
-        meter.sort(paths.len(), key_bytes)?;
-        meter.poll()?;
-        paths.values.sort_unstable();
-        meter.work(1)?;
-        if !paths.is_empty() {
-            let mut retained = 1;
-            for index in 1..paths.len() {
-                meter.work(2)?;
-                if !meter.text_eq(paths.values[retained - 1], paths.values[index])? {
-                    meter.work(3)?;
-                    meter.poll()?;
-                    paths.values.swap(retained, index);
-                    retained += 1;
-                }
-            }
-            meter.work(paths.len() - retained)?;
-            meter.poll()?;
-            paths.values.truncate(retained);
-        }
-        meter.poll()?;
-        Ok(paths.into_inner())
     }
 
     fn resolve_effect_with<M: Producer>(

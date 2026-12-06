@@ -32,7 +32,7 @@ use crate::project::LoadError;
 pub use build::{BuildStep, Determinism, PluginDecl};
 pub use diff::{Change, Delta, Report, fact_digest, package_diff};
 pub use digest::{is_digest, tree_digest};
-pub use file::{Doc, Entry, Pos, Section, Value, emit};
+pub use file::{Doc, Entry, EntryLine, Line, Pos, Section, Syntax, Value, emit, read_line};
 pub use graph::{Loaded, Member, PackageScope, Packages};
 pub(crate) use graph::{owner_of, qualify};
 pub use lock::{

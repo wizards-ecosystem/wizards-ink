@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
     EffectPath, ErrorTree, FnItem, GenericParam, GenericParamList, Param, ParamList,
@@ -20,11 +21,11 @@ pub(super) enum Frame {
     ParameterAfter(Delimited),
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn function_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Start { rejected } => self.function_start(rejected, work)?,
@@ -69,9 +70,7 @@ impl Parser<'_, '_, '_> {
             }
             Frame::ParameterType => {
                 self.expect_annotation_colon()?;
-                if !self.eat(T::Inout)? && self.at_read_mode()? {
-                    self.advance()?;
-                }
+                self.passing()?;
                 work.push(Step::Parse(Rule::Type))?;
             }
             Frame::ParameterDefault => {
@@ -129,7 +128,7 @@ impl Parser<'_, '_, '_> {
     fn function_start(
         &mut self,
         rejected: bool,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.eat(T::Pub)?;
@@ -160,6 +159,13 @@ impl Parser<'_, '_, '_> {
         ])
     }
 
+    pub(super) fn passing(&mut self) -> Result<(), CompilerError> {
+        if !self.eat(T::Inout)? && self.at_read_mode()? {
+            self.advance()?;
+        }
+        Ok(())
+    }
+
     fn at_read_mode(&self) -> Result<bool, CompilerError> {
         Ok(self.at(T::Ident)?
             && self.spelled(self.current_text()?, "read")?
@@ -173,18 +179,7 @@ impl Parser<'_, '_, '_> {
         let saved = self.set_newlines(false)?;
         loop {
             self.skip_newlines()?;
-            let parameter = self.open()?;
-            self.eat(T::Resource)?;
-            self.expect(T::Ident)?;
-            if self.annotation_colon()? {
-                loop {
-                    self.bound()?;
-                    if !self.eat(T::Plus)? {
-                        break;
-                    }
-                }
-            }
-            self.close(parameter, GenericParam)?;
+            self.generic_param()?;
             if !self.eat(T::Comma)? {
                 break;
             }
@@ -197,6 +192,22 @@ impl Parser<'_, '_, '_> {
         self.expect(T::Gt)?;
         self.restore_newlines(saved)?;
         self.close(mark, GenericParamList)?;
+        Ok(())
+    }
+
+    pub(super) fn generic_param(&mut self) -> Result<(), CompilerError> {
+        let parameter = self.open()?;
+        self.eat(T::Resource)?;
+        self.expect(T::Ident)?;
+        if self.annotation_colon()? {
+            loop {
+                self.bound()?;
+                if !self.eat(T::Plus)? {
+                    break;
+                }
+            }
+        }
+        self.close(parameter, GenericParam)?;
         Ok(())
     }
 

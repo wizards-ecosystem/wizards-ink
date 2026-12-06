@@ -130,15 +130,13 @@ impl Projection<'_, '_> {
         &self,
         id: crate::check::types::BuiltinId,
     ) -> Result<CallableFacts, CompilerError> {
-        use crate::check::world::{builtin_behavior, builtin_cleanup_params, builtin_effects};
-
         let meter = self.meter();
         let world = &self.view.checked.world;
         meter.work(1)?;
-        let kind = world.builtin(id).kind;
+        let row = world.builtin(id);
         let mut facts = self.empty_callable(false, None)?;
-        facts.inferred = copy_sorted_texts(meter, builtin_effects(kind).iter().copied())?;
-        let behavior = builtin_behavior(kind);
+        facts.inferred = copy_sorted_texts(meter, row.effects.iter().copied())?;
+        let behavior = row.behavior;
         facts.behavior = copy_sorted_texts(
             meter,
             [
@@ -174,7 +172,7 @@ impl Projection<'_, '_> {
             push_admitting_shell(meter, &mut facts.origins, &mut origins_capacity, origin)?;
         }
         let mut cleanup_capacity = 0;
-        for parameter in builtin_cleanup_params(kind) {
+        for parameter in &row.cleanup {
             meter.work(1)?;
             let name = format_prepaid_text(meter, format_args!("T{parameter}"))?;
             push_node(

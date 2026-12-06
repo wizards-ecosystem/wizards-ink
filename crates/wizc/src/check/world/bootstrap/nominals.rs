@@ -7,7 +7,7 @@ use crate::check::world::storage::WorldStorage;
 use crate::check::world::{EnumInfo, Sealed, StructInfo};
 use crate::span::Span;
 
-pub(super) fn nominals<M: WorldProducer>(
+pub(in crate::check::world) fn nominals<M: WorldProducer>(
     meter: &M,
     storage: &mut WorldStorage,
 ) -> Result<(Vec<StructInfo>, Vec<EnumInfo>), M::Error> {

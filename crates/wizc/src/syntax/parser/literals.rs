@@ -41,11 +41,11 @@ pub(super) enum Frame {
     },
 }
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     pub(super) fn literal_step(
         &mut self,
         frame: Frame,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Parenthesized => self.parenthesized(work)?,
@@ -126,7 +126,7 @@ impl Parser<'_, '_, '_> {
         self.parse_rule(Rule::String)
     }
 
-    fn parenthesized(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn parenthesized(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
         let delimited = self.enter_delimited(mark, false)?;
@@ -149,7 +149,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         delimited: Delimited,
         mut tuple: bool,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.eat(T::Comma)? {
@@ -171,7 +171,7 @@ impl Parser<'_, '_, '_> {
         )
     }
 
-    fn collection(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+    fn collection(&mut self, work: &mut Work<'_, M>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
         let delimited = self.enter_delimited(mark, false)?;
@@ -197,7 +197,7 @@ impl Parser<'_, '_, '_> {
     fn collection_first(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at(T::Colon)? {
@@ -218,7 +218,7 @@ impl Parser<'_, '_, '_> {
     fn list_next(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.eat(T::Comma)? {
@@ -237,7 +237,7 @@ impl Parser<'_, '_, '_> {
     fn map_next(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.eat(T::Comma)? {
@@ -258,7 +258,7 @@ impl Parser<'_, '_, '_> {
     fn argument_next(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at(T::RParen)? || self.at_eof()? {
@@ -302,7 +302,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         mark: MarkOpened,
         rejected: bool,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         match self.nth(0)? {
             T::StringText => {
@@ -352,7 +352,7 @@ impl Parser<'_, '_, '_> {
         &mut self,
         mark: MarkOpened,
         rejected: bool,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let child = work.closed()?;
         self.meter.work(1)?;
@@ -373,7 +373,7 @@ impl Parser<'_, '_, '_> {
         brace: Span,
         saved_newlines: bool,
         diagnostics_kept: usize,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let formatted = self.at(T::FormatSpec)?;
         if formatted {
@@ -410,7 +410,7 @@ impl Parser<'_, '_, '_> {
     fn skip_keyless_map(
         &mut self,
         delimited: Delimited,
-        work: &mut Work<'_, '_>,
+        work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let mut depth = 1usize;
         let mut braces = 0usize;

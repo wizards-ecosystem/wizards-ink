@@ -122,6 +122,58 @@ pub fn signatures(modules: &[ModuleData]) -> Result<String, CompilerError> {
     Ok(text)
 }
 
+/// Each program module's checked bodies: the type of every expression and pattern by span, each
+/// written as diagnostics write it with the type parameters of the innermost function around it,
+/// sorted with repeats removed, then every diagnostic the check shows for the module.
+pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerError> {
+    let checked = crate::project::check_modules(modules, entry)?;
+    let world = checked.world();
+    let mut text = String::new();
+    for (index, module) in modules.iter().enumerate() {
+        if module.is_standard() {
+            continue;
+        }
+        line(&mut text, format_args!("module {}", module.name));
+        let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
+        let ast = module.ast();
+        let tables = checked.tables(id);
+        let functions: Vec<&world::FnInfo> =
+            world.fns.iter().filter(|info| info.module == id).collect();
+        let shown = |kind: &'static str, span: Span, ty: &types::Ty| {
+            let params = functions
+                .iter()
+                .filter(|info| info.span.start <= span.start && span.end <= info.span.end)
+                .min_by_key(|info| info.span.end - info.span.start)
+                .map_or(&[][..], |info| info.generic_names.as_slice());
+            let names = WithParams {
+                names: world,
+                params,
+            };
+            (span.start, span.end, kind, types::display(ty, &names))
+        };
+        let mut typed: Vec<_> = tables
+            .expr_tys
+            .iter()
+            .map(|(expr, ty)| shown("expr", ast.expr(*expr).span, ty))
+            .chain(
+                tables
+                    .pat_tys
+                    .iter()
+                    .map(|(pat, ty)| shown("pat", ast.pat(*pat).span, ty)),
+            )
+            .collect();
+        typed.sort();
+        typed.dedup();
+        for (start, end, kind, ty) in typed {
+            line(&mut text, format_args!("{kind} {start} {end} {ty}"));
+        }
+        let mut diagnostics = module.syntax_diagnostics();
+        diagnostics.extend(tables.diagnostics.iter().cloned());
+        write_shown(&mut text, ast, diagnostics);
+    }
+    Ok(text)
+}
+
 /// A declaration phase of stage 0's checker run over `modules`, with the prelude and the standard
 /// modules where the loader placed them.
 fn declared<T>(

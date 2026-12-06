@@ -209,24 +209,6 @@ impl Target {
             Self::Raw(kind) => kind.name(),
         }
     }
-
-    /// The `checked_` partner of the trapping conversion `T(x)`.
-    pub fn checked_name(self) -> &'static str {
-        match self {
-            Self::Int(IntKind::I8) => "checked_int8",
-            Self::Int(IntKind::I16) => "checked_int16",
-            Self::Int(IntKind::I32) => "checked_int32",
-            Self::Int(IntKind::I64) => "checked_int",
-            Self::Int(IntKind::I128) => "checked_int128",
-            Self::Int(IntKind::U8) => "checked_uint8",
-            Self::Int(IntKind::U16) => "checked_uint16",
-            Self::Int(IntKind::U32) => "checked_uint32",
-            Self::Int(IntKind::U64) => "checked_uint64",
-            Self::Int(IntKind::U128) => "checked_uint128",
-            Self::Float => "checked_float",
-            Self::Raw(_) => unreachable!("a conversion into a raw float always answers"),
-        }
-    }
 }
 
 /// How an integer operation answers when the exact result is outside its domain.
@@ -252,50 +234,6 @@ pub enum IntOp {
 }
 
 impl IntOp {
-    /// The function name in a family, such as `wrapping_add`.
-    pub fn name(self, family: Family) -> &'static str {
-        match (family, self) {
-            (Family::Checked, Self::Add) => "checked_add",
-            (Family::Checked, Self::Sub) => "checked_sub",
-            (Family::Checked, Self::Mul) => "checked_mul",
-            (Family::Checked, Self::Div) => "checked_div",
-            (Family::Checked, Self::Rem) => "checked_rem",
-            (Family::Checked, Self::Neg) => "checked_neg",
-            (Family::Checked, Self::Abs) => "checked_abs",
-            (Family::Checked, Self::Shl) => "checked_shl",
-            (Family::Checked, Self::Shr) => "checked_shr",
-            (Family::Checked, Self::Pow) => "checked_pow",
-            (Family::Wrapping, Self::Add) => "wrapping_add",
-            (Family::Wrapping, Self::Sub) => "wrapping_sub",
-            (Family::Wrapping, Self::Mul) => "wrapping_mul",
-            (Family::Wrapping, Self::Div) => "wrapping_div",
-            (Family::Wrapping, Self::Neg) => "wrapping_neg",
-            (Family::Wrapping, Self::Abs) => "wrapping_abs",
-            (Family::Wrapping, Self::Pow) => "wrapping_pow",
-            (Family::Saturating, Self::Add) => "saturating_add",
-            (Family::Saturating, Self::Sub) => "saturating_sub",
-            (Family::Saturating, Self::Mul) => "saturating_mul",
-            (Family::Saturating, Self::Div) => "saturating_div",
-            (Family::Saturating, Self::Neg) => "saturating_neg",
-            (Family::Saturating, Self::Abs) => "saturating_abs",
-            (Family::Saturating, Self::Pow) => "saturating_pow",
-            (Family::Wrapping | Family::Saturating, Self::Rem | Self::Shl | Self::Shr) => {
-                unreachable!("a remainder or shift cannot overflow its domain")
-            }
-        }
-    }
-
-    /// Whether the operation exists in the family at that domain: wrapping and saturating need overflow.
-    pub fn exists(self, family: Family, kind: IntKind) -> bool {
-        match self {
-            Self::Add | Self::Sub | Self::Mul => true,
-            Self::Rem | Self::Shl | Self::Shr => family == Family::Checked,
-            Self::Div => family == Family::Checked || kind.is_signed(),
-            Self::Neg | Self::Abs => kind.is_signed(),
-            Self::Pow => kind == IntKind::I64,
-        }
-    }
-
     /// The operation's answer, or `Ok(None)` when it has none; `Err` is a wrapping or saturating division by zero.
     pub fn apply(
         self,

@@ -73,10 +73,6 @@ impl<'db> PhaseMeter<'db> {
         Budget::lookup(self, key_bytes)
     }
 
-    pub(crate) fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
-        Budget::sort(self, items, key_bytes)
-    }
-
     pub(crate) fn poll(&self) -> Result<(), CompilerError> {
         self.control().poll()
     }

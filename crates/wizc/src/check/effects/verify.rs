@@ -48,7 +48,7 @@ pub(super) fn clauses(
     effects_erased: bool,
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    let carriable = world.carriable_effects_in(budget)?;
+    let carriable = world::carriable_effects();
     for index in 0..world.fns.len() {
         budget.work(1)?;
         let info = &world.fns[index];
@@ -73,7 +73,7 @@ pub(super) fn clauses(
                 canonical_declared: &declared_set,
             },
             ground,
-            &carriable,
+            carriable,
             effects_erased,
         )?;
         let diagnostic = diagnostic.try_continue(budget, |_| {
@@ -87,7 +87,6 @@ pub(super) fn clauses(
             diagnostic,
         )?;
     }
-    retire_names(budget, carriable)?;
     budget.poll()
 }
 
@@ -173,7 +172,7 @@ pub(super) fn callbacks(
                 };
                 let sig = world.builtin(*builtin);
                 let span = ast.expr(*expr).span;
-                if sig.kind.is_wrapper_primitive() && !ast.is_wrapped_span(span) {
+                if sig.wrapper_only && !ast.is_wrapped_span(span) {
                     refusals.push((id, reserved(sig.kind, sig.name, span)));
                 }
             }
@@ -184,7 +183,7 @@ pub(super) fn callbacks(
                 if let CallTarget::Builtin(builtin) = call.target {
                     let sig = world.builtin(builtin);
                     let span = ast.expr(*expr).span;
-                    if sig.kind.is_wrapper_primitive()
+                    if sig.wrapper_only
                         && !ast.is_wrapped_span(span)
                         && !refusals.iter().any(|(_, seen)| seen.span == span)
                     {

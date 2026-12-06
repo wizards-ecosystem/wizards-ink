@@ -968,7 +968,7 @@ impl<'checked> Compiler<'checked> {
         let count = resolution.args.len() as u32;
         let callee = match resolution.target {
             CallTarget::Fn(id) => Some(Callee::Fn(id)),
-            CallTarget::Builtin(id) => Some(Callee::Builtin(id)),
+            CallTarget::Builtin(id) => Some(Callee::Builtin(self.builtin(id))),
             CallTarget::StructCtor(id) => Some(Callee::Struct(id)),
             CallTarget::StructUpdate(_) => unreachable!("an update writes into its base"),
             CallTarget::Variant(enumeration, index) => Some(Callee::Variant(enumeration, index)),

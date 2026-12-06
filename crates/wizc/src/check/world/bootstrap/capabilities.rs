@@ -1,18 +1,10 @@
 use crate::check::traits::TraitSet;
-use crate::check::types::{EnumId, ModuleId, StructId, Ty};
-use crate::check::world::builtins::Builtin;
+use crate::check::types::{ModuleId, StructId, Ty};
 use crate::check::world::materialize::{
-    WorldProducer, leaf, nominal, record, signature, text, text_record, tuple, unary,
+    WorldProducer, leaf, nominal, record, text, text_record, tuple, unary,
 };
-use crate::check::world::{
-    BuiltinSig, CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, DELEGATED, DENIAL, DIR,
-    ENFORCER, EnumInfo, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE,
-    PROCESS_ERROR, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, Sealed,
-    StructInfo, VARS,
-};
+use crate::check::world::{DENIAL, ENFORCER, EnumInfo, STDIO, Sealed, StructInfo};
 use crate::span::Span;
-
-use super::{FS_ERROR, OPTION, RESULT, UTF8_ERROR};
 
 const FS: u32 = 1;
 const ENV: u32 = 2;
@@ -109,68 +101,12 @@ fn boolean<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
     leaf(meter, || Ty::Bool)
 }
 
-fn bytes<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
-    leaf(meter, || Ty::Bytes)
-}
-
-fn unit<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
-    tuple(meter, sequence![meter; ])
-}
-
 fn list_of<M: WorldProducer>(meter: &M, element: Ty) -> Result<Ty, M::Error> {
     unary(meter, element, Ty::List)
 }
 
 fn strukt<M: WorldProducer>(meter: &M, id: StructId) -> Result<Ty, M::Error> {
     nominal(meter, id, sequence![meter; ], Ty::Struct)
-}
-
-fn delegated<M: WorldProducer>(meter: &M, inner: Ty) -> Result<Ty, M::Error> {
-    nominal(meter, DELEGATED, sequence![meter; inner], Ty::Struct)
-}
-
-fn caps<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
-    strukt(meter, super::CAPS)
-}
-
-fn process_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
-    nominal(
-        meter,
-        RESULT,
-        sequence![meter; ok, nominal(meter, PROCESS_ERROR, sequence![meter; ], Ty::Enum)?],
-        Ty::Enum,
-    )
-}
-
-fn utf8_result<M: WorldProducer>(meter: &M) -> Result<Ty, M::Error> {
-    nominal(
-        meter,
-        RESULT,
-        sequence![meter; str_ty(meter)?, strukt(meter, UTF8_ERROR)?],
-        Ty::Enum,
-    )
-}
-
-fn net_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
-    nominal(
-        meter,
-        RESULT,
-        sequence![meter; ok, nominal(meter, NET_ERROR, sequence![meter; ], Ty::Enum)?],
-        Ty::Enum,
-    )
-}
-
-fn process_type<M: WorldProducer>(meter: &M, id: EnumId) -> Result<Ty, M::Error> {
-    nominal(meter, id, sequence![meter; ], Ty::Enum)
-}
-
-fn fs_result<M: WorldProducer>(meter: &M, ok: Ty) -> Result<Ty, M::Error> {
-    nominal(
-        meter,
-        RESULT,
-        sequence![meter; ok, nominal(meter, FS_ERROR, sequence![meter; ], Ty::Enum)?],
-        Ty::Enum,
-    )
 }
 
 #[expect(clippy::too_many_lines, reason = "one record per capability nominal")]
@@ -573,138 +509,4 @@ pub(super) fn denied_variant<M: WorldProducer>(meter: &M) -> Result<(String, Vec
             sequence![meter; strukt(meter, DENIAL)?],
         ))
     })
-}
-
-fn sig<M: WorldProducer>(
-    meter: &M,
-    name: &'static str,
-    params: Vec<Ty>,
-    ret: Ty,
-    op: CapOp,
-) -> Result<BuiltinSig, M::Error> {
-    signature(meter, name, 0, params, ret, Builtin::Cap(op))
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one signature per capability operation"
-)]
-pub(super) fn append<M: WorldProducer>(
-    meter: &M,
-    signatures: &mut Vec<BuiltinSig>,
-    capacity: &mut u64,
-) -> Result<(), M::Error> {
-    use CapOp as C;
-    append_sequence![
-        meter,
-        &mut *signatures,
-        &mut *capacity;
-        sig(meter, "read_only", sequence![meter; caps(meter)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: false })?,
-        sig(meter, "read_only", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: false })?,
-        sig(meter, "read_write", sequence![meter; caps(meter)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: true })?,
-        sig(meter, "read_write", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, DIR)?)?, C::OpenDir { write: true })?,
-        sig(meter, "read_text", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, str_ty(meter)?)?, C::ReadText)?,
-        sig(meter, "write_text", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?, str_ty(meter)?], fs_result(meter, unit(meter)?)?, C::WriteText)?,
-        sig(meter, "read_bytes", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, bytes(meter)?)?, C::ReadBytes)?,
-        sig(meter, "write_bytes", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?, bytes(meter)?], fs_result(meter, unit(meter)?)?, C::WriteBytes)?,
-        sig(meter, "exists", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, boolean(meter)?)?, C::Exists)?,
-        sig(meter, "list_dir", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, list_of(meter, str_ty(meter)?)?)?, C::ListDir)?,
-        sig(meter, "stat", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, METADATA)?)?, C::Stat)?,
-        sig(meter, "mkdir_all", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, unit(meter)?)?, C::MkdirAll)?,
-        sig(meter, "remove_file", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, unit(meter)?)?, C::RemoveFile)?,
-        sig(meter, "remove_dir_all", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, unit(meter)?)?, C::RemoveDirAll)?,
-        sig(meter, "rename_replace", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?, str_ty(meter)?], fs_result(meter, unit(meter)?)?, C::RenameReplace)?,
-        sig(meter, "open_read", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, FILE)?)?, C::OpenRead)?,
-        sig(meter, "open_write", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, FILE)?)?, C::OpenWrite)?,
-        sig(meter, "open_append", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, FILE)?)?, C::OpenAppend)?,
-        sig(meter, "create_new", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, FILE)?)?, C::CreateNew)?,
-        sig(meter, "create_private", sequence![meter; strukt(meter, DIR)?, str_ty(meter)?], fs_result(meter, strukt(meter, FILE)?)?, C::CreatePrivate)?,
-        sig(meter, "read", sequence![meter; strukt(meter, FILE)?, int(meter)?], fs_result(meter, bytes(meter)?)?, C::FileRead)?,
-        sig(meter, "write", sequence![meter; strukt(meter, FILE)?, bytes(meter)?], fs_result(meter, int(meter)?)?, C::FileWrite)?,
-        sig(meter, "sync", sequence![meter; strukt(meter, FILE)?], fs_result(meter, unit(meter)?)?, C::FileSync)?,
-        sig(meter, "try_lock_exclusive", sequence![meter; strukt(meter, FILE)?], fs_result(meter, boolean(meter)?)?, C::TryLock)?,
-        sig(meter, "close", sequence![meter; strukt(meter, FILE)?], unit(meter)?, C::FileRelease)?,
-        sig(meter, "vars", sequence![meter; caps(meter)?], strukt(meter, VARS)?, C::EnvVars)?,
-        sig(meter, "only", sequence![meter; strukt(meter, VARS)?, list_of(meter, str_ty(meter)?)?], strukt(meter, VARS)?, C::EnvOnly)?,
-        sig(meter, "get", sequence![meter; strukt(meter, VARS)?, str_ty(meter)?], nominal(meter, OPTION, sequence![meter; str_ty(meter)?], Ty::Enum)?, C::EnvGet)?,
-        sig(meter, "names", sequence![meter; strukt(meter, VARS)?], list_of(meter, str_ty(meter)?)?, C::EnvNames)?,
-        sig(meter, "clock", sequence![meter; caps(meter)?], strukt(meter, CLOCK)?, C::TimeClock)?,
-        sig(meter, "now_ms", sequence![meter; strukt(meter, CLOCK)?], int(meter)?, C::TimeNow)?,
-        sig(meter, "monotonic_ms", sequence![meter; strukt(meter, CLOCK)?], int(meter)?, C::TimeMonotonic)?,
-        sig(meter, "sleep_ms", sequence![meter; strukt(meter, CLOCK)?, int(meter)?], unit(meter)?, C::TimeSleep)?,
-        sig(meter, "source", sequence![meter; caps(meter)?], strukt(meter, SOURCE)?, C::RandomSource)?,
-        sig(meter, "int", sequence![meter; strukt(meter, SOURCE)?, int(meter)?, int(meter)?], int(meter)?, C::RandomInt)?,
-        sig(meter, "float", sequence![meter; strukt(meter, SOURCE)?], leaf(meter, || Ty::Float)?, C::RandomFloat)?,
-        sig(meter, "source", sequence![meter; caps(meter)?], strukt(meter, SECRETS_SOURCE)?, C::SecretsSource)?,
-        sig(meter, "token", sequence![meter; int(meter)?], strukt(meter, SECRET)?, C::SecretToken { source: false })?,
-        sig(meter, "token", sequence![meter; strukt(meter, SECRETS_SOURCE)?, int(meter)?], strukt(meter, SECRET)?, C::SecretToken { source: true })?,
-        sig(meter, "bytes", sequence![meter; int(meter)?], strukt(meter, SECRET)?, C::SecretBytes { source: false })?,
-        sig(meter, "bytes", sequence![meter; strukt(meter, SECRETS_SOURCE)?, int(meter)?], strukt(meter, SECRET)?, C::SecretBytes { source: true })?,
-        sig(meter, "int", sequence![meter; int(meter)?, int(meter)?], int(meter)?, C::SecretInt { source: false })?,
-        sig(meter, "int", sequence![meter; strukt(meter, SECRETS_SOURCE)?, int(meter)?, int(meter)?], int(meter)?, C::SecretInt { source: true })?,
-        sig(meter, "wrap", sequence![meter; str_ty(meter)?], strukt(meter, SECRET)?, C::SecretWrap)?,
-        sig(meter, "wrap_bytes", sequence![meter; bytes(meter)?], strukt(meter, SECRET)?, C::SecretWrapBytes)?,
-        sig(meter, "equal", sequence![meter; strukt(meter, SECRET)?, strukt(meter, SECRET)?], boolean(meter)?, C::SecretEqual)?,
-        sig(meter, "expose", sequence![meter; strukt(meter, SECRET)?], utf8_result(meter)?, C::SecretExpose)?,
-        sig(meter, "expose_bytes", sequence![meter; strukt(meter, SECRET)?], bytes(meter)?, C::SecretExposeBytes)?,
-        sig(meter, "console", sequence![meter; caps(meter)?], strukt(meter, CONSOLE)?, C::IoConsole)?,
-        sig(meter, "print", sequence![meter; strukt(meter, CONSOLE)?, str_ty(meter)?], unit(meter)?, C::IoPrint)?,
-        sig(meter, "eprint", sequence![meter; strukt(meter, CONSOLE)?, str_ty(meter)?], unit(meter)?, C::IoEprint)?,
-        sig(meter, "read_line", sequence![meter; strukt(meter, CONSOLE)?], nominal(meter, OPTION, sequence![meter; str_ty(meter)?], Ty::Enum)?, C::IoReadLine)?,
-        sig(meter, "write", sequence![meter; strukt(meter, CONSOLE)?, str_ty(meter)?], unit(meter)?, C::IoWrite)?,
-        sig(meter, "write_bytes", sequence![meter; strukt(meter, CONSOLE)?, bytes(meter)?], unit(meter)?, C::IoWriteBytes)?,
-        sig(meter, "flush", sequence![meter; strukt(meter, CONSOLE)?], unit(meter)?, C::IoFlush)?,
-        sig(meter, "read_bytes", sequence![meter; strukt(meter, CONSOLE)?, int(meter)?], nominal(meter, OPTION, sequence![meter; bytes(meter)?], Ty::Enum)?, C::IoReadBytes)?,
-        sig(meter, "%test_root", sequence![meter; ], caps(meter)?, C::TestRoot)?,
-        sig(meter, "revocable", sequence![meter; strukt(meter, DIR)?], tuple(meter, sequence![meter; strukt(meter, DIR)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
-        sig(meter, "revocable", sequence![meter; strukt(meter, HOST)?], tuple(meter, sequence![meter; strukt(meter, HOST)?, strukt(meter, REVOKER)?])?, C::Revocable)?,
-        sig(meter, "close", sequence![meter; strukt(meter, REVOKER)?], unit(meter)?, C::Revoke)?,
-        sig(meter, "runner", sequence![meter; caps(meter)?], strukt(meter, RUNNER)?, C::ProcRunner)?,
-        sig(meter, "spawn", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, COMMAND)?], process_result(meter, strukt(meter, CHILD)?)?, C::ProcSpawn)?,
-        sig(meter, "take_stdin", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdin)?,
-        sig(meter, "take_stdout", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStdout)?,
-        sig(meter, "take_stderr", sequence![meter; strukt(meter, CHILD)?], nominal(meter, OPTION, sequence![meter; strukt(meter, PIPE)?], Ty::Enum)?, C::ProcTakeStderr)?,
-        sig(meter, "read", sequence![meter; strukt(meter, PIPE)?, int(meter)?], process_result(meter, bytes(meter)?)?, C::ProcRead)?,
-        sig(meter, "write", sequence![meter; strukt(meter, PIPE)?, bytes(meter)?], process_result(meter, int(meter)?)?, C::ProcWrite)?,
-        sig(meter, "wait", sequence![meter; strukt(meter, CHILD)?], process_result(meter, process_type(meter, STATUS)?)?, C::ProcWait)?,
-        sig(meter, "identity", sequence![meter; strukt(meter, CHILD)?], strukt(meter, IDENTITY)?, C::ProcIdentity)?,
-        sig(meter, "liveness", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, process_type(meter, LIVENESS)?)?, C::ProcLiveness)?,
-        sig(meter, "terminate", sequence![meter; strukt(meter, RUNNER)?, strukt(meter, IDENTITY)?], process_result(meter, unit(meter)?)?, C::ProcTerminate)?,
-        sig(meter, "close", sequence![meter; strukt(meter, PIPE)?], unit(meter)?, C::PipeRelease)?,
-        sig(meter, "close", sequence![meter; strukt(meter, CHILD)?], unit(meter)?, C::ChildRelease)?,
-        sig(meter, "host", sequence![meter; caps(meter)?, str_ty(meter)?], net_result(meter, strukt(meter, HOST)?)?, C::NetHost)?,
-        sig(meter, "host", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, HOST)?)?, C::NetHost)?,
-        sig(meter, "name", sequence![meter; strukt(meter, HOST)?], str_ty(meter)?, C::NetName)?,
-        sig(meter, "connect", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, SOCKET)?)?, C::NetConnect)?,
-        sig(meter, "listen", sequence![meter; strukt(meter, HOST)?, int(meter)?], net_result(meter, strukt(meter, LISTENER)?)?, C::NetListen)?,
-        sig(meter, "accept", sequence![meter; strukt(meter, LISTENER)?], net_result(meter, strukt(meter, SOCKET)?)?, C::NetAccept)?,
-        sig(meter, "local_port", sequence![meter; strukt(meter, LISTENER)?], int(meter)?, C::NetLocalPort)?,
-        sig(meter, "read", sequence![meter; strukt(meter, SOCKET)?, int(meter)?], net_result(meter, bytes(meter)?)?, C::NetRead)?,
-        sig(meter, "write", sequence![meter; strukt(meter, SOCKET)?, bytes(meter)?], net_result(meter, int(meter)?)?, C::NetWrite)?,
-        sig(meter, "shutdown_write", sequence![meter; strukt(meter, SOCKET)?], net_result(meter, unit(meter)?)?, C::NetShutdown)?,
-        sig(meter, "close", sequence![meter; strukt(meter, LISTENER)?], unit(meter)?, C::ListenerRelease)?,
-        sig(meter, "close", sequence![meter; strukt(meter, SOCKET)?], unit(meter)?, C::SocketRelease)?
-    ];
-    for capability in CAPABILITIES.map(|held| held.id) {
-        append_sequence![
-            meter,
-            &mut *signatures,
-            &mut *capacity;
-            sig(
-                meter,
-                "delegate",
-                sequence![meter; strukt(meter, capability)?],
-                delegated(meter, strukt(meter, capability)?)?,
-                C::Delegate
-            )?,
-            sig(
-                meter,
-                "receive",
-                sequence![meter; delegated(meter, strukt(meter, capability)?)?],
-                strukt(meter, capability)?,
-                C::Receive
-            )?
-        ];
-    }
-    Ok(())
 }

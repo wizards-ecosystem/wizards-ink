@@ -1,4 +1,5 @@
 use crate::compiler_control::CompilerError;
+use crate::compiler_control::budget::Budget;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::kind::NodeKind::{
     ClauseWord, ForeignClause, ForeignItem, ForeignMember, MemberClause,
@@ -17,7 +18,7 @@ pub(super) enum Boundary {
 /// The clauses of a binding function, which the contract requires one each of.
 pub(crate) const FN_CLAUSES: [&str; 4] = ["symbol", "returns", "callbacks", "reentrancy"];
 
-impl Parser<'_, '_, '_> {
+impl<M: Budget> Parser<'_, '_, M> {
     /// `binding name from "..."` or `component name from "..."`, the only places either word is spent.
     pub(super) fn foreign_head(&self, after_pub: usize) -> Result<Option<Boundary>, CompilerError> {
         let boundary = match (self.nth(after_pub)?, self.text_at(after_pub)?) {
