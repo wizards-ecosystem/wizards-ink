@@ -126,7 +126,7 @@ pub fn run_main_on(
             )),
         );
     }
-    launch_main(program, launch, driver, profile, native)
+    launch_main(program, launch, driver, profile, native, None).0
 }
 
 /// `fn main()` of a program already compiled, which a caller runs on many inputs without compiling it again.
@@ -142,7 +142,56 @@ pub fn run_compiled_main(
             crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
     }
-    launch_main(program, launch, driver, profile, None)
+    launch_main(program, launch, driver, profile, None, None).0
+}
+
+/// `fn main()` of a compiled program on the VM within `steps` instructions, and whether it reached that bound: the
+/// fuel an image nobody vouches for runs under.
+pub fn run_compiled_main_within(
+    program: &Program,
+    launch: &crate::authority::Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: crate::execution::ExecutionProfile,
+    steps: u64,
+) -> (crate::interp::RunOutcome, bool) {
+    if program.main.is_none() {
+        return (
+            crate::interp::finished(
+                driver,
+                crate::interp::RunOutcome::failed(
+                    "error: the program has no `fn main()`".to_string(),
+                ),
+            ),
+            false,
+        );
+    }
+    launch_main(program, launch, driver, profile, None, Some(steps))
+}
+
+/// `fn main()` of a compiled program on its native lowering.
+#[cfg(not(target_family = "wasm"))]
+pub fn run_compiled_main_native(
+    program: &Program,
+    native: &crate::native::NativeProgram,
+    launch: &crate::authority::Launch,
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    profile: crate::execution::ExecutionProfile,
+) -> crate::interp::RunOutcome {
+    if program.main.is_none() {
+        return crate::interp::finished(
+            driver,
+            crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
+        );
+    }
+    launch_main(
+        program,
+        launch,
+        driver,
+        profile,
+        Some(NativeTier { program, native }),
+        None,
+    )
+    .0
 }
 
 fn launch_main(
@@ -152,7 +201,8 @@ fn launch_main(
     profile: crate::execution::ExecutionProfile,
     #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
     #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
-) -> crate::interp::RunOutcome {
+    steps: Option<u64>,
+) -> (crate::interp::RunOutcome, bool) {
     let main = program.main.expect("a launched program has a `main`");
     let machine = match native {
         #[cfg(not(target_family = "wasm"))]
@@ -162,23 +212,36 @@ fn launch_main(
         None => Vm::start(program, driver, profile),
     };
     let prepared = machine.map(|mut vm| -> Result<_, String> {
+        if let Some(steps) = steps {
+            vm.bound_matrix(fault_matrix::MatrixOptions {
+                steps_per_phase: steps,
+                max_fault_cases: fault_matrix::MatrixOptions::DEFAULT_MAX_FAULT_CASES,
+                aggregate_steps_per_phase: fault_matrix::MatrixOptions::DEFAULT_AGGREGATE_STEPS,
+                max_report_bytes: fault_matrix::MatrixOptions::DEFAULT_REPORT_BYTES,
+            })?;
+        }
         #[cfg(not(target_family = "wasm"))]
         vm.link(launch)
             .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
         let args = crate::interp::entry_args(program.world.caps, main, launch);
-        Ok(vm.call_named_fn_with(main.function, args))
+        let result = vm.call_named_fn_with(main.function, args);
+        Ok((result, vm.matrix_refusal().is_some()))
     });
     match prepared {
-        Ok(Ok(result)) => crate::interp::main_outcome(
-            result,
-            &program.world,
-            &program.locations,
-            driver,
-            main.function,
+        Ok(Ok((result, exhausted))) => (
+            crate::interp::main_outcome(
+                result,
+                &program.world,
+                &program.locations,
+                driver,
+                main.function,
+            ),
+            exhausted,
         ),
-        Ok(Err(refusal)) => {
-            crate::interp::finished(driver, crate::interp::RunOutcome::failed(refusal))
-        }
+        Ok(Err(refusal)) => (
+            crate::interp::finished(driver, crate::interp::RunOutcome::failed(refusal)),
+            false,
+        ),
         Err(error) => {
             let outcome = match error {
                 crate::interp::ExecutionError::Configuration(error) => {
@@ -186,7 +249,7 @@ fn launch_main(
                 }
                 error => crate::interp::RunOutcome::failed(format!("error: {error}")),
             };
-            crate::interp::finished(driver, outcome)
+            (crate::interp::finished(driver, outcome), false)
         }
     }
 }

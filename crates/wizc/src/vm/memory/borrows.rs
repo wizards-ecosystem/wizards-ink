@@ -1,13 +1,12 @@
 use crate::vm::code::{
     Body, BodyId, Callee, DictionaryCallDecl, Mode as OperandMode, Op, Operand, OwnershipClass,
-    Reg, Writeback, local_operand, resume_plan,
+    Reg, Tables, Writeback, local_operand, resume_plan,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
 
-use super::Tables;
 use super::liveness::{Flow, body_flows, push_path, push_root};
-use super::releases::{consumes, in_range};
+use super::releases::in_range;
 
 pub(super) struct CallBorrows<'pass> {
     pub(super) flows: &'pass [Flow],
@@ -217,10 +216,7 @@ pub(super) fn borrow_projection_bases(
         }
         for (consumer, flow) in flows.iter().enumerate().skip(load + 1) {
             let op = body.code[consumer];
-            if entries[consumer]
-                || flow.defs.contains(&value)
-                || ends_owner_scan(op, flow, owner, tables)
-            {
+            if entries[consumer] || flow.defs.contains(&value) || ends_owner_scan(op, flow, owner) {
                 break;
             }
             if !flow.uses.contains(&value) {
@@ -268,7 +264,7 @@ fn borrowing_load(value: Reg, owner: Reg) -> Op {
     Op::Load(value, Operand::local(owner, OperandMode::Borrow))
 }
 
-fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg, tables: Tables<'_>) -> bool {
+fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg) -> bool {
     matches!(
         op,
         Op::Jump(_)
@@ -279,10 +275,6 @@ fn ends_owner_scan(op: Op, flow: &Flow, owner: Reg, tables: Tables<'_>) -> bool 
             | Op::IncrementInt(_, _)
             | Op::Return(_)
     ) || flow.defs.contains(&owner)
-        || consumes(op, owner, tables.captures)
-        || matches!(op, Op::IterElem(_, local_operand!(src, OperandMode::Move), _) if src == owner)
-        || matches!(op, Op::Cleanup(_, plan)
-            if tables.cleanups[plan as usize].entries.iter().any(|drop| drop.slot == owner))
 }
 
 fn projects_from(op: Op, value: Reg) -> bool {

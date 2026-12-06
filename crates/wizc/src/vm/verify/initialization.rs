@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::vm::code::{
-    Mode, Operand, Place, Writeback, binary, constant, local_operand, operand, unary,
-};
+use crate::vm::code::{Access, Mode, Operand, Place, Writeback, local_operand, operand};
 
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
@@ -288,11 +286,6 @@ impl State {
         changed
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
-    #[expect(
-        clippy::unnested_or_patterns,
-        reason = "an instruction family macro sits beside single instructions"
-    )]
     fn step(
         &mut self,
         context: &Context<'_>,
@@ -303,22 +296,9 @@ impl State {
         let Context { program, body, .. } = *context;
         let place_verdict = self.places(|places, slots| places.step(program, op, site, slots));
         match op {
-            constant!(dst) => self.write(dst),
-            Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => {
-                self.invalidate_cells();
-                self.write(dst);
-            }
             Op::Assign(dst, local_operand!(src, Mode::Copy)) => {
                 self.read(src, site)?;
                 self.copy_into(dst, src, site)?;
-                self.write(dst);
-            }
-            unary!(dst, src)
-            | Op::Format(dst, src, _)
-            | Op::IsVariant(dst, src, _, _)
-            | Op::Some(dst, local_operand!(src, Mode::Copy))
-            | Op::IterLen(dst, src) => {
-                self.read(src, site)?;
                 self.write(dst);
             }
             Op::Assign(dst, local_operand!(src, Mode::Move)) => {
@@ -327,17 +307,9 @@ impl State {
                 let provenance = self.transfer(src, site)?;
                 self.assign(dst, borrowed, provenance, site)?;
             }
-            Op::Some(dst, local_operand!(src, Mode::Move)) => {
-                self.take(src, site)?;
-                self.write(dst);
-            }
-            Op::Release(reg) => self.release(reg),
             Op::Decompose(dst, operand!(root, 0, Mode::Move), _) => {
-                self.root(root, site)?;
                 match root {
-                    Root::Local(src) => {
-                        self.take(src, site)?;
-                    }
+                    Root::Local(src) => self.take(src, site)?,
                     Root::Capture(_) => self.invalidate_cells(),
                 }
                 self.write(dst);
@@ -350,29 +322,9 @@ impl State {
                 Place { root, path: 0 },
                 local_operand!(src, mode @ (Mode::Copy | Mode::Move)),
             ) => self.store_local(body, root, src, mode, site)?,
-            binary!(dst, left, right)
-            | Op::IterElem(dst, local_operand!(left, Mode::Copy), right) => {
-                self.read(left, site)?;
-                self.read(right, site)?;
-                self.write(dst);
-            }
-            Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Panic(reg) => {
-                self.read(reg, site)?;
-            }
             Op::Return(reg) => {
                 self.read(reg, site)?;
                 self.slot(reg).returned(summary, site)?;
-            }
-            Op::Spawn(dst, closure) | Op::Supervise(dst, closure, None) => {
-                self.take(closure, site)?;
-                self.invalidate_cells();
-                self.write(dst);
-            }
-            Op::Supervise(dst, closure, Some(policy)) => {
-                self.take(closure, site)?;
-                self.take(policy, site)?;
-                self.invalidate_cells();
-                self.write(dst);
             }
             Op::IterElem(dst, local_operand!(src, Mode::Move), index) => {
                 self.read(index, site)?;
@@ -380,43 +332,8 @@ impl State {
                 self.invalidate(src);
                 self.write(dst);
             }
-            Op::IncrementInt(reg, _) => {
-                self.read(reg, site)?;
-                self.write(reg);
-                self.invalidate_cells();
-            }
-            Op::JumpIfIntGe(left, right, _) => {
-                self.read(left, site)?;
-                self.read(right, site)?;
-            }
-            Op::IterAdvance(dst, src) => {
-                self.read(dst, site)?;
-                self.read(src, site)?;
-                self.write(dst);
-            }
             Op::Cleanup(scratch, plan) => {
                 self.cleanup(program, body, scratch, plan, site, summary)?;
-            }
-            Op::List(dst, start, count) | Op::Tuple(dst, start, count) => {
-                for reg in start..start + count {
-                    self.take(reg, site)?;
-                }
-                self.write(dst);
-            }
-            Op::MapLit(dst, start, pairs, cleanup_displaced) => {
-                for reg in start..start + pairs * 2 {
-                    self.take(reg, site)?;
-                }
-                if cleanup_displaced {
-                    self.invalidate_cells();
-                }
-                self.write(dst);
-            }
-            Op::Concat(dst, start, count) => {
-                for reg in start..start + count {
-                    self.read(reg, site)?;
-                }
-                self.write(dst);
             }
             Op::Closure(dst, _, captures) => {
                 for &capture in &program.captures[captures as usize] {
@@ -455,20 +372,23 @@ impl State {
                     self.call(context, callee, (start, count), writebacks, site, summary)?;
                 self.assign(dst, false, returned, site)?;
             }
-            Op::ScopeExit => self.invalidate_cells(),
-            Op::Jump(target) | Op::BackEdge(target) => {
-                if Some(target) <= site.pc {
+            _ => {
+                for (reg, access) in op.effects(program.tables()).accesses {
+                    match access {
+                        Access::Read(_) | Access::Inspect => self.read(reg, site)?,
+                        Access::Take(_) => self.take(reg, site)?,
+                        Access::Update(_) => {
+                            self.read(reg, site)?;
+                            self.write(reg);
+                        }
+                        Access::Write => self.write(reg),
+                        Access::Drop | Access::Clobber => self.release(reg),
+                    }
+                }
+                if other_code_runs(op, site) {
                     self.invalidate_cells();
                 }
             }
-            Op::ScopeEnter | Op::Unreachable => {}
-            Op::Assign(..)
-            | Op::Store(..)
-            | Op::WritePath(..)
-            | Op::Decompose(..)
-            | Op::ReadPath(..)
-            | Op::Some(..)
-            | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         place_verdict
     }
@@ -714,6 +634,21 @@ impl State {
         }
         self.invalidate_cells();
         Ok(returned)
+    }
+}
+
+/// Code that may write a shared cell can run during these: a body, a task, a loop's next round.
+fn other_code_runs(op: Op, site: CodeLocation) -> bool {
+    match op {
+        Op::ConstRef(..)
+        | Op::CallDefault(..)
+        | Op::Spawn(..)
+        | Op::Supervise(..)
+        | Op::IncrementInt(..)
+        | Op::ScopeExit
+        | Op::MapLit(.., true) => true,
+        Op::Jump(target) | Op::BackEdge(target) => Some(target) <= site.pc,
+        _ => false,
     }
 }
 

@@ -20,7 +20,7 @@ use crate::vm::code::{
     CaptureStorage, CleanupDrop, CleanupPlan, Decomposition, DictionaryCallDecl,
     FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSiteId,
     FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass, ParamDecl, ParamMode,
-    Place, PlanKind, Program, Proj, Root, ScalarType, Writeback,
+    Place, PlanKind, Program, Proj, Reg, Root, ScalarType, Writeback, instructions,
 };
 
 use super::{
@@ -29,6 +29,54 @@ use super::{
 };
 
 type Read<T> = Result<T, ImageError>;
+
+trait Decode: Sized {
+    fn decode(reader: &mut Reader<'_>) -> Read<Self>;
+}
+
+macro_rules! decode_as {
+    ($($ty:ty => |$reader:ident| $read:expr;)*) => {
+        $(impl Decode for $ty {
+            fn decode($reader: &mut Reader<'_>) -> Read<Self> {
+                $read
+            }
+        })*
+    };
+}
+
+decode_as! {
+    u32 => |reader| reader.u32();
+    i64 => |reader| reader.i64();
+    f64 => |reader| reader.u64().map(f64::from_bits);
+    bool => |reader| reader.bool();
+    FnId => |reader| reader.u32().map(FnId);
+    StructId => |reader| reader.u32().map(StructId);
+    EnumId => |reader| reader.u32().map(EnumId);
+    ConstId => |reader| reader.u32().map(ConstId);
+    BodyId => |reader| reader.u32().map(BodyId);
+    BuiltinId => |reader| reader.builtin();
+    Operand => |reader| reader.operand();
+    Place => |reader| reader.place();
+    Root => |reader| reader.root();
+    Numeric => |reader| reader.numeric();
+    Callee => |reader| reader.callee();
+    OwnershipClass => |reader| reader.ownership();
+    Option<u32> => |reader| reader.option(Reader::u32);
+}
+
+macro_rules! read_op {
+    ($($(#[$doc:meta])* $code:literal $name:ident $(($($field:ident: $ty:ty),*))?,)*) => {
+        fn op(&mut self) -> Read<Op> {
+            Ok(match self.u8()? {
+                $($code => Op::$name $(($(<$ty as Decode>::decode(self)?),*))?,)*
+                _ => {
+                    self.at -= 1;
+                    return self.fail("a tag names a known variant");
+                }
+            })
+        }
+    };
+}
 
 struct Reader<'bytes> {
     bytes: &'bytes [u8],
@@ -900,182 +948,7 @@ impl Reader<'_> {
         })
     }
 
-    fn two(&mut self) -> Read<(u32, u32)> {
-        Ok((self.u32()?, self.u32()?))
-    }
-
-    fn three(&mut self) -> Read<(u32, u32, u32)> {
-        Ok((self.u32()?, self.u32()?, self.u32()?))
-    }
-
-    #[expect(clippy::too_many_lines, reason = "one arm per instruction")]
-    fn op(&mut self) -> Read<Op> {
-        Ok(match self.tag(76)? {
-            0 => Op::Int(self.u32()?, self.i64()?),
-            1 => Op::Float(self.u32()?, f64::from_bits(self.u64()?)),
-            2 => Op::Number(self.u32()?, self.u32()?),
-            3 => Op::Bool(self.u32()?, self.bool()?),
-            4 => Op::Str(self.u32()?, self.u32()?),
-            5 => Op::Unit(self.u32()?),
-            6 => Op::Assign(self.u32()?, self.operand()?),
-            7 => Op::Release(self.u32()?),
-            8 => Op::FnRef(self.u32()?, FnId(self.u32()?)),
-            9 => Op::BuiltinRef(self.u32()?, self.builtin()?),
-            10 => Op::StructCtorRef(self.u32()?, StructId(self.u32()?)),
-            11 => Op::VariantRef(self.u32()?, EnumId(self.u32()?), self.u32()?),
-            12 => Op::ConstRef(self.u32()?, ConstId(self.u32()?)),
-            13 => Op::Load(self.u32()?, self.operand()?),
-            14 => Op::Store(self.place()?, self.operand()?),
-            code @ (15..=19 | 26..=30 | 35..=40) => {
-                let (dst, left, right) = self.three()?;
-                match code {
-                    15 => Op::AddInt(dst, left, right),
-                    16 => Op::SubInt(dst, left, right),
-                    17 => Op::MulInt(dst, left, right),
-                    18 => Op::DivInt(dst, left, right),
-                    19 => Op::RemInt(dst, left, right),
-                    26 => Op::AddFloat(dst, left, right),
-                    27 => Op::SubFloat(dst, left, right),
-                    28 => Op::MulFloat(dst, left, right),
-                    29 => Op::DivFloat(dst, left, right),
-                    30 => Op::RemFloat(dst, left, right),
-                    35 => Op::Eq(dst, left, right),
-                    36 => Op::Ne(dst, left, right),
-                    37 => Op::Lt(dst, left, right),
-                    38 => Op::Le(dst, left, right),
-                    39 => Op::Gt(dst, left, right),
-                    _ => Op::Ge(dst, left, right),
-                }
-            }
-            code @ 20..=24 => {
-                let (dst, source) = self.two()?;
-                let value = self.i64()?;
-                match code {
-                    20 => Op::AddIntImm(dst, source, value),
-                    21 => Op::SubIntImm(dst, source, value),
-                    22 => Op::MulIntImm(dst, source, value),
-                    23 => Op::DivIntImm(dst, source, value),
-                    _ => Op::RemIntImm(dst, source, value),
-                }
-            }
-            25 => {
-                let (dst, source) = self.two()?;
-                Op::NegInt(dst, source)
-            }
-            31 => {
-                let (dst, source) = self.two()?;
-                Op::NegFloat(dst, source)
-            }
-            32 => {
-                let (dst, left, right) = self.three()?;
-                Op::Numeric(dst, left, right, self.numeric()?)
-            }
-            33 => {
-                let (dst, source) = self.two()?;
-                Op::NumericUnary(dst, source, self.numeric()?)
-            }
-            34 => {
-                let (dst, source) = self.two()?;
-                Op::Not(dst, source)
-            }
-            41 => Op::Jump(self.u32()?),
-            42 => {
-                let (reg, target) = self.two()?;
-                Op::JumpIfFalse(reg, target)
-            }
-            43 => {
-                let (reg, target) = self.two()?;
-                Op::JumpIfTrue(reg, target)
-            }
-            44 => {
-                let (left, right, target) = self.three()?;
-                Op::JumpIfIntGe(left, right, target)
-            }
-            45 => {
-                let (reg, target) = self.two()?;
-                Op::IncrementInt(reg, target)
-            }
-            46 => Op::Return(self.u32()?),
-            47 => {
-                let (scratch, plan) = self.two()?;
-                Op::Cleanup(scratch, plan)
-            }
-            48 => {
-                let (dst, start, count) = self.three()?;
-                Op::List(dst, start, count)
-            }
-            49 => {
-                let (dst, start, count) = self.three()?;
-                Op::Tuple(dst, start, count)
-            }
-            50 => Op::Set(self.u32()?),
-            51 => Op::Deque(self.u32()?),
-            52 => {
-                let (dst, start, pairs) = self.three()?;
-                Op::MapLit(dst, start, pairs, self.bool()?)
-            }
-            53 => {
-                let (dst, body, captures) = self.three()?;
-                Op::Closure(dst, BodyId(body), captures)
-            }
-            54 => Op::ReadPath(self.u32()?, self.operand()?),
-            55 => Op::WritePath(self.place()?, self.operand()?),
-            56 => {
-                let root = self.root()?;
-                let (path, tuple, source_path) = self.three()?;
-                Op::TupleWrite(root, path, tuple, source_path, self.ownership()?)
-            }
-            57 => Op::CheckPlace(self.root()?, self.u32()?),
-            58 => Op::Decompose(self.u32()?, self.operand()?, self.u32()?),
-            59 => {
-                let dst = self.u32()?;
-                let callee = self.callee()?;
-                let (start, count, writebacks) = self.three()?;
-                Op::Call(dst, callee, start, count, writebacks)
-            }
-            60 => {
-                let (dst, body) = self.two()?;
-                Op::CallDefault(dst, BodyId(body))
-            }
-            61 => {
-                let (dst, start, count) = self.three()?;
-                Op::Concat(dst, start, count)
-            }
-            62 => {
-                let (dst, source, spec) = self.three()?;
-                Op::Format(dst, source, spec)
-            }
-            63 => {
-                let (dst, source) = self.two()?;
-                let (id, variant) = self.two()?;
-                Op::IsVariant(dst, source, EnumId(id), variant)
-            }
-            64 => Op::Some(self.u32()?, self.operand()?),
-            65 => Op::None(self.u32()?),
-            66 => {
-                let (dst, source) = self.two()?;
-                Op::IterLen(dst, source)
-            }
-            67 => {
-                let (dst, source) = self.two()?;
-                Op::IterAdvance(dst, source)
-            }
-            68 => Op::IterElem(self.u32()?, self.operand()?, self.u32()?),
-            69 => Op::Panic(self.u32()?),
-            70 => Op::Unreachable,
-            71 => {
-                let (dst, source) = self.two()?;
-                Op::Spawn(dst, source)
-            }
-            72 => {
-                let (dst, closure) = self.two()?;
-                Op::Supervise(dst, closure, self.option(Reader::u32)?)
-            }
-            73 => Op::ScopeEnter,
-            74 => Op::ScopeExit,
-            _ => Op::BackEdge(self.u32()?),
-        })
-    }
+    instructions!(read_op);
 
     fn declaration(&mut self) -> Read<Declaration> {
         let name = self.str()?;

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use crate::numeric::{IntKind, NumKind, NumOp};
-use crate::vm::code::{Mode, Operand, ScalarType, local_place, unary};
+use crate::numeric::{IntKind, NumKind};
+use crate::vm::code::{Mode, Need, Operand, ScalarType, local_place};
 
 use super::{Body, Callee, CodeLocation, ExecutionError, Op, Program, Reg, Root, successors};
 
@@ -43,44 +43,17 @@ fn body(program: &Program, body: &Body, id: usize) -> Result<(), ExecutionError>
     Ok(())
 }
 
-#[expect(
-    clippy::unnested_or_patterns,
-    reason = "an instruction family macro sits beside single instructions"
-)]
 fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
     let mut watched = BTreeSet::new();
     for &op in &body.code {
+        for (reg, access) in op.effects(program.tables()).accesses {
+            if expected(access.need()).is_some() {
+                watched.insert(reg);
+            }
+        }
         match op {
-            Op::AddInt(_, left, right)
-            | Op::SubInt(_, left, right)
-            | Op::MulInt(_, left, right)
-            | Op::DivInt(_, left, right)
-            | Op::RemInt(_, left, right)
-            | Op::JumpIfIntGe(left, right, _)
-            | Op::AddFloat(_, left, right)
-            | Op::SubFloat(_, left, right)
-            | Op::MulFloat(_, left, right)
-            | Op::DivFloat(_, left, right)
-            | Op::RemFloat(_, left, right)
-            | Op::Numeric(_, left, right, _) => {
-                watched.extend([left, right]);
-            }
-            unary!(_, src)
-            | Op::IncrementInt(src, _)
-            | Op::IterAdvance(src, _)
-            | Op::IterElem(_, _, src)
-            | Op::JumpIfFalse(src, _)
-            | Op::JumpIfTrue(src, _) => {
-                watched.insert(src);
-            }
             Op::Return(src) if body.result_scalar.is_some() => {
                 watched.insert(src);
-            }
-            Op::Spawn(_, closure) | Op::Supervise(_, closure, None) => {
-                watched.insert(closure);
-            }
-            Op::Supervise(_, closure, Some(policy)) => {
-                watched.extend([closure, policy]);
             }
             Op::Assign(_, source)
             | Op::Load(_, source)
@@ -187,50 +160,12 @@ fn instruction(
             "a typed operation reads its pointwise representation",
         )
     };
+    for (reg, access) in body.code[pc].effects(program.tables()).accesses {
+        if let Some(mask) = expected(access.need()) {
+            require(reg, mask)?;
+        }
+    }
     match body.code[pc] {
-        Op::AddInt(_, left, right)
-        | Op::SubInt(_, left, right)
-        | Op::MulInt(_, left, right)
-        | Op::DivInt(_, left, right)
-        | Op::RemInt(_, left, right)
-        | Op::JumpIfIntGe(left, right, _) => {
-            require(left, INT)?;
-            require(right, INT)?;
-        }
-        Op::AddIntImm(_, src, _)
-        | Op::SubIntImm(_, src, _)
-        | Op::MulIntImm(_, src, _)
-        | Op::DivIntImm(_, src, _)
-        | Op::RemIntImm(_, src, _)
-        | Op::NegInt(_, src)
-        | Op::IncrementInt(src, _)
-        | Op::IterAdvance(src, _)
-        | Op::IterElem(_, _, src) => require(src, INT)?,
-        Op::AddFloat(_, left, right)
-        | Op::SubFloat(_, left, right)
-        | Op::MulFloat(_, left, right)
-        | Op::DivFloat(_, left, right)
-        | Op::RemFloat(_, left, right) => {
-            require(left, FLOAT)?;
-            require(right, FLOAT)?;
-        }
-        Op::NegFloat(_, src) => require(src, FLOAT)?,
-        Op::Numeric(_, left, right, numeric) => {
-            let operands = numeric_mask(numeric.kind);
-            require(left, operands)?;
-            if matches!(numeric.op, NumOp::Shl | NumOp::Shr) {
-                require(right, INT)?;
-            } else {
-                require(right, operands)?;
-            }
-        }
-        Op::NumericUnary(_, src, numeric) => require(src, numeric_mask(numeric.kind))?,
-        Op::Not(_, src) | Op::JumpIfFalse(src, _) | Op::JumpIfTrue(src, _) => require(src, BOOL)?,
-        Op::Spawn(_, closure) | Op::Supervise(_, closure, None) => require(closure, NONSCALAR)?,
-        Op::Supervise(_, closure, Some(policy)) => {
-            require(closure, NONSCALAR)?;
-            require(policy, NONSCALAR)?;
-        }
         Op::Return(src) => {
             if let Some(kind) = body.result_scalar {
                 require(src, scalar(kind))?;
@@ -347,6 +282,17 @@ fn scalar(kind: ScalarType) -> u32 {
         ScalarType::Unit => UNIT,
         ScalarType::Fixed(kind) => NUMERIC_BASE << kind as u32,
         ScalarType::Raw(kind) => NUMERIC_BASE << (IntKind::ALL.len() as u32 + kind as u32),
+    }
+}
+
+fn expected(need: Need) -> Option<u32> {
+    match need {
+        Need::Any => None,
+        Need::Int => Some(INT),
+        Need::Float => Some(FLOAT),
+        Need::Bool => Some(BOOL),
+        Need::Number(kind) => Some(numeric_mask(kind)),
+        Need::Boxed => Some(NONSCALAR),
     }
 }
 

@@ -3,14 +3,12 @@
 
 use crate::vm::code::{
     Body, FailureMetadata, FailureSiteId, Mode as OperandMode, Op, Operand, PlanKind, Reg, Root,
-    ScalarType,
+    ScalarType, Tables,
 };
-use crate::vm::code::{binary, call_window, constant, local_operand, local_place, unary};
+use crate::vm::code::{binary, constant, local_operand, local_place, unary};
 use crate::vm::verify;
 
-use super::Tables;
 use super::liveness::{Flow, body_flows, solve_liveness};
-use super::releases::{clears, consumes};
 
 const ROUNDS: usize = 8;
 
@@ -57,20 +55,7 @@ struct Facts {
 }
 
 fn round(body: &mut Body, tables: Tables<'_>) -> bool {
-    let mut flows = body_flows(body, tables);
-    // A call writes its whole window, a writeback parameter's register included, which the
-    // release planner's flows leave out because a call's window is a temporary run.
-    for (flow, &op) in flows.iter_mut().zip(&body.code) {
-        if let Op::Call(_, callee, start, count, _) = op {
-            for reg in start
-                ..start + call_window(tables.bound_calls, tables.dictionary_calls, callee, count)
-            {
-                if !flow.defs.contains(&reg) {
-                    flow.defs.push(reg);
-                }
-            }
-        }
-    }
+    let flows = body_flows(body, tables);
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
     let held = held_before(body, &flows, tables);
     let mut starts = vec![false; body.code.len() + 1];
@@ -582,6 +567,7 @@ fn held_before(body: &Body, flows: &[Flow], tables: Tables<'_>) -> Vec<Vec<Held>
 
 fn transfer(body: &Body, flows: &[Flow], tables: Tables<'_>, pc: usize, state: &mut [Held]) {
     let op = body.code[pc];
+    let effects = op.effects(tables);
     let copied = match op {
         Op::Assign(_, local_operand!(src, _)) | Op::Load(_, local_operand!(src, _)) => {
             Some(state[src as usize])
@@ -617,31 +603,14 @@ fn transfer(body: &Body, flows: &[Flow], tables: Tables<'_>, pc: usize, state: &
                 }
                 _ => Held::Unknown,
             }
+        } else if effects.empties(reg) {
+            Held::Nothing
         } else {
             match op {
                 Op::Store(local_place!(dst), _) if dst == reg => copied.unwrap_or(Held::Unknown),
-                Op::Load(_, local_operand!(src, OperandMode::Move)) if src == reg => Held::Nothing,
-                Op::Release(_) => Held::Nothing,
                 _ => Held::Unknown,
             }
         };
-    }
-    for &reg in &flows[pc].uses {
-        if plain(body, reg)
-            && !flows[pc].defs.contains(&reg)
-            && (consumes(op, reg, tables.captures) || clears(op, reg))
-        {
-            state[reg as usize] = Held::Nothing;
-        }
-    }
-    if let Op::Call(dst, callee, start, count, _) = op {
-        for reg in
-            start..start + call_window(tables.bound_calls, tables.dictionary_calls, callee, count)
-        {
-            if reg != dst && plain(body, reg) {
-                state[reg as usize] = Held::Nothing;
-            }
-        }
     }
 }
 

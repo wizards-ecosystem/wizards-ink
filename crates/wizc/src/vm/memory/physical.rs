@@ -1,16 +1,13 @@
 use std::collections::HashMap;
 
 use crate::vm::code::{
-    Body, BodyId, CaptureSrc, CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand,
-    OwnershipClass, Place, PlanKind, Program, Proj, Reg, Root, Writeback, local_operand,
-    local_place,
+    Body, BodyId, CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand, OwnershipClass,
+    Place, PlanKind, Program, Proj, Reg, Root, Writeback, local_operand, local_place,
 };
 
 use super::liveness::{Flow, body_flows, solve_liveness};
-use super::releases::{consumes, in_range};
-use super::{
-    Acquisition, OwnershipFlow, Tables, block_heads, block_range, forward_blocks, root_class,
-};
+use super::releases::in_range;
+use super::{Acquisition, OwnershipFlow, block_heads, block_range, forward_blocks, root_class};
 
 #[derive(Clone, PartialEq, Eq)]
 struct PhysicalOwner {
@@ -226,9 +223,7 @@ impl PhysicalState {
             _ => None,
         };
         let defs = &input.flows[pc].defs;
-        self.temps.retain(|temp| {
-            !consumes(op, temp.drop.slot, input.captures) && !defs.contains(&temp.drop.slot)
-        });
+        self.temps.retain(|temp| !defs.contains(&temp.drop.slot));
         if let Some((dst, mut temp)) = moved {
             temp.drop.slot = dst;
             self.temps.push(temp);
@@ -321,8 +316,8 @@ impl PhysicalState {
                 }
             }
             _ => {
-                self.owners
-                    .retain(|owner| !consumes(op, owner.drop.slot, input.captures));
+                let defs = &input.flows[pc].defs;
+                self.owners.retain(|owner| !defs.contains(&owner.drop.slot));
                 if let Some(dst) = op.assigned_reg() {
                     self.take(dst);
                     if result_class.is_linear() {
@@ -455,7 +450,6 @@ struct PhysicalInput<'body> {
     /// Per register, whether an owner there can hold a resource.
     resources: &'body [bool],
     paths: &'body [Vec<Proj>],
-    captures: &'body [Vec<CaptureSrc>],
     writebacks: &'body [Vec<Writeback>],
     cleanups: &'body [CleanupPlan],
     acquisitions: &'body HashMap<usize, Vec<Acquisition>>,
@@ -470,7 +464,6 @@ struct Disposition<'program> {
     held: &'program [bool],
     resources: &'program [bool],
     paths: &'program [Vec<Proj>],
-    captures: &'program [Vec<CaptureSrc>],
     writebacks: &'program mut Vec<Vec<Writeback>>,
     cleanups: &'program mut Vec<CleanupPlan>,
     plans: &'program mut HashMap<CleanupPlan, u32>,
@@ -488,7 +481,6 @@ impl Disposition<'_> {
             held: self.held,
             resources: self.resources,
             paths: self.paths,
-            captures: self.captures,
             writebacks: self.writebacks,
             cleanups: self.cleanups,
             acquisitions: self.acquisitions,
@@ -622,7 +614,7 @@ pub(in crate::vm) fn annotate_disposition(
         held_temps.entry(pc).or_default().push(reg);
     }
     let body = program.body(id);
-    let flows = body_flows(body, Tables::of(program));
+    let flows = body_flows(body, program.tables());
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
     let temps = Temps {
         held: &held_temps,
@@ -642,7 +634,6 @@ pub(in crate::vm) fn annotate_disposition(
         cleanups,
         writebacks,
         paths,
-        captures,
         ..
     } = program;
     let mut disposition = Disposition {
@@ -653,7 +644,6 @@ pub(in crate::vm) fn annotate_disposition(
         held,
         resources: &resources,
         paths,
-        captures,
         writebacks,
         cleanups,
         plans,
@@ -774,7 +764,6 @@ fn physical_block_states(
         held,
         resources,
         paths: &program.paths,
-        captures: &program.captures,
         writebacks: &program.writebacks,
         cleanups: &program.cleanups,
         acquisitions,

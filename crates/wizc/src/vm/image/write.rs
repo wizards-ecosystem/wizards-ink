@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId};
 use crate::check::MainAbi;
-use crate::check::types::BuiltinId;
+use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, StructId};
 use crate::check::world::{Close, STD_MODULES};
 use crate::execution::FailureSite;
 #[cfg(not(target_family = "wasm"))]
@@ -12,33 +12,118 @@ use crate::foreign::declaration::{Declaration, Function, Wit};
 use crate::numeric::{FloatKind, IntKind, NumKind, NumOp};
 use crate::span::Span;
 use crate::vm::code::{
-    Body, Callee, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata, FailureProbe,
+    Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata, FailureProbe,
     FailureProbePhase, FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass,
     ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root, ScalarType, Writeback,
+    instructions,
 };
 
-use super::{Catalogue, FIRST_LEVEL, FORMAT_VERSION, ImageError, MAGIC, MAX_IMAGE_BYTES};
+use super::{
+    Catalogue, FIRST_LEVEL, FORMAT_VERSION, Field, ImageError, MAGIC, MAX_IMAGE_BYTES, Site,
+};
+
+trait Encode {
+    fn encode(self, writer: &mut Writer);
+}
+
+macro_rules! encode_as {
+    ($($ty:ty => |$value:ident, $writer:ident| $write:expr;)*) => {
+        $(impl Encode for $ty {
+            fn encode(self, $writer: &mut Writer) {
+                let $value = self;
+                $write;
+            }
+        })*
+    };
+}
+
+encode_as! {
+    u32 => |value, writer| writer.u32(value);
+    i64 => |value, writer| writer.i64(value);
+    f64 => |value, writer| writer.u64(value.to_bits());
+    bool => |value, writer| writer.bool(value);
+    FnId => |value, writer| writer.u32(value.0);
+    StructId => |value, writer| writer.u32(value.0);
+    EnumId => |value, writer| writer.u32(value.0);
+    ConstId => |value, writer| writer.u32(value.0);
+    BodyId => |value, writer| writer.u32(value.0);
+    BuiltinId => |value, writer| writer.builtin(value);
+    Operand => |value, writer| writer.operand(value);
+    Place => |value, writer| writer.place(value);
+    Root => |value, writer| writer.root(value);
+    Numeric => |value, writer| writer.numeric(value);
+    Callee => |value, writer| writer.callee(value);
+    OwnershipClass => |value, writer| writer.ownership(value);
+    Option<u32> => |value, writer| writer.option(value.as_ref(), |writer, reg| writer.u32(*reg));
+}
+
+macro_rules! write_op {
+    ($($(#[$doc:meta])* $code:literal $name:ident $(($($field:ident: $ty:ty),*))?,)*) => {
+        fn op_fields(&mut self, op: Op) {
+            match op {
+                $(Op::$name $(($($field),*))? => {
+                    self.u8($code);
+                    $($(Encode::encode($field, self);)*)?
+                })*
+            }
+        }
+    };
+}
 
 struct Writer {
     bytes: Vec<u8>,
     /// The program's builtin to its index in the image's own builtin table.
     builtins: BTreeMap<u32, u32>,
+    /// Every fixed-width field written, when the caller asked for the image's structure.
+    fields: Option<Vec<Field>>,
+    /// The instruction being written: its first byte, and the next operand's index once its opcode is written.
+    instruction: Option<(usize, Option<(u8, u8)>)>,
+    counting: bool,
+    /// The part of the image being written, which names its counts and data.
+    part: &'static str,
 }
 
 pub(super) fn image(program: &Program, catalogue: &Catalogue) -> Result<Vec<u8>, ImageError> {
+    image_with(program, catalogue, None).map(|(bytes, _)| bytes)
+}
+
+pub(super) fn image_fields(
+    program: &Program,
+    catalogue: &Catalogue,
+) -> Result<(Vec<u8>, Vec<Field>), ImageError> {
+    image_with(program, catalogue, Some(Vec::new()))
+        .map(|(bytes, fields)| (bytes, fields.unwrap_or_default()))
+}
+
+fn image_with(
+    program: &Program,
+    catalogue: &Catalogue,
+    fields: Option<Vec<Field>>,
+) -> Result<(Vec<u8>, Option<Vec<Field>>), ImageError> {
     let mut writer = Writer {
         bytes: Vec::new(),
         builtins: BTreeMap::new(),
+        fields,
+        instruction: None,
+        counting: false,
+        part: "header",
     };
     writer.bytes.extend_from_slice(&MAGIC);
     writer.u32(FORMAT_VERSION);
     writer.str(FIRST_LEVEL);
+    writer.part = "builtins";
     writer.builtin_table(program, catalogue)?;
+    writer.part = "world";
     writer.world(program, catalogue)?;
+    writer.part = "bodies";
     writer.seq(&program.bodies, Writer::body);
+    writer.part = "fns";
     writer.fns(program)?;
+    writer.part = "tests";
     writer.seq(&program.tests, |writer, body| writer.u32(body.0));
+    writer.part = "consts";
     writer.seq(&program.consts, |writer, body| writer.u32(body.0));
+    writer.part = "main";
     writer.option(program.main.as_ref(), |writer, main| {
         writer.u32(main.function.0);
         writer.u8(match main.abi {
@@ -46,35 +131,30 @@ pub(super) fn image(program: &Program, catalogue: &Catalogue) -> Result<Vec<u8>,
             MainAbi::RootCaps => 1,
         });
     });
+    writer.part = "entry effects";
     writer.seq(&program.entry_effects, |writer, effect| writer.str(effect));
+    writer.part = "strings";
     writer.seq(&program.strings, |writer, text| writer.str(text));
+    writer.part = "numbers";
     writer.seq(&program.numbers, |writer, number| writer.number(*number));
+    writer.part = "specs";
     writer.seq(&program.specs, |writer, spec| writer.spec(*spec));
+    writer.part = "paths";
     writer.seq(&program.paths, |writer, path| {
         writer.seq(path, |writer, proj| writer.proj(*proj));
     });
+    writer.part = "captures";
     writer.seq(&program.captures, |writer, captures| {
         writer.seq(captures, |writer, capture| writer.capture_src(*capture));
     });
+    writer.part = "writebacks";
     writer.seq(&program.writebacks, |writer, writebacks| {
         writer.seq(writebacks, Writer::writeback);
     });
+    writer.part = "cleanups";
     writer.seq(&program.cleanups, Writer::cleanup);
-    writer.seq(&program.decompositions, |writer, decomposition| {
-        writer.u32(decomposition.nominal.0);
-        writer.seq(&decomposition.fields, |writer, class| {
-            writer.ownership(*class);
-        });
-    });
-    writer.seq(&program.dictionary_calls, |writer, call| {
-        writer.u32(call.function.0);
-        writer.seq(&call.params, |writer, param| writer.param(*param));
-    });
-    writer.seq(&program.bound_calls, |writer, call| {
-        writer.seq(&call.params, |writer, param| writer.param(*param));
-        writer.seq(&call.arms, |writer, arm| writer.u32(*arm));
-    });
-    writer.seq(&program.conformance_slots, |writer, slot| writer.u32(*slot));
+    writer.call_tables(program);
+    writer.part = "closures";
     let mut closures: Vec<_> = program.closure_bodies.iter().collect();
     closures.sort_unstable_by_key(|(key, _)| **key);
     writer.seq(&closures, |writer, ((module, site), body)| {
@@ -82,7 +162,9 @@ pub(super) fn image(program: &Program, catalogue: &Catalogue) -> Result<Vec<u8>,
         writer.closure_id(*site);
         writer.u32(body.0);
     });
+    writer.part = "foreign";
     writer.foreign(program);
+    writer.part = "locations";
     let locations: Vec<_> = program.locations.parts().collect();
     writer.seq(&locations, |writer, (path, source, shown)| {
         writer.str(path);
@@ -100,7 +182,7 @@ pub(super) fn image(program: &Program, catalogue: &Catalogue) -> Result<Vec<u8>,
             "the image is larger than the format allows",
         ));
     }
-    Ok(writer.bytes)
+    Ok((writer.bytes, writer.fields))
 }
 
 /// Every builtin the program can reach: by reference, by call, or as a resource's `close`.
@@ -122,6 +204,28 @@ fn used_builtins(program: &Program) -> BTreeSet<u32> {
 }
 
 impl Writer {
+    fn call_tables(&mut self, program: &Program) {
+        self.part = "decompositions";
+        self.seq(&program.decompositions, |writer, decomposition| {
+            writer.u32(decomposition.nominal.0);
+            writer.seq(&decomposition.fields, |writer, class| {
+                writer.ownership(*class);
+            });
+        });
+        self.part = "dictionary calls";
+        self.seq(&program.dictionary_calls, |writer, call| {
+            writer.u32(call.function.0);
+            writer.seq(&call.params, |writer, param| writer.param(*param));
+        });
+        self.part = "bound calls";
+        self.seq(&program.bound_calls, |writer, call| {
+            writer.seq(&call.params, |writer, param| writer.param(*param));
+            writer.seq(&call.arms, |writer, arm| writer.u32(*arm));
+        });
+        self.part = "conformance slots";
+        self.seq(&program.conformance_slots, |writer, slot| writer.u32(*slot));
+    }
+
     #[cfg(not(target_family = "wasm"))]
     fn foreign(&mut self, program: &Program) {
         self.seq(&program.components, |writer, site| {
@@ -142,19 +246,49 @@ impl Writer {
         self.len(0);
     }
 
+    fn record(&mut self, width: u8, first: u8) {
+        if self.fields.is_none() {
+            return;
+        }
+        let offset = self.bytes.len();
+        let site = match self.instruction {
+            Some((start, None)) if start == offset => {
+                self.instruction = Some((start, Some((first, 0))));
+                Site::Opcode
+            }
+            Some((start, Some((code, index)))) => {
+                self.instruction = Some((start, Some((code, index + 1))));
+                Site::Operand { code, index }
+            }
+            _ if self.counting => Site::Count(self.part),
+            _ => Site::Data(self.part),
+        };
+        if let Some(fields) = self.fields.as_mut() {
+            fields.push(Field {
+                offset,
+                width,
+                site,
+            });
+        }
+    }
+
     fn u8(&mut self, value: u8) {
+        self.record(1, value);
         self.bytes.push(value);
     }
 
     fn u32(&mut self, value: u32) {
+        self.record(4, 0);
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
     fn u64(&mut self, value: u64) {
+        self.record(8, 0);
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
     fn i64(&mut self, value: i64) {
+        self.record(8, 0);
         self.bytes.extend_from_slice(&value.to_le_bytes());
     }
 
@@ -163,7 +297,9 @@ impl Writer {
     }
 
     fn len(&mut self, len: usize) {
+        self.counting = true;
         self.u32(u32::try_from(len).expect("an in-memory table fits a u32 count"));
+        self.counting = false;
     }
 
     fn str(&mut self, text: &str) {
@@ -347,15 +483,22 @@ impl Writer {
     }
 
     fn body(&mut self, body: &Body) {
+        self.part = "body failure metadata";
         self.option(body.failure_metadata.as_ref(), Self::failure_metadata);
+        self.part = "body name";
         self.str(&body.name);
+        self.part = "body module";
         self.u32(body.module.0);
+        self.part = "body span";
         self.span(body.span);
+        self.part = "body site";
         self.option(body.site.as_ref(), |writer, (module, site)| {
             writer.u32(module.0);
             writer.closure_id(*site);
         });
+        self.part = "body params";
         self.seq(&body.params, |writer, param| writer.param(*param));
+        self.part = "body captures";
         self.seq(&body.captures, |writer, capture| {
             writer.u8(match capture.storage {
                 CaptureStorage::Cell => 0,
@@ -363,27 +506,47 @@ impl Writer {
             });
             writer.ownership(capture.ownership);
         });
+        self.part = "body registers";
         self.u32(body.registers);
+        self.part = "body persistent";
         self.u32(body.persistent);
+        self.part = "body scalar";
         self.seq(&body.scalar, |writer, scalar| writer.bool(*scalar));
+        self.part = "body scalar types";
         self.seq(&body.scalar_types, |writer, ty| writer.scalar_option(*ty));
+        self.part = "body scalar results";
         self.seq(&body.scalar_results, |writer, ty| writer.scalar_option(*ty));
+        self.part = "body block fields";
         self.seq(&body.block_fields, |writer, block| writer.bool(*block));
+        self.part = "body result scalar";
         self.scalar_option(body.result_scalar);
+        self.part = "body result ownership";
         self.seq(&body.result_ownership, |writer, class| {
             writer.ownership(*class);
         });
+        self.part = "body unwind";
         self.seq(&body.unwind, |writer, plan| writer.u32(*plan));
+        self.part = "body reuse capacity";
         self.u32(body.reuse_capacity);
+        self.part = "body cells";
         self.seq(&body.cells, |writer, cell| writer.u32(*cell));
+        self.part = "body code";
         self.seq(&body.code, |writer, op| writer.op(*op));
+        self.part = "body spans";
         self.seq(&body.spans, |writer, span| writer.span(*span));
+        self.part = "body retires argument";
         self.bool(body.retires_argument);
+        self.part = "body shadows";
         self.seq(&body.shadows, |writer, shadow| writer.u32(*shadow));
+        self.part = "body shadow start";
         self.u32(body.shadow_start);
+        self.part = "body shadow end";
         self.u32(body.shadow_end);
+        self.part = "body shadow cleanups";
         self.seq(&body.shadow_cleanups, |writer, plan| writer.u32(*plan));
+        self.part = "body holds copies";
         self.bool(body.holds_copies);
+        self.part = "body holds channels";
         self.bool(body.holds_channels);
     }
 
@@ -668,232 +831,13 @@ impl Writer {
         }
     }
 
-    fn regs(&mut self, regs: &[u32]) {
-        for &reg in regs {
-            self.u32(reg);
-        }
-    }
-
-    #[expect(clippy::too_many_lines, reason = "one arm per instruction")]
     fn op(&mut self, op: Op) {
-        match op {
-            Op::Int(dst, value) => {
-                self.u8(0);
-                self.u32(dst);
-                self.i64(value);
-            }
-            Op::Float(dst, value) => {
-                self.u8(1);
-                self.u32(dst);
-                self.u64(value.to_bits());
-            }
-            Op::Number(dst, index) => {
-                self.u8(2);
-                self.regs(&[dst, index]);
-            }
-            Op::Bool(dst, value) => {
-                self.u8(3);
-                self.u32(dst);
-                self.bool(value);
-            }
-            Op::Str(dst, index) => {
-                self.u8(4);
-                self.regs(&[dst, index]);
-            }
-            Op::Unit(dst) => {
-                self.u8(5);
-                self.u32(dst);
-            }
-            Op::Assign(dst, source) => {
-                self.u8(6);
-                self.u32(dst);
-                self.operand(source);
-            }
-            Op::Release(reg) => {
-                self.u8(7);
-                self.u32(reg);
-            }
-            Op::FnRef(dst, id) => {
-                self.u8(8);
-                self.regs(&[dst, id.0]);
-            }
-            Op::BuiltinRef(dst, id) => {
-                self.u8(9);
-                self.u32(dst);
-                self.builtin(id);
-            }
-            Op::StructCtorRef(dst, id) => {
-                self.u8(10);
-                self.regs(&[dst, id.0]);
-            }
-            Op::VariantRef(dst, id, variant) => {
-                self.u8(11);
-                self.regs(&[dst, id.0, variant]);
-            }
-            Op::ConstRef(dst, id) => {
-                self.u8(12);
-                self.regs(&[dst, id.0]);
-            }
-            Op::Load(dst, source) => {
-                self.u8(13);
-                self.u32(dst);
-                self.operand(source);
-            }
-            Op::Store(target, source) => {
-                self.u8(14);
-                self.place(target);
-                self.operand(source);
-            }
-            Op::AddInt(dst, left, right) => self.three(15, dst, left, right),
-            Op::SubInt(dst, left, right) => self.three(16, dst, left, right),
-            Op::MulInt(dst, left, right) => self.three(17, dst, left, right),
-            Op::DivInt(dst, left, right) => self.three(18, dst, left, right),
-            Op::RemInt(dst, left, right) => self.three(19, dst, left, right),
-            Op::AddIntImm(dst, source, value) => self.immediate(20, dst, source, value),
-            Op::SubIntImm(dst, source, value) => self.immediate(21, dst, source, value),
-            Op::MulIntImm(dst, source, value) => self.immediate(22, dst, source, value),
-            Op::DivIntImm(dst, source, value) => self.immediate(23, dst, source, value),
-            Op::RemIntImm(dst, source, value) => self.immediate(24, dst, source, value),
-            Op::NegInt(dst, source) => self.two(25, dst, source),
-            Op::AddFloat(dst, left, right) => self.three(26, dst, left, right),
-            Op::SubFloat(dst, left, right) => self.three(27, dst, left, right),
-            Op::MulFloat(dst, left, right) => self.three(28, dst, left, right),
-            Op::DivFloat(dst, left, right) => self.three(29, dst, left, right),
-            Op::RemFloat(dst, left, right) => self.three(30, dst, left, right),
-            Op::NegFloat(dst, source) => self.two(31, dst, source),
-            Op::Numeric(dst, left, right, numeric) => {
-                self.three(32, dst, left, right);
-                self.numeric(numeric);
-            }
-            Op::NumericUnary(dst, source, numeric) => {
-                self.two(33, dst, source);
-                self.numeric(numeric);
-            }
-            Op::Not(dst, source) => self.two(34, dst, source),
-            Op::Eq(dst, left, right) => self.three(35, dst, left, right),
-            Op::Ne(dst, left, right) => self.three(36, dst, left, right),
-            Op::Lt(dst, left, right) => self.three(37, dst, left, right),
-            Op::Le(dst, left, right) => self.three(38, dst, left, right),
-            Op::Gt(dst, left, right) => self.three(39, dst, left, right),
-            Op::Ge(dst, left, right) => self.three(40, dst, left, right),
-            Op::Jump(target) => {
-                self.u8(41);
-                self.u32(target);
-            }
-            Op::JumpIfFalse(reg, target) => self.two(42, reg, target),
-            Op::JumpIfTrue(reg, target) => self.two(43, reg, target),
-            Op::JumpIfIntGe(left, right, target) => self.three(44, left, right, target),
-            Op::IncrementInt(reg, target) => self.two(45, reg, target),
-            Op::Return(reg) => {
-                self.u8(46);
-                self.u32(reg);
-            }
-            Op::Cleanup(scratch, plan) => self.two(47, scratch, plan),
-            Op::List(dst, start, count) => self.three(48, dst, start, count),
-            Op::Tuple(dst, start, count) => self.three(49, dst, start, count),
-            Op::Set(dst) => {
-                self.u8(50);
-                self.u32(dst);
-            }
-            Op::Deque(dst) => {
-                self.u8(51);
-                self.u32(dst);
-            }
-            Op::MapLit(dst, start, pairs, sorted) => {
-                self.three(52, dst, start, pairs);
-                self.bool(sorted);
-            }
-            Op::Closure(dst, body, captures) => self.three(53, dst, body.0, captures),
-            Op::ReadPath(dst, source) => {
-                self.u8(54);
-                self.u32(dst);
-                self.operand(source);
-            }
-            Op::WritePath(target, source) => {
-                self.u8(55);
-                self.place(target);
-                self.operand(source);
-            }
-            Op::TupleWrite(root, path, tuple, source_path, class) => {
-                self.u8(56);
-                self.root(root);
-                self.regs(&[path, tuple, source_path]);
-                self.ownership(class);
-            }
-            Op::CheckPlace(root, path) => {
-                self.u8(57);
-                self.root(root);
-                self.u32(path);
-            }
-            Op::Decompose(dst, source, declaration) => {
-                self.u8(58);
-                self.u32(dst);
-                self.operand(source);
-                self.u32(declaration);
-            }
-            Op::Call(dst, callee, start, count, writebacks) => {
-                self.u8(59);
-                self.u32(dst);
-                self.callee(callee);
-                self.regs(&[start, count, writebacks]);
-            }
-            Op::CallDefault(dst, body) => self.two(60, dst, body.0),
-            Op::Concat(dst, start, count) => self.three(61, dst, start, count),
-            Op::Format(dst, source, spec) => self.three(62, dst, source, spec),
-            Op::IsVariant(dst, source, id, variant) => {
-                self.u8(63);
-                self.regs(&[dst, source, id.0, variant]);
-            }
-            Op::Some(dst, source) => {
-                self.u8(64);
-                self.u32(dst);
-                self.operand(source);
-            }
-            Op::None(dst) => {
-                self.u8(65);
-                self.u32(dst);
-            }
-            Op::IterLen(dst, source) => self.two(66, dst, source),
-            Op::IterAdvance(dst, source) => self.two(67, dst, source),
-            Op::IterElem(dst, source, index) => {
-                self.u8(68);
-                self.u32(dst);
-                self.operand(source);
-                self.u32(index);
-            }
-            Op::Panic(reg) => {
-                self.u8(69);
-                self.u32(reg);
-            }
-            Op::Unreachable => self.u8(70),
-            Op::Spawn(dst, source) => self.two(71, dst, source),
-            Op::Supervise(dst, closure, policy) => {
-                self.two(72, dst, closure);
-                self.option(policy.as_ref(), |writer, reg| writer.u32(*reg));
-            }
-            Op::ScopeEnter => self.u8(73),
-            Op::ScopeExit => self.u8(74),
-            Op::BackEdge(target) => {
-                self.u8(75);
-                self.u32(target);
-            }
-        }
+        self.instruction = Some((self.bytes.len(), None));
+        self.op_fields(op);
+        self.instruction = None;
     }
 
-    fn two(&mut self, code: u8, first: u32, second: u32) {
-        self.u8(code);
-        self.regs(&[first, second]);
-    }
-
-    fn three(&mut self, code: u8, first: u32, second: u32, third: u32) {
-        self.u8(code);
-        self.regs(&[first, second, third]);
-    }
-
-    fn immediate(&mut self, code: u8, dst: u32, source: u32, value: i64) {
-        self.two(code, dst, source);
-        self.i64(value);
-    }
+    instructions!(write_op);
 
     #[cfg(not(target_family = "wasm"))]
     fn declaration(&mut self, declaration: &Declaration) {

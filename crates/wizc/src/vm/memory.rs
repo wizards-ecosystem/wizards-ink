@@ -19,13 +19,13 @@ use std::ops::Range;
 use crate::vm::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
 
 use super::code::{
-    Body, BodyId, BoundCallDecl, CaptureSrc, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass,
-    ParamMode, Program, Proj, Reg, Root, Writeback, shadow_in,
+    Body, BodyId, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj,
+    Reg, Root, Tables, shadow_in,
 };
 use super::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 use liveness::{body_flows, root_local, solve_liveness};
-use releases::{clears, consumes, insert_releases};
+use releases::insert_releases;
 use scalars::propagate_scalars;
 
 pub(crate) struct OwnershipFlow {
@@ -35,7 +35,7 @@ pub(crate) struct OwnershipFlow {
 
 impl OwnershipFlow {
     pub(crate) fn new(program: &Program, body: &Body) -> Self {
-        Self::of_tables(Tables::of(program), body)
+        Self::of_tables(program.tables(), body)
     }
 
     fn of_tables(tables: Tables<'_>, body: &Body) -> Self {
@@ -82,7 +82,7 @@ impl OwnershipFlow {
     }
 
     fn step(program: &Program, body: &Body, pc: usize, state: &mut [OwnershipClass]) {
-        Self::step_in(Tables::of(program), body, pc, state);
+        Self::step_in(program.tables(), body, pc, state);
     }
 
     fn walk_in(
@@ -123,14 +123,10 @@ impl OwnershipFlow {
                 .collect(),
             _ => Vec::new(),
         };
-        for reg in 0..state.len() as Reg {
-            if consumes(op, reg, program.captures) || clears(op, reg) {
+        let effects = op.effects(program);
+        for reg in effects.changes() {
+            if effects.empties(reg) {
                 state[reg as usize] = OwnershipClass::None;
-            }
-        }
-        if let Op::Cleanup(_, plan) = op {
-            for drop in &program.cleanups[plan as usize].entries {
-                state[drop.slot as usize] = OwnershipClass::None;
             }
         }
         if let Some(dst) = op.assigned_reg()
@@ -176,29 +172,6 @@ pub(super) struct Acquisition {
     pub(super) pc: usize,
     pub(super) reg: Reg,
     pub(super) binding: bool,
-}
-
-#[derive(Clone, Copy)]
-struct Tables<'program> {
-    paths: &'program [Vec<Proj>],
-    captures: &'program [Vec<CaptureSrc>],
-    cleanups: &'program [CleanupPlan],
-    writebacks: &'program [Vec<Writeback>],
-    bound_calls: &'program [BoundCallDecl],
-    dictionary_calls: &'program [DictionaryCallDecl],
-}
-
-impl<'program> Tables<'program> {
-    fn of(program: &'program Program) -> Self {
-        Self {
-            paths: &program.paths,
-            captures: &program.captures,
-            cleanups: &program.cleanups,
-            writebacks: &program.writebacks,
-            bound_calls: &program.bound_calls,
-            dictionary_calls: &program.dictionary_calls,
-        }
-    }
 }
 
 struct RetainedRegisters<'body> {
@@ -384,7 +357,7 @@ fn strengthen_inout_seating(program: &mut Program) {
     let mut replacements = Vec::new();
     for (body_index, body) in program.bodies.iter().enumerate() {
         let borrowed: Vec<_> = borrowed_roots(&body.code).collect();
-        let cleanup = plan_owned_registers(Tables::of(program), body);
+        let cleanup = plan_owned_registers(program.tables(), body);
         let flow = OwnershipFlow::new(program, body);
         flow.walk(program, body, |pc, classes| {
             let Op::Call(_, _, _, _, writebacks) = body.code[pc] else {

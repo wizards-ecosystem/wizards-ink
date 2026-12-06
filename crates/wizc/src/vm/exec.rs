@@ -364,15 +364,16 @@ impl Vm<'_> {
                     pc: Some(pc as u32),
                 });
             }
-            let shielded = self
-                .matrix_control
-                .as_ref()
-                .map(|_| self.cleanup_shielded());
             let matrix_refused = self
                 .matrix_control
                 .as_mut()
-                .zip(shielded)
-                .is_some_and(|(control, shielded)| !control.admit(shielded));
+                .is_some_and(|control| !control.spend())
+                && {
+                    let shielded = self.cleanup_shielded();
+                    self.matrix_control
+                        .as_mut()
+                        .is_some_and(|control| !control.admit_beyond(shielded))
+                };
             if matrix_refused {
                 return Err(self.raise_boxed(
                     module,

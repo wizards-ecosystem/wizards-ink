@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::vm::code::{Mode, Place, Writeback, binary, constant, local_operand, operand, unary};
+use crate::vm::code::{Access, Mode, Place, Writeback, local_operand, operand};
 
 use super::{Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Proj, Reg, Root};
 
@@ -125,10 +125,9 @@ impl Places {
         )
     }
 
-    #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
     #[expect(
-        clippy::unnested_or_patterns,
-        reason = "an instruction family macro sits beside single instructions"
+        clippy::too_many_lines,
+        reason = "one arm per instruction whose holes are its own"
     )]
     pub(super) fn step(
         &mut self,
@@ -141,36 +140,13 @@ impl Places {
             return Ok(());
         }
         match op {
-            constant!(dst) => self.overwrite(dst),
-            Op::ConstRef(dst, _) | Op::CallDefault(dst, _) => {
-                self.shared(slots, site)?;
-                self.overwrite(dst);
-            }
-            Op::Assign(dst, local_operand!(src, Mode::Copy)) => {
+            Op::Assign(dst, local_operand!(src, mode)) => {
                 let holes = self.get(Owner::Local(src));
+                if mode == Mode::Move {
+                    self.consume(src, slots);
+                }
                 self.define(dst, holes);
             }
-            Op::Assign(dst, local_operand!(src, Mode::Move)) => {
-                let holes = self.get(Owner::Local(src));
-                self.consume(src, slots);
-                self.define(dst, holes);
-            }
-            unary!(dst, src)
-            | Op::Format(dst, src, _)
-            | Op::Some(dst, local_operand!(src, Mode::Copy)) => {
-                self.read(Owner::Local(src), site)?;
-                self.overwrite(dst);
-            }
-            Op::Some(dst, local_operand!(src, Mode::Move)) => {
-                self.read(Owner::Local(src), site)?;
-                self.consume(src, slots);
-                self.overwrite(dst);
-            }
-            Op::IterLen(dst, src) | Op::IsVariant(dst, src, _, _) => {
-                self.shallow(Owner::Local(src), site)?;
-                self.overwrite(dst);
-            }
-            Op::Release(reg) => self.consume(reg, slots),
             Op::Decompose(dst, operand!(root, 0, Mode::Move), _) => {
                 self.read(root.into(), site)?;
                 if let Root::Local(src) = root {
@@ -209,19 +185,12 @@ impl Places {
                 };
                 self.define(dst, holes);
             }
-            Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Copy)) => {
+            Op::Store(Place { root, path: 0 }, local_operand!(src, mode)) => {
                 let holes = self.get(Owner::Local(src));
+                if mode == Mode::Move {
+                    self.consume(src, slots);
+                }
                 self.store(root, holes);
-            }
-            Op::Store(Place { root, path: 0 }, local_operand!(src, Mode::Move)) => {
-                let holes = self.get(Owner::Local(src));
-                self.consume(src, slots);
-                self.store(root, holes);
-            }
-            binary!(dst, left, right) => {
-                self.read(Owner::Local(left), site)?;
-                self.read(Owner::Local(right), site)?;
-                self.overwrite(dst);
             }
             Op::IterElem(dst, local_operand!(src, Mode::Copy), index) => {
                 self.read(Owner::Local(index), site)?;
@@ -233,18 +202,6 @@ impl Places {
                 self.read(Owner::Local(index), site)?;
                 let holes = self.iterate(src, index, site)?;
                 self.define(dst, holes);
-            }
-            Op::Jump(target) | Op::BackEdge(target) => {
-                if Some(target) <= site.pc {
-                    self.shared(slots, site)?;
-                }
-            }
-            Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) => {
-                self.read(Owner::Local(reg), site)?;
-            }
-            Op::JumpIfIntGe(left, right, _) => {
-                self.read(Owner::Local(left), site)?;
-                self.read(Owner::Local(right), site)?;
             }
             Op::IncrementInt(reg, _) => {
                 self.read(Owner::Local(reg), site)?;
@@ -261,24 +218,6 @@ impl Places {
                 self.owners.remove(&Owner::Local(dst));
                 self.index_changed(dst, |cursor, _| cursor);
             }
-            Op::Return(reg) | Op::Panic(reg) => {
-                self.read(Owner::Local(reg), site)?;
-                self.shared(slots, site)?;
-            }
-            Op::Spawn(dst, closure) | Op::Supervise(dst, closure, None) => {
-                self.read(Owner::Local(closure), site)?;
-                self.shared(slots, site)?;
-                self.overwrite(closure);
-                self.overwrite(dst);
-            }
-            Op::Supervise(dst, closure, Some(policy)) => {
-                self.read(Owner::Local(closure), site)?;
-                self.read(Owner::Local(policy), site)?;
-                self.shared(slots, site)?;
-                self.overwrite(closure);
-                self.overwrite(policy);
-                self.overwrite(dst);
-            }
             Op::Cleanup(scratch, plan) => {
                 let drops = &program.cleanups[plan as usize].entries;
                 for drop in drops {
@@ -288,23 +227,6 @@ impl Places {
                     self.overwrite(scratch);
                     self.shared(slots, site)?;
                 }
-            }
-            Op::List(dst, start, count) | Op::Tuple(dst, start, count) => {
-                self.take_window(start, count, site)?;
-                self.overwrite(dst);
-            }
-            Op::MapLit(dst, start, pairs, displaced) => {
-                self.take_window(start, pairs * 2, site)?;
-                if displaced {
-                    self.shared(slots, site)?;
-                }
-                self.overwrite(dst);
-            }
-            Op::Concat(dst, start, count) => {
-                for reg in start..start + count {
-                    self.read(Owner::Local(reg), site)?;
-                }
-                self.overwrite(dst);
             }
             Op::Closure(dst, _, captures) => {
                 for &capture in &program.captures[captures as usize] {
@@ -355,15 +277,33 @@ impl Places {
                 }
                 self.overwrite(dst);
             }
-            Op::ScopeEnter | Op::Unreachable => {}
-            Op::ScopeExit => self.shared(slots, site)?,
-            Op::Assign(..)
-            | Op::Store(..)
-            | Op::WritePath(..)
-            | Op::Decompose(..)
-            | Op::ReadPath(..)
-            | Op::Some(..)
-            | Op::IterElem(..) => unreachable!("verified operand domain"),
+            _ => {
+                let effects = op.effects(program.tables());
+                for &(reg, access) in &effects.accesses {
+                    match access {
+                        Access::Read(_) => self.read(Owner::Local(reg), site)?,
+                        Access::Inspect => self.shallow(Owner::Local(reg), site)?,
+                        Access::Take(_) => {
+                            self.read(Owner::Local(reg), site)?;
+                            self.consume(reg, slots);
+                        }
+                        Access::Update(_) => {
+                            self.read(Owner::Local(reg), site)?;
+                            self.overwrite(reg);
+                        }
+                        Access::Drop => self.consume(reg, slots),
+                        Access::Write | Access::Clobber => {}
+                    }
+                }
+                if leaves_the_frame(op, site) {
+                    self.shared(slots, site)?;
+                }
+                for &(reg, access) in &effects.accesses {
+                    if matches!(access, Access::Write | Access::Clobber) {
+                        self.overwrite(reg);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -522,19 +462,6 @@ impl Places {
         }
     }
 
-    fn take_window(
-        &mut self,
-        start: Reg,
-        count: u32,
-        site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
-        for reg in start..start + count {
-            self.read(Owner::Local(reg), site)?;
-            self.overwrite(reg);
-        }
-        Ok(())
-    }
-
     fn capture(
         &mut self,
         capture: CaptureSrc,
@@ -652,6 +579,22 @@ impl Places {
             self.owners.remove(&owner);
         }
         Ok(())
+    }
+}
+
+/// Other code can see this frame's shared cells and captures during these, or once it ends.
+fn leaves_the_frame(op: Op, site: CodeLocation) -> bool {
+    match op {
+        Op::ConstRef(..)
+        | Op::CallDefault(..)
+        | Op::Spawn(..)
+        | Op::Supervise(..)
+        | Op::Return(..)
+        | Op::Panic(..)
+        | Op::ScopeExit
+        | Op::MapLit(.., true) => true,
+        Op::Jump(target) | Op::BackEdge(target) => Some(target) <= site.pc,
+        _ => false,
     }
 }
 

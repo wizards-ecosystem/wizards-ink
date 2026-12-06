@@ -75,6 +75,29 @@ pub fn encode(program: &Program) -> Result<Vec<u8>, ImageError> {
     write::image(program, catalogue())
 }
 
+/// One fixed-width little-endian field of an image, as the encoder wrote it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Field {
+    pub offset: usize,
+    pub width: u8,
+    pub site: Site,
+}
+
+/// What a field is: an instruction's opcode or one of its operands, or a length or other datum of a named part.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Site {
+    Opcode,
+    Operand { code: u8, index: u8 },
+    Count(&'static str),
+    Data(&'static str),
+}
+
+/// The program's image bytes with every field the encoder wrote, so a tool can change one field and keep the
+/// image's framing.
+pub fn encode_fields(program: &Program) -> Result<(Vec<u8>, Vec<Field>), ImageError> {
+    write::image_fields(program, catalogue())
+}
+
 /// The program an image holds, after the WIR-M verifier accepts it.
 pub fn decode(bytes: &[u8]) -> Result<Program, ImageError> {
     let program = read::image(bytes, catalogue())?;

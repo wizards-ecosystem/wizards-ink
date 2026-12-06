@@ -430,11 +430,16 @@ impl Control {
         Ok(control)
     }
 
-    pub(super) fn admit(&mut self, shielded: bool) -> bool {
-        if self.refusal.is_none() && self.remaining > 0 {
+    pub(super) fn spend(&mut self) -> bool {
+        let ordinary = self.refusal.is_none() && self.remaining > 0;
+        if ordinary {
             self.remaining -= 1;
-            return true;
         }
+        ordinary
+    }
+
+    /// A step past the ordinary allowance runs only while cleanup shields it.
+    pub(super) fn admit_beyond(&mut self, shielded: bool) -> bool {
         let aggregate = self
             .aggregate_limit
             .filter(|_| self.ordinary_limit < self.limit);

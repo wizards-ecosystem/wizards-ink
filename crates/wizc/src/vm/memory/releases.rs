@@ -1,13 +1,13 @@
 use crate::span::Span;
 use crate::vm::code::{
-    Body, CaptureSrc, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg, Root,
-    local_operand, resume_plan,
+    Access, Body, Effects, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg, Root,
+    Tables, local_operand, resume_plan,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
 
 use super::liveness::{Flow, body_flows, solve_liveness};
-use super::{OwnershipFlow, Tables, block_heads, block_range, forward_blocks};
+use super::{OwnershipFlow, block_heads, block_range, forward_blocks};
 
 struct ReleasePlan {
     after: Vec<Vec<Reg>>,
@@ -56,50 +56,16 @@ pub(super) fn insert_releases(body: &mut Body, tables: Tables<'_>, unwound: &[Re
         return;
     }
     let mut flows = body_flows(body, tables);
-    use_borrowed_roots(body, &mut flows);
+    use_borrowed_roots(body, tables, &mut flows);
     let temporaries = use_planned_temporaries(body, tables, &mut flows);
     let (live_in, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
     let mut pinned = pinned_registers(body, unwound);
     for (pinned, temporary) in pinned.iter_mut().zip(&temporaries) {
         *pinned &= !temporary;
     }
-    let plan = plan_releases(
-        body,
-        tables.captures,
-        &flows,
-        (&live_in, &live_out),
-        &pinned,
-    );
+    let plan = plan_releases(body, tables, &flows, (&live_in, &live_out), &pinned);
     let layout = Layout::of(&plan);
     splice_releases(body, &plan, &layout);
-}
-
-pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
-    match op {
-        Op::Assign(_, local_operand!(src, OperandMode::Move))
-        | Op::Store(Place { root: _, path: 0 }, local_operand!(src, OperandMode::Move))
-        | Op::ReadPath(_, local_operand!(src, OperandMode::Move))
-        | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move))
-        | Op::Some(_, local_operand!(src, OperandMode::Move))
-        | Op::Load(_, local_operand!(src, OperandMode::Move))
-        | Op::Decompose(_, local_operand!(src, OperandMode::Move), _)
-        | Op::Spawn(_, src) => src == reg,
-        Op::Supervise(_, src, policy) => src == reg || policy == Some(reg),
-        Op::List(_, start, count) | Op::Tuple(_, start, count) | Op::Call(_, _, start, count, _) => in_range(reg, start, count),
-        Op::MapLit(_, start, count, _) => in_range(reg, start, count * 2),
-        Op::Closure(_, _, capture) => captures[capture as usize]
-            .iter()
-            .any(|source| matches!(source, CaptureSrc::Snapshot(local_operand!(source, OperandMode::Move)) if *source == reg)),
-        _ => false,
-    }
-}
-
-pub(super) fn clears(op: Op, reg: Reg) -> bool {
-    match op {
-        Op::Load(dst, local_operand!(src, OperandMode::Move)) => src == reg && dst != reg,
-        Op::Release(cleared) => cleared == reg,
-        _ => false,
-    }
 }
 
 pub(super) fn in_range(reg: Reg, start: Reg, count: u32) -> bool {
@@ -163,9 +129,9 @@ fn use_planned_temporaries(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) 
 /// A register that holds a borrow reads its root wherever it is read, so the root lives exactly as
 /// long as something borrows it, and a temporary register is not kept for the rest of its body
 /// because it was borrowed once ([ADR-0209]).
-fn use_borrowed_roots(body: &Body, flows: &mut [Flow]) {
+fn use_borrowed_roots(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) {
     let registers = body.registers as usize;
-    let step = |pc: usize, flow: &Flow, roots: &mut Vec<Vec<Reg>>| {
+    let step = |pc: usize, roots: &mut Vec<Vec<Reg>>| {
         let moved = match body.code[pc] {
             Op::Assign(dst, local_operand!(src, OperandMode::Move))
             | Op::Load(dst, local_operand!(src, OperandMode::Move))
@@ -185,8 +151,11 @@ fn use_borrowed_roots(body: &Body, flows: &mut [Flow]) {
             }
             _ => None,
         };
-        for &reg in &flow.defs {
-            roots[reg as usize].clear();
+        // A value changed in place keeps what it borrows; a replaced or emptied one does not.
+        for (reg, access) in body.code[pc].effects(tables).accesses {
+            if access.changes() && !matches!(access, Access::Update(_)) {
+                roots[reg as usize].clear();
+            }
         }
         if let Some((dst, borrowed)) = moved {
             roots[dst as usize] = borrowed;
@@ -199,7 +168,7 @@ fn use_borrowed_roots(body: &Body, flows: &mut [Flow]) {
         vec![Vec::new(); registers],
         |_, pcs, roots: &mut Vec<Vec<Reg>>| {
             for pc in pcs {
-                step(pc, &flows[pc], roots);
+                step(pc, roots);
             }
         },
         |previous, incoming| {
@@ -225,7 +194,7 @@ fn use_borrowed_roots(body: &Body, flows: &mut [Flow]) {
                 .iter()
                 .flat_map(|&reg| roots[reg as usize].iter().copied())
                 .collect();
-            step(pc, &flows[pc], &mut roots);
+            step(pc, &mut roots);
             for root in read {
                 if !flows[pc].uses.contains(&root) {
                     flows[pc].uses.push(root);
@@ -237,7 +206,7 @@ fn use_borrowed_roots(body: &Body, flows: &mut [Flow]) {
 
 fn plan_releases(
     body: &Body,
-    captures: &[Vec<CaptureSrc>],
+    tables: Tables<'_>,
     flows: &[Flow],
     (live_in, live_out): (&[Vec<bool>], &[Vec<bool>]),
     pinned: &[bool],
@@ -273,7 +242,8 @@ fn plan_releases(
             | Op::Release(_)
             | Op::Cleanup(..) => {}
             op => {
-                after[pc] = residue_releases(op, &flows[pc], &live_out[pc], pinned, captures);
+                after[pc] =
+                    residue_releases(&op.effects(tables), &flows[pc], &live_out[pc], pinned);
             }
         }
     }
@@ -398,18 +368,16 @@ fn edge_releases(
 }
 
 fn residue_releases(
-    op: Op,
+    effects: &Effects,
     flow: &Flow,
     live_out: &[bool],
     pinned: &[bool],
-    captures: &[Vec<CaptureSrc>],
 ) -> Vec<Reg> {
     let mut releases = Vec::new();
     for &reg in &flow.uses {
         if !live_out[reg as usize]
             && !pinned[reg as usize]
             && !flow.defs.contains(&reg)
-            && !consumes(op, reg, captures)
             && !releases.contains(&reg)
         {
             releases.push(reg);
@@ -418,7 +386,7 @@ fn residue_releases(
     for &reg in &flow.defs {
         if !live_out[reg as usize]
             && !pinned[reg as usize]
-            && !clears(op, reg)
+            && !effects.empties(reg)
             && !releases.contains(&reg)
         {
             releases.push(reg);

@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::vm::code::{
-    BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj, binary,
-    constant, local_operand, operand, resume_plan, unary,
+    Access, BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj,
+    local_operand, operand, resume_plan,
 };
 
 use super::places::Cursor;
@@ -848,10 +848,9 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-#[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
 #[expect(
-    clippy::unnested_or_patterns,
-    reason = "an instruction family macro sits beside single instructions"
+    clippy::too_many_lines,
+    reason = "one arm per instruction whose ownership is its own"
 )]
 fn step(
     program: &Program,
@@ -964,45 +963,20 @@ fn step(
                 state.read(root, &program.paths[path as usize], site)?;
             }
         }
-        Op::Spawn(_, closure) | Op::Supervise(_, closure, None) => {
-            state.take(program, Root::Local(closure), &[], &[], site)?;
-        }
-        Op::Supervise(_, closure, Some(policy)) => {
-            state.take(program, Root::Local(closure), &[], &[], site)?;
-            state.take(program, Root::Local(policy), &[], &[], site)?;
-        }
-        Op::Concat(_, start, count) => {
-            for reg in start..start + count {
-                state.local(reg, site)?;
+        _ => {
+            for (reg, access) in op.effects(program.tables()).accesses {
+                match access {
+                    Access::Read(_) | Access::Update(_) => {
+                        state.local(reg, site)?;
+                    }
+                    Access::Inspect => site.require(state.locals[reg as usize].is_some(), READ)?,
+                    Access::Take(_) => {
+                        state.take(program, Root::Local(reg), &[], &[], site)?;
+                    }
+                    Access::Drop | Access::Write | Access::Clobber => {}
+                }
             }
         }
-        Op::IterLen(_, reg) | Op::IsVariant(_, reg, _, _) => {
-            site.require(state.locals[reg as usize].is_some(), READ)?;
-        }
-        Op::IterAdvance(index, reg) => {
-            state.local(index, site)?;
-            site.require(state.locals[reg as usize].is_some(), READ)?;
-        }
-        binary!(_, left, right) | Op::JumpIfIntGe(left, right, _) => {
-            state.local(left, site)?;
-            state.local(right, site)?;
-        }
-        Op::Format(_, reg, _)
-        | unary!(_, reg)
-        | Op::Panic(reg)
-        | Op::JumpIfFalse(reg, _)
-        | Op::JumpIfTrue(reg, _)
-        | Op::IncrementInt(reg, _) => {
-            state.local(reg, site)?;
-        }
-        constant!(_)
-        | Op::CallDefault(..)
-        | Op::ConstRef(..)
-        | Op::Jump(..)
-        | Op::BackEdge(..)
-        | Op::Unreachable
-        | Op::ScopeEnter
-        | Op::ScopeExit => {}
     }
     if let Some(dst) = op.assigned_reg() {
         state.assign(program, dst, produced, op, site)?;

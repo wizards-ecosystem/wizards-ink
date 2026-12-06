@@ -1,16 +1,7 @@
-mod kills;
-
-pub(super) use kills::kills;
-
-use crate::check::world::Builtin;
 use crate::vm::Program;
 use crate::vm::code::{
-    Body, Callee, CaptureSrc, Mode as OperandMode, Op, Place, Proj, Reg, Root, binary, constant,
-    local_operand, operand, unary,
+    Body, Mode as OperandMode, Op, Proj, Reg, Root, binary, constant, local_operand, operand, unary,
 };
-
-use super::registers::is_builtin;
-use kills::each_kill;
 
 /// States at block entries only; `replay` recomputes the states inside a block.
 pub(super) struct Fixpoint<D> {
@@ -307,10 +298,15 @@ pub(super) fn abnormal_cleanup_publication(
     Ok(publication)
 }
 
+/// Every register the instruction may change.
+pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
+    op.effects(program.tables()).changes().collect()
+}
+
 fn writes(op: Op, program: &Program, reg: Reg) -> bool {
-    let mut written = false;
-    each_kill(op, program, |killed| written |= killed == reg);
-    written
+    op.effects(program.tables())
+        .changes()
+        .any(|changed| changed == reg)
 }
 
 fn reaches_without(body: &Body, from: usize, target: usize, blocks: &dyn Fn(Op) -> bool) -> bool {
@@ -445,51 +441,19 @@ fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
     }
 }
 
+/// A register the instruction empties owns nothing after it; a writeback's root owns what the call delivers.
 fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) {
-    match op {
-        Op::Assign(_, local_operand!(src, OperandMode::Move))
-        | Op::Load(_, local_operand!(src, OperandMode::Move))
-        | Op::Store(_, local_operand!(src, OperandMode::Move))
-        | Op::Release(src)
-        | Op::Spawn(_, src)
-        | Op::Supervise(_, src, None)
-        | Op::Some(_, local_operand!(src, OperandMode::Move))
-        | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move)) => {
-            state[src as usize] = false;
+    let effects = op.effects(program.tables());
+    for reg in effects.changes() {
+        if effects.empties(reg) {
+            state[reg as usize] = false;
         }
-        Op::Supervise(_, closure, Some(policy)) => {
-            state[closure as usize] = false;
-            state[policy as usize] = false;
-        }
-        Op::List(_, start, count) | Op::Tuple(_, start, count) => {
-            for reg in start..start + count {
-                state[reg as usize] = false;
+    }
+    if let Op::Call(_, _, _, _, writebacks) = op {
+        for writeback in &program.writebacks[writebacks as usize] {
+            if let Root::Local(root) = writeback.source.place.root {
+                state[root as usize] = !body.scalar[root as usize];
             }
         }
-        Op::MapLit(_, start, pairs, _) => {
-            for reg in start..start + pairs * 2 {
-                state[reg as usize] = false;
-            }
-        }
-        Op::Closure(_, _, captures) => {
-            for source in &program.captures[captures as usize] {
-                if let CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Move)) = *source {
-                    state[reg as usize] = false;
-                }
-            }
-        }
-        Op::Call(_, Callee::Builtin(id), _, 1, 0) if is_builtin(program, id, Builtin::TaskJoin) => {
-        }
-        Op::Call(_, _, start, count, writebacks) => {
-            for reg in start..start + count {
-                state[reg as usize] = false;
-            }
-            for writeback in &program.writebacks[writebacks as usize] {
-                if let Root::Local(root) = writeback.source.place.root {
-                    state[root as usize] = !body.scalar[root as usize];
-                }
-            }
-        }
-        _ => {}
     }
 }
