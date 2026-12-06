@@ -24,6 +24,9 @@ pub fn refusal(code: String, path: String, at: Pos?, why: String) -> LoadError {
     LoadError(code, path, message)
 }
 
+/// Why bytes read from a file are not its text, as stage 0 says it on every host.
+pub let not_utf8 = "not UTF-8"
+
 /// A file-system failure as a diagnostic names it, by its kind and never by the host's message.
 pub fn reason(error: fs.Error) -> String {
     match error {
@@ -127,10 +130,6 @@ fn number(text: String) -> Int? {
         }
     }
     Some(value)
-}
-
-fn newer(left: Version, right: Version) -> Bool {
-    (left.major, left.minor, left.patch) > (right.major, right.minor, right.patch)
 }
 
 fn is_digit(byte: Uint8) -> Bool {
@@ -280,7 +279,7 @@ pub fn missing(fields: Fields, key: String) -> LoadError {
     )
 }
 
-pub fn kind(value: Value) -> String {
+fn kind(value: Value) -> String {
     match value {
         Text(_) => "a string"
         Flag(_) => "a boolean"
@@ -289,12 +288,12 @@ pub fn kind(value: Value) -> String {
     }
 }
 
-pub fn wrong(fields: Fields, found: Entry, wanted: String) -> LoadError {
+fn wrong(fields: Fields, found: Entry, wanted: String) -> LoadError {
     let why = "`{found.key}` in {fields.table} is {kind(found.value)}, not {wanted}"
     invalid(fields, found.value_at, why)
 }
 
-pub fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
+fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
     match toml.entry_of(fields.entries, key) {
         None => Ok(None)
         Some(found) => match found.value {
@@ -448,7 +447,7 @@ fn identity(path: String, package: Section) -> Result<(String, Version), LoadErr
         let why =
             "`{found}` is not a toolchain release: write `major.minor.patch`, with no prerelease"
         let needed = parse_version(found) ?? return Err(invalid(fields, at, why))
-        if newer(needed, release) {
+        if needed > release {
             let why =
                 "`{name}` needs toolchain {shown(needed)} or newer, and this is toolchain {toolchain}"
             return Err(refusal("toolchain-too-old", path, Some(at), why))

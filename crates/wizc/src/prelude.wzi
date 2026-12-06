@@ -229,7 +229,7 @@ pub fn inner<T>(wrapped: Desc<T>) -> T {
 
 pub fn filled<T>(count: Int, value: T) -> List<T> {
     if count < 0 {
-        panic("count {count} is negative")
+        panic("filled count {count} is negative")
     }
     var out = List<T>()
     for _ in 0..count {

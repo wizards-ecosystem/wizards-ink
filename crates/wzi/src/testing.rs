@@ -214,7 +214,8 @@ fn simulation_world(run: &TestRun) -> Result<SimulationWorld, Failure> {
     let Some(path) = run.simulation.as_ref() else {
         return Ok(SimulationWorld::default());
     };
-    std::fs::read_to_string(path)
+    std::fs::read(path)
+        .and_then(wizc::diagnostics::utf8)
         .map_err(|error| {
             format!(
                 "{}: {}",

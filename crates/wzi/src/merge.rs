@@ -8,7 +8,8 @@ use super::{Format, edit, fail};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
     let read = |path: &Path| {
-        std::fs::read_to_string(path)
+        std::fs::read(path)
+            .and_then(wizc::diagnostics::utf8)
             .map_err(|error| format!("{}: {}", path.display(), io_reason(&error)))
     };
     let sides = read(base).and_then(|base| {

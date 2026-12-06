@@ -231,7 +231,7 @@ pub(super) fn path_member(
 ) -> Result<Fetched, CompilerError> {
     let dir = project
         .open_path(relative)
-        .map_err(|error| store::unreadable(Path::new(relative), &error))?;
+        .map_err(|error| store::unreadable_package(Path::new(relative), &error))?;
     let files = store::read_tree(request, &dir, relative)?;
     let file = read_member(request, &files, relative, name, None)?;
     Ok(Fetched {

@@ -237,6 +237,10 @@ A primitive that panics says why in one line, naming the domain by its type name
 | `unwrap` on `Err(e)` | `unwrap on Err(...)`, with `e` shown as it shows inside a value, so a string is quoted |
 | `split` with an empty separator | `split separator must not be empty` |
 | `repeat` with a negative count | `repeat count -1 is negative` |
+| `filled(count, value)` with a negative count | `filled count -1 is negative` |
+| `date.days_in_month`, `date.weekday` or `date.to_unix` with a month outside `1..=12` | `month 13 is not in 1..=12` |
+| `date.weekday` or `date.to_unix` with a day its month does not have | `day 29 is not in 1..=28`, the month's length |
+| `date.to_unix` with an hour, minute or second outside the day | `hour 24 is not in 0..=23`, the field |
 | `random.int(low, high)` or `secrets.int(low, high)` with `low > high` | `random.int(6, 1) has its low bound above its high bound` (the function as called) |
 | `exit(n)` outside `0..=255` | `invalid exit code 256` |
 | `channel(n)` with a negative capacity | `channel capacity -1 is negative` |

@@ -137,7 +137,7 @@ impl LoadError {
             message: format!(
                 "cannot read {}: {}",
                 path.display(),
-                crate::diagnostics::io_reason(error)
+                crate::diagnostics::fs_reason(error)
             ),
         }
     }
@@ -149,7 +149,7 @@ impl LoadError {
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let path = identity::path_text_in(control, path)?;
-        let reason = crate::diagnostics::io_reason(error);
+        let reason = crate::diagnostics::fs_reason(error);
         let message = format_prepaid_text(control, format_args!("cannot read {path}: {reason}"))?;
         Self::finish(control, "cannot-read", path, message)
     }

@@ -7,7 +7,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::diagnostics::io_reason;
+use crate::diagnostics::{fs_reason, io_reason};
 use crate::sha256::sha256_hex;
 
 use super::digest::{portable, tree_digest};
@@ -32,7 +32,7 @@ pub struct Project {
 impl Project {
     pub fn ambient(root: &Path) -> Result<Self, CompilerError> {
         let dir = Dir::open_ambient_dir(root, ambient_authority())
-            .map_err(|error| unreadable(root, &error))?;
+            .map_err(|error| unreadable_package(root, &error))?;
         Ok(Self {
             dir,
             root: root.to_path_buf(),
@@ -49,7 +49,7 @@ impl Project {
                 ambient: true,
             })),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(unreadable(root, &error)),
+            Err(error) => Err(unreadable_package(root, &error)),
         }
     }
 
@@ -102,6 +102,16 @@ pub(super) fn unreadable(path: &Path, error: &io::Error) -> CompilerError {
         &path.display().to_string(),
         None,
         format_args!("cannot read: {}", io_reason(error)),
+    )
+}
+
+/// A package's own file or directory, which the Wizzy compiler's loader reads too.
+pub(super) fn unreadable_package(path: &Path, error: &io::Error) -> CompilerError {
+    refuse(
+        "cannot-read",
+        &path.display().to_string(),
+        None,
+        format_args!("cannot read: {}", fs_reason(error)),
     )
 }
 
@@ -306,7 +316,7 @@ fn check_names(files: &Files) -> Result<(), (String, String)> {
 }
 
 fn io_at(label: &str, error: &io::Error) -> CompilerError {
-    unreadable(Path::new(label), error)
+    unreadable_package(Path::new(label), error)
 }
 
 pub(super) fn digest_of(files: &Files) -> String {

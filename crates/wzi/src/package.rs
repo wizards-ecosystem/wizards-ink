@@ -415,7 +415,9 @@ fn signer(file: &Path) -> Result<Signer, Failure> {
         code: "invalid-key",
         message: format!("invalid-key: {}: {why}", file.display()),
     };
-    let text = std::fs::read_to_string(file).map_err(|error| invalid(&error.to_string()))?;
+    let text = std::fs::read(file)
+        .and_then(wizc::diagnostics::utf8)
+        .map_err(|error| invalid(&wizc::diagnostics::io_reason(&error).to_string()))?;
     Signer::parse(&text)
         .ok_or_else(|| invalid("a key file holds `ed25519-seed:` and the base64 of a 32-byte seed"))
 }
@@ -426,7 +428,8 @@ fn new_key(file: &Path) -> Result<String, Failure> {
         message: format!("cannot-write-key: {}: {why}", file.display()),
     };
     let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|error| failed(error.to_string()))?;
+    getrandom::fill(&mut seed)
+        .map_err(|_| failed("the system's random source failed".to_string()))?;
     let text = package::seed_text(&seed);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -435,7 +438,7 @@ fn new_key(file: &Path) -> Result<String, Failure> {
     options
         .open(file)
         .and_then(|mut out| out.write_all(text.as_bytes()))
-        .map_err(|error| failed(error.to_string()))?;
+        .map_err(|error| failed(wizc::diagnostics::io_reason(&error).to_string()))?;
     let signer = Signer::parse(&text).expect("a generated seed parses");
     Ok(signer.public())
 }

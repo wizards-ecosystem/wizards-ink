@@ -169,7 +169,8 @@ impl Registry {
         key: Option<String>,
     ) -> Result<Self, CompilerError> {
         let text = dir
-            .read_to_string(REGISTRY_FILE)
+            .read(REGISTRY_FILE)
+            .and_then(crate::diagnostics::utf8)
             .map_err(|error| unreadable(&Path::new(&label).join(REGISTRY_FILE), &error))?;
         let path = format!("{label}/{REGISTRY_FILE}");
         let doc = parse_doc(request, &path, &text)?;
@@ -312,7 +313,7 @@ impl Registry {
         Self::check_name(package)?;
         let relative = Self::index_path(package);
         let path = format!("{}/{relative}", self.label);
-        let text = match self.dir.read_to_string(&relative) {
+        let text = match self.dir.read(&relative).and_then(crate::diagnostics::utf8) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(unreadable(Path::new(&path), &error)),
@@ -469,7 +470,7 @@ impl Registry {
     ) -> Result<Option<Owners>, CompilerError> {
         let relative = format!("index/{package}/{OWNERS_FILE}");
         let path = format!("{}/{relative}", self.label);
-        let text = match self.dir.read_to_string(&relative) {
+        let text = match self.dir.read(&relative).and_then(crate::diagnostics::utf8) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(unreadable(Path::new(&path), &error)),
@@ -862,7 +863,8 @@ pub(super) fn publish(
     let label = package_dir.join(PACKAGE_FILE).display().to_string();
     let text = project
         .dir
-        .read_to_string(PACKAGE_FILE)
+        .read(PACKAGE_FILE)
+        .and_then(crate::diagnostics::utf8)
         .map_err(|error| unreadable(Path::new(&label), &error))?;
     let file = parse_package_file(request, &label, &text, false)?;
     let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;

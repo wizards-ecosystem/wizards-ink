@@ -1,0 +1,1 @@
+cannot-read: <repo>/crates/wizc/tests/programs/manifests/lock_not_utf8/wzi.lock: cannot read: not UTF-8

@@ -177,7 +177,10 @@ struct Workspaces {
 impl Workspaces {
     fn confined(root: &Path) -> std::io::Result<Self> {
         let root = wizc::project::ConfinedSourceRoot::open(root).map_err(|error| {
-            std::io::Error::other(format!("cannot confine to `{}`: {error}", root.display()))
+            wizc::diagnostics::raised(
+                std::io::ErrorKind::Other,
+                format!("cannot confine to `{}`: {error}", root.display()),
+            )
         })?;
         Ok(Self {
             open: Vec::new(),
@@ -195,10 +198,12 @@ impl Workspaces {
             request,
             arguments,
             |bytes| {
-                getrandom::fill(bytes).map_err(|error| {
+                getrandom::fill(bytes).map_err(|_| {
                     request_error(
                         request,
-                        format_args!("cannot create a workspace handle: {error}"),
+                        format_args!(
+                            "cannot create a workspace handle: the system's random source failed"
+                        ),
                     )
                 })
             },

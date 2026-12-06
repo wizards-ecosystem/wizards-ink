@@ -41,6 +41,14 @@ let codes =
 /// The facts an acknowledgment may cover, in the order stage 0 sorts them.
 let facts = ["declared", "inferred", "native", "provenance", "artifacts"]
 
+/// A reviewed fact, ordered as stage 0 sorts acknowledgments: package, version, fact, digest.
+struct Acknowledgment {
+    package: String
+    version: Version
+    fact: Int
+    digest: String
+}
+
 /// A trust row's library: its step, name and target, the key its rows are sorted by.
 struct Library {
     step: String
@@ -67,7 +75,7 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
     let _ = try inline_string(top, "toolchain", "version", start)
     let root = try inline_string(top, "root", "name", start)
     var packages = List<Row>()
-    var acknowledged: (String, Version, Int, String)? = None
+    var acknowledged: Acknowledgment? = None
     var steps = List<String>()
     var libraries = List<Library>()
     for section in doc.sections {
@@ -89,7 +97,7 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
         } else if row_name == "acknowledgment" {
             let held = try read_acknowledgment(path, section)
             if let Some(last) = acknowledged {
-                if order(last) >= order(held) {
+                if last >= held {
                     return Err(out_of_order(path, section))
                 }
             }
@@ -113,19 +121,9 @@ fn out_of_order(path: String, section: Section) -> LoadError {
     manifest.refusal(codes.invalid, path, Some(section.at), why)
 }
 
-/// An acknowledgment's sort key: its package, version, fact and digest.
-fn order(held: (String, Version, Int, String)) -> (String, Int, Int, Int, Int, String) {
-    let (package, version, fact, digest) = held
-    (package, version.major, version.minor, version.patch, fact, digest)
-}
-
-/// A package row's sort key: its name, its major, then a registry source before a path one.
-fn row_order(row: Row) -> (String, Int, Int, String) {
-    let (kind, place) = match row.source {
-        Registry(name) => (0, name)
-        Path(relative) => (1, relative)
-    }
-    (row.name, row.version.major, kind, place)
+/// A package row's sort key: its name, its major, then its source, a registry before a path.
+fn row_order(row: Row) -> (String, Int, Source) {
+    (row.name, row.version.major, row.source)
 }
 
 /// `key = { inner = "..." }` at the top level.
@@ -291,7 +289,7 @@ fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<(), Lo
 fn read_acknowledgment(
     path: String,
     section: Section,
-) -> Result<(String, Version, Int, String), LoadError> {
+) -> Result<Acknowledgment, LoadError> {
     let row = try manifest.closed(
         path,
         codes,
@@ -303,7 +301,7 @@ fn read_acknowledgment(
     let (package, _) = try manifest.required(row, "package")
     let version = try version_of(row)
     let (fact, at) = try manifest.required(row, "fact")
-    let rank =
+    let fact_rank =
         facts.index_of(fact)
             ?? return Err(
                 manifest.invalid(
@@ -316,7 +314,7 @@ fn read_acknowledgment(
     if !is_digest(digest) {
         return Err(manifest.invalid(row, digest_at, "`{digest}` is not a fact digest"))
     }
-    Ok((package, version, rank, digest))
+    Ok(Acknowledgment(package, version, fact: fact_rank, digest))
 }
 
 /// A `[[trust]]` row, answering the step it trusts.
@@ -391,10 +389,7 @@ fn check_libraries(
     libraries: List<Library>,
 ) -> Result<(), LoadError> {
     for at in 1..libraries.len() {
-        let before = libraries[at - 1]
-        let after = libraries[at]
-        if (before.step, before.library, before.triple)
-            >= (after.step, after.library, after.triple) {
+        if libraries[at - 1] >= libraries[at] {
             let why =
                 "libraries are out of order or repeated: run `wzi audit --trust` to rewrite the lock"
             return Err(manifest.refusal(codes.invalid, path, None, why))

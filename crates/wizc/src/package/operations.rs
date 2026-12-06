@@ -27,10 +27,10 @@ use crate::sha256::sha256_hex;
 pub(super) use super::schema::TOOLCHAIN;
 
 fn read_text(project: &Project, name: &str) -> Result<Option<String>, CompilerError> {
-    match project.dir.read_to_string(name) {
+    match project.dir.read(name).and_then(crate::diagnostics::utf8) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(store::unreadable(&project.root.join(name), &error)),
+        Err(error) => Err(store::unreadable_package(&project.root.join(name), &error)),
     }
 }
 

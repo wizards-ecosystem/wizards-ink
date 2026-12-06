@@ -653,7 +653,7 @@ impl Collector {
 
     pub fn json(&self) -> io::Result<Vec<u8>> {
         let mut output = BoundedOutput::new(self.limits.output_bytes);
-        serde_json::to_writer_pretty(&mut output, self).map_err(io::Error::other)?;
+        serde_json::to_writer_pretty(&mut output, self).map_err(io::Error::from)?;
         Ok(output.bytes)
     }
 
@@ -921,7 +921,10 @@ impl Write for BoundedOutput {
             .checked_add(bytes.len())
             .is_some_and(|total| total <= self.limit);
         if !admitted {
-            return Err(io::Error::other("observation output capacity exceeded"));
+            return Err(crate::diagnostics::raised(
+                io::ErrorKind::Other,
+                "observation output capacity exceeded",
+            ));
         }
         let needed = self.bytes.len() + bytes.len();
         if needed > self.bytes.capacity() {
@@ -933,7 +936,12 @@ impl Write for BoundedOutput {
                 .min(self.limit);
             self.bytes
                 .try_reserve_exact(capacity - self.bytes.len())
-                .map_err(|_| io::Error::other("observation output allocation refused"))?;
+                .map_err(|_| {
+                    crate::diagnostics::raised(
+                        io::ErrorKind::OutOfMemory,
+                        "observation output allocation refused",
+                    )
+                })?;
         }
         self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())

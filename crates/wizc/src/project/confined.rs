@@ -37,7 +37,10 @@ impl ConfinedSourceRoot {
         {
             return Err(LoadError::unreadable(
                 root,
-                &std::io::Error::other("the confinement root is not a directory"),
+                &crate::diagnostics::raised(
+                    std::io::ErrorKind::NotADirectory,
+                    "the confinement root is not a directory",
+                ),
             ));
         }
         Ok(Self { named, directory })
