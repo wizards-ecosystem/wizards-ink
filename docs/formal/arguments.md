@@ -362,8 +362,9 @@ argument and `v'` the result.
 - *File from a directory* (`open_read`, `open_write`, `open_append`, `create_new`,
   `create_private`): each needs the right it grants, `read` for `open_read` and `write` for the
   rest, and the file keeps `v`'s chain.
-- *`env.vars(caps)`*: the visible names are the root's `env` bound when one exists, and the
-  result is restricted unless the root holds `env` without a bound. *`env.only(v, names)`*: the
+- *`env.vars(caps)`*: the visible names are the root's `env` bound when one exists, none when
+  the root holds neither `env` nor an `env` bound, and the result is restricted unless the root
+  holds `env` without a bound. *`env.only(v, names)`*: the
   result sees `names ∩ visible(v)` and is restricted.
 - *`time.clock`, `random.source`, `io.console`, `secrets.source`*: the result has no content;
   using it still needs the effect, which T2 bounds by the root.

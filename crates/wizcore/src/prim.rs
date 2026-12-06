@@ -580,11 +580,12 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         }
         Prim::Mint(mint) => match (mint, next()) {
             (Mint::Vars, Value::Capability(Capability::Root(effects))) => {
-                if effects.iter().any(|effect| effect == "env") {
-                    done(Value::Capability(Capability::Vars(None)))
+                let seen = if effects.iter().any(|effect| effect == "env") {
+                    None
                 } else {
-                    Outcome::Undefined("env.vars of a root that holds no env and no env bound")
-                }
+                    Some(Rc::default())
+                };
+                done(Value::Capability(Capability::Vars(seen)))
             }
             (Mint::Console, Value::Capability(Capability::Root(_))) => {
                 done(Value::Capability(Capability::Console))

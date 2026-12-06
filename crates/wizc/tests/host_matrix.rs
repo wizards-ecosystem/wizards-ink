@@ -42,6 +42,9 @@ fn child(mode: &str) {
             let mut stderr = std::io::stderr();
             let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
             let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut driver);
+            if let Some(failure) = &outcome.failure {
+                eprint!("{failure}");
+            }
             std::process::exit(i32::from(outcome.code));
         }
         "interrupt-twice" => {
@@ -508,6 +511,10 @@ fn a_failed_final_flush_fails_the_run() {
         outcome.failure.as_deref(),
         Some("panic: write to standard output failed\n")
     );
+    assert_eq!(
+        outcome.failure_detail.map(|failed| failed.cause.kind()),
+        Some("panic")
+    );
 }
 
 const ENV_NAMES: &str = "import std.env\n\nfn main(caps: Caps) uses env, io {\n    let seen = env.names(env.only(env.vars(caps), [\"WZ_SEEN\", \"WZ_UNSEEN\"]))\n    print(\"{seen}\")\n}\n";
@@ -527,7 +534,13 @@ fn unnamed_variable() -> std::ffi::OsString {
 }
 
 fn env_names_leaves_out_a_name_that_is_not_unicode() {
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.env_clear();
+    // Windows needs its system root to load the libraries any process starts with.
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        child.env("SystemRoot", root);
+    }
+    let output = child
         .env(MODE, "env-names")
         .env("WZ_SEEN", "1")
         .env(unnamed_variable(), "1")

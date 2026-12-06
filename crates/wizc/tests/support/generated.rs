@@ -1559,7 +1559,14 @@ fn seen_on(front: &Front<'_>, native: Option<&wizc::native::NativeProgram>) -> S
 /// or unfinished machine is an answer of its own, so it shows as a disagreement and shrinks.
 #[cfg(not(target_family = "wasm"))]
 fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
-    let elaborated = elaborate::elaborate(front.checked, front.modules).ok()?;
+    let failed = |why: String| Some((Vec::new(), why, u8::MAX));
+    let elaborated = match elaborate::elaborate(front.checked, front.modules) {
+        Ok(elaborated) => elaborated,
+        Err(elaborate::Refusal::Outside(_)) => return None,
+        Err(elaborate::Refusal::Stuck(why)) => {
+            return failed(format!("the oracle's elaboration is stuck: {why}"));
+        }
+    };
     let profile = wizc::execution::ExecutionProfile::default();
     let input = wizcore::Input {
         limit: profile.max_call_depth(),
@@ -1573,7 +1580,6 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
         steps: 5_000_000,
         watch: false,
     };
-    let failed = |why: String| Some((Vec::new(), why, u8::MAX));
     match wizcore::run(&elaborated.program, &input, &mut world, budget) {
         Ok(run) => Some((run.stdout, run.stderr, run.exit)),
         Err(wizcore::Stop::Budget { steps }) => {

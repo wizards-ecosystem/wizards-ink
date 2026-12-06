@@ -1,0 +1,4 @@
+{"display_name":"ada","admin":true,"nickname":"countess","roles":[{"Reader":null},{"Writer":{"area":"docs"}},{"Pair":["x",false]}]}
+ada admin=true nickname=countess roles=reader, writer of docs, pair x false
+bo admin=false nickname=none roles=
+refused: `Editor` is not a variant of Role

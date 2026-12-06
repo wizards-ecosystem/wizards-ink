@@ -169,9 +169,13 @@ fn launch_main(
         Ok(vm.call_named_fn_with(main.function, args))
     });
     match prepared {
-        Ok(Ok(result)) => {
-            crate::interp::main_outcome(result, &program.world, &program.locations, driver)
-        }
+        Ok(Ok(result)) => crate::interp::main_outcome(
+            result,
+            &program.world,
+            &program.locations,
+            driver,
+            main.function,
+        ),
         Ok(Err(refusal)) => {
             crate::interp::finished(driver, crate::interp::RunOutcome::failed(refusal))
         }

@@ -15,7 +15,7 @@ pub(super) const WORKER_STACK: usize = 64 << 20;
 const LAWS: &str = "crates/wizc/tests/programs/laws/";
 
 // The run programs the full sweep judges, at least: raised when coverage grows, so it never erodes unnoticed.
-const JUDGED: usize = 374;
+const JUDGED: usize = 375;
 
 struct OracleTally {
     agreed: usize,
@@ -206,8 +206,11 @@ fn judge(
 ) -> Judgement {
     let elaborated = match elaborate::elaborate(&built.checked, &built.modules) {
         Ok(elaborated) => elaborated,
-        Err(elaborate::Outside(why)) => {
+        Err(elaborate::Refusal::Outside(why)) => {
             return Judgement::NotJudged(format!("outside its coverage: {why}"));
+        }
+        Err(elaborate::Refusal::Stuck(why)) => {
+            return Judgement::Fails(format!("the oracle's elaboration is stuck: {why}"));
         }
     };
     let input = wizcore::Input {

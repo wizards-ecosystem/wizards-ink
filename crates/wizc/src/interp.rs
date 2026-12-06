@@ -11,7 +11,7 @@ use std::io::Write;
 
 use crate::ast;
 use crate::authority::Launch;
-use crate::check::types::{ModuleId, StructId};
+use crate::check::types::{FnId, ModuleId, StructId};
 use crate::check::{Checked, MainAbi, MainEntry};
 use crate::execution::{
     ConfigurationError, ExecutionProfile, FailureCause, FailureSite, ResourceLimit,
@@ -326,7 +326,13 @@ pub fn run_main_with_profile(
         Signal::Panic(panic) => Box::new(panic),
         _ => unreachable!("only panics escape a top-level call"),
     });
-    main_outcome(result, &RunWorld::of(&checked.world), units, driver)
+    main_outcome(
+        result,
+        &RunWorld::of(&checked.world),
+        units,
+        driver,
+        main.function,
+    )
 }
 
 /// What the checked entry ABI takes, the only place a `Caps` is made.
@@ -361,6 +367,7 @@ pub(super) fn main_outcome(
     world: &RunWorld,
     units: &(impl Locate + ?Sized),
     driver: &mut dyn crate::runtime::RuntimeDriver,
+    main: FnId,
 ) -> RunOutcome {
     let outcome = match result {
         Ok(Value::Enum(payload)) if payload.id() == world.result.0 && payload.variant() == 1 => {
@@ -398,26 +405,37 @@ pub(super) fn main_outcome(
             }
         }
     };
-    finished(driver, outcome)
-}
-
-/// A run's outcome once its driver has finished: a final flush that fails, as any failed write does, fails a run
-/// that had succeeded.
-pub(super) fn finished(
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    outcome: RunOutcome,
-) -> RunOutcome {
     match driver.finish() {
         Err(_) if outcome.code == 0 => {
+            let entry = &world.fns[main.0 as usize];
+            let mut failed = Panic::new(
+                builtins::STDOUT_FAILED.to_string(),
+                FailureCause::Panic,
+                entry.module,
+                entry.span,
+                Vec::new(),
+            );
+            failed.suppressed.extend(outcome.failure_detail);
             let flush = format!("panic: {}\n", builtins::STDOUT_FAILED);
             RunOutcome {
                 code: 1,
                 failure: Some(outcome.failure.unwrap_or_default() + &flush),
+                failure_detail: Some(failed),
                 ..outcome
             }
         }
         _ => outcome,
     }
+}
+
+/// A run that failed before its entry returned: the driver finishes, and a failed final flush adds nothing to a
+/// failure already reported with status 1.
+pub(super) fn finished(
+    driver: &mut dyn crate::runtime::RuntimeDriver,
+    outcome: RunOutcome,
+) -> RunOutcome {
+    let _ = driver.finish();
+    outcome
 }
 
 pub(super) fn validate_execution(

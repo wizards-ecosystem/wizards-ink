@@ -8,9 +8,10 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprId, ExprKind, PatId, PatKind, StmtKind, StrPart};
-use wizc::check::traits::Trait;
-use wizc::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
-use wizc::check::world::{Builtin, CapOp, Close, DELEGATED, STD_MODULES, World};
+use wizc::check::types::{ConstId, EnumId, FnId, InterfaceId, MAX_TYPE_NODES, ModuleId, StructId, Ty};
+use wizc::check::world::{
+    BoundWitness, Builtin, CapOp, Close, ConformanceInfo, DELEGATED, ParamSig, STD_MODULES, World,
+};
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
@@ -26,19 +27,28 @@ use wizcore::term::{
 };
 use wizcore::value::{Value, Width};
 
-/// A construct or primitive the oracle does not cover yet, by name.
+/// Why a checked program has no Core terms here: a construct or primitive the oracle does not cover yet,
+/// or a rule of section 4 that has no answer for a program the checker accepted, a counterexample.
 #[derive(Debug)]
-pub(super) struct Outside(pub(super) String);
+pub(super) enum Refusal {
+    Outside(String),
+    Stuck(String),
+}
 
 pub(super) struct Elaborated {
     pub(super) program: Program,
     pub(super) fired: BTreeSet<Rule>,
 }
 
-type Done<V> = Result<V, Outside>;
+type Done<V> = Result<V, Refusal>;
+type Instances = Vec<(Rc<[Ty]>, u32)>;
 
 fn outside<V>(what: impl Into<String>) -> Done<V> {
-    Err(Outside(what.into()))
+    Err(Refusal::Outside(what.into()))
+}
+
+fn stuck<V>(what: impl Into<String>) -> Done<V> {
+    Err(Refusal::Stuck(what.into()))
 }
 
 fn term(term: Term) -> T {
@@ -55,27 +65,36 @@ enum DataKey {
     Enum(EnumId),
 }
 
-enum Job {
-    Function(FnId, u32),
+/// `[E-PROGRAM]`'s typed instance a body belongs to: its function's closed type arguments, and the
+/// interface bounds they meet, which its requirement calls name. A closure is in its function's instance.
+#[derive(Clone)]
+struct Instance<'checked> {
+    theta: Rc<[Ty]>,
+    witnesses: &'checked [BoundWitness],
+}
+
+enum Job<'checked> {
+    Function(FnId, Rc<[Ty]>, u32),
     Closure {
         module: ModuleId,
         expr: ExprId,
-        generics: Rc<[bool]>,
+        instance: Instance<'checked>,
         code: u32,
         captures: Vec<Option<Ty>>,
         thunk: bool,
     },
 }
 
-/// One body being elaborated: its module's tables, the resource bits of its type parameters,
-/// the next slot free for elaboration's own owners, and the result `try` returns into. A closure
-/// body knows its captures' types; a task's thunk moves its linear captures into slots of its own.
+/// One body being elaborated: its module's tables, the instance it belongs to, the next slot free
+/// for elaboration's own owners, and the result `try` returns into. Every type it reads is closed
+/// under the instance. A closure body knows its captures' types; a task's thunk moves its linear
+/// captures into slots of its own.
 struct Body<'checked> {
     module: ModuleId,
     key: ExprId,
     ast: &'checked ast::Module,
     tables: &'checked ModuleTables,
-    generics: Rc<[bool]>,
+    instance: Instance<'checked>,
     next_slot: u32,
     result: Ty,
     constants: Vec<u32>,
@@ -93,9 +112,7 @@ impl Body<'_> {
             None => Root::Capture(index),
         }
     }
-}
 
-impl Body<'_> {
     fn fresh(&mut self) -> u32 {
         self.next_slot += 1;
         self.next_slot - 1
@@ -110,8 +127,8 @@ struct Elaborator<'checked> {
     data: Vec<Data>,
     data_of: HashMap<DataKey, u32>,
     code: Vec<Option<Code>>,
-    code_of: HashMap<FnId, u32>,
-    jobs: VecDeque<Job>,
+    code_of: HashMap<FnId, Instances>,
+    jobs: VecDeque<Job<'checked>>,
     consts: Vec<Option<Constant>>,
     const_of: HashMap<ConstId, u32>,
     sites: Vec<Rc<str>>,
@@ -152,20 +169,20 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
     let parse_error = elaborator.data_enum(world.parse_error);
     let fs_error = elaborator.data_enum(world.fs_error);
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
-    let entry = elaborator.code_for(main.function);
+    let entry = elaborator.code_for(main.function, Vec::new())?;
     while let Some(job) = elaborator.jobs.pop_front() {
         let (code, body) = match job {
-            Job::Function(id, code) => (code, elaborator.function(id)?),
+            Job::Function(id, theta, code) => (code, elaborator.function(id, theta)?),
             Job::Closure {
                 module,
                 expr,
-                generics,
+                instance,
                 code,
                 captures,
                 thunk,
             } => (
                 code,
-                elaborator.closure(module, expr, generics, captures, thunk)?,
+                elaborator.closure(module, expr, instance, captures, thunk)?,
             ),
         };
         elaborator.code[code as usize] = Some(body);
@@ -497,14 +514,93 @@ fn substitute(ty: &Ty, args: &[Ty]) -> Ty {
         Ty::Set(item) => Ty::Set(Box::new(substitute(item, args))),
         Ty::Heap(item) => Ty::Heap(Box::new(substitute(item, args))),
         Ty::Task(item) => Ty::Task(Box::new(substitute(item, args))),
+        Ty::Chan(item) => Ty::Chan(Box::new(substitute(item, args))),
         Ty::Map(key, value) => Ty::Map(
             Box::new(substitute(key, args)),
             Box::new(substitute(value, args)),
+        ),
+        Ty::Fn(params, result, row) => Ty::Fn(
+            each(params),
+            Box::new(substitute(result, args)),
+            row.clone(),
         ),
         Ty::Struct(id, inner) => Ty::Struct(*id, each(inner)),
         Ty::Enum(id, inner) => Ty::Enum(*id, each(inner)),
         other => other.clone(),
     }
+}
+
+/// Binds the parameters `pattern` names so that it becomes `ty`; a function type's row is not compared.
+fn matches(pattern: &Ty, ty: &Ty, bound: &mut [Option<Ty>]) -> bool {
+    let all = |patterns: &[Ty], types: &[Ty], bound: &mut [Option<Ty>]| {
+        patterns.len() == types.len()
+            && patterns
+                .iter()
+                .zip(types)
+                .all(|(pattern, ty)| matches(pattern, ty, bound))
+    };
+    match (pattern, ty) {
+        (Ty::Param(index), _) => match bound.get_mut(*index as usize) {
+            Some(Some(already)) => already == ty,
+            Some(slot) => {
+                *slot = Some(ty.clone());
+                true
+            }
+            None => false,
+        },
+        (Ty::Tuple(patterns), Ty::Tuple(types)) => all(patterns, types, bound),
+        (Ty::List(pattern), Ty::List(ty))
+        | (Ty::Set(pattern), Ty::Set(ty))
+        | (Ty::Deque(pattern), Ty::Deque(ty))
+        | (Ty::Heap(pattern), Ty::Heap(ty))
+        | (Ty::Task(pattern), Ty::Task(ty))
+        | (Ty::Chan(pattern), Ty::Chan(ty)) => matches(pattern, ty, bound),
+        (Ty::Map(key, value), Ty::Map(found_key, found_value)) => {
+            matches(key, found_key, bound) && matches(value, found_value, bound)
+        }
+        (Ty::Fn(params, result, _), Ty::Fn(found_params, found_result, _)) => {
+            all(params, found_params, bound) && matches(result, found_result, bound)
+        }
+        (Ty::Struct(id, patterns), Ty::Struct(found, types)) if id == found => {
+            all(patterns, types, bound)
+        }
+        (Ty::Enum(id, patterns), Ty::Enum(found, types)) if id == found => {
+            all(patterns, types, bound)
+        }
+        _ => pattern == ty,
+    }
+}
+
+/// A type's nodes, counted as spec/09's type-size limit counts them.
+fn nodes(ty: &Ty) -> usize {
+    let each = |items: &[Ty]| items.iter().map(nodes).sum::<usize>();
+    1 + match ty {
+        Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => each(items),
+        Ty::List(item)
+        | Ty::Set(item)
+        | Ty::Deque(item)
+        | Ty::Heap(item)
+        | Ty::Task(item)
+        | Ty::Chan(item) => nodes(item),
+        Ty::Map(key, value) => nodes(key) + nodes(value),
+        Ty::Fn(params, result, _) => each(params) + nodes(result),
+        _ => 0,
+    }
+}
+
+fn modes(params: &[ParamSig]) -> Vec<Mode> {
+    params
+        .iter()
+        .map(|param| {
+            if param.inout {
+                Mode::Inout
+            } else if param.read {
+                Mode::Read
+            } else {
+                Mode::Value
+            }
+        })
+        .collect()
 }
 
 impl<'checked> Elaborator<'checked> {
@@ -531,20 +627,17 @@ impl<'checked> Elaborator<'checked> {
     }
 
     /// `Linear(tau)` of `[S-TRAITS]`, computed from `Delta`: a resource, or anything that can hold one.
-    fn linear(&mut self, ty: &Ty, generics: &[bool]) -> bool {
+    fn linear(&mut self, ty: &Ty) -> bool {
         self.fire(Rule::EType);
         self.fire(Rule::GType);
-        self.linear_in(ty, generics, &mut Vec::new())
+        self.linear_in(ty, &mut Vec::new())
     }
 
-    fn linear_in(&self, ty: &Ty, generics: &[bool], seen: &mut Vec<Ty>) -> bool {
+    fn linear_in(&self, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
         match ty {
-            Ty::Param(index) => generics.get(*index as usize).copied().unwrap_or(false),
-            Ty::Tuple(items) => items
-                .iter()
-                .any(|item| self.linear_in(item, generics, seen)),
+            Ty::Tuple(items) => items.iter().any(|item| self.linear_in(item, seen)),
             Ty::List(item) | Ty::Deque(item) | Ty::Task(item) | Ty::Map(_, item) => {
-                self.linear_in(item, generics, seen)
+                self.linear_in(item, seen)
             }
             Ty::Struct(id, args) => {
                 let info = self.world.struct_info(*id);
@@ -557,7 +650,7 @@ impl<'checked> Elaborator<'checked> {
                 seen.push(ty.clone());
                 info.fields
                     .iter()
-                    .any(|(_, field)| self.linear_in(&substitute(field, args), generics, seen))
+                    .any(|(_, field)| self.linear_in(&substitute(field, args), seen))
             }
             Ty::Enum(id, args) => {
                 if seen.contains(ty) {
@@ -571,16 +664,15 @@ impl<'checked> Elaborator<'checked> {
                     .any(|(_, payload)| {
                         payload
                             .iter()
-                            .any(|field| self.linear_in(&substitute(field, args), generics, seen))
+                            .any(|field| self.linear_in(&substitute(field, args), seen))
                     })
             }
             _ => false,
         }
     }
 
-    fn copy(&mut self, body: &Body<'_>, ty: Option<&Ty>) -> bool {
-        let generics = Rc::clone(&body.generics);
-        ty.is_none_or(|ty| !self.linear(ty, &generics))
+    fn copy(&mut self, ty: Option<&Ty>) -> bool {
+        ty.is_none_or(|ty| !self.linear(ty))
     }
 
     fn data_struct(&mut self, id: StructId) -> Done<u32> {
@@ -606,7 +698,10 @@ impl<'checked> Elaborator<'checked> {
         });
         if info.resource {
             let close = match info.close {
-                Some(Close::Fn(close)) => self.code_for(close),
+                Some(Close::Fn(close)) if self.world.fn_info(close).generics > 0 => {
+                    return outside("the close of a generic resource");
+                }
+                Some(Close::Fn(close)) => self.code_for(close, Vec::new())?,
                 Some(Close::Builtin(_)) => return outside("a compiler-owned resource"),
                 None => return outside("a resource without its close"),
             };
@@ -644,22 +739,32 @@ impl<'checked> Elaborator<'checked> {
         index
     }
 
-    fn code_for(&mut self, id: FnId) -> u32 {
-        if let Some(code) = self.code_of.get(&id) {
-            return *code;
+    /// The instance of a function at closed type arguments, one `Code` each. An instance whose arguments
+    /// pass spec/09's type-size limit is not made, so polymorphic recursion ends.
+    fn code_for(&mut self, id: FnId, theta: Vec<Ty>) -> Done<u32> {
+        if theta.len() != self.world.fn_info(id).generics as usize {
+            return outside("a call whose type arguments the checker did not record");
+        }
+        if theta.iter().any(|ty| nodes(ty) > MAX_TYPE_NODES) {
+            return outside("an instance whose type argument passes the type-size limit");
+        }
+        let instances = self.code_of.entry(id).or_default();
+        if let Some((_, code)) = instances.iter().find(|(args, _)| **args == *theta) {
+            return Ok(*code);
         }
         let code = self.code.len() as u32;
+        let theta: Rc<[Ty]> = theta.into();
+        instances.push((Rc::clone(&theta), code));
         self.code.push(None);
-        self.code_of.insert(id, code);
-        self.jobs.push_back(Job::Function(id, code));
-        code
+        self.jobs.push_back(Job::Function(id, theta, code));
+        Ok(code)
     }
 
     fn scope_for(
         &self,
         module: ModuleId,
         key: ExprId,
-        generics: Rc<[bool]>,
+        instance: Instance<'checked>,
         result: Ty,
     ) -> Body<'checked> {
         let tables = self.checked.tables(module);
@@ -668,7 +773,7 @@ impl<'checked> Elaborator<'checked> {
             key,
             ast: self.ast(module),
             tables,
-            generics,
+            instance,
             next_slot: tables.bodies.get(&key).map_or(0, |info| info.slots),
             result,
             constants: Vec::new(),
@@ -679,27 +784,23 @@ impl<'checked> Elaborator<'checked> {
         }
     }
 
-    fn function(&mut self, id: FnId) -> Done<Code> {
+    fn function(&mut self, id: FnId, theta: Rc<[Ty]>) -> Done<Code> {
         let info = self.world.fn_info(id);
-        if !info.witnesses.is_empty() {
-            return outside("an interface bound");
+        if info
+            .conformance
+            .is_some_and(|conformance| self.world.conformance_info(conformance).derived)
+        {
+            self.fire(Rule::EDerive);
         }
-        let generics: Rc<[bool]> = info
-            .bounds
-            .iter()
-            .map(|bounds| !bounds.contains(&Trait::Copy))
-            .collect();
-        let mut body = self.scope_for(info.module, info.body, generics, info.return_type.clone());
+        let result = substitute(&info.return_type, &theta);
+        let instance = Instance {
+            theta,
+            witnesses: &info.witnesses,
+        };
+        let mut body = self.scope_for(info.module, info.body, instance, result);
         let mut params = Vec::with_capacity(info.params.len());
         let mut prologue = Vec::new();
-        for param in &info.params {
-            let mode = if param.inout {
-                Mode::Inout
-            } else if param.read {
-                Mode::Read
-            } else {
-                Mode::Value
-            };
+        for (param, mode) in info.params.iter().zip(modes(&info.params)) {
             let slot = self.parameter(&mut body, param.pattern, &mut prologue)?;
             params.push(Param { slot, mode });
         }
@@ -737,7 +838,7 @@ impl<'checked> Elaborator<'checked> {
         &mut self,
         module: ModuleId,
         expr: ExprId,
-        generics: Rc<[bool]>,
+        instance: Instance<'checked>,
         captures: Vec<Option<Ty>>,
         thunk: bool,
     ) -> Done<Code> {
@@ -746,15 +847,14 @@ impl<'checked> Elaborator<'checked> {
             return outside("a closure that is no closure");
         };
         let result = match self.checked.tables(module).expr_tys.get(&expr) {
-            Some(Ty::Fn(_, result, _)) => (**result).clone(),
+            Some(Ty::Fn(_, result, _)) => substitute(result, &instance.theta),
             _ => Ty::Error,
         };
-        let mut scope = self.scope_for(module, expr, generics, result);
+        let mut scope = self.scope_for(module, expr, instance, result);
         let mut entry = Vec::new();
         if thunk {
-            let generics = Rc::clone(&scope.generics);
             for (index, ty) in captures.iter().enumerate() {
-                if ty.as_ref().is_some_and(|ty| self.linear(ty, &generics)) {
+                if ty.as_ref().is_some_and(|ty| self.linear(ty)) {
                     let slot = scope.fresh();
                     scope.moved.insert(index as u32, slot);
                     entry.push((index as u32, slot));
@@ -792,7 +892,7 @@ impl<'checked> Elaborator<'checked> {
     /// A parameter lands in its binding's slot, or in a fresh one its pattern then destructures.
     fn parameter(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         pat: PatId,
         prologue: &mut Vec<Stmt>,
     ) -> Done<u32> {
@@ -823,7 +923,11 @@ impl<'checked> Elaborator<'checked> {
         self.consts.push(None);
         self.const_of.insert(id, index);
         let info = self.world.const_info(id);
-        let mut body = self.scope_for(info.module, info.value, Rc::from([]), Ty::Error);
+        let instance = Instance {
+            theta: Rc::from([]),
+            witnesses: &[],
+        };
+        let mut body = self.scope_for(info.module, info.value, instance, Ty::Error);
         let init = self.expr(&mut body, info.value)?;
         let mut deps = Vec::new();
         for named in &body.constants {
@@ -846,14 +950,150 @@ impl<'checked> Elaborator<'checked> {
         Ok(index)
     }
 
-    fn ty(body: &Body<'_>, expr: ExprId) -> Option<Ty> {
+    fn ty(body: &Body<'checked>, expr: ExprId) -> Option<Ty> {
         if let Some((_, ty)) = body.bound.get(&expr) {
             return Some(ty.clone());
         }
-        body.tables.expr_tys.get(&expr).cloned()
+        body.tables
+            .expr_tys
+            .get(&expr)
+            .map(|ty| substitute(ty, &body.instance.theta))
     }
 
-    fn expr(&mut self, body: &mut Body<'_>, id: ExprId) -> Done<T> {
+    /// The closed type arguments a call names, in its callee's order.
+    fn type_args(body: &Body<'checked>, call: ExprId) -> Vec<Ty> {
+        body.tables
+            .call_type_args
+            .get(&call)
+            .map(|args| {
+                args.iter()
+                    .map(|ty| substitute(ty, &body.instance.theta))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// `[S-ENTAIL]` (conformance) for a closed type: the one conformance of `interface` whose head
+    /// matches `ty` and whose arguments instantiate to `args`, with its parameters bound, once each of
+    /// its own interface bounds holds the same way. Structural bounds are the checker's (`[S-TRAITS]`).
+    fn entail(
+        &mut self,
+        ty: &Ty,
+        interface: InterfaceId,
+        args: &[Ty],
+    ) -> Done<(&'checked ConformanceInfo, Vec<Ty>)> {
+        self.fire(Rule::SEntail);
+        let world = self.world;
+        let mut selected = None;
+        for conformance in &world.conformances {
+            if conformance.interface != Some(interface) || conformance.args.len() != args.len() {
+                continue;
+            }
+            let Some(head) = conformance.conforming_type() else {
+                continue;
+            };
+            let mut bound = vec![None; conformance.generics as usize];
+            if !matches(&head, ty, &mut bound) {
+                continue;
+            }
+            let Some(theta) = bound.into_iter().collect::<Option<Vec<Ty>>>() else {
+                continue;
+            };
+            if conformance
+                .args
+                .iter()
+                .zip(args)
+                .any(|(arg, wanted)| substitute(arg, &theta) != *wanted)
+            {
+                continue;
+            }
+            if selected.is_some() {
+                return stuck(format!(
+                    "[S-ENTAIL] meets {ty:?} : {}{args:?} by two conformances",
+                    world.interface_info(interface).name
+                ));
+            }
+            selected = Some((conformance, theta));
+        }
+        let Some((conformance, theta)) = selected else {
+            return stuck(format!(
+                "[S-ENTAIL] meets {ty:?} : {}{args:?} by no conformance",
+                world.interface_info(interface).name
+            ));
+        };
+        for witness in &conformance.witnesses {
+            let args: Vec<Ty> = witness
+                .args
+                .iter()
+                .map(|arg| substitute(arg, &theta))
+                .collect();
+            self.entail(
+                &substitute(&Ty::Param(witness.param), &theta),
+                witness.interface,
+                &args,
+            )?;
+        }
+        Ok((conformance, theta))
+    }
+
+    /// `[E-REQUIRE]`: the function a requirement call reaches through bound `bound` of its instance,
+    /// with the type arguments it is called at.
+    fn requirement(
+        &mut self,
+        body: &Body<'checked>,
+        interface: InterfaceId,
+        requirement: u32,
+        bound: u32,
+    ) -> Done<(FnId, Vec<Ty>)> {
+        self.fire(Rule::ERequire);
+        let Some(witness) = body
+            .instance
+            .witnesses
+            .get(bound as usize)
+            .filter(|witness| witness.interface == interface)
+        else {
+            return stuck("a requirement call through a bound its function does not have");
+        };
+        let theta = &body.instance.theta;
+        let ty = substitute(&Ty::Param(witness.param), theta);
+        let args: Vec<Ty> = witness
+            .args
+            .iter()
+            .map(|arg| substitute(arg, theta))
+            .collect();
+        let (conformance, theta) = self.entail(&ty, interface, &args)?;
+        match conformance.implementations.get(requirement as usize) {
+            Some(Some(function)) => Ok((*function, theta)),
+            _ => stuck("a conformance with no function for a requirement"),
+        }
+    }
+
+    /// The instance of `convert` from the one `ConvertsTo<to>` conformance `[S-ENTAIL]` selects for `from`.
+    fn conversion(&mut self, from: &Ty, to: &Ty) -> Done<u32> {
+        let world = self.world;
+        let Some(interface) = world
+            .prelude_module
+            .and_then(|prelude| world.module(prelude).interfaces.get("ConvertsTo"))
+            .copied()
+        else {
+            return stuck("a try that converts with no ConvertsTo in the prelude");
+        };
+        let Some(convert) = world
+            .interface_info(interface)
+            .requirements
+            .iter()
+            .position(|requirement| requirement.name == "convert")
+        else {
+            return stuck("a ConvertsTo with no convert");
+        };
+        let (conformance, theta) = self.entail(from, interface, std::slice::from_ref(to))?;
+        match conformance.implementations.get(convert) {
+            Some(Some(function)) => self.code_for(*function, theta),
+            _ => stuck("a ConvertsTo conformance with no convert"),
+        }
+    }
+
+    fn expr(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<T> {
         self.fire(Rule::EExpr);
         self.fire(Rule::GTerm);
         let ast = body.ast;
@@ -914,7 +1154,7 @@ impl<'checked> Elaborator<'checked> {
                     let Some(member) = member else {
                         return outside("an optional access to no struct field");
                     };
-                    let flattens = self.flattens(&member)?;
+                    let flattens = self.flattens(&member);
                     self.optional(body, id, *base, flattens, |elaborator, body| {
                         let Some(mut place) = elaborator.place(body, *base)? else {
                             return outside("an optional receiver that is not bound");
@@ -925,7 +1165,7 @@ impl<'checked> Elaborator<'checked> {
                 } else if let Some(place) = self.place(body, id)? {
                     self.read_or_move(body, id, place)
                 } else {
-                    if !self.copy(body, Self::ty(body, *base).as_ref()) {
+                    if !self.copy(Self::ty(body, *base).as_ref()) {
                         return outside("a field of a temporary that holds a resource");
                     }
                     let Some(field) = body.tables.field_resolutions.get(&id) else {
@@ -949,18 +1189,29 @@ impl<'checked> Elaborator<'checked> {
                         .get(&id)
                         .map(|call| &call.target)
                     {
-                        Some(CallTarget::Fn(function)) => {
-                            Some(self.world.fn_info(*function).return_type.clone())
-                        }
-                        Some(CallTarget::Builtin(builtin)) => {
-                            Some(self.world.builtin(*builtin).return_type.clone())
+                        Some(CallTarget::Fn(function)) => Some(substitute(
+                            &self.world.fn_info(*function).return_type,
+                            &Self::type_args(body, id),
+                        )),
+                        Some(CallTarget::Builtin(builtin)) => Some(substitute(
+                            &self.world.builtin(*builtin).return_type,
+                            &Self::type_args(body, id),
+                        )),
+                        Some(CallTarget::Requirement {
+                            interface,
+                            requirement,
+                            bound,
+                        }) => {
+                            let (function, theta) =
+                                self.requirement(body, *interface, *requirement, *bound)?;
+                            Some(substitute(&self.world.fn_info(function).return_type, &theta))
                         }
                         _ => None,
                     };
                     let Some(member) = member else {
                         return outside("an optional call of no named function");
                     };
-                    let flattens = self.flattens(&member)?;
+                    let flattens = self.flattens(&member);
                     self.optional(body, id, *base, flattens, |elaborator, body| {
                         elaborator.call(body, id, Some(*base), None, args)
                     })?
@@ -991,7 +1242,7 @@ impl<'checked> Elaborator<'checked> {
                     if body.tables.index_kind.get(&id) != Some(&IndexKind::ListIndex) {
                         return outside("an index of something other than a list");
                     }
-                    if !self.copy(body, Self::ty(body, *base).as_ref()) {
+                    if !self.copy(Self::ty(body, *base).as_ref()) {
                         return outside("an index of a temporary that holds a resource");
                     }
                     let base = self.expr(body, *base)?;
@@ -1093,7 +1344,6 @@ impl<'checked> Elaborator<'checked> {
         })
     }
 
-    /// An expression in value position: `[E-PLACE]` reads a `Copy` place and moves any other.
     fn payload(option: EnumId, ty: Option<&Ty>) -> Option<Ty> {
         match ty {
             Some(Ty::Enum(found, args)) if *found == option => args.first().cloned(),
@@ -1101,25 +1351,20 @@ impl<'checked> Elaborator<'checked> {
         }
     }
 
-    /// Whether an optional chain's member is itself an `Option`, which spec/03 flattens; a member whose
-    /// type a type parameter decides is outside, since a body is elaborated once for every instance.
-    fn flattens(&self, member: &Ty) -> Done<bool> {
-        match member {
-            Ty::Enum(found, _) => Ok(*found == self.world.option),
-            Ty::Param(_) => outside("an optional chain whose member type is a type parameter"),
-            _ => Ok(false),
-        }
+    /// Whether an optional chain's member is itself an `Option`, which spec/03 flattens.
+    fn flattens(&self, member: &Ty) -> bool {
+        matches!(member, Ty::Enum(found, _) if *found == self.world.option)
     }
 
     /// `[E-EXPR]`'s optional field or call: one `match` on the receiver, `None => None` and
     /// `Some(x) => Some(...)` with `x` in the receiver's place, or the member itself when it is an `Option`.
     fn optional(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         id: ExprId,
         base: ExprId,
         flattens: bool,
-        inner: impl FnOnce(&mut Self, &mut Body<'_>) -> Done<T>,
+        inner: impl FnOnce(&mut Self, &mut Body<'checked>) -> Done<T>,
     ) -> Done<T> {
         let option = self.world.option;
         let Some(payload) = Self::payload(option, Self::ty(body, base).as_ref()) else {
@@ -1156,24 +1401,25 @@ impl<'checked> Elaborator<'checked> {
         )))
     }
 
-    fn operand(&mut self, body: &mut Body<'_>, id: ExprId) -> Done<T> {
+    fn operand(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<T> {
         self.expr(body, id)
     }
 
-    fn read_or_move(&mut self, body: &Body<'_>, id: ExprId, place: Place) -> T {
+    /// An expression in value position: `[E-PLACE]` reads a `Copy` place and moves any other.
+    fn read_or_move(&mut self, body: &Body<'checked>, id: ExprId, place: Place) -> T {
         self.fire(Rule::EPlace);
         self.fire(Rule::GPlace);
         if matches!(place.path.last(), Some(Proj::Key(..))) {
             return term(Term::Read(Rc::new(place)));
         }
-        if self.copy(body, Self::ty(body, id).as_ref()) {
+        if self.copy(Self::ty(body, id).as_ref()) {
             term(Term::Read(Rc::new(place)))
         } else {
             term(Term::Move(Rc::new(place)))
         }
     }
 
-    fn name(&mut self, body: &mut Body<'_>, id: ExprId) -> Done<T> {
+    fn name(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<T> {
         let Some(resolution) = body.tables.name_resolutions.get(&id).copied() else {
             return outside("an unresolved name");
         };
@@ -1191,11 +1437,27 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Const(index))
             }
             NameRes::Fn(function) => {
-                if !self.world.fn_info(function).witnesses.is_empty() {
-                    return outside("a function with an interface bound as a value");
-                }
+                let info = self.world.fn_info(function);
+                let mut bound = vec![None; info.generics as usize];
+                let fixed = match &Self::ty(body, id) {
+                    _ if bound.is_empty() => true,
+                    Some(Ty::Fn(params, result, _)) => {
+                        params.len() == info.params.len()
+                            && info
+                                .params
+                                .iter()
+                                .zip(params)
+                                .all(|(param, ty)| matches(&param.ty, ty, &mut bound))
+                            && matches(&info.return_type, result, &mut bound)
+                    }
+                    _ => false,
+                };
+                let theta = bound.into_iter().collect::<Option<Vec<Ty>>>();
+                let (true, Some(theta)) = (fixed, theta) else {
+                    return outside("a generic function value whose type does not fix its type arguments");
+                };
                 self.fire(Rule::GValue);
-                term(Term::Value(Value::Fn(self.code_for(function))))
+                term(Term::Value(Value::Fn(self.code_for(function, theta)?)))
             }
             NameRes::Variant(enumeration, variant) => {
                 if !self.world.enum_info(enumeration).variants[variant as usize]
@@ -1213,7 +1475,7 @@ impl<'checked> Elaborator<'checked> {
     }
 
     /// `[E-PLACE]`: a local, or a field or list index of a place.
-    fn place(&mut self, body: &mut Body<'_>, id: ExprId) -> Done<Option<Place>> {
+    fn place(&mut self, body: &mut Body<'checked>, id: ExprId) -> Done<Option<Place>> {
         if let Some((slot, _)) = body.bound.get(&id) {
             return Ok(Some(Place {
                 root: Root::Local(*slot),
@@ -1282,7 +1544,7 @@ impl<'checked> Elaborator<'checked> {
         })
     }
 
-    fn string(&mut self, body: &mut Body<'_>, parts: &[StrPart]) -> Done<T> {
+    fn string(&mut self, body: &mut Body<'checked>, parts: &[StrPart]) -> Done<T> {
         self.fire(Rule::ESugar);
         if let [StrPart::Text(text)] = parts {
             self.fire(Rule::GValue);
@@ -1349,7 +1611,7 @@ impl<'checked> Elaborator<'checked> {
 
     fn binary(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         id: ExprId,
         op: ast::BinOp,
         lhs: ExprId,
@@ -1400,7 +1662,7 @@ impl<'checked> Elaborator<'checked> {
     /// An ordering chain: each operand once, left to right, none after a false comparison.
     fn chain(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         operands: &[ExprId],
         ops: &[ast::BinOp],
         site: Site,
@@ -1439,7 +1701,7 @@ impl<'checked> Elaborator<'checked> {
         Ok(term(Term::Block(vec![first], rest, site)))
     }
 
-    fn block(&mut self, body: &mut Body<'_>, block: &ast::Block, site: Site) -> Done<T> {
+    fn block(&mut self, body: &mut Body<'checked>, block: &ast::Block, site: Site) -> Done<T> {
         let mut statements = Vec::with_capacity(block.statements.len());
         for statement in &block.statements {
             self.statement(body, statement, &mut statements)?;
@@ -1453,7 +1715,7 @@ impl<'checked> Elaborator<'checked> {
 
     fn statement(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         statement: &ast::Stmt,
         into: &mut Vec<Stmt>,
     ) -> Done<()> {
@@ -1493,7 +1755,7 @@ impl<'checked> Elaborator<'checked> {
                         root: Root::Local(*slot),
                         path: Vec::new(),
                     });
-                    let part = if self.copy(body, Self::ty(body, *item).as_ref()) {
+                    let part = if self.copy(Self::ty(body, *item).as_ref()) {
                         term(Term::Read(local))
                     } else {
                         term(Term::Move(local))
@@ -1573,7 +1835,7 @@ impl<'checked> Elaborator<'checked> {
     /// `assert c, m` is `if(c, (), panic(m))`; with no message a comparison shows both sides.
     fn assertion(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         condition: ExprId,
         message: Option<ExprId>,
         site: Site,
@@ -1652,7 +1914,7 @@ impl<'checked> Elaborator<'checked> {
         )))
     }
 
-    fn pattern(&mut self, body: &mut Body<'_>, id: PatId) -> Done<Pat> {
+    fn pattern(&mut self, body: &mut Body<'checked>, id: PatId) -> Done<Pat> {
         self.fire(Rule::EPattern);
         self.fire(Rule::GPattern);
         let pat = body.ast.pat(id);
@@ -1705,7 +1967,7 @@ impl<'checked> Elaborator<'checked> {
     /// Labels reorder into declaration order; a field the pattern does not name is a wildcard.
     fn fields(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         arity: usize,
         fields: &[(u32, PatId)],
     ) -> Done<Vec<Pat>> {
@@ -1717,7 +1979,7 @@ impl<'checked> Elaborator<'checked> {
     }
 
     /// A closure value; a task's thunk (`[R-SPAWN]`) moves its linear captures and copies the rest.
-    fn closure_value(&mut self, body: &Body<'_>, id: ExprId, thunk: bool) -> Done<T> {
+    fn closure_value(&mut self, body: &Body<'checked>, id: ExprId, thunk: bool) -> Done<T> {
         let Some(info) = body.tables.closures.get(&id) else {
             return outside("an unrecorded closure");
         };
@@ -1728,19 +1990,15 @@ impl<'checked> Elaborator<'checked> {
             .map(|source| match source {
                 CaptureSource::Local(slot) => slot_tys
                     .and_then(|types| types.get(*slot as usize))
-                    .cloned(),
+                    .map(|ty| substitute(ty, &body.instance.theta)),
                 CaptureSource::Capture(index) => {
                     body.captures.get(*index as usize).cloned().flatten()
                 }
             })
             .collect();
-        let generics = Rc::clone(&body.generics);
         let mut captures = Vec::with_capacity(info.captures.len());
         for (index, source) in info.captures.iter().enumerate() {
-            let moved = thunk
-                && types[index]
-                    .as_ref()
-                    .is_some_and(|ty| self.linear(ty, &generics));
+            let moved = thunk && types[index].as_ref().is_some_and(|ty| self.linear(ty));
             captures.push(Capture {
                 from: match source {
                     CaptureSource::Local(slot) => Root::Local(*slot),
@@ -1756,7 +2014,7 @@ impl<'checked> Elaborator<'checked> {
         self.jobs.push_back(Job::Closure {
             module: body.module,
             expr: id,
-            generics,
+            instance: body.instance.clone(),
             code,
             captures: types,
             thunk,
@@ -1764,16 +2022,31 @@ impl<'checked> Elaborator<'checked> {
         Ok(term(Term::Closure(code, captures)))
     }
 
-    /// `try e` with the function's own error type: `match(e) { Ok(x) => x, Err(y) => return(Err(y)) }`.
-    fn try_term(&mut self, body: &mut Body<'_>, id: ExprId, operand: ExprId) -> Done<T> {
+    /// `try e`: `match(e) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the
+    /// function's error type is `y`'s, and otherwise the `convert` of the `ConvertsTo` conformance
+    /// `[S-ENTAIL]` selects, which is `[E-REQUIRE]` when `y`'s written type is a type parameter.
+    fn try_term(&mut self, body: &mut Body<'checked>, id: ExprId, operand: ExprId) -> Done<T> {
         let result = self.world.result;
-        let error = match (Self::ty(body, operand).as_ref(), &body.result) {
+        let (from, to) = match (&Self::ty(body, operand), &body.result) {
             (Some(Ty::Enum(found, args)), Ty::Enum(wanted, returned))
-                if *found == result && *wanted == result && args.get(1) == returned.get(1) =>
+                if *found == result && *wanted == result =>
             {
-                args.get(1).cloned()
+                match (args.get(1), returned.get(1)) {
+                    (Some(from), Some(to)) => (from.clone(), to.clone()),
+                    _ => return outside("try of a Result with no error type"),
+                }
             }
-            _ => return outside("try with an error conversion"),
+            _ => return outside("try of something other than a Result"),
+        };
+        let convert = if from == to {
+            None
+        } else {
+            if let Some(Ty::Enum(_, args)) = body.tables.expr_tys.get(&operand)
+                && matches!(args.get(1), Some(Ty::Param(_)))
+            {
+                self.fire(Rule::ERequire);
+            }
+            Some(self.conversion(&from, &to)?)
         };
         let data = self.data_enum(result);
         let scrutinee = self.operand(body, operand)?;
@@ -1783,12 +2056,23 @@ impl<'checked> Elaborator<'checked> {
             path: Vec::new(),
         };
         let value = self.read_or_move(body, id, local(ok));
-        let error = if self.copy(body, error.as_ref()) {
+        let error = if self.copy(Some(&from)) {
             term(Term::Read(Rc::new(local(err))))
         } else {
             term(Term::Move(Rc::new(local(err))))
         };
         let site = self.site(body.module, body.ast.expr(id).span);
+        let error = match convert {
+            None => error,
+            Some(code) => term(Term::Call(
+                Callee::Fn(code),
+                vec![Arg {
+                    param: 0,
+                    kind: ArgKind::Value(error),
+                }],
+                site,
+            )),
+        };
         Ok(term(Term::Match(
             scrutinee,
             vec![
@@ -1811,7 +2095,7 @@ impl<'checked> Elaborator<'checked> {
     /// A resolved call: written order, each argument by its parameter's mode (`[E-PLACE]`, `[R-CALL]`).
     fn call(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         id: ExprId,
         receiver: Option<ExprId>,
         callee: Option<ExprId>,
@@ -1826,21 +2110,14 @@ impl<'checked> Elaborator<'checked> {
             self.fire(Rule::ESugar);
         }
         let modes: Vec<Mode> = match &resolution.target {
-            CallTarget::Fn(function) => self
-                .world
-                .fn_info(*function)
-                .params
-                .iter()
-                .map(|param| {
-                    if param.inout {
-                        Mode::Inout
-                    } else if param.read {
-                        Mode::Read
-                    } else {
-                        Mode::Value
-                    }
-                })
-                .collect(),
+            CallTarget::Fn(function) => modes(&self.world.fn_info(*function).params),
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            } => modes(
+                &self.world.interface_info(*interface).requirements[*requirement as usize].params,
+            ),
             CallTarget::Builtin(builtin) => {
                 let signature = self.world.builtin(*builtin);
                 (0..signature.params.len())
@@ -1853,12 +2130,27 @@ impl<'checked> Elaborator<'checked> {
             }
             _ => vec![Mode::Value; resolution.args.len()],
         };
-        let default_module = match &resolution.target {
-            CallTarget::Fn(function) => self.world.fn_info(*function).module,
-            CallTarget::StructCtor(owner) | CallTarget::StructUpdate(owner) => {
-                self.world.struct_info(*owner).module
+        let defaults = match &resolution.target {
+            CallTarget::Fn(function) => {
+                let info = self.world.fn_info(*function);
+                let instance = Instance {
+                    theta: Self::type_args(body, id).into(),
+                    witnesses: &info.witnesses,
+                };
+                (info.module, instance)
             }
-            _ => body.module,
+            CallTarget::StructCtor(owner) | CallTarget::StructUpdate(owner) => {
+                let theta = match &Self::ty(body, id) {
+                    Some(Ty::Struct(_, args)) => args.as_slice().into(),
+                    _ => Rc::from([]),
+                };
+                let instance = Instance {
+                    theta,
+                    witnesses: &[],
+                };
+                (self.world.struct_info(*owner).module, instance)
+            }
+            _ => (body.module, body.instance.clone()),
         };
         let mut ordered: Vec<(usize, u32, ArgSource)> = resolution
             .args
@@ -1877,19 +2169,21 @@ impl<'checked> Elaborator<'checked> {
         match &resolution.target {
             CallTarget::StructCtor(owner) => {
                 let data = self.data_struct(*owner)?;
-                let fields = self.values(body, &ordered, receiver, args, default_module)?;
+                let fields = self.values(body, &ordered, receiver, args, &defaults)?;
                 return Ok(term(Term::Ctor(data, 0, fields)));
             }
             CallTarget::Variant(enumeration, variant) => {
                 let data = self.data_enum(*enumeration);
-                let fields = self.values(body, &ordered, receiver, args, default_module)?;
+                let fields = self.values(body, &ordered, receiver, args, &defaults)?;
                 return Ok(term(Term::Ctor(data, *variant, fields)));
             }
             CallTarget::StructUpdate(owner) => {
                 return self.update(body, id, *owner, &resolution.args, args, site);
             }
-            CallTarget::Requirement { .. } => return outside("an interface requirement call"),
-            CallTarget::Fn(_) | CallTarget::Builtin(_) | CallTarget::Value => {}
+            CallTarget::Fn(_)
+            | CallTarget::Builtin(_)
+            | CallTarget::Requirement { .. }
+            | CallTarget::Value => {}
         }
         let mut elaborated = Vec::with_capacity(ordered.len());
         for (_, param, source) in &ordered {
@@ -1899,7 +2193,7 @@ impl<'checked> Elaborator<'checked> {
                 ArgSource::Given(index) => args[*index as usize].value,
                 ArgSource::Default(default) => {
                     self.fire(Rule::ESugar);
-                    let value = self.default(body, default_module, *default)?;
+                    let value = self.default(body, &defaults, *default)?;
                     elaborated.push(Arg {
                         param: *param,
                         kind: match mode {
@@ -1913,7 +2207,7 @@ impl<'checked> Elaborator<'checked> {
             let kind = match mode {
                 Mode::Value => ArgKind::Value(self.operand(body, expr)?),
                 Mode::Read => {
-                    let linear = !self.copy(body, Self::ty(body, expr).as_ref());
+                    let linear = !self.copy(Self::ty(body, expr).as_ref());
                     match (linear, Self::field_path(body, expr)) {
                         (true, true) => {
                             let place = self.place(body, expr)?.expect("a field path is a place");
@@ -1932,9 +2226,9 @@ impl<'checked> Elaborator<'checked> {
                         .inout_sources
                         .iter()
                         .find(|source| source.param == *param)
-                        .map(|source| source.ty.clone())
+                        .map(|source| substitute(&source.ty, &body.instance.theta))
                         .or_else(|| Self::ty(body, expr));
-                    let copy = self.copy(body, ty.as_ref());
+                    let copy = self.copy(ty.as_ref());
                     ArgKind::Inout(Rc::new(place), copy)
                 }
             };
@@ -1961,14 +2255,17 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Ctor(stride, 0, vec![(0, Rc::clone(window))]))
             }
             CallTarget::Fn(function) => {
-                if !self.world.fn_info(*function).witnesses.is_empty() {
-                    return outside("an interface bound");
-                }
-                term(Term::Call(
-                    Callee::Fn(self.code_for(*function)),
-                    elaborated,
-                    site,
-                ))
+                let code = self.code_for(*function, Self::type_args(body, id))?;
+                term(Term::Call(Callee::Fn(code), elaborated, site))
+            }
+            CallTarget::Requirement {
+                interface,
+                requirement,
+                bound,
+            } => {
+                let (function, theta) = self.requirement(body, *interface, *requirement, *bound)?;
+                let code = self.code_for(function, theta)?;
+                term(Term::Call(Callee::Fn(code), elaborated, site))
             }
             CallTarget::Builtin(builtin) => {
                 let kind = self.world.builtin(*builtin).kind;
@@ -1978,27 +2275,41 @@ impl<'checked> Elaborator<'checked> {
                 };
                 if let Prim::TaskJoin(_) = prim {
                     let handle = receiver.or_else(|| args.first().map(|arg| arg.value));
-                    let result = match handle.and_then(|handle| body.tables.expr_tys.get(&handle)) {
+                    let result = match &handle.and_then(|handle| Self::ty(body, handle)) {
                         Some(Ty::Task(result)) => (**result).clone(),
                         _ => return outside("a join of an untyped handle"),
                     };
-                    let generics = Rc::clone(&body.generics);
-                    prim = Prim::TaskJoin(self.linear(&result, &generics));
+                    prim = Prim::TaskJoin(self.linear(&result));
                 }
                 term(Term::Primitive(prim, elaborated, site))
             }
             _ => {
-                let Some(callee) = callee else {
-                    return outside("a value call with no callee");
+                let callee = match (callee, receiver) {
+                    (Some(callee), _) => self.operand(body, callee)?,
+                    (None, Some(base)) => {
+                        let Some(field) = body.tables.field_resolutions.get(&id).copied() else {
+                            return outside("a call of an unresolved field");
+                        };
+                        match self.place(body, base)? {
+                            Some(mut place) => {
+                                place.path.push(Proj::Field(field));
+                                term(Term::Read(Rc::new(place)))
+                            }
+                            None if !self.copy(Self::ty(body, base).as_ref()) => {
+                                return outside("a field of a temporary that holds a resource");
+                            }
+                            None => term(Term::Field(self.operand(body, base)?, field)),
+                        }
+                    }
+                    (None, None) => return outside("a value call with no callee"),
                 };
-                let callee = self.operand(body, callee)?;
                 term(Term::Call(Callee::Value(callee), elaborated, site))
             }
         })
     }
 
     /// Whether an expression is a binding or a field path through one, which a `read` parameter borrows.
-    fn field_path(body: &Body<'_>, id: ExprId) -> bool {
+    fn field_path(body: &Body<'checked>, id: ExprId) -> bool {
         match &body.ast.expr(id).kind {
             ExprKind::Name(_) => matches!(
                 body.tables.name_resolutions.get(&id),
@@ -2015,11 +2326,11 @@ impl<'checked> Elaborator<'checked> {
 
     fn values(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         ordered: &[(usize, u32, ArgSource)],
         receiver: Option<ExprId>,
         args: &[ast::Arg],
-        default_module: ModuleId,
+        defaults: &(ModuleId, Instance<'checked>),
     ) -> Done<Vec<(u32, T)>> {
         let mut fields = Vec::with_capacity(ordered.len());
         for (_, field, source) in ordered {
@@ -2028,20 +2339,27 @@ impl<'checked> Elaborator<'checked> {
                     self.operand(body, receiver.expect("a receiver argument has a receiver"))?
                 }
                 ArgSource::Given(index) => self.operand(body, args[*index as usize].value)?,
-                ArgSource::Default(default) => self.default(body, default_module, *default)?,
+                ArgSource::Default(default) => self.default(body, defaults, *default)?,
             };
             fields.push((*field, value));
         }
         Ok(fields)
     }
 
-    fn default(&mut self, body: &mut Body<'_>, module: ModuleId, expr: ExprId) -> Done<T> {
+    /// A default argument, elaborated in its callee's module and instance.
+    fn default(
+        &mut self,
+        body: &mut Body<'checked>,
+        (module, instance): &(ModuleId, Instance<'checked>),
+        expr: ExprId,
+    ) -> Done<T> {
+        let module = *module;
         let mut scope = Body {
             module,
             key: body.key,
             ast: self.ast(module),
             tables: self.checked.tables(module),
-            generics: Rc::clone(&body.generics),
+            instance: instance.clone(),
             next_slot: body.next_slot,
             result: Ty::Error,
             constants: Vec::new(),
@@ -2059,7 +2377,7 @@ impl<'checked> Elaborator<'checked> {
     /// `T(..b, f: e)`: bind the base, then each replacement, then build in field order.
     fn update(
         &mut self,
-        body: &mut Body<'_>,
+        body: &mut Body<'checked>,
         id: ExprId,
         owner: StructId,
         sources: &[ArgSource],
@@ -2119,7 +2437,7 @@ impl<'checked> Elaborator<'checked> {
                     substitute(ty, &type_args),
                 ),
             };
-            let taken = if self.copy(body, Some(&ty)) {
+            let taken = if self.copy(Some(&ty)) {
                 term(Term::Read(Rc::new(place)))
             } else {
                 term(Term::Move(Rc::new(place)))

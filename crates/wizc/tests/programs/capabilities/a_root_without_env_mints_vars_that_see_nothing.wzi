@@ -1,0 +1,9 @@
+// run
+// rules: E-ROOT, P-CAP
+// A root that holds no `env` still mints an `env.Vars`; it sees no name, and reading one would need `uses env`.
+import std.env
+
+fn main(caps: Caps) uses io {
+    let _ = env.only(env.vars(caps), ["HOME"])
+    print("a root without env minted its Vars")
+}

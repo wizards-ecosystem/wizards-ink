@@ -951,8 +951,9 @@ creates a file only its owner can open: mode 0600 on Unix, and on Windows a prot
 DACL of one entry for the caller, set at creation; a host that cannot do that answers
 `Unsupported`. `env-vars` lists, and traces, only the names the capability may see, leaving out
 any name that is not valid Unicode, since no `String` names it and no `env.get` reaches it; it
-has no failure. `env.get(vars, name)` of a name `vars` does not admit answers `None` and
-issues no request.
+has no failure. `env.vars(caps)` sees every name when the root holds `env` without a bound, the
+names of its `env` bound when it has one, and none when it holds neither. `env.get(vars, name)`
+of a name `vars` does not admit answers `None` and issues no request.
 
 `[P-COMPONENT]` `instantiate(c, g_1 ... g_n)` of a component `c` with imports `i_1 ... i_n`,
 each `g_k` a function or closure, reads the artifact of `c`, checks its sha256 against the lock

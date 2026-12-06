@@ -1,0 +1,68 @@
+// run
+// rules: S-DERIVE, E-DERIVE, E-REQUIRE
+// A derived JSON codec writes a struct's fields under their external names and a variant as a one-key
+// object, reads that document back, reads a key the document leaves out as `None`, and refuses a
+// variant the enum does not have.
+import std.json
+
+struct Profile {
+    name: String as "display_name"
+    admin: Bool
+    nickname: String?
+    roles: List<Role>
+}
+
+enum Role {
+    Reader
+    Writer(area: String)
+    Pair(String, Bool)
+}
+
+let short_text =
+    raw"""
+    {"display_name": "bo", "admin": false, "roles": []}
+    """
+
+let unknown_text =
+    raw"""
+    {"Editor": null}
+    """
+
+fn role_name(role: Role) -> String {
+    match role {
+        Reader => "reader"
+        Writer(area) => "writer of {area}"
+        Pair(name, on) => "pair {name} {on}"
+    }
+}
+
+fn describe(profile: Profile) -> String {
+    let roles = profile.roles.map(role_name)
+    "{profile.name} admin={profile.admin} nickname={profile.nickname ?? "none"} roles={roles.join(", ")}"
+}
+
+fn main() uses io {
+    let profile = Profile(
+        name: "ada",
+        admin: true,
+        nickname: Some("countess"),
+        roles: [Role.Reader, Role.Writer(area: "docs"), Role.Pair("x", false)],
+    )
+    let text = json.write(profile)
+    print(text)
+    let read: Result<Profile, json.Error> = json.parse(text)
+    match read {
+        Ok(back) => print(describe(back))
+        Err(error) => print("refused: {error.message()}")
+    }
+    let short: Result<Profile, json.Error> = json.parse(short_text)
+    match short {
+        Ok(back) => print(describe(back))
+        Err(error) => print("refused: {error.message()}")
+    }
+    let unknown: Result<Role, json.Error> = json.parse(unknown_text)
+    match unknown {
+        Ok(_) => print("read an Editor")
+        Err(error) => print("refused: {error.message()}")
+    }
+}
