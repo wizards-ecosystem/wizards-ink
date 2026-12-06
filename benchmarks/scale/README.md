@@ -4,9 +4,10 @@ This directory measures compiler latency, query work, process resident memory an
 concurrent clients as projects grow, the evidence
 [G-028](../../ROADMAP.md#m1-foundation-repair-and-the-final-pre-baseline-surface) asks for.
 The runner reports each record and judges none: it writes no bound and no verdict, and it does
-not declare a roadmap row held. A declaration made that judgment for G-028 from retained
-evidence: the owner's, or for M1 the release delegate's under
-[ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md).
+not hold a roadmap row. G-028 was held with M1 by the release delegate under
+[ADR-0167](../../docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md); from M3
+on, the integrator holds a row or gate from retained evidence
+([ADR-0218](../../docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
 
 ## Thresholds
 

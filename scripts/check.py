@@ -176,6 +176,10 @@ JOBS: dict[str, tuple[Step, ...]] = {
     "test": (
         ("cargo", "test", "--locked", "--workspace", "--no-fail-fast"),
     ),
+    "rehearsal-level": (
+        ("cargo", "test", "--locked", "-p", "wizc", "--test", "corpus", "--features", "rehearsal-level", "--no-fail-fast"),
+        ("cargo", "test", "--locked", "-p", "wzi", "--features", "rehearsal-level", "--no-fail-fast"),
+    ),
     "actionlint": (("actionlint",),),
     "wasm": (
         ("cargo", "clippy", "-p", "wizc", "--target", "wasm32-unknown-unknown", "--locked", "--", "-D", "warnings"),
