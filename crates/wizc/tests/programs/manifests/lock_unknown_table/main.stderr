@@ -1,0 +1,1 @@
+invalid-lockfile: wzi.lock:4:1: unknown table `thing`: a lock holds `[[package]]`, `[[acknowledgment]]`, `[[trust]]` and `[[library]]` rows

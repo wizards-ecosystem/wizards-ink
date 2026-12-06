@@ -110,7 +110,8 @@ pub(super) fn tools(
                     name,
                     None,
                     format_args!(
-                        "the plugin declares the tool `{name}`, which cannot run: {error}"
+                        "the plugin declares the tool `{name}`, which cannot run: {}",
+                        crate::diagnostics::io_reason(&error)
                     ),
                 )
             }

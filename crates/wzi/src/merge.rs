@@ -1,12 +1,15 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use wizc::diagnostics::io_reason;
+
 use super::console::{self, eout, eoutln};
 use super::{Format, edit, fail};
 
 pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>) -> ExitCode {
     let read = |path: &Path| {
-        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+        std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {}", path.display(), io_reason(&error)))
     };
     let sides = read(base).and_then(|base| {
         read(ours).and_then(|ours| read(theirs).map(|theirs| (base, ours, theirs)))
@@ -101,8 +104,9 @@ fn fallback_merge(
             text: whole_file_markers(ours_text, theirs_text),
             clean: false,
             notes: format!(
-                "wzi merge: git merge-file is unavailable: {error}
-"
+                "wzi merge: git merge-file is unavailable: {}
+",
+                io_reason(&error)
             ),
         },
     }

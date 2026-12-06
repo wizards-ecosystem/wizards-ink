@@ -162,10 +162,7 @@ pub fn param(request: Request, name: String) -> String? {
     for pair in text.split("&") {
         let parts = pair.split("=")
         if decode(parts[0]) == name {
-            if parts.len() > 1 {
-                return Some(decode(parts[1]))
-            }
-            return Some("")
+            return Some(decode(parts[1..parts.len()].join("=")))
         }
     }
     None
@@ -311,8 +308,14 @@ fn read_message(
 ) -> Result<(String, Bytes), Unread> {
     var buffer = Bytes()
     var end = head_end(buffer)
-    let long_head = Unread(status: 431, error: Invalid("the head is larger than {max_head} bytes"))
-    let long_body = Unread(status: 413, error: Invalid("the body is larger than {max_body} bytes"))
+    let long_head = Unread(
+        status: 431,
+        error: Invalid("the head is larger than {max_head} bytes"),
+    )
+    let long_body = Unread(
+        status: 413,
+        error: Invalid("the body is larger than {max_body} bytes"),
+    )
     while end.is_none() {
         if buffer.len() > max_head {
             return Err(long_head)
@@ -321,10 +324,13 @@ fn read_message(
             Ok(chunk) => {
                 if chunk.len() == 0 {
                     return Err(
-                        Unread(status: 400, error: Decode("the stream ended inside the head")),
+                        Unread(
+                            status: 400,
+                            error: Decode("the stream ended inside the head"),
+                        ),
                     )
                 }
-                buffer = buffer.concat(chunk)
+                buffer.extend(chunk)
                 end = head_end(buffer)
             }
             Err(error) => {
@@ -366,7 +372,9 @@ fn read_message(
                 }
             }
             if wanted < 0 {
-                return Err(Unread(status: 400, error: Invalid("a negative content-length")))
+                return Err(
+                    Unread(status: 400, error: Invalid("a negative content-length")),
+                )
             }
         }
         if parts.len() > 1 && parts[0].trim().to_lower() == "transfer-encoding" {
@@ -392,10 +400,13 @@ fn read_message(
                         break
                     }
                     return Err(
-                        Unread(status: 400, error: Decode("the stream ended inside the body")),
+                        Unread(
+                            status: 400,
+                            error: Decode("the stream ended inside the body"),
+                        ),
                     )
                 }
-                body = body.concat(chunk)
+                body.extend(chunk)
             }
             Err(error) => {
                 return Err(Unread(status: 400, error: from_net(error)))
@@ -619,7 +630,11 @@ fn call(
     var redirects = 0
     while redirects <= max_redirects {
         if !word(target) {
-            return Err(Invalid("a request target that is empty or holds a space or a line break"))
+            return Err(
+                Invalid(
+                    "a request target that is empty or holds a space or a line break",
+                ),
+            )
         }
         if !inside(endpoint.path_prefix, target) {
             return Err(Invalid("{target} is outside {endpoint.path_prefix}"))

@@ -2,6 +2,8 @@ use std::fmt;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use wizc::diagnostics::io_reason;
+
 pub(super) use wizrt::closed::Guest;
 use wizrt::closed::exit_for as ended;
 
@@ -40,8 +42,12 @@ pub(super) enum WriteFailure {
 impl fmt::Display for WriteFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Stdout(error) => write!(formatter, "cannot write to stdout: {error}"),
-            Self::Stderr(error) => write!(formatter, "cannot write to stderr: {error}"),
+            Self::Stdout(error) => {
+                write!(formatter, "cannot write to stdout: {}", io_reason(error))
+            }
+            Self::Stderr(error) => {
+                write!(formatter, "cannot write to stderr: {}", io_reason(error))
+            }
         }
     }
 }
@@ -78,5 +84,5 @@ pub(super) fn exit(written: Result<(), WriteFailure>, code: ExitCode) -> ExitCod
 
 /// The exit of a stdio session that ended on `error`: quiet when its reader has gone.
 pub(super) fn session_failed(error: &io::Error) -> ExitCode {
-    ended(error).unwrap_or_else(|| exit(eoutln!("error: {error}"), ExitCode::FAILURE))
+    ended(error).unwrap_or_else(|| exit(eoutln!("error: {}", io_reason(error)), ExitCode::FAILURE))
 }

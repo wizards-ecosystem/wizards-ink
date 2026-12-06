@@ -294,7 +294,7 @@ pub fn parse_package_file(
         .transpose()?
         .unwrap_or_default();
     let plugin = plugin
-        .map(|section| read_plugin(request, section))
+        .map(|section| read_plugin(request, path, section))
         .transpose()?;
     let build = read_steps(request, path, &steps, &dependencies)?;
     Ok(PackageFile {
@@ -322,7 +322,7 @@ fn read_steps(
         request.work(1)?;
         let step = section.name.strip_prefix("build.").unwrap_or(&section.name);
         check_identifier(path, step, section.pos, "build step name")?;
-        build.push(read_step(request, step, section, dependencies)?);
+        build.push(read_step(request, path, step, section, dependencies)?);
     }
     Ok(build)
 }

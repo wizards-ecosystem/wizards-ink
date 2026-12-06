@@ -3,6 +3,8 @@
 // and a renamed file is never open, because WSL's drvfs cannot reopen an open file under its new name.
 use std::path::{Path, PathBuf};
 
+use wizc::diagnostics::io_reason;
+
 use super::Failure;
 
 pub(super) struct CommitChange {
@@ -127,7 +129,11 @@ pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<(), Failure> {
         return Err(write_failure(path, &error, &leftovers));
     }
     if let Err(error) = parent.sync_identity() {
-        leftovers.push(format!("sync {}: {error}", parent.path.display()));
+        leftovers.push(format!(
+            "sync {}: {}",
+            parent.path.display(),
+            io_reason(&error)
+        ));
     }
     if leftovers.is_empty() {
         Ok(())
@@ -151,7 +157,11 @@ fn write_failure(path: &Path, error: &std::io::Error, cleanup: &[String]) -> Fai
     };
     Failure::Message {
         code: "cannot-write",
-        message: format!("cannot write {}: {error}{cleanup}", path.display()),
+        message: format!(
+            "cannot write {}: {}{cleanup}",
+            path.display(),
+            io_reason(error)
+        ),
     }
 }
 
@@ -160,8 +170,9 @@ pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
         return Err(Failure::Message {
             code: "cannot-commit-edits",
             message: format!(
-                "cannot commit edits at {}: {error}; no files were changed",
-                path.display()
+                "cannot commit edits at {}: {}; no files were changed",
+                path.display(),
+                io_reason(&error)
             ),
         });
     }
@@ -186,7 +197,8 @@ pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
         return Err(Failure::Message {
             code: "cannot-sync-transaction",
             message: format!(
-                "cannot synchronize the installed edits: {error}; no edits were committed; {}",
+                "cannot synchronize the installed edits: {}; no edits were committed; {}",
+                io_reason(&error),
                 rollback_summary(&rollback)
             ),
         });
@@ -296,7 +308,11 @@ fn finish(staged: &mut [StagedChange<'_>], parents: &[PathBuf]) -> Result<(), Fa
             .iter()
             .any(|other| same_file_path(&other.change.new_path, &change.old_path));
         if !replaced && let Err(error) = std::fs::remove_file(&change.old_path) {
-            leftovers.push(format!("retain {}: {error}", change.old_path.display()));
+            leftovers.push(format!(
+                "retain {}: {}",
+                change.old_path.display(),
+                io_reason(&error)
+            ));
         }
     }
     for item in staged.iter_mut() {
@@ -305,7 +321,7 @@ fn finish(staged: &mut [StagedChange<'_>], parents: &[PathBuf]) -> Result<(), Fa
         }
     }
     if let Err(error) = sync_all_parents(parents) {
-        leftovers.push(format!("sync: {error}"));
+        leftovers.push(format!("sync: {}", io_reason(&error)));
     }
     if leftovers.is_empty() {
         Ok(())
@@ -337,14 +353,19 @@ fn discard(item: &mut StagedChange<'_>) -> Vec<String> {
             Some(backup) => match std::fs::rename(backup, new_path) {
                 Ok(()) => item.backup = None,
                 Err(error) => failures.push(format!(
-                    "restore {}: {error}; the original is retained at {}",
+                    "restore {}: {}; the original is retained at {}",
                     new_path.display(),
+                    io_reason(&error),
                     backup.display()
                 )),
             },
             None => match std::fs::remove_file(new_path) {
                 Ok(()) => {}
-                Err(error) => failures.push(format!("withdraw {}: {error}", new_path.display())),
+                Err(error) => failures.push(format!(
+                    "withdraw {}: {}",
+                    new_path.display(),
+                    io_reason(&error)
+                )),
             },
         }
         item.installed = false;
@@ -371,8 +392,9 @@ fn commit_failure(path: &Path, error: &std::io::Error, rollback: &[String]) -> F
     Failure::Message {
         code: "cannot-commit-edits",
         message: format!(
-            "cannot commit edits at {}: {error}; {}",
+            "cannot commit edits at {}: {}; {}",
             path.display(),
+            io_reason(error),
             rollback_summary(rollback)
         ),
     }
@@ -532,7 +554,8 @@ fn link_sibling(path: &Path, purpose: &str) -> std::io::Result<PathBuf> {
                 return Err(std::io::Error::new(
                     error.kind(),
                     format!(
-                        "this filesystem cannot hard-link, which a safe replacement needs: {error}"
+                        "this filesystem cannot hard-link, which a safe replacement needs: {}",
+                        io_reason(&error)
                     ),
                 ));
             }
@@ -555,7 +578,7 @@ fn sibling_name(path: &Path, purpose: &str) -> std::io::Result<PathBuf> {
 
 fn remove_transaction_file(path: &Path, failures: &mut Vec<String>) {
     if let Err(error) = std::fs::remove_file(path) {
-        failures.push(format!("retain {}: {error}", path.display()));
+        failures.push(format!("retain {}: {}", path.display(), io_reason(&error)));
     }
 }
 

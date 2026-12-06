@@ -99,8 +99,9 @@ fn plan_migration(
     let original = std::fs::read_to_string(&manifest).map_err(|error| Failure::Message {
         code: "no-level-to-migrate",
         message: format!(
-            "cannot read {}: {error}: only a package project names a language level",
-            manifest.display()
+            "cannot read {}: {}: only a package project names a language level",
+            manifest.display(),
+            wizc::diagnostics::io_reason(&error)
         ),
     })?;
     let source = wizc::package::with_level(request, &original, to)?;

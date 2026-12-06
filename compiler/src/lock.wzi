@@ -1,0 +1,429 @@
+// A lock read against its closed schema as stage 0 reads it: the header, the toolchain and root
+// it was written for, and its rows, each checked and in the order the toolchain writes them.
+
+import manifest
+import manifest.Fields
+import manifest.LoadError
+import manifest.Version
+import toml.Entry
+import toml.Pos
+import toml.Section
+
+pub enum Source {
+    Registry(String)
+    Path(String)
+}
+
+pub struct Row {
+    name: String
+    version: Version
+    source: Source
+    tree: String
+    /// The locked packages it imports, each written `name@version`.
+    dependencies: List<String>
+}
+
+pub struct Lock {
+    root: String
+    packages: List<Row>
+}
+
+let header = "wizzy.lock-v1"
+
+let codes =
+    manifest.Codes(
+        unknown: "invalid-lockfile",
+        duplicate: "invalid-lockfile",
+        invalid: "invalid-lockfile",
+        missing: "invalid-lockfile",
+    )
+
+/// The facts an acknowledgment may cover, in the order stage 0 sorts them.
+let facts = ["declared", "inferred", "native", "provenance", "artifacts"]
+
+/// A trust row's library: its step, name and target, the key its rows are sorted by.
+struct Library {
+    step: String
+    library: String
+    triple: String
+}
+
+pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
+    let doc = try manifest.document(path, text)
+    let start = Pos(line: 1, column: 1)
+    let top = try manifest.closed(
+        path,
+        codes,
+        "the top level",
+        start,
+        doc.root,
+        ["lock", "toolchain", "root"],
+    )
+    let (written, at) = try manifest.required(top, "lock")
+    if written != header {
+        let why = "`{written}` is not a lock this toolchain reads: it reads `{header}`"
+        return Err(manifest.invalid(top, at, why))
+    }
+    let _ = try inline_string(top, "toolchain", "version", start)
+    let root = try inline_string(top, "root", "name", start)
+    var packages = List<Row>()
+    var acknowledged: (String, Version, Int, String)? = None
+    var steps = List<String>()
+    var libraries = List<Library>()
+    for section in doc.sections {
+        let row_name = section.name
+        if !section.repeated
+            || !["package", "acknowledgment", "trust", "library"].contains(row_name) {
+            let why =
+                "unknown table `{row_name}`: a lock holds `[[package]]`, `[[acknowledgment]]`, `[[trust]]` and `[[library]]` rows"
+            return Err(manifest.refusal(codes.unknown, path, Some(section.at), why))
+        }
+        if row_name == "library" {
+            libraries.push(try read_library(path, section))
+        } else if row_name == "trust" {
+            let step = try read_trust(path, section)
+            if steps.len() > 0 && steps[steps.len() - 1] >= step {
+                return Err(out_of_order(path, section))
+            }
+            steps.push(step)
+        } else if row_name == "acknowledgment" {
+            let held = try read_acknowledgment(path, section)
+            if let Some(last) = acknowledged {
+                if order(last) >= order(held) {
+                    return Err(out_of_order(path, section))
+                }
+            }
+            acknowledged = Some(held)
+        } else {
+            let row = try read_package(path, section)
+            if packages.len() > 0
+                && row_order(packages[packages.len() - 1]) >= row_order(row) {
+                return Err(out_of_order(path, section))
+            }
+            packages.push(row)
+        }
+    }
+    try check_libraries(path, steps, libraries)
+    try check_held(path, packages)
+    Ok(Lock(root, packages))
+}
+
+fn out_of_order(path: String, section: Section) -> LoadError {
+    let why = "rows are out of order or repeated: run `wzi update` to rewrite the lock"
+    manifest.refusal(codes.invalid, path, Some(section.at), why)
+}
+
+/// An acknowledgment's sort key: its package, version, fact and digest.
+fn order(held: (String, Version, Int, String)) -> (String, Int, Int, Int, Int, String) {
+    let (package, version, fact, digest) = held
+    (package, version.major, version.minor, version.patch, fact, digest)
+}
+
+/// A package row's sort key: its name, its major, then a registry source before a path one.
+fn row_order(row: Row) -> (String, Int, Int, String) {
+    let (kind, place) = match row.source {
+        Registry(name) => (0, name)
+        Path(relative) => (1, relative)
+    }
+    (row.name, row.version.major, kind, place)
+}
+
+/// `key = { inner = "..." }` at the top level.
+fn inline_string(
+    top: Fields,
+    key: String,
+    inner: String,
+    at: Pos,
+) -> Result<String, LoadError> {
+    let (entries, _) =
+        (try manifest.inline(top, key)) ?? return Err(manifest.missing(top, key))
+    let fields = try manifest.closed(top.path, codes, "`{key}`", at, entries, [inner])
+    let (found, _) = try manifest.required(fields, inner)
+    Ok(found)
+}
+
+fn version_of(row: Fields) -> Result<Version, LoadError> {
+    let (written, at) = try manifest.required(row, "version")
+    match manifest.parse_version(written) {
+        Some(version) => Ok(version)
+        None => Err(manifest.invalid(row, at, "`{written}` is not a version"))
+    }
+}
+
+/// Sixty-four lowercase hex digits, as a SHA-256 is written.
+fn is_digest(text: String) -> Bool {
+    let bytes = text.encode_utf8()
+    if bytes.len() != 64 {
+        return false
+    }
+    for byte in bytes {
+        if !(0x30 <= byte <= 0x39 || 0x61 <= byte <= 0x66) {
+            return false
+        }
+    }
+    true
+}
+
+/// The text before the first `:` and the text after it, when there is one.
+fn split_pin(text: String) -> (String, String)? {
+    let parts = text.split(":")
+    if parts.len() < 2 {
+        return None
+    }
+    Some((parts[0], parts[1..parts.len()].join(":")))
+}
+
+/// The items of a list the row must hold, each a string.
+fn texts(fields: Fields, key: String) -> Result<List<(String, Pos)>, LoadError> {
+    match try manifest.strings(fields, key) {
+        Some(items) => Ok(items)
+        None => Err(manifest.missing(fields, key))
+    }
+}
+
+fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
+    let row = try manifest.closed(
+        path,
+        codes,
+        "[[package]]",
+        section.at,
+        section.entries,
+        [
+            "name",
+            "version",
+            "source",
+            "tree",
+            "dependencies",
+            "authority",
+            "native",
+            "plugins",
+            "components",
+            "provenance",
+            "yanked",
+        ],
+    )
+    let (name, _) = try manifest.required(row, "name")
+    let version = try version_of(row)
+    let (written, source_at) = try manifest.required(row, "source")
+    let source = if written.starts_with("registry:") {
+        Registry(written.byte_slice(9..written.byte_count()))
+    } else if written.starts_with("path:") {
+        Path(written.byte_slice(5..written.byte_count()))
+    } else {
+        return Err(manifest.invalid(row, source_at, "`{written}` is not a source"))
+    }
+    let (tree, tree_at) = try manifest.required(row, "tree")
+    if !is_digest(tree) {
+        return Err(manifest.invalid(row, tree_at, "`{tree}` is not a tree digest"))
+    }
+    let (entries, at) =
+        (try manifest.inline(row, "authority"))
+            ?? return Err(manifest.missing(row, "authority"))
+    let authority = try manifest.closed(
+        path,
+        codes,
+        "`authority`",
+        at,
+        entries,
+        ["declared", "inferred"],
+    )
+    if let Some((entries, at)) = try manifest.inline(row, "provenance") {
+        try read_provenance(path, entries, at)
+    }
+    let dependencies = try texts(row, "dependencies")
+    let _ = try texts(authority, "declared")
+    let _ = try texts(authority, "inferred")
+    let _ = try texts(row, "native")
+    let _ = try texts(row, "plugins")
+    var last: String? = None
+    for (item, at) in (try manifest.strings(row, "components")) ?? [] {
+        let pinned = match split_pin(item) {
+            Some((artifact, pin)) =>
+                is_digest(pin) && manifest.path_problem(artifact, false).is_none()
+            None => false
+        }
+        let ordered = match last {
+            Some(held) => held < item
+            None => true
+        }
+        if !pinned || !ordered {
+            return Err(
+                manifest.invalid(
+                    row,
+                    at,
+                    "`{item}` is not a distinct `artifact:sha256`, in order",
+                ),
+            )
+        }
+        last = Some(item)
+    }
+    let _ = try manifest.flag(row, "yanked")
+    var imports = List<String>()
+    for (item, _) in dependencies {
+        imports.push(item)
+    }
+    Ok(Row(name, version, source, tree, dependencies: imports))
+}
+
+fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<(), LoadError> {
+    let fields = try manifest.closed(
+        path,
+        codes,
+        "`provenance`",
+        at,
+        entries,
+        ["registry", "publisher", "signature"],
+    )
+    for key in ["registry", "publisher", "signature"] {
+        let (found, at) = try manifest.required(fields, key)
+        let valid = if key == "signature" {
+            manifest.is_signature(found)
+        } else {
+            manifest.is_key(found)
+        }
+        if !valid {
+            return Err(manifest.invalid(fields, at, "`{found}` is not a valid {key}"))
+        }
+    }
+    Ok(())
+}
+
+fn read_acknowledgment(
+    path: String,
+    section: Section,
+) -> Result<(String, Version, Int, String), LoadError> {
+    let row = try manifest.closed(
+        path,
+        codes,
+        "[[acknowledgment]]",
+        section.at,
+        section.entries,
+        ["package", "version", "fact", "digest"],
+    )
+    let (package, _) = try manifest.required(row, "package")
+    let version = try version_of(row)
+    let (fact, at) = try manifest.required(row, "fact")
+    let rank =
+        facts.index_of(fact)
+            ?? return Err(
+                manifest.invalid(
+                    row,
+                    at,
+                    "`{fact}` is not a fact an acknowledgment covers",
+                ),
+            )
+    let (digest, digest_at) = try manifest.required(row, "digest")
+    if !is_digest(digest) {
+        return Err(manifest.invalid(row, digest_at, "`{digest}` is not a fact digest"))
+    }
+    Ok((package, version, rank, digest))
+}
+
+/// A `[[trust]]` row, answering the step it trusts.
+fn read_trust(path: String, section: Section) -> Result<String, LoadError> {
+    let row = try manifest.closed(
+        path,
+        codes,
+        "[[trust]]",
+        section.at,
+        section.entries,
+        ["step", "plugin", "artifact", "inputs", "tools", "outputs"],
+    )
+    var last: String? = None
+    for (tool, at) in try texts(row, "tools") {
+        let pinned = match split_pin(tool) {
+            Some((_, pin)) => is_digest(pin)
+            None => false
+        }
+        let ordered = match last {
+            Some(held) => held < tool
+            None => true
+        }
+        if !pinned || !ordered {
+            return Err(
+                manifest.invalid(
+                    row,
+                    at,
+                    "`{tool}` is not a distinct `name:sha256`, in order",
+                ),
+            )
+        }
+        last = Some(tool)
+    }
+    let (step, _) = try manifest.required(row, "step")
+    let _ = try manifest.required(row, "plugin")
+    for key in ["artifact", "inputs", "outputs"] {
+        let (found, at) = try manifest.required(row, key)
+        if !is_digest(found) {
+            return Err(manifest.invalid(row, at, "`{found}` is not a digest"))
+        }
+    }
+    Ok(step)
+}
+
+fn read_library(path: String, section: Section) -> Result<Library, LoadError> {
+    let row = try manifest.closed(
+        path,
+        codes,
+        "[[library]]",
+        section.at,
+        section.entries,
+        ["step", "library", "triple", "sha256", "path"],
+    )
+    let (sha256, sha_at) = try manifest.required(row, "sha256")
+    let (written, path_at) = try manifest.required(row, "path")
+    if !is_digest(sha256) {
+        return Err(manifest.invalid(row, sha_at, "`{sha256}` is not a digest"))
+    }
+    if let Some(why) = manifest.path_problem(written, false) {
+        return Err(manifest.invalid(row, path_at, "`{written}`: {why}"))
+    }
+    let (library, _) = try manifest.required(row, "library")
+    let (triple, _) = try manifest.required(row, "triple")
+    let (step, _) = try manifest.required(row, "step")
+    Ok(Library(step, library, triple))
+}
+
+/// The libraries are in order and each names a step a `[[trust]]` row trusts.
+fn check_libraries(
+    path: String,
+    steps: List<String>,
+    libraries: List<Library>,
+) -> Result<(), LoadError> {
+    for at in 1..libraries.len() {
+        let before = libraries[at - 1]
+        let after = libraries[at]
+        if (before.step, before.library, before.triple)
+            >= (after.step, after.library, after.triple) {
+            let why =
+                "libraries are out of order or repeated: run `wzi audit --trust` to rewrite the lock"
+            return Err(manifest.refusal(codes.invalid, path, None, why))
+        }
+    }
+    for library in libraries {
+        if !steps.contains(library.step) {
+            let why =
+                "`[[library]]` names the step `{library.step}`, which has no `[[trust]]` row"
+            return Err(manifest.refusal(codes.invalid, path, None, why))
+        }
+    }
+    Ok(())
+}
+
+/// Every package a row imports is one the lock holds.
+fn check_held(path: String, packages: List<Row>) -> Result<(), LoadError> {
+    var held = Set<String>()
+    for row in packages {
+        held.add("{row.name}@{manifest.shown(row.version)}")
+    }
+    for row in packages {
+        for dependency in row.dependencies {
+            if !held.contains(dependency) {
+                let why =
+                    "{row.name} {manifest.shown(row.version)} depends on `{dependency}`, which the lock does not hold"
+                return Err(manifest.refusal(codes.invalid, path, None, why))
+            }
+        }
+    }
+    Ok(())
+}

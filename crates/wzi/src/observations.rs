@@ -13,7 +13,7 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Destination(message) => formatter.write_str(message),
-            Self::Io(error) => error.fmt(formatter),
+            Self::Io(error) => wizc::diagnostics::io_reason(error).fmt(formatter),
             Self::Publication(failure) => super::FailureMessage(failure).fmt(formatter),
         }
     }

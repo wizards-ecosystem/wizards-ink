@@ -532,7 +532,7 @@ operator works on `Result`; failure handling belongs to `try`
   list is empty.
   `map(f)` takes copyable elements, and its callback may return a resource, so
   `paths.map(open)` builds a list of handles; a list of resources is consumed with `for`.
-  `filled(count: n, value: v)` builds a list of `n` copies
+  `filled(count: n, value: v)` builds a list of `n` copies, and a negative `n` panics
   ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)), and
   `insertion_point` is the first index at which a value could be inserted keeping a sorted
   list sorted, so membership is `xs.get(at) == Some(value)` and every binary search is

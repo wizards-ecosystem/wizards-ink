@@ -1,6 +1,7 @@
 // A package file read against its closed schema, refused with stage 0's codes and messages: every
 // table and key is one the schema names, and every value is checked where it is written.
 
+import std.fs
 import token
 import toml
 import toml.Entry
@@ -21,6 +22,16 @@ pub fn refusal(code: String, path: String, at: Pos?, why: String) -> LoadError {
         None => "{code}: {path}: {why}"
     }
     LoadError(code, path, message)
+}
+
+/// A file-system failure as a diagnostic names it, by its kind and never by the host's message.
+pub fn reason(error: fs.Error) -> String {
+    match error {
+        fs.Error.NotFound(_) => "not found"
+        fs.Error.PermissionDenied(_) | fs.Error.Denied(_) => "permission denied"
+        fs.Error.Unsupported(_) => "unsupported operation"
+        fs.Error.Other(_) => "I/O error"
+    }
 }
 
 pub struct Version {
@@ -90,7 +101,7 @@ pub fn shown(version: Version) -> String {
 }
 
 /// `major.minor.patch`, each part a decimal of at most 32 bits with no leading zero.
-fn parse_version(text: String) -> Version? {
+pub fn parse_version(text: String) -> Version? {
     let parts = text.split(".")
     if parts.len() != 3 {
         return None
@@ -132,15 +143,9 @@ fn is_letter(byte: Uint8) -> Bool {
 
 /// The package file at `path`, read as the root package's or a dependency's.
 pub fn read(path: String, text: String, root: Bool) -> Result<PackageFile, LoadError> {
-    let doc = match toml.read(text) {
-        Ok(found) => found
-        Err(failure) =>
-            return Err(
-                refusal("invalid-package-file", path, Some(failure.at), failure.why),
-            )
-    }
+    let doc = try document(path, text)
     let start = Pos(line: 1, column: 1)
-    let _ = try closed(path, "the top level", start, doc.root, [])
+    let _ = try closed(path, package_codes, "the top level", start, doc.root, [])
     var tables = Map<String, Section>()
     var steps = List<Section>()
     let root_tables = ["registries", "policy", "audit"]
@@ -191,22 +196,50 @@ pub fn read(path: String, text: String, root: Bool) -> Result<PackageFile, LoadE
     Ok(PackageFile(name, version, dependencies))
 }
 
+/// The file at `path` read as the grammar both the package file and the lock are written in.
+pub fn document(path: String, text: String) -> Result<toml.Document, LoadError> {
+    match toml.read(text) {
+        Ok(found) => Ok(found)
+        Err(failure) =>
+            Err(refusal("invalid-package-file", path, Some(failure.at), failure.why))
+    }
+}
+
 fn unknown_table(path: String, section: Section) -> LoadError {
     let why =
         "unknown table `{section.name}`: the schema is closed and the package file holds `[package]`, `[dependencies]`, `[registries]`, `[policy]`, `[audit]`, `[plugin]` and `[build.<step>]`"
     refusal("unknown-package-field", path, Some(section.at), why)
 }
 
+/// The codes a file's refusals carry: a package file names each kind of fault, a lock calls
+/// every fault invalid.
+pub struct Codes {
+    unknown: String
+    duplicate: String
+    invalid: String
+    missing: String
+}
+
+let package_codes =
+    Codes(
+        unknown: "unknown-package-field",
+        duplicate: "duplicate-package-field",
+        invalid: invalid_code,
+        missing: "missing-package-field",
+    )
+
 /// A table's entries, each a key the table holds and written once.
-struct Fields {
+pub struct Fields {
     path: String
+    codes: Codes
     table: String
     at: Pos
     entries: List<Entry>
 }
 
-fn closed(
+pub fn closed(
     path: String,
+    codes: Codes,
     table: String,
     at: Pos,
     entries: List<Entry>,
@@ -223,31 +256,31 @@ fn closed(
             }
             let why =
                 "unknown key `{found.key}` in {table}: the schema is closed and {table} holds {holds}"
-            return Err(refusal("unknown-package-field", path, Some(found.at), why))
+            return Err(refusal(codes.unknown, path, Some(found.at), why))
         }
         if seen.contains(found.key) {
             let why = "`{found.key}` is set twice in {table}"
-            return Err(refusal("duplicate-package-field", path, Some(found.at), why))
+            return Err(refusal(codes.duplicate, path, Some(found.at), why))
         }
         seen.add(found.key)
     }
-    Ok(Fields(path, table, at, entries))
+    Ok(Fields(path, codes, table, at, entries))
 }
 
-fn invalid(fields: Fields, at: Pos, why: String) -> LoadError {
-    refusal(invalid_code, fields.path, Some(at), why)
+pub fn invalid(fields: Fields, at: Pos, why: String) -> LoadError {
+    refusal(fields.codes.invalid, fields.path, Some(at), why)
 }
 
-fn missing(fields: Fields, key: String) -> LoadError {
+pub fn missing(fields: Fields, key: String) -> LoadError {
     refusal(
-        "missing-package-field",
+        fields.codes.missing,
         fields.path,
         Some(fields.at),
         "{fields.table} needs `{key}`",
     )
 }
 
-fn kind(value: Value) -> String {
+pub fn kind(value: Value) -> String {
     match value {
         Text(_) => "a string"
         Flag(_) => "a boolean"
@@ -256,12 +289,12 @@ fn kind(value: Value) -> String {
     }
 }
 
-fn wrong(fields: Fields, found: Entry, wanted: String) -> LoadError {
+pub fn wrong(fields: Fields, found: Entry, wanted: String) -> LoadError {
     let why = "`{found.key}` in {fields.table} is {kind(found.value)}, not {wanted}"
     invalid(fields, found.value_at, why)
 }
 
-fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
+pub fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
     match toml.entry_of(fields.entries, key) {
         None => Ok(None)
         Some(found) => match found.value {
@@ -271,14 +304,14 @@ fn string(fields: Fields, key: String) -> Result<(String, Pos)?, LoadError> {
     }
 }
 
-fn required(fields: Fields, key: String) -> Result<(String, Pos), LoadError> {
+pub fn required(fields: Fields, key: String) -> Result<(String, Pos), LoadError> {
     match try string(fields, key) {
         Some(found) => Ok(found)
         None => Err(missing(fields, key))
     }
 }
 
-fn flag(fields: Fields, key: String) -> Result<Bool?, LoadError> {
+pub fn flag(fields: Fields, key: String) -> Result<Bool?, LoadError> {
     match toml.entry_of(fields.entries, key) {
         None => Ok(None)
         Some(found) => match found.value {
@@ -288,7 +321,7 @@ fn flag(fields: Fields, key: String) -> Result<Bool?, LoadError> {
     }
 }
 
-fn strings(fields: Fields, key: String) -> Result<List<(String, Pos)>?, LoadError> {
+pub fn strings(fields: Fields, key: String) -> Result<List<(String, Pos)>?, LoadError> {
     let found = toml.entry_of(fields.entries, key) ?? return Ok(None)
     let items = match found.value {
         Items(items) => items
@@ -391,6 +424,7 @@ fn check_name(
 fn identity(path: String, package: Section) -> Result<(String, Version), LoadError> {
     let fields = try closed(
         path,
+        package_codes,
         "[package]",
         package.at,
         package.entries,
@@ -505,6 +539,7 @@ fn read_requirement(
 ) -> Result<Requirement, LoadError> {
     let fields = try closed(
         path,
+        package_codes,
         "the `{entry.key}` dependency",
         entry.value_at,
         entries,
@@ -549,6 +584,7 @@ fn read_requirement(
 fn read_registries(path: String, section: Section) -> Result<(), LoadError> {
     let table = try closed(
         path,
+        package_codes,
         "[registries]",
         section.at,
         section.entries,
@@ -562,6 +598,7 @@ fn read_registries(path: String, section: Section) -> Result<(), LoadError> {
         }
         let fields = try closed(
             path,
+            package_codes,
             "the `{entry.key}` registry",
             entry.value_at,
             entries,
@@ -582,24 +619,40 @@ fn read_registries(path: String, section: Section) -> Result<(), LoadError> {
     Ok(())
 }
 
-/// `ed25519:` and the canonical padded base64 of 32 bytes: 43 symbols, the last carrying two
-/// unused zero bits, then `=`.
-fn is_key(text: String) -> Bool {
+pub fn is_key(text: String) -> Bool {
+    is_encoded(text, 32)
+}
+
+pub fn is_signature(text: String) -> Bool {
+    is_encoded(text, 64)
+}
+
+/// `ed25519:` and the canonical padded base64 of `count` bytes: its symbols, the last one's
+/// unused bits zero, then the `=` that pad it to a multiple of four.
+fn is_encoded(text: String, count: Int) -> Bool {
     let prefix = "ed25519:"
     if !text.starts_with(prefix) {
         return false
     }
     let bytes = text.encode_utf8()
     let from = prefix.byte_count()
-    if bytes.len() != from + 44 || bytes[from + 43] != 0x3d {
+    let symbols = (count * 8 + 5) / 6
+    let padding = (3 - count % 3) % 3
+    if bytes.len() != from + symbols + padding {
         return false
     }
-    for at in from..from + 43 {
+    for at in from + symbols..bytes.len() {
+        if bytes[at] != 0x3d {
+            return false
+        }
+    }
+    for at in from..from + symbols {
         if sextet(bytes[at]).is_none() {
             return false
         }
     }
-    (sextet(bytes[from + 42]) ?? 1) % 4 == 0
+    let unused = symbols * 6 - count * 8
+    (sextet(bytes[from + symbols - 1]) ?? 1) % (1 << unused) == 0
 }
 
 fn sextet(byte: Uint8) -> Int? {
@@ -617,7 +670,14 @@ fn read_policy(path: String, section: Section) -> Result<(), LoadError> {
     let dispositions = ["declared", "inferred", "native", "provenance", "artifacts"]
     var allowed = dispositions
     allowed.extend(["require_provenance", "max_evidence", "build_from_source"])
-    let fields = try closed(path, "[policy]", section.at, section.entries, allowed)
+    let fields = try closed(
+        path,
+        package_codes,
+        "[policy]",
+        section.at,
+        section.entries,
+        allowed,
+    )
     if let Some((found, at)) = try string(fields, "require_provenance") {
         if found != "signed" && found != "any" {
             return Err(
@@ -658,6 +718,7 @@ fn read_policy(path: String, section: Section) -> Result<(), LoadError> {
 fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
     let fields = try closed(
         path,
+        package_codes,
         "[audit]",
         section.at,
         section.entries,
@@ -676,6 +737,7 @@ fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
 fn read_plugin(path: String, section: Section) -> Result<(), LoadError> {
     let fields = try closed(
         path,
+        package_codes,
         "[plugin]",
         section.at,
         section.entries,
@@ -775,6 +837,7 @@ fn read_step(
 ) -> Result<(), LoadError> {
     let fields = try closed(
         path,
+        package_codes,
         "[build.{step}]",
         section.at,
         section.entries,
@@ -869,7 +932,7 @@ fn read_libraries(fields: Fields, outputs: List<String>) -> Result<(), LoadError
     Ok(())
 }
 
-fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadError> {
+pub fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadError> {
     match toml.entry_of(fields.entries, key) {
         None => Ok(None)
         Some(found) => match found.value {
@@ -880,7 +943,7 @@ fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadError>
 }
 
 /// Why `path` is not a step's relative path of portable names.
-fn path_problem(path: String, glob: Bool) -> String? {
+pub fn path_problem(path: String, glob: Bool) -> String? {
     if path == "" || path.byte_count() > 512 {
         return Some("it is empty or longer than 512 bytes")
     }

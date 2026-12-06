@@ -1,0 +1,12 @@
+// run
+// `filled` refuses a negative count as `truncate` and `repeat` do, instead of answering an empty
+// list.
+fn main() uses io {
+    print("{filled(3, 7)}")
+    match supervise {
+        filled(-3, 7)
+    } {
+        Ok(items) => print("filled(-3, 7) = {items}")
+        Err(fault) => print("filled(-3, 7): {fault.message()}")
+    }
+}

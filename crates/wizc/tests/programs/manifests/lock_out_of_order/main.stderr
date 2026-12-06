@@ -1,0 +1,1 @@
+invalid-lockfile: wzi.lock:15:1: rows are out of order or repeated: run `wzi update` to rewrite the lock

@@ -13,6 +13,30 @@ use crate::span::{At, Span};
 
 const EXCERPT_WIDTH: usize = 100;
 
+/// A host failure as a diagnostic names it: by its kind, sorted as `std.fs` sorts its `Error`, never by the host's own message, which differs by system and language; an error the toolchain made carries its own words.
+pub fn io_reason(error: &std::io::Error) -> IoReason<'_> {
+    IoReason(error)
+}
+
+#[derive(Debug)]
+pub struct IoReason<'error>(&'error std::io::Error);
+
+impl fmt::Display for IoReason<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.raw_os_error().is_none()
+            && let Some(words) = self.0.get_ref()
+        {
+            return write!(formatter, "{words}");
+        }
+        formatter.write_str(match self.0.kind() {
+            std::io::ErrorKind::NotFound => "not found",
+            std::io::ErrorKind::PermissionDenied => "permission denied",
+            std::io::ErrorKind::Unsupported => "unsupported operation",
+            _ => "I/O error",
+        })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {

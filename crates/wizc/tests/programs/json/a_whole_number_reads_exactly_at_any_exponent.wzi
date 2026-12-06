@@ -1,0 +1,53 @@
+// run
+// std.json reads an integer exactly whatever its exponent: a zero mantissa is zero, a fraction
+// that cancels is whole, and an exponent too large or too small for the type says which. A
+// float is the correctly rounded one, and a string's text is cut from the document whole.
+import std.json
+
+fn whole(text: String) -> String {
+    let read: Result<Int, json.Error> = json.parse(text)
+    match read {
+        Ok(n) => "{text} -> {n}"
+        Err(error) => "{text} -> {error.message()}"
+    }
+}
+
+fn floats(text: String) -> String {
+    let read: Result<List<Float>, json.Error> = json.parse(text)
+    match read {
+        Ok(values) => "{values}"
+        Err(error) => error.message()
+    }
+}
+
+fn texts(text: String) -> String {
+    let read: Result<List<String>, json.Error> = json.parse(text)
+    match read {
+        Ok(values) => "{values}"
+        Err(error) => error.message()
+    }
+}
+
+fn main() uses io {
+    for text in [
+        "0e10000000",
+        "0.0e-99999999",
+        "-0e400000000000000000000",
+        "12.50e1",
+        "92233720368547758070e-1",
+        "1e19",
+        "1e400000000000000000000",
+        "15e-1",
+        "1e-400000000000000000000",
+    ] {
+        print(whole(text))
+    }
+    print(
+        floats(
+            "[0.1, 2.2250738585072011e-308, 9007199254740993, 1.7976931348623157e308]",
+        ),
+    )
+    print(floats("[1e400]"))
+    print(texts("[\"caf\u{e9} \\u00e9\\ud83d\\ude00\", \"tab\\tq\\\"\"]"))
+    print(texts("[\"\u{e9}\u{e9}\",\n \u{e9}]"))
+}

@@ -25,9 +25,9 @@ fn write_archive(entries: List<Entry>) -> Bytes {
     for entry in entries {
         let name = entry.name.encode_utf8()
         out.push(Uint8(name.len()))
-        out = out.concat(name)
+        out.extend(name)
         bytes.push_uint32_le(&out, Uint32(entry.payload.len()))
-        out = out.concat(entry.payload)
+        out.extend(entry.payload)
     }
     out
 }

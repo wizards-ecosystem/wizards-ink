@@ -816,8 +816,9 @@ impl Session {
                     let message = format_prepaid_text(
                         meter,
                         format_args!(
-                            "cannot inspect rename destination {}: {error}",
-                            new.display()
+                            "cannot inspect rename destination {}: {}",
+                            new.display(),
+                            crate::diagnostics::io_reason(&error)
                         ),
                     )?;
                     let failure = failure_owned(meter, "rename-destination-unreadable", message);

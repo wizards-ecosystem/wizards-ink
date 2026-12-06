@@ -336,6 +336,8 @@ the `net.listen` of `http.serve` that the `net` primitives it calls carry.
 
 `std.date` is a standard module written in Wizzy with no effect: UTC civil dates, `from_unix` and
 `to_unix`, `weekday`, and RFC 3339 `format` and `parse` ([ADR-0201](../decisions/0201-std-date-is-civil-utc-arithmetic.md)).
+`weekday` and `to_unix` panic on a date or time that does not exist, as `days_in_month` does on a
+month that is not one.
 
 ## Testing
 

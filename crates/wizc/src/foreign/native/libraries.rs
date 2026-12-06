@@ -98,7 +98,11 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
     let unreadable = |error: std::io::Error| {
         refuse(
             "native-library-invalid",
-            format!("cannot read `{}` ({triple}): {error}", binding.library),
+            format!(
+                "cannot read `{}` ({triple}): {}",
+                binding.library,
+                crate::diagnostics::io_reason(&error)
+            ),
         )
     };
     let mut file = open_exclusive(&path).map_err(unreadable)?;

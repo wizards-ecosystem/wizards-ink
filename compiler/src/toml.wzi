@@ -442,11 +442,3 @@ pub fn entry_of(entries: List<Entry>, key: String) -> Entry? {
     }
     None
 }
-
-/// The text of the first entry named `key`, when it is a string.
-pub fn text_of(entries: List<Entry>, key: String) -> String? {
-    match entry_of(entries, key) {
-        Some(Entry(value: Text(found), ..)) => Some(found)
-        _ => None
-    }
-}

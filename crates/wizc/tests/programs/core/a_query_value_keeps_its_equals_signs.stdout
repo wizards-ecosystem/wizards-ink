@@ -1,0 +1,5 @@
+token: Some("abc==")
+next: Some("/a=b")
+flag: Some("")
+empty: Some("")
+missing: None

@@ -1,0 +1,34 @@
+// run
+// std.date's arithmetic takes only days that exist: a weekday or a Unix time of an impossible
+// date or time panics, as `days_in_month` does for a month that is not one.
+import std.date
+
+fn main() uses io {
+    let days = [
+        date.Date(year: 2024, month: 2, day: 29),
+        date.Date(year: 2023, month: 2, day: 29),
+        date.Date(year: 1, month: 13, day: 40),
+        date.Date(year: 2026, month: 11, day: 0),
+    ]
+    for civil in days {
+        match supervise {
+            date.weekday(civil)
+        } {
+            Ok(day) => print("{civil.year}-{civil.month}-{civil.day}: weekday {day}")
+            Err(fault) =>
+                print("{civil.year}-{civil.month}-{civil.day}: {fault.message()}")
+        }
+    }
+    let late = date.DateTime(
+        civil: date.Date(year: 2026, month: 1, day: 1),
+        hour: 24,
+        minute: 0,
+        second: 0,
+    )
+    match supervise {
+        date.to_unix(late)
+    } {
+        Ok(seconds) => print("hour 24: {seconds}")
+        Err(fault) => print("hour 24: {fault.message()}")
+    }
+}

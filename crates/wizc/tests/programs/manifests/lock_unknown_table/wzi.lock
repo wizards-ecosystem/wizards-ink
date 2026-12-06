@@ -1,0 +1,4 @@
+lock = "wizzy.lock-v1"
+toolchain = { version = "0.3.0" }
+root = { name = "r" }
+[[thing]]

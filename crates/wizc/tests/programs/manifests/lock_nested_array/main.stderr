@@ -1,0 +1,1 @@
+invalid-package-file: wzi.lock:4:6: values nest no deeper than an array inside an inline table

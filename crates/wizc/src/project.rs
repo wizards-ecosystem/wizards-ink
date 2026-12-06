@@ -134,7 +134,11 @@ impl LoadError {
         Self {
             code: "cannot-read",
             path: path.display().to_string(),
-            message: format!("cannot read {}: {error}", path.display()),
+            message: format!(
+                "cannot read {}: {}",
+                path.display(),
+                crate::diagnostics::io_reason(error)
+            ),
         }
     }
 
@@ -145,7 +149,7 @@ impl LoadError {
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let path = identity::path_text_in(control, path)?;
-        let reason = controlled_io_error_reason(error);
+        let reason = crate::diagnostics::io_reason(error);
         let message = format_prepaid_text(control, format_args!("cannot read {path}: {reason}"))?;
         Self::finish(control, "cannot-read", path, message)
     }
@@ -298,22 +302,6 @@ impl ModuleData {
             diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
         }
         diagnostics
-    }
-}
-
-fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => "not found",
-        std::io::ErrorKind::PermissionDenied => "permission denied",
-        std::io::ErrorKind::AlreadyExists => "already exists",
-        std::io::ErrorKind::InvalidInput => "invalid input",
-        std::io::ErrorKind::InvalidData => "invalid data",
-        std::io::ErrorKind::TimedOut => "timed out",
-        std::io::ErrorKind::Interrupted => "interrupted",
-        std::io::ErrorKind::Unsupported => "unsupported operation",
-        std::io::ErrorKind::UnexpectedEof => "unexpected end of file",
-        std::io::ErrorKind::OutOfMemory => "out of memory",
-        _ => "I/O error",
     }
 }
 

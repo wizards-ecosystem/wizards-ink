@@ -1,0 +1,15 @@
+// run
+// std.http splits a query pair at its first `=`, so a value that holds `=` keeps it.
+import std.http
+
+fn main() uses io {
+    let request = http.Request(
+        method: "GET",
+        target: "/login?token=abc==&next=/a%3Db&flag&empty=",
+        headers: [],
+        body: Bytes(),
+    )
+    for name in ["token", "next", "flag", "empty", "missing"] {
+        print("{name}: {request.param(name)}")
+    }
+}

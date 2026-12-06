@@ -24,9 +24,7 @@ fn read_all() -> Bytes uses io {
     var source = Bytes()
     loop {
         match io.read_bytes(65536) {
-            Some(chunk) => {
-                source = source.concat(chunk)
-            }
+            Some(chunk) => source.extend(chunk)
             None => return source
         }
     }

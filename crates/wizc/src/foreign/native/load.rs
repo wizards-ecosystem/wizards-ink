@@ -2,6 +2,8 @@ use std::ffi::c_void;
 use std::fs::File;
 use std::path::Path;
 
+use crate::diagnostics::io_reason;
+
 /// A loaded library and the file its bytes were mapped from, held open while the handle lives.
 #[derive(Debug)]
 pub struct Library {
@@ -185,12 +187,22 @@ pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, S
                 .map_err(|_| "library path contains a NUL".to_string())
         };
         let names = std::fs::canonicalize(&copy)
-            .map_err(|error| format!("cannot resolve the verified library's copy: {error}"))
+            .map_err(|error| {
+                format!(
+                    "cannot resolve the verified library's copy: {}",
+                    io_reason(&error)
+                )
+            })
             .and_then(|real| Ok([named(&copy)?, named(&real)?]));
         let handle = names.and_then(|names| Ok((os::open(&copy)?, names)));
         let removed = std::fs::remove_file(&copy);
         let (handle, names) = handle?;
-        removed.map_err(|error| format!("cannot remove the verified library's copy: {error}"))?;
+        removed.map_err(|error| {
+            format!(
+                "cannot remove the verified library's copy: {}",
+                io_reason(&error)
+            )
+        })?;
         Ok(Library {
             handle,
             _backing: backing,
@@ -201,7 +213,8 @@ pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, S
     {
         // `file` denies writers and deleters, and it stays open as long as the handle does.
         let _ = bytes;
-        let handle = os::open(&std::path::absolute(path).map_err(|error| error.to_string())?)?;
+        let handle =
+            os::open(&std::path::absolute(path).map_err(|error| io_reason(&error).to_string())?)?;
         Ok(Library {
             handle,
             _backing: file,
@@ -213,8 +226,12 @@ pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, S
 fn sealed_copy(bytes: &[u8]) -> Result<File, String> {
     use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
     use std::io::Write;
-    let failed =
-        |error: std::io::Error| format!("cannot seal a copy of the verified library: {error}");
+    let failed = |error: std::io::Error| {
+        format!(
+            "cannot seal a copy of the verified library: {}",
+            io_reason(&error)
+        )
+    };
     let mut copy = File::from(
         memfd_create(
             "wizzy-native-library",
@@ -240,7 +257,10 @@ fn private_copy(bytes: &[u8]) -> Result<(File, std::path::PathBuf), String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COPIES: AtomicU64 = AtomicU64::new(0);
     let failed = |error: std::io::Error| {
-        format!("cannot write a private copy of the verified library: {error}")
+        format!(
+            "cannot write a private copy of the verified library: {}",
+            io_reason(&error)
+        )
     };
     let started = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

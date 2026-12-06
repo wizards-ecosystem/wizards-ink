@@ -91,7 +91,10 @@ pub(super) fn run(
     };
     if let Err(error) = wizc::runtime::host::signals::install() {
         return console::exit(
-            eoutln!("error: signal handlers: {error}"),
+            eoutln!(
+                "error: signal handlers: {}",
+                wizc::diagnostics::io_reason(&error)
+            ),
             ExitCode::FAILURE,
         );
     }

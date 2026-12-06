@@ -7,6 +7,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::diagnostics::io_reason;
 use crate::sha256::sha256_hex;
 
 use super::digest::{portable, tree_digest};
@@ -100,7 +101,7 @@ pub(super) fn unreadable(path: &Path, error: &io::Error) -> CompilerError {
         "cannot-read",
         &path.display().to_string(),
         None,
-        format_args!("cannot read: {error}"),
+        format_args!("cannot read: {}", io_reason(error)),
     )
 }
 
@@ -109,7 +110,7 @@ pub(super) fn cannot_write(path: &str, error: &io::Error) -> CompilerError {
         "cannot-write",
         path,
         None,
-        format_args!("cannot write: {error}"),
+        format_args!("cannot write: {}", io_reason(error)),
     )
 }
 

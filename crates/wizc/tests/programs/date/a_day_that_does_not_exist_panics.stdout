@@ -1,0 +1,5 @@
+2024-2-29: weekday 4
+2023-2-29: day 29 is not in 1..=28
+1-13-40: month 13 is not in 1..=12
+2026-11-0: day 0 is not in 1..=30
+hour 24: hour 24 is not in 0..=23

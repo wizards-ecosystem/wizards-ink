@@ -127,7 +127,11 @@ impl Components {
         let path = sources.root.join(&locked.path);
         let bytes = std::fs::read(&path).map_err(|error| Failure::Artifact {
             code: "component-invalid",
-            message: format!("cannot read `{}`: {error}", declaration.artifact),
+            message: format!(
+                "cannot read `{}`: {}",
+                declaration.artifact,
+                crate::diagnostics::io_reason(&error)
+            ),
         })?;
         let found = crate::sha256::sha256(&bytes);
         if found != locked.sha256 {

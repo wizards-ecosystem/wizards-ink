@@ -5,6 +5,7 @@ import std.crypto
 import std.fs
 import derive
 import lexer
+import lock
 import lowering
 import manifest
 import manifest.LoadError
@@ -16,7 +17,6 @@ import resolve
 import resolve.ModuleKey
 import resolve.Program
 import syntax
-import toml
 import token.Tokens
 import view
 import wrappers
@@ -282,7 +282,7 @@ fn load_directory(
     let names = match fs.list_dir(workspace, directory) {
         Ok(names) => names.filter(fn(name) { name.ends_with(".wzi") }).sorted()
         Err(fs.Error.NotFound(_)) => return Ok(())
-        Err(error) => return Err(cannot_read(directory, error))
+        Err(error) => return Err(unreadable_source(directory, error))
     }
     for name in names {
         let path = "{directory}/{name}"
@@ -304,7 +304,7 @@ fn load_directory(
 fn read(workspace: fs.Dir, path: String) -> Result<String, LoadError> uses fs.read {
     match fs.read_text(workspace, path) {
         Ok(text) => Ok(text)
-        Err(error) => Err(cannot_read(path, error))
+        Err(error) => Err(unreadable_source(path, error))
     }
 }
 
@@ -320,7 +320,16 @@ fn optional_text(workspace: fs.Dir, path: String) -> Result<String?, LoadError>
 }
 
 fn cannot_read(path: String, error: fs.Error) -> LoadError {
-    manifest.refusal("cannot-read", path, None, "cannot read: {error}")
+    manifest.refusal("cannot-read", path, None, "cannot read: {manifest.reason(error)}")
+}
+
+/// A source or source directory that did not read, as stage 0's project loader words it.
+fn unreadable_source(path: String, error: fs.Error) -> LoadError {
+    LoadError(
+        code: "cannot-read",
+        path,
+        message: "cannot read {path}: {manifest.reason(error)}",
+    )
 }
 
 fn stem(name: String) -> String {
@@ -339,59 +348,36 @@ fn package_members(workspace: fs.Dir, root: String) -> Result<List<Member>?, Loa
             return Err(stale("the package has dependencies and no `wzi.lock`"))
         None => return Ok(Some([]))
     }
-    let lock = match toml.read(locked) {
-        Ok(found) => found
-        Err(failure) =>
-            return Err(
-                manifest.refusal(
-                    "invalid-package-file",
-                    "wzi.lock",
-                    Some(failure.at),
-                    failure.why,
-                ),
-            )
-    }
-    let locked_root = match toml.entry_of(lock.root, "root") {
-        Some(found) => match found.value {
-            toml.Value.Table(fields) => toml.text_of(fields, "name") ?? ""
-            _ => ""
-        }
-        None => ""
-    }
-    if locked_root != package.name {
-        return Err(stale("it locks `{locked_root}` and the package is `{package.name}`"))
+    let held = try lock.read("wzi.lock", locked)
+    if held.root != package.name {
+        return Err(stale("it locks `{held.root}` and the package is `{package.name}`"))
     }
     var members = List<Member>()
-    for row in lock.sections {
-        if row.name != "package" || !row.repeated {
-            continue
-        }
-        let row_name = toml.text_of(row.entries, "name") ?? ""
-        let tree = toml.text_of(row.entries, "tree") ?? ""
-        let source = toml.text_of(row.entries, "source") ?? ""
-        if !source.starts_with("path:") {
-            let cache = ".wzi/cache/{tree}"
-            let why = if try exists(workspace, "{root}/{cache}") {
-                "a registry package's cached artifact is read by a later stage"
-            } else {
-                "the artifact is not cached: run without `--offline` once, with its registry reachable"
+    for row in held.packages {
+        let relative = match row.source {
+            lock.Source.Path(relative) => relative
+            lock.Source.Registry(_) => {
+                let cache = ".wzi/cache/{row.tree}"
+                let why = if try exists(workspace, "{root}/{cache}") {
+                    "a registry package's cached artifact is read by a later stage"
+                } else {
+                    "the artifact is not cached: run without `--offline` once, with its registry reachable"
+                }
+                return Err(manifest.refusal("not-cached", cache, None, why))
             }
-            return Err(manifest.refusal("not-cached", cache, None, why))
         }
-        let relative = source.byte_slice(5..source.byte_count())
-        let changed = "the path dependency `{row_name}` changed since it was locked"
-        if path_of(package, row_name) != Some(relative) {
+        let changed = "the path dependency `{row.name}` changed since it was locked"
+        if path_of(package, row.name) != Some(relative) {
             return Err(stale(changed))
         }
         let files = try package_tree(workspace, "{root}/{relative}", relative)
-        let member = try member_file(files, relative, row_name)
-        let version = toml.text_of(row.entries, "version") ?? ""
-        if tree_digest(files) != tree || manifest.shown(member.version) != version {
+        let member = try member_file(files, relative, row.name)
+        if tree_digest(files) != row.tree || member.version != row.version {
             return Err(stale(changed))
         }
         let directory = "{root}/{relative}"
         members.push(
-            Member(label: row_name, directory, sources: try sources(files, relative)),
+            Member(label: row.name, directory, sources: try sources(files, relative)),
         )
     }
     Ok(Some(members))

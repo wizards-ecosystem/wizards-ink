@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use wizc::diagnostics::io_reason;
+
 use super::console::{self, outln};
 use super::edit::{exact_contents, parent_directory};
 use super::{Failure, Format, fail};
@@ -195,7 +197,7 @@ fn remove_claimed(claimed: &ClaimedPath, directory: bool, failures: &mut Vec<Str
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {
-            failures.push(format!("{}: {error}", claimed.path.display()));
+            failures.push(format!("{}: {}", claimed.path.display(), io_reason(&error)));
             return;
         }
     };
@@ -211,12 +213,14 @@ fn remove_claimed(claimed: &ClaimedPath, directory: bool, failures: &mut Vec<Str
                 std::fs::remove_file(&claimed.path)
             };
             if let Err(error) = removed {
-                failures.push(format!("{}: {error}", claimed.path.display()));
+                failures.push(format!("{}: {}", claimed.path.display(), io_reason(&error)));
             }
         }
         Ok(_) => failures.push(format!("{} changed identity", claimed.path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => failures.push(format!("{}: {error}", claimed.path.display())),
+        Err(error) => {
+            failures.push(format!("{}: {}", claimed.path.display(), io_reason(&error)));
+        }
     }
 }
 
@@ -231,7 +235,7 @@ fn failure(name: &str, error: &std::io::Error, cleanup: &[String]) -> Failure {
     };
     Failure::Message {
         code: "cannot-write",
-        message: format!("could not scaffold {name}: {error}; {cleanup}"),
+        message: format!("could not scaffold {name}: {}; {cleanup}", io_reason(error)),
     }
 }
 

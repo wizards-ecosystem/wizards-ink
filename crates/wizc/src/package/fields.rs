@@ -90,6 +90,11 @@ impl<'doc> Fields<'doc> {
         refuse(self.codes.invalid, self.path, Some(at), message)
     }
 
+    /// A `program-limit` refusal in this table's file.
+    pub(super) fn limit(&self, at: Option<Pos>, message: std::fmt::Arguments<'_>) -> CompilerError {
+        refuse("program-limit", self.path, at, message)
+    }
+
     pub(super) fn entry(&self, key: &str) -> Option<&'doc Entry> {
         self.entries.iter().find(|entry| entry.key == key)
     }

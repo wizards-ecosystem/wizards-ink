@@ -215,7 +215,13 @@ fn simulation_world(run: &TestRun) -> Result<SimulationWorld, Failure> {
         return Ok(SimulationWorld::default());
     };
     std::fs::read_to_string(path)
-        .map_err(|error| format!("{}: {error}", path.display()))
+        .map_err(|error| {
+            format!(
+                "{}: {}",
+                path.display(),
+                wizc::diagnostics::io_reason(&error)
+            )
+        })
         .and_then(|text| SimulationWorld::from_json(&text))
         .map_err(|message| Failure::Message {
             code: "simulation-configuration",

@@ -2,10 +2,10 @@ use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
+use super::PACKAGE_FILE;
 use super::fields::{Fields, PACKAGE_FILE_CODES};
 use super::file::{Pos, Section, Value};
 use super::schema::Dependency;
-use super::{PACKAGE_FILE, refuse};
 
 #[cfg(not(target_family = "wasm"))]
 mod inputs;
@@ -147,9 +147,7 @@ fn list<'doc>(
 ) -> Result<Vec<(&'doc str, Pos)>, CompilerError> {
     match fields.strings(key)? {
         Some(items) if items.len() <= MAX_LIST => Ok(items),
-        Some(_) => Err(refuse(
-            "program-limit",
-            PACKAGE_FILE,
+        Some(_) => Err(fields.limit(
             None,
             format_args!("`{key}` names at most {MAX_LIST} entries"),
         )),
@@ -160,6 +158,7 @@ fn list<'doc>(
 
 pub(super) fn read_step(
     request: &CompilerRequest,
+    path: &str,
     name: &str,
     section: &Section,
     dependencies: &[Dependency],
@@ -167,7 +166,7 @@ pub(super) fn read_step(
     let table = format!("[build.{name}]");
     let fields = Fields::new(
         request,
-        PACKAGE_FILE,
+        path,
         PACKAGE_FILE_CODES,
         &table,
         section.pos,
@@ -242,9 +241,7 @@ fn libraries(
         return Ok(Vec::new());
     };
     if entries.len() > MAX_LIST {
-        return Err(refuse(
-            "program-limit",
-            PACKAGE_FILE,
+        return Err(fields.limit(
             Some(at),
             format_args!("`libraries` names at most {MAX_LIST} libraries"),
         ));
@@ -298,11 +295,12 @@ fn is_library(name: &str) -> bool {
 
 pub(super) fn read_plugin(
     request: &CompilerRequest,
+    path: &str,
     section: &Section,
 ) -> Result<PluginDecl, CompilerError> {
     let fields = Fields::new(
         request,
-        PACKAGE_FILE,
+        path,
         PACKAGE_FILE_CODES,
         "[plugin]",
         section.pos,

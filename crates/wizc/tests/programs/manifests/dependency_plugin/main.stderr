@@ -1,0 +1,1 @@
+invalid-package-field: vendor/d/wzi.toml:6:9: `entry` is `"main"`: a plugin runs the `main` module of its `src/`

@@ -47,7 +47,7 @@ pub fn days_in_month(year: Int, month: Int) -> Int {
     }
 }
 
-/// The day of the week, 1 for Monday to 7 for Sunday.
+/// The day of the week, 1 for Monday to 7 for Sunday; a date that does not exist panics.
 pub fn weekday(civil: Date) -> Int {
     floor_mod(days_from_civil(civil) + 3, 7) + 1
 }
@@ -64,8 +64,11 @@ pub fn from_unix(seconds: Int) -> DateTime {
     )
 }
 
-/// The seconds from 1970-01-01T00:00:00Z to `moment`. The fields are taken as valid.
+/// The seconds from 1970-01-01T00:00:00Z to `moment`; a moment that does not exist panics.
 pub fn to_unix(moment: DateTime) -> Int {
+    within("hour", moment.hour, 23)
+    within("minute", moment.minute, 59)
+    within("second", moment.second, 59)
     days_from_civil(moment.civil) * 86400 + moment.hour * 3600 + moment.minute * 60
         + moment.second
 }
@@ -204,7 +207,18 @@ fn floor_mod(a: Int, b: Int) -> Int {
     a - floor_div(a, b) * b
 }
 
+fn within(field: String, value: Int, top: Int) {
+    if value < 0 || value > top {
+        panic("{field} {value} is not in 0..={top}")
+    }
+}
+
+/// The days from 1970-01-01 to `civil`, which must be a day of its month.
 fn days_from_civil(civil: Date) -> Int {
+    let length = days_in_month(civil.year, civil.month)
+    if civil.day < 1 || civil.day > length {
+        panic("day {civil.day} is not in 1..={length}")
+    }
     let y = if civil.month <= 2 { civil.year - 1 } else { civil.year }
     let era = floor_div(y, 400)
     let year_of_era = y - era * 400
