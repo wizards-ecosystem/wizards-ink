@@ -170,18 +170,13 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     world.builtins = reader
         .builtins
         .iter()
-        .map(|(builtin, _)| builtin.row.name)
+        .map(|(builtin, _)| *builtin)
         .collect();
     if !world.index_sites() {
         return reader.fail("each function has its own site");
     }
     let program = Program {
         bodies,
-        builtins: reader
-            .builtins
-            .iter()
-            .map(|(builtin, _)| *builtin)
-            .collect(),
         decompositions,
         dictionary_calls,
         bound_calls,

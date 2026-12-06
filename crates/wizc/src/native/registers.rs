@@ -342,6 +342,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
 
 pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: Builtin) -> bool {
     program
+        .world
         .builtins
         .get(id.0 as usize)
         .map(|builtin| builtin.row.kind)

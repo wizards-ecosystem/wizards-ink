@@ -256,8 +256,11 @@ fn declarations_agree(sample: usize, stage: Stage) {
                 stage.stage_0(&modules, repo().to_str().expect("a UTF-8 path"))
             }
             // Stage 0 names a file by its path on this host; the Wizzy loader by its path from the repository.
-            Err(wizc::compiler_control::CompilerError::Load(error)) => {
-                syntax::dump::load_error(&error).replace(&format!("{}/", repo().display()), "")
+            Err(wizc::compiler_control::CompilerError::Load(mut error)) => {
+                let label = label_of(Path::new(&error.path));
+                error.message = error.message.replace(&error.path, &label);
+                error.path = label;
+                syntax::dump::load_error(&error)
             }
             Err(error) => panic!("{label}: stage 0 stopped: {error:?}"),
         };

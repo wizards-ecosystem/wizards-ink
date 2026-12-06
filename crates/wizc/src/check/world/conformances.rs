@@ -444,7 +444,7 @@ impl World {
     }
 
     /// The prelude's error-conversion interface, which `try` converts through.
-    pub(in crate::check) fn converts_to(&self) -> Option<InterfaceId> {
+    pub fn converts_to(&self) -> Option<InterfaceId> {
         let prelude = self.prelude_module?;
         self.module(prelude).interfaces.get("ConvertsTo").copied()
     }

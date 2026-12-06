@@ -36,7 +36,7 @@ pub use conformances::{
 };
 pub use declarations::key_of;
 pub use functions::FunctionSet;
-pub use language::{FunctionEntry, FunctionRow, carriable_effects, functions, reading_usage};
+pub use language::{FunctionEntry, FunctionRow, carriable_effects, functions};
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
 pub(super) use shapes::Reach;
 pub(super) use type_lowering::TypeLoweringScope;

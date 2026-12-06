@@ -586,7 +586,7 @@ impl BodyVerifier<'_> {
             )?,
             Op::BuiltinRef(dst, id) => self.reg_and_entry(
                 dst,
-                &self.program.builtins,
+                &self.program.world.builtins,
                 id.0,
                 "a builtin index names an existing builtin",
             )?,
@@ -776,7 +776,7 @@ impl BodyVerifier<'_> {
             }
             Callee::Builtin(id) => {
                 let declaration = self.site.get(
-                    &self.program.builtins,
+                    &self.program.world.builtins,
                     id.0,
                     "a call names an existing builtin",
                 )?;
@@ -868,7 +868,7 @@ impl BodyVerifier<'_> {
                 inout_parameters(&self.program.bound_calls[index as usize].params)
             }
             Callee::Builtin(id) => {
-                if self.program.builtins[id.0 as usize].row.first_inout {
+                if self.program.world.builtins[id.0 as usize].row.first_inout {
                     vec![0]
                 } else {
                     Vec::new()

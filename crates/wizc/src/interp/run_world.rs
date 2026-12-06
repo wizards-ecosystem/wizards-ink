@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::ast::ItemId;
-use crate::check::types::{EnumId, FnId, ModuleId, StructId};
-use crate::check::world::{Close, World};
+use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
+use crate::check::world::{Close, FunctionRow, World};
 use crate::span::Span;
 
 /// What a running program reads of the checked world: names, shapes and the prelude's own types.
@@ -12,7 +12,8 @@ pub struct RunWorld {
     pub structs: Vec<RunStruct>,
     pub enums: Vec<RunEnum>,
     pub fns: Vec<RunFn>,
-    pub builtins: Vec<&'static str>,
+    /// The builtins the code uses; a `BuiltinId` in its code names an entry here.
+    pub(crate) builtins: Vec<BuiltinDeclaration>,
     pub range: StructId,
     pub caps: StructId,
     pub utf8_error: StructId,
@@ -23,6 +24,13 @@ pub struct RunWorld {
     pub desc: EnumId,
     pub fault_kind: EnumId,
     pub(crate) fn_sites: HashMap<(ModuleId, ItemId), FnId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BuiltinDeclaration {
+    /// Its place in the world's builtins.
+    pub id: BuiltinId,
+    pub row: &'static FunctionRow,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -82,15 +90,16 @@ impl RunWorld {
     pub fn of(world: &World) -> Self {
         Self::with_builtins(
             world,
-            world
-                .builtins
-                .iter()
-                .map(|builtin| &*builtin.name)
+            (0..world.builtins.len() as u32)
+                .map(|index| BuiltinDeclaration {
+                    id: BuiltinId(index),
+                    row: world.builtin(BuiltinId(index)),
+                })
                 .collect(),
         )
     }
 
-    pub(crate) fn with_builtins(world: &World, builtins: Vec<&'static str>) -> Self {
+    pub(crate) fn with_builtins(world: &World, builtins: Vec<BuiltinDeclaration>) -> Self {
         let mut run = Self {
             modules: world
                 .modules
@@ -179,8 +188,8 @@ impl RunWorld {
         self.fn_sites[&(module, site)]
     }
 
-    pub fn builtin(&self, id: crate::check::types::BuiltinId) -> &'static str {
-        self.builtins[id.0 as usize]
+    pub fn builtin(&self, id: BuiltinId) -> &'static str {
+        self.builtins[id.0 as usize].row.name
     }
 
     pub fn module(&self, id: ModuleId) -> &str {

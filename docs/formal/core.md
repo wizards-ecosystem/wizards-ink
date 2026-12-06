@@ -1173,7 +1173,7 @@ parameter follows the same rule. No borrowed value type is introduced.
 | `if let q = e { a } else { b }` | `match(E(e)) { E(q) => E(a), _ => E(b) }`; an absent `else` is `()`; the checker rejects a `q` that matches every value (`irrefutable-let-pattern`) |
 | block | `block` with `()` as an absent tail |
 | closure | `closure` with the exact capture list and summary |
-| `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the propagated error type equals the function's, and otherwise the call of `convert` from the one `ConvertsTo` conformance `[S-ENTAIL]` selects (a requirement call by `[E-REQUIRE]` for a type parameter), made only on the `Err` path |
+| `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the propagated error type is written as the function's, compared before an instance's type arguments substitute, and otherwise the call of `convert` from the one `ConvertsTo` conformance `[S-ENTAIL]` selects for the closed types (a requirement call by `[E-REQUIRE]` for a type parameter), made only on the `Err` path |
 | `return`, `break`, `continue` | the corresponding signal term; bare return carries `()` |
 | `spawn e` | `spawn(closure-thunk(E(e)))` |
 | `scope` | `scope(E(body))` |

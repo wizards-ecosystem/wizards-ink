@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use wizc::diagnostics::io_reason;
+use wizc::diagnostics::{io_reason, raised};
 
 use super::console::{self, outln};
 use super::edit::{exact_contents, parent_directory};
@@ -156,7 +156,7 @@ fn sync_directory(path: &Path) -> std::io::Result<()> {
 fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io::Result<()> {
     let metadata = std::fs::symlink_metadata(&claimed.path)?;
     if metadata.file_type().is_symlink() || metadata.is_dir() != directory {
-        return Err(std::io::Error::new(
+        return Err(raised(
             std::io::ErrorKind::AlreadyExists,
             format!(
                 "{kind} {} changed kind while it was being scaffolded",
@@ -168,7 +168,7 @@ fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io
     if current == claimed.identity {
         Ok(())
     } else {
-        Err(std::io::Error::new(
+        Err(raised(
             std::io::ErrorKind::AlreadyExists,
             format!(
                 "{kind} {} changed identity while it was being scaffolded",
@@ -182,7 +182,7 @@ fn verify_contents(file: &PendingFile) -> std::io::Result<()> {
     if exact_contents(file.claimed.identity.as_file(), &file.contents)? {
         Ok(())
     } else {
-        Err(std::io::Error::new(
+        Err(raised(
             std::io::ErrorKind::InvalidData,
             format!(
                 "project file {} changed contents while it was being scaffolded",

@@ -1,8 +1,9 @@
 use std::fmt;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 
 use serde_json::{Value, json};
 use wizc::compiler_control::CompilerRequest;
+use wizc::diagnostics::raised;
 use wizc::service::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
 
 use crate::wire::write_line;
@@ -145,11 +146,18 @@ impl<W: fmt::Write + ?Sized> Write for Utf8FormatWriter<'_, W> {
             index += 1;
             match std::str::from_utf8(&self.pending[..self.pending_len]) {
                 Ok(text) => {
-                    self.output.write_str(text).map_err(std::io::Error::other)?;
+                    self.output
+                        .write_str(text)
+                        .map_err(|error| raised(ErrorKind::Other, error.to_string()))?;
                     self.pending_len = 0;
                 }
                 Err(error) if error.error_len().is_none() && self.pending_len < 4 => {}
-                Err(_) => return Err(std::io::Error::other("JSON serializer wrote invalid UTF-8")),
+                Err(_) => {
+                    return Err(raised(
+                        ErrorKind::Other,
+                        "JSON serializer wrote invalid UTF-8",
+                    ));
+                }
             }
         }
         if self.pending_len != 0 {
@@ -158,16 +166,22 @@ impl<W: fmt::Write + ?Sized> Write for Utf8FormatWriter<'_, W> {
 
         let remaining = &bytes[index..];
         match std::str::from_utf8(remaining) {
-            Ok(text) => self.output.write_str(text).map_err(std::io::Error::other)?,
+            Ok(text) => self
+                .output
+                .write_str(text)
+                .map_err(|error| raised(ErrorKind::Other, error.to_string()))?,
             Err(error) => {
                 let valid = error.valid_up_to();
                 if valid != 0 {
                     self.output
                         .write_str(std::str::from_utf8(&remaining[..valid]).expect("valid prefix"))
-                        .map_err(std::io::Error::other)?;
+                        .map_err(|error| raised(ErrorKind::Other, error.to_string()))?;
                 }
                 if error.error_len().is_some() {
-                    return Err(std::io::Error::other("JSON serializer wrote invalid UTF-8"));
+                    return Err(raised(
+                        ErrorKind::Other,
+                        "JSON serializer wrote invalid UTF-8",
+                    ));
                 }
                 let suffix = &remaining[valid..];
                 self.pending[..suffix.len()].copy_from_slice(suffix);
@@ -181,7 +195,8 @@ impl<W: fmt::Write + ?Sized> Write for Utf8FormatWriter<'_, W> {
         if self.pending_len == 0 {
             Ok(())
         } else {
-            Err(std::io::Error::other(
+            Err(raised(
+                ErrorKind::Other,
                 "JSON serializer ended with incomplete UTF-8",
             ))
         }
@@ -281,7 +296,7 @@ pub(super) fn reply_modern(
 
 pub(super) fn modern_payload(id: &Value, mut result: Value) -> std::io::Result<Value> {
     let object = result.as_object_mut().ok_or_else(|| {
-        std::io::Error::new(
+        raised(
             std::io::ErrorKind::InvalidData,
             "a modern MCP result must be an object",
         )
@@ -292,7 +307,7 @@ pub(super) fn modern_payload(id: &Value, mut result: Value) -> std::io::Result<V
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| {
-            std::io::Error::new(
+            raised(
                 std::io::ErrorKind::InvalidData,
                 "modern MCP result metadata must be an object",
             )

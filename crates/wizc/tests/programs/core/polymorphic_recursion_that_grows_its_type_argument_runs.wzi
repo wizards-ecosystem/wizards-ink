@@ -1,0 +1,16 @@
+// run
+// A function that calls itself at a larger type argument on each path runs on the VM; the oracle
+// declines the instances that would grow without end instead of making them.
+fn walk<T>(x: T, n: Int) -> Int {
+    if n == 0 {
+        0
+    } else if n % 2 == 0 {
+        walk([x], n - 1) + 1
+    } else {
+        walk((x, n), n - 1) + 1
+    }
+}
+
+fn main() uses io {
+    print("{walk(1, 3)}")
+}

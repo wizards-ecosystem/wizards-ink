@@ -19,6 +19,7 @@ use crate::execution::{
 use crate::span::Span;
 
 use eval::{Interp, Signal};
+pub(crate) use run_world::BuiltinDeclaration;
 pub use run_world::{RunEnum, RunFn, RunStruct, RunWorld};
 use value::{Value, WzList};
 

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprId, ExprKind, PatId, PatKind, StmtKind, StrPart};
-use wizc::check::types::{ConstId, EnumId, FnId, InterfaceId, MAX_TYPE_NODES, ModuleId, StructId, Ty};
+use wizc::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
 use wizc::check::world::{
     BoundWitness, Builtin, CapOp, Close, ConformanceInfo, DELEGATED, ParamSig, STD_MODULES, World,
 };
@@ -73,6 +73,12 @@ struct Instance<'checked> {
     witnesses: &'checked [BoundWitness],
 }
 
+/// The body a `Code` was asked for by, and the function instance it is when it is one.
+struct Origin {
+    instance: Option<(FnId, Rc<[Ty]>)>,
+    parent: Option<u32>,
+}
+
 enum Job<'checked> {
     Function(FnId, Rc<[Ty]>, u32),
     Closure {
@@ -86,8 +92,8 @@ enum Job<'checked> {
 }
 
 /// One body being elaborated: its module's tables, the instance it belongs to, the next slot free
-/// for elaboration's own owners, and the result `try` returns into. Every type it reads is closed
-/// under the instance. A closure body knows its captures' types; a task's thunk moves its linear
+/// for elaboration's own owners, and the result `try` returns into as written. Every other type it
+/// reads is closed under the instance. A closure body knows its captures' types; a task's thunk moves its linear
 /// captures into slots of its own.
 struct Body<'checked> {
     module: ModuleId,
@@ -127,6 +133,8 @@ struct Elaborator<'checked> {
     data: Vec<Data>,
     data_of: HashMap<DataKey, u32>,
     code: Vec<Option<Code>>,
+    origins: Vec<Origin>,
+    current: Option<u32>,
     code_of: HashMap<FnId, Instances>,
     jobs: VecDeque<Job<'checked>>,
     consts: Vec<Option<Constant>>,
@@ -149,6 +157,8 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
         data: Vec::new(),
         data_of: HashMap::new(),
         code: Vec::new(),
+        origins: Vec::new(),
+        current: None,
         code_of: HashMap::new(),
         jobs: VecDeque::new(),
         consts: Vec::new(),
@@ -171,6 +181,9 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
     let entry = elaborator.code_for(main.function, Vec::new())?;
     while let Some(job) = elaborator.jobs.pop_front() {
+        elaborator.current = Some(match &job {
+            Job::Function(_, _, code) | Job::Closure { code, .. } => *code,
+        });
         let (code, body) = match job {
             Job::Function(id, theta, code) => (code, elaborator.function(id, theta)?),
             Job::Closure {
@@ -500,7 +513,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::FaultRestarts => Prim::FaultRestarts,
         Builtin::FaultSuppressed => Prim::FaultSuppressed,
         Builtin::FaultPropagate => Prim::FaultPropagate,
-        other => return outside(format!("builtin {other:?}")),
+        other => return outside(format!("builtin {other}")),
     })
 }
 
@@ -571,21 +584,43 @@ fn matches(pattern: &Ty, ty: &Ty, bound: &mut [Option<Ty>]) -> bool {
     }
 }
 
-/// A type's nodes, counted as spec/09's type-size limit counts them.
-fn nodes(ty: &Ty) -> usize {
-    let each = |items: &[Ty]| items.iter().map(nodes).sum::<usize>();
-    1 + match ty {
-        Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => each(items),
+fn children(ty: &Ty) -> Vec<&Ty> {
+    match ty {
+        Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => items.iter().collect(),
         Ty::List(item)
         | Ty::Set(item)
         | Ty::Deque(item)
         | Ty::Heap(item)
         | Ty::Task(item)
-        | Ty::Chan(item) => nodes(item),
-        Ty::Map(key, value) => nodes(key) + nodes(value),
-        Ty::Fn(params, result, _) => each(params) + nodes(result),
-        _ => 0,
+        | Ty::Chan(item) => vec![item],
+        Ty::Map(key, value) => vec![key, value],
+        Ty::Fn(params, result, _) => params.iter().chain([&**result]).collect(),
+        _ => Vec::new(),
     }
+}
+
+fn same_head(left: &Ty, right: &Ty) -> bool {
+    match (left, right) {
+        (Ty::Struct(left, _), Ty::Struct(right, _)) => left == right,
+        (Ty::Enum(left, _), Ty::Enum(right, _)) => left == right,
+        (Ty::Fn(_, _, left), Ty::Fn(_, _, right)) => left == right,
+        (Ty::Fixed(left), Ty::Fixed(right)) => left == right,
+        (Ty::Raw(left), Ty::Raw(right)) => left == right,
+        (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right)) => left == right,
+        _ => std::mem::discriminant(left) == std::mem::discriminant(right),
+    }
+}
+
+/// Homeomorphic embedding: `small` is `big` with nodes taken out. A well-quasi-order (Kruskal), so every
+/// infinite sequence of types has an earlier one embedded in a later one.
+fn embeds(small: &Ty, big: &Ty) -> bool {
+    let inside = children(big);
+    (same_head(small, big) && {
+        let mut rest = inside.iter();
+        children(small)
+            .into_iter()
+            .all(|part| rest.any(|candidate| embeds(part, candidate)))
+    }) || inside.into_iter().any(|child| embeds(small, child))
 }
 
 fn modes(params: &[ParamSig]) -> Vec<Mode> {
@@ -739,25 +774,52 @@ impl<'checked> Elaborator<'checked> {
         index
     }
 
-    /// The instance of a function at closed type arguments, one `Code` each. An instance whose arguments
-    /// pass spec/09's type-size limit is not made, so polymorphic recursion ends.
+    /// The instance of a function at closed type arguments, one `Code` each. An instance is not made when
+    /// the chain of bodies asking for it already holds the same function at arguments that embed in its
+    /// own: polymorphic recursion, whose instances never end. Embedding is a well-quasi-order and each
+    /// body asks for finitely many instances, so every program elaborates to finitely many.
     fn code_for(&mut self, id: FnId, theta: Vec<Ty>) -> Done<u32> {
         if theta.len() != self.world.fn_info(id).generics as usize {
             return outside("a call whose type arguments the checker did not record");
         }
-        if theta.iter().any(|ty| nodes(ty) > MAX_TYPE_NODES) {
-            return outside("an instance whose type argument passes the type-size limit");
-        }
-        let instances = self.code_of.entry(id).or_default();
-        if let Some((_, code)) = instances.iter().find(|(args, _)| **args == *theta) {
+        if let Some((_, code)) = self
+            .code_of
+            .get(&id)
+            .and_then(|instances| instances.iter().find(|(args, _)| **args == *theta))
+        {
             return Ok(*code);
         }
-        let code = self.code.len() as u32;
+        let mut asking = self.current;
+        while let Some(code) = asking {
+            let origin = &self.origins[code as usize];
+            if let Some((function, args)) = &origin.instance
+                && *function == id
+                && args
+                    .iter()
+                    .zip(&theta)
+                    .all(|(small, big)| embeds(small, big))
+            {
+                return outside("polymorphic recursion, whose instances grow without end");
+            }
+            asking = origin.parent;
+        }
         let theta: Rc<[Ty]> = theta.into();
-        instances.push((Rc::clone(&theta), code));
-        self.code.push(None);
+        let code = self.reserve(Some((id, Rc::clone(&theta))));
+        self.code_of
+            .entry(id)
+            .or_default()
+            .push((Rc::clone(&theta), code));
         self.jobs.push_back(Job::Function(id, theta, code));
         Ok(code)
+    }
+
+    fn reserve(&mut self, instance: Option<(FnId, Rc<[Ty]>)>) -> u32 {
+        self.code.push(None);
+        self.origins.push(Origin {
+            instance,
+            parent: self.current,
+        });
+        self.code.len() as u32 - 1
     }
 
     fn scope_for(
@@ -786,13 +848,7 @@ impl<'checked> Elaborator<'checked> {
 
     fn function(&mut self, id: FnId, theta: Rc<[Ty]>) -> Done<Code> {
         let info = self.world.fn_info(id);
-        if info
-            .conformance
-            .is_some_and(|conformance| self.world.conformance_info(conformance).derived)
-        {
-            self.fire(Rule::EDerive);
-        }
-        let result = substitute(&info.return_type, &theta);
+        let result = info.return_type.clone();
         let instance = Instance {
             theta,
             witnesses: &info.witnesses,
@@ -847,7 +903,7 @@ impl<'checked> Elaborator<'checked> {
             return outside("a closure that is no closure");
         };
         let result = match self.checked.tables(module).expr_tys.get(&expr) {
-            Some(Ty::Fn(_, result, _)) => substitute(result, &instance.theta),
+            Some(Ty::Fn(_, result, _)) => (**result).clone(),
             _ => Ty::Error,
         };
         let mut scope = self.scope_for(module, expr, instance, result);
@@ -1070,24 +1126,11 @@ impl<'checked> Elaborator<'checked> {
 
     /// The instance of `convert` from the one `ConvertsTo<to>` conformance `[S-ENTAIL]` selects for `from`.
     fn conversion(&mut self, from: &Ty, to: &Ty) -> Done<u32> {
-        let world = self.world;
-        let Some(interface) = world
-            .prelude_module
-            .and_then(|prelude| world.module(prelude).interfaces.get("ConvertsTo"))
-            .copied()
-        else {
+        let Some(interface) = self.world.converts_to() else {
             return stuck("a try that converts with no ConvertsTo in the prelude");
         };
-        let Some(convert) = world
-            .interface_info(interface)
-            .requirements
-            .iter()
-            .position(|requirement| requirement.name == "convert")
-        else {
-            return stuck("a ConvertsTo with no convert");
-        };
         let (conformance, theta) = self.entail(from, interface, std::slice::from_ref(to))?;
-        match conformance.implementations.get(convert) {
+        match conformance.implementations.first() {
             Some(Some(function)) => self.code_for(*function, theta),
             _ => stuck("a ConvertsTo conformance with no convert"),
         }
@@ -1204,7 +1247,10 @@ impl<'checked> Elaborator<'checked> {
                         }) => {
                             let (function, theta) =
                                 self.requirement(body, *interface, *requirement, *bound)?;
-                            Some(substitute(&self.world.fn_info(function).return_type, &theta))
+                            Some(substitute(
+                                &self.world.fn_info(function).return_type,
+                                &theta,
+                            ))
                         }
                         _ => None,
                     };
@@ -1454,7 +1500,9 @@ impl<'checked> Elaborator<'checked> {
                 };
                 let theta = bound.into_iter().collect::<Option<Vec<Ty>>>();
                 let (true, Some(theta)) = (fixed, theta) else {
-                    return outside("a generic function value whose type does not fix its type arguments");
+                    return outside(
+                        "a generic function value whose type does not fix its type arguments",
+                    );
                 };
                 self.fire(Rule::GValue);
                 term(Term::Value(Value::Fn(self.code_for(function, theta)?)))
@@ -2009,8 +2057,7 @@ impl<'checked> Elaborator<'checked> {
                 moved,
             });
         }
-        let code = self.code.len() as u32;
-        self.code.push(None);
+        let code = self.reserve(None);
         self.jobs.push_back(Job::Closure {
             module: body.module,
             expr: id,
@@ -2023,29 +2070,30 @@ impl<'checked> Elaborator<'checked> {
     }
 
     /// `try e`: `match(e) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the
-    /// function's error type is `y`'s, and otherwise the `convert` of the `ConvertsTo` conformance
-    /// `[S-ENTAIL]` selects, which is `[E-REQUIRE]` when `y`'s written type is a type parameter.
+    /// function's error type is written as `y`'s, and otherwise the `convert` of the `ConvertsTo`
+    /// conformance `[S-ENTAIL]` selects for the closed types, which is `[E-REQUIRE]` when `y`'s written
+    /// type is a type parameter.
     fn try_term(&mut self, body: &mut Body<'checked>, id: ExprId, operand: ExprId) -> Done<T> {
         let result = self.world.result;
-        let (from, to) = match (&Self::ty(body, operand), &body.result) {
+        let (written_from, written_to) = match (body.tables.expr_tys.get(&operand), &body.result) {
             (Some(Ty::Enum(found, args)), Ty::Enum(wanted, returned))
                 if *found == result && *wanted == result =>
             {
                 match (args.get(1), returned.get(1)) {
-                    (Some(from), Some(to)) => (from.clone(), to.clone()),
+                    (Some(from), Some(to)) => (from, to),
                     _ => return outside("try of a Result with no error type"),
                 }
             }
             _ => return outside("try of something other than a Result"),
         };
-        let convert = if from == to {
+        let from = substitute(written_from, &body.instance.theta);
+        let convert = if written_from == written_to {
             None
         } else {
-            if let Some(Ty::Enum(_, args)) = body.tables.expr_tys.get(&operand)
-                && matches!(args.get(1), Some(Ty::Param(_)))
-            {
+            if matches!(written_from, Ty::Param(_)) {
                 self.fire(Rule::ERequire);
             }
+            let to = substitute(written_to, &body.instance.theta);
             Some(self.conversion(&from, &to)?)
         };
         let data = self.data_enum(result);

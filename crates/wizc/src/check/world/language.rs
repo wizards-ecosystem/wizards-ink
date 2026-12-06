@@ -7,7 +7,7 @@ use crate::check::traits::Trait;
 use crate::check::types::materialize::{Ordinary, ordinary};
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::compiler_control::budget::Budget;
-use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile};
 use crate::level::Level;
 use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 use crate::package::{EntryLine, Line, Syntax, read_line};
@@ -26,6 +26,33 @@ use super::{EnumInfo, StructInfo};
 
 const PATH: &str = "crates/wizc/src/language.toml";
 const SOURCE: &str = include_str!("../../language.toml");
+
+/// Reads a key's words as its variant, and shows each variant as the key that names it: the one
+/// table of the keys of an enum, which the exhaustive match of `Display` makes every variant join.
+macro_rules! keyed {
+    ($ty:ident, $formatter:ident {
+        $($variant:ident $({ $field:ident: $value:literal })? = $($word:literal)+,)+
+    } $($pattern:pat => $shown:expr,)*) => {
+        impl $ty {
+            fn keyed(words: &[&str]) -> Option<Self> {
+                Some(match words {
+                    $([$($word),+] => Self::$variant $({ $field: $value })?,)+
+                    _ => return None,
+                })
+            }
+        }
+
+        impl fmt::Display for $ty {
+            fn fmt(&self, $formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                let words: &[&str] = match *self {
+                    $(Self::$variant $({ $field: $value })? => &[$($word),+],)+
+                    $($pattern => return $shown,)*
+                };
+                $formatter.write_str(&words.join(" "))
+            }
+        }
+    };
+}
 
 /// A `[[function]]` row of the embedded source, indexed by name and module and read on first use.
 #[derive(Debug)]
@@ -83,11 +110,6 @@ pub fn functions() -> &'static [FunctionEntry] {
 /// The standard effects some built-in performs, sorted.
 pub fn carriable_effects() -> &'static [&'static str] {
     &index().carriable
-}
-
-/// What reading the embedded source has cost this process so far, on a meter of its own.
-pub fn reading_usage() -> CompilerUsage {
-    reader().usage()
 }
 
 /// Bounded by the toolchain's own text and charged to no check, so a check's usage never depends on an earlier one.
@@ -177,17 +199,24 @@ fn read_index() -> Index {
                 let Some(row) = open.as_mut() else {
                     defect(number, format_args!("`{}` is outside a table", entry.key));
                 };
-                let key = entry.key.clone();
-                match &*key {
-                    "name" => row.name = Some(read(entry.string())),
-                    "module" => row.module = Some(module(number, &read(entry.string()))),
-                    "uses" => read(entry.strings(|_, effect| {
+                match key(number, &entry) {
+                    Key::Name => row.name = Some(read(entry.string())),
+                    Key::Module => row.module = Some(module(number, &read(entry.string()))),
+                    Key::Uses => read(entry.strings(|_, effect| {
                         let known = standard_effect(number, &effect);
                         if let Err(at) = carriable.binary_search(&known) {
                             carriable.insert(at, known);
                         }
                     })),
-                    _ => {}
+                    Key::Generics
+                    | Key::Params
+                    | Key::Result
+                    | Key::Behavior
+                    | Key::Cleanup
+                    | Key::NormalCleanup
+                    | Key::Allocates
+                    | Key::WrapperOnly
+                    | Key::Implementation => {}
                 }
             }
         }
@@ -217,20 +246,41 @@ fn standard_effect(line: u32, path: &str) -> &'static str {
         .unwrap_or_else(|| defect(line, format_args!("`{path}` is no standard effect")))
 }
 
-const KEYS: [&str; 12] = [
-    "name",
-    "module",
-    "generics",
-    "params",
-    "result",
-    "uses",
-    "behavior",
-    "cleanup",
-    "normal-cleanup",
-    "allocates",
-    "wrapper-only",
-    "implementation",
-];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Key {
+    Name,
+    Module,
+    Generics,
+    Params,
+    Result,
+    Uses,
+    Behavior,
+    Cleanup,
+    NormalCleanup,
+    Allocates,
+    WrapperOnly,
+    Implementation,
+}
+
+keyed!(Key, formatter {
+    Name = "name",
+    Module = "module",
+    Generics = "generics",
+    Params = "params",
+    Result = "result",
+    Uses = "uses",
+    Behavior = "behavior",
+    Cleanup = "cleanup",
+    NormalCleanup = "normal-cleanup",
+    Allocates = "allocates",
+    WrapperOnly = "wrapper-only",
+    Implementation = "implementation",
+});
+
+fn key(line: u32, entry: &EntryLine<'static>) -> Key {
+    Key::keyed(&[&*entry.key])
+        .unwrap_or_else(|| defect(line, format_args!("a function has no `{}`", entry.key)))
+}
 
 #[derive(Default)]
 struct Written {
@@ -255,27 +305,27 @@ fn strings(entry: EntryLine<'static>) -> Vec<Cow<'static, str>> {
 fn written(function: &FunctionEntry) -> Written {
     let meter = reader();
     let mut row = Written::default();
-    let mut seen = [false; KEYS.len()];
+    let mut seen = Vec::new();
     for (offset, raw) in function.text.split('\n').enumerate() {
         let number = line_number(function.line, offset);
         charged(number, meter.work(1));
         let Line::Entry(entry) = read(read_line(raw, number)) else {
             continue;
         };
-        let Some(key) = KEYS.iter().position(|known| *known == &*entry.key) else {
-            defect(number, format_args!("a function has no `{}`", entry.key));
-        };
-        if std::mem::replace(&mut seen[key], true) {
-            defect(number, format_args!("`{}` is written twice", KEYS[key]));
+        let key = key(number, &entry);
+        if seen.contains(&key) {
+            defect(number, format_args!("`{key}` is written twice"));
         }
-        match KEYS[key] {
-            "generics" => row.generics = strings(entry),
-            "params" => row.params = strings(entry),
-            "result" => row.result = Some(read(entry.string())),
-            "uses" => read(entry.strings(|_, effect| {
+        seen.push(key);
+        match key {
+            Key::Name | Key::Module => {}
+            Key::Generics => row.generics = strings(entry),
+            Key::Params => row.params = strings(entry),
+            Key::Result => row.result = Some(read(entry.string())),
+            Key::Uses => read(entry.strings(|_, effect| {
                 row.effects.push(standard_effect(number, &effect));
             })),
-            "behavior" => read(entry.strings(|_, facet| {
+            Key::Behavior => read(entry.strings(|_, facet| {
                 let slot = match &*facet {
                     "state" => &mut row.behavior.state,
                     "suspend" => &mut row.behavior.suspend,
@@ -286,12 +336,11 @@ fn written(function: &FunctionEntry) -> Written {
                 };
                 *slot = true;
             })),
-            "cleanup" => row.cleanup = strings(entry),
-            "normal-cleanup" => row.normal_cleanup = strings(entry),
-            "allocates" => row.allocates = read(entry.boolean()),
-            "wrapper-only" => row.wrapper_only = read(entry.boolean()),
-            "implementation" => row.implementation = Some(read(entry.string())),
-            _ => {}
+            Key::Cleanup => row.cleanup = strings(entry),
+            Key::NormalCleanup => row.normal_cleanup = strings(entry),
+            Key::Allocates => row.allocates = read(entry.boolean()),
+            Key::WrapperOnly => row.wrapper_only = read(entry.boolean()),
+            Key::Implementation => row.implementation = Some(read(entry.string())),
         }
     }
     row
@@ -638,293 +687,295 @@ fn target(word: &str) -> Option<Target> {
 }
 
 /// The engine operation a key names: the one place the key set meets `Builtin`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per engine operation, so the key set is read in one place"
-)]
 fn implementation(key: &str) -> Option<Builtin> {
-    use Builtin as B;
     let words: Vec<&str> = key.split(' ').collect();
     Some(match words.as_slice() {
-        ["cap", op @ ..] => B::Cap(capability(op)?),
-        ["convert", to] => B::Convert {
+        ["cap", op @ ..] => Builtin::Cap(CapOp::keyed(op)?),
+        ["convert", to] => Builtin::Convert {
             to: target(to)?,
             checked: false,
         },
-        ["checked-convert", to] => B::Convert {
+        ["checked-convert", to] => Builtin::Convert {
             to: target(to)?,
             checked: true,
         },
-        ["integer", family, op] => B::Integer(
-            match *family {
-                "checked" => Family::Checked,
-                "wrapping" => Family::Wrapping,
-                "saturating" => Family::Saturating,
-                _ => return None,
-            },
-            match *op {
-                "add" => IntOp::Add,
-                "sub" => IntOp::Sub,
-                "mul" => IntOp::Mul,
-                "div" => IntOp::Div,
-                "rem" => IntOp::Rem,
-                "neg" => IntOp::Neg,
-                "abs" => IntOp::Abs,
-                "shl" => IntOp::Shl,
-                "shr" => IntOp::Shr,
-                "pow" => IntOp::Pow,
-                _ => return None,
-            },
-        ),
-        ["bytes-number", operation, to, order] => B::BytesNumber(
-            match *operation {
-                "read" => Operation::Read,
-                "write" => Operation::Write,
-                "push" => Operation::Push,
-                _ => return None,
-            },
+        ["integer", family, op] => {
+            Builtin::Integer(Family::keyed(&[*family])?, IntOp::keyed(&[*op])?)
+        }
+        ["bytes-number", operation, to, order] => Builtin::BytesNumber(
+            Operation::keyed(&[*operation])?,
             target(to)?,
-            match *order {
-                "little" => Endian::Little,
-                "big" => Endian::Big,
-                _ => return None,
-            },
+            Endian::keyed(&[*order])?,
         ),
-        [plain] => match *plain {
-            "abs-float" => B::AbsFloat,
-            "abs-int" => B::AbsInt,
-            "bytes-concat" => B::BytesConcat,
-            "bytes-decode-utf8" => B::BytesDecodeUtf8,
-            "bytes-get" => B::BytesGet,
-            "bytes-len" => B::BytesLen,
-            "bytes-new" => B::BytesNew,
-            "bytes-push" => B::BytesPush,
-            "chan-close" => B::ChanClose,
-            "chan-new" => B::ChanNew,
-            "chan-receive" => B::ChanReceive,
-            "chan-send" => B::ChanSend,
-            "checked-add-float" => B::CheckedAddFloat,
-            "checked-div-float" => B::CheckedDivFloat,
-            "checked-mul-float" => B::CheckedMulFloat,
-            "checked-rem-float" => B::CheckedRemFloat,
-            "checked-sqrt" => B::CheckedSqrt,
-            "checked-sub-float" => B::CheckedSubFloat,
-            "component-call" => B::ComponentCall,
-            "component-close" => B::ComponentClose,
-            "component-instantiate" => B::ComponentInstantiate,
-            "count-ones" => B::CountOnes,
-            "deque-back" => B::DequeBack,
-            "deque-front" => B::DequeFront,
-            "deque-len" => B::DequeLen,
-            "deque-new" => B::DequeNew,
-            "deque-pop-back" => B::DequePopBack,
-            "deque-pop-front" => B::DequePopFront,
-            "deque-push-back" => B::DequePushBack,
-            "deque-push-front" => B::DequePushFront,
-            "env-args" => B::EnvArgs,
-            "env-var" => B::EnvVar,
-            "exit" => B::Exit,
-            "fault-kind" => B::FaultKind,
-            "fault-message" => B::FaultMessage,
-            "fault-propagate" => B::FaultPropagate,
-            "fault-report" => B::FaultReport,
-            "fault-restarts" => B::FaultRestarts,
-            "fault-site" => B::FaultSite,
-            "fault-summary" => B::FaultSummary,
-            "fault-suppressed" => B::FaultSuppressed,
-            "from-bits" => B::FromBits,
-            "fs-exists" => B::FsExists,
-            "fs-list-dir" => B::FsListDir,
-            "fs-read-bytes" => B::FsReadBytes,
-            "fs-read-text" => B::FsReadText,
-            "fs-write-bytes" => B::FsWriteBytes,
-            "fs-write-text" => B::FsWriteText,
-            "heap-len" => B::HeapLen,
-            "heap-new" => B::HeapNew,
-            "heap-peek" => B::HeapPeek,
-            "heap-pop" => B::HeapPop,
-            "heap-push" => B::HeapPush,
-            "int-character" => B::IntCharacter,
-            "io-eprint" => B::IoEprint,
-            "io-flush" => B::IoFlush,
-            "io-read-bytes" => B::IoReadBytes,
-            "io-read-line" => B::IoReadLine,
-            "io-write" => B::IoWrite,
-            "io-write-bytes" => B::IoWriteBytes,
-            "list-concat" => B::ListConcat,
-            "list-contains" => B::ListContains,
-            "list-get" => B::ListGet,
-            "list-index-of" => B::ListIndexOf,
-            "list-insertion-point" => B::ListInsertionPoint,
-            "list-join" => B::ListJoin,
-            "list-len" => B::ListLen,
-            "list-max" => B::ListMax,
-            "list-min" => B::ListMin,
-            "list-new" => B::ListNew,
-            "list-pop" => B::ListPop,
-            "list-push" => B::ListPush,
-            "list-sort" => B::ListSort,
-            "list-sorted" => B::ListSorted,
-            "list-swap" => B::ListSwap,
-            "list-to-bytes" => B::ListToBytes,
-            "map-contains-key" => B::MapContainsKey,
-            "map-first" => B::MapFirst,
-            "map-keys" => B::MapKeys,
-            "map-len" => B::MapLen,
-            "map-new" => B::MapNew,
-            "map-remove" => B::MapRemove,
-            "map-values" => B::MapValues,
-            "max-float" => B::MaxFloat,
-            "max-int" => B::MaxInt,
-            "min-float" => B::MinFloat,
-            "min-int" => B::MinInt,
-            "native-call" => B::NativeCall,
-            "native-twin" => B::NativeTwin,
-            "opt-is-none" => B::OptIsNone,
-            "opt-is-some" => B::OptIsSome,
-            "opt-unwrap" => B::OptUnwrap,
-            "opt-unwrap-or" => B::OptUnwrapOr,
-            "panic" => B::Panic,
-            "print" => B::Print,
-            "random-float" => B::RandomFloat,
-            "random-int" => B::RandomInt,
-            "res-is-err" => B::ResIsErr,
-            "res-is-ok" => B::ResIsOk,
-            "res-unwrap" => B::ResUnwrap,
-            "res-unwrap-or" => B::ResUnwrapOr,
-            "set-add" => B::SetAdd,
-            "set-contains" => B::SetContains,
-            "set-difference" => B::SetDifference,
-            "set-intersect" => B::SetIntersect,
-            "set-len" => B::SetLen,
-            "set-new" => B::SetNew,
-            "set-remove" => B::SetRemove,
-            "set-union" => B::SetUnion,
-            "sqrt" => B::Sqrt,
-            "str-byte-count" => B::StrByteCount,
-            "str-byte-slice" => B::StrByteSlice,
-            "str-chars" => B::StrChars,
-            "str-code-point" => B::StrCodePoint,
-            "str-contains" => B::StrContains,
-            "str-encode-utf8" => B::StrEncodeUtf8,
-            "str-ends-with" => B::StrEndsWith,
-            "str-is-ascii-alpha" => B::StrIsAsciiAlpha,
-            "str-is-ascii-alphanumeric" => B::StrIsAsciiAlphanumeric,
-            "str-is-ascii-digit" => B::StrIsAsciiDigit,
-            "str-is-ascii-space" => B::StrIsAsciiSpace,
-            "str-len" => B::StrLen,
-            "str-lines" => B::StrLines,
-            "str-parse-float" => B::StrParseFloat,
-            "str-parse-int" => B::StrParseInt,
-            "str-repeat" => B::StrRepeat,
-            "str-replace" => B::StrReplace,
-            "str-slice" => B::StrSlice,
-            "str-split" => B::StrSplit,
-            "str-starts-with" => B::StrStartsWith,
-            "str-to-lower" => B::StrToLower,
-            "str-to-upper" => B::StrToUpper,
-            "str-trim" => B::StrTrim,
-            "task-join" => B::TaskJoin,
-            "time-monotonic-ms" => B::TimeMonotonicMs,
-            "time-now-ms" => B::TimeNowMs,
-            "time-sleep-ms" => B::TimeSleepMs,
-            "to-bits" => B::ToBits,
-            "total-key" => B::TotalKey,
-            _ => return None,
-        },
-        _ => return None,
+        plain => Builtin::keyed(plain)?,
     })
 }
 
-fn capability(words: &[&str]) -> Option<CapOp> {
-    use CapOp as C;
-    Some(match words {
-        ["child-release"] => C::ChildRelease,
-        ["create-new"] => C::CreateNew,
-        ["create-private"] => C::CreatePrivate,
-        ["delegate"] => C::Delegate,
-        ["env-get"] => C::EnvGet,
-        ["env-names"] => C::EnvNames,
-        ["env-only"] => C::EnvOnly,
-        ["env-vars"] => C::EnvVars,
-        ["exists"] => C::Exists,
-        ["file-read"] => C::FileRead,
-        ["file-release"] => C::FileRelease,
-        ["file-sync"] => C::FileSync,
-        ["file-write"] => C::FileWrite,
-        ["io-console"] => C::IoConsole,
-        ["io-eprint"] => C::IoEprint,
-        ["io-flush"] => C::IoFlush,
-        ["io-print"] => C::IoPrint,
-        ["io-read-bytes"] => C::IoReadBytes,
-        ["io-read-line"] => C::IoReadLine,
-        ["io-write"] => C::IoWrite,
-        ["io-write-bytes"] => C::IoWriteBytes,
-        ["list-dir"] => C::ListDir,
-        ["listener-release"] => C::ListenerRelease,
-        ["mkdir-all"] => C::MkdirAll,
-        ["net-accept"] => C::NetAccept,
-        ["net-connect"] => C::NetConnect,
-        ["net-host"] => C::NetHost,
-        ["net-listen"] => C::NetListen,
-        ["net-local-port"] => C::NetLocalPort,
-        ["net-name"] => C::NetName,
-        ["net-read"] => C::NetRead,
-        ["net-shutdown"] => C::NetShutdown,
-        ["net-write"] => C::NetWrite,
-        ["open-append"] => C::OpenAppend,
-        ["open-dir"] => C::OpenDir { write: false },
-        ["open-dir", "write"] => C::OpenDir { write: true },
-        ["open-read"] => C::OpenRead,
-        ["open-write"] => C::OpenWrite,
-        ["pipe-release"] => C::PipeRelease,
-        ["proc-identity"] => C::ProcIdentity,
-        ["proc-liveness"] => C::ProcLiveness,
-        ["proc-read"] => C::ProcRead,
-        ["proc-runner"] => C::ProcRunner,
-        ["proc-spawn"] => C::ProcSpawn,
-        ["proc-take-stderr"] => C::ProcTakeStderr,
-        ["proc-take-stdin"] => C::ProcTakeStdin,
-        ["proc-take-stdout"] => C::ProcTakeStdout,
-        ["proc-terminate"] => C::ProcTerminate,
-        ["proc-wait"] => C::ProcWait,
-        ["proc-write"] => C::ProcWrite,
-        ["random-float"] => C::RandomFloat,
-        ["random-int"] => C::RandomInt,
-        ["random-source"] => C::RandomSource,
-        ["read-bytes"] => C::ReadBytes,
-        ["read-text"] => C::ReadText,
-        ["receive"] => C::Receive,
-        ["remove-dir-all"] => C::RemoveDirAll,
-        ["remove-file"] => C::RemoveFile,
-        ["rename-replace"] => C::RenameReplace,
-        ["revocable"] => C::Revocable,
-        ["revoke"] => C::Revoke,
-        ["secret-bytes"] => C::SecretBytes { source: false },
-        ["secret-bytes", "source"] => C::SecretBytes { source: true },
-        ["secret-equal"] => C::SecretEqual,
-        ["secret-expose"] => C::SecretExpose,
-        ["secret-expose-bytes"] => C::SecretExposeBytes,
-        ["secret-int"] => C::SecretInt { source: false },
-        ["secret-int", "source"] => C::SecretInt { source: true },
-        ["secret-token"] => C::SecretToken { source: false },
-        ["secret-token", "source"] => C::SecretToken { source: true },
-        ["secret-wrap"] => C::SecretWrap,
-        ["secret-wrap-bytes"] => C::SecretWrapBytes,
-        ["secrets-source"] => C::SecretsSource,
-        ["socket-release"] => C::SocketRelease,
-        ["stat"] => C::Stat,
-        ["test-root"] => C::TestRoot,
-        ["time-clock"] => C::TimeClock,
-        ["time-monotonic"] => C::TimeMonotonic,
-        ["time-now"] => C::TimeNow,
-        ["time-sleep"] => C::TimeSleep,
-        ["try-lock"] => C::TryLock,
-        ["write-bytes"] => C::WriteBytes,
-        ["write-text"] => C::WriteText,
-        _ => return None,
-    })
+keyed!(Builtin, formatter {
+    AbsFloat = "abs-float",
+    AbsInt = "abs-int",
+    BytesConcat = "bytes-concat",
+    BytesDecodeUtf8 = "bytes-decode-utf8",
+    BytesGet = "bytes-get",
+    BytesLen = "bytes-len",
+    BytesNew = "bytes-new",
+    BytesPush = "bytes-push",
+    ChanClose = "chan-close",
+    ChanNew = "chan-new",
+    ChanReceive = "chan-receive",
+    ChanSend = "chan-send",
+    CheckedAddFloat = "checked-add-float",
+    CheckedDivFloat = "checked-div-float",
+    CheckedMulFloat = "checked-mul-float",
+    CheckedRemFloat = "checked-rem-float",
+    CheckedSqrt = "checked-sqrt",
+    CheckedSubFloat = "checked-sub-float",
+    ComponentCall = "component-call",
+    ComponentClose = "component-close",
+    ComponentInstantiate = "component-instantiate",
+    CountOnes = "count-ones",
+    DequeBack = "deque-back",
+    DequeFront = "deque-front",
+    DequeLen = "deque-len",
+    DequeNew = "deque-new",
+    DequePopBack = "deque-pop-back",
+    DequePopFront = "deque-pop-front",
+    DequePushBack = "deque-push-back",
+    DequePushFront = "deque-push-front",
+    EnvArgs = "env-args",
+    EnvVar = "env-var",
+    Exit = "exit",
+    FaultKind = "fault-kind",
+    FaultMessage = "fault-message",
+    FaultPropagate = "fault-propagate",
+    FaultReport = "fault-report",
+    FaultRestarts = "fault-restarts",
+    FaultSite = "fault-site",
+    FaultSummary = "fault-summary",
+    FaultSuppressed = "fault-suppressed",
+    FromBits = "from-bits",
+    FsExists = "fs-exists",
+    FsListDir = "fs-list-dir",
+    FsReadBytes = "fs-read-bytes",
+    FsReadText = "fs-read-text",
+    FsWriteBytes = "fs-write-bytes",
+    FsWriteText = "fs-write-text",
+    HeapLen = "heap-len",
+    HeapNew = "heap-new",
+    HeapPeek = "heap-peek",
+    HeapPop = "heap-pop",
+    HeapPush = "heap-push",
+    IntCharacter = "int-character",
+    IoEprint = "io-eprint",
+    IoFlush = "io-flush",
+    IoReadBytes = "io-read-bytes",
+    IoReadLine = "io-read-line",
+    IoWrite = "io-write",
+    IoWriteBytes = "io-write-bytes",
+    ListConcat = "list-concat",
+    ListContains = "list-contains",
+    ListGet = "list-get",
+    ListIndexOf = "list-index-of",
+    ListInsertionPoint = "list-insertion-point",
+    ListJoin = "list-join",
+    ListLen = "list-len",
+    ListMax = "list-max",
+    ListMin = "list-min",
+    ListNew = "list-new",
+    ListPop = "list-pop",
+    ListPush = "list-push",
+    ListSort = "list-sort",
+    ListSorted = "list-sorted",
+    ListSwap = "list-swap",
+    ListToBytes = "list-to-bytes",
+    MapContainsKey = "map-contains-key",
+    MapFirst = "map-first",
+    MapKeys = "map-keys",
+    MapLen = "map-len",
+    MapNew = "map-new",
+    MapRemove = "map-remove",
+    MapValues = "map-values",
+    MaxFloat = "max-float",
+    MaxInt = "max-int",
+    MinFloat = "min-float",
+    MinInt = "min-int",
+    NativeCall = "native-call",
+    NativeTwin = "native-twin",
+    OptIsNone = "opt-is-none",
+    OptIsSome = "opt-is-some",
+    OptUnwrap = "opt-unwrap",
+    OptUnwrapOr = "opt-unwrap-or",
+    Panic = "panic",
+    Print = "print",
+    RandomFloat = "random-float",
+    RandomInt = "random-int",
+    ResIsErr = "res-is-err",
+    ResIsOk = "res-is-ok",
+    ResUnwrap = "res-unwrap",
+    ResUnwrapOr = "res-unwrap-or",
+    SetAdd = "set-add",
+    SetContains = "set-contains",
+    SetDifference = "set-difference",
+    SetIntersect = "set-intersect",
+    SetLen = "set-len",
+    SetNew = "set-new",
+    SetRemove = "set-remove",
+    SetUnion = "set-union",
+    Sqrt = "sqrt",
+    StrByteCount = "str-byte-count",
+    StrByteSlice = "str-byte-slice",
+    StrChars = "str-chars",
+    StrCodePoint = "str-code-point",
+    StrContains = "str-contains",
+    StrEncodeUtf8 = "str-encode-utf8",
+    StrEndsWith = "str-ends-with",
+    StrIsAsciiAlpha = "str-is-ascii-alpha",
+    StrIsAsciiAlphanumeric = "str-is-ascii-alphanumeric",
+    StrIsAsciiDigit = "str-is-ascii-digit",
+    StrIsAsciiSpace = "str-is-ascii-space",
+    StrLen = "str-len",
+    StrLines = "str-lines",
+    StrParseFloat = "str-parse-float",
+    StrParseInt = "str-parse-int",
+    StrRepeat = "str-repeat",
+    StrReplace = "str-replace",
+    StrSlice = "str-slice",
+    StrSplit = "str-split",
+    StrStartsWith = "str-starts-with",
+    StrToLower = "str-to-lower",
+    StrToUpper = "str-to-upper",
+    StrTrim = "str-trim",
+    TaskJoin = "task-join",
+    TimeMonotonicMs = "time-monotonic-ms",
+    TimeNowMs = "time-now-ms",
+    TimeSleepMs = "time-sleep-ms",
+    ToBits = "to-bits",
+    TotalKey = "total-key",
 }
+    Builtin::Cap(op) => write!(formatter, "cap {op}"),
+    Builtin::Convert { to, checked: false } => write!(formatter, "convert {}", to.name()),
+    Builtin::Convert { to, checked: true } => write!(formatter, "checked-convert {}", to.name()),
+    Builtin::Integer(family, op) => write!(formatter, "integer {family} {op}"),
+    Builtin::BytesNumber(operation, to, order) => {
+        write!(formatter, "bytes-number {operation} {} {order}", to.name())
+    },
+);
+
+keyed!(CapOp, formatter {
+    ChildRelease = "child-release",
+    CreateNew = "create-new",
+    CreatePrivate = "create-private",
+    Delegate = "delegate",
+    EnvGet = "env-get",
+    EnvNames = "env-names",
+    EnvOnly = "env-only",
+    EnvVars = "env-vars",
+    Exists = "exists",
+    FileRead = "file-read",
+    FileRelease = "file-release",
+    FileSync = "file-sync",
+    FileWrite = "file-write",
+    IoConsole = "io-console",
+    IoEprint = "io-eprint",
+    IoFlush = "io-flush",
+    IoPrint = "io-print",
+    IoReadBytes = "io-read-bytes",
+    IoReadLine = "io-read-line",
+    IoWrite = "io-write",
+    IoWriteBytes = "io-write-bytes",
+    ListDir = "list-dir",
+    ListenerRelease = "listener-release",
+    MkdirAll = "mkdir-all",
+    NetAccept = "net-accept",
+    NetConnect = "net-connect",
+    NetHost = "net-host",
+    NetListen = "net-listen",
+    NetLocalPort = "net-local-port",
+    NetName = "net-name",
+    NetRead = "net-read",
+    NetShutdown = "net-shutdown",
+    NetWrite = "net-write",
+    OpenAppend = "open-append",
+    OpenDir { write: false } = "open-dir",
+    OpenDir { write: true } = "open-dir" "write",
+    OpenRead = "open-read",
+    OpenWrite = "open-write",
+    PipeRelease = "pipe-release",
+    ProcIdentity = "proc-identity",
+    ProcLiveness = "proc-liveness",
+    ProcRead = "proc-read",
+    ProcRunner = "proc-runner",
+    ProcSpawn = "proc-spawn",
+    ProcTakeStderr = "proc-take-stderr",
+    ProcTakeStdin = "proc-take-stdin",
+    ProcTakeStdout = "proc-take-stdout",
+    ProcTerminate = "proc-terminate",
+    ProcWait = "proc-wait",
+    ProcWrite = "proc-write",
+    RandomFloat = "random-float",
+    RandomInt = "random-int",
+    RandomSource = "random-source",
+    ReadBytes = "read-bytes",
+    ReadText = "read-text",
+    Receive = "receive",
+    RemoveDirAll = "remove-dir-all",
+    RemoveFile = "remove-file",
+    RenameReplace = "rename-replace",
+    Revocable = "revocable",
+    Revoke = "revoke",
+    SecretBytes { source: false } = "secret-bytes",
+    SecretBytes { source: true } = "secret-bytes" "source",
+    SecretEqual = "secret-equal",
+    SecretExpose = "secret-expose",
+    SecretExposeBytes = "secret-expose-bytes",
+    SecretInt { source: false } = "secret-int",
+    SecretInt { source: true } = "secret-int" "source",
+    SecretToken { source: false } = "secret-token",
+    SecretToken { source: true } = "secret-token" "source",
+    SecretWrap = "secret-wrap",
+    SecretWrapBytes = "secret-wrap-bytes",
+    SecretsSource = "secrets-source",
+    SocketRelease = "socket-release",
+    Stat = "stat",
+    TestRoot = "test-root",
+    TimeClock = "time-clock",
+    TimeMonotonic = "time-monotonic",
+    TimeNow = "time-now",
+    TimeSleep = "time-sleep",
+    TryLock = "try-lock",
+    WriteBytes = "write-bytes",
+    WriteText = "write-text",
+});
+
+keyed!(Family, formatter {
+    Checked = "checked",
+    Wrapping = "wrapping",
+    Saturating = "saturating",
+});
+
+keyed!(IntOp, formatter {
+    Add = "add",
+    Sub = "sub",
+    Mul = "mul",
+    Div = "div",
+    Rem = "rem",
+    Neg = "neg",
+    Abs = "abs",
+    Shl = "shl",
+    Shr = "shr",
+    Pow = "pow",
+});
+
+keyed!(Operation, formatter {
+    Read = "read",
+    Write = "write",
+    Push = "push",
+});
+
+keyed!(Endian, formatter {
+    Little = "little",
+    Big = "big",
+});
 
 #[cfg(test)]
 #[test]

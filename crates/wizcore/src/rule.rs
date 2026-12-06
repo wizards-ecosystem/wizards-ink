@@ -122,7 +122,6 @@ pub const IMPLEMENTED: &[Rule] = &[
     Rule::ERoot,
     Rule::EProgram,
     Rule::ERequire,
-    Rule::EDerive,
     Rule::EType,
     Rule::EPattern,
     Rule::EPlace,

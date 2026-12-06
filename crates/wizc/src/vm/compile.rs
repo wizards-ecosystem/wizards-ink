@@ -124,15 +124,15 @@ struct Compiler<'checked> {
     closures: HashMap<(u32, u32), BodyId>,
     defaults: HashMap<(u32, u32), BodyId>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
-    /// Each world builtin the program uses, to its entry in `program.builtins`.
+    /// Each world builtin the program uses, to its entry in `program.world.builtins`.
     builtins: HashMap<BuiltinId, BuiltinId>,
 }
 
 impl<'checked> Compiler<'checked> {
     fn builtin(&mut self, id: BuiltinId) -> BuiltinId {
-        let next = BuiltinId(self.program.builtins.len() as u32);
+        let next = BuiltinId(self.program.world.builtins.len() as u32);
         *self.builtins.entry(id).or_insert_with(|| {
-            self.program.builtins.push(BuiltinDeclaration {
+            self.program.world.builtins.push(BuiltinDeclaration {
                 id,
                 row: self.checked.world.builtin(id),
             });
@@ -140,7 +140,7 @@ impl<'checked> Compiler<'checked> {
         })
     }
 
-    /// Points each built-in resource's `close` at the program's table and names the table's entries.
+    /// Points each built-in resource's `close` at the program's table.
     fn bind_builtins(&mut self) {
         let mut structs = std::mem::take(&mut self.program.world.structs);
         for info in &mut structs {
@@ -149,12 +149,6 @@ impl<'checked> Compiler<'checked> {
             }
         }
         self.program.world.structs = structs;
-        self.program.world.builtins = self
-            .program
-            .builtins
-            .iter()
-            .map(|builtin| builtin.row.name)
-            .collect();
     }
 
     fn module(&self) -> ModuleId {

@@ -141,6 +141,7 @@ impl Lowering<'_> {
             }
             CompilerCallee::Builtin(builtin) => match self
                 .program
+                .world
                 .builtins
                 .get(builtin.0 as usize)
                 .map(|builtin| &builtin.row.kind)

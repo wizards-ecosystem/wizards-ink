@@ -206,6 +206,7 @@ impl Writer {
         let mut table = Vec::new();
         for id in used_builtins(program) {
             let signature = program
+                .world
                 .builtins
                 .get(id as usize)
                 .and_then(|declared| catalogue.signature(declared.id))
@@ -228,16 +229,6 @@ impl Writer {
         if world.modules.len() != STD_MODULES + program.locations.len() {
             return Err(ImageError::Unrepresentable(
                 "every module after the standard ones has a location",
-            ));
-        }
-        if !world
-            .builtins
-            .iter()
-            .copied()
-            .eq(program.builtins.iter().map(|builtin| builtin.row.name))
-        {
-            return Err(ImageError::Unrepresentable(
-                "the program's builtin names are not its table's",
             ));
         }
         let structs_lead = world.structs.len() >= catalogue.structs.len()

@@ -1,0 +1,27 @@
+// run
+// rules: E-REQUIRE
+// `try` converts when the error types are written differently, even where an instance makes them one
+// type: here `E` is `Oops`, and its conversion to itself still runs.
+enum Oops {
+    Bad
+    Converted
+}
+
+conform Oops to ConvertsTo<Oops> {
+    fn convert(_error: Oops) -> Oops {
+        Oops.Converted
+    }
+}
+
+fn lift<E: ConvertsTo<Oops>>(result: Result<Int, E>) -> Result<Int, Oops> {
+    let value = try result
+    Ok(value)
+}
+
+fn main() uses io {
+    match lift(Err(Oops.Bad)) {
+        Ok(n) => print("{n}")
+        Err(Oops.Bad) => print("not converted")
+        Err(Oops.Converted) => print("converted")
+    }
+}
