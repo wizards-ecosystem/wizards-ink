@@ -389,8 +389,11 @@ impl<'checked> Compiler<'checked> {
         match self.tables(self.module()).pattern_resolutions.get(&pat) {
             Some(PatRes::Binding(slot)) => {
                 self.frame_tables().linear_pat(pat)
-                    || self.frame().slot_ownership.get(*slot as usize)
-                        == Some(&OwnershipClass::Linear)
+                    || self
+                        .frame()
+                        .slot_ownership
+                        .get(*slot as usize)
+                        .is_some_and(|class| class.is_linear())
             }
             _ => false,
         }
@@ -496,7 +499,7 @@ impl<'checked> Compiler<'checked> {
             if self.checked.world.struct_info(id).resource {
                 self.decompose_resource(pat, value, id, span);
             }
-            if self.frame().ownership[value as usize] == Some(OwnershipClass::Linear) {
+            if self.frame().ownership[value as usize].is_some_and(OwnershipClass::is_linear) {
                 let moved = fields
                     .iter()
                     .filter(|(_, pat)| self.frame_tables().linear_pat(*pat))

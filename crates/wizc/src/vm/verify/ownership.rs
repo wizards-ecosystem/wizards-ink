@@ -22,6 +22,7 @@ const CLASS: &str = "ownership declarations agree with transferred payloads";
 const HELD: &str = "every exit releases each copyable binding held to its block's end";
 const ORDER: &str = "every exit releases its block's owners in the one declared order";
 const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
+const SEARCH: &str = "a cleanup searches every owner whose type can hold a resource";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
@@ -51,7 +52,7 @@ impl Payload {
     }
 
     fn linear(&self) -> bool {
-        self.class == Class::Linear && !self.borrowed
+        self.class.is_linear() && !self.borrowed
     }
 
     fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, ExecutionError> {
@@ -67,13 +68,7 @@ impl Payload {
             JOIN,
         )?;
         let old = self.clone();
-        if self.class != other.class {
-            self.class = if self.class == Class::Linear || other.class == Class::Linear {
-                Class::Linear
-            } else {
-                Class::Counted
-            };
-        }
+        self.class = self.class.max(other.class);
         self.borrowed |= other.borrowed;
         for hole in &other.holes {
             if let Some(existing) = self
@@ -151,7 +146,7 @@ impl State {
                 .map(|reg| {
                     owners[reg]
                         && body.params.get(reg).is_some_and(|param| {
-                            param.mode == ParamMode::ByValue && param.ownership != Class::Linear
+                            param.mode == ParamMode::ByValue && !param.ownership.is_linear()
                         })
                 })
                 .collect(),
@@ -180,7 +175,7 @@ impl State {
             && !self.held[reg as usize]
             && self.locals[reg as usize]
                 .as_ref()
-                .is_some_and(|payload| payload.class != Class::Linear)
+                .is_some_and(|payload| !payload.class.is_linear())
         {
             self.held[reg as usize] = true;
             self.stamps[reg as usize] = stamp;
@@ -304,7 +299,7 @@ impl State {
     ) -> Result<Payload, ExecutionError> {
         let payload = self.read_carrying(root, path, carried, site)?.clone();
         site.require(
-            !payload.borrowed || payload.class != Class::Linear,
+            !payload.borrowed || !payload.class.is_linear(),
             "a borrowed payload cannot transfer ownership",
         )?;
         if path.is_empty() {
@@ -345,10 +340,7 @@ impl State {
             .read_carrying(operand.place.root, path, &carried, site)?
             .clone();
         if !path.is_empty() {
-            site.require(
-                selected != Class::Linear || payload.class == Class::Linear,
-                CLASS,
-            )?;
+            site.require(projects(payload.class, selected), CLASS)?;
             payload = Payload::new(selected);
             payload.holes = carried
                 .iter()
@@ -360,7 +352,7 @@ impl State {
         }
         match operand.mode {
             Mode::Copy => {
-                site.require(payload.class != Class::Linear, COPY)?;
+                site.require(!payload.class.is_linear(), COPY)?;
                 payload.borrowed = false;
             }
             Mode::Borrow => payload.borrowed = true,
@@ -371,7 +363,7 @@ impl State {
                     .expect("read root")
                     .class;
                 self.take(program, operand.place.root, path, &carried, site)?;
-                if source_class == Class::Linear
+                if source_class.is_linear()
                     && matches!(path.last(), Some(Proj::Index(_)))
                     && !self.vacancies.contains(&operand.place)
                 {
@@ -437,7 +429,7 @@ impl State {
             _ => self.invalidate_cursor(reg),
         }
         if self.possible_cells[reg as usize] {
-            site.require(!payload.borrowed || payload.class != Class::Linear, COPY)?;
+            site.require(!payload.borrowed || !payload.class.is_linear(), COPY)?;
             payload.borrowed = false;
         }
         self.occupied[reg as usize] = true;
@@ -473,7 +465,7 @@ impl State {
                     self.possible_cells[reg as usize] = true;
                 }
                 if self.possible_cells[reg as usize] {
-                    site.require(!payload.borrowed || payload.class != Class::Linear, COPY)?;
+                    site.require(!payload.borrowed || !payload.class.is_linear(), COPY)?;
                     payload.borrowed = false;
                 }
                 self.occupied[reg as usize] = true;
@@ -481,10 +473,7 @@ impl State {
             *self.slot_mut(place.root) = Some(payload);
         } else {
             let root = site.present(self.slot_mut(place.root).as_mut(), READ)?;
-            site.require(
-                payload.class != Class::Linear || root.class == Class::Linear,
-                CLASS,
-            )?;
+            site.require(projects(root.class, payload.class), CLASS)?;
             site.require(
                 !payload.linear()
                     || root
@@ -522,6 +511,10 @@ impl State {
             site.require(
                 payload.is_some_and(|value| !value.borrowed && !value.retiring),
                 CLAIM,
+            )?;
+            site.require(
+                drop.holds_resource || payload.is_some_and(|value| value.class != Class::Resource),
+                SEARCH,
             )?;
             let fields = moved_fields(payload.expect("checked claimed owner"));
             let mut claimed = drop.moved.clone();
@@ -604,7 +597,7 @@ impl State {
             if source_path.is_empty() {
                 source_class == selected
             } else {
-                selected != Class::Linear || source_class == Class::Linear
+                projects(source_class, selected)
             },
             CLASS,
         )?;
@@ -649,7 +642,7 @@ impl State {
             .get(reg as usize)
             .is_some_and(|parameter| parameter.mode == ParamMode::Inout)
         {
-            site.require(self.local(reg, site)?.class != Class::Linear, COPY)?;
+            site.require(!self.local(reg, site)?.class.is_linear(), COPY)?;
         } else {
             self.take(program, Root::Local(reg), &[], &[], site)?;
         }
@@ -676,9 +669,7 @@ impl State {
         let mut product = Class::Counted;
         for reg in start..start + count {
             let value = self.take(program, Root::Local(reg), &[], &[], site)?;
-            if value.class == Class::Linear {
-                product = Class::Linear;
-            }
+            product = product.max(value.class);
         }
         Ok(product)
     }
@@ -692,18 +683,12 @@ impl State {
         site: CodeLocation,
     ) -> Result<(), ExecutionError> {
         let declarations = &program.bodies[target.0 as usize].captures;
-        let carries = declarations
+        let carried = declarations
             .iter()
-            .any(|capture| capture.ownership == Class::Linear);
-        site.require(
-            class
-                == if carries {
-                    Class::Linear
-                } else {
-                    Class::Counted
-                },
-            CLASS,
-        )?;
+            .map(|capture| capture.ownership)
+            .filter(|class| class.is_linear())
+            .fold(Class::Counted, Class::max);
+        site.require(class == carried, CLASS)?;
         for (source, declaration) in program.captures[captures as usize].iter().zip(declarations) {
             match source {
                 CaptureSrc::Snapshot(source) => {
@@ -731,13 +716,13 @@ impl State {
     ) -> Result<(), ExecutionError> {
         self.local(index, site)?;
         let root = site.present(self.slot_mut(source.place.root).as_mut(), READ)?;
-        site.require(class != Class::Linear || root.class == Class::Linear, CLASS)?;
+        site.require(projects(root.class, class), CLASS)?;
         let available = root.holes.is_empty()
             && root
                 .cursor
                 .is_none_or(|cursor| cursor == Cursor::Before(index));
         if source.mode == Mode::Copy {
-            site.require(class != Class::Linear, COPY)?;
+            site.require(!class.is_linear(), COPY)?;
             site.require(available, READ)?;
         } else if source.mode == Mode::Move {
             site.require(!root.borrowed && available, READ)?;
@@ -891,7 +876,7 @@ fn step(
                 && state.read(source.place.root, &[], site)?.borrowed =>
         {
             let value = state.read(source.place.root, &[], site)?.clone();
-            site.require(value.class != Class::Linear, COPY)?;
+            site.require(!value.class.is_linear(), COPY)?;
             site.require(value.class == class, CLASS)?;
             produced = state.take(program, source.place.root, &[], &[], site)?;
         }
@@ -905,21 +890,11 @@ fn step(
         }
         Op::Some(_, source) => {
             let value = state.operand(program, source, class, site)?;
-            site.require(
-                compatible(
-                    if value.class == Class::Linear {
-                        Class::Linear
-                    } else {
-                        Class::Counted
-                    },
-                    class,
-                ),
-                CLASS,
-            )?;
+            site.require(compatible(value.class.max(Class::Counted), class), CLASS)?;
         }
         Op::Decompose(_, source, declaration) => {
             let value = state.operand(program, source, class, site)?;
-            site.require(value.class == Class::Linear && !value.borrowed, CLASS)?;
+            site.require(value.class.is_linear() && !value.borrowed, CLASS)?;
             site.require(
                 program.decompositions[declaration as usize].product() == class,
                 CLASS,
@@ -1114,9 +1089,12 @@ fn plans_agree(program: &Program, body: &Body, owners: &[bool]) -> bool {
 }
 
 fn compatible(actual: Class, declared: Class) -> bool {
-    actual == declared
-        || declared == Class::Linear
-        || actual == Class::None && declared == Class::Counted
+    actual <= declared
+}
+
+/// A linear part lies only inside a linear whole, and one that can hold a resource only inside one that can.
+fn projects(whole: Class, part: Class) -> bool {
+    !part.is_linear() || (whole.is_linear() && part <= whole)
 }
 
 fn moved_fields(payload: &Payload) -> Vec<Vec<u32>> {
@@ -1146,7 +1124,7 @@ fn moves_linear_captures_first(body: &Body) -> bool {
         .captures
         .iter()
         .enumerate()
-        .filter(|(_, capture)| capture.ownership == Class::Linear)
+        .filter(|(_, capture)| capture.ownership.is_linear())
         .map(|(index, _)| index as u32);
     let mut code = body.code.iter();
     linear.into_iter().all(|index| {
@@ -1265,11 +1243,11 @@ fn call(
             let value = seated.local(reg, site)?.clone();
             let read = program.reads_param(callee, parameter as usize);
             site.require(
-                !read || value.borrowed || value.class != Class::Linear,
+                !read || value.borrowed || !value.class.is_linear(),
                 "a read parameter borrows its linear argument",
             )?;
             if value.borrowed {
-                site.require(read || value.class != Class::Linear, COPY)?;
+                site.require(read || !value.class.is_linear(), COPY)?;
                 seated.changing(program, reg, site)?;
                 *seated.slot_mut(Root::Local(reg)) = None;
                 Payload::new(value.class)
@@ -1277,9 +1255,7 @@ fn call(
                 seated.take(program, Root::Local(reg), &[], &[], site)?
             }
         };
-        if value.class == Class::Linear {
-            product = Class::Linear;
-        }
+        product = product.max(value.class);
         if let Some(parameters) = program.call_params(callee) {
             site.require(
                 compatible(value.class, parameters[parameter as usize].ownership),

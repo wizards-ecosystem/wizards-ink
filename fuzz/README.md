@@ -19,12 +19,12 @@ case in a fresh forkserver child.
 
 ## Tracked seed corpora
 
-The checked corpus contains 67 seeds and 1,168,066 bytes. The selection considered the
+The checked corpus contains 68 seeds and 1,286,714 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
 or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
 `structs.wzi`, `enums.wzi` and `collections.wzi`, compiled as the corpus runner compiles them;
-they are made again whenever the image's format version changes. The nine others are the
+they are made again whenever the image's format version changes. The ten others are the
 malformed images of `vm::verify::tests::a_malformed_image_is_refused_or_traps`, each named for
 its change, which the verifier refuses or the VM traps on; they are made again when that test's programs or the compiler change. The two portable-artifact seeds are what
 `wzi build` makes of `examples/v0.1/hello.wzi` and of the scalar-contract artifact fixture, the only corpus programs
@@ -39,7 +39,7 @@ task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,747 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
-| `wirm_image` | The bytes of one image, limited to 1 MiB | 13 | 1,153,474 |
+| `wirm_image` | The bytes of one image, limited to 1 MiB | 14 | 1,272,122 |
 | `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
 | `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
 | `engine_parties` | A nonempty cyclic byte-choice stream into the rich generator, limited to 4,096 bytes | 6 | 12 |

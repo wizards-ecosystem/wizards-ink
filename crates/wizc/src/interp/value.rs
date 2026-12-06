@@ -10,7 +10,7 @@ pub use super::heap::{Block, Heap};
 pub use super::key::MapKey;
 pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
-pub(crate) use cleanup::{argument_plan, cleanup_plan, cleanup_values};
+pub(crate) use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan};
 pub use collections::{WzMap, WzSet};
 pub(crate) use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,

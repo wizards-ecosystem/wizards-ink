@@ -218,13 +218,16 @@ pub struct Writeback {
 pub struct CleanupDrop {
     pub slot: u32,
     pub moved: Vec<Vec<u32>>,
+    /// Whether the owner's static type can hold a resource; one that cannot is only released.
+    pub holds_resource: bool,
 }
 
 impl CleanupDrop {
-    pub(crate) const fn intact(slot: u32) -> Self {
+    pub(crate) const fn intact(slot: u32, holds_resource: bool) -> Self {
         Self {
             slot,
             moved: Vec::new(),
+            holds_resource,
         }
     }
 }
@@ -234,6 +237,7 @@ impl From<&crate::check::linear::Drop> for CleanupDrop {
         Self {
             slot: drop.slot,
             moved: drop.moved.clone(),
+            holds_resource: drop.holds_resource,
         }
     }
 }
@@ -538,11 +542,20 @@ impl Op {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum OwnershipClass {
     None,
     Counted,
+    /// A linear value whose type holds no resource, such as a closure: released, never searched.
     Linear,
+    /// A linear value whose type can hold a resource: its cleanup searches it for one to close.
+    Resource,
+}
+
+impl OwnershipClass {
+    pub(crate) const fn is_linear(self) -> bool {
+        matches!(self, Self::Linear | Self::Resource)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -553,11 +566,10 @@ pub struct Decomposition {
 
 impl Decomposition {
     pub(crate) fn product(&self) -> OwnershipClass {
-        if self.fields.contains(&OwnershipClass::Linear) {
-            OwnershipClass::Linear
-        } else {
-            OwnershipClass::Counted
-        }
+        self.fields
+            .iter()
+            .copied()
+            .fold(OwnershipClass::Counted, OwnershipClass::max)
     }
 }
 
@@ -578,7 +590,7 @@ pub struct ParamDecl {
 impl ParamDecl {
     /// A frame owns a linear parameter unless the caller lent it `read`.
     pub(super) fn owns_linear(self) -> bool {
-        self.ownership == OwnershipClass::Linear && self.mode != ParamMode::Read
+        self.ownership.is_linear() && self.mode != ParamMode::Read
     }
 }
 
@@ -692,14 +704,12 @@ impl Body {
     }
 
     pub(crate) fn has_linear(&self) -> bool {
-        self.params
-            .iter()
-            .any(|param| param.ownership == OwnershipClass::Linear)
+        self.params.iter().any(|param| param.ownership.is_linear())
             || self
                 .captures
                 .iter()
-                .any(|capture| capture.ownership == OwnershipClass::Linear)
-            || self.result_ownership.contains(&OwnershipClass::Linear)
+                .any(|capture| capture.ownership.is_linear())
+            || self.result_ownership.iter().any(|class| class.is_linear())
     }
 }
 

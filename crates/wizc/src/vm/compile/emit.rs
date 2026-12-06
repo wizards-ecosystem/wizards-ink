@@ -48,13 +48,13 @@ impl Compiler<'_> {
         frame.scalar_results.push(scalar_result);
         frame.result_ownership.push(ownership);
         frame.block_fields.push(false);
-        if ownership != OwnershipClass::Linear
+        if !ownership.is_linear()
             && let Some(reg) = assigned
             && frame.held_results.contains_key(&reg)
         {
             frame.held_temps.push((frame.code.len() - 1, reg));
         }
-        if ownership == OwnershipClass::Linear
+        if ownership.is_linear()
             && let Some(reg) = assigned
             && frame.result_contexts.contains_key(&reg)
         {
@@ -355,20 +355,17 @@ impl Compiler<'_> {
                     ),
                     Some(class),
                 ) => class,
-                (Op::Closure(_, target, _), _)
-                    if self.program.bodies[target.0 as usize]
-                        .captures
-                        .iter()
-                        .any(|capture| capture.ownership == OwnershipClass::Linear) =>
-                {
-                    OwnershipClass::Linear
-                }
+                (Op::Closure(_, target, _), _) => self.program.bodies[target.0 as usize]
+                    .captures
+                    .iter()
+                    .map(|capture| capture.ownership)
+                    .filter(|class| class.is_linear())
+                    .fold(OwnershipClass::Counted, OwnershipClass::max),
                 (
                     Op::Str(..)
                     | Op::FnRef(..)
                     | Op::BuiltinRef(..)
                     | Op::StructCtorRef(..)
-                    | Op::Closure(..)
                     | Op::Concat(..)
                     | Op::Format(..)
                     | Op::Number(..)
@@ -376,7 +373,7 @@ impl Compiler<'_> {
                     | Op::NumericUnary(..),
                     _,
                 ) => OwnershipClass::Counted,
-                (_, Some(OwnershipClass::Linear)) => OwnershipClass::Linear,
+                (_, Some(class)) if class.is_linear() => class,
                 (_, Some(_)) => OwnershipClass::Counted,
                 (op, None) => {
                     panic!("{op:?} writes a register with no declared class at {span:?}")

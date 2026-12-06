@@ -49,6 +49,7 @@ pub struct Drop {
     pub slot: u32,
     pub moved: Vec<Vec<u32>>,
     pub ty: Ty,
+    pub holds_resource: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

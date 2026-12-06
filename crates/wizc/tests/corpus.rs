@@ -856,8 +856,15 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     if built.checked.main_entry().is_none() {
         return failures;
     }
+    let resources = built
+        .checked
+        .world()
+        .structs
+        .iter()
+        .any(|info| info.resource);
     let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
     let vm = run_on(built, Engine::Vm, &mut driver);
+    failures.extend(looked_inside("VM", resources));
     failures.extend(compare(case, &vm, bless));
     if vm.counted.allocations != vm.counted.logical_frees {
         failures.push(format!("counters do not balance: {:?}", vm.counted));
@@ -869,6 +876,7 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
             let native = observe(built, case, Engine::Native(&built.program, &native));
+            failures.extend(looked_inside("native tier", resources));
             if native != vm {
                 failures.push(format!(
                     "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
@@ -878,6 +886,14 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         Err(error) => failures.push(format!("native lowering failed: {error}")),
     }
     failures
+}
+
+/// The last run's cleanup searched no value when the program declares no resource to find.
+fn looked_inside(engine: &str, resources: bool) -> Option<String> {
+    let visits = wizc::memory::runtime_counters().cleanup_visits;
+    (visits != 0 && !resources).then(|| {
+        format!("cleanup on the {engine} looked inside {visits} values of a program that has no resource")
+    })
 }
 
 fn copy_tree(from: &Path, to: &Path) {

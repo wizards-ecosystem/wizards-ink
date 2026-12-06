@@ -169,6 +169,11 @@ impl Compiler<'_> {
                 _ => unreachable!("a checked replacement place is a field path"),
             })
             .collect();
+        let class = if residue.holds_resource {
+            OwnershipClass::Resource
+        } else {
+            OwnershipClass::Linear
+        };
         let moved = residue
             .moved
             .iter()
@@ -181,7 +186,7 @@ impl Compiler<'_> {
         }
         let mark = self.mark();
         let part = self.temp();
-        self.note_ownership(part, OwnershipClass::Linear);
+        self.note_ownership(part, class);
         self.emit(
             Op::Load(part, Operand::at(root, path, OperandMode::Move)),
             span,

@@ -11,7 +11,7 @@ mod scalars;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use liveness::live_in;
-pub(super) use physical::{annotate_disposition, annotate_vacancies};
+pub(super) use physical::{annotate_disposition, annotate_vacancies, register_holds_resource};
 
 use std::collections::VecDeque;
 use std::ops::Range;
@@ -155,7 +155,7 @@ impl LinearRegisters {
         let mut before = Vec::new();
         OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
             let linear: Box<[Reg]> = (0..classes.len() as Reg)
-                .filter(|reg| classes[*reg as usize] == OwnershipClass::Linear)
+                .filter(|reg| classes[*reg as usize].is_linear())
                 .collect();
             if !linear.is_empty() {
                 before.push((pc as u32, linear));
@@ -362,11 +362,7 @@ fn forward_blocks<State: Clone>(
 fn join_classes(previous: &mut [OwnershipClass], state: &[OwnershipClass]) -> bool {
     let mut changed = false;
     for (old, new) in previous.iter_mut().zip(state) {
-        let joined = match (*old, *new) {
-            (OwnershipClass::Linear, _) | (_, OwnershipClass::Linear) => OwnershipClass::Linear,
-            (OwnershipClass::Counted, _) | (_, OwnershipClass::Counted) => OwnershipClass::Counted,
-            _ => OwnershipClass::None,
-        };
+        let joined = (*old).max(*new);
         changed |= *old != joined;
         *old = joined;
     }
@@ -403,7 +399,7 @@ fn strengthen_inout_seating(program: &mut Program) {
                 if !program.paths[path as usize]
                     .iter()
                     .any(|proj| matches!(proj, Proj::Slice(_)))
-                    && classes[root as usize] != OwnershipClass::Linear
+                    && !classes[root as usize].is_linear()
                     && !body.cells.contains(&root)
                     && !borrowed.contains(&root)
                     && !cleanup.contains(&root)
@@ -453,7 +449,7 @@ fn borrowable_params(program: &Program) -> Vec<Vec<bool>> {
                 .iter()
                 .enumerate()
                 .map(|(reg, param)| {
-                    param.ownership != OwnershipClass::Linear
+                    !param.ownership.is_linear()
                         && param.mode == ParamMode::ByValue
                         && !cleaned.contains(&(reg as Reg))
                 })

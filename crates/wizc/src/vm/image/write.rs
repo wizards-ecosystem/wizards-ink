@@ -440,6 +440,7 @@ impl Writer {
             OwnershipClass::None => 0,
             OwnershipClass::Counted => 1,
             OwnershipClass::Linear => 2,
+            OwnershipClass::Resource => 3,
         });
     }
 
@@ -620,6 +621,7 @@ impl Writer {
             writer.seq(&drop.moved, |writer, path| {
                 writer.seq(path, |writer, index| writer.u32(*index));
             });
+            writer.bool(drop.holds_resource);
         });
         match plan.kind {
             PlanKind::Scope => self.u8(0),

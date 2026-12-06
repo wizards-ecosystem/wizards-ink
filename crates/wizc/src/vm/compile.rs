@@ -55,6 +55,8 @@ struct FrameBuilder {
     /// Linear captures of a spawned body and the slots they move into first.
     entry_captures: Vec<(u32, u32)>,
     slot_ownership: Vec<OwnershipClass>,
+    /// Per slot, whether its type can hold a resource.
+    slot_resources: Vec<bool>,
     /// A function's first dictionary register; a closure carries its dictionaries as first captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
@@ -195,10 +197,12 @@ impl<'checked> Compiler<'checked> {
     fn ownership_class(&self, module: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> OwnershipClass {
         if is_scalar_ty(ty) {
             OwnershipClass::None
-        } else if self.checked.world.is_linear(module, ty, bounds) {
-            OwnershipClass::Linear
-        } else {
+        } else if !self.checked.world.is_linear(module, ty, bounds) {
             OwnershipClass::Counted
+        } else if self.checked.world.holds_resource_with_bounds(ty, bounds) {
+            OwnershipClass::Resource
+        } else {
+            OwnershipClass::Linear
         }
     }
 
@@ -280,7 +284,13 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, span: Span) {
-        self.emit_cleanup(vec![CleanupDrop { slot, moved }], span);
+        self.emit_cleanup(
+            vec![CleanupDrop {
+                moved,
+                ..self.owner(slot)
+            }],
+            span,
+        );
     }
 
     fn is_float(&self, expr: ExprId) -> bool {
@@ -392,12 +402,12 @@ impl<'checked> Compiler<'checked> {
             let continuation = self.scope_plan(at);
             let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
             if !remaining.iter().any(|drop| drop.slot == value) {
-                remaining.insert(0, CleanupDrop::intact(value));
+                remaining.insert(0, self.owner(value));
             }
             let resume = self.intern_plan(CleanupPlan::scope(remaining.clone()));
             let mut active = self.program.cleanups[cleanup as usize].entries.clone();
             if !active.iter().any(|drop| drop.slot == value) {
-                active.insert(0, CleanupDrop::intact(value));
+                active.insert(0, self.owner(value));
             }
             for drop in remaining {
                 if !active.iter().any(|owned| owned.slot == drop.slot) {

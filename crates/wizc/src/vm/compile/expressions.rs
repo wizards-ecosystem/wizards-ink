@@ -453,10 +453,15 @@ impl Compiler<'_> {
     }
 
     fn emit_child(&mut self, op: Op, closure: Reg, span: Span) {
-        if self.frame_mut().ownership.get(closure as usize) == Some(&Some(OwnershipClass::Linear)) {
+        if self
+            .frame_mut()
+            .ownership
+            .get(closure as usize)
+            .is_some_and(|class| class.is_some_and(OwnershipClass::is_linear))
+        {
             // A refused child leaves what it took with the closure.
             let resume = self.scope_plan(span);
-            let mut entries = vec![CleanupDrop::intact(closure)];
+            let mut entries = vec![self.owner(closure)];
             entries.extend(self.program.cleanups[resume as usize].entries.clone());
             let plan = self.intern_plan(CleanupPlan::pending_call(entries, resume));
             self.emit_planned(op, span, plan);
@@ -531,8 +536,8 @@ impl Compiler<'_> {
             this.emit_field(dst, value, moved_or_copied(moved), 0, span);
             if this.frame_tables().linear_expr(inner) {
                 let plan = this.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
-                    slot: value,
                     moved: if moved { vec![vec![0]] } else { Vec::new() },
+                    ..this.owner(value)
                 }]));
                 let scratch = this.temp();
                 this.emit(Op::Cleanup(scratch, plan), span);

@@ -90,10 +90,7 @@ fn scope_plan(slot: Reg) -> CleanupPlan {
     CleanupPlan {
         retiring: None,
         vacancies: Vec::new(),
-        entries: vec![CleanupDrop {
-            slot,
-            moved: Vec::new(),
-        }],
+        entries: vec![CleanupDrop::intact(slot, true)],
         kind: PlanKind::Scope,
     }
 }
@@ -289,6 +286,10 @@ const SUPERVISED: &str = "fn flaky() -> Int {\n panic(\"always\")\n}\n\
      fn main() uses io {\n print(\"{five(2)}\")\n match supervise restart(limit: 2) {\n flaky()\n } {\n\
      Ok(value) => print(\"{value}\")\n Err(fault) => print(fault.summary())\n }\n}\n";
 
+const RESOURCE: &str = "resource Handle {\n id: Int\n}\n\
+     fn close(h: Handle) uses io {\n match h {\n Handle(id: id) => print(\"closed {id}\")\n }\n}\n\
+     fn main() uses io {\n let h = Handle(id: 1)\n print(\"{h.id}\")\n}\n";
+
 type Change = fn(&mut Program);
 
 /// The images an image seed holds: each is refused by the verifier, or, where the verifier
@@ -296,7 +297,7 @@ type Change = fn(&mut Program);
 fn malformed_images() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
     const DICTIONARY: Option<&str> = Some("invalid WIR dictionary for a bound call");
     const SUPERVISE: Option<&str> = Some("invalid WIR operand for `supervise`");
-    let changes: [(&str, &str, Change, Option<&str>); 9] = [
+    let changes: [(&str, &str, Change, Option<&str>); 10] = [
         (
             "bound_conformance_negative",
             BOUND,
@@ -341,6 +342,7 @@ fn malformed_images() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
             SUPERVISE,
         ),
         ("supervise_closure_int", SUPERVISED, closure_int, None),
+        ("cleanup_skips_a_resource", RESOURCE, skip_resources, None),
     ];
     changes
         .into_iter()
@@ -486,6 +488,16 @@ fn closure_int(program: &mut Program) {
         .rposition(|op| matches!(*op, Op::Closure(dst, ..) if dst == closure))
         .unwrap();
     body.code[at] = Op::Int(closure, 1);
+}
+
+fn skip_resources(program: &mut Program) {
+    for drop in program
+        .cleanups
+        .iter_mut()
+        .flat_map(|plan| &mut plan.entries)
+    {
+        drop.holds_resource = false;
+    }
 }
 
 /// A malformed image never panics the VM: the verifier refuses it, or the VM traps where the

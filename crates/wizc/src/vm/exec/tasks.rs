@@ -10,7 +10,7 @@ use crate::interp::value::{
 use crate::interp::{Panic, StackEntry, heap};
 use crate::runtime::host::{Completion, OpId};
 use crate::runtime::observations::CrossingSite;
-use crate::vm::code::{BodyId, OwnershipClass, Reg};
+use crate::vm::code::{BodyId, Reg};
 use crate::vm::coverage::{Outcome, Phase};
 
 use super::unwind::{Unwind, attach_failure};
@@ -349,7 +349,11 @@ impl Vm<'_> {
     }
 
     pub(super) fn result_linear(&self, body: BodyId, pc: usize) -> bool {
-        self.program.body(body).result_ownership.get(pc) == Some(&OwnershipClass::Linear)
+        self.program
+            .body(body)
+            .result_ownership
+            .get(pc)
+            .is_some_and(|class| class.is_linear())
     }
 
     pub(super) fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {

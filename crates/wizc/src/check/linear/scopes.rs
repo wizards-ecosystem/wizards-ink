@@ -19,8 +19,16 @@ impl<'budget> Walk<'budget> {
             Ownership::Borrowed | Ownership::Held => empty_path_list(self.budget)?,
             _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
         };
+        let holds_resource =
+            self.world
+                .holds_resource_with_bounds_in(self.budget, status.ty, self.bounds)?;
         let ty = status.ty.copy_in(self.budget)?;
-        admit(self.budget, 1, || Drop { slot, moved, ty })
+        admit(self.budget, 1, || Drop {
+            slot,
+            moved,
+            ty,
+            holds_resource,
+        })
     }
 
     pub(super) fn open_block(&mut self) -> Result<()> {

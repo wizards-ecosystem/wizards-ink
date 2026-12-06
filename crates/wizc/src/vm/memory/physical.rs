@@ -31,7 +31,7 @@ struct PhysicalState {
 }
 
 impl PhysicalState {
-    fn initial(body: &Body, held: &[bool]) -> Self {
+    fn initial(body: &Body, held: &[bool], resources: &[bool]) -> Self {
         let retiring = body.retires_argument.then_some(0);
         Self {
             retiring,
@@ -45,7 +45,7 @@ impl PhysicalState {
                     (param.owns_linear() || held[*reg]) && retiring != Some(*reg as Reg)
                 })
                 .map(|(reg, _)| PhysicalOwner {
-                    drop: CleanupDrop::intact(reg as Reg),
+                    drop: CleanupDrop::intact(reg as Reg, resources[reg]),
                     acquired: reg,
                 })
                 .collect(),
@@ -60,10 +60,10 @@ impl PhysicalState {
         Some(self.owners.remove(index))
     }
 
-    fn acquire(&mut self, reg: Reg, acquired: usize) {
+    fn acquire(&mut self, input: &PhysicalInput<'_>, reg: Reg, acquired: usize) {
         self.take(reg);
         self.owners.push(PhysicalOwner {
-            drop: CleanupDrop::intact(reg),
+            drop: CleanupDrop::intact(reg, input.resources[reg as usize]),
             acquired,
         });
         self.sort();
@@ -146,16 +146,22 @@ impl PhysicalState {
         if path.is_empty() {
             if let Root::Local(reg) = target.root {
                 self.take(reg);
-                if class == OwnershipClass::Linear {
+                if class.is_linear() {
                     let acquired = input
                         .bindings
                         .get(&reg)
                         .copied()
                         .or_else(|| owner.as_ref().map(|owner| owner.acquired))
                         .unwrap_or(input.body.params.len() + pc + 1);
+                    let holds_resource = input.resources[reg as usize]
+                        && owner.as_ref().is_none_or(|owner| owner.drop.holds_resource);
                     let moved = owner.map_or_else(Vec::new, |owner| owner.drop.moved);
                     self.owners.push(PhysicalOwner {
-                        drop: CleanupDrop { slot: reg, moved },
+                        drop: CleanupDrop {
+                            slot: reg,
+                            moved,
+                            holds_resource,
+                        },
                         acquired,
                     });
                     self.sort();
@@ -195,7 +201,7 @@ impl PhysicalState {
                     && self.owners.iter().all(|held| held.drop.slot != owner)
                 {
                     self.owners.push(PhysicalOwner {
-                        drop: CleanupDrop::intact(owner),
+                        drop: CleanupDrop::intact(owner, false),
                         acquired: input.body.params.len() + pc + 1,
                     });
                 }
@@ -230,7 +236,7 @@ impl PhysicalState {
         for &reg in input.held_temps.get(&pc).into_iter().flatten() {
             self.temps.retain(|temp| temp.drop.slot != reg);
             self.temps.push(PhysicalOwner {
-                drop: CleanupDrop::intact(reg),
+                drop: CleanupDrop::intact(reg, false),
                 acquired: input.body.params.len() + pc + 1,
             });
         }
@@ -267,15 +273,14 @@ impl PhysicalState {
                 self.take(dst);
                 if retired && !matches!(op, Op::Decompose(..)) {
                     self.retiring = Some(dst);
-                } else if result_class == OwnershipClass::Linear
-                    && source.mode != OperandMode::Borrow
-                {
+                } else if result_class.is_linear() && source.mode != OperandMode::Borrow {
                     if let Some(mut owner) = owner {
                         owner.drop.slot = dst;
+                        owner.drop.holds_resource &= input.resources[dst as usize];
                         self.owners.push(owner);
                         self.sort();
                     } else {
-                        self.acquire(dst, acquired);
+                        self.acquire(input, dst, acquired);
                         if let Some(owner) =
                             self.owners.iter_mut().find(|owner| owner.drop.slot == dst)
                         {
@@ -304,15 +309,15 @@ impl PhysicalState {
             }
             Op::IterElem(dst, _, _) => {
                 self.take(dst);
-                if result_class == OwnershipClass::Linear {
-                    self.acquire(dst, acquired);
+                if result_class.is_linear() {
+                    self.acquire(input, dst, acquired);
                 }
             }
             Op::Call(dst, _, start, count, _) => {
                 self.owners
                     .retain(|owner| !in_range(owner.drop.slot, start, count));
-                if result_class == OwnershipClass::Linear {
-                    self.acquire(dst, acquired);
+                if result_class.is_linear() {
+                    self.acquire(input, dst, acquired);
                 }
             }
             _ => {
@@ -320,8 +325,8 @@ impl PhysicalState {
                     .retain(|owner| !consumes(op, owner.drop.slot, input.captures));
                 if let Some(dst) = op.assigned_reg() {
                     self.take(dst);
-                    if result_class == OwnershipClass::Linear {
-                        self.acquire(dst, acquired);
+                    if result_class.is_linear() {
+                        self.acquire(input, dst, acquired);
                     }
                 }
             }
@@ -413,6 +418,7 @@ impl PhysicalState {
                 .find(|owner| owner.drop.slot == incoming.drop.slot)
             {
                 owner.acquired = owner.acquired.max(incoming.acquired);
+                owner.drop.holds_resource |= incoming.drop.holds_resource;
                 for path in &incoming.drop.moved {
                     if !owner.drop.moved.contains(path) {
                         owner.drop.moved.push(path.clone());
@@ -446,6 +452,8 @@ struct PhysicalInput<'body> {
     live_out: &'body [Vec<bool>],
     /// Per register, whether it is a copyable owner the checker holds to its block's end.
     held: &'body [bool],
+    /// Per register, whether an owner there can hold a resource.
+    resources: &'body [bool],
     paths: &'body [Vec<Proj>],
     captures: &'body [Vec<CaptureSrc>],
     writebacks: &'body [Vec<Writeback>],
@@ -460,6 +468,7 @@ struct Disposition<'program> {
     flows: &'program [Flow],
     live_out: &'program [Vec<bool>],
     held: &'program [bool],
+    resources: &'program [bool],
     paths: &'program [Vec<Proj>],
     captures: &'program [Vec<CaptureSrc>],
     writebacks: &'program mut Vec<Vec<Writeback>>,
@@ -477,6 +486,7 @@ impl Disposition<'_> {
             flows: self.flows,
             live_out: self.live_out,
             held: self.held,
+            resources: self.resources,
             paths: self.paths,
             captures: self.captures,
             writebacks: self.writebacks,
@@ -597,13 +607,16 @@ pub(in crate::vm) fn annotate_disposition(
     id: BodyId,
     events: &[Acquisition],
     temps: &[(usize, Reg)],
-    slot_ownership: &[OwnershipClass],
+    (slot_ownership, slot_resources): (&[OwnershipClass], &[bool]),
     plans: &mut HashMap<CleanupPlan, u32>,
 ) {
     let (acquisitions, bindings) = acquisition_tables(program.body(id), events);
     let starts = block_heads(program.body(id));
     let held = held_registers(program, id, slot_ownership);
     let held = held.as_slice();
+    let resources: Vec<bool> = (0..held.len())
+        .map(|reg| !held[reg] && register_holds_resource(slot_resources, reg as Reg))
+        .collect();
     let mut held_temps = HashMap::<usize, Vec<Reg>>::new();
     for &(pc, reg) in temps {
         held_temps.entry(pc).or_default().push(reg);
@@ -621,7 +634,7 @@ pub(in crate::vm) fn annotate_disposition(
         id,
         &starts,
         (&acquisitions, &bindings),
-        held,
+        (held, &resources),
         &temps,
     );
     let Program {
@@ -638,6 +651,7 @@ pub(in crate::vm) fn annotate_disposition(
         flows: temps.flows,
         live_out: temps.live_out,
         held,
+        resources: &resources,
         paths,
         captures,
         writebacks,
@@ -665,6 +679,11 @@ pub(in crate::vm) fn annotate_vacancies(
             apply_vacancy_claim(program, plans, index, claim);
         }
     }
+}
+
+/// A register past the checker's slots is a temporary whose value type is not recorded.
+pub(in crate::vm) fn register_holds_resource(slot_resources: &[bool], reg: Reg) -> bool {
+    slot_resources.get(reg as usize).copied().unwrap_or(true)
 }
 
 /// The copyable owners the checker's plans name: a binding's own register or its shadow.
@@ -743,7 +762,7 @@ fn physical_block_states(
     id: BodyId,
     starts: &[usize],
     (acquisitions, bindings): (&HashMap<usize, Vec<Acquisition>>, &HashMap<Reg, usize>),
-    held: &[bool],
+    (held, resources): (&[bool], &[bool]),
     temps: &Temps<'_>,
 ) -> Vec<Option<PhysicalState>> {
     let body = &program.bodies[id.0 as usize];
@@ -753,6 +772,7 @@ fn physical_block_states(
         flows: temps.flows,
         live_out: temps.live_out,
         held,
+        resources,
         paths: &program.paths,
         captures: &program.captures,
         writebacks: &program.writebacks,
@@ -763,7 +783,7 @@ fn physical_block_states(
     forward_blocks(
         &body.code,
         starts,
-        PhysicalState::initial(body, held),
+        PhysicalState::initial(body, held, resources),
         |_, pcs, state: &mut PhysicalState| {
             for pc in pcs {
                 state.transfer(&input, pc);
@@ -876,7 +896,7 @@ fn vacancy_step(
         ) =>
         {
             let class = root_class(body, classes, place.root);
-            if class == OwnershipClass::Linear && !state.contains(&place) {
+            if class.is_linear() && !state.contains(&place) {
                 state.push(place);
             }
         }
@@ -911,7 +931,7 @@ fn vacancies_in_flight(
                     transferred.retain(|place| place.root != source.place.root);
                 } else if matches!(path.last(), Some(Proj::Index(_))) {
                     let class = root_class(body, classes, source.place.root);
-                    if class == OwnershipClass::Linear && !transferred.contains(&source.place) {
+                    if class.is_linear() && !transferred.contains(&source.place) {
                         transferred.push(source.place);
                     }
                 }

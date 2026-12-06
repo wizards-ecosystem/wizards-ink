@@ -189,6 +189,7 @@ struct MapState {
 pub(super) struct OwnedDrop {
     slot: u32,
     moved: Vec<Vec<u32>>,
+    holds_resource: bool,
 }
 
 impl OwnedDrop {
@@ -198,6 +199,7 @@ impl OwnedDrop {
             .map(|slot| Self {
                 slot,
                 moved: Vec::new(),
+                holds_resource: true,
             })
             .collect()
     }
@@ -208,6 +210,7 @@ impl From<Drop> for OwnedDrop {
         Self {
             slot: drop.slot,
             moved: drop.moved,
+            holds_resource: drop.holds_resource,
         }
     }
 }

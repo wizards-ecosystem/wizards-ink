@@ -23,6 +23,20 @@ pub(crate) fn cleanup_values(values: Vec<Value>, world: &RunWorld) -> VecDeque<(
     leaves
 }
 
+/// What a planned owner abandons: an owner whose static type holds no resource is only released.
+pub(crate) fn owned_plan(
+    value: Value,
+    world: &RunWorld,
+    moved: &[Vec<u32>],
+    holds_resource: bool,
+) -> VecDeque<(Close, Value)> {
+    if holds_resource {
+        cleanup_plan(value, world, moved)
+    } else {
+        VecDeque::new()
+    }
+}
+
 /// The resource leaves abandoned by one value, in deterministic cleanup order.
 pub(crate) fn cleanup_plan(
     value: Value,
@@ -34,7 +48,9 @@ pub(crate) fn cleanup_plan(
     }
     let mut leaves = VecDeque::new();
     let mut work = vec![(value, moved.to_vec())];
+    let mut visits = 0;
     while let Some((value, moved)) = work.pop() {
+        visits += 1;
         match value {
             Value::Tuple(values) => push_children(&mut work, values.iter(), &moved),
             Value::List(values) if values.flat().is_some() => {}
@@ -56,8 +72,11 @@ pub(crate) fn cleanup_plan(
             }
             Value::Enum(payload) => push_children(&mut work, payload.iter(), &moved),
             Value::Closure(closure) => {
-                let captures: Vec<Value> = closure.captures.iter().map(Capture::read).collect();
-                push_children(&mut work, captures.iter(), &[]);
+                let moved_in = closure.captures.iter().filter_map(|capture| match capture {
+                    Capture::Snapshot(value) => Some(value),
+                    Capture::Cell(_) => None,
+                });
+                push_children(&mut work, moved_in, &[]);
             }
             Value::Int(_)
             | Value::Float(_)
@@ -79,6 +98,7 @@ pub(crate) fn cleanup_plan(
             | Value::Fault(_) => {}
         }
     }
+    crate::interp::heap::record_cleanup_visits(visits);
     leaves
 }
 

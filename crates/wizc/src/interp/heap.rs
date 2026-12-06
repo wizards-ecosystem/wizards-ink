@@ -93,6 +93,8 @@ pub struct RuntimeCounters {
     /// Values retired with no heap task to defer to, outside the per-turn bound. Zero on a path is
     /// the only proof that path avoids this drain.
     pub unbudgeted_drained: u64,
+    /// Values cleanup looked inside to find the resources an abandoned value holds.
+    pub cleanup_visits: u64,
     /// Bytecode the VM dispatched, flushed when each machine drops; native code dispatches none.
     pub instructions: Instructions,
 }
@@ -1485,6 +1487,10 @@ pub(super) fn record_deferred_drained(values: usize) {
 
 pub(super) fn record_unbudgeted_drained(values: usize) {
     count(|counters| counters.unbudgeted_drained += values as u64);
+}
+
+pub(super) fn record_cleanup_visits(values: u64) {
+    count(|counters| counters.cleanup_visits += values);
 }
 
 /// Count operations compiled code made inline, reported when it returns to the runtime.

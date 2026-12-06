@@ -3,7 +3,7 @@ use crate::check::world::Builtin;
 use crate::execution::FailureSite;
 use crate::span::Span;
 
-use super::{Body, Callee, Op, OwnershipClass, ParamDecl, Program};
+use super::{Body, Callee, Op, ParamDecl, Program};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FailureSiteId(pub u32);
@@ -175,8 +175,9 @@ pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<b
     }
     crate::vm::memory::OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
         if let Op::Call(_, _, start, count, _) = body.code[pc] {
-            boundaries[pc] |=
-                classes[start as usize..(start + count) as usize].contains(&OwnershipClass::Linear);
+            boundaries[pc] |= classes[start as usize..(start + count) as usize]
+                .iter()
+                .any(|class| class.is_linear());
         }
     });
     boundaries
@@ -225,10 +226,10 @@ fn cleans_up_at(program: &Program, body: &Body, pc: usize) -> bool {
         Op::Cleanup(_, plan) => nonempty(plan),
         Op::MapLit(_, _, _, cleanup_displaced) => cleanup_displaced,
         Op::Call(_, _, _, _, writebacks) => {
-            body.result_ownership[pc] == OwnershipClass::Linear
-                || program.writebacks[writebacks as usize].iter().any(|entry| {
-                    entry.ownership == OwnershipClass::Linear || nonempty(entry.return_plan)
-                })
+            body.result_ownership[pc].is_linear()
+                || program.writebacks[writebacks as usize]
+                    .iter()
+                    .any(|entry| entry.ownership.is_linear() || nonempty(entry.return_plan))
         }
         _ => false,
     }

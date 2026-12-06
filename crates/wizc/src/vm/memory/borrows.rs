@@ -109,8 +109,9 @@ impl CallBorrows<'_> {
             Callee::Dictionary(index) => {
                 let declaration = &self.dictionary_calls[index as usize];
                 let compatible = in_range(value, start, count)
-                    && declaration.params[(value - start) as usize].ownership
-                        != OwnershipClass::Linear;
+                    && !declaration.params[(value - start) as usize]
+                        .ownership
+                        .is_linear();
                 (declaration.function, compatible)
             }
             _ => unreachable!("a named call target"),
@@ -181,7 +182,7 @@ pub(super) fn borrow_call_arguments(
         };
         if value == owner
             || body.cells.contains(&owner)
-            || *class == OwnershipClass::Linear
+            || class.is_linear()
             || borrows.owned.contains(&value)
         {
             continue;

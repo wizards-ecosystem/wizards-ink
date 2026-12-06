@@ -11,6 +11,9 @@
   [concurrency.md](../design/concurrency.md#preemption-fuel-not-signals)),
   [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
   (typed register verification is required before the Wizzy compiler is the compiler of record)
+- Amended 2026-11-30 (format version 3): each cleanup owner records whether its type can hold a
+  resource, and the ownership class `resource` tells such a linear value from one whose type cannot
+  hold one, so the verifier refuses an owner released unsearched that may hold one
 
 ## Problem
 

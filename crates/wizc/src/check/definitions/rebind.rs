@@ -227,6 +227,7 @@ impl Rebinding<'_> {
                         self.vector(path, |field| self.scalar(*field))
                     })?,
                     ty: self.ty(&value.ty)?,
+                    holds_resource: value.holds_resource,
                 })
             })
         })

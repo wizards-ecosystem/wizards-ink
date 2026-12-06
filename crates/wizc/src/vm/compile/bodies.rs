@@ -5,8 +5,8 @@ use crate::check::types::{FnId, ModuleId};
 use crate::check::world::CleanupHold;
 use crate::span::Span;
 use crate::vm::code::{
-    Body, BodyId, CleanupDrop, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand,
-    OwnershipClass, ParamDecl, ParamMode, Reg, Root, ScalarType,
+    Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
+    ParamDecl, ParamMode, Reg, Root, ScalarType,
 };
 
 use super::{Compiler, FrameBuilder, ScalarState, is_scalar_ty, param_mode, scalar_type};
@@ -391,6 +391,18 @@ impl Compiler<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        let slot_resources = info
+            .map(|info| {
+                info.slot_tys
+                    .iter()
+                    .map(|ty| {
+                        self.checked
+                            .world
+                            .holds_resource_with_bounds(ty, &param_bounds)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         FrameBuilder {
             failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
@@ -398,6 +410,7 @@ impl Compiler<'_> {
                 .map(|info| info.entry_captures.clone())
                 .unwrap_or_default(),
             slot_ownership,
+            slot_resources,
             module,
             body: info_key,
             code: Vec::new(),
@@ -477,7 +490,7 @@ impl Compiler<'_> {
                 span,
                 plan,
             );
-            moved_in.push(CleanupDrop::intact(slot));
+            moved_in.push(self.owner(slot));
         }
     }
 
@@ -554,7 +567,7 @@ impl Compiler<'_> {
             id,
             &frame.acquisitions,
             &frame.held_temps,
-            &frame.slot_ownership,
+            (&frame.slot_ownership, &frame.slot_resources),
             &mut self.plans,
         );
         let body = &self.program.bodies[id.0 as usize];

@@ -654,9 +654,9 @@ impl Vm<'_> {
                         self.frames[index]
                             .persistent_slots
                             .is_some_and(|count| (slot as usize) < count)
-                            && self.program.body(self.frames[index].body).result_ownership
+                            && !self.program.body(self.frames[index].body).result_ownership
                                 [self.frames[index].pc - 1]
-                                != super::code::OwnershipClass::Linear
+                                .is_linear()
                     }
                     Root::Capture(_) => false,
                 };
@@ -1767,9 +1767,6 @@ fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
         .enumerate()
         .rev()
         .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
-        .map(|(slot, _)| CleanupDrop {
-            slot: slot as u32,
-            moved: Vec::new(),
-        })
+        .map(|(slot, _)| CleanupDrop::intact(slot as u32, true))
         .collect()
 }

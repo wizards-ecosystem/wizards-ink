@@ -287,8 +287,8 @@ impl<'checked> Compiler<'checked> {
         self.emit_field(window, value, moved_or_copied(moved), 0, span);
         if moved {
             let plan = self.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
-                slot: value,
                 moved: vec![vec![0]],
+                ..self.owner(value)
             }]));
             let scratch = self.temp();
             self.emit(Op::Cleanup(scratch, plan), span);
@@ -347,14 +347,7 @@ impl<'checked> Compiler<'checked> {
             span,
         );
         let error = self.temp();
-        self.note_ownership(
-            error,
-            if target_ownership == OwnershipClass::Linear {
-                OwnershipClass::Linear
-            } else {
-                OwnershipClass::Counted
-            },
-        );
+        self.note_ownership(error, target_ownership.max(OwnershipClass::Counted));
         let result = self.checked.world.result;
         self.emit_pending(
             Op::Call(error, Callee::Variant(result, 1), wrapped, 1, 0),
@@ -674,7 +667,7 @@ impl<'checked> Compiler<'checked> {
                 .read_defaults
                 .into_iter()
                 .rev()
-                .map(CleanupDrop::intact)
+                .map(|reg| self.owner(reg))
                 .collect();
             self.complete_expr_with_owners(expr, dst, span, false, owners);
         }
@@ -1061,14 +1054,13 @@ impl<'checked> Compiler<'checked> {
             .expr_tys
             .get(&default)
             .and_then(scalar_type);
-        let read =
-            ownership == OwnershipClass::Linear && self.checked.world.param_is_read(&target, param);
+        let read = ownership.is_linear() && self.checked.world.param_is_read(&target, param);
         let owner = if read { self.temp() } else { slot };
         self.note_ownership(owner, ownership);
         self.set_scalar_hint(owner, scalar);
         self.emit_pending(Op::CallDefault(owner, body), span, pending);
-        if ownership == OwnershipClass::Linear {
-            pending.insert(0, CleanupDrop::intact(owner));
+        if ownership.is_linear() {
+            pending.insert(0, self.owner(owner));
         }
         if !read {
             return None;

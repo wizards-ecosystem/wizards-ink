@@ -1,6 +1,7 @@
 use crate::ast::ExprId;
 use crate::span::Span;
 use crate::vm::code::{CleanupDrop, CleanupPlan, Op, Operand, Reg};
+use crate::vm::memory::register_holds_resource;
 
 use super::{Compiler, moved_or_copied};
 
@@ -32,6 +33,13 @@ impl Compiler<'_> {
             entry.slot = *shadow;
         }
         entry
+    }
+
+    pub(super) fn owner(&self, reg: Reg) -> CleanupDrop {
+        CleanupDrop::intact(
+            reg,
+            register_holds_resource(&self.frame().slot_resources, reg),
+        )
     }
 
     pub(super) fn intern_plan(&mut self, plan: CleanupPlan) -> u32 {

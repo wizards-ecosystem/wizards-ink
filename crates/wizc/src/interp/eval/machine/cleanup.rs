@@ -4,7 +4,7 @@ use crate::check::types::ModuleId;
 use crate::check::world::Close;
 use crate::execution::CallAdmission;
 use crate::interp::eval::Signal;
-use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values};
+use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, owned_plan};
 use crate::span::Span;
 
 use super::{Action, AfterCleanup, Cleanup, Cont, Machine, NamedCall, OwnedDrop};
@@ -121,7 +121,12 @@ impl Machine<'_, '_> {
             state.leaves = if argument {
                 argument_plan(value, self.interp.run_world())
             } else {
-                cleanup_plan(value, self.interp.run_world(), &drop.moved)
+                owned_plan(
+                    value,
+                    self.interp.run_world(),
+                    &drop.moved,
+                    drop.holds_resource,
+                )
             };
         }
     }

@@ -422,8 +422,12 @@ impl Checker<'_> {
             .expect("body");
         self.report_unused_bindings(&body)?;
         let slot_tys =
-            materialize::sequence(self.budget, &body.locals, |local| self.resolve(&local.ty))?;
+            materialize::sequence(self.budget, &body.locals, |local| self.copy_ty(&local.ty))?;
         self.budget.nodes(1)?;
+        let prepared = self
+            .body_keys
+            .prepare_push_in(self.budget, &mut self.resources.body_keys)?;
+        prepared.producer()?.publish(|| body.key)?;
         self.insert_body_info(
             body.key,
             BodyInfo {

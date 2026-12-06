@@ -120,7 +120,12 @@ generic code that takes a resource says so with `<resource T>`
 The compiler tracks live linear leaves through aggregates, branches, partial moves,
 reassembly, and partially evaluated expressions. Every linear expression result has a
 typed owner until its parent or destination takes it; successful transfer clears the
-source owner. The compiler emits those structural cleanup plans statically. The runtimes
+source owner. The compiler emits those structural cleanup plans statically, and each owner in
+a plan records whether its type can hold a resource directly: one that cannot, such as a
+closure or a copyable value kept to its block's end, is released without being searched, so
+abandoning it costs nothing in proportion to what it holds. A channel is such an owner too: what
+its buffer holds is closed when the channel itself retires, as above, not by searching its owner.
+The runtimes
 use the same re-entrant unwind for normal scope end, named exits, panic, cancellation,
 and process termination; cleanup failure is suppressed without skipping later leaves.
 

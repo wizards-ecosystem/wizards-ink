@@ -3,9 +3,11 @@ use std::collections::VecDeque;
 use crate::check::types::FnId;
 use crate::check::world::Close;
 use crate::execution::{CallAdmission, CallOwnership, FailureCause};
-use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred};
+use crate::interp::value::{
+    Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred, owned_plan,
+};
 use crate::interp::{Panic, heap};
-use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
+use crate::vm::code::{Callee, CleanupDrop, Place, Reg, Root, resume_plan};
 use crate::vm::coverage::{Outcome, Phase};
 
 use super::supervise::is_contained;
@@ -302,7 +304,12 @@ impl Vm<'_> {
         let program = self.program;
         for drop in &program.cleanups[cleanup as usize].entries {
             let value = self.take_cleanup_reg(base, drop.slot);
-            leaves.extend(cleanup_plan(value, &self.program.world, &drop.moved));
+            leaves.extend(owned_plan(
+                value,
+                &self.program.world,
+                &drop.moved,
+                drop.holds_resource,
+            ));
             leaves.extend(self.retired_leaves());
         }
         let shield_depth = self.task(self.current).open.len();
@@ -543,7 +550,7 @@ impl Vm<'_> {
         let base = self.frames.last().expect("frame being unwound").base;
         self.retire_vacancies(vacancies, site);
         let value = self.take_cleanup_reg(base, drop.slot);
-        let mut leaves = cleanup_plan(value, &self.program.world, &drop.moved);
+        let mut leaves = owned_plan(value, &self.program.world, &drop.moved, drop.holds_resource);
         leaves.extend(self.retired_leaves());
         self.queue_unwind_leaves(leaves, drop.slot);
         true
@@ -812,10 +819,7 @@ impl Vm<'_> {
         let drops = std::mem::take(&mut frame.taken)
             .into_iter()
             .rev()
-            .map(|slot| CleanupDrop {
-                slot,
-                moved: Vec::new(),
-            })
+            .map(|slot| CleanupDrop::intact(slot, true))
             .chain(
                 self.program.cleanups[frame.plan as usize]
                     .entries
@@ -848,7 +852,7 @@ impl Vm<'_> {
         let declared = &self.program.body(frame.body).captures;
         let mut leaves = VecDeque::new();
         for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
-            if declaration.ownership == OwnershipClass::Linear {
+            if declaration.ownership.is_linear() {
                 leaves.extend(cleanup_plan(capture.take(), &self.program.world, &[]));
             }
         }

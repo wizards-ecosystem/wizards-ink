@@ -386,7 +386,7 @@ fn plural(count: usize) -> &'static str {
 
 fn crossing(class: OwnershipClass, mode: OperandMode) -> &'static str {
     match (class, mode) {
-        (OwnershipClass::Linear, _) => "move",
+        (OwnershipClass::Linear | OwnershipClass::Resource, _) => "move",
         (OwnershipClass::Counted, OperandMode::Move) => "move-if-unshared",
         _ => "copy",
     }

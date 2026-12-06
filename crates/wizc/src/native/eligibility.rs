@@ -207,12 +207,12 @@ pub(super) fn op_is_native(
     classes: &[OwnershipClass],
 ) -> bool {
     let op = body.code[pc];
-    if body.holds_channels || body.result_ownership[pc] == OwnershipClass::Linear {
+    if body.holds_channels || body.result_ownership[pc].is_linear() {
         return false;
     }
     if native_regs(op, program)
         .into_iter()
-        .any(|reg| classes[reg as usize] == OwnershipClass::Linear)
+        .any(|reg| classes[reg as usize].is_linear())
     {
         return false;
     }
@@ -393,7 +393,9 @@ pub(super) fn call_retains_linear_cleanup(
     plan.kind == PlanKind::Scope
         && plan.entries.iter().any(|drop| {
             !(start..end).contains(&drop.slot)
-                && classes.get(drop.slot as usize) == Some(&OwnershipClass::Linear)
+                && classes
+                    .get(drop.slot as usize)
+                    .is_some_and(|class| class.is_linear())
         })
 }
 

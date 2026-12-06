@@ -83,6 +83,7 @@ impl Checker<'_> {
         self.publish_expr_types()?;
         self.publish_binding_types()?;
         self.publish_pat_types()?;
+        self.publish_slot_types()?;
         let retirement = self.unifier.retirement_work_in(self.budget)?;
         self.budget.work(retirement)?;
         self.budget.poll()?;
@@ -326,6 +327,32 @@ impl Checker<'_> {
             self.tables.finalized().bindings[index].ty = ty;
         }
 
+        Ok(())
+    }
+
+    /// A body's slot types as finally settled: a closure's parameter can be fixed after it closes.
+    fn publish_slot_types(&mut self) -> CheckResult<()> {
+        for key in std::mem::take(&mut self.body_keys) {
+            self.budget.lookup(4)?;
+            let unresolved = std::mem::take(
+                &mut self
+                    .tables
+                    .finalized()
+                    .bodies
+                    .get_mut(&key)
+                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+                    .slot_tys,
+            );
+            let resolved = materialize::sequence(self.budget, &unresolved, |ty| self.resolve(ty))?;
+            retire_tys(self.budget, &unresolved)?;
+            self.budget.lookup(4)?;
+            self.tables
+                .finalized()
+                .bodies
+                .get_mut(&key)
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+                .slot_tys = resolved;
+        }
         Ok(())
     }
 

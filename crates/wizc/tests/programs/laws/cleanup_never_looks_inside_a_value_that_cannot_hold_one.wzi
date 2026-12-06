@@ -1,0 +1,40 @@
+// run
+// Cleanup searches an abandoned value for resources only when its static type can hold one. Here
+// nothing can: a closure over a large world is built, called, and handed to functions that own
+// it, and a list of structs is handed to a generic function, so the runner holds this program to
+// no value looked inside at all, whatever the sizes ([R-CLEAN]).
+struct World {
+    seen: Map<Int, Int>
+    rows: List<Int>
+}
+
+struct Holder {
+    key: Int
+    payload: List<Int>
+}
+
+fn ignore(f: fn(Int) -> Int) -> Int {
+    1
+}
+
+fn first<T>(xs: List<T>) -> Bool {
+    xs.len() > 0
+}
+
+fn main() uses io {
+    var w = World(seen: Map<Int, Int>(), rows: [])
+    for i in 0..200 {
+        w.rows.push(i)
+        w.seen[i] = i
+    }
+    let held = (0..50).map(fn(i) { Holder(key: i, payload: w.rows) })
+    var total = 0
+    for i in 0..50 {
+        let f = fn(x: Int) -> Int { w.rows[x] + w.seen.len() }
+        total += f(i) + ignore(f) + ignore(fn(x) { w.rows[x] })
+        if first(held) && !held.any(fn(h) { h.key == -1 }) {
+            total += List<Int>().map(fn(x) { w.rows[x] }).len()
+        }
+    }
+    print("{total}")
+}

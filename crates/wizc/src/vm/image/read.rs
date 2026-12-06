@@ -689,10 +689,11 @@ impl Reader<'_> {
     }
 
     fn ownership(&mut self) -> Read<OwnershipClass> {
-        Ok(match self.tag(3)? {
+        Ok(match self.tag(4)? {
             0 => OwnershipClass::None,
             1 => OwnershipClass::Counted,
-            _ => OwnershipClass::Linear,
+            2 => OwnershipClass::Linear,
+            _ => OwnershipClass::Resource,
         })
     }
 
@@ -865,10 +866,11 @@ impl Reader<'_> {
 
     fn cleanup(&mut self) -> Read<CleanupPlan> {
         let vacancies = self.seq(9, Reader::place)?;
-        let entries = self.seq(8, |reader| {
+        let entries = self.seq(9, |reader| {
             Ok(CleanupDrop {
                 slot: reader.u32()?,
                 moved: reader.seq(4, |reader| reader.seq(4, Reader::u32))?,
+                holds_resource: reader.bool()?,
             })
         })?;
         let kind = match self.tag(2)? {

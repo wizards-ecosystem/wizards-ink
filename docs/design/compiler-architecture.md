@@ -335,7 +335,7 @@ tag past its list is refused.
 | --- | --- |
 | `int-kind` | `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `Uint8`, `Uint16`, `Uint32`, `Uint64`, `Uint128` |
 | `float-kind` | `Float32`, `Float64` |
-| `ownership` | none, counted, linear |
+| `ownership` | none, counted, linear (a linear value whose type holds no resource), resource (a linear value whose type can hold one) |
 | `mode` | copy, move, borrow |
 | `param` | by value, inout, read; then `ownership` |
 | `scalar?` | none; `Int`; `Float`; fixed, then an `int-kind` of at most 64 bits other than `Int64`; raw, then `float-kind`; `Bool`; unit |
@@ -350,7 +350,7 @@ tag past its list is refused.
 | `number` | fixed, then `int-kind` and the `u64` low and `u64` high halves of its two's-complement bits, every bit above the domain zero; raw, then `float-kind` and `u64` bits, the upper 32 zero for `Float32` |
 | `spec` | `opt` align (left, right, center); `bool` plus; `bool` zero; `opt u32` width; `bool` comma; `opt u32` precision; `opt` kind (`x`, `X`, `b`, `e`, `%`) |
 | `writeback` | `u32` parameter, `operand` source, `ownership`, `span`, `u32` return plan |
-| `plan` | `seq place` vacancies; `seq` entries of `u32` slot and `seq seq u32` moved paths; scope, or pending call then `u32` resume plan; `opt u32` retiring register |
+| `plan` | `seq place` vacancies; `seq` entries of `u32` slot, `seq seq u32` moved paths and `bool` whether the owner's type can hold a resource; scope, or pending call then `u32` resume plan; `opt u32` retiring register |
 | `probe` | `u32` site; outcome branch then `bool` failure when taken, signal, or boundary |
 | `failures` | `seq` sites, each a kind (try propagation, panic, assertion, host error, cleanup, cancellation, resource limit, child task failure) and an origin (source, then `u32` module and `span`; or host entry); `seq probe` entry probes; `seq seq probe`, one list per instruction |
 
@@ -361,7 +361,7 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 1 |
+| Format version | `u32`, exactly 3 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |

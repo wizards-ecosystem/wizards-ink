@@ -138,7 +138,7 @@ fn use_planned_temporaries(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) 
                 if drop.slot < body.shadow_end {
                     continue;
                 }
-                if classes[drop.slot as usize] == OwnershipClass::Linear {
+                if classes[drop.slot as usize].is_linear() {
                     linear[drop.slot as usize] = true;
                 } else {
                     temporaries[drop.slot as usize] = true;

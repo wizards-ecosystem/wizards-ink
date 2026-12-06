@@ -1,0 +1,24 @@
+// run
+// A closure parameter's type is fixed only by the call after the closure ends, so its cleanup must
+// be planned from the type as finally settled: each handle is closed once, where its owner ends.
+resource Handle {
+    id: Int
+}
+
+fn close(h: Handle) uses io {
+    match h {
+        Handle(id: id) => print("closed {id}")
+    }
+}
+
+fn main() uses io {
+    let f =
+        fn(h) {
+            let _ = h
+            1
+        }
+    print("{f(Handle(id: 1))}")
+    let g = fn(h) { 0 }
+    print("{g(Handle(id: 2))}")
+    print("end")
+}
