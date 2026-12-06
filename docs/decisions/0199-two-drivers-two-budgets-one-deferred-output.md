@@ -6,6 +6,7 @@
   [ADR-0083](0083-one-runtime-driver.md) (one driver, two modes, and a driver that every new host
   capability must extend), [ADR-0127](0127-self-hosting-closes-the-compiler-not-the-runtime.md) (the
   shipped runtime stays small)
+- Amended by: [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) (`RuntimeDriver` moves to `wizexec`, and the host-tooling budget is enforced per runtime crate)
 
 ## Problem
 
@@ -153,3 +154,5 @@ The OS owner binds a Bedrock revision with a request the six families lack or a 
 G-109 lands a backend cheap enough to emit the module in the same pass; or the host-tooling and
 shipped-runtime budgets prove to need a shared crate, which would mean the line between them is drawn in
 the wrong place.
+
+**Amended 2026-12-05 by [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md).** `RuntimeDriver` is the host driver of the runtime crate `wizexec`, not of `wizc`, so an executable runs on it without the compiler. The host-tooling budget is no longer one set for `wizc`: `scripts/os_handoff_gate.py` names one budget per crate of ADR-0230 item 6, each a subset of this record's host-tooling budget, and wasmtime reaches only the component runtime and the second executable archive, which the build chooses from a program's declarations rather than a cargo feature. An executable is a host program on `RuntimeDriver`. The shipped-runtime budget, `TargetDriver` and the core Wasm module are unchanged, and the module's runtime is decided with G-138.

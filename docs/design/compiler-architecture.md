@@ -129,10 +129,15 @@ Two engines have separate jobs ([ADR-0180](../decisions/0180-two-engines-with-se
 REPL. Native code will be ahead of time: `wzi build` is to produce a standalone executable
 through the Cranelift lowering, which is [G-109](../../ROADMAP.md#v04-self-hosting-m4) and
 not built, so `wzi run` stays at VM speed until it lands and `wzi build` emits the
-[portable image](portable-bytecode.md) today. Two more executors exist and neither is part
-of the product. The hot-region native tier, the current form of that lowering, compiles
-regions inside a VM run and is reachable only from tests and from the benchmark and
-allocation runners that link the library. The tree walker interprets the typed AST as a
+[portable image](portable-bytecode.md) today. The design is decided in
+[ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md): the
+frontend monomorphizes the program, Cranelift lowers the mono image into an object linked
+against a runtime archive with no checker in its dependencies, the image travels in the
+executable as its metadata beside a launch computed at build from the checked source, and an
+instruction the lowering cannot compile refuses the build instead of falling back. Two more
+executors exist and neither is part of the product. The hot-region native tier, the current
+form of that lowering, compiles regions inside a VM run and is reachable only from tests and
+from the benchmark and allocation runners that link the library. The tree walker interprets the typed AST as a
 test-only reference, in-process, until the independent Core references cover what it
 checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
@@ -221,7 +226,9 @@ NaN-boxing, which serve dynamic languages. Dispatch is a structured loop over a 
 tail-call dispatch behind the same handler interface waits for Rust's `become` to
 stabilize. VM generics execute **type-erased**, and a call through an interface bound goes
 through a dictionary ([ADR-0153](../decisions/0153-dictionary-calls-declare-their-erased-ownership-abi.md)).
-Monomorphization is left to an ahead-of-time backend, and none exists.
+Monomorphization happens in the frontend for ahead-of-time output only, and is not built; a
+polymorphically recursive function keeps one erased instance with dictionaries
+([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)).
 
 **Green tasks are plain data.** Guest frames live on heap-allocated VM stacks, and a
 context switch is three vector swaps (frames, registers, value stack) back into the
@@ -287,9 +294,12 @@ Emitting Wasm is designed and not built. CI runs `cargo clippy` on `wizc` for
 `wasm32-unknown-unknown`, which type-checks it and generates no code
 ([STATUS.md](../../STATUS.md)). The design is this. A VM compiled to Wasm would
 run green tasks with no Wasm support at all, because their frames are data. A direct
-ahead-of-time backend would gate on the stack-switching proposal, with Asyncify as
-fallback. Both use linear-memory RC, never WasmGC. Emitted WASI components would carry WIT
-worlds mirroring the capability manifest.
+ahead-of-time backend would run tasks as an executable does, as heap continuations whose
+blocking operations return and run again on resume
+([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)
+item 9), so it needs neither the stack-switching proposal nor Asyncify. Both use
+linear-memory RC, never WasmGC. Emitted WASI components would carry WIT worlds mirroring the
+capability manifest.
 
 ### The WIR-M image
 
@@ -967,8 +977,9 @@ lists. The seed is the stage-0 source, the pinned Rust toolchain and the vendore
 of record from the seed through every hop and compares bytes, and a scheduled differential runs
 stage 0 and the compiler of record over the corpus. A language feature, an image format version
 or a helper ABI change after the freeze adds a hop. The image codec, the verifier, the native
-lowering and the runtime leave the crate the seed freezes before it is frozen. Self-hosting is
-**gated on the declared Foundation Baseline** of
+lowering and the runtime leave the crate the seed freezes before it is frozen, into the crates
+[ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) names.
+Self-hosting is **gated on the declared Foundation Baseline** of
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md), not on a date and not on a
 version survived, and it lands at M4 in the [program map](../../ROADMAP.md#program-map).
 The runtime substrate (the scheduler, reference-counting primitives, the allocator, and

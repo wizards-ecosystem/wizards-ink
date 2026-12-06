@@ -4,6 +4,7 @@
 - Extended by: [ADR-0145](0145-wir-m-states-every-move.md) (ownership class becomes an instruction-aligned fact and replaces register resource masks)
 - Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (the rules at the VM boundary describe the hot-region tier until ahead-of-time native replaces it)
 - Amended by: [ADR-0216](0216-an-aggregate-is-one-block-and-a-list-of-scalars-is-flat-in-one-layout.md) (the tree arena, its field buffer pool, packed chains and their uncounted reuse are gone: native code holds the VM's counted blocks)
+- Amended by: [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) (the rules at the VM boundary end when the hosted tier is deleted; executables have no VM boundary)
 - Date: 2026-08-30
 - Amends: [ADR-0086](0086-native-execution-holds-the-performance-gate.md)
 
@@ -154,3 +155,5 @@ A moving or compacting native aggregate representation replaces the append-only 
 native compilation adopts SSA values through the whole WIR-M boundary. A replacement must
 preserve pointwise proof provenance, simultaneous-state isolation, scheduler observations,
 guest counters, the differential fixtures, and a retained performance-gate record.
+
+**Amended 2026-12-05 by [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md).** An executable links no VM, so nothing in it publishes to a VM register window, exits to the VM, or restores fuel for VM re-execution. The rules of this record that govern that boundary (a native return publishing parameters to the VM window, VM fallback before mutation, restoring the caller's fuel on a speculative exit, VM fallback abandoning a staged unwind) apply to the hosted tier until ADR-0230 item 10 deletes it. The pointwise proofs and the ownership rules carry over to the ahead-of-time lowering unchanged.

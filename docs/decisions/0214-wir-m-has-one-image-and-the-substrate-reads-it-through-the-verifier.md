@@ -10,7 +10,8 @@
   carries a field load's block flag and the loop back-edge instruction of
   [concurrency.md](../design/concurrency.md#preemption-fuel-not-signals)),
   [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
-  (typed register verification is required before the Wizzy compiler is the compiler of record)
+  (typed register verification is required before the Wizzy compiler is the compiler of record),
+  [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) (the second Revisit-if is answered; an image never authorizes its own launch)
 - Amended 2026-11-30 (format version 3): each cleanup owner records whether its type can hold a
   resource, and the ownership class `resource` tells such a linear value from one whose type cannot
   hold one, so the verifier refuses an owner released unsearched that may hold one
@@ -166,3 +167,9 @@ re-read.
   does not fix.
 
 **Amended 2026-11-22 by [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md).** The first Revisit-if gains a second trigger that has fired: before the Wizzy compiler becomes the compiler of record (G-113), the WIR-M verifier checks everything the VM and the native lowering rely on about an image, register types included, because that compiler's images then have no independent type check. How far native code relies on register types has not been traced, and tracing it is part of meeting the requirement. The Self-hosting interaction's "B = C compares images byte for byte" stays a check of G-113; the fixed point itself is held on executables.
+
+**Amended 2026-12-05 by [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md).** Three passages change.
+
+- The second Revisit-if has fired and is answered: `wzi build` writes an executable that carries the mono image as its metadata, and the portable image stays the scalar target contract, requested as ADR-0230 item 1 says, until G-138. The WIR-M image is not an output: no command writes one to a file or runs one from a file.
+- The Authority interaction's `Launch::unflagged_for` serves only an image the same process just compiled from checked source. An executable's launch is computed at build from the checked source and embedded apart from its image, and a launch from an image read from a file follows ADR-0230 item 8; neither is derived from the image.
+- The Decision's "the VM reads nothing from the checker" holds for crates as well once the image names a builtin by its written signature in the language table of ADR-0226; until then the decoder builds the checker's world to name builtins.

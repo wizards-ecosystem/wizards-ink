@@ -1,7 +1,7 @@
 # ADR-0114: Portable Bytecode Is a Closed Runtime Contract
 
 - Status: accepted
-- Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (`wzi build` will produce a native executable, and that row's record names how the image is requested; nothing changes before then)
+- Amended by: [ADR-0180](0180-two-engines-with-separate-jobs.md) (`wzi build` will produce a native executable, and that row's record names how the image is requested; nothing changes before then), [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) (its item 1 names how this image is requested once `wzi build` writes executables; the record that delivers G-138 retires it with `wizrun`)
 - Date: 2026-08-30
 - Extends: [ADR-0011](0011-interpreter-before-vm.md),
   [ADR-0083](0083-one-runtime-driver.md), and
@@ -96,3 +96,5 @@ and asynchronous.
 The portable set needs an incompatible representation, a target requires streaming decode
 without retaining the image, or measured runtime density rejects the bytecode route. A
 major format change remains explicit; it does not reinterpret version 1 bytes.
+
+**Amended 2026-12-05 by [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md).** The Decision's "`wzi build` emits a canonical, versioned bytecode image" reads: `wzi build` emits it when asked as ADR-0230 item 1 says, and otherwise writes an executable. `--output` keeps every rule this record gives it. The contract is otherwise unchanged until G-138 delivers the core Wasm module of ADR-0199; the record that delivers it retires this image and `wizrun` together.

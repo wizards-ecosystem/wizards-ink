@@ -9,7 +9,7 @@
 - Extends: [ADR-0012](0012-generics-in-v01.md) (the executable is monomorphized as
   that record decided)
 - Amended by: [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md) in when
-  decision 5's tree walker goes
+  decision 5's tree walker goes; [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) in items 2, 3 and 8
 
 ## Problem
 
@@ -186,3 +186,9 @@ preserve a meaning the VM has. Either would reopen the rejected JIT, and that re
 answer the warm-up and standalone costs above with its own measurements on a named machine.
 
 **Amended 2026-11-21 by [ADR-0224](0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md).** The independent Core reference of decision 5 is `crates/wizcore`. The tree walker is deleted when that oracle covers the primitive relation, interfaces and full failure rendering, its third stage, because the walker shares the VM's value layer and the checker's cleanup tables and so checks nothing the VM could get wrong alone; it stays a test-only reference until then.
+
+**Amended 2026-12-05 by [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md).** Three items change.
+
+- Item 2's design is ADR-0230's: the monomorphized WIR-M program is lowered by Cranelift into an object, linked against a runtime archive that does not depend on the checker, and every instruction compiles or the build is refused.
+- Item 3's "until the row replaces it" means: the hot-region tier, its VM fallbacks and native state on VM frames are deleted once every corpus and benchmark program builds to an executable.
+- Item 8: ADR-0230 item 1 names how the portable image is requested once `wzi build` writes executables; `--output` keeps its meaning for both.
