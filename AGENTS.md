@@ -15,6 +15,34 @@ contributor, human or AI. Design docs are law:
   Before deciding how to implement a phase or chunk, read the ADRs and spec that cover it;
   when the work lands, update the docs it changed before calling it done.
 
+## North star
+
+Every decision is judged against these ten, confirmed by the owner on 2026-12-07.
+
+1. **Simple source, sophisticated compiler.** The programmer writes a small program; the
+   compiler carries the hard reasoning: types, effects, ownership, authority, concurrency,
+   cleanup.
+2. **Frontier and research-backed.** Each design takes the strongest applicable result from
+   the research and from prior art, named in its record. Novelty is claimed only where it is
+   shown.
+3. **One way per job.** A small surface; a feature earns its place by removing something or
+   by doing what nothing else can.
+4. **Safe by construction.** Value semantics with no lifetime syntax, structured concurrency,
+   checked effects and capabilities: no data races, no ambient authority, cleanup at a place
+   the text shows.
+5. **No hacks, no shortcuts, no legacy.** Fix causes. There are no users to protect yet, so
+   cut over to the best design now and delete what it replaces.
+6. **Fast and honest.** Native executables, measured on a named machine, losses published
+   beside wins. No claim goes past its evidence.
+7. **Self-hosted as proof.** The compiler and tools are written in Wizzy, designed for Wizzy,
+   never ported.
+8. **Beautiful and predictable.** Code means what it says between two lines; a reader can
+   predict copies, moves, suspension and cleanup; diagnostics teach.
+9. **Human-first, agent-ready.** Complete without any AI; the compiler's answers make agents
+   better as a consequence.
+10. **Lean.** Few tests, each pinning a real contract; short current docs one reference can
+    teach from; land on `main` continuously.
+
 ## Absolutes
 
 - **No hacks, no shortcuts, no workarounds, ever.** Fix root causes. If something can't
