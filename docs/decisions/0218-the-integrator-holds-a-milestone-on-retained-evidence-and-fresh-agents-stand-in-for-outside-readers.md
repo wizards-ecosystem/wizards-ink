@@ -230,3 +230,5 @@ project can actually run. Saying exactly what they cannot show keeps every claim
 - People from outside the project, or a clean cloud machine, become available. The boxes can then be
   met by them, and G-136 can run as ADR-0166 wrote it.
 - The first public users at Gate 2 contradict a fresh-agent result.
+
+**Amended 2026-12-07 (owner).** A milestone is held on the integrator's judgment with the last night's results as evidence (`scripts/verify.py night`, its manifest and findings); no separate candidate run is required. Decision 5's records cite that manifest, which replaces those of `scripts/check.py --report` and `scripts/nightly.py`.

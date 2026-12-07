@@ -68,7 +68,7 @@ exact paths for one task ([CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries)).
 
 One integrator owns `main`: the owner, or a contributor the owner names in
 [docs/lanes.md](docs/lanes.md). Only the integrator updates `main`, once a day, by merging
-reviewed pull requests after the merge tier passes on the combined tree
+reviewed pull requests after the landing check passes on the combined tree
 ([CONTRIBUTING.md](CONTRIBUTING.md#handing-work-to-main)). The integrator merges, resolves
 conflicts and returns a failing branch to its author. It also owns the completion and
 verification of the work and holds milestones (next section). It decides nothing else the

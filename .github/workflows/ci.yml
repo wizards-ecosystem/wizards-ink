@@ -202,7 +202,7 @@ jobs:
           python-version: "3.13.7"
       - run: python scripts/check.py --job security
 
-  # `scripts/nightly.py` defines what each nightly job runs; this installs its tools and keeps its manifest.
+  # `scripts/verify.py night` defines what each nightly job runs; this installs its tools and keeps its manifest.
   nightly:
     if: inputs.run_soak
     name: nightly (${{ matrix.job }})
@@ -232,7 +232,7 @@ jobs:
         run: |
           cargo install --locked --version 0.18.2 cargo-afl
           cargo fetch --manifest-path fuzz/Cargo.toml --locked
-      - run: python scripts/nightly.py --job ${{ matrix.job }} --out target/nightly
+      - run: python scripts/verify.py night --job ${{ matrix.job }} --out target/nightly
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

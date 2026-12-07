@@ -1,21 +1,12 @@
-"""Run the checks a change needs, at the tier it has reached (ADR-0148).
+"""Run the CI jobs by name: each job is a list of steps.
 
-This file is the one definition of every check. A tier is a list of jobs and a job is a list
-of steps. `commit` (the default) runs formatting, Clippy with warnings fatal and the workspace
-tests, which include the fuzz crate's seed and regression replays. `merge` runs once, on the day's combined tree before
-`main` moves to it (ADR-0150): every job below except the release-only ones, `identity`, which
-compares what several hosts' `standalone` jobs wrote, and `published-site`, which retains the
-snapshots the live site has published. The workflows in `.github/workflows` install toolchains and
-run `--job <name>`; they check nothing of their own.
-
-`--report DIR` writes a manifest a milestone record can cite; it binds a revision only when
-the tree is clean.
+The workflows in `.github/workflows` install toolchains and run `--job <name>`; they check
+nothing of their own. When each check runs is `scripts/verify.py`'s business.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -24,7 +15,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -223,39 +213,6 @@ JOBS: dict[str, tuple[Step, ...]] = {
         wrangler_dry_run,
     ),
 }
-# What only a release can run: several hosts' identities, and the snapshots the live site has published.
-RELEASE_ONLY = ("identity", "published-site")
-TIERS = {
-    "commit": ("format", "lint", "test"),
-    "merge": tuple(name for name in JOBS if name not in RELEASE_ONLY),
-}
-
-
-class CheckError(Exception):
-    """The repository state could not be read."""
-
-
-def git(root: Path, *args: str) -> bytes:
-    done = subprocess.run(["git", *args], cwd=root, capture_output=True)
-    if done.returncode != 0:
-        raise CheckError(f"git {' '.join(args)}: {done.stderr.decode(errors='replace').strip()}")
-    return done.stdout
-
-
-def tree_state(root: Path) -> str:
-    """A digest of the exact working tree: HEAD's tree, the diff from it, and new files."""
-    digest = hashlib.sha256(git(root, "rev-parse", "HEAD^{tree}"))
-    digest.update(git(root, "diff", "HEAD", "--binary"))
-    for name in sorted(git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")):
-        if name:
-            digest.update(name + b"\0" + hashlib.sha256((root / name.decode()).read_bytes()).digest())
-    return digest.hexdigest()
-
-
-def clean_revision(root: Path) -> str | None:
-    if git(root, "status", "--porcelain"):
-        return None
-    return git(root, "rev-parse", "HEAD").decode().strip()
 
 
 def shown(step: Step) -> str:
@@ -272,46 +229,21 @@ def run_step(step: Step, root: Path) -> int:
     return 1
 
 
-def execute(
-    label: str,
-    plan: tuple[Step, ...],
-    root: Path,
-    *,
-    keep_going: bool = False,
-    report: Path | None = None,
-) -> int:
-    revision = clean_revision(root) if report else None
-    results = []
-    status = "pass"
+def execute(label: str, plan: tuple[Step, ...], root: Path, *, keep_going: bool = False) -> int:
+    failed = 0
     for step in plan:
         print(f"$ {shown(step)}", flush=True)
-        started = time.monotonic()
         try:
             code = run_step(step, root)
         except KeyboardInterrupt:
             print(f"{label}: interrupted", file=sys.stderr)
             return 130
-        results.append(
-            {"argv": list(step) if isinstance(step, tuple) else [shown(step)], "exit": code, "seconds": round(time.monotonic() - started, 1)}
-        )
         if code != 0:
-            status = "fail"
+            failed += 1
             print(f"{label}: failed ({code}): {shown(step)}", file=sys.stderr)
             if not keep_going:
                 break
-    if report is not None:
-        report.mkdir(parents=True, exist_ok=True)
-        manifest = {
-            "kind": label,
-            "revision": revision,
-            "tree_state": tree_state(root),
-            "status": status,
-            "host": platform.platform(),
-            "commands": results,
-        }
-        with open(report / "manifest.json", "w", encoding="utf-8", newline="\n") as out:
-            out.write(json.dumps(manifest, indent=2) + "\n")
-    if status != "pass":
+    if failed:
         return 1
     print(f"{label}: pass ({len(plan)} checks)")
     return 0
@@ -319,25 +251,16 @@ def execute(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    chosen = parser.add_mutually_exclusive_group()
-    chosen.add_argument("--tier", choices=tuple(TIERS), default="commit")
-    chosen.add_argument("--job", choices=tuple(JOBS), action="append", help="run these jobs instead of a tier")
+    parser.add_argument("--job", choices=tuple(JOBS), action="append", required=True, help="repeatable")
     parser.add_argument("--dry-run", action="store_true", help="print the checks, run nothing")
     parser.add_argument("--keep-going", action="store_true", help="run every check after a failure")
-    parser.add_argument("--report", type=Path, help="write a manifest.json into this directory")
     args = parser.parse_args(argv)
-    jobs = args.job or TIERS[args.tier]
-    label = ",".join(args.job) if args.job else args.tier
-    plan = tuple(step for job in jobs for step in JOBS[job])
+    plan = tuple(step for job in args.job for step in JOBS[job])
     if args.dry_run:
         for step in plan:
             print(shown(step))
         return 0
-    try:
-        return execute(label, plan, ROOT, keep_going=args.keep_going, report=args.report)
-    except CheckError as error:
-        print(error, file=sys.stderr)
-        return 2
+    return execute(",".join(args.job), plan, ROOT, keep_going=args.keep_going)
 
 
 if __name__ == "__main__":

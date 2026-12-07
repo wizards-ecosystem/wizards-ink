@@ -1,0 +1,462 @@
+"""Run the checks a moment needs, by trigger (CONTRIBUTING.md, "When each check runs").
+
+`changed` maps the paths a change touched to the deep checks that cover them and runs only those.
+`land` is the landing check a batch passes before `main` moves. `night` runs unattended on Linux
+at a clean HEAD: it writes `<out>/<revision>/manifest.json`, with the digest of every retained
+file, and `findings.md`, compared with the previous night. `--dry` prints a plan and runs nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import check
+
+ROOT = check.ROOT
+PY = sys.executable
+DEFAULT_OUT = Path.home() / "wizzy-nightly"
+
+Command = tuple[str, ...]
+
+TEST: Command = ("cargo", "test", "--locked", "--no-fail-fast", "--profile", "fuzz")
+
+
+def sweep(*names: str) -> Command:
+    return (*TEST, "-p", "wizc", "--test", "corpus", "--", "--ignored", *names)
+
+
+# The sanitizer and Miri jobs need nightly features; the channel is pinned by date so a manifest
+# names the compiler that produced it, and moving it is a change of its own.
+NIGHTLY = "+nightly-2026-09-01"
+
+# The native tier places its stack floor by a local's address, which the sanitizer's fake
+# stack for use-after-return would move off the thread's stack, so that check is off.
+# `wizzy_asan` poisons the heap's pooled blocks, the manual poisoning AddressSanitizer
+# documents for a pooling allocator (Serebryany et al., USENIX ATC 2012).
+ASAN: Command = (
+    "env", "RUSTFLAGS=-Zsanitizer=address --cfg wizzy_asan",
+    "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0",
+    "cargo", NIGHTLY, "test", "-Zbuild-std", "--target", "x86_64-unknown-linux-gnu",
+    "-p", "wizc", "--test", "corpus", "--test", "differential", "--locked",
+)
+
+# Miri runs only the unit tests that call the native tier's helpers and views directly, which
+# reach no compiled code, foreign call or host I/O, under Stacked and then Tree Borrows.
+MIRI_TEST: Command = ("cargo", NIGHTLY, "miri", "test", "-p", "wizexec", "--lib", "--locked", "--", "native::state::tests::")
+MIRI: tuple[Command, ...] = (
+    ("cargo", NIGHTLY, "miri", "setup"),
+    MIRI_TEST,
+    ("env", "MIRIFLAGS=-Zmiri-tree-borrows", *MIRI_TEST),
+)
+
+DEEP: dict[str, tuple[Command, ...]] = {
+    "sanitizers": (ASAN, *MIRI),
+    "images": (
+        (*TEST, "-p", "wizc", "--lib", "--", "vm::verify::"),
+        (*TEST, "-p", "wizir"),
+        sweep("every_program_compiles_to_one_image", "every_program_runs_alike_from_its_image"),
+    ),
+    "schedules": (sweep("every_concurrent_program_holds_under_pct_schedules", "every_schedule_of_a_law_program"),),
+    "oracle": (sweep("every_covered_program_agrees_with_the_oracle", "every_schedule_of_a_law_program"),),
+    "syntax-stage": (sweep("every_input_lexes_parses_and_formats_alike"),),
+    "outline-stage": (sweep("every_input_outlines_alike"),),
+    "declare-stage": (sweep("every_input_declares_alike"),),
+    "bodies-stage": (sweep("every_input_types_its_bodies_alike"),),
+    "rules": (sweep("every_rule_violation_is_refused_with_its_code"),),
+    "packages": (
+        (*TEST, "-p", "wizc", "--test", "packages", "--test", "package_interop"),
+        (*TEST, "-p", "wzi", "--test", "packages", "--test", "package_interop", "--test", "package_diff", "--test", "supply_chain"),
+    ),
+}
+
+STAGES = ("syntax-stage", "outline-stage", "declare-stage", "bodies-stage")
+
+# Which deep checks a changed path needs. A pattern is an fnmatch glob whose `*` crosses `/`, so
+# `crates/wizgen/*` is the whole crate and `.../syntax*` is the module file and its directory.
+# A changed Rust file with an `unsafe` block, function or impl also needs the sanitizers.
+PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("crates/wizexec/src/native*", ("sanitizers",)),
+    ("crates/wizexec/src/foreign*", ("sanitizers",)),
+    ("crates/wizexec/src/interp/heap.rs", ("sanitizers",)),
+    ("crates/wizgen/*", ("sanitizers",)),
+    ("crates/wizrt/*", ("sanitizers",)),
+    ("crates/wizir/src/image*", ("images",)),
+    ("crates/wizir/src/code*", ("images",)),
+    ("crates/wizc/src/vm/verify*", ("images",)),
+    ("crates/wizc/src/vm/compile*", ("images",)),
+    ("crates/wizc/src/vm/checked_image.rs", ("images",)),
+    ("crates/wizc/src/lower*", ("images",)),
+    ("crates/wizc/src/mono*", ("images",)),
+    ("compiler/src/lowering.wzi", ("images",)),
+    ("compiler/src/layout.wzi", ("images",)),
+    ("crates/wizc/src/vm/exec/scheduler.rs", ("schedules",)),
+    ("crates/wizc/src/vm/exec/channels.rs", ("schedules",)),
+    ("crates/wizc/src/vm/exec/tasks.rs", ("schedules",)),
+    ("crates/wizc/src/vm/exec/supervise.rs", ("schedules",)),
+    ("crates/wizexec/src/native/tasks.rs", ("schedules",)),
+    ("crates/wizexec/src/native/continuation.rs", ("schedules",)),
+    ("crates/wizcore/*", ("oracle",)),
+    ("crates/wizc/src/syntax*", ("syntax-stage",)),
+    ("crates/wizc/src/fmt*", ("syntax-stage",)),
+    ("crates/wizc/src/check*", ("declare-stage", "bodies-stage", "rules")),
+    ("crates/wizir/src/language.toml", STAGES),
+    ("compiler/src/main.wzi", STAGES),
+    ("compiler/src/dump.wzi", STAGES),
+    ("compiler/src/language.wzi", STAGES),
+    ("compiler/src/utf8.wzi", ("syntax-stage",)),
+    ("compiler/src/token.wzi", ("syntax-stage",)),
+    ("compiler/src/lexer.wzi", ("syntax-stage",)),
+    ("compiler/src/tree.wzi", ("syntax-stage",)),
+    ("compiler/src/syntax.wzi", ("syntax-stage",)),
+    ("compiler/src/parse*.wzi", ("syntax-stage",)),
+    ("compiler/src/format*.wzi", ("syntax-stage",)),
+    ("compiler/src/outline.wzi", ("outline-stage",)),
+    ("compiler/src/declare.wzi", ("declare-stage",)),
+    ("compiler/src/names.wzi", ("declare-stage",)),
+    ("compiler/src/resolve.wzi", ("declare-stage",)),
+    ("compiler/src/world.wzi", ("declare-stage",)),
+    ("compiler/src/types.wzi", ("declare-stage",)),
+    ("compiler/src/traits.wzi", ("declare-stage",)),
+    ("compiler/src/foreign.wzi", ("declare-stage",)),
+    ("compiler/src/surface.wzi", ("declare-stage",)),
+    ("compiler/src/bodies.wzi", ("bodies-stage",)),
+    ("compiler/src/infer.wzi", ("bodies-stage",)),
+    ("compiler/src/typed.wzi", ("bodies-stage",)),
+    ("compiler/src/entail.wzi", ("bodies-stage",)),
+    ("compiler/src/exhaust.wzi", ("bodies-stage",)),
+    ("compiler/src/inhabited.wzi", ("bodies-stage",)),
+    ("crates/wizc/src/package*", ("packages",)),
+    ("crates/wizc/src/project*", ("packages",)),
+    ("crates/wzi/src/package*", ("packages",)),
+    ("compiler/src/manifest.wzi", ("packages",)),
+    ("compiler/src/lock.wzi", ("packages",)),
+    ("compiler/src/toml.wzi", ("packages",)),
+    ("compiler/src/loader.wzi", ("packages",)),
+)
+UNSAFE = re.compile(r"\bunsafe\s+(\{|fn\b|impl\b|extern\b)")
+
+LAND: tuple[check.Step, ...] = (
+    *check.JOBS["format"],
+    *check.JOBS["lint"],
+    *check.JOBS["wasm"],
+    (*TEST, "--workspace"),
+)
+
+# The soak sweeps the corpus under engine settings that must not change a program (Csmith,
+# PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
+# ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
+# violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
+NIGHT: dict[str, tuple[Command, ...]] = {
+    "fuzz": ((PY, "scripts/fuzz_matrix.py"),),
+    "soak": ((*TEST, "--workspace", "--", "--ignored"),),
+    "asan": (ASAN,),
+    "miri": MIRI,
+    "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
+}
+
+RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
+    "compiler-memory": ("target/compiler-memory-gate", ("*.json",)),
+    "fuzz": (
+        "target/fuzz-matrix",
+        (
+            "execution.json",
+            "targets/*/afl-output/default/fuzzer_stats",
+            "targets/*/afl-output/default/crashes/id*",
+            "targets/*/afl-output/default/hangs/id*",
+        ),
+    ),
+}
+
+FAILURE_LINE = re.compile(r"panicked|FAILED|^failures:|^error|^test result: FAILED|timed out|AddressSanitizer|Undefined Behavior")
+
+
+class VerifyError(Exception):
+    """The repository state could not be read, or a night cannot bind its evidence to a revision."""
+
+
+def git(*args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise VerifyError(f"git {' '.join(args)}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def changed_paths(since: str) -> list[str]:
+    base = git("merge-base", since, "HEAD")
+    tracked = git("diff", "--name-only", "-z", base).split("\0")
+    untracked = git("ls-files", "--others", "--exclude-standard", "-z").split("\0")
+    return sorted({path for path in tracked + untracked if path})
+
+
+def has_unsafe(path: str) -> bool:
+    file = ROOT / path
+    return path.startswith("crates/") and path.endswith(".rs") and file.is_file() and bool(
+        UNSAFE.search(file.read_text(encoding="utf-8", errors="replace"))
+    )
+
+
+def deep_checks(paths: list[str]) -> dict[str, list[str]]:
+    """Each deep check the paths need, with the paths that need it, in `DEEP`'s order."""
+    reasons: dict[str, list[str]] = {}
+    for path in paths:
+        for pattern, names in PATHS:
+            if fnmatch.fnmatchcase(path, pattern):
+                for name in names:
+                    reasons.setdefault(name, []).append(path)
+        if has_unsafe(path):
+            reasons.setdefault("sanitizers", []).append(path)
+    return {name: sorted(set(reasons[name])) for name in DEEP if name in reasons}
+
+
+def changed(args: argparse.Namespace) -> int:
+    paths = args.paths or changed_paths(args.since)
+    needed = deep_checks(paths)
+    plan = tuple(dict.fromkeys(step for name in needed for step in DEEP[name]))
+    print(f"{len(paths)} changed path(s); deep checks: {', '.join(needed) or 'none'}")
+    for name, why in needed.items():
+        shown = ", ".join(why[:4]) + (f" and {len(why) - 4} more" if len(why) > 4 else "")
+        print(f"  {name}: {shown}")
+    if args.dry or not plan:
+        for step in plan:
+            print(check.shown(step))
+        return 0
+    return check.execute("changed", plan, ROOT, keep_going=True)
+
+
+def land(args: argparse.Namespace) -> int:
+    if args.dry:
+        for step in LAND:
+            print(check.shown(step))
+        return 0
+    return check.execute("land", LAND, ROOT, keep_going=True)
+
+
+def version(argv: Command) -> str:
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"unavailable: {error}"
+    return (done.stdout or done.stderr).strip()
+
+
+def run_command(argv: Command, log: Path, timeout: float) -> str | int:
+    """The exit code, or "timeout" after the whole process group is killed."""
+    resolved = shutil.which(argv[0]) or argv[0]
+    with open(log, "wb") as out:
+        child = subprocess.Popen(
+            [resolved, *argv[1:]],
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            return child.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            kill(child)
+            return "timeout"
+        except BaseException:
+            kill(child)
+            raise
+
+
+def kill(child: subprocess.Popen) -> None:
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    child.wait()
+
+
+def retained(job: str) -> list[Path]:
+    if job not in RETAIN:
+        return []
+    source, patterns = RETAIN[job]
+    return [path for pattern in patterns for path in sorted((ROOT / source).glob(pattern)) if path.is_file()]
+
+
+def retain(job: str, out: Path) -> None:
+    if job not in RETAIN:
+        return
+    base = ROOT / RETAIN[job][0]
+    for path in retained(job):
+        target = out / job / path.relative_to(base)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+
+
+def write_manifest(out: Path, manifest: dict) -> None:
+    manifest["files"] = {
+        path.relative_to(out).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(out.rglob("*"))
+        if path.is_file() and path.name != "manifest.json"
+    }
+    with open(out / "manifest.json", "w", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+
+
+def previous_night(out_base: Path, label: str) -> dict | None:
+    nights = []
+    for path in out_base.glob("*/manifest.json"):
+        if path.parent.name == label:
+            continue
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        if manifest.get("kind") == "night" and "finished" in manifest:
+            nights.append(manifest)
+    return max(nights, key=lambda manifest: manifest["finished"], default=None)
+
+
+def failure_lines(log: Path, limit: int = 20) -> list[str]:
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    hits = [line for line in lines if FAILURE_LINE.search(line)]
+    return (hits or lines)[-limit:]
+
+
+def fuzz_table(out: Path) -> list[str]:
+    report = out / "fuzz" / "execution.json"
+    if not report.is_file():
+        return []
+    rows = ["", "| fuzz target | status | executions | corpus | crashes | hangs |", "| --- | --- | ---: | ---: | ---: | ---: |"]
+    for target, result in json.loads(report.read_text(encoding="utf-8"))["targets"].items():
+        stats = result.get("afl_stats", {})
+        rows.append(
+            f"| {target} | {result['status']} | {stats.get('execs_done', '-')} | {stats.get('corpus_count', '-')} "
+            f"| {result.get('crashes', '-')} | {result.get('hangs', '-')} |"
+        )
+    return rows
+
+
+def write_findings(out: Path, manifest: dict, previous: dict | None) -> None:
+    before = {job["name"]: job["status"] for job in previous["jobs"]} if previous else {}
+    lines = [f"# Night {manifest['revision'][:12]}: {manifest['status']}", ""]
+    lines.append(f"{manifest['host']}, {manifest['started']} to {manifest['finished']}.")
+    if previous:
+        lines.append(f"Previous night: {previous['revision'][:12]} ({previous['status']}), {previous['finished']}.")
+    lines += ["", "| job | status | minutes | previous night |", "| --- | --- | ---: | --- |"]
+    for job in manifest["jobs"]:
+        minutes = sum(command["seconds"] for command in job["commands"]) / 60
+        lines.append(f"| {job['name']} | {job['status']} | {minutes:.0f} | {before.get(job['name'], '-')} |")
+    lines += fuzz_table(out)
+    for job in manifest["jobs"]:
+        for command in job["commands"]:
+            if command["exit"] != 0:
+                lines += ["", f"## {job['name']}: {' '.join(command['argv'])} ({command['exit']})", "", "```"]
+                lines += failure_lines(out / command["log"])
+                lines += ["```"]
+    (out / "findings.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def night(args: argparse.Namespace) -> int:
+    jobs = {name: NIGHT[name] for name in args.job} if args.job else NIGHT
+    if args.dry:
+        for name, commands in jobs.items():
+            for command in commands:
+                print(f"{name}: {' '.join(command)}")
+        return 0
+    if sys.platform != "linux":
+        print("the night runs on Linux; on Windows run it inside WSL", file=sys.stderr)
+        return 2
+    if git("status", "--porcelain"):
+        raise VerifyError("the working tree is not clean; evidence must bind one revision")
+    revision = git("rev-parse", "HEAD")
+    label = revision if set(jobs) == set(NIGHT) else f"{revision}-{'+'.join(jobs)}"
+    out = args.out / label
+    if (out / "manifest.json").exists() and not args.force:
+        if json.loads((out / "manifest.json").read_text(encoding="utf-8")).get("status") == "pass":
+            print(f"night: {revision} already passed; nothing to run")
+            return 0
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "logs").mkdir(parents=True)
+    manifest = {
+        "kind": "night",
+        "revision": revision,
+        "tree": git("rev-parse", "HEAD^{tree}"),
+        "host": platform.platform(),
+        "toolchain": {
+            "rustc": version(("rustc", "-V")),
+            "cargo": version(("cargo", "-V")),
+            "nightly": version(("rustc", NIGHTLY, "-V")),
+            "python": platform.python_version(),
+        },
+        "started": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "jobs": [],
+        "status": "running",
+    }
+    status = "pass"
+    try:
+        for job, commands in jobs.items():
+            record = {"name": job, "status": "pass", "commands": []}
+            manifest["jobs"].append(record)
+            for path in retained(job):
+                path.unlink()
+            for index, argv in enumerate(commands):
+                log = out / "logs" / f"{job}-{index}.log"
+                started = time.monotonic()
+                result = run_command(argv, log, args.timeout_hours * 3600)
+                record["commands"].append(
+                    {
+                        "argv": list(argv),
+                        "exit": result,
+                        "seconds": round(time.monotonic() - started, 1),
+                        "log": log.relative_to(out).as_posix(),
+                    }
+                )
+                if result != 0:
+                    record["status"] = "fail"
+                    status = "fail"
+                    break
+            retain(job, out)
+            print(f"night: {job} {record['status']}", flush=True)
+        if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
+            status = "unstable"
+    except KeyboardInterrupt:
+        status = "interrupted"
+    manifest["status"] = status
+    manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    write_findings(out, manifest, previous_night(args.out, label))
+    write_manifest(out, manifest)
+    print(f"night: {status}; findings at {out / 'findings.md'}")
+    return {"pass": 0, "interrupted": 130}.get(status, 1)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    dry = argparse.ArgumentParser(add_help=False)
+    dry.add_argument("--dry", action="store_true", help="print the plan, run nothing")
+    moments = parser.add_subparsers(dest="moment", required=True)
+    one = moments.add_parser("changed", parents=[dry], help="the deep checks for what a change touched")
+    one.add_argument("--since", default="main", help="compare with the merge base of this revision (default main)")
+    one.add_argument("paths", nargs="*", help="these paths instead of the changes since --since")
+    one.set_defaults(run=changed)
+    moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
+    one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
+    one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")
+    one.add_argument("--job", action="append", choices=tuple(NIGHT), help="run only this job")
+    one.add_argument("--timeout-hours", type=float, default=4.0, help="deadline for each command")
+    one.add_argument("--force", action="store_true", help="run even if this revision passed")
+    one.set_defaults(run=night)
+    args = parser.parse_args(argv)
+    try:
+        return args.run(args)
+    except VerifyError as error:
+        print(error, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

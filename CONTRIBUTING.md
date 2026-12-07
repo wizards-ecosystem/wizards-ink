@@ -37,10 +37,10 @@ You need five things:
     build. macOS has never been exercised. Without the Command Line Tools, expect
     ``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an
     install dialog.
-- Python 3.13, which CI pins at 3.13.7, for `scripts/check.py`.
+- Python 3.13, which CI pins at 3.13.7, for `scripts/verify.py` and `scripts/check.py`.
 - Node 24.20.0 and pnpm 11.25.0 for the agent reference and the site build that
-  the merge tier runs; [site/README.md](site/README.md#local-development) has the setup.
-- For the merge tier, also `actionlint` 1.7.12 and `cargo-audit` 0.22.2, the versions
+  CI runs; [site/README.md](site/README.md#local-development) has the setup.
+- For CI's other jobs, also `actionlint` 1.7.12 and `cargo-audit` 0.22.2, the versions
   [CI](.github/workflows/ci.yml) installs.
 
 On Windows, choose a shallow checkout path. For a deeper path, enable Git's long-path
@@ -62,30 +62,29 @@ after a milestone or release, not checked per change.
 ## Checks run in tiers
 
 A check runs at the least frequent moment that still gives its signal in time
-([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
-Cheap checks run constantly so that a lot of code can land between the expensive ones, and
-nobody waits on the expensive ones. A lane, named in the table below, is a set of repository
-paths one contributor may write ([docs/lanes.md](docs/lanes.md)); none is active.
+([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)), and
+never everything at every merge. A lane is a set of repository paths one contributor may write
+([docs/lanes.md](docs/lanes.md)).
 
-`scripts/check.py` is the one definition of every commit and merge check: it names jobs,
-and a tier is a list of them. `python scripts/check.py` runs the commit tier; `--tier merge`
-runs the merge tier; `--job <name>` runs one job, which is how every
-[CI](.github/workflows/ci.yml) and [site](.github/workflows/site.yml) job runs its checks;
-`--dry-run` prints the steps without running them, `--keep-going` runs every check after a
-failure, and `--report DIR` writes a manifest a milestone record can cite. On Linux,
-`python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and writes a manifest
-with the digest of every retained report. That script is the authority for the nightly
-tier: it runs unattended on the laptop Linux runner, outside Actions. The
-sanitizer job uses the nightly toolchain `nightly-2026-09-01`, named in `ci.yml` and
-`scripts/nightly.py`; moving it is a change of its own, and the next nightly run is its
-evidence.
+`scripts/verify.py` decides when each check runs. `verify.py changed [--since REV] [PATH...]`
+maps the paths a change touched (since the merge base with `main` by default) to the deep checks
+in the table and runs only those; the map is the `PATHS` table at its top, and a changed Rust file
+with `unsafe` code also takes the sanitizers. `verify.py land` is the landing check.
+`verify.py night` runs on Linux at a clean `HEAD`, skips a revision that already passed, and writes
+`<out>/<revision>/manifest.json`, with the digest of every retained report, and `findings.md`,
+one short page compared with the previous night. Each takes `--dry` to print its plan. The
+sanitizer and Miri jobs use the nightly toolchain `nightly-2026-09-01`, named in `ci.yml` and
+`verify.py`; moving it is a change of its own. `scripts/check.py --job <name>` runs one CI job,
+which is how every [CI](.github/workflows/ci.yml) and [site](.github/workflows/site.yml) job
+runs its checks.
 
-| Tier | When | What | Takes |
+| Trigger | What runs | Budget | Blocks |
 | --- | --- | --- | --- |
-| Writing | After each batch of edits | `cargo check` on the crate and the one test file or module being changed | Seconds |
-| Commit | Every commit | `format`, `lint` and `test`: workspace formatting, workspace Clippy with warnings fatal, and the workspace tests, which replay every fuzz target's seeds and regressions | Minutes |
-| Merge | Once, before a lane's work merges to `main` | Every job: the commit tier, the corpus and `wzi` tests built with the test-only `rehearsal-level` feature, `actionlint`, Clippy for `wasm32-unknown-unknown`, the portable runtime for `x86_64-unknown-none` and the workspace for `x86_64-pc-windows-msvc`, the platform seam's static check (`scripts/os_handoff_gate.py`), every example checked and formatted by the release `wzi` and the portable artifact built twice, a pinned package run from a registry and then its cache alone, crate packaging with the licence texts, `cargo audit`, and the site's install, format check, check, build and Worker dry run | Minutes |
-| Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, whose jobs [CI](.github/workflows/ci.yml) also runs on request: compiler-memory, fuzz, AddressSanitizer, Miri, and soak | Overnight |
+| A lane's change | `cargo check`, Clippy, and the named tests and corpus programs the change touches | Minutes | The lane's hand-back |
+| A batch landing on `main` | `verify.py land`: formatting, workspace and `wasm32-unknown-unknown` Clippy with warnings fatal, and the workspace tests under the `fuzz` profile, which replay every fuzz target's seeds and regressions (the commit-tier tests) | About 20 minutes | Moving `main` |
+| What the change touched | `verify.py changed`: unsafe or native code takes AddressSanitizer and Miri; the image, verifier and lowering take the malformed-image tests and the image sweeps; the scheduler, channels and tasks take the PCT schedule sweeps; `wizcore` takes the oracle sweeps; the lexer, parser, formatter, checker or `compiler/` take the every-input differential of that stage against stage 0, and the checker the rule-violation sweep; packages take the package tests | 10 to 60 minutes, overnight if larger | Nothing: findings come back as fixes |
+| Every night, unattended on the laptop | `verify.py night`: the fuzz campaign, every ignored sweep (the soak), AddressSanitizer, Miri and the compiler-memory gate | Overnight | Nothing: one short findings file a morning |
+| A milestone | Nothing new: the last night's results are the evidence, with the fixed point's comparison once it exists ([ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)) | None | Nothing |
 
 The suite is minimal and mostly data. Corpus programs hold the expected output of
 each program, rewritten with `WIZZY_BLESS=1`; the runner runs every `test` block a program declares on the VM, and
@@ -114,19 +113,20 @@ cover the CLI, the language server, capabilities and each host boundary. No test
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;
 delete a test that restates the implementation.
 
-[CI](.github/workflows/ci.yml) runs the merge tier's jobs on every pull request, and the
+[CI](.github/workflows/ci.yml) runs `check.py`'s jobs on every pull request, and the
 `test` and `standalone` jobs also on Windows and macOS once the repository is public; only
 then does a job compare the program identity the hosts printed. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
 select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
 The test matrix names this member `linux-x64`. Windows and macOS tests use
 GitHub-hosted runners and run only on a public repository, so this private repository does
-not start them. The nightly jobs in `ci.yml` run on request, and the laptop runner runs the
-same jobs for each new `main`. No hosted runner has executed them, so they supply no evidence
+not start them. The nightly jobs in `ci.yml` run `verify.py night --job <name>` on request, and the laptop
+runs the whole night for each new `main`. No hosted runner has executed them, so they supply no evidence
 ([M1 declaration](docs/declarations/m1.md)).
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
-A merge-tier failure blocks the merge. A nightly failure blocks the next holding of a row or
-milestone and is fixed by the lane whose change caused it. No task runs, waits on, or polls a nightly job.
+A landing-check failure blocks moving `main`. A night's or a deep check's finding is fixed by the lane whose
+change caused it, and the integrator weighs open findings when holding a milestone. No task runs, waits on, or
+polls a night.
 
 ## Handing work to main
 
@@ -141,7 +141,7 @@ The integrator is the owner, or the contributor the owner names in
    contributors or between copies of the tree, because Cargo reuses another build's
    binaries when the build identity matches.
 2. **Hand over a pull request.** Open a pull request against `main` when your branch
-   reaches a complete step: the commit tier passed, no configuration is inert, and the
+   reaches a complete step: its lane checks passed, no configuration is inert, and the
    affected documentation is updated. Fill in the
    [pull-request template](.github/pull_request_template.md), and state the task's
    objective, base, paths and acceptance. Merge `main`
@@ -152,10 +152,9 @@ The integrator is the owner, or the contributor the owner names in
    again. This applies to every change, the owner's included. A review does not accept a
    change; only the owner accepts.
 4. **The integrator merges.** Once a day the integrator merges every reviewed pull request
-   that is ready onto one candidate and runs `python scripts/check.py --tier merge --report
-   <dir>` on it. If the tier fails, the integrator drops the branch whose change caused the
-   failure, returns it to its author, and runs the tier again without it. On a pass, `main`
-   moves to the candidate and the report is retained for that revision.
+   that is ready onto one candidate and runs `python scripts/verify.py land` on it. If it
+   fails, the integrator drops the branch whose change caused the failure, returns it to its
+   author, and runs it again without it. On a pass, `main` moves to the candidate.
 
 A question only the owner can answer goes in the pull request's "Remaining risks and owner
 decisions" section, with the choice, the evidence, a recommendation, and what waits on it.

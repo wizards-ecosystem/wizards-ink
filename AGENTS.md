@@ -72,9 +72,9 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 - Edition 2024. Checks run in tiers
   ([CONTRIBUTING.md](CONTRIBUTING.md#checks-run-in-tiers),
   [ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)):
-  `cargo check` and the changed module's tests while writing; `python scripts/check.py`
-  (format, Clippy, the workspace tests) before a commit; `python scripts/check.py --tier merge`
-  once, before a lane merges to `main`.
+  `cargo check`, Clippy and the changed module's tests while writing;
+  `python scripts/verify.py land` once per batch landing on `main`; `verify.py changed` for the
+  deep checks what changed needs; `verify.py night` unattended on the laptop.
 - Small modules, flat hierarchies, no premature abstraction. Match existing style.
 - The compiler library is `crates/wizc`; every frontend (`wzi` CLI, future LSP/MCP) is a
   thin client of its queries. Representation-aware code stays behind `Value`/`Heap`.
@@ -82,8 +82,8 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 ## Pace
 
 - The job is shipping the roadmap. Write substantial code between expensive checks, never
-  long stretches without the cheap ones: the writing and commit tiers are feedback, the
-  merge and nightly tiers are evidence.
+  long stretches without the cheap ones: a lane's checks and the landing check are feedback,
+  the deep checks and the night are evidence.
 - Never run, wait on, or poll a nightly job (compiler-memory, fuzz, ASan, Miri, soak)
   inside a task. They run unattended; read their retained results.
 - Size a task to a roadmap row or a delivery stage, not to a patch: one contract, many

@@ -88,7 +88,7 @@ fact with its evidence class and its limits.
 | `evals` | Larger programs that press on the language: the algorithm comparison suite, the package and interop application, the backend artifact store |
 | `benchmarks` | Runtime, memory and compiler-scale measurements |
 | `fuzz` | Fuzz targets and seeds |
-| `scripts` | The check tiers (`check.py`, `nightly.py`) and the release tools |
+| `scripts` | When each check runs (`verify.py`), the CI jobs (`check.py`) and the release tools |
 | `site` | The documentation site, built from this repository and not published |
 | `skills` | The portable agent skill for writing Wizzy |
 
@@ -100,7 +100,7 @@ built site, so read in the repository their relative links are site routes.
 ## Contributing
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [working standards](AGENTS.md).
-`python scripts/check.py` runs the checks every commit must pass.
+`python scripts/verify.py land` runs the check every landing must pass.
 [Governance](GOVERNANCE.md) defines the owner's decision and release authority;
 [SUPPORT.md](SUPPORT.md) and [SECURITY.md](SECURITY.md) say where to ask and how to report.
 

@@ -52,7 +52,7 @@ site build select the laptop runner; Windows, macOS and coverage select GitHub-h
 runners and start only on a public repository, and the nightly jobs run on request. The
 [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and on the laptop
 Linux runner's compiler-memory, AddressSanitizer, soak, coverage, fuzz and Miri jobs at `80cf76c`,
-which `scripts/nightly.py` runs unattended outside Actions; those manifests, not the hosted
+which the laptop runs unattended outside Actions (now `scripts/verify.py night`); those manifests, not the hosted
 scheduled jobs, are the nightly evidence. The nightly jobs are compiler-memory, fuzz,
 AddressSanitizer, Miri over the native tier's direct helper and view unit tests, and soak; the
 Miri job, back since 2026-11-21, has not run since, and the coverage job is retired

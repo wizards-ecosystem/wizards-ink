@@ -29,7 +29,7 @@ boundary, and [STATUS.md](../STATUS.md) owns implementation status.
 | Wizard's OS WZ-003 | Production-source and dependency audits and the bare `x86_64-unknown-none` builds pass. The ordinary VM, detached host adapter and allocation-only target witness execute the same shared fixture. |
 | Wizard's OS WZ-004 | Builds A and B use independent clean fetches, locked inputs and separate target directories and emit byte-identical artifacts with matching SHA-256 digests. This does not claim reproducible compiler or runner binaries. |
 
-The merge tier runs the [seam check](../scripts/os_handoff_gate.py) on the working tree:
+CI's `seam` job runs the [seam check](../scripts/os_handoff_gate.py) on the working tree:
 the host-tooling dependency budgets of `wizc` and `wzi` and the dependency closure below.
 The bare `x86_64-unknown-none` build holds the `no_std` shape of `wizrt` and
 `#![forbid(unsafe_code)]` its no-unsafe shape. The qualification runner for the pinned fetch, toolchain bootstrap
