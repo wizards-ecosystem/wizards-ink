@@ -379,52 +379,22 @@ impl<'budget> Walk<'budget> {
             if excluded.binary_search(slot).is_ok() {
                 continue;
             }
-            match self
-                .state
-                .get(self.budget, *slot)?
-                .map(|status| &status.ownership)
-            {
-                Some(Ownership::Held) => {
-                    let status = self
-                        .state
-                        .get(self.budget, *slot)?
-                        .expect("known held slot");
-                    push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
-                    push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
-                }
-                Some(Ownership::Live { .. }) => {
-                    own_argument |= *slot == 0 && self.closing.is_some();
-                    let status = self
-                        .state
-                        .get(self.budget, *slot)?
-                        .expect("known live slot");
-                    push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
-                    push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
-                }
-                Some(Ownership::Maybe { at }) => {
-                    let at = *at;
-                    retire::finish(self.budget, live, Ok(()))?;
-                    retire::finish(self.budget, covered, Ok(()))?;
-                    if *slot == 0 && self.closing.is_some() {
-                        self.report_fixit(
-                            "resource-close-escape",
-                            at,
-                            "a resource's own `close` takes its argument apart on some paths only; \
-                             on the others cleanup would hand it back to this `close`",
-                            "take it apart with the resource's own constructor pattern on every path",
-                        )?;
-                        return owned_vec(self.budget);
-                    }
-                    self.report_fixit(
-                        "resource-not-consumed",
-                        at,
-                        "a linear value is moved on some paths and not others",
-                        "move it on every path, or move the consuming operation outside the branch",
-                    )?;
-                    return owned_vec(self.budget);
-                }
-                _ => {}
+            let Some(status) = self.state.get(self.budget, *slot)? else {
+                continue;
+            };
+            if let Some(at) = status.ownership.maybe_at(self.budget)? {
+                retire::finish(self.budget, live, Ok(()))?;
+                retire::finish(self.budget, covered, Ok(()))?;
+                self.report_maybe_moved(*slot, at)?;
+                return owned_vec(self.budget);
             }
+            match status.ownership {
+                Ownership::Held => {}
+                Ownership::Live { .. } => own_argument |= *slot == 0 && self.closing.is_some(),
+                _ => continue,
+            }
+            push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
+            push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
         }
         if own_argument {
             retire::finish(self.budget, live, Ok(()))?;
@@ -450,6 +420,39 @@ impl<'budget> Walk<'budget> {
         self.budget.poll()?;
         covered.sort_unstable();
         Ok(covered)
+    }
+
+    /// A call that never returns leaves the function, and its cleanup cannot close a value that may
+    /// have been moved.
+    pub(super) fn refuse_maybe_moved(&mut self) -> Result<()> {
+        for index in 0..self.block_slots.len() {
+            self.budget.work(1)?;
+            let slot = self.block_slots[index];
+            let Some(status) = self.state.get(self.budget, slot)? else {
+                continue;
+            };
+            if let Some(at) = status.ownership.maybe_at(self.budget)? {
+                return self.report_maybe_moved(slot, at);
+            }
+        }
+        Ok(())
+    }
+
+    fn report_maybe_moved(&mut self, slot: u32, at: Span) -> Result<()> {
+        if slot == 0 && self.closing.is_some() {
+            return self.report_fixit(
+                "resource-close-escape",
+                at,
+                "a resource's own `close` takes its argument apart on some paths only;                  on the others cleanup would hand it back to this `close`",
+                "take it apart with the resource's own constructor pattern on every path",
+            );
+        }
+        self.report_fixit(
+            "resource-not-consumed",
+            at,
+            "a linear value is moved on some paths and not others",
+            "move it on every path, or move the consuming operation outside the branch",
+        )
     }
 
     fn record_unwind_except(&mut self, at: Site, excluded: &[u32]) -> Result<()> {

@@ -778,6 +778,8 @@ pub struct StructInfo {
     /// The `close` a resource is abandoned to when a path leaves without consuming it.
     pub close: Option<Close>,
     pub span: Span,
+    /// The item of its module that declares it; none for a compiler-owned nominal.
+    pub item: Option<u32>,
 }
 
 impl StructInfo {
@@ -804,6 +806,8 @@ pub struct EnumInfo {
     pub public: bool,
     pub opaque: bool,
     pub span: Span,
+    /// The item of its module that declares it; none for a compiler-owned nominal.
+    pub item: Option<u32>,
 }
 
 impl EnumInfo {
@@ -913,6 +917,8 @@ pub struct ConstInfo {
     pub value: ast::ExprId,
     pub public: bool,
     pub span: Span,
+    /// The item of its module that declares it.
+    pub item: u32,
 }
 
 impl ConstInfo {

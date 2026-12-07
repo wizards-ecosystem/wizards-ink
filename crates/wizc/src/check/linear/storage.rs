@@ -65,8 +65,18 @@ impl Path {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Move {
+    pub(super) at: Span,
+    /// Moved on some paths that joined here and live on others: neither usable nor droppable.
+    pub(super) maybe: bool,
+}
+
+retire::scalars!(Move);
+
+/// The moved places of a live binding, sorted, none inside another.
 pub(super) struct MovedPaths {
-    entries: Vec<(Vec<u32>, Span)>,
+    entries: Vec<(Vec<u32>, Move)>,
     capacity: u64,
 }
 
@@ -90,30 +100,35 @@ impl MovedPaths {
             &mut copied.capacity,
             self.entries.len(),
         )?;
-        for (path, at) in &self.entries {
-            budget.work(1)?;
-            budget.nodes(1)?;
-            let path = copy_path(budget, path)?;
-            let entry = admit(budget, 2, || (path, *at))?;
-            budget.poll()?;
-            copied.entries.push(entry);
+        for (path, moved) in &self.entries {
+            copied.push_copy(budget, path, *moved)?;
         }
         budget.poll()?;
         Ok(copied)
     }
 
-    pub(super) fn first_conflict(&self, budget: &dyn Budget, path: &[u32]) -> Result<Option<Span>> {
-        for (other, at) in &self.entries {
+    pub(super) fn first_conflict(&self, budget: &dyn Budget, path: &[u32]) -> Result<Option<Move>> {
+        for (other, moved) in &self.entries {
             budget.work(1)?;
             if paths_overlap(budget, path, other)? {
-                return Ok(Some(*at));
+                return Ok(Some(*moved));
             }
         }
         Ok(None)
     }
 
-    /// Where two moved sets first differ by path, and whether that path is moved only in `other`; a path
-    /// moved in both agrees whichever move each recorded.
+    pub(super) fn first_maybe(&self, budget: &dyn Budget) -> Result<Option<Span>> {
+        for (_, moved) in &self.entries {
+            budget.work(1)?;
+            if moved.maybe {
+                return Ok(Some(moved.at));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Where two moved sets first differ, and whether that place is moved only in `other`; a place
+    /// moved alike in both agrees whichever move each recorded.
     pub(super) fn first_difference(
         &self,
         budget: &dyn Budget,
@@ -124,24 +139,126 @@ impl MovedPaths {
         loop {
             budget.work(1)?;
             match (self.entries.get(left), other.entries.get(right)) {
-                (Some((left_path, left_at)), Some((right_path, right_at))) => {
+                (Some((left_path, left_move)), Some((right_path, right_move))) => {
                     match compare_path(budget, left_path, right_path)? {
-                        Ordering::Less => return Ok(Some((*left_at, false))),
-                        Ordering::Greater => return Ok(Some((*right_at, true))),
+                        Ordering::Less => return Ok(Some((left_move.at, false))),
+                        Ordering::Greater => return Ok(Some((right_move.at, true))),
+                        Ordering::Equal if left_move.maybe != right_move.maybe => {
+                            return Ok(Some((left_move.at, left_move.maybe)));
+                        }
                         Ordering::Equal => {
                             left += 1;
                             right += 1;
                         }
                     }
                 }
-                (Some((_, at)), None) => return Ok(Some((*at, false))),
-                (None, Some((_, at))) => return Ok(Some((*at, true))),
+                (Some((_, moved)), None) => return Ok(Some((moved.at, false))),
+                (None, Some((_, moved))) => return Ok(Some((moved.at, true))),
                 (None, None) => return Ok(None),
             }
         }
     }
 
+    /// A place moved alike on both paths stays moved, any other may have been moved: lowered code's holes agree path for path.
+    pub(super) fn join(&self, budget: &dyn Budget, other: &Self) -> Result<Self> {
+        let mut joined = Self::new(budget)?;
+        let mut left = 0;
+        let mut right = 0;
+        loop {
+            budget.work(1)?;
+            let (path, moved) = match (self.entries.get(left), other.entries.get(right)) {
+                (Some((left_path, left_move)), Some((right_path, right_move)))
+                    if paths_overlap(budget, left_path, right_path)? =>
+                {
+                    match left_path.len().cmp(&right_path.len()) {
+                        Ordering::Equal => {
+                            left += 1;
+                            right += 1;
+                            let maybe = left_move.maybe || right_move.maybe;
+                            (
+                                left_path,
+                                Move {
+                                    maybe,
+                                    ..*left_move
+                                },
+                            )
+                        }
+                        Ordering::Less => {
+                            left += 1;
+                            right = other.skip_below(budget, right, left_path)?;
+                            (
+                                left_path,
+                                Move {
+                                    maybe: true,
+                                    ..*left_move
+                                },
+                            )
+                        }
+                        Ordering::Greater => {
+                            right += 1;
+                            left = self.skip_below(budget, left, right_path)?;
+                            (
+                                right_path,
+                                Move {
+                                    maybe: true,
+                                    ..*right_move
+                                },
+                            )
+                        }
+                    }
+                }
+                (Some((left_path, left_move)), Some((right_path, _)))
+                    if compare_path(budget, left_path, right_path)? == Ordering::Less =>
+                {
+                    left += 1;
+                    (
+                        left_path,
+                        Move {
+                            maybe: true,
+                            ..*left_move
+                        },
+                    )
+                }
+                (_, Some((right_path, right_move))) => {
+                    right += 1;
+                    (
+                        right_path,
+                        Move {
+                            maybe: true,
+                            ..*right_move
+                        },
+                    )
+                }
+                (Some((left_path, left_move)), None) => {
+                    left += 1;
+                    (
+                        left_path,
+                        Move {
+                            maybe: true,
+                            ..*left_move
+                        },
+                    )
+                }
+                (None, None) => break,
+            };
+            joined.push_copy(budget, path, moved)?;
+        }
+        budget.poll()?;
+        Ok(joined)
+    }
+
+    /// Every maybe-moved place counted as moved: the state a refused loop leaves behind.
+    pub(super) fn settle(&mut self, budget: &dyn Budget) -> Result<()> {
+        budget.work(u64::try_from(self.entries.len()).map_err(|_| budget.overflow_error())?)?;
+        budget.poll()?;
+        for (_, moved) in &mut self.entries {
+            moved.maybe = false;
+        }
+        Ok(())
+    }
+
     pub(super) fn insert(&mut self, budget: &dyn Budget, path: Path, at: Span) -> Result<()> {
+        let moved = Move { at, maybe: false };
         let mut low = 0;
         let mut high = self.entries.len();
         while low < high {
@@ -150,7 +267,7 @@ impl MovedPaths {
             match compare_path(budget, &self.entries[middle].0, path.as_slice())? {
                 Ordering::Less => low = middle + 1,
                 Ordering::Equal => {
-                    let next = retire::admit_fixed(budget, || at)?;
+                    let next = retire::admit_fixed(budget, || moved)?;
                     let old = self.entries[middle].1;
                     budget.work(old.retirement_work_in(budget)?)?;
                     budget.poll()?;
@@ -165,9 +282,46 @@ impl MovedPaths {
             .work(u64::try_from(self.entries.len() - low).map_err(|_| budget.overflow_error())?)?;
         budget.nodes(1)?;
         reserve_one(budget, &mut self.entries, &mut self.capacity)?;
-        let entry = admit(budget, 2, || (path.into_values(), at))?;
+        let entry = admit(budget, 2, || (path.into_values(), moved))?;
         budget.poll()?;
         self.entries.insert(low, entry);
+        Ok(())
+    }
+
+    /// `path` counted as moved after a refused move of it, so the refusal does not repeat.
+    pub(super) fn force(&mut self, budget: &dyn Budget, path: Path, at: Span) -> Result<()> {
+        for (moved, prior) in &mut self.entries {
+            budget.work(1)?;
+            if moved.len() <= path.as_slice().len()
+                && paths_overlap(budget, path.as_slice(), moved)?
+            {
+                prior.maybe = false;
+                return path.finish(budget);
+            }
+        }
+        self.remove_below(budget, path.as_slice())?;
+        self.insert(budget, path, at)
+    }
+
+    fn skip_below(&self, budget: &dyn Budget, mut index: usize, prefix: &[u32]) -> Result<usize> {
+        while let Some((path, _)) = self.entries.get(index) {
+            budget.work(1)?;
+            if path.len() <= prefix.len() || !paths_overlap(budget, prefix, path)? {
+                break;
+            }
+            index += 1;
+        }
+        Ok(index)
+    }
+
+    fn push_copy(&mut self, budget: &dyn Budget, path: &[u32], moved: Move) -> Result<()> {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        reserve_one(budget, &mut self.entries, &mut self.capacity)?;
+        let path = copy_path(budget, path)?;
+        let entry = admit(budget, 2, || (path, moved))?;
+        budget.poll()?;
+        self.entries.push(entry);
         Ok(())
     }
 
@@ -200,11 +354,11 @@ impl MovedPaths {
         Ok(true)
     }
 
-    /// Whether `path` or one of its ancestors was moved.
+    /// Whether `path` or one of its ancestors was moved on every path.
     pub(super) fn covers(&self, budget: &dyn Budget, path: &[u32]) -> Result<bool> {
-        for (moved, _) in &self.entries {
+        for (moved, prior) in &self.entries {
             budget.work(1)?;
-            if moved.len() <= path.len() && paths_overlap(budget, path, moved)? {
+            if !prior.maybe && moved.len() <= path.len() && paths_overlap(budget, path, moved)? {
                 return Ok(true);
             }
         }
@@ -238,18 +392,31 @@ impl MovedPaths {
         budget.poll()
     }
 
-    pub(super) fn has_strict_prefix_of(
+    /// Why a value cannot be written to `path`: a containing part was or may have been moved, or a
+    /// part at or below it may still be live on another path.
+    pub(super) fn replacement_conflict(
         &self,
         budget: &dyn Budget,
         path: &[u32],
-    ) -> Result<Option<Span>> {
-        for (moved, at) in &self.entries {
+    ) -> Result<Option<(Span, &'static str)>> {
+        for (moved, prior) in &self.entries {
             budget.work(1)?;
-            if path != moved.as_slice()
-                && path.len() >= moved.len()
-                && paths_overlap(budget, path, moved)?
-            {
-                return Ok(Some(*at));
+            if !paths_overlap(budget, path, moved)? {
+                continue;
+            }
+            if moved.len() < path.len() {
+                let message = if prior.maybe {
+                    "the containing part may already have been moved"
+                } else {
+                    "the containing part was already moved"
+                };
+                return Ok(Some((prior.at, message)));
+            }
+            if prior.maybe {
+                return Ok(Some((
+                    prior.at,
+                    "this part may still be live on another path, so it cannot be overwritten",
+                )));
             }
         }
         Ok(None)
@@ -343,8 +510,20 @@ pub(super) enum Ownership {
 
 impl Ownership {
     pub(super) fn live(budget: &dyn Budget) -> Result<Self> {
-        let moved = MovedPaths::new(budget)?;
+        Self::partly_moved(budget, MovedPaths::new(budget)?)
+    }
+
+    pub(super) fn partly_moved(budget: &dyn Budget, moved: MovedPaths) -> Result<Self> {
         admit(budget, 1, || Self::Live { moved })
+    }
+
+    /// Where a value that cannot be cleaned up, because it may have been moved, was moved.
+    pub(super) fn maybe_at(&self, budget: &dyn Budget) -> Result<Option<Span>> {
+        match self {
+            Self::Maybe { at } => Ok(Some(*at)),
+            Self::Live { moved } => moved.first_maybe(budget),
+            _ => Ok(None),
+        }
     }
 
     pub(super) fn moved(budget: &dyn Budget, at: Span) -> Result<Self> {
@@ -369,10 +548,7 @@ impl Ownership {
 
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
         match self {
-            Self::Live { moved } => {
-                let moved = moved.copy_in(budget)?;
-                admit(budget, 1, || Self::Live { moved })
-            }
+            Self::Live { moved } => Self::partly_moved(budget, moved.copy_in(budget)?),
             Self::Moved { at } => Self::moved(budget, *at),
             Self::Maybe { at } => Self::maybe(budget, *at),
             Self::Borrowed => Self::borrowed(budget),

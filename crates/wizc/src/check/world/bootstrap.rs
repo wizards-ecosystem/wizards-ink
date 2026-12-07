@@ -355,6 +355,7 @@ fn nominals<M: WorldProducer>(
                 sealed: info.sealed,
                 close: None,
                 span: info.span,
+                item: info.item,
             })
         })?;
         structs.push(copied);
@@ -373,6 +374,7 @@ fn nominals<M: WorldProducer>(
                 generic_names: texts(meter, &info.generic_names)?,
                 bounds: unbounded(meter, info.generic_names.len())?,
                 span: info.span,
+                item: info.item,
                 variants: members(meter, &info.variants, |payload| {
                     let mut tys = vector(meter)?;
                     for ty in payload {

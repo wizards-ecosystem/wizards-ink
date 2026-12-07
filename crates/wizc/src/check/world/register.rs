@@ -179,7 +179,7 @@ impl World {
                     self.stage_enum(
                         meter,
                         module_id,
-                        module,
+                        (module, index),
                         def,
                         &mut staged,
                         staged_diagnostics,
@@ -196,7 +196,13 @@ impl World {
                     )?;
                 }
                 ast::Item::Const(def) => {
-                    self.stage_const(meter, module_id, def, &mut staged, staged_diagnostics)?;
+                    self.stage_const(
+                        meter,
+                        (module_id, index),
+                        def,
+                        &mut staged,
+                        staged_diagnostics,
+                    )?;
                 }
                 ast::Item::Effect(def) => {
                     declare_effect(
@@ -210,22 +216,12 @@ impl World {
                 }
                 ast::Item::Test(def) => stage_test(meter, module_id, def, &mut staged)?,
                 ast::Item::Import(_) => {}
-                ast::Item::Foreign(def) => {
-                    meter.work(foreign_work(def))?;
-                    for finding in crate::foreign::contract::validate(def, module) {
-                        meter.staged_diagnostic(
-                            staged_diagnostics,
-                            finding.code,
-                            finding.span,
-                            format_args!("{}", finding.message),
-                        )?;
-                    }
-                }
+                ast::Item::Foreign(def) => stage_foreign(meter, module, def, staged_diagnostics)?,
                 ast::Item::Interface(def) => {
                     self.stage_interface(
                         meter,
                         module_id,
-                        module,
+                        (module, index),
                         def,
                         &mut staged,
                         staged_diagnostics,
@@ -293,6 +289,7 @@ impl World {
                 },
                 close: None,
                 span: def.span,
+                item: Some(meter.index(index)?),
             })
         })?;
         let key = key_of_with(meter, &def.name)?;
@@ -317,7 +314,7 @@ impl World {
         &self,
         meter: &M,
         module_id: ModuleId,
-        module: &ast::Module,
+        (module, index): (&ast::Module, usize),
         def: &ast::EnumDef,
         staged: &mut StagedModule,
         diagnostics: &mut M::DiagnosticStaging,
@@ -341,6 +338,7 @@ impl World {
                 public: def.public,
                 opaque: def.opaque,
                 span: def.span,
+                item: Some(meter.index(index)?),
             })
         })?;
         let key = key_of_with(meter, &def.name)?;
@@ -401,7 +399,7 @@ impl World {
     fn stage_const<M: DeclarationPolicy>(
         &self,
         meter: &M,
-        module_id: ModuleId,
+        (module_id, index): (ModuleId, usize),
         def: &ast::ConstDef,
         staged: &mut StagedModule,
         diagnostics: &mut M::DiagnosticStaging,
@@ -431,6 +429,7 @@ impl World {
                 value: def.value,
                 public: def.public,
                 span: def.span,
+                item: meter.index(index)?,
             })
         })?;
         meter.work(1)?;
@@ -454,7 +453,7 @@ impl World {
         &self,
         meter: &M,
         module_id: ModuleId,
-        module: &ast::Module,
+        (module, index): (&ast::Module, usize),
         def: &ast::InterfaceDef,
         staged: &mut StagedModule,
         diagnostics: &mut M::DiagnosticStaging,
@@ -465,7 +464,7 @@ impl World {
         }
         let id =
             InterfaceId(meter.index(meter.add(self.interfaces.len(), staged.interfaces.len())?)?);
-        let value = interface_record(meter, module_id, module, def, diagnostics)?;
+        let value = interface_record(meter, module_id, (module, index), def, diagnostics)?;
         let key = key_of_with(meter, &def.name)?;
         meter.work(1)?;
         info.storage
@@ -633,6 +632,24 @@ impl World {
         push_staged(meter, functions, function_capacity, value)?;
         Ok(())
     }
+}
+
+fn stage_foreign<M: DeclarationPolicy>(
+    meter: &M,
+    module: &ast::Module,
+    def: &ast::ForeignDef,
+    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<(), M::Error> {
+    meter.work(foreign_work(def))?;
+    for finding in crate::foreign::contract::validate(def, module) {
+        meter.staged_diagnostic(
+            diagnostics,
+            finding.code,
+            finding.span,
+            format_args!("{}", finding.message),
+        )?;
+    }
+    Ok(())
 }
 
 fn foreign_work(def: &ast::ForeignDef) -> usize {
@@ -846,13 +863,13 @@ fn check_interface_name<M: DeclarationPolicy>(
 fn interface_record<M: DeclarationPolicy>(
     meter: &M,
     module_id: ModuleId,
-    module: &ast::Module,
+    (module, index): (&ast::Module, usize),
     def: &ast::InterfaceDef,
     diagnostics: &mut M::DiagnosticStaging,
 ) -> Result<InterfaceInfo, M::Error> {
     let mut requirements: Vec<RequirementInfo> = vector(meter)?;
     let mut capacity = 0;
-    for requirement in &def.requirements {
+    for (position, requirement) in def.requirements.iter().enumerate() {
         meter.work(1)?;
         let mut repeated = false;
         if !requirement.name.text.is_empty() {
@@ -887,6 +904,7 @@ fn interface_record<M: DeclarationPolicy>(
                 uses_span: requirement.uses.as_ref().map(|clause| clause.span),
                 effect_params: vector(meter)?,
                 span: requirement.span,
+                position: meter.index(position)?,
             })
         })?;
         push_staged(meter, &mut requirements, &mut capacity, value)?;
@@ -903,6 +921,7 @@ fn interface_record<M: DeclarationPolicy>(
             requirements,
             public: def.public,
             span: def.span,
+            item: meter.index(index)?,
         })
     })
 }

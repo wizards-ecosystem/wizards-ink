@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::span::Span;
 
 use super::storage::{
-    MovedPaths, Ownership, Path, Result, State, Status, empty_drop_list, push_drop,
+    Move, MovedPaths, Ownership, Path, Result, State, Status, empty_drop_list, push_drop,
 };
 use super::{Flow, PlaceRoot, Walk, collect, driver, owned_vec, pop_scalar, push_scalar};
 
@@ -155,6 +155,14 @@ impl<'budget> Walk<'budget> {
         let conflict = self.move_conflict(slot, path.as_slice())?;
         if let Some((message, at)) = conflict {
             self.move_error(span, at, message)?;
+            if let Some(Ownership::Live { moved }) = self
+                .state
+                .get_mut(self.budget, slot)?
+                .map(|status| &mut status.ownership)
+                && !path.is_empty()
+            {
+                return moved.force(self.budget, path, span);
+            }
             self.mark_moved(slot, span)?;
             return path.finish(self.budget);
         }
@@ -183,9 +191,9 @@ impl<'budget> Walk<'budget> {
             Some(Ownership::Maybe { at }) => {
                 Some(("this linear value may already have been moved", *at))
             }
-            Some(Ownership::Live { moved }) => moved
-                .first_conflict(self.budget, path)?
-                .map(|at| ("this part of the value was already moved", at)),
+            Some(Ownership::Live { moved }) => {
+                moved.first_conflict(self.budget, path)?.map(part_moved)
+            }
             _ => None,
         };
         if let Some((message, at)) = conflict {
@@ -450,8 +458,8 @@ impl<'budget> Walk<'budget> {
                 "this would overwrite a linear value owned by the caller",
             ),
             Ownership::Live { moved } => {
-                if let Some(at) = moved.has_strict_prefix_of(self.budget, path)? {
-                    return self.move_error(span, at, "the containing part was already moved");
+                if let Some((at, message)) = moved.replacement_conflict(self.budget, path)? {
+                    return self.move_error(span, at, message);
                 }
                 if self.linear_parts_moved(moved, status.ty, path)? {
                     if moved.has_strict_descendant(self.budget, path)? {
@@ -522,9 +530,9 @@ impl<'budget> Walk<'budget> {
                 Some(Ownership::Maybe { at }) => {
                     Some(("this linear value may already have been moved", *at))
                 }
-                Some(Ownership::Live { moved }) => moved
-                    .first_conflict(self.budget, path)?
-                    .map(|at| ("this part of the value was already moved", at)),
+                Some(Ownership::Live { moved }) => {
+                    moved.first_conflict(self.budget, path)?.map(part_moved)
+                }
                 Some(Ownership::Borrowed | Ownership::Read | Ownership::Held) | None => None,
             },
         )
@@ -690,10 +698,10 @@ fn merge_replacement(
 ) -> Result<Option<Ownership>> {
     match (&left.ownership, &right.ownership) {
         (Ownership::Live { moved: left_paths }, Ownership::Live { moved: right_paths }) => {
-            left_paths
-                .first_difference(budget, right_paths)?
-                .map(|(at, _)| Ownership::maybe(budget, at))
-                .transpose()
+            if left_paths.first_difference(budget, right_paths)?.is_none() {
+                return Ok(None);
+            }
+            Ownership::partly_moved(budget, left_paths.join(budget, right_paths)?).map(Some)
         }
         (Ownership::Held, _)
         | (_, Ownership::Held)
@@ -709,6 +717,15 @@ fn merge_replacement(
         (_, Ownership::Read) => Ok(Some(Ownership::read(budget)?)),
         (Ownership::Maybe { .. }, _) => Ok(None),
     }
+}
+
+fn part_moved(prior: Move) -> (&'static str, Span) {
+    let message = if prior.maybe {
+        "this part of the value may already have been moved"
+    } else {
+        "this part of the value was already moved"
+    };
+    (message, prior.at)
 }
 
 fn push_merge_action(

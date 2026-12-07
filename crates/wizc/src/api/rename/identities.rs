@@ -33,10 +33,15 @@ impl Session {
                 .modules
                 .get(index)
                 .map(|module| (module.name.as_str(), NameClass::Snake)),
-            Identity::ImportBinding(index, span) => Some((
-                span.text(&self.modules[index].source),
-                self.import_binding_class(budget, index, span)?,
-            )),
+            Identity::ImportBinding(index, item) => match self.written_item(index, item) {
+                Some(ast::Item::Import(import)) => match import.bound_name() {
+                    Some(binding) => {
+                        Some((binding.text.as_str(), import_binding_class(budget, import)?))
+                    }
+                    None => None,
+                },
+                _ => None,
+            },
             Identity::Function(id) => Some((world.fn_info(id).name.as_str(), NameClass::Snake)),
             Identity::Constant(id) => Some((world.const_info(id).name.as_str(), NameClass::Snake)),
             Identity::Struct(id) => {
@@ -58,10 +63,16 @@ impl Session {
                 .variant_labels(variant)
                 .get(field as usize)
                 .map(|name| (name.as_str(), NameClass::Snake)),
-            Identity::Generic(index, span) | Identity::Interface(index, span) => Some((
+            Identity::Generic(index, span) => Some((
                 span.text(&self.modules[index].source),
                 NameClass::UpperCamel,
             )),
+            Identity::Interface(index, item) => match self.written_item(index, item) {
+                Some(ast::Item::Interface(def)) => {
+                    Some((def.name.text.as_str(), NameClass::UpperCamel))
+                }
+                _ => None,
+            },
             Identity::Binding(index, span) => {
                 Some((span.text(&self.modules[index].source), NameClass::Binder))
             }
@@ -157,12 +168,12 @@ impl Session {
         Ok(Identity::Function(id))
     }
 
-    /// The registered interface an `interface` item of `module` declares.
+    /// The registered interface the `interface` item at `item` of `module` declares.
     pub(super) fn declared_interface(
         &self,
         budget: &dyn Budget,
         module: ModuleId,
-        def: &ast::InterfaceDef,
+        (item, def): (u32, &ast::InterfaceDef),
     ) -> Result<Option<InterfaceId>, CompilerError> {
         let world = &self.checked.world;
         budget.lookup(u64_len(budget, def.name.text.len())?)?;
@@ -173,7 +184,7 @@ impl Session {
             .copied()
             .filter(|id| {
                 let info = world.interface_info(*id);
-                info.module == module && info.span == def.span
+                info.module == module && info.item == item
             }))
     }
 
@@ -291,7 +302,7 @@ impl Session {
     ) -> Result<Option<Identity>, CompilerError> {
         Ok(self
             .bound_import(budget, index, name)?
-            .map(|(_, binding)| Identity::ImportBinding(index, binding.span)))
+            .map(|(item, _)| Identity::ImportBinding(index, item)))
     }
 
     pub(super) fn local_interface(
@@ -300,13 +311,20 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        for item in self.modules[index].lowered.module.written_items() {
+        for (item, written) in self.modules[index]
+            .lowered
+            .module
+            .written_items()
+            .iter()
+            .enumerate()
+        {
             budget.work(1)?;
-            if let ast::Item::Interface(def) = item
+            if let ast::Item::Interface(def) = written
                 && !def.name.text.is_empty()
                 && text_eq(budget, &def.name.text, name)?
             {
-                return Ok(Some(Identity::Interface(index, def.name.span)));
+                let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
+                return Ok(Some(Identity::Interface(index, item)));
             }
         }
         budget.poll()?;
@@ -355,11 +373,11 @@ impl Session {
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        let Some((import, binding)) = self.bound_import(budget, index, name)? else {
+        let Some((item, import)) = self.bound_import(budget, index, name)? else {
             return Ok(None);
         };
         let imported = self.imported_interface(budget, import)?;
-        Ok(imported.map(|_| Identity::ImportBinding(index, binding.span)))
+        Ok(imported.map(|_| Identity::ImportBinding(index, item)))
     }
 
     pub(super) fn imported_type_identity(
@@ -486,28 +504,43 @@ impl Session {
         Ok(None)
     }
 
-    /// The struct or enum a written declaration of module `index` registered.
+    /// The struct or enum the written declaration at `item` of module `index` registered.
     pub(super) fn written_type(
         &self,
         budget: &dyn Budget,
         index: usize,
         name: &str,
-        span: Span,
+        item: usize,
     ) -> Result<Option<TypeDef>, CompilerError> {
         let world = &self.checked.world;
         let module = checked_module_id(budget, index)?;
+        let item = Some(u32::try_from(item).map_err(|_| budget.overflow_error())?);
         let found = map_get(budget, &world.module(module).types, name)?.copied();
         budget.work(1)?;
         Ok(found.filter(|definition| match *definition {
             TypeDef::Struct(id) => {
                 let info = world.struct_info(id);
-                info.module == module && info.span == span
+                info.module == module && info.item == item
             }
             TypeDef::Enum(id) => {
                 let info = world.enum_info(id);
-                info.module == module && info.span == span
+                info.module == module && info.item == item
             }
         }))
+    }
+
+    /// The constant the written declaration at `item` of module `index` registered under `name`.
+    pub(super) fn written_constant(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        name: &str,
+        item: usize,
+    ) -> Result<Option<ConstId>, CompilerError> {
+        let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
+        Ok(self
+            .module_constant(budget, index, name)?
+            .filter(|id| self.checked.world.const_info(*id).item == item))
     }
 
     /// The constant module `index` registers under `name`.
@@ -645,34 +678,13 @@ impl Session {
         Ok(result)
     }
 
-    fn import_binding_class(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        span: Span,
-    ) -> Result<NameClass, CompilerError> {
-        for item in self.modules[index].lowered.module.written_items() {
-            budget.work(1)?;
-            let ast::Item::Import(import) = item else {
-                continue;
-            };
-            if !import
-                .bound_name()
-                .is_some_and(|binding| binding.span == span)
-            {
-                continue;
-            }
-            let Some(segment) = import.path.last() else {
-                break;
-            };
-            return if is_canonical_in(budget, &segment.text, NameClass::UpperCamel)? {
-                Ok(NameClass::UpperCamel)
-            } else {
-                Ok(NameClass::Snake)
-            };
-        }
-        budget.poll()?;
-        Ok(NameClass::Snake)
+    fn written_item(&self, index: usize, item: u32) -> Option<&ast::Item> {
+        self.modules
+            .get(index)?
+            .lowered
+            .module
+            .written_items()
+            .get(item as usize)
     }
 
     fn rename_expr_at(
@@ -704,22 +716,30 @@ impl Session {
         Ok(best.map(|(id, _)| id))
     }
 
+    /// The import of module `index` that binds `name`, with its item.
     fn bound_import(
         &self,
         budget: &dyn Budget,
         index: usize,
         name: &str,
-    ) -> Result<Option<(&ast::Import, &ast::Name)>, CompilerError> {
-        for item in self.modules[index].lowered.module.written_items() {
+    ) -> Result<Option<(u32, &ast::Import)>, CompilerError> {
+        for (item, written) in self.modules[index]
+            .lowered
+            .module
+            .written_items()
+            .iter()
+            .enumerate()
+        {
             budget.work(1)?;
-            let ast::Item::Import(import) = item else {
+            let ast::Item::Import(import) = written else {
                 continue;
             };
             let Some(binding) = import.bound_name() else {
                 continue;
             };
             if text_eq(budget, &binding.text, name)? {
-                return Ok(Some((import, binding)));
+                let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
+                return Ok(Some((item, import)));
             }
         }
         budget.poll()?;
@@ -747,6 +767,19 @@ pub(super) fn origin_member<'module>(
         pending.extend(module.expression_children_in(budget, expr)?);
     }
     Ok(None)
+}
+
+/// An import that brings a type in binds a type's name, any other a value's.
+fn import_binding_class(
+    budget: &dyn Budget,
+    import: &ast::Import,
+) -> Result<NameClass, CompilerError> {
+    match import.path.last() {
+        Some(segment) if is_canonical_in(budget, &segment.text, NameClass::UpperCamel)? => {
+            Ok(NameClass::UpperCamel)
+        }
+        _ => Ok(NameClass::Snake),
+    }
 }
 
 /// The name a parameter pattern binds when it is a plain name.
@@ -926,7 +959,7 @@ pub(super) fn follow_implicit_imports(
 pub(super) fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {
     match identity {
         Identity::Module(index) => (0, index as u64, 0, 0),
-        Identity::ImportBinding(index, span) => (1, index as u64, span.start, span.end),
+        Identity::ImportBinding(index, item) => (1, index as u64, item, 0),
         Identity::Function(id) => (2, u64::from(id.0), 0, 0),
         Identity::Constant(id) => (3, u64::from(id.0), 0, 0),
         Identity::Struct(id) => (4, u64::from(id.0), 0, 0),
@@ -937,7 +970,7 @@ pub(super) fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {
         Identity::Generic(index, span) => (8, index as u64, span.start, span.end),
         Identity::Binding(index, span) => (9, index as u64, span.start, span.end),
         Identity::Effect(id) => (10, u64::from(id.0), 0, 0),
-        Identity::Interface(index, span) => (11, index as u64, span.start, span.end),
+        Identity::Interface(index, item) => (11, index as u64, item, 0),
         Identity::Requirement(interface, requirement) => {
             (12, u64::from(interface.0), requirement, 0)
         }

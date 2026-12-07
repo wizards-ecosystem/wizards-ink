@@ -122,7 +122,8 @@ impl std::error::Error for RenameError {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Identity {
     Module(usize),
-    ImportBinding(usize, Span),
+    /// An import's binding, by its module and item.
+    ImportBinding(usize, u32),
     Function(FnId),
     Constant(ConstId),
     Struct(StructId),
@@ -134,8 +135,8 @@ enum Identity {
     Generic(usize, Span),
     Binding(usize, Span),
     Effect(EffectId),
-    /// An interface, by the module and name span of its declaration.
-    Interface(usize, Span),
+    /// An interface, by the module and item of its declaration.
+    Interface(usize, u32),
     /// A requirement together with every function that implements it.
     Requirement(InterfaceId, u32),
 }

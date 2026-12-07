@@ -9,7 +9,7 @@ use crate::span::Span;
 
 use super::driver::{Frame, Use, Work};
 use super::moves::merge;
-use super::storage::{MovedPaths, Ownership, Result, State};
+use super::storage::{MovedPaths, Ownership, Result, State, Status};
 use super::{Flow, Walk, budgeted_truncate, owned_vec, push_scalar};
 
 pub(super) struct StateList<'states> {
@@ -248,24 +248,24 @@ impl<'budget> Walk<'budget> {
             });
         }
         breaks.finish(self.budget)?;
-        while let Some(pass) = continues.pop(self.budget)? {
-            pass.finish(self.budget)?;
-        }
-        continues.finish(self.budget)?;
         let mut post = match post {
             Some(post) => post,
             None => before.copy_in(self.budget)?,
         };
         for (slot, at) in &flagged {
             self.budget.work(1)?;
-            if post.status_at(*slot as usize).is_some() {
-                let next = Ownership::moved(self.budget, *at)?;
+            if let Some(status) = post.status_at(*slot as usize) {
+                let next = self.settled_after_loop(status, *slot, *at, ends, &continues)?;
                 post.get_mut(self.budget, *slot)?
                     .expect("flagged loop slot")
                     .replace_ownership(self.budget, next)?;
             }
         }
         retire::finish(self.budget, flagged, Ok(()))?;
+        while let Some(pass) = continues.pop(self.budget)? {
+            pass.finish(self.budget)?;
+        }
+        continues.finish(self.budget)?;
         before.finish(self.budget)?;
         self.open_loops -= 1;
         if self.open_loops == 0 {
@@ -400,6 +400,44 @@ impl<'budget> Walk<'budget> {
             }
         }
         Ok(moved)
+    }
+
+    /// A refused loop leaves each place any turn moved counted as moved, so the refusal does not repeat.
+    fn settled_after_loop(
+        &self,
+        status: &Status<'budget>,
+        slot: u32,
+        at: Span,
+        ends: bool,
+        continues: &StateList<'budget>,
+    ) -> Result<Ownership> {
+        let Ownership::Live { moved } = &status.ownership else {
+            return Ownership::moved(self.budget, at);
+        };
+        let mut settled = moved.copy_in(self.budget)?;
+        let passes = ends
+            .then_some(&self.state)
+            .into_iter()
+            .chain(&continues.states);
+        for pass in passes {
+            self.budget.work(1)?;
+            match pass
+                .status_at(slot as usize)
+                .map(|status| &status.ownership)
+            {
+                Some(Ownership::Live { moved }) => {
+                    let joined = settled.join(self.budget, moved)?;
+                    retire::finish(self.budget, std::mem::replace(&mut settled, joined), Ok(()))?;
+                }
+                Some(Ownership::Moved { .. } | Ownership::Maybe { .. }) => {
+                    retire::finish(self.budget, settled, Ok(()))?;
+                    return Ownership::moved(self.budget, at);
+                }
+                _ => {}
+            }
+        }
+        settled.settle(self.budget)?;
+        Ownership::partly_moved(self.budget, settled)
     }
 
     fn check_given_back_in_loop(

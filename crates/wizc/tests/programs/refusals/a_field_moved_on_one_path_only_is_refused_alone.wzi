@@ -1,0 +1,39 @@
+// check-fail
+pub resource Ledger {
+    n: Int
+}
+
+pub fn close(l: Ledger) {
+    match l {
+        Ledger(n: _) => {}
+    }
+}
+
+pub struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+pub fn branch(p: Pair, c: Bool) {
+    if c {
+        close(p.a) //~ ERROR resource-not-consumed
+    }
+    close(p.b)
+}
+
+pub fn before_a_panic(p: Pair, c: Bool) {
+    if c {
+        close(p.a) //~ ERROR resource-not-consumed
+    }
+    close(p.b)
+    panic("stop")
+}
+
+pub fn whole_before_a_panic(l: Ledger, c: Bool) {
+    if c {
+        close(l) //~ ERROR resource-not-consumed
+    }
+    panic("stop")
+}
+
+fn main() {}

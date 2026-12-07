@@ -479,6 +479,7 @@ fn shell<'row>(row: &'row TypeRow, shells: &mut Nominals) -> (Text<'row>, bool, 
             generic_names,
             bounds,
             span: Span::new(0, 0),
+            item: None,
             variants: Vec::new(),
             labels: Vec::new(),
             public: true,
@@ -503,6 +504,7 @@ fn shell<'row>(row: &'row TypeRow, shells: &mut Nominals) -> (Text<'row>, bool, 
             sealed: row.sealed,
             close: None,
             span: Span::new(0, 0),
+            item: None,
         });
         shells.structs.len() - 1
     };

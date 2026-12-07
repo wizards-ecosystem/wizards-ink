@@ -65,6 +65,9 @@ impl Walk<'_> {
             let ownership = match &status.ownership {
                 Ownership::Held => continue,
                 Ownership::Live { moved } if moved.is_empty() => ObservedOwnership::Live,
+                Ownership::Live { moved } if moved.first_maybe(self.budget)?.is_some() => {
+                    ObservedOwnership::MaybeMoved
+                }
                 Ownership::Live { .. } => ObservedOwnership::PartiallyMoved,
                 Ownership::Moved { .. } => ObservedOwnership::Moved,
                 Ownership::Maybe { .. } => ObservedOwnership::MaybeMoved,

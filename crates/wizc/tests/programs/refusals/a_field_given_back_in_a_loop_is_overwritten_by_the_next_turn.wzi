@@ -21,7 +21,7 @@ pub fn refill(p: Pair) {
         q.a = Ledger(n: n) //~ ERROR resource-overwritten
     }
     close(q.a) //~ ERROR use-after-move
-    close(q.b) //~ ERROR use-after-move
+    close(q.b)
 }
 
 fn main() {}

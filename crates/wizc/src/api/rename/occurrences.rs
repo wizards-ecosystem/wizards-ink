@@ -125,10 +125,12 @@ impl Session {
         interfaces: &mut Bucket<TypeId>,
     ) -> Result<(), CompilerError> {
         match item {
-            ast::Item::Import(import) => self.collect_import(budget, index, import, occurrences),
+            ast::Item::Import(import) => {
+                self.collect_import(budget, (index, position), import, occurrences)
+            }
             ast::Item::Struct(def) => {
                 if let Some(TypeDef::Struct(id)) =
-                    self.written_type(budget, index, &def.name.text, def.span)?
+                    self.written_type(budget, index, &def.name.text, position)?
                 {
                     collect_struct_declaration(budget, index, def, id, occurrences)?;
                 }
@@ -136,7 +138,7 @@ impl Session {
             }
             ast::Item::Enum(def) => {
                 if let Some(TypeDef::Enum(id)) =
-                    self.written_type(budget, index, &def.name.text, def.span)?
+                    self.written_type(budget, index, &def.name.text, position)?
                 {
                     collect_enum_declaration(budget, index, def, id, occurrences)?;
                 }
@@ -162,9 +164,7 @@ impl Session {
                 Ok(())
             }
             ast::Item::Const(def) => {
-                if let Some(id) = self.module_constant(budget, index, &def.name.text)?
-                    && self.checked.world.const_info(id).span == def.span
-                {
+                if let Some(id) = self.written_constant(budget, index, &def.name.text, position)? {
                     push_declaration(
                         budget,
                         occurrences,
@@ -182,9 +182,13 @@ impl Session {
                 self.collect_foreign(budget, (index, position), def, occurrences)
             }
             ast::Item::Test(_) => Ok(()),
-            ast::Item::Interface(def) => {
-                self.collect_interface_declaration(budget, index, def, occurrences, interfaces)
-            }
+            ast::Item::Interface(def) => self.collect_interface_declaration(
+                budget,
+                (index, position),
+                def,
+                occurrences,
+                interfaces,
+            ),
             ast::Item::Conform(def) => {
                 self.collect_type_path(budget, index, &def.target, occurrences)?;
                 self.collect_generics(budget, index, &def.generics, occurrences, interfaces)?;
@@ -216,7 +220,9 @@ impl Session {
         else {
             return Ok(());
         };
-        if let Some(id) = self.module_constant(budget, index, &def.name.text)? {
+        if let Some(id) = self.module_constant(budget, index, &def.name.text)?
+            && (wrapper.items.0..wrapper.items.1).contains(&self.checked.world.const_info(id).item)
+        {
             push_declaration(
                 budget,
                 occurrences,
@@ -307,14 +313,15 @@ impl Session {
     fn collect_import(
         &self,
         budget: &dyn Budget,
-        index: usize,
+        (index, item): (usize, usize),
         import: &ast::Import,
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let (Some(binding), Some(last)) = (import.bound_name(), import.path.last()) else {
             return Ok(());
         };
-        let identity = Identity::ImportBinding(index, binding.span);
+        let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
+        let identity = Identity::ImportBinding(index, item);
         let segment = copy_prepaid_text(budget, &last.text)?;
         let role = if import.binding.is_some() {
             Role::Alias {
@@ -467,26 +474,28 @@ impl Session {
     fn collect_interface_declaration(
         &self,
         budget: &dyn Budget,
-        index: usize,
+        (index, item): (usize, usize),
         def: &ast::InterfaceDef,
         occurrences: &mut Occurrences,
         interfaces: &mut Bucket<TypeId>,
     ) -> Result<(), CompilerError> {
+        let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
         if !def.name.text.is_empty() {
             push_declaration(
                 budget,
                 occurrences,
-                Identity::Interface(index, def.name.span),
+                Identity::Interface(index, item),
                 index,
                 def.name.span,
             )?;
         }
         self.collect_generics(budget, index, &def.generics, occurrences, interfaces)?;
-        let declared = self.declared_interface(budget, checked_module_id(budget, index)?, def)?;
-        for requirement in &def.requirements {
+        let module = checked_module_id(budget, index)?;
+        let declared = self.declared_interface(budget, module, (item, def))?;
+        for (written, requirement) in def.requirements.iter().enumerate() {
             budget.work(1)?;
             if let Some(interface) = declared
-                && let Some(position) = self.requirement_position(budget, interface, requirement)?
+                && let Some(position) = self.requirement_position(budget, interface, written)?
             {
                 push_declaration(
                     budget,
@@ -784,16 +793,18 @@ impl Session {
         })
     }
 
+    /// Where the requirement its interface writes at `written` was registered.
     fn requirement_position(
         &self,
         budget: &dyn Budget,
         interface: InterfaceId,
-        requirement: &ast::Requirement,
+        written: usize,
     ) -> Result<Option<u32>, CompilerError> {
+        let written = u32::try_from(written).map_err(|_| budget.overflow_error())?;
         let info = self.checked.world.interface_info(interface);
         for (position, registered) in info.requirements.iter().enumerate() {
             budget.work(1)?;
-            if registered.span == requirement.span {
+            if registered.position == written {
                 return u32::try_from(position)
                     .map(Some)
                     .map_err(|_| budget.overflow_error());

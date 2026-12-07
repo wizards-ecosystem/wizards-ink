@@ -42,6 +42,8 @@ pub struct InterfaceInfo {
     pub requirements: Vec<RequirementInfo>,
     pub public: bool,
     pub span: Span,
+    /// The item of its module that declares it.
+    pub item: u32,
 }
 
 impl InterfaceInfo {
@@ -70,6 +72,8 @@ pub struct RequirementInfo {
     pub uses_span: Option<Span>,
     pub effect_params: Vec<u32>,
     pub span: Span,
+    /// Its place among the requirements its interface writes.
+    pub position: u32,
 }
 
 impl RequirementInfo {
