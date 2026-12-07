@@ -1,7 +1,7 @@
 #[cfg(not(target_family = "wasm"))]
-use crate::vm::code::Program;
-use crate::vm::code::{Body, Effects, Op, Reg, Root, Tables};
-use crate::vm::verify;
+use crate::code::Program;
+use crate::code::{Body, Effects, Op, Reg, Root, Tables};
+use crate::verify;
 
 /// The registers an instruction reads, and those whose value it may change.
 pub(super) struct Flow {
@@ -39,7 +39,7 @@ pub(super) fn plan_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
+pub fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
     let flows = plan_flows(body, program.tables());
     solve_liveness(&body.code, &flows, body.registers as usize).0
 }

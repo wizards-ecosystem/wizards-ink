@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::code::{Mode, Need, Operand, ScalarType, local_place};
 use crate::numeric::{IntKind, NumKind};
-use crate::vm::code::{Mode, Need, Operand, ScalarType, local_place};
 
-use super::{Body, Callee, CodeLocation, ExecutionError, Op, Program, Reg, Root, successors};
+use super::{Body, Callee, CodeLocation, InvalidBytecode, Op, Program, Reg, Root, successors};
 
 const INT: u32 = 1;
 const FLOAT: u32 = 2;
@@ -16,14 +16,14 @@ const NUMERIC_BASE: u32 = 64;
 
 type State = BTreeMap<Reg, u32>;
 
-pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     for (id, entry) in program.bodies.iter().enumerate() {
         body(program, entry, id)?;
     }
     Ok(())
 }
 
-fn body(program: &Program, body: &Body, id: usize) -> Result<(), ExecutionError> {
+fn body(program: &Program, body: &Body, id: usize) -> Result<(), InvalidBytecode> {
     if body.code.is_empty() {
         return Ok(());
     }
@@ -153,7 +153,7 @@ fn instruction(
     state: &State,
     site: CodeLocation,
     pc: usize,
-) -> Result<(), ExecutionError> {
+) -> Result<(), InvalidBytecode> {
     let require = |reg, expected| {
         site.require(
             compatible(value(state, reg), expected),

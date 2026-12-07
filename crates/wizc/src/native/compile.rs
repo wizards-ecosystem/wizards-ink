@@ -12,6 +12,7 @@ use cranelift::prelude::{
     AbiParam, Block, FunctionBuilder, InstBuilder, Signature, Type, Value, isa, types,
 };
 
+use crate::native::SlotTag;
 use crate::vm::Program;
 use crate::vm::code::{
     Body, BodyId, Callee, Mode as OperandMode, Op, Proj, Reg, local_operand, operand,

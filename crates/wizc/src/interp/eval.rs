@@ -60,7 +60,7 @@ impl<'checked> Interp<'checked> {
         driver.begin_execution(profile)?;
         Ok(Self {
             checked,
-            run_world: crate::interp::RunWorld::of(&checked.world),
+            run_world: crate::interp::run_world(&checked.world),
             units,
             consts: vec![None; checked.world.consts.len()],
             const_failures: vec![None; checked.world.consts.len()],

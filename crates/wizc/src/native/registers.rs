@@ -6,6 +6,7 @@ use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
 
 use crate::check::types::BuiltinId;
 use crate::check::world::Builtin;
+use crate::native::SlotTag;
 use crate::vm::Program;
 use crate::vm::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, Proj, Reg, Root, local_operand,

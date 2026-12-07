@@ -1,10 +1,10 @@
-use crate::span::Span;
-use crate::vm::code::{
+use crate::code::{
     Access, Body, Effects, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg, Root,
     Tables, local_operand,
 };
 #[cfg(debug_assertions)]
-use crate::vm::memory::invariants;
+use crate::memory::invariants;
+use crate::span::Span;
 
 use super::liveness::{Flow, body_flows, solve_liveness};
 use super::{OwnershipFlow, block_heads, block_range, forward_blocks};

@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 
-use wizir::language::Function;
-
-use crate::ast::ItemId;
-use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
-use crate::check::world::{Close, World};
+use crate::ids::{BuiltinId, Close, EnumId, FnId, ItemId, ModuleId, StructId};
+use crate::language::Function;
+use crate::prelude::STD_MODULES;
 use crate::span::Span;
 
 /// What a running program reads of the checked world: names, shapes and the prelude's own types.
@@ -15,7 +13,7 @@ pub struct RunWorld {
     pub enums: Vec<RunEnum>,
     pub fns: Vec<RunFn>,
     /// The builtins the code uses; a `BuiltinId` in its code names an entry here.
-    pub(crate) builtins: Vec<BuiltinDeclaration>,
+    pub builtins: Vec<BuiltinDeclaration>,
     pub range: StructId,
     pub caps: StructId,
     pub utf8_error: StructId,
@@ -27,7 +25,7 @@ pub struct RunWorld {
     pub fault_kind: EnumId,
     /// The prelude's `Arena` and `Graph`, which show as domains ([ADR-0206]).
     pub domains: Option<RunDomains>,
-    pub(crate) fn_sites: HashMap<(ModuleId, ItemId), FnId>,
+    pub fn_sites: HashMap<(ModuleId, ItemId), FnId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,7 +35,7 @@ pub struct RunDomains {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BuiltinDeclaration {
+pub struct BuiltinDeclaration {
     /// Its place in the world's builtins.
     pub id: BuiltinId,
     pub row: &'static Function,
@@ -73,17 +71,6 @@ pub struct RunFn {
     pub span: Span,
 }
 
-impl RunFn {
-    pub(crate) fn of(info: &crate::check::world::FnInfo) -> Self {
-        Self {
-            name: info.name.clone(),
-            module: info.module,
-            site: info.site,
-            span: info.span,
-        }
-    }
-}
-
 impl Default for RunWorld {
     fn default() -> Self {
         Self {
@@ -108,76 +95,8 @@ impl Default for RunWorld {
 }
 
 impl RunWorld {
-    /// The world for code whose builtin ids are the world's.
-    pub fn of(world: &World) -> Self {
-        Self::compiled(
-            world,
-            (0..world.builtins.len() as u32)
-                .map(|index| BuiltinDeclaration {
-                    id: BuiltinId(index),
-                    row: world.builtin(BuiltinId(index)).written,
-                })
-                .collect(),
-            world.fns.iter().map(RunFn::of).collect(),
-        )
-    }
-
-    /// The world of a compiled program: its builtins and its functions, each a checked function.
-    pub(crate) fn compiled(
-        world: &World,
-        builtins: Vec<BuiltinDeclaration>,
-        fns: Vec<RunFn>,
-    ) -> Self {
-        let mut run = Self {
-            modules: world
-                .modules
-                .iter()
-                .map(|module| module.name.clone())
-                .collect(),
-            structs: world
-                .structs
-                .iter()
-                .map(|info| RunStruct {
-                    name: info.name.clone(),
-                    fields: info.fields.iter().map(|(name, _)| name.clone()).collect(),
-                    close: if info.resource { info.close } else { None },
-                })
-                .collect(),
-            enums: world
-                .enums
-                .iter()
-                .map(|info| RunEnum {
-                    name: info.name.clone(),
-                    variants: info.variants.iter().map(|(name, _)| name.clone()).collect(),
-                    labels: info.labels.clone(),
-                })
-                .collect(),
-            fns,
-            builtins,
-            range: world.range,
-            caps: world.caps,
-            utf8_error: world.utf8_error,
-            option: world.option,
-            result: world.result,
-            parse_error: world.parse_error,
-            fs_error: world.fs_error,
-            desc: world.desc,
-            fault_kind: world.fault_kind,
-            domains: world.domains.map(|domains| RunDomains {
-                arena: domains.arena,
-                graph: domains.graph,
-            }),
-            fn_sites: HashMap::new(),
-        };
-        assert!(
-            run.index_sites(),
-            "the checker gives every function its own site"
-        );
-        run
-    }
-
     /// Indexes functions by site; false when two claim one.
-    pub(crate) fn index_sites(&mut self) -> bool {
+    pub fn index_sites(&mut self) -> bool {
         self.fn_sites.clear();
         self.fn_sites.reserve(self.fns.len());
         for (index, info) in self.fns.iter().enumerate() {
@@ -193,20 +112,6 @@ impl RunWorld {
             }
         }
         true
-    }
-
-    pub(crate) fn domain_layout(&self) -> Option<crate::interp::heap::DomainLayout> {
-        let arena = self.domains?.arena;
-        let values = self
-            .structs
-            .get(arena.0 as usize)?
-            .fields
-            .iter()
-            .position(|field| field == "values")?;
-        Some(crate::interp::heap::DomainLayout {
-            arena: arena.0,
-            values,
-        })
     }
 
     pub fn struct_info(&self, id: StructId) -> &RunStruct {
@@ -232,5 +137,53 @@ impl RunWorld {
 
     pub fn module(&self, id: ModuleId) -> &str {
         &self.modules[id.0 as usize]
+    }
+}
+
+/// The text of every module, so a running program can render where a failure was.
+#[derive(Debug, Default)]
+pub struct Locations(Vec<Located>);
+
+#[derive(Debug)]
+struct Located {
+    path: String,
+    source: String,
+}
+
+impl Locations {
+    pub fn from_parts(parts: Vec<(String, String)>) -> Self {
+        Self(
+            parts
+                .into_iter()
+                .map(|(path, source)| Located { path, source })
+                .collect(),
+        )
+    }
+
+    /// Each module's shown path and source, in module order.
+    pub fn parts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|located| (located.path.as_str(), located.source.as_str()))
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// A module's shown path and source; `None` for a standard module or one past the program's.
+    pub fn module(&self, module: ModuleId) -> Option<(&str, &str)> {
+        let located = self.0.get((module.0 as usize).checked_sub(STD_MODULES)?)?;
+        Some((&located.path, &located.source))
+    }
+
+    /// Whether rendering `span` of `module` lands on a character of its source.
+    pub fn locatable(&self, module: ModuleId, span: Span) -> bool {
+        self.module(module)
+            .is_some_and(|(_, source)| source.is_char_boundary(span.start as usize))
     }
 }

@@ -1,24 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use wizir::language;
-
-use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId};
-use crate::check::MainAbi;
-use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, StructId};
-use crate::check::world::{Close, STD_MODULES};
-use crate::execution::FailureSite;
+use crate::code::{
+    Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata, FailureProbe,
+    FailureProbePhase, FailureSite, FailureSiteKind, Mode, Number, Numeric, Op, Operand,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root, ScalarType,
+    Writeback, instructions,
+};
+use crate::expr::{Align, FmtKind, FormatSpec};
 #[cfg(not(target_family = "wasm"))]
 use crate::foreign::binding::{Binding, Callback, Cross, Returns, Scalar};
 #[cfg(not(target_family = "wasm"))]
 use crate::foreign::declaration::{Declaration, Function, Wit};
+use crate::ids::{BuiltinId, Close, ClosureId, ConstId, EnumId, FnId, ItemId, MainAbi, StructId};
+use crate::language;
 use crate::numeric::{FloatKind, IntKind, NumKind, NumOp};
+use crate::prelude::STD_MODULES;
 use crate::span::Span;
-use crate::vm::code::{
-    Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata, FailureProbe,
-    FailureProbePhase, FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass,
-    ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root, ScalarType, Writeback,
-    instructions,
-};
 
 use super::{
     Catalogue, FIRST_LEVEL, FORMAT_VERSION, Field, ImageError, MAGIC, MAX_IMAGE_BYTES, Site,

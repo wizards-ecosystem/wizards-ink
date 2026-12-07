@@ -1,5 +1,6 @@
 use crate::check::types::EnumId;
 use crate::interp::value::{Block, NativeIntList, TaskResult, Value as GuestValue};
+use crate::native::SlotTag;
 
 use super::aggregates::NativeIntMap;
 use super::objects::{NativeObject, NativeOwned};

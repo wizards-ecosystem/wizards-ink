@@ -7,9 +7,9 @@ mod write;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::check::world::compiler_owned;
-use crate::interp::ExecutionError;
-use crate::vm::code::Program;
+use crate::code::Program;
+use crate::language::{self, Nominal};
+use crate::verify::InvalidBytecode;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
 pub const FORMAT_VERSION: u32 = 7;
@@ -36,7 +36,7 @@ pub enum ImageError {
     /// A builtin this substrate does not provide, by its signature.
     UnknownBuiltin(String),
     /// A well-formed image whose program the verifier refuses.
-    Unverified(ExecutionError),
+    Unverified(InvalidBytecode),
     /// A program the encoder cannot represent, which is a compiler defect.
     Unrepresentable(&'static str),
 }
@@ -100,7 +100,7 @@ pub fn encode_fields(program: &Program) -> Result<(Vec<u8>, Vec<Field>), ImageEr
 /// The program an image holds, after the WIR-M verifier accepts it.
 pub fn decode(bytes: &[u8]) -> Result<Program, ImageError> {
     let program = read::image(bytes, catalogue())?;
-    crate::vm::verify::verify(&program).map_err(ImageError::Unverified)?;
+    crate::verify::verify(&program).map_err(ImageError::Unverified)?;
     Ok(program)
 }
 
@@ -113,19 +113,19 @@ struct Catalogue {
 fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
     CATALOGUE.get_or_init(|| {
-        let owned = compiler_owned();
-        Catalogue {
-            structs: owned.structs.iter().map(|info| info.name.clone()).collect(),
-            enums: owned
-                .enums
-                .iter()
-                .map(|info| {
-                    (
-                        info.name.clone(),
-                        info.variants.iter().map(|(name, _)| name.clone()).collect(),
-                    )
-                })
-                .collect(),
+        let mut catalogue = Catalogue {
+            structs: Vec::new(),
+            enums: Vec::new(),
+        };
+        for row in language::types() {
+            match row.nominal() {
+                Nominal::Struct(name) => catalogue.structs.push(name.to_string()),
+                Nominal::Enum(name, variants) => catalogue.enums.push((
+                    name.to_string(),
+                    variants.into_iter().map(str::to_string).collect(),
+                )),
+            }
         }
+        catalogue
     })
 }

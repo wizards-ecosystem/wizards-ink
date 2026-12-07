@@ -1,9 +1,11 @@
-use super::*;
+use super::{InvalidBytecode, verify};
 
+use crate::check::MainAbi;
 use crate::check::types::ModuleId;
+use crate::check::world::Close;
 use crate::project;
 use crate::span::Span;
-use crate::vm::code::CleanupDrop;
+use crate::vm::code::{Body, BodyId, Callee, CleanupDrop, CleanupPlan, Op, PlanKind, Program, Reg};
 
 const DEFAULTS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
      let count = fn(ys: List<T>) -> Int { ys.len() }\n\
@@ -82,7 +84,7 @@ fn compile_source(source: &str) -> Program {
     crate::vm::compile(&checked, &units).expect("checked source has structural bytecode")
 }
 
-fn verify_program(program: &Program) -> Result<(), ExecutionError> {
+fn verify_program(program: &Program) -> Result<(), InvalidBytecode> {
     verify(program)
 }
 
@@ -106,7 +108,7 @@ fn pending_plan(resume: u32) -> CleanupPlan {
 
 fn refused(program: &Program) -> &'static str {
     match verify_program(program) {
-        Err(ExecutionError::InvalidBytecode { invariant, .. }) => invariant,
+        Err(InvalidBytecode { invariant, .. }) => invariant,
         other => panic!("{other:?}"),
     }
 }
@@ -175,7 +177,7 @@ fn refuses_malformed_plan_tables_beside_valid_plans() {
         change(&mut program);
         assert_eq!(
             verify_program(&program),
-            Err(ExecutionError::InvalidBytecode {
+            Err(InvalidBytecode {
                 body,
                 pc,
                 invariant,
@@ -243,7 +245,7 @@ fn refuses_misaligned_body_metadata_without_execution() {
         change(&mut program.bodies[0]);
         assert_eq!(
             verify_program(&program),
-            Err(ExecutionError::InvalidBytecode {
+            Err(InvalidBytecode {
                 body: Some(0),
                 pc,
                 invariant,

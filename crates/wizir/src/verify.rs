@@ -7,19 +7,39 @@ mod places;
 mod representations;
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
-use crate::check::MainAbi;
-use crate::check::types::{FnId, ModuleId};
-use crate::check::world::Close;
-use crate::execution::FailureSite;
-use crate::interp::ExecutionError;
-use crate::vm::code::{
+use crate::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
-    FailureProbe, FailureProbePhase as Phase, FailureSiteKind as Kind, Mode, Op, OwnershipClass,
-    ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback, binary,
-    can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
+    FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback,
+    binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
     local_operand, operand, unary,
 };
+use crate::ids::{Close, FnId, MainAbi, ModuleId};
+
+/// A program the verifier refuses: the invariant it breaks, and the body and instruction where.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InvalidBytecode {
+    pub body: Option<u32>,
+    pub pc: Option<u32>,
+    pub invariant: &'static str,
+}
+
+impl fmt::Display for InvalidBytecode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("internal bytecode invariant failed")?;
+        if let Some(body) = self.body {
+            write!(formatter, " in body {body}")?;
+        }
+        if let Some(pc) = self.pc {
+            write!(formatter, " at instruction {pc}")?;
+        }
+        write!(formatter, ": {}", self.invariant)
+    }
+}
+
+impl std::error::Error for InvalidBytecode {}
 
 #[derive(Clone, Copy, Default)]
 struct CodeLocation {
@@ -43,11 +63,11 @@ impl CodeLocation {
         }
     }
 
-    fn require(self, valid: bool, invariant: &'static str) -> Result<(), ExecutionError> {
+    fn require(self, valid: bool, invariant: &'static str) -> Result<(), InvalidBytecode> {
         if valid {
             Ok(())
         } else {
-            Err(ExecutionError::InvalidBytecode {
+            Err(InvalidBytecode {
                 body: self.body,
                 pc: self.pc,
                 invariant,
@@ -55,7 +75,7 @@ impl CodeLocation {
         }
     }
 
-    fn present<T>(self, value: Option<T>, invariant: &'static str) -> Result<T, ExecutionError> {
+    fn present<T>(self, value: Option<T>, invariant: &'static str) -> Result<T, InvalidBytecode> {
         self.require(value.is_some(), invariant)?;
         Ok(value.expect("a present value"))
     }
@@ -65,7 +85,7 @@ impl CodeLocation {
         entries: &'entries [T],
         index: u32,
         invariant: &'static str,
-    ) -> Result<&'entries T, ExecutionError> {
+    ) -> Result<&'entries T, InvalidBytecode> {
         self.require((index as usize) < entries.len(), invariant)?;
         Ok(&entries[index as usize])
     }
@@ -78,7 +98,7 @@ struct BodyVerifier<'program> {
 }
 
 impl BodyVerifier<'_> {
-    fn metadata(&self) -> Result<(), ExecutionError> {
+    fn metadata(&self) -> Result<(), InvalidBytecode> {
         let body = self.body;
         self.site.require(
             body.param_count() <= body.registers,
@@ -155,7 +175,7 @@ impl BodyVerifier<'_> {
         Ok(())
     }
 
-    fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
+    fn body(&self, body: BodyId) -> Result<&Body, InvalidBytecode> {
         self.site.get(
             &self.program.bodies,
             body.0,
@@ -163,14 +183,14 @@ impl BodyVerifier<'_> {
         )
     }
 
-    fn reg(&self, reg: Reg) -> Result<(), ExecutionError> {
+    fn reg(&self, reg: Reg) -> Result<(), InvalidBytecode> {
         self.site.require(
             reg < self.body.registers,
             "a register lies within its frame",
         )
     }
 
-    fn closure(&self, target: BodyId, index: u32) -> Result<(), ExecutionError> {
+    fn closure(&self, target: BodyId, index: u32) -> Result<(), InvalidBytecode> {
         let body = self.body(target)?;
         self.site.require(
             body.site.is_some(),
@@ -195,14 +215,14 @@ impl BodyVerifier<'_> {
         Ok(())
     }
 
-    fn target(&self, target: u32) -> Result<(), ExecutionError> {
+    fn target(&self, target: u32) -> Result<(), InvalidBytecode> {
         self.site.require(
             (target as usize) < self.body.code.len(),
             "a branch names an instruction",
         )
     }
 
-    fn capture(&self, index: u32) -> Result<(), ExecutionError> {
+    fn capture(&self, index: u32) -> Result<(), InvalidBytecode> {
         self.site.require(
             (index as usize) < self.body.captures.len(),
             "a capture root lies within its declared arity",
@@ -213,7 +233,7 @@ impl BodyVerifier<'_> {
         &self,
         capture: CaptureSrc,
         declaration: CaptureDecl,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let (storage, root) = match capture {
             CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => (CaptureStorage::Cell, root),
             CaptureSrc::Snapshot(source) => {
@@ -231,14 +251,14 @@ impl BodyVerifier<'_> {
         self.root(root)
     }
 
-    fn root(&self, root: Root) -> Result<(), ExecutionError> {
+    fn root(&self, root: Root) -> Result<(), InvalidBytecode> {
         match root {
             Root::Local(reg) => self.reg(reg),
             Root::Capture(index) => self.capture(index),
         }
     }
 
-    fn failure_metadata(&self) -> Result<(), ExecutionError> {
+    fn failure_metadata(&self) -> Result<(), InvalidBytecode> {
         let Some(metadata) = &self.body.failure_metadata else {
             return self.site.require(
                 self.program.checked_identity.is_none(),
@@ -284,7 +304,7 @@ impl BodyVerifier<'_> {
         Ok(())
     }
 
-    fn failure_origins(&self, metadata: &FailureMetadata) -> Result<(), ExecutionError> {
+    fn failure_origins(&self, metadata: &FailureMetadata) -> Result<(), InvalidBytecode> {
         for site in &metadata.sites {
             self.site.require(
                 match site.origin {
@@ -301,7 +321,7 @@ impl BodyVerifier<'_> {
         Ok(())
     }
 
-    fn entry_probes(&self, metadata: &FailureMetadata) -> Result<(), ExecutionError> {
+    fn entry_probes(&self, metadata: &FailureMetadata) -> Result<(), InvalidBytecode> {
         let entry_cleanup = self.body.params.iter().copied().any(ParamDecl::owns_linear);
         for (index, probe) in metadata.entry_probes.iter().enumerate() {
             let site = self.site.get(
@@ -335,7 +355,7 @@ impl BodyVerifier<'_> {
         pc: usize,
         earlier: &[FailureProbe],
         probe: FailureProbe,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let site = self.site.at(pc);
         site.require(
             !earlier.contains(&probe),
@@ -418,7 +438,7 @@ impl BodyVerifier<'_> {
         metadata: &FailureMetadata,
         cleanup: &[bool],
         pc: usize,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let site = self.site.at(pc);
         let op = self.body.code[pc];
         let probes = &metadata.instructions[pc];
@@ -456,14 +476,14 @@ impl BodyVerifier<'_> {
         Ok(())
     }
 
-    fn regs(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
+    fn regs(&self, regs: &[Reg]) -> Result<(), InvalidBytecode> {
         for &reg in regs {
             self.reg(reg)?;
         }
         Ok(())
     }
 
-    fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, ExecutionError> {
+    fn plan(&self, index: u32, invariant: &'static str) -> Result<&CleanupPlan, InvalidBytecode> {
         let plan = self.site.get(&self.program.cleanups, index, invariant)?;
         for vacancy in &plan.vacancies {
             self.root(vacancy.root)?;
@@ -486,13 +506,13 @@ impl BodyVerifier<'_> {
         index: u32,
         existing: &'static str,
         scope: &'static str,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let plan = self.plan(index, existing)?;
         self.site
             .require(matches!(plan.kind, PlanKind::Scope), scope)
     }
 
-    fn instruction_plan(&self, index: u32, op: Op) -> Result<(), ExecutionError> {
+    fn instruction_plan(&self, index: u32, op: Op) -> Result<(), InvalidBytecode> {
         let plan = self.plan(index, "an instruction names an existing plan")?;
         match plan.kind {
             PlanKind::PendingCall { resume } => self.scope_plan(
@@ -514,7 +534,7 @@ impl BodyVerifier<'_> {
         }
     }
 
-    fn consumed_temporaries(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
+    fn consumed_temporaries(&self, regs: &[Reg]) -> Result<(), InvalidBytecode> {
         self.site.require(
             regs.iter()
                 .all(|reg| *reg >= self.body.persistent && !self.body.cells.contains(reg)),
@@ -522,7 +542,7 @@ impl BodyVerifier<'_> {
         )
     }
 
-    fn window(&self, start: Reg, count: u32) -> Result<(), ExecutionError> {
+    fn window(&self, start: Reg, count: u32) -> Result<(), InvalidBytecode> {
         self.site.require(
             start
                 .checked_add(count)
@@ -531,7 +551,7 @@ impl BodyVerifier<'_> {
         )
     }
 
-    fn path(&self, index: u32) -> Result<&[Proj], ExecutionError> {
+    fn path(&self, index: u32) -> Result<&[Proj], InvalidBytecode> {
         let path = self.site.get(
             &self.program.paths,
             index,
@@ -551,7 +571,7 @@ impl BodyVerifier<'_> {
         clippy::unnested_or_patterns,
         reason = "an instruction family macro sits beside single instructions"
     )]
-    fn op(&self, op: Op) -> Result<(), ExecutionError> {
+    fn op(&self, op: Op) -> Result<(), InvalidBytecode> {
         self.site.require(
             op.uses_operand_domain(),
             "an instruction uses its declared operand domain",
@@ -748,13 +768,13 @@ impl BodyVerifier<'_> {
         entries: &[T],
         index: u32,
         invariant: &'static str,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.reg(reg)?;
         self.site.get(entries, index, invariant)?;
         Ok(())
     }
 
-    fn callee(&self, callee: Callee, count: u32) -> Result<(), ExecutionError> {
+    fn callee(&self, callee: Callee, count: u32) -> Result<(), InvalidBytecode> {
         match callee {
             Callee::Fn(id) => {
                 let &body =
@@ -821,7 +841,7 @@ impl BodyVerifier<'_> {
         callee: Callee,
         count: u32,
         index: u32,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let writebacks = self.site.get(
             &self.program.writebacks,
             index,
@@ -885,7 +905,7 @@ impl BodyVerifier<'_> {
         writeback: &Writeback,
         count: u32,
         parameters: &mut HashSet<u32>,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.site.require(
             writeback.param < count,
             "a writeback names a supplied parameter",
@@ -908,7 +928,7 @@ impl BodyVerifier<'_> {
     }
 }
 
-pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+pub fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     verify_enum_variant_arities(program)?;
     table_anchors(program)?;
     dictionary_declarations(program)?;
@@ -931,7 +951,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
+pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     site.require(
         u32::try_from(program.enum_variant_arities.len()).is_ok()
@@ -1029,7 +1049,7 @@ pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
     }
 }
 
-fn instructions(program: &Program) -> Result<(), ExecutionError> {
+fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
     for (index, body) in program.bodies.iter().enumerate() {
         let mut verifier = BodyVerifier {
             program,
@@ -1097,7 +1117,7 @@ fn inout_parameters(params: &[ParamDecl]) -> Vec<u32> {
         .collect()
 }
 
-fn table_anchors(program: &Program) -> Result<(), ExecutionError> {
+fn table_anchors(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     site.require(
         u32::try_from(program.bodies.len()).is_ok(),
@@ -1122,7 +1142,7 @@ fn table_anchors(program: &Program) -> Result<(), ExecutionError> {
     )
 }
 
-fn dictionary_declarations(program: &Program) -> Result<(), ExecutionError> {
+fn dictionary_declarations(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     for declaration in &program.dictionary_calls {
         let &body = site.get(
@@ -1151,7 +1171,7 @@ fn dictionary_declarations(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-fn bound_declarations(program: &Program) -> Result<(), ExecutionError> {
+fn bound_declarations(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     for declaration in &program.bound_calls {
         for &arm in &declaration.arms {
@@ -1173,7 +1193,7 @@ fn bound_declarations(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-fn body_maps(program: &Program) -> Result<(), ExecutionError> {
+fn body_maps(program: &Program) -> Result<(), InvalidBytecode> {
     for body in program
         .fns
         .iter()
@@ -1190,7 +1210,7 @@ fn body_maps(program: &Program) -> Result<(), ExecutionError> {
 }
 
 /// The bodies the host enters by index take exactly the arguments the host passes.
-fn entry_arities(program: &Program) -> Result<(), ExecutionError> {
+fn entry_arities(program: &Program) -> Result<(), InvalidBytecode> {
     for body in program.tests.iter().chain(&program.consts) {
         CodeLocation::in_body(body.0 as usize).require(
             program.bodies[body.0 as usize].params.is_empty(),
@@ -1227,7 +1247,7 @@ fn takes_by_value(
     function: FnId,
     count: usize,
     invariant: &'static str,
-) -> Result<(), ExecutionError> {
+) -> Result<(), InvalidBytecode> {
     let &body = CodeLocation::default().get(
         &program.fns,
         function.0,
@@ -1240,7 +1260,7 @@ fn takes_by_value(
     )
 }
 
-fn closure_maps(program: &Program) -> Result<(), ExecutionError> {
+fn closure_maps(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
     for (&(module, closure), body) in in_key_order(&program.closure_bodies) {
         let body = site.get(
@@ -1262,6 +1282,3 @@ fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
     entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
     entries
 }
-
-#[cfg(test)]
-mod tests;

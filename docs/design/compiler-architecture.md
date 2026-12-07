@@ -34,11 +34,11 @@ WIR-L   low-level: bytecode, the portable image, Cranelift input
 The three names are semantic levels, not three separate framework implementations. In
 the tree, WIR-H is the checked arena AST with its type, capture-summary and ownership
 side tables; WIR-M is the register `Program`/`Op` representation of
-`crates/wizc/src/vm/code.rs` after the ownership pass in `vm/memory.rs`; WIR-L is what
-leaves that representation for the VM, the portable image, or Cranelift. WIR-M's vocabulary
-(spans, numbers, ids, operators and format specs, the builtin dispatch tags, the language table's
-untyped rows, the prelude's fixed ids, and the instruction table with its operands and register
-effects) is the crate `crates/wizir`, which depends on nothing. This page says
+`crates/wizir/src/code.rs` after the ownership pass in `wizir/src/memory.rs`; WIR-L is what
+leaves that representation for the VM, the portable image, or Cranelift. WIR-M (its vocabulary,
+the program and its tables, the memory passes, the verifier, the image codec, `RunWorld` and
+`Locations`) is the crate `crates/wizir`, which depends on nothing, so an image is decoded and
+verified without the compiler. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
 and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).
@@ -307,7 +307,7 @@ capability manifest.
 
 A compiled program has one serialized form, the WIR-M image
 ([ADR-0214](../decisions/0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)).
-`wizc::vm::image::encode` writes it from a `Program`, and `wizc::vm::image::decode` reads it
+`wizir::image::encode` writes it from a `Program`, and `wizir::image::decode` reads it
 back and runs the WIR-M verifier before returning, so no caller holds an unverified decoded
 program. `vm::compile` lowers a checked program from what the host enters by id (`main`, every
 test and every resource's `close`) over a worklist of what those reach, so an image holds only
@@ -492,7 +492,8 @@ that text, the second and later in table order carry ` #2`, ` #3` and so on. `wi
 signatures from the table without the checker, and the signature resolves against them. A signature the
 substrate lacks is refused as `UnknownBuiltin`. The struct and enum tables must begin with the
 substrate's built-in types, name for name and variant for variant, because the runtime knows
-those by position. A version or level the decoder does not know is refused by name.
+those by position; `wizir` reads each type row's name and an enum's variant names from the head
+of its declaration and the leading word of each variant. A version or level the decoder does not know is refused by name.
 
 Every count is checked against the bytes that remain before anything is allocated for it, so
 the decoder allocates in proportion to its input. An image is at most 256 MiB. A body has at

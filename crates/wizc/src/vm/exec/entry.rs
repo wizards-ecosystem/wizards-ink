@@ -31,7 +31,7 @@ impl<'program> Vm<'program> {
         driver: &'program mut dyn crate::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Result<Self, crate::interp::ExecutionError> {
-        if !program.belongs_to(checked) {
+        if !crate::vm::belongs_to(program, checked) {
             return Err(crate::interp::ExecutionError::ProgramMismatch);
         }
         Self::start(program, driver, profile)
@@ -164,7 +164,7 @@ impl<'program> Vm<'program> {
         if self.coverage.is_none() {
             return Ok(None);
         }
-        if !self.program.belongs_to(checked) {
+        if !crate::vm::belongs_to(self.program, checked) {
             return Err(crate::interp::ExecutionError::ProgramMismatch);
         }
         crate::interp::validate_execution(checked, units)?;
@@ -349,7 +349,7 @@ impl<'program> Vm<'program> {
         let root_heap = TaskContext::new(TaskActivation::Active);
         let observing = driver.observing();
         Self {
-            _running: heap::RunningMachine::new(program.world.domain_layout()),
+            _running: heap::RunningMachine::new(crate::interp::domain_layout(&program.world)),
             linear: program
                 .bodies
                 .iter()

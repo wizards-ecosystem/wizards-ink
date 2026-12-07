@@ -625,7 +625,7 @@ impl Vm<'_> {
                 Ok(None)
             }
             Value::Closure(closure) => {
-                let body = self.program.closure_target(&closure);
+                let body = self.program.closure_target(closure.module, closure.site);
                 Rc::make_mut(&mut self.stack).push(StackEntry {
                     name: std::sync::Arc::clone(&self.closure_name),
                     module,

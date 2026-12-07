@@ -74,7 +74,7 @@ impl Vm<'_> {
                 )
             }
             Value::Closure(closure) => (
-                self.program.closure_target(&closure),
+                self.program.closure_target(closure.module, closure.site),
                 closure.captures.clone(),
                 std::sync::Arc::clone(&self.closure_name),
             ),

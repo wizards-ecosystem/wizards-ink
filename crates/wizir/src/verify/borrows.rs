@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::ownership::overlaps;
-use super::{CodeLocation, ExecutionError, Proj, Reg};
+use super::{CodeLocation, InvalidBytecode, Proj, Reg};
 
 pub(super) static OWNED: Provenance = Provenance {
     locals: BTreeMap::new(),
@@ -53,7 +53,7 @@ impl Provenance {
         });
     }
 
-    pub(super) fn read(&self, site: CodeLocation) -> Result<(), ExecutionError> {
+    pub(super) fn read(&self, site: CodeLocation) -> Result<(), InvalidBytecode> {
         site.require(
             !self.stale,
             "a borrowed slot retains its original live owner",
@@ -64,7 +64,7 @@ impl Provenance {
         &self,
         summary: &mut Summary,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.read(site)?;
         site.require(
             self.locals.is_empty(),
@@ -78,7 +78,7 @@ impl Provenance {
         &self,
         summary: &mut Summary,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.read(site)?;
         site.require(
             self.locals.is_empty(),

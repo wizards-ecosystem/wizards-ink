@@ -1,14 +1,14 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use crate::vm::code::{
+use crate::code::{
     Access, BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj,
     local_operand, operand, resume_plan,
 };
 
 use super::places::Cursor;
 use super::{
-    Body, Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Reg, Root, block_starts,
+    Body, Callee, CaptureSrc, CodeLocation, InvalidBytecode, Op, Program, Reg, Root, block_starts,
     cleanup_owners, successors,
 };
 
@@ -56,7 +56,7 @@ impl Payload {
         self.class.is_linear() && !self.borrowed
     }
 
-    fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, ExecutionError> {
+    fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, InvalidBytecode> {
         site.require(
             (!self.linear() && !other.linear())
                 || (self.class == other.class
@@ -195,7 +195,7 @@ impl State {
         program: &Program,
         plan: u32,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let entries = &program.cleanups[plan as usize].entries;
         site.require(
             self.held
@@ -238,7 +238,7 @@ impl State {
         root: Root,
         path: &[Proj],
         site: CodeLocation,
-    ) -> Result<&Payload, ExecutionError> {
+    ) -> Result<&Payload, InvalidBytecode> {
         self.read_carrying(root, path, &[], site)
     }
 
@@ -250,7 +250,7 @@ impl State {
         path: &[Proj],
         carried: &[Hole],
         site: CodeLocation,
-    ) -> Result<&Payload, ExecutionError> {
+    ) -> Result<&Payload, InvalidBytecode> {
         let payload = site.present(self.slot(root), READ)?;
         site.require(
             payload.cursor.is_none()
@@ -277,11 +277,11 @@ impl State {
         })
     }
 
-    fn local(&self, reg: Reg, site: CodeLocation) -> Result<&Payload, ExecutionError> {
+    fn local(&self, reg: Reg, site: CodeLocation) -> Result<&Payload, InvalidBytecode> {
         self.read(Root::Local(reg), &[], site)
     }
 
-    fn selectors(&self, path: &[Proj], site: CodeLocation) -> Result<(), ExecutionError> {
+    fn selectors(&self, path: &[Proj], site: CodeLocation) -> Result<(), InvalidBytecode> {
         for step in path {
             if let Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) = step {
                 self.local(*reg, site)?;
@@ -297,7 +297,7 @@ impl State {
         path: &[Proj],
         carried: &[Hole],
         site: CodeLocation,
-    ) -> Result<Payload, ExecutionError> {
+    ) -> Result<Payload, InvalidBytecode> {
         let payload = self.read_carrying(root, path, carried, site)?.clone();
         site.require(
             !payload.borrowed || !payload.class.is_linear(),
@@ -329,7 +329,7 @@ impl State {
         operand: Operand,
         selected: Class,
         site: CodeLocation,
-    ) -> Result<Payload, ExecutionError> {
+    ) -> Result<Payload, InvalidBytecode> {
         let path = &program.paths[operand.place.path as usize];
         self.selectors(path, site)?;
         let carried = if operand.mode == Mode::Move && !path.is_empty() {
@@ -380,7 +380,7 @@ impl State {
         program: &Program,
         reg: Reg,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let selects = |step: &Proj| matches!(step, Proj::Index(index) | Proj::Key(index) | Proj::Slice(index) if *index == reg);
         site.require(
             !self
@@ -415,7 +415,7 @@ impl State {
         mut payload: Payload,
         op: Op,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.changing(program, reg, site)?;
         site.require(!self.local_is_linear(reg), DISPOSE)?;
         match op {
@@ -445,7 +445,7 @@ impl State {
         place: Place,
         mut payload: Payload,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let path = &program.paths[place.path as usize];
         self.selectors(path, site)?;
         if path.is_empty() {
@@ -502,7 +502,7 @@ impl State {
         plan: u32,
         exact: bool,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let plan = &program.cleanups[plan as usize];
         let mut named = Vec::new();
         for drop in &plan.entries {
@@ -571,7 +571,7 @@ impl State {
         program: &Program,
         reg: Reg,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         if self.cells[reg as usize] {
             return Ok(());
         }
@@ -595,7 +595,7 @@ impl State {
         source: Place,
         selected: Class,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let source_path = &program.paths[source.path as usize];
         let source_class = self.read(source.root, source_path, site)?.class;
         site.require(
@@ -619,7 +619,7 @@ impl State {
         plan: u32,
         unwind: u32,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let may_close = program.cleanups[plan as usize]
             .entries
             .iter()
@@ -641,7 +641,7 @@ impl State {
         body: &Body,
         reg: Reg,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         if body
             .params
             .get(reg as usize)
@@ -670,7 +670,7 @@ impl State {
         start: Reg,
         count: u32,
         site: CodeLocation,
-    ) -> Result<Class, ExecutionError> {
+    ) -> Result<Class, InvalidBytecode> {
         let mut product = Class::Counted;
         for reg in start..start + count {
             let value = self.take(program, Root::Local(reg), &[], &[], site)?;
@@ -686,7 +686,7 @@ impl State {
         captures: u32,
         class: Class,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let declarations = &program.bodies[target.0 as usize].captures;
         let carried = declarations
             .iter()
@@ -718,7 +718,7 @@ impl State {
         index: Reg,
         class: Class,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.local(index, site)?;
         let root = site.present(self.slot_mut(source.place.root).as_mut(), READ)?;
         site.require(projects(root.class, class), CLASS)?;
@@ -742,7 +742,7 @@ impl State {
         body: &Body,
         plan: u32,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.claims(program, plan, false, site)?;
         if let Some(reg) = program.cleanups[plan as usize].retiring {
             self.locals[reg as usize] = None;
@@ -759,7 +759,7 @@ impl State {
         Ok(())
     }
 
-    fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, ExecutionError> {
+    fn meet(&mut self, other: &Self, site: CodeLocation) -> Result<bool, InvalidBytecode> {
         site.require(
             self.vacancies.len() == other.vacancies.len()
                 && self
@@ -827,7 +827,7 @@ pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     true
 }
 
-pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     let mut returned = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
         CodeLocation::in_body(index).require(
@@ -863,7 +863,7 @@ fn step(
     pc: usize,
     state: &mut State,
     site: CodeLocation,
-) -> Result<(), ExecutionError> {
+) -> Result<(), InvalidBytecode> {
     let op = body.code[pc];
     let class = body.result_ownership[pc];
     let mut produced = Payload::new(class);
@@ -1121,7 +1121,7 @@ fn verify_body(
     program: &Program,
     body: &Body,
     site: CodeLocation,
-) -> Result<Vec<Class>, ExecutionError> {
+) -> Result<Vec<Class>, InvalidBytecode> {
     if body.code.is_empty() {
         site.require(
             !body.params.iter().copied().any(ParamDecl::owns_linear),
@@ -1183,7 +1183,7 @@ fn call(
     op: Op,
     result: Class,
     site: CodeLocation,
-) -> Result<(), ExecutionError> {
+) -> Result<(), InvalidBytecode> {
     let Op::Call(_, callee, start, count, writebacks) = op else {
         unreachable!("a call ownership transition")
     };

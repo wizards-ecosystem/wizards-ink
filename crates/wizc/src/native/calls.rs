@@ -1,6 +1,7 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
+use crate::native::SlotTag;
 use crate::vm::code::{BodyId, Reg};
 
 use super::eligibility::DirectParameterKind;

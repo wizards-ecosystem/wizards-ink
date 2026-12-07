@@ -82,7 +82,10 @@ pub struct AuditEvent {
     pub boundary: Boundary,
     pub enforcer: Enforcer,
     /// The class of a foreign reach; `None` for an event no binding or component caused.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "crate::foreign::evidence::optional"
+    )]
     pub evidence: Option<EvidenceClass>,
 }
 

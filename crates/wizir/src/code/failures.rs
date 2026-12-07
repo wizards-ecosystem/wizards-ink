@@ -1,9 +1,14 @@
-use crate::check::types::ModuleId;
-use crate::check::world::Builtin;
-use crate::execution::FailureSite;
+use crate::builtin::Builtin;
+use crate::ids::ModuleId;
 use crate::span::Span;
 
 use super::{Body, Callee, Op, ParamDecl, Program};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FailureSite {
+    Source { module: ModuleId, span: Span },
+    HostEntry,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FailureSiteId(pub u32);
@@ -47,26 +52,17 @@ pub struct FailureMetadata {
 }
 
 impl FailureMetadata {
-    pub(in crate::vm) fn declare(
-        &mut self,
-        kind: FailureSiteKind,
-        origin: FailureSite,
-    ) -> FailureSiteId {
+    pub fn declare(&mut self, kind: FailureSiteKind, origin: FailureSite) -> FailureSiteId {
         let id = FailureSiteId(u32::try_from(self.sites.len()).expect("failure site indices fit"));
         self.sites.push(FailureDeclaration { kind, origin });
         id
     }
 
-    pub(crate) fn source(
-        &mut self,
-        kind: FailureSiteKind,
-        module: ModuleId,
-        span: Span,
-    ) -> FailureSiteId {
+    pub fn source(&mut self, kind: FailureSiteKind, module: ModuleId, span: Span) -> FailureSiteId {
         self.declare(kind, FailureSite::Source { module, span })
     }
 
-    pub(in crate::vm) fn complete(&mut self, program: &Program, body: &Body) {
+    pub fn complete(&mut self, program: &Program, body: &Body) {
         let cleanup = cleanup_boundaries(program, body);
         let site = self.declare(FailureSiteKind::ResourceLimit, FailureSite::HostEntry);
         self.entry_probes.push(FailureProbe {
@@ -109,7 +105,7 @@ impl FailureMetadata {
         }
     }
 
-    pub(in crate::vm) fn continuation(&self, probes: &[FailureProbe]) -> Vec<FailureProbe> {
+    pub fn continuation(&self, probes: &[FailureProbe]) -> Vec<FailureProbe> {
         probes
             .iter()
             .copied()
@@ -135,7 +131,7 @@ impl FailureMetadata {
 }
 
 impl Program {
-    pub(in crate::vm) fn complete_failure_metadata(&mut self) {
+    pub fn complete_failure_metadata(&mut self) {
         for index in 0..self.bodies.len() {
             let mut metadata = self.bodies[index]
                 .failure_metadata
@@ -153,27 +149,27 @@ impl Program {
     }
 }
 
-pub(in crate::vm) fn can_raise_host_error(program: &Program, op: Op) -> bool {
+pub fn can_raise_host_error(program: &Program, op: Op) -> bool {
     matches!(op, Op::Call(_, Callee::Value(_), ..))
         || matches!(op, Op::Call(_, callee, ..) if matches!(program.resolve_callee(callee), Callee::Builtin(id)
         if matches!(program.world.builtins[id.0 as usize].row.kind,
         Builtin::FsReadText | Builtin::FsWriteText | Builtin::FsReadBytes | Builtin::FsWriteBytes | Builtin::FsListDir | Builtin::IoReadLine | Builtin::Print | Builtin::IoEprint)))
 }
 
-pub(in crate::vm) fn can_reach_resource_limit(program: &Program, op: Op) -> bool {
+pub fn can_reach_resource_limit(program: &Program, op: Op) -> bool {
     matches!(op, Op::Spawn(..) | Op::Supervise(..))
         || matches!(op, Op::Call(_, callee, ..)
             if matches!(program.resolve_callee(callee), Callee::Fn(_) | Callee::Value(_) | Callee::Bound(..)))
 }
 
-pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
+pub fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
     let mut boundaries = (0..body.code.len())
         .map(|pc| cleans_up_at(program, body, pc))
         .collect::<Vec<_>>();
     if !body.has_linear() {
         return boundaries;
     }
-    crate::vm::memory::OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
+    crate::memory::OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
         if let Op::Call(_, _, start, count, _) = body.code[pc] {
             boundaries[pc] |= classes[start as usize..(start + count) as usize]
                 .iter()
@@ -183,7 +179,7 @@ pub(in crate::vm) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<b
     boundaries
 }
 
-pub(in crate::vm) fn is_panic_boundary(op: Op) -> bool {
+pub fn is_panic_boundary(op: Op) -> bool {
     matches!(
         op,
         Op::Panic(..)

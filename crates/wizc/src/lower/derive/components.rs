@@ -7,7 +7,7 @@ use crate::ast::{
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
 use crate::foreign::contract::{Spliced, param_name};
-use crate::foreign::declaration::{Declaration, Wit};
+use crate::foreign::declaration::{self, Declaration, Wit};
 use crate::syntax::word::Word;
 
 use super::tree::{Function, Tree};
@@ -27,7 +27,7 @@ pub(super) fn build(
         }
         let module = tree.module();
         let (Some(words), Some(declaration)) =
-            (Spliced::read(def, module), Declaration::read(def, module))
+            (Spliced::read(def, module), declaration::read(def, module))
         else {
             continue;
         };

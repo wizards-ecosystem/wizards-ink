@@ -4,7 +4,7 @@ use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::MainEntry;
 use crate::check::types::{ConstId, FnId, ModuleId};
 use crate::check::world::{CleanupHold, Close};
-use crate::interp::RunFn;
+use crate::interp::run_fn;
 use crate::span::Span;
 use crate::vm::code::{
     Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
@@ -102,7 +102,7 @@ impl Compiler<'_> {
         let info = self.checked.world.fn_info(checked);
         let body = self.reserve(info.name.clone(), info.module, info.span);
         self.program.fns.push(body);
-        self.program.world.fns.push(RunFn::of(info));
+        self.program.world.fns.push(run_fn(info));
         self.pending.push(Pending::Fn {
             id: body,
             fn_id: checked,

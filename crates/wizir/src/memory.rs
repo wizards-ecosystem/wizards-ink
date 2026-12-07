@@ -10,31 +10,32 @@ mod releases;
 mod scalars;
 
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use liveness::live_in;
-pub(super) use physical::{annotate_disposition, annotate_vacancies, register_holds_resource};
+pub use liveness::live_in;
+pub use physical::{annotate_disposition, annotate_vacancies, register_holds_resource};
 
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
+use crate::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
 
-use super::code::{
+use crate::code::{
     Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg, Root,
     Tables, shadow_in,
 };
-use super::verify;
+use crate::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 use liveness::{body_flows, plan_flows, root_local, solve_liveness};
 use releases::insert_releases;
 use scalars::propagate_scalars;
 
-pub(crate) struct OwnershipFlow {
+#[derive(Debug)]
+pub struct OwnershipFlow {
     starts: Vec<usize>,
     states: Vec<Vec<OwnershipClass>>,
 }
 
 impl OwnershipFlow {
-    pub(crate) fn new(program: &Program, body: &Body) -> Self {
+    pub fn new(program: &Program, body: &Body) -> Self {
         Self::of_tables(program.tables(), body)
     }
 
@@ -66,7 +67,7 @@ impl OwnershipFlow {
         }
     }
 
-    pub(crate) fn walk(
+    pub fn walk(
         &self,
         program: &Program,
         body: &Body,
@@ -144,10 +145,11 @@ impl OwnershipFlow {
 }
 
 /// The registers holding a linear value before each instruction that has any, by pc.
-pub(crate) struct LinearRegisters(Vec<(u32, Box<[Reg]>)>);
+#[derive(Debug)]
+pub struct LinearRegisters(Vec<(u32, Box<[Reg]>)>);
 
 impl LinearRegisters {
-    pub(crate) fn of(program: &Program, body: &Body) -> Self {
+    pub fn of(program: &Program, body: &Body) -> Self {
         let mut before = Vec::new();
         OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
             let linear: Box<[Reg]> = (0..classes.len() as Reg)
@@ -160,18 +162,18 @@ impl LinearRegisters {
         Self(before)
     }
 
-    pub(crate) fn before(&self, pc: usize) -> &[Reg] {
+    pub fn before(&self, pc: usize) -> &[Reg] {
         self.0
             .binary_search_by_key(&(pc as u32), |entry| entry.0)
             .map_or(&[], |at| &self.0[at].1)
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Acquisition {
-    pub(super) pc: usize,
-    pub(super) reg: Reg,
-    pub(super) binding: bool,
+#[derive(Clone, Copy, Debug)]
+pub struct Acquisition {
+    pub pc: usize,
+    pub reg: Reg,
+    pub binding: bool,
 }
 
 struct RetainedRegisters<'body> {
@@ -203,7 +205,7 @@ impl RetainedRegisters<'_> {
     }
 }
 
-pub(super) fn optimize(program: &mut Program) {
+pub fn optimize(program: &mut Program) {
     let borrowable = borrowable_params(program);
     let load_classes: Vec<_> = program
         .bodies
@@ -347,7 +349,7 @@ fn root_class(body: &Body, classes: &[OwnershipClass], root: Root) -> OwnershipC
 /// place stays whole while a borrow of its root is live, when a resource's `close` would see it
 /// after a failure, and when its value may reach a channel and its owner is held to its block's
 /// end ([ADR-0209]): a captured variable, a closure's cell, or a copyable owner a plan holds.
-pub(super) fn strengthen_inout_seating(
+pub fn strengthen_inout_seating(
     program: &mut Program,
     id: BodyId,
     (closed, reaching): (&[Place], &[Place]),
@@ -476,7 +478,7 @@ fn optimize_body(
 }
 
 /// Scalar copy propagation over every body, after ownership insertion.
-pub(super) fn propagate(program: &mut Program) {
+pub fn propagate(program: &mut Program) {
     let Program {
         bodies,
         dictionary_calls,

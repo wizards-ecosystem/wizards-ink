@@ -3,6 +3,7 @@
 mod depth;
 
 pub(super) use depth::{CallDepth, CallOwnership, DepthRefusal};
+pub use wizir::code::FailureSite;
 
 use std::fmt;
 
@@ -121,12 +122,6 @@ pub struct CallableIdentity {
     pub module: ModuleId,
     pub span: Span,
     pub name: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FailureSite {
-    Source { module: ModuleId, span: Span },
-    HostEntry,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]

@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use cranelift::codegen::ir::{FuncRef, MemFlagsData};
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
+use crate::native::SlotTag;
 use crate::vm::Program;
 use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 

@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::vm::code::{Access, Mode, Operand, Place, Writeback, local_operand, operand};
+use crate::code::{Access, Mode, Operand, Place, Writeback, local_operand, operand};
 
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
 use super::{
-    Body, Callee, CaptureSrc, CodeLocation, ExecutionError, Op, PlanKind, Program, Proj, Reg, Root,
-    block_starts, inout_parameters, successors,
+    Body, Callee, CaptureSrc, CodeLocation, InvalidBytecode, Op, PlanKind, Program, Proj, Reg,
+    Root, block_starts, inout_parameters, successors,
 };
 
 struct Context<'program> {
@@ -56,8 +56,8 @@ impl State {
 
     fn places(
         &mut self,
-        apply: impl FnOnce(&mut Places, &Slots<'_>) -> Result<(), ExecutionError>,
-    ) -> Result<(), ExecutionError> {
+        apply: impl FnOnce(&mut Places, &Slots<'_>) -> Result<(), InvalidBytecode>,
+    ) -> Result<(), InvalidBytecode> {
         let Self {
             cells,
             may_cells,
@@ -87,7 +87,7 @@ impl State {
         bits[reg as usize / 64] &= !(1 << (reg % 64));
     }
 
-    fn read(&self, reg: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn read(&self, reg: Reg, site: CodeLocation) -> Result<(), InvalidBytecode> {
         site.require(
             Self::contains(&self.initialized, reg),
             "a register read is definitely initialized",
@@ -100,7 +100,7 @@ impl State {
         reg: Reg,
         site: CodeLocation,
         summary: &mut Summary,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.read(reg, site)?;
         self.slot(reg).owned(summary, site)
     }
@@ -110,7 +110,7 @@ impl State {
     }
 
     /// A register copied into `dst` names an owner other than `dst`, which the copy overwrites.
-    fn copy_into(&self, dst: Reg, src: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn copy_into(&self, dst: Reg, src: Reg, site: CodeLocation) -> Result<(), InvalidBytecode> {
         site.require(
             !self.slot(src).borrows_from(dst),
             "a register copy's source does not borrow from its destination",
@@ -140,7 +140,7 @@ impl State {
         }
     }
 
-    fn take(&mut self, reg: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn take(&mut self, reg: Reg, site: CodeLocation) -> Result<(), InvalidBytecode> {
         self.transfer(reg, site)?.read(site)
     }
 
@@ -160,7 +160,7 @@ impl State {
         }
     }
 
-    fn transfer(&mut self, reg: Reg, site: CodeLocation) -> Result<Provenance, ExecutionError> {
+    fn transfer(&mut self, reg: Reg, site: CodeLocation) -> Result<Provenance, InvalidBytecode> {
         self.read(reg, site)?;
         let mut provenance = self.slot(reg).clone();
         if !Self::contains(&self.cells, reg) {
@@ -176,7 +176,7 @@ impl State {
         borrowed: bool,
         mut provenance: Provenance,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         if Self::contains(&self.may_cells, dst) {
             provenance.read(site)?;
         }
@@ -192,7 +192,7 @@ impl State {
         Ok(())
     }
 
-    fn root(&self, root: Root, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn root(&self, root: Root, site: CodeLocation) -> Result<(), InvalidBytecode> {
         match root {
             Root::Local(reg) => self.read(reg, site),
             Root::Capture(_) => Ok(()),
@@ -215,7 +215,12 @@ impl State {
         }
     }
 
-    fn path(&self, program: &Program, path: u32, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn path(
+        &self,
+        program: &Program,
+        path: u32,
+        site: CodeLocation,
+    ) -> Result<(), InvalidBytecode> {
         for &proj in &program.paths[path as usize] {
             match proj {
                 Proj::Field(_) => {}
@@ -230,7 +235,7 @@ impl State {
         context: &Context<'_>,
         place: Place,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let Context { program, body, .. } = *context;
         let Place { root, path } = place;
         self.root(root, site)?;
@@ -292,7 +297,7 @@ impl State {
         op: Op,
         site: CodeLocation,
         summary: &mut Summary,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let Context { program, body, .. } = *context;
         let place_verdict = self.places(|places, slots| places.step(program, op, site, slots));
         match op {
@@ -401,7 +406,7 @@ impl State {
         writebacks: &[Writeback],
         site: CodeLocation,
         summary: &mut Summary,
-    ) -> Result<Provenance, ExecutionError> {
+    ) -> Result<Provenance, InvalidBytecode> {
         for writeback in writebacks {
             self.place(context, writeback.source.place, site)?;
             self.write(start + writeback.param);
@@ -433,7 +438,7 @@ impl State {
         place: Place,
         mode: Mode,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.root(place.root, site)?;
         self.path(context.program, place.path, site)?;
         if mode == Mode::Move {
@@ -460,7 +465,7 @@ impl State {
         root: Root,
         mode: Mode,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.root(root, site)?;
         if let (Mode::Copy | Mode::Move, Root::Local(src)) = (mode, root) {
             self.copy_into(dst, src, site)?;
@@ -489,7 +494,7 @@ impl State {
         src: Reg,
         mode: Mode,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.read(src, site)?;
         if let Root::Local(dst) = root {
             self.copy_into(dst, src, site)?;
@@ -522,7 +527,7 @@ impl State {
         plan: u32,
         site: CodeLocation,
         summary: &mut Summary,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         let entries = &program.cleanups[plan as usize].entries;
         for drop in entries {
             if body.is_shadow(drop.slot) {
@@ -545,7 +550,7 @@ impl State {
         capture: CaptureSrc,
         site: CodeLocation,
         summary: &mut Summary,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         match capture {
             CaptureSrc::Shared(Root::Local(reg)) => self.read_owned(reg, site, summary),
             CaptureSrc::Boxed(Root::Local(reg))
@@ -568,7 +573,7 @@ impl State {
         path: u32,
         mode: Mode,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.read(src, site)?;
         if mode == Mode::Move && !Self::contains(&self.borrowed, src) {
             if context.program.paths[path as usize].is_empty() {
@@ -591,7 +596,7 @@ impl State {
         count: u32,
         site: CodeLocation,
         summary: &mut Summary,
-    ) -> Result<Provenance, ExecutionError> {
+    ) -> Result<Provenance, InvalidBytecode> {
         let Context {
             program,
             body,
@@ -652,7 +657,7 @@ fn other_code_runs(op: Op, site: CodeLocation) -> bool {
     }
 }
 
-pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     let returned: Vec<Vec<Reg>> = program
         .bodies
         .iter()
@@ -681,7 +686,7 @@ fn verify_body(
     context: &Context<'_>,
     returned: &[Reg],
     site: CodeLocation,
-) -> Result<Summary, ExecutionError> {
+) -> Result<Summary, InvalidBytecode> {
     let Context { program, body, .. } = *context;
     let mut summary = Summary::default();
     if body.code.is_empty() {

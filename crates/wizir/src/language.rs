@@ -80,6 +80,83 @@ pub struct Type {
     pub docs: Cow<'static, str>,
 }
 
+/// What the runtime knows of a type row by its position: its name and, for an enum, its variants in order.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Nominal<'row> {
+    Struct(&'row str),
+    Enum(&'row str, Vec<&'row str>),
+}
+
+impl Type {
+    /// The declared name, and an enum's variant names: the leading word of each variant at the body's top level.
+    pub fn nominal(&self) -> Nominal<'_> {
+        let refuse =
+            |what: &str| -> ! { defect(self.line, format_args!("`{}`: {what}", self.declaration)) };
+        let Some((head, body)) = self.declaration.split_once('{') else {
+            refuse("a type declaration has a body")
+        };
+        let mut words = head.split_whitespace();
+        let mut kind = words.next();
+        if kind == Some("opaque") {
+            kind = words.next();
+        }
+        let name = words
+            .next()
+            .map(|word| word.split_once('<').map_or(word, |(name, _)| name))
+            .filter(|name| is_word(name))
+            .unwrap_or_else(|| refuse("a type has a name"));
+        match kind {
+            Some("struct" | "resource") => Nominal::Struct(name),
+            Some("enum") => {
+                let Some(body) = body.trim_end().strip_suffix('}') else {
+                    refuse("an enum's body ends its declaration")
+                };
+                let mut variants = Vec::new();
+                let mut depth = 0_u32;
+                let mut start = 0;
+                for (at, character) in body.char_indices().chain([(body.len(), ',')]) {
+                    match character {
+                        '(' | '[' | '{' => depth += 1,
+                        ')' | ']' | '}' => {
+                            depth = depth
+                                .checked_sub(1)
+                                .unwrap_or_else(|| refuse("an enum's brackets balance"));
+                        }
+                        ',' if depth == 0 => {
+                            let variant = body[start..at].trim();
+                            start = at + 1;
+                            if variant.is_empty() {
+                                continue;
+                            }
+                            let end = variant
+                                .find(|character: char| !is_word_character(character))
+                                .unwrap_or(variant.len());
+                            if end == 0 {
+                                refuse("a variant has a name");
+                            }
+                            variants.push(&variant[..end]);
+                        }
+                        _ => {}
+                    }
+                }
+                if depth != 0 {
+                    refuse("an enum's brackets balance");
+                }
+                Nominal::Enum(name, variants)
+            }
+            _ => refuse("a type is a struct, a resource or an enum"),
+        }
+    }
+}
+
+fn is_word_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '_'
+}
+
+fn is_word(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(is_word_character)
+}
+
 struct Table {
     functions: Vec<Function>,
     types: Vec<Type>,

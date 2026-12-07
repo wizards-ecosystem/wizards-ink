@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::vm::code::{
+use crate::code::{
     Body, BodyId, CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand, OwnershipClass,
     Place, PlanKind, Program, Proj, Reg, Root, Writeback, local_operand, local_place,
 };
@@ -595,7 +595,11 @@ struct VacancyClaim {
     returns: Vec<Vec<Place>>,
 }
 
-pub(in crate::vm) fn annotate_disposition(
+#[expect(
+    clippy::implicit_hasher,
+    reason = "the plan table is the lowering's one map, the same type through every pass"
+)]
+pub fn annotate_disposition(
     program: &mut Program,
     id: BodyId,
     events: &[Acquisition],
@@ -661,10 +665,11 @@ pub(in crate::vm) fn annotate_disposition(
     }
 }
 
-pub(in crate::vm) fn annotate_vacancies(
-    program: &mut Program,
-    plans: &mut HashMap<CleanupPlan, u32>,
-) {
+#[expect(
+    clippy::implicit_hasher,
+    reason = "the plan table is the lowering's one map, the same type through every pass"
+)]
+pub fn annotate_vacancies(program: &mut Program, plans: &mut HashMap<CleanupPlan, u32>) {
     for index in 0..program.bodies.len() {
         for claim in vacancy_claims(program, &program.bodies[index]) {
             apply_vacancy_claim(program, plans, index, claim);
@@ -673,7 +678,7 @@ pub(in crate::vm) fn annotate_vacancies(
 }
 
 /// A register past the checker's slots is a temporary whose value type is not recorded.
-pub(in crate::vm) fn register_holds_resource(slot_ownership: &[OwnershipClass], reg: Reg) -> bool {
+pub fn register_holds_resource(slot_ownership: &[OwnershipClass], reg: Reg) -> bool {
     slot_ownership
         .get(reg as usize)
         .is_none_or(|class| *class == OwnershipClass::Resource)

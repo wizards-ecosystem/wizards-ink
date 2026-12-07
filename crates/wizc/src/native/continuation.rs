@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FailureSite, TaskKey};
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
+use crate::native::SlotTag;
 use crate::vm::code::{BodyId, Reg};
 
 use super::objects::{

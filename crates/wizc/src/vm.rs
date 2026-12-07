@@ -1,14 +1,19 @@
 //! The bytecode backend: compile the typed AST once, then run it.
 
-pub mod code;
 mod compile;
 pub mod coverage;
 pub mod exec;
 pub mod fault_matrix;
-pub mod image;
-pub(super) mod memory;
 mod testing;
-mod verify;
+mod verify {
+    pub(crate) use wizir::verify::*;
+
+    #[cfg(test)]
+    mod tests;
+}
+
+pub(super) use wizir::memory;
+pub use wizir::{code, image};
 
 pub use code::Program;
 pub use compile::{compile, compile_unpropagated};
@@ -117,7 +122,7 @@ pub fn run_main_on(
             }
         },
     };
-    if !program.belongs_to(checked) {
+    if !belongs_to(program, checked) {
         return crate::interp::finished(
             driver,
             crate::interp::RunOutcome::failed(format!(
@@ -127,6 +132,24 @@ pub fn run_main_on(
         );
     }
     launch_main(program, launch, driver, profile, native, None).0
+}
+
+/// Whether `program` was compiled from this check.
+pub(crate) fn belongs_to(program: &Program, checked: &Checked) -> bool {
+    program
+        .checked_identity
+        .as_ref()
+        .is_some_and(|identity| std::sync::Arc::ptr_eq(identity, checked.execution_identity()))
+}
+
+impl From<&crate::check::linear::Drop> for code::CleanupDrop {
+    fn from(drop: &crate::check::linear::Drop) -> Self {
+        Self {
+            slot: drop.slot,
+            moved: drop.moved.clone(),
+            holds_resource: drop.holds_resource,
+        }
+    }
 }
 
 /// `fn main()` of a program already compiled, which a caller runs on many inputs without compiling it again.

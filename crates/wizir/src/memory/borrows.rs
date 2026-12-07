@@ -1,9 +1,9 @@
-use crate::vm::code::{
+use crate::code::{
     Body, BodyId, Callee, DictionaryCallDecl, Effects, Mode as OperandMode, Op, Operand,
     OwnershipClass, Reg, Tables, Writeback, local_operand,
 };
 #[cfg(debug_assertions)]
-use crate::vm::memory::invariants;
+use crate::memory::invariants;
 
 use super::liveness::{Flow, body_flows};
 use super::releases::in_range;

@@ -3,104 +3,58 @@ use crate::ast::{
 };
 use crate::numeric::IntKind;
 
-/// A declared type in its canonical ABI form.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Wit {
-    Bool,
-    Int(IntKind),
-    F32,
-    F64,
-    Float,
-    Text,
-    Bytes,
-    Unit,
-    List(Box<Self>),
-    Option(Box<Self>),
-    Result(Box<Self>, Box<Self>),
-    Tuple(Vec<Self>),
-    Own(String),
-    Borrow(String),
-}
+pub use wizir::foreign::declaration::{Declaration, Function, Resource, Wit};
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Function {
-    /// Where the declaration writes it among its members.
-    pub member: usize,
-    pub name: String,
-    pub params: Vec<Wit>,
-    pub result: Wit,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Resource {
-    pub member: usize,
-    pub name: String,
-    pub methods: Vec<Function>,
-}
-
-/// What a `component` item declares, in the form the artifact is checked against.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Declaration {
-    pub name: String,
-    pub artifact: String,
-    pub world: String,
-    pub imports: Vec<Function>,
-    pub functions: Vec<Function>,
-    pub resources: Vec<Resource>,
-}
-
-impl Declaration {
-    /// `None` for a binding, and for a declaration with a type that has no canonical form, which the checker already refused.
-    pub fn read(def: &ForeignDef, module: &Module) -> Option<Self> {
-        if def.kind != ForeignKind::Component {
-            return None;
-        }
-        let world = def
-            .clauses
-            .iter()
-            .find(|clause| clause.key.text == "world")
-            .and_then(|clause| clause.words.first())?
-            .text
-            .clone();
-        let resources: Vec<&str> = def
-            .members
-            .iter()
-            .filter(|member| member.kind == MemberKind::Resource)
-            .map(|member| member.name.text.as_str())
-            .collect();
-        let mut declaration = Self {
-            name: def.name.text.clone(),
-            artifact: def.origin.text.clone(),
-            world,
-            imports: Vec::new(),
-            functions: Vec::new(),
-            resources: Vec::new(),
-        };
-        for (at, member) in def.members.iter().enumerate() {
-            match member.kind {
-                MemberKind::Import => declaration
-                    .imports
-                    .push(function(at, member, module, &resources)?),
-                MemberKind::Fn => declaration
-                    .functions
-                    .push(function(at, member, module, &resources)?),
-                MemberKind::Resource => {
-                    let methods = member
-                        .methods
-                        .iter()
-                        .enumerate()
-                        .map(|(index, method)| function(index, method, module, &resources))
-                        .collect::<Option<_>>()?;
-                    declaration.resources.push(Resource {
-                        member: at,
-                        name: member.name.text.clone(),
-                        methods,
-                    });
-                }
+/// `None` for a binding, and for a declaration with a type that has no canonical form, which the checker already refused.
+pub fn read(def: &ForeignDef, module: &Module) -> Option<Declaration> {
+    if def.kind != ForeignKind::Component {
+        return None;
+    }
+    let world = def
+        .clauses
+        .iter()
+        .find(|clause| clause.key.text == "world")
+        .and_then(|clause| clause.words.first())?
+        .text
+        .clone();
+    let resources: Vec<&str> = def
+        .members
+        .iter()
+        .filter(|member| member.kind == MemberKind::Resource)
+        .map(|member| member.name.text.as_str())
+        .collect();
+    let mut declaration = Declaration {
+        name: def.name.text.clone(),
+        artifact: def.origin.text.clone(),
+        world,
+        imports: Vec::new(),
+        functions: Vec::new(),
+        resources: Vec::new(),
+    };
+    for (at, member) in def.members.iter().enumerate() {
+        match member.kind {
+            MemberKind::Import => declaration
+                .imports
+                .push(function(at, member, module, &resources)?),
+            MemberKind::Fn => declaration
+                .functions
+                .push(function(at, member, module, &resources)?),
+            MemberKind::Resource => {
+                let methods = member
+                    .methods
+                    .iter()
+                    .enumerate()
+                    .map(|(index, method)| function(index, method, module, &resources))
+                    .collect::<Option<_>>()?;
+                declaration.resources.push(Resource {
+                    member: at,
+                    name: member.name.text.clone(),
+                    methods,
+                });
             }
         }
-        Some(declaration)
     }
+    Some(declaration)
 }
 
 fn function(

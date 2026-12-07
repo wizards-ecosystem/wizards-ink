@@ -698,7 +698,14 @@ struct EntryDemands {
     after_captures: bool,
 }
 
-impl ScalarType {
+/// A scalar's slot tag in native state, and the value a slot of that tag holds.
+trait SlotTag: Sized {
+    fn tag(self) -> i64;
+    fn from_tag(tag: i64) -> Option<Self>;
+    fn decode(self, value: i64) -> NativeValue;
+}
+
+impl SlotTag for ScalarType {
     fn tag(self) -> i64 {
         match self {
             Self::Int => SLOT_INT,

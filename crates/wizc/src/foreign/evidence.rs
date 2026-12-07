@@ -4,41 +4,14 @@ use std::fmt::Write as _;
 use crate::ast::{ForeignDef, ForeignKind, Item, MemberKind};
 use crate::project::ModuleData;
 
-/// What is checked about a reach, from the weakest claim to the strongest hazard (ADR-0197).
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum EvidenceClass {
-    Checked,
-    ComponentEnforced,
-    TrustedNative,
-    OpaqueNative,
-}
+pub use wizir::foreign::evidence::EvidenceClass;
 
-impl EvidenceClass {
-    pub const ALL: [Self; 4] = [
-        Self::Checked,
-        Self::ComponentEnforced,
-        Self::TrustedNative,
-        Self::OpaqueNative,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Checked => "checked",
-            Self::ComponentEnforced => "component-enforced",
-            Self::TrustedNative => "trusted-native",
-            Self::OpaqueNative => "opaque-native",
-        }
-    }
-
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|class| class.name() == name)
-    }
-}
-
-impl serde::Serialize for EvidenceClass {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.name())
-    }
+/// An optional class as every report shows it: its name.
+pub fn optional<S: serde::Serializer>(
+    class: &Option<EvidenceClass>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&class.map(EvidenceClass::name), serializer)
 }
 
 /// A binding function, a component export or a method of a component resource, named by where its declaration is written.

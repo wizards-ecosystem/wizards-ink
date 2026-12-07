@@ -91,6 +91,22 @@ macro_rules! binary {
     };
 }
 
+mod failures;
+mod program;
+
+pub use crate::run_world::BuiltinDeclaration;
+pub use crate::{binary, constant, instructions, local_operand, local_place, operand, unary};
+pub use failures::{
+    FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSite,
+    FailureSiteId, FailureSiteKind, can_raise_host_error, can_reach_resource_limit,
+    cleanup_boundaries, is_panic_boundary,
+};
+#[cfg(not(target_family = "wasm"))]
+pub use program::{BindingSite, ComponentSite};
+pub use program::{
+    Body, CaptureDecl, CaptureStorage, Decomposition, Number, Program, ScalarType, shadow_in,
+};
+
 use crate::ids::{BuiltinId, ConstId, EnumId, FnId, StructId};
 use crate::numeric::{NumKind, NumOp};
 use crate::span::Span;

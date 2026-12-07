@@ -2,8 +2,12 @@ use crate::ast::{
     ClauseWord, ForeignDef, ForeignKind, MemberKind, Module, Param, TypeId, TypeRefKind,
 };
 use crate::foreign::contract::{param_name, validate};
-use crate::foreign::evidence::{EvidenceClass, binding_class};
+use crate::foreign::evidence::binding_class;
 use crate::numeric::IntKind;
+
+pub use wizir::foreign::binding::{
+    Affinity, Binding, Callback, Cross, Function, Resource, Returns, Scalar,
+};
 
 /// A `resource Name cleanup "symbol"` header clause, optionally ending `transfer yes`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,116 +49,45 @@ fn word(words: &[ClauseWord], at: usize) -> &str {
     words.get(at).map_or("", |word| word.text.as_str())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Affinity {
-    Any,
-    Loader,
-}
-
-/// A number or flag in the table's classes: an integer of a declared width, or a float.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Scalar {
-    Bool,
-    Int(IntKind),
-    Float,
-    F32,
-    F64,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Callback {
-    pub params: Vec<Scalar>,
-    pub result: Option<Scalar>,
-    pub abort: i64,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Cross {
-    Scalar(Scalar),
-    View { writable: bool },
-    Text,
-    Handle,
-    Callback(Callback),
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Returns {
-    Value(Option<Scalar>),
-    Status,
-    SizeOrError,
-    Handle,
-    NullableHandle,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Function {
-    pub name: String,
-    pub symbol: String,
-    pub params: Vec<Cross>,
-    pub returns: Returns,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Resource {
-    pub name: String,
-    pub cleanup: String,
-    pub transfer: bool,
-}
-
-/// What a `binding` item declares, in the form the runtime calls through.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Binding {
-    pub name: String,
-    pub library: String,
-    pub class: EvidenceClass,
-    pub affinity: Affinity,
-    pub twin: Option<String>,
-    pub resources: Vec<Resource>,
-    /// One for each member of the item, in order.
-    pub functions: Vec<Function>,
-}
-
-impl Binding {
-    /// `None` for a component and for a binding the checker refused, which no wrapper is made for.
-    pub fn read(def: &ForeignDef, module: &Module) -> Option<Self> {
-        if def.kind != ForeignKind::Binding
-            || !validate(def, module).is_empty()
-            || def
-                .members
-                .iter()
-                .any(|member| member.kind != MemberKind::Fn)
-        {
-            return None;
-        }
-        let resources: Vec<Resource> = def
-            .resources()
-            .map(|clause| Resource {
-                name: clause.name.to_string(),
-                cleanup: clause.cleanup.to_string(),
-                transfer: clause.transfer,
-            })
-            .collect();
-        let names: Vec<&str> = resources.iter().map(|r| r.name.as_str()).collect();
-        let functions = def
+/// `None` for a component and for a binding the checker refused, which no wrapper is made for.
+pub fn read(def: &ForeignDef, module: &Module) -> Option<Binding> {
+    if def.kind != ForeignKind::Binding
+        || !validate(def, module).is_empty()
+        || def
             .members
             .iter()
-            .map(|member| function(member, module, &names))
-            .collect::<Option<_>>()?;
-        Some(Self {
-            name: def.name.text.clone(),
-            library: def.origin.text.clone(),
-            class: binding_class(def),
-            affinity: match def.header("affinity")? {
-                "loader" => Affinity::Loader,
-                _ => Affinity::Any,
-            },
-            twin: Some(def.header("twin")?)
-                .filter(|twin| *twin != "none")
-                .map(str::to_string),
-            resources,
-            functions,
-        })
+            .any(|member| member.kind != MemberKind::Fn)
+    {
+        return None;
     }
+    let resources: Vec<Resource> = def
+        .resources()
+        .map(|clause| Resource {
+            name: clause.name.to_string(),
+            cleanup: clause.cleanup.to_string(),
+            transfer: clause.transfer,
+        })
+        .collect();
+    let names: Vec<&str> = resources.iter().map(|r| r.name.as_str()).collect();
+    let functions = def
+        .members
+        .iter()
+        .map(|member| function(member, module, &names))
+        .collect::<Option<_>>()?;
+    Some(Binding {
+        name: def.name.text.clone(),
+        library: def.origin.text.clone(),
+        class: binding_class(def),
+        affinity: match def.header("affinity")? {
+            "loader" => Affinity::Loader,
+            _ => Affinity::Any,
+        },
+        twin: Some(def.header("twin")?)
+            .filter(|twin| *twin != "none")
+            .map(str::to_string),
+        resources,
+        functions,
+    })
 }
 
 fn function(

@@ -3,7 +3,6 @@ pub mod eval;
 mod failure;
 pub(super) mod heap;
 mod key;
-mod run_world;
 pub mod value;
 
 use std::fmt::{self, Write as _};
@@ -11,7 +10,8 @@ use std::io::Write;
 
 use crate::ast;
 use crate::authority::Launch;
-use crate::check::types::{FnId, ModuleId, StructId};
+use crate::check::types::{BuiltinId, FnId, ModuleId, StructId};
+use crate::check::world::World;
 use crate::check::{Checked, MainAbi, MainEntry};
 use crate::execution::{
     ConfigurationError, ExecutionProfile, FailureCause, FailureSite, ResourceLimit,
@@ -19,9 +19,9 @@ use crate::execution::{
 use crate::span::Span;
 
 use eval::{Interp, Signal};
-pub(crate) use run_world::BuiltinDeclaration;
-pub use run_world::{RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 use value::{Value, WzList};
+pub(crate) use wizir::run_world::BuiltinDeclaration;
+pub use wizir::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 
 /// What the tree-walker says when it meets something only the VM implements.
 pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM";
@@ -60,6 +60,16 @@ pub enum ExecutionError {
     },
 }
 
+impl From<wizir::verify::InvalidBytecode> for ExecutionError {
+    fn from(error: wizir::verify::InvalidBytecode) -> Self {
+        Self::InvalidBytecode {
+            body: error.body,
+            pc: error.pc,
+            invariant: error.invariant,
+        }
+    }
+}
+
 impl From<ConfigurationError> for ExecutionError {
     fn from(error: ConfigurationError) -> Self {
         Self::Configuration(error)
@@ -93,16 +103,14 @@ impl fmt::Display for ExecutionError {
                 formatter.write_str("the bytecode program belongs to a different check")
             }
             Self::Image(reason) => write!(formatter, "the compiled program has no image: {reason}"),
-            Self::InvalidBytecode { body, pc, invariant } => {
-                formatter.write_str("internal bytecode invariant failed")?;
-                if let Some(body) = body {
-                    write!(formatter, " in body {body}")?;
-                }
-                if let Some(pc) = pc {
-                    write!(formatter, " at instruction {pc}")?;
-                }
-                write!(formatter, ": {invariant}")
-            }
+            Self::InvalidBytecode { body, pc, invariant } => fmt::Display::fmt(
+                &wizir::verify::InvalidBytecode {
+                    body: *body,
+                    pc: *pc,
+                    invariant,
+                },
+                formatter,
+            ),
         }
     }
 }
@@ -333,7 +341,7 @@ pub fn run_main_with_profile(
     });
     main_outcome(
         result,
-        &RunWorld::of(&checked.world),
+        &run_world(&checked.world),
         units,
         driver,
         main.function,
@@ -521,96 +529,143 @@ impl Locate for [ModuleUnit<'_>] {
     }
 }
 
-/// The text of every module, so a running program can render where a failure was.
-#[derive(Debug, Default)]
-pub struct Locations(Vec<Located>);
-
-#[derive(Debug)]
-struct Located {
-    path: String,
-    source: String,
+/// Each module shown by a path that does not depend on where the project is checked out:
+/// a relative path as given, an absolute one relative to the entry's project, and a module
+/// outside that project by its package-qualified name.
+pub(crate) fn locations(units: &[ModuleUnit<'_>], entry: usize) -> Locations {
+    let root = units
+        .get(entry)
+        .map(|unit| std::path::Path::new(&unit.path))
+        .filter(|path| path.is_absolute())
+        .and_then(std::path::Path::parent)
+        .map(|directory| {
+            let package = ["src", "tests"]
+                .iter()
+                .any(|name| directory.file_name().is_some_and(|file| file == *name));
+            match directory.parent() {
+                Some(root) if package => root,
+                _ => directory,
+            }
+        });
+    let shown = |unit: &ModuleUnit<'_>| {
+        let path = std::path::Path::new(&unit.path);
+        if !path.is_absolute() {
+            return unit.path.clone();
+        }
+        match root.and_then(|root| path.strip_prefix(root).ok()) {
+            Some(inside) => inside
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/"),
+            None => unit.name.clone(),
+        }
+    };
+    Locations::from_parts(
+        units
+            .iter()
+            .map(|unit| (shown(unit), unit.source.to_string()))
+            .collect(),
+    )
 }
 
-impl Locations {
-    pub(crate) fn from_parts(parts: Vec<(String, String)>) -> Self {
-        Self(
-            parts
-                .into_iter()
-                .map(|(path, source)| Located { path, source })
-                .collect(),
-        )
-    }
+/// The world for code whose builtin ids are the world's.
+pub(crate) fn run_world(world: &World) -> RunWorld {
+    compiled_world(
+        world,
+        (0..world.builtins.len() as u32)
+            .map(|index| BuiltinDeclaration {
+                id: BuiltinId(index),
+                row: world.builtin(BuiltinId(index)).written,
+            })
+            .collect(),
+        world.fns.iter().map(run_fn).collect(),
+    )
+}
 
-    /// Each module's shown path and source, in module order.
-    pub(crate) fn parts(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0
+/// The world of a compiled program: its builtins and its functions, each a checked function.
+pub(crate) fn compiled_world(
+    world: &World,
+    builtins: Vec<BuiltinDeclaration>,
+    fns: Vec<RunFn>,
+) -> RunWorld {
+    let mut run = RunWorld {
+        modules: world
+            .modules
             .iter()
-            .map(|located| (located.path.as_str(), located.source.as_str()))
-    }
+            .map(|module| module.name.clone())
+            .collect(),
+        structs: world
+            .structs
+            .iter()
+            .map(|info| RunStruct {
+                name: info.name.clone(),
+                fields: info.fields.iter().map(|(name, _)| name.clone()).collect(),
+                close: if info.resource { info.close } else { None },
+            })
+            .collect(),
+        enums: world
+            .enums
+            .iter()
+            .map(|info| RunEnum {
+                name: info.name.clone(),
+                variants: info.variants.iter().map(|(name, _)| name.clone()).collect(),
+                labels: info.labels.clone(),
+            })
+            .collect(),
+        fns,
+        builtins,
+        range: world.range,
+        caps: world.caps,
+        utf8_error: world.utf8_error,
+        option: world.option,
+        result: world.result,
+        parse_error: world.parse_error,
+        fs_error: world.fs_error,
+        desc: world.desc,
+        fault_kind: world.fault_kind,
+        domains: world.domains.map(|domains| RunDomains {
+            arena: domains.arena,
+            graph: domains.graph,
+        }),
+        fn_sites: std::collections::HashMap::new(),
+    };
+    assert!(
+        run.index_sites(),
+        "the checker gives every function its own site"
+    );
+    run
+}
 
-    pub(crate) fn len(&self) -> usize {
-        self.0.len()
+pub(crate) fn run_fn(info: &crate::check::world::FnInfo) -> RunFn {
+    RunFn {
+        name: info.name.clone(),
+        module: info.module,
+        site: info.site,
+        span: info.span,
     }
+}
 
-    /// Whether rendering `span` of `module` lands on a character of its source.
-    pub(crate) fn locatable(&self, module: ModuleId, span: Span) -> bool {
-        (module.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
-            .and_then(|index| self.0.get(index))
-            .is_some_and(|located| located.source.is_char_boundary(span.start as usize))
-    }
-
-    /// Each module shown by a path that does not depend on where the project is checked out:
-    /// a relative path as given, an absolute one relative to the entry's project, and a module
-    /// outside that project by its package-qualified name.
-    pub(crate) fn of(units: &[ModuleUnit<'_>], entry: usize) -> Self {
-        let root = units
-            .get(entry)
-            .map(|unit| std::path::Path::new(&unit.path))
-            .filter(|path| path.is_absolute())
-            .and_then(std::path::Path::parent)
-            .map(|directory| {
-                let package = ["src", "tests"]
-                    .iter()
-                    .any(|name| directory.file_name().is_some_and(|file| file == *name));
-                match directory.parent() {
-                    Some(root) if package => root,
-                    _ => directory,
-                }
-            });
-        let shown = |unit: &ModuleUnit<'_>| {
-            let path = std::path::Path::new(&unit.path);
-            if !path.is_absolute() {
-                return unit.path.clone();
-            }
-            match root.and_then(|root| path.strip_prefix(root).ok()) {
-                Some(inside) => inside
-                    .components()
-                    .map(|part| part.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/"),
-                None => unit.name.clone(),
-            }
-        };
-        Self(
-            units
-                .iter()
-                .map(|unit| Located {
-                    path: shown(unit),
-                    source: unit.source.to_string(),
-                })
-                .collect(),
-        )
-    }
+pub(crate) fn domain_layout(world: &RunWorld) -> Option<heap::DomainLayout> {
+    let arena = world.domains?.arena;
+    let values = world
+        .structs
+        .get(arena.0 as usize)?
+        .fields
+        .iter()
+        .position(|field| field == "values")?;
+    Some(heap::DomainLayout {
+        arena: arena.0,
+        values,
+    })
 }
 
 impl Locate for Locations {
     fn locate(&self, module: ModuleId, span: Span) -> String {
-        let located = self
-            .0
-            .get(module.0 as usize - crate::check::world::STD_MODULES)
+        let (path, source) = self
+            .module(module)
             .expect("every module the checker saw is in the program's locations");
-        position(&located.path, &located.source, span.start as usize)
+        position(path, source, span.start as usize)
     }
 }
 

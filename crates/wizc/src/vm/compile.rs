@@ -527,7 +527,7 @@ fn compile_validated(
     let image = crate::vm::image::encode(&program)
         .map_err(|error| ExecutionError::Image(error.to_string()))?;
     let mut program = crate::vm::image::decode(&image).map_err(|error| match error {
-        crate::vm::image::ImageError::Unverified(error) => error,
+        crate::vm::image::ImageError::Unverified(error) => error.into(),
         error => ExecutionError::Image(error.to_string()),
     })?;
     program.checked_identity = Some(std::sync::Arc::clone(checked.execution_identity()));
@@ -622,13 +622,13 @@ fn new_compiler<'checked>(
             paths: vec![Vec::new()],
             enum_variant_arities: enum_variant_arities(checked)?,
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
-            world: crate::interp::RunWorld::compiled(&checked.world, Vec::new(), Vec::new()),
+            world: crate::interp::compiled_world(&checked.world, Vec::new(), Vec::new()),
             entry_effects: crate::authority::granted(checked),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
             #[cfg(not(target_family = "wasm"))]
             bindings: binding_sites(units),
-            locations: crate::interp::Locations::of(
+            locations: crate::interp::locations(
                 units,
                 checked.entry.0 as usize - crate::check::world::STD_MODULES,
             ),
@@ -657,8 +657,7 @@ fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> 
             let crate::ast::Item::Foreign(def) = def else {
                 continue;
             };
-            if let Some(declaration) = crate::foreign::declaration::Declaration::read(def, unit.ast)
-            {
+            if let Some(declaration) = crate::foreign::declaration::read(def, unit.ast) {
                 sites.push(super::code::ComponentSite {
                     module: crate::check::types::ModuleId(
                         (index + crate::check::world::STD_MODULES) as u32,
@@ -680,7 +679,7 @@ fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::BindingSite> {
             let crate::ast::Item::Foreign(def) = def else {
                 continue;
             };
-            if let Some(binding) = crate::foreign::binding::Binding::read(def, unit.ast) {
+            if let Some(binding) = crate::foreign::binding::read(def, unit.ast) {
                 sites.push(super::code::BindingSite {
                     module: crate::check::types::ModuleId(
                         (index + crate::check::world::STD_MODULES) as u32,

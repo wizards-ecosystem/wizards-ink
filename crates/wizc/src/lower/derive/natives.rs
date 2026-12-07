@@ -5,7 +5,7 @@ use crate::ast::{
     TypeId, TypeRefKind, UsesClause,
 };
 use crate::compiler_control::CompilerError;
-use crate::foreign::binding::{Binding, Function as Contract, Returns};
+use crate::foreign::binding::{self, Binding, Function as Contract, Returns};
 use crate::foreign::contract::{Spliced, SplicedMember, param_name};
 
 use super::tree::{Function, Tree};
@@ -21,7 +21,7 @@ pub(super) fn build(tree: &mut Tree<'_, '_, '_, '_>) -> Result<(), CompilerError
             continue;
         }
         let module = tree.module();
-        let (Some(binding), Some(words)) = (Binding::read(def, module), Spliced::read(def, module))
+        let (Some(binding), Some(words)) = (binding::read(def, module), Spliced::read(def, module))
         else {
             continue;
         };

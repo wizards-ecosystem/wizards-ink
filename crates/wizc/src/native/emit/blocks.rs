@@ -7,6 +7,7 @@ use crate::interp::heap::{
     BLOCK_VARIANT, BLOCK_WORD,
 };
 use crate::interp::value::{Block, VALUE_PAYLOAD, VALUE_SIZE, value_kind};
+use crate::native::SlotTag;
 use crate::native::aggregates::Shape;
 use crate::native::calls::emit_tag_in;
 use crate::native::dataflow::unique_reaching_assignment;

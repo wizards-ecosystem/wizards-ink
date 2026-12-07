@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::vm::code::{Access, Mode, Place, Writeback, local_operand, operand};
+use crate::code::{Access, Mode, Place, Writeback, local_operand, operand};
 
-use super::{Callee, CaptureSrc, CodeLocation, ExecutionError, Op, Program, Proj, Reg, Root};
+use super::{Callee, CaptureSrc, CodeLocation, InvalidBytecode, Op, Program, Proj, Reg, Root};
 
 const HOLE: &str = "a place read does not reach an unfilled hole";
 const CURSOR: &str = "a consuming iteration takes only elements past its cursor";
@@ -107,7 +107,7 @@ impl Places {
         changed
     }
 
-    pub(super) fn read_local(&self, reg: Reg, site: CodeLocation) -> Result<(), ExecutionError> {
+    pub(super) fn read_local(&self, reg: Reg, site: CodeLocation) -> Result<(), InvalidBytecode> {
         self.read(Owner::Local(reg), site)
     }
 
@@ -115,7 +115,7 @@ impl Places {
         &self,
         slots: &Slots<'_>,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         site.require(
             self.owners.keys().all(|owner| match *owner {
                 Owner::Local(reg) => !(slots.may_cell)(reg),
@@ -135,7 +135,7 @@ impl Places {
         op: Op,
         site: CodeLocation,
         slots: &Slots<'_>,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         if self.owners.is_empty() && !opens_hole(op) {
             return Ok(());
         }
@@ -315,7 +315,7 @@ impl Places {
         });
     }
 
-    fn read(&self, owner: Owner, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn read(&self, owner: Owner, site: CodeLocation) -> Result<(), InvalidBytecode> {
         site.require(!self.owners.contains_key(&owner), HOLE)
     }
 
@@ -340,7 +340,7 @@ impl Places {
         self.changed(reg);
     }
 
-    fn shallow(&self, owner: Owner, site: CodeLocation) -> Result<(), ExecutionError> {
+    fn shallow(&self, owner: Owner, site: CodeLocation) -> Result<(), InvalidBytecode> {
         site.require(
             self.owners
                 .get(&owner)
@@ -362,7 +362,7 @@ impl Places {
         program: &Program,
         path: u32,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         for &proj in &program.paths[path as usize] {
             match proj {
                 Proj::Field(_) => {}
@@ -379,7 +379,7 @@ impl Places {
         owner: Owner,
         access: Vec<Step>,
         site: CodeLocation,
-    ) -> Result<Holes, ExecutionError> {
+    ) -> Result<Holes, InvalidBytecode> {
         let taken = self.project(owner, &access, site)?;
         let holes = self.owners.entry(owner).or_default();
         holes
@@ -403,7 +403,7 @@ impl Places {
         owner: Owner,
         access: &[Step],
         site: CodeLocation,
-    ) -> Result<Holes, ExecutionError> {
+    ) -> Result<Holes, InvalidBytecode> {
         let mut projected = Holes::default();
         let Some(holes) = self.owners.get(&owner) else {
             return Ok(projected);
@@ -428,7 +428,7 @@ impl Places {
         collection: Reg,
         cursor: Reg,
         site: CodeLocation,
-    ) -> Result<Holes, ExecutionError> {
+    ) -> Result<Holes, InvalidBytecode> {
         let owner = Owner::Local(collection);
         let mut taken = Holes::default();
         if let Some(holes) = self.owners.get(&owner) {
@@ -467,7 +467,7 @@ impl Places {
         capture: CaptureSrc,
         site: CodeLocation,
         slots: &Slots<'_>,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         match capture {
             CaptureSrc::Shared(Root::Local(reg))
             | CaptureSrc::Boxed(Root::Local(reg))
@@ -494,7 +494,7 @@ impl Places {
         path: &[Proj],
         holes: Holes,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         self.write(root.into(), &steps(path), holes, site)?;
         self.root_changed(root);
         Ok(())
@@ -508,7 +508,7 @@ impl Places {
         start: Reg,
         count: u32,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         for writeback in writebacks {
             let place = writeback.source.place;
             self.operands(program, place.path, site)?;
@@ -538,7 +538,7 @@ impl Places {
         access: &[Step],
         nested: Holes,
         site: CodeLocation,
-    ) -> Result<(), ExecutionError> {
+    ) -> Result<(), InvalidBytecode> {
         if let Some(holes) = self.owners.get_mut(&owner) {
             for hole in &holes.paths {
                 site.require(!matches!(relation(access, hole), Relation::Inside), HOLE)?;
@@ -644,7 +644,7 @@ fn project_paths(
     access: &[Step],
     projected: &mut Holes,
     site: CodeLocation,
-) -> Result<(), ExecutionError> {
+) -> Result<(), InvalidBytecode> {
     for hole in &holes.paths {
         match relation(access, hole) {
             Relation::Disjoint => {}

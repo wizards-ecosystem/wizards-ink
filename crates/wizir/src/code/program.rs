@@ -1,31 +1,17 @@
 //! The bytecode: a register machine whose arithmetic opcodes are chosen from the checked type.
 
-mod failures;
-
-pub use failures::{
-    FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSiteId,
-    FailureSiteKind,
-};
-pub(super) use failures::{
-    can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
-};
-pub(crate) use wizir::code::{Access, Effects, Need, Tables, call_window, resume_plan};
-pub use wizir::code::{
-    BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode,
-    Numeric, Op, Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Proj, Reg, Root,
-    Writeback,
-};
-pub(crate) use wizir::{
-    binary, constant, instructions, local_operand, local_place, operand, unary,
-};
-
 use std::sync::Arc;
 
-use crate::ast::{ClosureId, FormatSpec};
-use crate::check::types::{FnId, ModuleId, StructId};
-pub(crate) use crate::interp::BuiltinDeclaration;
+use crate::expr::FormatSpec;
+use crate::ids::{ClosureId, FnId, MainEntry, ModuleId, StructId};
 use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, RawFloat};
+use crate::run_world::{Locations, RunWorld};
 use crate::span::Span;
+
+use super::{
+    BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupPlan, DictionaryCallDecl, FailureMetadata,
+    Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Tables, Writeback, call_window,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScalarType {
@@ -46,16 +32,6 @@ impl ScalarType {
             NumKind::Int(kind) if kind.bits() <= 64 => Some(Self::Fixed(kind)),
             NumKind::Int(_) => None,
             NumKind::Raw(kind) => Some(Self::Raw(kind)),
-        }
-    }
-}
-
-impl From<&crate::check::linear::Drop> for CleanupDrop {
-    fn from(drop: &crate::check::linear::Drop) -> Self {
-        Self {
-            slot: drop.slot,
-            moved: drop.moved.clone(),
-            holds_resource: drop.holds_resource,
         }
     }
 }
@@ -83,7 +59,7 @@ pub struct Decomposition {
 }
 
 impl Decomposition {
-    pub(crate) fn product(&self) -> OwnershipClass {
+    pub fn product(&self) -> OwnershipClass {
         self.fields
             .iter()
             .copied()
@@ -155,21 +131,21 @@ pub struct Body {
 }
 
 impl Body {
-    pub(crate) fn param_count(&self) -> u32 {
+    pub fn param_count(&self) -> u32 {
         self.params.len() as u32
     }
 
     /// A shadow is an optional owner: it holds a copy only when the run-time test filled it.
-    pub(crate) fn is_shadow(&self, reg: Reg) -> bool {
+    pub fn is_shadow(&self, reg: Reg) -> bool {
         (self.shadow_start..self.shadow_end).contains(&reg)
     }
 
     /// The shadow that keeps `reg`'s binding to its block's end, when it has one.
-    pub(crate) fn shadow_of(&self, reg: Reg) -> Option<Reg> {
+    pub fn shadow_of(&self, reg: Reg) -> Option<Reg> {
         shadow_in(&self.shadows, reg)
     }
 
-    pub(crate) fn has_linear(&self) -> bool {
+    pub fn has_linear(&self) -> bool {
         self.params.iter().any(|param| param.ownership.is_linear())
             || self
                 .captures
@@ -179,7 +155,7 @@ impl Body {
     }
 }
 
-pub(crate) fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
+pub fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
     shadows
         .get(reg as usize)
         .copied()
@@ -188,55 +164,55 @@ pub(crate) fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
 
 #[derive(Debug)]
 pub struct Program {
-    pub(crate) bodies: Vec<Body>,
-    pub(crate) decompositions: Vec<Decomposition>,
-    pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
-    pub(crate) bound_calls: Vec<BoundCallDecl>,
+    pub bodies: Vec<Body>,
+    pub decompositions: Vec<Decomposition>,
+    pub dictionary_calls: Vec<DictionaryCallDecl>,
+    pub bound_calls: Vec<BoundCallDecl>,
     /// Each conformance's position among its interface's conformances, the index of its arm.
-    pub(crate) conformance_slots: Vec<u32>,
-    pub(crate) enum_variant_arities: Vec<Vec<u32>>,
-    pub(crate) fns: Vec<BodyId>,
-    pub(crate) tests: Vec<BodyId>,
-    pub(crate) consts: Vec<BodyId>,
-    pub(crate) strings: Vec<String>,
-    pub(crate) numbers: Vec<Number>,
-    pub(crate) specs: Vec<FormatSpec>,
-    pub(crate) paths: Vec<Vec<Proj>>,
-    pub(crate) captures: Vec<Vec<CaptureSrc>>,
-    pub(crate) writebacks: Vec<Vec<Writeback>>,
-    pub(crate) cleanups: Vec<CleanupPlan>,
+    pub conformance_slots: Vec<u32>,
+    pub enum_variant_arities: Vec<Vec<u32>>,
+    pub fns: Vec<BodyId>,
+    pub tests: Vec<BodyId>,
+    pub consts: Vec<BodyId>,
+    pub strings: Vec<String>,
+    pub numbers: Vec<Number>,
+    pub specs: Vec<FormatSpec>,
+    pub paths: Vec<Vec<Proj>>,
+    pub captures: Vec<Vec<CaptureSrc>>,
+    pub writebacks: Vec<Vec<Writeback>>,
+    pub cleanups: Vec<CleanupPlan>,
     /// Closure site to body, so calling a closure value finds its code.
-    pub(crate) closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
-    pub(crate) checked_identity: Option<Arc<()>>,
-    pub(crate) world: crate::interp::RunWorld,
-    pub(crate) main: Option<crate::check::MainEntry>,
+    pub closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
+    pub checked_identity: Option<Arc<()>>,
+    pub world: RunWorld,
+    pub main: Option<MainEntry>,
     /// What the entry needs, so a launch with no narrowing flags is made from the program alone.
-    pub(crate) entry_effects: Vec<String>,
+    pub entry_effects: Vec<String>,
     /// The component declarations of every module, by module and item.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) components: Vec<ComponentSite>,
+    pub components: Vec<ComponentSite>,
     /// The binding declarations of every module, by module and item.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) bindings: Vec<BindingSite>,
-    pub(crate) locations: crate::interp::Locations,
+    pub bindings: Vec<BindingSite>,
+    pub locations: Locations,
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) identity: Arc<()>,
+    pub identity: Arc<()>,
 }
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Debug)]
-pub(crate) struct ComponentSite {
-    pub(crate) module: ModuleId,
-    pub(crate) item: u32,
-    pub(crate) declaration: Arc<crate::foreign::declaration::Declaration>,
+pub struct ComponentSite {
+    pub module: ModuleId,
+    pub item: u32,
+    pub declaration: Arc<crate::foreign::declaration::Declaration>,
 }
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(Debug)]
-pub(crate) struct BindingSite {
-    pub(crate) module: ModuleId,
-    pub(crate) item: u32,
-    pub(crate) binding: Arc<crate::foreign::binding::Binding>,
+pub struct BindingSite {
+    pub module: ModuleId,
+    pub item: u32,
+    pub binding: Arc<crate::foreign::binding::Binding>,
 }
 
 impl Program {
@@ -248,25 +224,19 @@ impl Program {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn validate_enum_variant_arities(
-        &self,
-    ) -> Result<(), crate::interp::ExecutionError> {
-        super::verify::verify_enum_variant_arities(self)
+    pub fn validate_enum_variant_arities(&self) -> Result<(), crate::verify::InvalidBytecode> {
+        crate::verify::verify_enum_variant_arities(self)
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn enum_variant_arity(
-        &self,
-        id: crate::check::types::EnumId,
-        variant: u32,
-    ) -> Option<u32> {
+    pub fn enum_variant_arity(&self, id: crate::ids::EnumId, variant: u32) -> Option<u32> {
         self.enum_variant_arities
             .get(id.0 as usize)?
             .get(variant as usize)
             .copied()
     }
 
-    pub(crate) fn function(&self, callee: Callee) -> Option<FnId> {
+    pub fn function(&self, callee: Callee) -> Option<FnId> {
         match callee {
             Callee::Fn(id) => Some(id),
             Callee::Dictionary(index) => self
@@ -277,7 +247,7 @@ impl Program {
         }
     }
 
-    pub(crate) fn tables(&self) -> Tables<'_> {
+    pub fn tables(&self) -> Tables<'_> {
         Tables {
             paths: &self.paths,
             captures: &self.captures,
@@ -288,11 +258,11 @@ impl Program {
         }
     }
 
-    pub(crate) fn call_window(&self, callee: Callee, count: u32) -> u32 {
+    pub fn call_window(&self, callee: Callee, count: u32) -> u32 {
         call_window(&self.bound_calls, &self.dictionary_calls, callee, count)
     }
 
-    pub(crate) fn call_params(&self, callee: Callee) -> Option<&[ParamDecl]> {
+    pub fn call_params(&self, callee: Callee) -> Option<&[ParamDecl]> {
         match callee {
             Callee::Fn(id) => self
                 .fn_body(id)
@@ -310,7 +280,7 @@ impl Program {
     }
 
     /// Whether a call's parameter is `read`, so its argument may be borrowed.
-    pub(super) fn reads_param(&self, callee: Callee, param: usize) -> bool {
+    pub fn reads_param(&self, callee: Callee, param: usize) -> bool {
         match callee {
             Callee::Builtin(id) => param == 0 && self.world.builtins[id.0 as usize].row.first_read,
             _ => self
@@ -320,7 +290,7 @@ impl Program {
         }
     }
 
-    pub(super) fn resolve_callee(&self, callee: Callee) -> Callee {
+    pub fn resolve_callee(&self, callee: Callee) -> Callee {
         match callee {
             Callee::Dictionary(_) => {
                 Callee::Fn(self.function(callee).expect("a verified dictionary target"))
@@ -341,31 +311,25 @@ impl Program {
         self.fns.get(id.0 as usize).copied()
     }
 
-    /// The body a closure value runs.
-    pub(super) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
+    /// The body a closure value of `site` in `module` runs.
+    pub fn closure_target(&self, module: ModuleId, site: ClosureId) -> BodyId {
         *self
             .closure_bodies
-            .get(&(closure.module.0, closure.site))
+            .get(&(module.0, site))
             .expect("a closure value's site has a body")
     }
 
     /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn callee_body(&self, callee: Callee) -> Option<BodyId> {
+    pub fn callee_body(&self, callee: Callee) -> Option<BodyId> {
         self.fns.get(self.function(callee)?.0 as usize).copied()
-    }
-
-    pub(super) fn belongs_to(&self, checked: &crate::check::Checked) -> bool {
-        self.checked_identity
-            .as_ref()
-            .is_some_and(|identity| Arc::ptr_eq(identity, checked.execution_identity()))
     }
 
     pub fn body(&self, id: BodyId) -> &Body {
         &self.bodies[id.0 as usize]
     }
 
-    pub(super) fn intern_string(&mut self, text: &str) -> u32 {
+    pub fn intern_string(&mut self, text: &str) -> u32 {
         if let Some(index) = self.strings.iter().position(|string| string == text) {
             return index as u32;
         }
@@ -373,7 +337,7 @@ impl Program {
         self.strings.len() as u32 - 1
     }
 
-    pub(super) fn intern_number(&mut self, number: Number) -> u32 {
+    pub fn intern_number(&mut self, number: Number) -> u32 {
         if let Some(index) = self.numbers.iter().position(|pooled| *pooled == number) {
             return index as u32;
         }
@@ -381,7 +345,7 @@ impl Program {
         self.numbers.len() as u32 - 1
     }
 
-    pub(super) fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
+    pub fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
         if let Some(index) = self.specs.iter().position(|pooled| *pooled == spec) {
             return index as u32;
         }
@@ -389,12 +353,12 @@ impl Program {
         self.specs.len() as u32 - 1
     }
 
-    pub(super) fn push_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
+    pub fn push_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
         self.captures.push(captures);
         self.captures.len() as u32 - 1
     }
 
-    pub(super) fn push_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
+    pub fn push_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
         if writebacks.is_empty() {
             return 0;
         }
@@ -425,10 +389,10 @@ impl Default for Program {
             cleanups: vec![CleanupPlan::EMPTY_SCOPE],
             closure_bodies: std::collections::HashMap::new(),
             checked_identity: None,
-            world: crate::interp::RunWorld::default(),
+            world: RunWorld::default(),
             main: None,
             entry_effects: Vec::new(),
-            locations: crate::interp::Locations::default(),
+            locations: Locations::default(),
             #[cfg(not(target_family = "wasm"))]
             components: Vec::new(),
             #[cfg(not(target_family = "wasm"))]

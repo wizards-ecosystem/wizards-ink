@@ -6,6 +6,7 @@ use std::rc::Rc;
 use crate::check::types::EnumId;
 use crate::execution::{CallOwnership, ExecutionProfile};
 use crate::interp::value::{BLOCK_ENUM, Block, Scalar, Value as GuestValue};
+use crate::native::SlotTag;
 use crate::vm::code::{BodyId, Reg};
 
 use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};

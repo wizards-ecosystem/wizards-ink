@@ -1,5 +1,6 @@
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
+use crate::native::SlotTag;
 use crate::native::calls::emit_tag_in;
 use crate::native::registers::NativeRegisters;
 use crate::native::{

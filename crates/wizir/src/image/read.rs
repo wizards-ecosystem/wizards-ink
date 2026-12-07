@@ -2,28 +2,28 @@ use std::collections::HashMap;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
-use wizir::language;
-
-use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId};
-use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
-use crate::check::world::{Close, STD_MODULES};
-use crate::check::{MainAbi, MainEntry};
-use crate::execution::FailureSite;
+#[cfg(not(target_family = "wasm"))]
+use crate::code::{BindingSite, ComponentSite};
+use crate::code::{
+    Body, BodyId, BoundCallDecl, BuiltinDeclaration, Callee, CaptureDecl, CaptureSrc,
+    CaptureStorage, CleanupDrop, CleanupPlan, Decomposition, DictionaryCallDecl,
+    FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSite,
+    FailureSiteId, FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass, ParamDecl,
+    ParamMode, Place, PlanKind, Program, Proj, Reg, Root, ScalarType, Writeback, instructions,
+};
+use crate::expr::{Align, FmtKind, FormatSpec};
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Returns, Scalar};
 use crate::foreign::declaration::{Declaration, Function, Resource, Wit};
 use crate::foreign::evidence::EvidenceClass;
-use crate::interp::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
-use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
-use crate::span::Span;
-#[cfg(not(target_family = "wasm"))]
-use crate::vm::code::{BindingSite, ComponentSite};
-use crate::vm::code::{
-    Body, BodyId, BoundCallDecl, BuiltinDeclaration, Callee, CaptureDecl, CaptureSrc,
-    CaptureStorage, CleanupDrop, CleanupPlan, Decomposition, DictionaryCallDecl,
-    FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSiteId,
-    FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass, ParamDecl, ParamMode,
-    Place, PlanKind, Program, Proj, Reg, Root, ScalarType, Writeback, instructions,
+use crate::ids::{
+    BuiltinId, Close, ClosureId, ConstId, EnumId, FnId, ItemId, MainAbi, MainEntry, ModuleId,
+    StructId,
 };
+use crate::language;
+use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
+use crate::prelude::STD_MODULES;
+use crate::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
+use crate::span::Span;
 
 use super::{
     Catalogue, FIRST_LEVEL, FORMAT_VERSION, ImageError, MAGIC, MAX_BODY_INSTRUCTIONS,

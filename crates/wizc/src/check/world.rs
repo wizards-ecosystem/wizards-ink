@@ -29,7 +29,6 @@ pub use conformances::{
 };
 pub use declarations::key_of;
 pub use functions::FunctionSet;
-pub(crate) use language::compiler_owned;
 pub use language::{FunctionEntry, FunctionRow, functions};
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
 pub(super) use shapes::Reach;

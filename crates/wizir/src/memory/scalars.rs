@@ -1,12 +1,12 @@
 //! Scalar copy propagation after release insertion: a register holding an immediate scalar owns
 //! nothing, so a copy through a temporary, its release, or a constant operand is a wasted dispatch.
 
-use crate::vm::code::{
+use crate::code::{
     Body, Effects, FailureMetadata, FailureSiteId, Mode as OperandMode, Op, Operand, Reg,
     ScalarType, Tables,
 };
-use crate::vm::code::{binary, constant, local_operand, local_place, unary};
-use crate::vm::verify;
+use crate::code::{binary, constant, local_operand, local_place, unary};
+use crate::verify;
 
 use super::liveness::{Flow, body_flows, solve_liveness};
 

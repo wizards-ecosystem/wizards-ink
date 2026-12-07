@@ -333,7 +333,7 @@ impl Vm<'_> {
         let Value::Closure(closure) = thunk else {
             unreachable!("`spawn` always lowers to a closure")
         };
-        let body = self.program.closure_target(&closure);
+        let body = self.program.closure_target(closure.module, closure.site);
         let captures = closure.captures.clone();
         for capture in &captures {
             match capture {

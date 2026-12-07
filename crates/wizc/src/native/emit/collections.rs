@@ -1,6 +1,7 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Type, Value, types};
 
+use crate::native::SlotTag;
 use crate::native::calls::emit_tag_in;
 use crate::native::dataflow::unique_reaching_assignment;
 use crate::native::guards::ListGuard;
