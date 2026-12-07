@@ -1411,13 +1411,13 @@ fn native_runs(
 ) -> Result<(NativeRan, Admission), String> {
     let program = vm::compile(checked, units).map_err(|error| error.to_string())?;
     let native = wizc::native::NativeProgram::compile(&program)?;
+    // The scalar helper is in the image only when `main` reaches it.
     let twice = program
         .bodies()
         .iter()
         .position(|body| body.name == "twice")
-        .map(|index| vm::code::BodyId(index as u32))
-        .ok_or_else(|| "generated program has no `twice` body".to_string())?;
-    if !native.supports(twice) {
+        .map(|index| vm::code::BodyId(index as u32));
+    if twice.is_some_and(|twice| !native.supports(twice)) {
         return Err("generated scalar helper has no complete native lowering".to_string());
     }
     let main = program
