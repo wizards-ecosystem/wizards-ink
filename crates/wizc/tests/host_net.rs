@@ -62,21 +62,6 @@ impl Shared {
     fn text(&self) -> String {
         String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
     }
-
-    fn after(&self, prefix: &str) -> String {
-        let end = Instant::now() + Duration::from_mins(1);
-        loop {
-            if let Some(rest) = self
-                .text()
-                .lines()
-                .find_map(|line| line.strip_prefix(prefix).map(str::to_string))
-            {
-                return rest;
-            }
-            assert!(Instant::now() < end, "no `{prefix}` in {:?}", self.text());
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
 }
 
 struct Run {
@@ -103,6 +88,21 @@ struct Running {
 impl Running {
     fn finish(self) -> Run {
         self.handle.join().unwrap()
+    }
+
+    // The wait ends when the program does; the long deadline only stops a program that hangs.
+    fn after(&self, prefix: &str) -> String {
+        let end = Instant::now() + Duration::from_mins(10);
+        loop {
+            let ended = self.handle.is_finished();
+            let text = self.out.text();
+            if let Some(rest) = text.lines().find_map(|line| line.strip_prefix(prefix)) {
+                return rest.to_string();
+            }
+            assert!(!ended, "the program ended with no `{prefix}` in {text:?}");
+            assert!(Instant::now() < end, "no `{prefix}` in {text:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -194,7 +194,7 @@ fn main(caps: Caps) uses io, net.listen {
 #[test]
 fn a_listener_on_port_zero_reports_its_port_and_each_connection_moves_into_a_task() {
     let running = start(ECHO, &[]);
-    let port = running.out.after("port=");
+    let port = running.after("port=");
     assert_ne!(port.trim(), "0");
     let (mut first, mut second) = (connect(&port), connect(&port));
     first.write_all(b"abcdefgh").unwrap();
@@ -366,8 +366,8 @@ fn main(caps: Caps) uses io, net.listen {
 }
 "#;
     let running = start(source, &[]);
-    let mut peer = connect(&running.out.after("port="));
-    let first: usize = running.out.after("first=").parse().unwrap();
+    let mut peer = connect(&running.after("port="));
+    let first: usize = running.after("first=").parse().unwrap();
     assert!(first < 1024 << 14, "one write took it all with no reader");
     let mut received = Vec::new();
     peer.read_to_end(&mut received).unwrap();
@@ -515,8 +515,8 @@ fn the_http_service_example_serves_greet_and_health_and_answers_bad_requests() {
     let source = SERVICE.replace("net.listen(host, 8080)", "net.listen(host, 0)");
     let flags = ["io", "secrets", "net.listen"].map(str::to_string);
     let running = start(&source, &flags);
-    let port = running.out.after("listening on :");
-    let token = running.out.after("preview token ");
+    let port = running.after("listening on :");
+    let token = running.after("preview token ");
     let get = |target: &str, header: &str| {
         exchange(
             &port,
