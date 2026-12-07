@@ -13,7 +13,11 @@ use super::storage::{
 use super::{Drop, Flow, Walk, budgeted_truncate, collect, owned_vec, push_scalar, storage};
 
 impl<'budget> Walk<'budget> {
+    /// A drop list never names a value that may have been moved: `refuse_maybe_moved` ran first.
     pub(super) fn admit_drop(&self, slot: u32, status: &Status<'budget>) -> Result<Drop> {
+        if status.ownership.maybe_at(self.budget)?.is_some() {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        }
         let moved = match &status.ownership {
             Ownership::Live { moved } => moved.copied_paths(self.budget)?,
             Ownership::Borrowed | Ownership::Held => empty_path_list(self.budget)?,
@@ -214,21 +218,23 @@ impl<'budget> Walk<'budget> {
         retire::finish(self.budget, covered, Ok(()))
     }
 
-    pub(super) fn live_drops(&self, excluded: &[u32]) -> Result<storage::DropList> {
+    pub(super) fn live_drops(&mut self, excluded: &[u32]) -> Result<storage::DropList> {
         let mut live = empty_drop_list(self.budget)?;
-        for slot in &self.block_slots {
+        for index in 0..self.block_slots.len() {
             self.budget.work(1)?;
-            if excluded.binary_search(slot).is_ok() {
+            let slot = self.block_slots[index];
+            if excluded.binary_search(&slot).is_ok() {
                 continue;
             }
-            let Some(status) = self.state.get(self.budget, *slot)? else {
+            self.refuse_maybe_moved(slot)?;
+            let Some(status) = self.state.get(self.budget, slot)? else {
                 continue;
             };
             if matches!(
                 status.ownership,
                 Ownership::Live { .. } | Ownership::Borrowed | Ownership::Held
             ) {
-                push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
+                push_drop(self.budget, &mut live, self.admit_drop(slot, status)?)?;
             }
         }
         reverse(self.budget, &mut live)?;
@@ -369,32 +375,27 @@ impl<'budget> Walk<'budget> {
             .block_starts
             .get(floor)
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-        let slots = &self.block_slots[start..];
         let mut live = empty_drop_list(self.budget)?;
         let mut covered = owned_vec(self.budget)?;
         let mut covered_capacity = 0;
         let mut own_argument = false;
-        for slot in slots {
+        for index in start..self.block_slots.len() {
             self.budget.work(1)?;
-            if excluded.binary_search(slot).is_ok() {
+            let slot = self.block_slots[index];
+            if excluded.binary_search(&slot).is_ok() {
                 continue;
             }
-            let Some(status) = self.state.get(self.budget, *slot)? else {
+            self.refuse_maybe_moved(slot)?;
+            let Some(status) = self.state.get(self.budget, slot)? else {
                 continue;
             };
-            if let Some(at) = status.ownership.maybe_at(self.budget)? {
-                retire::finish(self.budget, live, Ok(()))?;
-                retire::finish(self.budget, covered, Ok(()))?;
-                self.report_maybe_moved(*slot, at)?;
-                return owned_vec(self.budget);
-            }
             match status.ownership {
                 Ownership::Held => {}
-                Ownership::Live { .. } => own_argument |= *slot == 0 && self.closing.is_some(),
+                Ownership::Live { .. } => own_argument |= slot == 0 && self.closing.is_some(),
                 _ => continue,
             }
-            push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
-            push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
+            push_drop(self.budget, &mut live, self.admit_drop(slot, status)?)?;
+            push_scalar(self.budget, &mut covered, &mut covered_capacity, || slot)?;
         }
         if own_argument {
             retire::finish(self.budget, live, Ok(()))?;
@@ -422,20 +423,26 @@ impl<'budget> Walk<'budget> {
         Ok(covered)
     }
 
-    /// A call that never returns leaves the function, and its cleanup cannot close a value that may
-    /// have been moved.
-    pub(super) fn refuse_maybe_moved(&mut self) -> Result<()> {
-        for index in 0..self.block_slots.len() {
-            self.budget.work(1)?;
-            let slot = self.block_slots[index];
-            let Some(status) = self.state.get(self.budget, slot)? else {
-                continue;
-            };
-            if let Some(at) = status.ownership.maybe_at(self.budget)? {
-                return self.report_maybe_moved(slot, at);
-            }
+    /// A value that may have been moved can be neither used nor cleaned up, so any drop list that would
+    /// hold it refuses it once; it then counts as moved.
+    fn refuse_maybe_moved(&mut self, slot: u32) -> Result<()> {
+        let at = match self.state.get(self.budget, slot)? {
+            Some(status) => status.ownership.maybe_at(self.budget)?,
+            None => None,
+        };
+        let Some(at) = at else {
+            return Ok(());
+        };
+        self.report_maybe_moved(slot, at)?;
+        let status = self
+            .state
+            .get_mut(self.budget, slot)?
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        if let Ownership::Live { moved } = &mut status.ownership {
+            return moved.settle(self.budget);
         }
-        Ok(())
+        let next = Ownership::moved(self.budget, at)?;
+        status.replace_ownership(self.budget, next)
     }
 
     fn report_maybe_moved(&mut self, slot: u32, at: Span) -> Result<()> {
@@ -443,7 +450,8 @@ impl<'budget> Walk<'budget> {
             return self.report_fixit(
                 "resource-close-escape",
                 at,
-                "a resource's own `close` takes its argument apart on some paths only;                  on the others cleanup would hand it back to this `close`",
+                "a resource's own `close` takes its argument apart on some paths only; \
+                 on the others cleanup would hand it back to this `close`",
                 "take it apart with the resource's own constructor pattern on every path",
             );
         }

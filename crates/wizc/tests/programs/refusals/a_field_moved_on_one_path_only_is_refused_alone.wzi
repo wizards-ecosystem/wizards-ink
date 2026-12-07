@@ -36,4 +36,23 @@ pub fn whole_before_a_panic(l: Ledger, c: Bool) {
     panic("stop")
 }
 
+pub fn before_a_loop(p: Pair, c: Bool) {
+    if c {
+        close(p.a) //~ ERROR resource-not-consumed
+    }
+    close(p.b)
+    var turns = 0
+    loop {
+        turns += 1
+    }
+}
+
+pub fn before_a_while(p: Pair, c: Bool) {
+    if c {
+        close(p.a) //~ ERROR resource-not-consumed
+    }
+    close(p.b)
+    while true {}
+}
+
 fn main() {}

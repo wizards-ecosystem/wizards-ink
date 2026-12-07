@@ -341,7 +341,6 @@ impl<'budget> Walk<'budget> {
         }
         self.budget.lookup(4)?;
         if !work.flow.diverges() && self.exits(expr)? {
-            self.refuse_maybe_moved()?;
             work.flow = Flow::Diverged;
         }
         Ok(())
