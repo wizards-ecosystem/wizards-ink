@@ -7,8 +7,8 @@ use crate::ast;
 use crate::check;
 use crate::check::effects::EffectSet;
 use crate::check::traits::TraitSet;
-use crate::check::types::ModuleId;
 use crate::check::types::{self, TypeNames, WithParams};
+use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{self, BoundWitness, ParamSig, TypeDef, World};
 use crate::compiler_control::{CompilerError, publish_default};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
@@ -313,7 +313,12 @@ fn visibility(public: bool) -> &'static str {
 }
 
 fn write_structs(text: &mut String, world: &World, module: ModuleId) {
-    for info in world.structs.iter().filter(|info| info.module == module) {
+    for (index, info) in world
+        .structs
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| info.module == module)
+    {
         let names = WithParams {
             names: world,
             params: &info.generic_names,
@@ -335,11 +340,66 @@ fn write_structs(text: &mut String, world: &World, module: ModuleId) {
                 format_args!("  field {name} {}", types::display(ty, &names)),
             );
         }
+        let id = StructId(u32::try_from(index).expect("a struct id"));
+        write_holds(
+            text,
+            world,
+            |args| types::Ty::Struct(id, args),
+            &info.generic_names,
+            info.close,
+        );
+    }
+}
+
+/// What a definition can hold, how it is released, and the span of its `close`: the parameters a
+/// resource reaches through are found with every argument a parameter, and whether it always
+/// reaches one and its release with every argument an `Int`.
+fn write_holds(
+    text: &mut String,
+    world: &World,
+    instance: impl Fn(Vec<types::Ty>) -> types::Ty,
+    generic_names: &[String],
+    close: Option<world::Close>,
+) {
+    let count = u32::try_from(generic_names.len()).expect("a parameter count");
+    let ground = instance(vec![types::Ty::Int; generic_names.len()]);
+    let mut parts = Vec::new();
+    if world.holds_resource_with_bounds(&ground, &[]) {
+        parts.push("resource".to_string());
+    }
+    for param in world.cleanup_params(&instance((0..count).map(types::Ty::Param).collect())) {
+        parts.push(
+            generic_names
+                .get(param as usize)
+                .cloned()
+                .unwrap_or_else(|| param.to_string()),
+        );
+    }
+    if !parts.is_empty() {
+        line(text, format_args!("  holds {}", parts.join(", ")));
+    }
+    match world.cleanup_hold(&ground) {
+        world::CleanupHold::None => {}
+        world::CleanupHold::Tested => line(text, format_args!("  release tested")),
+        world::CleanupHold::Lexical => line(text, format_args!("  release lexical")),
+    }
+    match close {
+        Some(world::Close::Fn(id)) => {
+            let span = world.fns[id.0 as usize].span;
+            line(text, format_args!("  close {} {}", span.start, span.end));
+        }
+        Some(world::Close::Builtin(_)) => line(text, format_args!("  close built-in")),
+        None => {}
     }
 }
 
 fn write_enums(text: &mut String, world: &World, module: ModuleId) {
-    for info in world.enums.iter().filter(|info| info.module == module) {
+    for (index, info) in world
+        .enums
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| info.module == module)
+    {
         let names = WithParams {
             names: world,
             params: &info.generic_names,
@@ -370,6 +430,14 @@ fn write_enums(text: &mut String, world: &World, module: ModuleId) {
                 line(text, format_args!("  variant {name}({})", parts.join(", ")));
             }
         }
+        let id = EnumId(u32::try_from(index).expect("an enum id"));
+        write_holds(
+            text,
+            world,
+            |args| types::Ty::Enum(id, args),
+            &info.generic_names,
+            None,
+        );
     }
 }
 

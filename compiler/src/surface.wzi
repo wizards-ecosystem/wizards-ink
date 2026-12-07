@@ -2,6 +2,7 @@
 // promise to be copyable, functions sharing a name, private types in a public surface, and
 // each conformance against its interface and every other conformance.
 
+import holds
 import report
 import report.Diagnostic
 import traits
@@ -31,143 +32,8 @@ pub fn check(
     overloads(found, module, json, &out)
     public_surface(found, module, &out)
     conformances(&found, module, packages, json, &out)
-    cleanups(found, module, json, &out)
+    holds.closes(&found, module, json, &out)
     out
-}
-
-/// Each resource's `close`: one in its module that takes it by value, run by cleanup for every
-/// instance, so over exactly the resource's own parameters, with no interface bound.
-fn cleanups(found: World, module: Int, json: Int, out: inout List<Diagnostic>) {
-    var candidates = List<Function>()
-    for function in found.fns {
-        if function.module == module && function.name == "close"
-            && !(module == json && function.conformance.is_some()) {
-            candidates.push(function)
-        }
-    }
-    for index in 0..found.defs.len() {
-        let info = found.defs[index]
-        if info.kind != ResourceDef || info.module != module {
-            continue
-        }
-        let named = candidates.filter(
-            fn(close) {
-                let params = close.signature.params
-                params.len() == 1 && params[0].passing == ByValue
-                    && match found.types.kind(params[0].ty) {
-                        Nominal(def, _) => def == index
-                        _ => false
-                    }
-            },
-        )
-        match named.get(0) {
-            Some(close) => close_contract(found, info, close, &out)
-            None => {
-                let (message, help) = if candidates.len() == 0 {
-                    (
-                        "`{info.name}` is a resource, so this module needs a `close`",
-                        "write `fn close(r: {info.name})`: a `return` or a failing `try` abandons the value to it",
-                    )
-                } else {
-                    (
-                        "no `close` in this module takes a `{info.name}`",
-                        "write `fn close(r: {info.name})`: one parameter, by value; a name carries one `close` per resource",
-                    )
-                }
-                out.push(
-                    report
-                        .error("resource-without-close", info.start, info.end, message)
-                        .with_fix(report.suggest(help, [])),
-                )
-            }
-        }
-    }
-}
-
-fn close_contract(
-    found: World,
-    info: world.Def,
-    close: Function,
-    out: inout List<Diagnostic>,
-) {
-    if close.generics.witnesses.len() > 0 {
-        let message =
-            "this `close` for `{info.name}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound"
-        out.push(report.error("bounded-close", close.start, close.end, message))
-    }
-    if let Nominal(_, parts) = found.types.kind(close.signature.params[0].ty) {
-        if !takes_every_instance(found, close, info, found.types.items(parts)) {
-            let message =
-                "cleanup runs this `close` for every `{info.name}`, whatever its type arguments hold, so it takes the resource over exactly the resource's parameters, each its own and used once, asking no more than the resource's do"
-            out.push(
-                report
-                    .error("close-signature", close.name_start, close.name_end, message)
-                    .with_fix(report.suggest("write `{close_shape(info)}`", [])),
-            )
-        }
-    }
-    if info.public && !close.public {
-        out.push(
-            report
-                .error(
-                    "resource-close-private",
-                    close.start,
-                    close.end,
-                    "`{info.name}` is `pub`, so its `close` has to be too",
-                )
-                .with_fix(
-                    report.suggest(
-                        "another module can hold this resource, and needs a way to end it",
-                        [],
-                    ),
-                ),
-        )
-    }
-}
-
-fn takes_every_instance(
-    found: World,
-    close: Function,
-    info: world.Def,
-    args: List<TypeId>,
-) -> Bool {
-    if close.generics.names.len() != args.len() {
-        return false
-    }
-    var seen = List<Int>()
-    for field in 0..args.len() {
-        let index = match found.types.kind(args[field]) {
-            Generic(index) => index
-            _ => return false
-        }
-        if seen.contains(index) {
-            return false
-        }
-        seen.push(index)
-        let allowed = info.generics.bounds.get(field) ?? 0
-        let demanded = close.generics.bounds.get(index) ?? 0
-        if demanded & allowed != demanded {
-            return false
-        }
-    }
-    true
-}
-
-/// The `close` signature cleanup can run for every instance of a resource.
-fn close_shape(info: world.Def) -> String {
-    var params = List<String>()
-    for index in 0..info.generics.names.len() {
-        let bits = info.generics.bounds.get(index) ?? 0
-        let marker = if bits & world.copy == 0 { "resource " } else { "" }
-        var implied = world.copy
-        if bits & (world.ord | world.hash) != 0 {
-            implied = implied | world.eq
-        }
-        let written = world.trait_names(bits & ~implied)
-        let bound = if written.len() == 0 { "" } else { ": {written.join(" + ")}" }
-        params.push("{marker}{info.generics.names[index]}{bound}")
-    }
-    "fn close<{params.join(", ")}>(value: {info.name}<{info.generics.names.join(", ")}>)"
 }
 
 fn opaque_contracts(

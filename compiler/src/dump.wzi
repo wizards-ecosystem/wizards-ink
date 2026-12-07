@@ -1,6 +1,8 @@
 // The canonical text of what the frontend makes of a source, line for line the one stage 0 writes
 // (`wizc::syntax::dump`), so the two can be compared byte for byte.
 
+import holds
+import holds.Holds
 import lexer.Lexed
 import outline.ItemKind
 import outline.Outline
@@ -168,10 +170,12 @@ pub fn signatures(
     name: String,
     module: Int,
     found: World,
+    held: Holds,
     diagnostics: List<Diagnostic>,
 ) -> List<String> {
     var lines = ["module {name}"]
-    for def in found.defs {
+    for index in 0..found.defs.len() {
+        let def = found.defs[index]
         if def.module != module || def.kind == EnumDef {
             continue
         }
@@ -185,8 +189,10 @@ pub fn signatures(
                 "  field {field.name} {found.display(def.generics.names, field.ty)}",
             )
         }
+        lines.extend(holds.lines(found, held, index))
     }
-    for def in found.defs {
+    for index in 0..found.defs.len() {
+        let def = found.defs[index]
         if def.module != module || def.kind != EnumDef {
             continue
         }
@@ -211,6 +217,7 @@ pub fn signatures(
                 lines.push("  variant {variant.name}({parts.join(", ")})")
             }
         }
+        lines.extend(holds.lines(found, held, index))
     }
     for function in found.fns {
         if function.module != module {

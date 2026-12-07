@@ -10,6 +10,7 @@ import dump
 import format
 import format_check
 import format_check.Reading
+import holds
 import language
 import lexer
 import loader
@@ -358,6 +359,7 @@ fn declared_units(
 
 /// The signature dump of the first `shown` modules.
 fn signature_lines(d: Declaration, shown: Int) -> List<String> {
+    let held = holds.solve(d.declared.world)
     var lines = List<String>()
     for index in 0..shown {
         lines.extend(
@@ -365,6 +367,7 @@ fn signature_lines(d: Declaration, shown: Int) -> List<String> {
                 d.units[index].name,
                 d.declared.world.hosts + index,
                 d.declared.world,
+                held,
                 declaration_diagnostics(d, index),
             ),
         )
@@ -421,6 +424,7 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
     if let Err(why) = language.read(source, &found) {
         return ["language.toml:{why}"]
     }
+    holds.builtin_closes(&found)
     let owned = match bodies.owned(found) {
         Ok(owned) => owned
         Err(why) => return ["defect {why}"]

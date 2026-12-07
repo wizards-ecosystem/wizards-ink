@@ -1,0 +1,366 @@
+// What a value can hold that its cleanup answers for: a resource, reached through every field,
+// payload and collection, solved once per world as a formula over each definition's type
+// parameters, the least fixed point since a definition may hold itself; how a value that is no
+// resource is released (ADR-0209); and the `close` cleanup runs for each resource.
+
+import report
+import report.Diagnostic
+import traits
+import types.Type
+import types.TypeId
+import world
+import world.Closer
+import world.DefKind
+import world.Function
+import world.Passing
+import world.World
+
+/// Always, or when the argument of one of the listed parameters does.
+pub struct Reach {
+    always: Bool
+    params: List<Int>
+}
+
+/// How a value that is no resource is released: whenever, at its block's end only when it reaches
+/// a channel at run time, or at its block's end.
+pub enum Release {
+    Unordered
+    Tested
+    Lexical
+}
+
+/// Each definition's resource reach and release, a type parameter counted as releasing in any
+/// order: a use adds its arguments.
+pub struct Holds {
+    resources: List<Reach>
+    releases: List<Release>
+}
+
+/// Both least fixed points, found by a worklist that revisits a definition only when one it reads
+/// changed; a release only rises, at most twice, so each definition is settled a bounded number of
+/// times.
+pub fn solve(found: World) -> Holds {
+    let readers = traits.readers(found)
+    var held = Holds(
+        resources: found.defs.map(fn(_) { Reach(always: false, params: []) }),
+        releases: found.defs.map(fn(_) { Unordered }),
+    )
+    var pending = List<Int>()
+    var queued = List<Bool>()
+    for index in 0..found.defs.len() {
+        pending.push(index)
+        queued.push(true)
+    }
+    while let Some(index) = pending.pop() {
+        queued[index] = false
+        let def = found.defs[index]
+        let parts = world.parts(def)
+        let reach = if def.kind == ResourceDef {
+            Reach(always: true, params: [])
+        } else {
+            reach_of(found, held.resources, parts)
+        }
+        let release = release_of(found, held.releases, parts, Unordered)
+        if reach == held.resources[index] && release == held.releases[index] {
+            continue
+        }
+        held.resources[index] = reach
+        held.releases[index] = release
+        for reader in readers[index] {
+            if !queued[reader] {
+                queued[reader] = true
+                pending.push(reader)
+            }
+        }
+    }
+    held
+}
+
+/// Whether a value of `ty` can hold a resource where the type parameters have the derived traits
+/// `bounds`: a parameter without `Copy` may.
+pub fn holds_resource(found: World, held: Holds, ty: TypeId, bounds: List<Int>) -> Bool {
+    let reach = reach_of(found, held.resources, [ty])
+    reach.always
+        || reach.params.any(fn(param) { (bounds.get(param) ?? 0) & world.copy == 0 })
+}
+
+/// The type parameters a value of `ty` may hold a resource through.
+pub fn resource_params(found: World, held: Holds, ty: TypeId) -> List<Int> {
+    reach_of(found, held.resources, [ty]).params
+}
+
+/// How a value of `ty` is released, a type parameter tested since its argument may reach a channel.
+pub fn release(found: World, held: Holds, ty: TypeId) -> Release {
+    release_of(found, held.releases, [ty], Tested)
+}
+
+/// What the types reach, on an explicit stack since a type may nest as deep as a program makes it:
+/// a resource always does, a channel or a function value never does, a task does through its
+/// result.
+fn reach_of(found: World, resources: List<Reach>, roots: List<TypeId>) -> Reach {
+    var always = false
+    var params = Set<Int>()
+    var pending = roots
+    while let Some(ty) = pending.pop() {
+        match found.types.kind(ty) {
+            Generic(index) => params.add(index)
+            Tuple(parts) => pending.extend(found.types.items(parts))
+            Container(name, parts) => {
+                if name != "Channel" {
+                    pending.extend(found.types.items(parts))
+                }
+            }
+            Nominal(def, parts) => {
+                let reach = resources[def]
+                always = always || reach.always || found.defs[def].kind == ResourceDef
+                if found.defs[def].kind != ResourceDef {
+                    let args = found.types.items(parts)
+                    for param in reach.params {
+                        if let Some(arg) = args.get(param) {
+                            pending.push(arg)
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Reach(always, params: params.to_list().sorted())
+}
+
+/// The latest release any part of the types asks for, `param` for a type parameter: a channel holds
+/// to its block's end, a function value or an unsolved type is tested, a task asks nothing.
+fn release_of(
+    found: World,
+    releases: List<Release>,
+    roots: List<TypeId>,
+    param: Release,
+) -> Release {
+    var held = Unordered
+    var pending = roots
+    while let Some(ty) = pending.pop() {
+        let asked = match found.types.kind(ty) {
+            Container(name, parts) => {
+                match name {
+                    "Channel" => Lexical
+                    "Task" => Unordered
+                    _ => {
+                        pending.extend(found.types.items(parts))
+                        Unordered
+                    }
+                }
+            }
+            Callable(_, _, _) | Unsolved(_) => Tested
+            Generic(_) => param
+            Nominal(def, parts) => {
+                pending.extend(found.types.items(parts))
+                releases[def]
+            }
+            Tuple(parts) => {
+                pending.extend(found.types.items(parts))
+                Unordered
+            }
+            _ => Unordered
+        }
+        held = later(held, asked)
+    }
+    held
+}
+
+fn later(one: Release, other: Release) -> Release {
+    if rank(other) > rank(one) { other } else { one }
+}
+
+fn rank(release: Release) -> Int {
+    match release {
+        Unordered => 0
+        Tested => 1
+        Lexical => 2
+    }
+}
+
+/// Each resource's `close` in `module`: one there that takes it by value, run by cleanup for every
+/// instance, so over exactly the resource's own parameters, with no interface bound.
+pub fn closes(found: inout World, module: Int, json: Int, out: inout List<Diagnostic>) {
+    var candidates = List<Int>()
+    for index in 0..found.fns.len() {
+        let function = found.fns[index]
+        if function.module == module && function.name == "close"
+            && !(module == json && function.conformance.is_some()) {
+            candidates.push(index)
+        }
+    }
+    for index in 0..found.defs.len() {
+        let info = found.defs[index]
+        if info.kind != ResourceDef || info.module != module {
+            continue
+        }
+        var named: Int? = None
+        for candidate in candidates {
+            if named.is_none() && takes(found, found.fns[candidate], index) {
+                named = Some(candidate)
+            }
+        }
+        match named {
+            Some(close) => {
+                found.defs[index].close = Some(ClosedBy(close))
+                close_contract(found, info, found.fns[close], &out)
+            }
+            None => {
+                let (message, help) = if candidates.len() == 0 {
+                    (
+                        "`{info.name}` is a resource, so this module needs a `close`",
+                        "write `fn close(r: {info.name})`: a `return` or a failing `try` abandons the value to it",
+                    )
+                } else {
+                    (
+                        "no `close` in this module takes a `{info.name}`",
+                        "write `fn close(r: {info.name})`: one parameter, by value; a name carries one `close` per resource",
+                    )
+                }
+                out.push(
+                    report
+                        .error("resource-without-close", info.start, info.end, message)
+                        .with_fix(report.suggest(help, [])),
+                )
+            }
+        }
+    }
+}
+
+/// Each host resource's `close` among the built-ins, once the language source's are read.
+pub fn builtin_closes(found: inout World) {
+    for index in 0..found.builtins.len() {
+        let builtin = found.builtins[index]
+        if builtin.name != "close" || builtin.signature.params.len() != 1 {
+            continue
+        }
+        if let Nominal(def, _) = found.types.kind(builtin.signature.params[0].ty) {
+            if found.defs[def].kind == ResourceDef {
+                found.defs[def].close = Some(ClosedByBuiltin(index))
+            }
+        }
+    }
+}
+
+fn takes(found: World, close: Function, owner: Int) -> Bool {
+    let params = close.signature.params
+    params.len() == 1 && params[0].passing == ByValue
+        && match found.types.kind(params[0].ty) {
+            Nominal(def, _) => def == owner
+            _ => false
+        }
+}
+
+fn close_contract(
+    found: World,
+    info: world.Def,
+    close: Function,
+    out: inout List<Diagnostic>,
+) {
+    if close.generics.witnesses.len() > 0 {
+        let message =
+            "this `close` for `{info.name}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound"
+        out.push(report.error("bounded-close", close.start, close.end, message))
+    }
+    if let Nominal(_, parts) = found.types.kind(close.signature.params[0].ty) {
+        if !takes_every_instance(found, close, info, found.types.items(parts)) {
+            let message =
+                "cleanup runs this `close` for every `{info.name}`, whatever its type arguments hold, so it takes the resource over exactly the resource's parameters, each its own and used once, asking no more than the resource's do"
+            out.push(
+                report
+                    .error("close-signature", close.name_start, close.name_end, message)
+                    .with_fix(report.suggest("write `{close_shape(info)}`", [])),
+            )
+        }
+    }
+    if info.public && !close.public {
+        out.push(
+            report
+                .error(
+                    "resource-close-private",
+                    close.start,
+                    close.end,
+                    "`{info.name}` is `pub`, so its `close` has to be too",
+                )
+                .with_fix(
+                    report.suggest(
+                        "another module can hold this resource, and needs a way to end it",
+                        [],
+                    ),
+                ),
+        )
+    }
+}
+
+fn takes_every_instance(
+    found: World,
+    close: Function,
+    info: world.Def,
+    args: List<TypeId>,
+) -> Bool {
+    if close.generics.names.len() != args.len() {
+        return false
+    }
+    var seen = List<Int>()
+    for field in 0..args.len() {
+        let index = match found.types.kind(args[field]) {
+            Generic(index) => index
+            _ => return false
+        }
+        if seen.contains(index) {
+            return false
+        }
+        seen.push(index)
+        let allowed = info.generics.bounds.get(field) ?? 0
+        let demanded = close.generics.bounds.get(index) ?? 0
+        if demanded & allowed != demanded {
+            return false
+        }
+    }
+    true
+}
+
+/// The `close` signature cleanup can run for every instance of a resource.
+fn close_shape(info: world.Def) -> String {
+    var params = List<String>()
+    for index in 0..info.generics.names.len() {
+        let bits = info.generics.bounds.get(index) ?? 0
+        let marker = if bits & world.copy == 0 { "resource " } else { "" }
+        var implied = world.copy
+        if bits & (world.ord | world.hash) != 0 {
+            implied = implied | world.eq
+        }
+        let written = world.trait_names(bits & ~implied)
+        let bound = if written.len() == 0 { "" } else { ": {written.join(" + ")}" }
+        params.push("{marker}{info.generics.names[index]}{bound}")
+    }
+    "fn close<{params.join(", ")}>(value: {info.name}<{info.generics.names.join(", ")}>)"
+}
+
+/// The lines the declarations dump shows for definition `index`: what it can hold, how it is
+/// released, and the span of its `close`.
+pub fn lines(found: World, held: Holds, index: Int) -> List<String> {
+    var shown = List<String>()
+    let reach = held.resources[index]
+    var parts = if reach.always { ["resource"] } else { List<String>() }
+    let names = found.defs[index].generics.names
+    for param in reach.params {
+        parts.push(names.get(param) ?? "{param}")
+    }
+    if parts.len() > 0 {
+        shown.push("  holds {parts.join(", ")}")
+    }
+    match held.releases[index] {
+        Unordered => {}
+        Tested => shown.push("  release tested")
+        Lexical => shown.push("  release lexical")
+    }
+    match found.defs[index].close {
+        Some(ClosedBy(close)) =>
+            shown.push("  close {found.fns[close].start} {found.fns[close].end}")
+        Some(ClosedByBuiltin(_)) => shown.push("  close built-in")
+        None => {}
+    }
+    shown
+}

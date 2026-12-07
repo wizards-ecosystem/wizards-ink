@@ -141,7 +141,7 @@ pub fn formula(table: Table, def: Int) -> Formula {
 }
 
 /// Each definition's readers: the definitions whose parts name it.
-fn readers(found: World) -> List<List<Int>> {
+pub fn readers(found: World) -> List<List<Int>> {
     var found_by = found.defs.map(fn(_) { List<Int>() })
     for index in 0..found.defs.len() {
         for named in mentioned(found, world.parts(found.defs[index])) {
