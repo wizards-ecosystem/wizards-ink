@@ -28,7 +28,7 @@ pub fn expression(p: inout Parser, floor: Int) {
 }
 
 fn operand(p: inout Parser) {
-    match p.nth(0) {
+    match p.current {
         Ident => {
             if p.spelled(0, "not") && starts_word_operand(p.nth(1)) {
                 not_word(&p)
@@ -93,7 +93,7 @@ fn operand(p: inout Parser) {
         Supervise => {
             let start = p.mark()
             p.advance()
-            if !p.at(Lbrace) {
+            if p.current != Lbrace {
                 expression(&p, 0)
             }
             parse_stmts.block(&p)
@@ -133,10 +133,10 @@ fn raw_pointer_ahead(p: Parser) -> Bool {
 }
 
 fn try_or_spawn(p: inout Parser) {
-    let kind = if p.at(Try) { TryExpr } else { SpawnExpr }
+    let kind = if p.current == Try { TryExpr } else { SpawnExpr }
     let start = p.mark()
     p.advance()
-    if p.at(Newline) || p.at_eof() {
+    if p.current == Newline || p.at_eof() {
         if kind == TryExpr {
             p.error_here("try-newline", "`try` needs its operand on the same line")
         } else {
@@ -167,7 +167,7 @@ fn reserved_operand(p: inout Parser) {
     p.diagnostics.push(diagnostic)
     let start = p.mark()
     p.advance()
-    if guarded && !p.at(Newline) && !p.at(Rbrace) && !p.at_eof() {
+    if guarded && p.current != Newline && p.current != Rbrace && !p.at_eof() {
         expression(&p, prefix_power)
         p.close(start, ErrorTree)
     } else {
@@ -248,13 +248,13 @@ fn link(p: inout Parser, c: inout Chain) -> Bool {
     }
     if !p.newlines {
         p.skip_newlines()
-    } else if p.at(Newline) {
+    } else if p.current == Newline {
         if !continues_past_newlines(p) {
             return false
         }
         p.skip_newlines()
     }
-    let token = p.nth(0)
+    let token = p.current
     let kind = match token {
         Dot | QuestionDot => {
             deepen(&p, c)
@@ -263,7 +263,7 @@ fn link(p: inout Parser, c: inout Chain) -> Bool {
             }
             p.advance()
             p.skip_newlines()
-            if p.at(Var) || p.at(Spawn) {
+            if p.current == Var || p.current == Spawn {
                 p.advance()
             } else {
                 p.expect(Ident)
@@ -301,7 +301,7 @@ fn link(p: inout Parser, c: inout Chain) -> Bool {
                 "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`",
             )
             p.advance()
-            if !p.at_eof() && !parser.is_closer(p.nth(0)) {
+            if !p.at_eof() && !parser.is_closer(p.current) {
                 expression(&p, 0)
             }
             ErrorTree
@@ -458,7 +458,7 @@ fn parenthesized(p: inout Parser) {
     p.advance()
     let saved = p.set_newlines(false)
     p.skip_newlines()
-    if p.at(Rparen) {
+    if p.current == Rparen {
         return p.end_delimited(start, saved, Rparen, TupleExpr)
     }
     expression(&p, 0)
@@ -470,7 +470,7 @@ fn parenthesized(p: inout Parser) {
         }
         tuple = true
         p.skip_newlines()
-        if p.at(Rparen) {
+        if p.current == Rparen {
             break
         }
         expression(&p, 0)
@@ -484,7 +484,7 @@ fn collection(p: inout Parser) {
     p.advance()
     let saved = p.set_newlines(false)
     p.skip_newlines()
-    if p.at(Colon) {
+    if p.current == Colon {
         p.error_here(
             "map-entry-needs-a-key",
             "a map entry needs a key before `:`; an empty map is `Map<K, V>()`",
@@ -492,14 +492,14 @@ fn collection(p: inout Parser) {
         skip_keyless_map(&p)
         return p.end_delimited(start, saved, Rbracket, ErrorTree)
     }
-    if p.at(Rbracket) {
+    if p.current == Rbracket {
         return p.end_delimited(start, saved, Rbracket, ListExpr)
     }
     p.note_uncertain_colons()
     let first = p.mark()
     expression(&p, 0)
     p.skip_newlines()
-    if !p.at(Colon) {
+    if p.current != Colon {
         while next_element(&p) {
             expression(&p, 0)
         }
@@ -523,7 +523,7 @@ fn next_element(p: inout Parser) -> Bool {
         return false
     }
     p.skip_newlines()
-    !p.at(Rbracket)
+    p.current != Rbracket
 }
 
 /// The value after an entry's `:`, which closes the entry `entry` started.
@@ -539,7 +539,7 @@ fn skip_keyless_map(p: inout Parser) {
     var braces = 0
     var holes = 0
     while !p.at_eof() {
-        let kind = p.nth(0)
+        let kind = p.current
         // Inside a hole nested in what is skipped, only its own close counts.
         if holes > 0 {
             if p.at_final_rejection() {
@@ -594,7 +594,7 @@ pub fn arguments(p: inout Parser) {
     let saved = p.set_newlines(false)
     loop {
         p.skip_newlines()
-        if p.at(Rparen) || p.at_eof() {
+        if p.current == Rparen || p.at_eof() {
             break
         }
         let argument = p.mark()
@@ -602,7 +602,7 @@ pub fn arguments(p: inout Parser) {
             expression(&p, 0)
         } else {
             argument_label(&p)
-            if p.at(Amp) && !raw_pointer_ahead(p) {
+            if p.current == Amp && !raw_pointer_ahead(p) {
                 let reference = p.mark()
                 if !p.flush_right() {
                     p.error_here(
@@ -629,8 +629,8 @@ pub fn arguments(p: inout Parser) {
 /// `label:` before an argument or a field pattern; a reserved word there is still a label.
 pub fn argument_label(p: inout Parser) {
     p.note_uncertain_colons()
-    let reserved = parser.refused_name(p.nth(0))
-    if (p.at(Ident) || reserved) && p.nth(1) == Colon {
+    let reserved = parser.refused_name(p.current)
+    if (p.current == Ident || reserved) && p.nth(1) == Colon {
         if reserved {
             let diagnostic = p.reserved_diagnostic()
             p.diagnostics.push(diagnostic)
@@ -647,7 +647,7 @@ pub fn string(p: inout Parser) {
     p.expect(StringOpen)
     var rejected = false
     loop {
-        match p.nth(0) {
+        match p.current {
             StringText => p.advance()
             HoleOpen => {
                 if hole(&p) {
@@ -681,13 +681,13 @@ fn hole(p: inout Parser) -> Bool {
     let reading = p.mark()
     expression(&p, 0)
     let formatted = p.eat(FormatSpec)
-    let rejected = !p.at(HoleClose)
-    if rejected && !(formatted && p.at(HoleRejected)) {
+    let rejected = p.current != HoleClose
+    if rejected && !(formatted && p.current == HoleRejected) {
         // The reading goes with the hole, so nothing of it is checked; the skip passes tokens alone.
         p.close(reading, ErrorTree)
         unparsed_hole(&p, brace, brace_end, records)
     }
-    if rejected && p.at(HoleRejected) {
+    if rejected && p.current == HoleRejected {
         p.advance()
     } else {
         p.expect(HoleClose)
@@ -702,7 +702,7 @@ fn unparsed_hole(p: inout Parser, brace: Int, brace_end: Int, records: Records) 
     p.forget(records)
     var depth = 0
     while !p.at_eof() {
-        match p.nth(0) {
+        match p.current {
             HoleOpen => {
                 depth += 1
             }
@@ -717,7 +717,7 @@ fn unparsed_hole(p: inout Parser, brace: Int, brace_end: Int, records: Records) 
         p.advance()
     }
     var edits = [Edit(start: brace, end: brace_end, replacement: "{{{{")]
-    if p.at(HoleClose) {
+    if p.current == HoleClose {
         let (start, end) = p.current_span()
         edits.push(Edit(start, end, replacement: "}}}}"))
     }
@@ -730,7 +730,7 @@ fn unparsed_hole(p: inout Parser, brace: Int, brace_end: Int, records: Records) 
     let advice = report.suggest("write `{{{{` and `}}}}` for literal braces", edits)
     p.diagnostics.push(report.with_fix(diagnostic, advice))
     // Only a hole the reading closed is known to be unparsed; the lexer knows which holes it encloses.
-    if p.at(HoleClose) || p.at(HoleRejected) {
+    if p.current == HoleClose || p.current == HoleRejected {
         p.unparsed_holes.push(brace)
     }
 }

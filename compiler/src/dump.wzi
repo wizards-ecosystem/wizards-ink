@@ -387,21 +387,34 @@ fn diagnostic_lines(lines: inout List<String>, diagnostic: Diagnostic) {
 }
 
 /// Text between quotes, with only the quote, the backslash and control characters escaped.
+/// `text` in quotes, with its escapes; the runs between them are copied whole.
 fn quoted(text: String) -> String {
-    var parts = List<String>()
-    for character in text.chars() {
-        let code = character.code_point()
-        let part = match character {
-            "\"" => "\\\""
-            "\\" => "\\\\"
-            "\n" => "\\n"
-            "\r" => "\\r"
-            "\t" => "\\t"
-            _ => if code < 0x20 || code == 0x7f { "\\u{{{code:X}}}" } else { character }
+    let bytes = text.encode_utf8()
+    var out = "\"".encode_utf8()
+    var run = 0
+    for at in 0..bytes.len() {
+        let byte = Int(bytes[at])
+        if byte >= 0x20 && byte != 0x22 && byte != 0x5c && byte != 0x7f {
+            continue
         }
-        parts.push(part)
+        let escape = match byte {
+            0x22 => "\\\""
+            0x5c => "\\\\"
+            0x0a => "\\n"
+            0x0d => "\\r"
+            0x09 => "\\t"
+            _ => "\\u{{{byte:X}}}"
+        }
+        out.extend(bytes[run..at])
+        out.extend(escape.encode_utf8())
+        run = at + 1
     }
-    "\"{parts.join("")}\""
+    out.extend(bytes[run..bytes.len()])
+    out.extend("\"".encode_utf8())
+    match out.decode_utf8() {
+        Ok(quoted) => quoted
+        Err(_) => panic("quoting split a UTF-8 character")
+    }
 }
 
 /// A program that did not load: stage 0's load error.

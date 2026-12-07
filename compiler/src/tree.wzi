@@ -90,12 +90,26 @@ pub enum NodeKind {
 }
 
 /// Nodes as columns. A node holds the raw tokens from `first_token` up to `token_end` that no
-/// child holds, and `size` counts the node and its descendants, which come just before it.
+/// child holds, and `size` counts the node and its descendants, which come just before it. Its
+/// children are its `first_child`, then each one's `next_sibling`, -1 ending both.
 pub struct Tree {
     kinds: List<NodeKind>
     first_token: List<Int>
     token_end: List<Int>
     size: List<Int>
+    first_child: List<Int>
+    next_sibling: List<Int>
+}
+
+pub fn empty() -> Tree {
+    Tree(
+        kinds: [],
+        first_token: [],
+        token_end: [],
+        size: [],
+        first_child: [],
+        next_sibling: [],
+    )
 }
 
 pub struct NodeId {
@@ -110,16 +124,14 @@ pub fn kind(tree: Tree, node: NodeId) -> NodeKind {
     tree.kinds[node.index]
 }
 
-/// The children of `node` in order: each child's subtree ends just before the next one's.
 pub fn children(tree: Tree, node: NodeId) -> List<NodeId> {
     var found = List<NodeId>()
-    var at = node.index - 1
-    let stop = node.index - tree.size[node.index]
-    while at > stop {
-        found.push(NodeId(index: at))
-        at -= tree.size[at]
+    var child = tree.first_child[node.index]
+    while child >= 0 {
+        found.push(NodeId(index: child))
+        child = tree.next_sibling[child]
     }
-    found.reversed()
+    found
 }
 
 /// Whether a token carries no meaning for the grammar; a line break does, and so does an unreadable token.

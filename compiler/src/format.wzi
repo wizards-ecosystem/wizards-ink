@@ -9,7 +9,6 @@ import layout
 import layout.Docs
 import token.TokenKind
 import token.Tokens
-import tree
 import tree.NodeId
 import tree.NodeKind
 import tree.Tree
@@ -114,7 +113,10 @@ pub fn node_doc(f: inout Formatter, node: NodeId, how: Emit) -> Int {
 }
 
 pub fn is_significant(kind: TokenKind) -> Bool {
-    !tree.is_trivia(kind) && kind != Newline && kind != Eof
+    match kind {
+        Whitespace | Comment | DocComment | Newline | Eof => false
+        _ => true
+    }
 }
 
 pub fn kind_of(f: Formatter, index: Int) -> TokenKind {
@@ -132,10 +134,12 @@ pub fn text_of(f: Formatter, index: Int) -> String {
 pub fn parts_of(f: Formatter, node: NodeId) -> List<Part> {
     var found = List<Part>()
     var next = f.tree.first_token[node.index]
-    for child in f.tree.children(node) {
-        significant_tokens(f, next, f.tree.first_token[child.index], &found)
-        found.push(Sub(child))
-        next = f.tree.token_end[child.index]
+    var child = f.tree.first_child[node.index]
+    while child >= 0 {
+        significant_tokens(f, next, f.tree.first_token[child], &found)
+        found.push(Sub(NodeId(index: child)))
+        next = f.tree.token_end[child]
+        child = f.tree.next_sibling[child]
     }
     significant_tokens(f, next, f.tree.token_end[node.index], &found)
     found

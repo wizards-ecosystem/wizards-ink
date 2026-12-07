@@ -31,11 +31,16 @@ pub struct Parsed {
 
 pub struct Parser {
     bytes: Bytes
-    tokens: Tokens
-    /// The kinds of the significant tokens, everything but trivia and the end, and their raw indexes.
+    /// The lexer's token columns, held directly so a read takes one step.
+    token_kinds: List<TokenKind>
+    starts: List<Int>
+    /// The kinds of the significant tokens, everything but trivia, and their raw indexes; the
+    /// lexer's `Eof` ends them, so the token at `position` is always there.
     kinds: List<TokenKind>
     raw: List<Int>
     position: Int
+    /// The kind at `position`, kept by `advance`.
+    current: TokenKind
     /// The raw token after the last one taken: where the next node starts.
     next_raw: Int
     tree: Tree
@@ -52,6 +57,8 @@ pub struct Parser {
     /// Every refusal at the nesting limit, so an enclosing construct sees a child's.
     depth_refusals: Int
     reported_too_deep: Bool
+    /// By node, the last node closed whose subtree starts there: a closing node's first child.
+    outermost: List<Int>
 }
 
 /// Where a node starts: the first node and the first raw token it will hold.
@@ -106,19 +113,21 @@ fn start(bytes: Bytes, tokens: Tokens) -> Parser {
     var raw = List<Int>()
     for index in 0..tokens.kinds.len() {
         let kind = tokens.kinds[index]
-        if !tree.is_trivia(kind) && kind != Eof {
+        if !tree.is_trivia(kind) {
             kinds.push(kind)
             raw.push(index)
         }
     }
     Parser(
         bytes,
-        tokens,
+        token_kinds: tokens.kinds,
+        starts: tokens.starts,
         kinds,
         raw,
         position: 0,
+        current: kinds[0],
         next_raw: 0,
-        tree: Tree(kinds: [], first_token: [], token_end: [], size: []),
+        tree: tree.empty(),
         diagnostics: [],
         unparsed_holes: [],
         reread_colons: [],
@@ -128,6 +137,7 @@ fn start(bytes: Bytes, tokens: Tokens) -> Parser {
         deepest_type: 0,
         depth_refusals: 0,
         reported_too_deep: false,
+        outermost: [],
     )
 }
 
@@ -145,12 +155,8 @@ pub fn nth(p: Parser, ahead: Int) -> TokenKind {
     if index < p.kinds.len() { p.kinds[index] } else { Eof }
 }
 
-pub fn at(p: Parser, kind: TokenKind) -> Bool {
-    nth(p, 0) == kind
-}
-
 pub fn at_eof(p: Parser) -> Bool {
-    p.position >= p.kinds.len()
+    p.current == Eof
 }
 
 /// The bytes of the significant token `ahead` of the current one; past the last, the empty end.
@@ -160,7 +166,7 @@ pub fn span_at(p: Parser, ahead: Int) -> (Int, Int) {
         return (p.bytes.len(), p.bytes.len())
     }
     let raw = p.raw[index]
-    (p.tokens.starts[raw], p.tokens.starts[raw + 1])
+    (p.starts[raw], p.starts[raw + 1])
 }
 
 pub fn current_span(p: Parser) -> (Int, Int) {
@@ -168,7 +174,7 @@ pub fn current_span(p: Parser) -> (Int, Int) {
 }
 
 pub fn previous_token_end(p: Parser) -> Int {
-    if p.position == 0 { 0 } else { p.tokens.starts[p.raw[p.position - 1] + 1] }
+    if p.position == 0 { 0 } else { p.starts[p.raw[p.position - 1] + 1] }
 }
 
 pub fn text(p: Parser, start: Int, end: Int) -> String {
@@ -201,13 +207,13 @@ pub fn flush_left(p: Parser) -> Bool {
     if at_eof(p) || p.raw[p.position] == 0 {
         return false
     }
-    !is_gap(p.tokens.kinds[p.raw[p.position] - 1])
+    !is_gap(p.token_kinds[p.raw[p.position] - 1])
 }
 
 /// Whether the raw token after the significant one `ahead` is more than a gap.
 pub fn flush_right_at(p: Parser, ahead: Int) -> Bool {
     let index = p.position + ahead
-    index < p.kinds.len() && !is_gap(p.tokens.kinds[p.raw[index] + 1])
+    index < p.kinds.len() - 1 && !is_gap(p.token_kinds[p.raw[index] + 1])
 }
 
 pub fn flush_right(p: Parser) -> Bool {
@@ -227,7 +233,7 @@ pub fn at_past_newlines(p: Parser, kind: TokenKind) -> Bool {
 }
 
 pub fn at_rejected(p: Parser) -> Bool {
-    match nth(p, 0) {
+    match p.current {
         HoleRejected | StringRejected => true
         _ => false
     }
@@ -241,14 +247,14 @@ pub fn at_final_rejection(p: Parser) -> Bool {
 
 // A `HoleClose` reached here closes the hole the block is read in, which no statement crosses.
 pub fn at_block_end(p: Parser) -> Bool {
-    match nth(p, 0) {
+    match p.current {
         Rbrace | HoleClose | HoleRejected | StringRejected => true
         _ => at_eof(p)
     }
 }
 
 pub fn at_statement_end(p: Parser) -> Bool {
-    match nth(p, 0) {
+    match p.current {
         Newline | HoleClose | HoleRejected | StringRejected | Rbrace => true
         _ => at_eof(p)
     }
@@ -257,10 +263,11 @@ pub fn at_statement_end(p: Parser) -> Bool {
 pub fn advance(p: inout Parser) {
     p.next_raw = p.raw[p.position] + 1
     p.position += 1
+    p.current = p.kinds[p.position]
 }
 
 pub fn eat(p: inout Parser, kind: TokenKind) -> Bool {
-    if !at(p, kind) {
+    if p.current != kind {
         return false
     }
     advance(&p)
@@ -269,7 +276,7 @@ pub fn eat(p: inout Parser, kind: TokenKind) -> Bool {
 
 /// Takes the token if it is there.
 pub fn optional(p: inout Parser, kind: TokenKind) {
-    if at(p, kind) {
+    if p.current == kind {
         advance(&p)
     }
 }
@@ -279,7 +286,7 @@ pub fn expect(p: inout Parser, kind: TokenKind) {
         return
     }
     // A keyword where a name goes is the name the author meant: name the word and take it, so recovery keeps the construct.
-    if kind == Ident && is_word(nth(p, 0)) {
+    if kind == Ident && is_word(p.current) {
         let diagnostic = name_keyword_diagnostic(p)
         p.diagnostics.push(diagnostic)
         return advance(&p)
@@ -291,13 +298,13 @@ pub fn expect(p: inout Parser, kind: TokenKind) {
 }
 
 pub fn skip_newlines(p: inout Parser) {
-    while at(p, Newline) {
+    while p.current == Newline {
         advance(&p)
     }
 }
 
 pub fn skip_separators(p: inout Parser) {
-    while at(p, Newline) || at(p, Comma) {
+    while p.current == Newline || p.current == Comma {
         advance(&p)
     }
 }
@@ -307,11 +314,20 @@ pub fn mark(p: Parser) -> Mark {
 }
 
 /// Appends a node holding everything taken since `from`.
+// The node closed before `from` is the previous sibling of the last node to start at `from`.
 pub fn close(p: inout Parser, from: Mark, kind: NodeKind) {
+    let index = p.tree.kinds.len()
     p.tree.kinds.push(kind)
     p.tree.first_token.push(from.token)
     p.tree.token_end.push(p.next_raw)
-    p.tree.size.push(p.tree.kinds.len() - from.node)
+    p.tree.size.push(index + 1 - from.node)
+    p.tree.first_child.push(if from.node < index { p.outermost[from.node] } else { -1 })
+    p.tree.next_sibling.push(-1)
+    if from.node > 0 {
+        p.tree.next_sibling[from.node - 1] = index
+    }
+    p.outermost.push(-1)
+    p.outermost[from.node] = index
 }
 
 /// Closes the delimited node `from` started, after its closer, and gives back the line-break rule.
@@ -350,16 +366,17 @@ pub fn enter(p: inout Parser, angles: Bool) -> Bool {
 /// Whether `<` starts the type arguments of a call: the type parser reads them on a copy of the
 /// parser, which is dropped, so the reading changes nothing.
 pub fn type_application_ahead(p: Parser) -> Bool {
-    if !at(p, Lt) {
+    if p.current != Lt {
         return false
     }
     var trial = p
     // Lists of its own, so the copy's first node or complaint does not copy the parse's.
-    trial.tree = Tree(kinds: [], first_token: [], token_end: [], size: [])
+    trial.tree = tree.empty()
     trial.diagnostics = []
+    trial.outermost = []
     parse_types.type_arguments(&trial)
     trial.diagnostics.len() == 0 && trial.depth_refusals == p.depth_refusals
-        && at(trial, Lparen)
+        && trial.current == Lparen
 }
 
 /// What the parse has recorded beyond the tree: a reading given up keeps none of its diagnostics
@@ -390,7 +407,7 @@ pub fn error_at(p: inout Parser, code: String, start: Int, end: Int, message: St
 
 /// A complaint about the current token, unless the lexer already refused it.
 pub fn error_here(p: inout Parser, code: String, message: String) {
-    if at(p, Error) {
+    if p.current == Error {
         return
     }
     let (start, end) = current_span(p)
@@ -401,9 +418,9 @@ pub fn error_here(p: inout Parser, code: String, message: String) {
 pub fn advance_with_error(p: inout Parser, code: String, message: String) {
     error_here(&p, code, message)
     let start = mark(p)
-    if at(p, StringOpen) {
+    if p.current == StringOpen {
         pass_string(&p)
-    } else if !at_eof(p) && !is_closer(nth(p, 0)) {
+    } else if !at_eof(p) && !is_closer(p.current) {
         advance(&p)
     }
     close(&p, start, ErrorTree)
@@ -413,7 +430,7 @@ pub fn advance_with_error(p: inout Parser, code: String, message: String) {
 pub fn pass_string(p: inout Parser) {
     var open = 0
     while !at_eof(p) {
-        match nth(p, 0) {
+        match p.current {
             StringOpen | HoleOpen => {
                 open += 1
             }
@@ -457,7 +474,7 @@ pub fn reserved_error(p: inout Parser) {
 }
 
 pub fn name_keyword_diagnostic(p: Parser) -> Diagnostic {
-    let kind = nth(p, 0)
+    let kind = p.current
     if kind == Reserved {
         return reserved_diagnostic(p)
     }
@@ -472,7 +489,7 @@ pub fn name_keyword_diagnostic(p: Parser) -> Diagnostic {
 }
 
 pub fn reserved_diagnostic(p: Parser) -> Diagnostic {
-    match nth(p, 0) {
+    match p.current {
         Opaque | Interface | Conform => return name_keyword_diagnostic(p)
         _ => {}
     }
@@ -501,7 +518,7 @@ pub fn skip_balanced(p: inout Parser, angles: Bool) {
     var open = 0
     var holes = 0
     while !at_eof(p) {
-        let kind = nth(p, 0)
+        let kind = p.current
         // Inside a hole nested in what is skipped, only its own close counts.
         if holes > 0 {
             if at_final_rejection(p) {
@@ -535,7 +552,7 @@ pub fn skip_balanced(p: inout Parser, angles: Bool) {
             open -= 1
         }
         advance(&p)
-        if open == 0 && !opens(nth(p, 0), angles) {
+        if open == 0 && !opens(p.current, angles) {
             return
         }
     }
@@ -568,7 +585,7 @@ pub fn sync_statement(p: inout Parser) {
         if at_eof(p) || at_final_rejection(p) {
             break
         }
-        match nth(p, 0) {
+        match p.current {
             HoleOpen => {
                 holes += 1
             }
@@ -585,18 +602,18 @@ pub fn sync_statement(p: inout Parser) {
 }
 
 pub fn sync_to_newline(p: inout Parser) {
-    if at(p, Newline) || at_eof(p) {
+    if p.current == Newline || at_eof(p) {
         return
     }
     let start = mark(p)
-    while !at(p, Newline) && !at_eof(p) {
+    while p.current != Newline && !at_eof(p) {
         advance(&p)
     }
     close(&p, start, ErrorTree)
 }
 
 pub fn at_member_end(p: Parser) -> Bool {
-    at(p, Newline) || at(p, Rbrace) || at_eof(p)
+    p.current == Newline || p.current == Rbrace || at_eof(p)
 }
 
 /// Recovers to the end of the line without taking the block's `}`, skipping anything bracketed.
@@ -606,7 +623,7 @@ pub fn sync_to_member(p: inout Parser) {
     }
     let start = mark(p)
     while !at_member_end(p) {
-        match nth(p, 0) {
+        match p.current {
             Lparen | Lbracket | Lbrace => skip_balanced(&p, false)
             _ => advance(&p)
         }
@@ -622,7 +639,7 @@ pub fn end_member(p: inout Parser, missing: String) {
 }
 
 pub fn path_rest(p: inout Parser) {
-    while at(p, Dot) {
+    while p.current == Dot {
         if nth(p, 1) == Ident {
             path_colons(&p)
         }
@@ -653,7 +670,7 @@ pub fn path_colons(p: inout Parser) {
 /// `name::Type` where a binding names its type: the name is the whole pattern. A capitalized name
 /// starts a variant's path instead.
 pub fn annotated_name(p: inout Parser) -> Bool {
-    if !at(p, Ident) || !colons_at(p, 1) {
+    if p.current != Ident || !colons_at(p, 1) {
         return false
     }
     let (start, _) = current_span(p)
@@ -692,7 +709,7 @@ pub fn expect_annotation_colon(p: inout Parser) {
 }
 
 pub fn note_uncertain_colons(p: inout Parser) {
-    if at(p, Ident) && colons_at(p, 1) {
+    if p.current == Ident && colons_at(p, 1) {
         p.uncertain_colons = Some(p.position + 1)
     }
 }

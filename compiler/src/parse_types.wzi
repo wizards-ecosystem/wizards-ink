@@ -19,7 +19,7 @@ pub fn type_ref(p: inout Parser) {
     let start = p.mark()
     type_atom(&p)
     p.depth = p.deepest_type
-    while p.at(Question) {
+    while p.current == Question {
         if p.depth >= parser.max_nesting {
             p.too_deep()
             while p.eat(Question) {}
@@ -31,7 +31,7 @@ pub fn type_ref(p: inout Parser) {
         p.close(start, OptionalType)
     }
     p.deepest_type = if outer > p.depth { outer } else { p.depth }
-    if p.at(QuestionQuestion) {
+    if p.current == QuestionQuestion {
         p.error_here(
             "optional-type-nesting",
             "`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`",
@@ -42,7 +42,7 @@ pub fn type_ref(p: inout Parser) {
 }
 
 fn type_atom(p: inout Parser) {
-    match p.nth(0) {
+    match p.current {
         Fn | Lparen => {
             let start = p.mark()
             let function = p.eat(Fn)
@@ -57,7 +57,7 @@ fn type_atom(p: inout Parser) {
             if p.eat(Arrow) {
                 type_ref(&p)
             }
-            if p.at(Uses) {
+            if p.current == Uses {
                 uses_row(&p)
             }
             p.close(start, FnType)
@@ -66,7 +66,7 @@ fn type_atom(p: inout Parser) {
             let start = p.mark()
             p.advance()
             p.path_rest()
-            if p.at(Lt) {
+            if p.current == Lt {
                 type_arguments(&p)
             }
             p.close(start, PathType)
@@ -81,7 +81,7 @@ fn type_atom(p: inout Parser) {
 fn type_list(p: inout Parser, closer: TokenKind) {
     loop {
         p.skip_newlines()
-        if p.at(closer) || p.at_eof() {
+        if p.current == closer || p.at_eof() {
             return
         }
         type_ref(&p)
@@ -109,7 +109,7 @@ fn uses_row(p: inout Parser) {
         let saved = p.set_newlines(false)
         loop {
             p.skip_newlines()
-            if p.at(Rparen) || p.at_eof() {
+            if p.current == Rparen || p.at_eof() {
                 break
             }
             parse_items.effect_path(&p)
@@ -128,7 +128,7 @@ fn uses_row(p: inout Parser) {
 
 fn pointer_type(p: inout Parser) {
     let start = p.mark()
-    if p.at(Star) {
+    if p.current == Star {
         p.error_here(
             "no-pointers",
             "Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)",
@@ -149,7 +149,7 @@ fn pointer_type(p: inout Parser) {
 
 /// `*`, `&`, or a `const` or `mut` written before the pointee.
 fn pointer_part(p: Parser) -> Bool {
-    match p.nth(0) {
+    match p.current {
         Star | Amp => true
         Ident => {
             (p.spelled(0, "const") || p.spelled(0, "mut"))
@@ -170,7 +170,7 @@ pub fn pattern(p: inout Parser) {
     }
     let start = p.mark()
     pattern_atom(&p)
-    if p.at(Pipe) {
+    if p.current == Pipe {
         while p.eat(Pipe) {
             p.skip_newlines()
             pattern_atom(&p)
@@ -195,7 +195,7 @@ fn pattern_atom(p: inout Parser) {
         }
         return p.close(start, if ranged { RangePat } else { LiteralPat })
     }
-    match p.nth(0) {
+    match p.current {
         True | False => {
             let start = p.mark()
             p.advance()
@@ -211,7 +211,7 @@ fn pattern_atom(p: inout Parser) {
             let start = p.mark()
             p.advance()
             p.path_rest()
-            if p.at(Lparen) {
+            if p.current == Lparen {
                 pattern_list(&p, true)
             }
             p.close(start, PathPat)
@@ -254,10 +254,10 @@ fn pattern_list(p: inout Parser, arguments: Bool) {
     let saved = p.set_newlines(false)
     loop {
         p.skip_newlines()
-        if p.at(Rparen) || p.at_eof() {
+        if p.current == Rparen || p.at_eof() {
             break
         }
-        if arguments && p.at(DotDot) {
+        if arguments && p.current == DotDot {
             let rest = p.mark()
             p.advance()
             p.close(rest, RestPat)

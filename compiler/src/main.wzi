@@ -9,11 +9,11 @@ import declare.Unit
 import dump
 import format
 import format_check
+import format_check.Reading
 import language
 import lexer
 import loader
 import loader.Module
-import parser
 import report
 import resolve
 import resolve.ModuleKey
@@ -72,25 +72,26 @@ fn main(caps: Caps) uses env, fs.read, io {
             write_lines(bodies_project(caps, args[1], args[2]), "the workspace")
         }
         Ok(text) => {
-            let lexed = lexer.lex(text)
-            let parsed = parser.parse(source, lexed.tokens)
-            if tree.text(parsed.tree, lexed.tokens, source) != source {
+            let input = format_check.read(text)
+            if tree.text(input.parsed.tree, input.lexed.tokens, source) != source {
                 panic("the syntax tree does not give back its source")
             }
-            for line in dump.lexed(lexed) {
+            for line in dump.lexed(input.lexed) {
                 io.write("{line}\n")
             }
-            let diagnostics = syntax.diagnostics(lexed, parsed)
-            for line in dump.parsed(parsed.tree, lexed.tokens, diagnostics) {
+            let diagnostics = syntax.diagnostics(input.lexed, input.parsed)
+            for line in dump.parsed(input.parsed.tree, input.lexed.tokens, diagnostics) {
                 io.write("{line}\n")
             }
-            let formatted = canonical(text)
-            if let Some(once) = formatted {
-                if canonical(once) != formatted {
-                    panic("formatting the formatter's output changes it")
+            var written: String? = None
+            if let Some((once, output)) = canonical(text, input) {
+                match canonical(once, output) {
+                    Some((twice, _)) if twice == once => {}
+                    _ => panic("formatting the formatter's output changes it")
                 }
+                written = Some(once)
             }
-            io.write("{dump.formatted(formatted)}\n")
+            io.write("{dump.formatted(written)}\n")
             io.flush()
         }
         Err(_) => io.eprint("the source is not UTF-8\n")
@@ -109,22 +110,18 @@ fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io {
     }
 }
 
-/// The canonical text of a source, or None when it has a syntax complaint or the formatter's
-/// output is not the same program; a blank source stays as it is.
-fn canonical(text: String) -> String? {
+/// The canonical text of a source, with its reading, or None when it has a syntax complaint or the
+/// formatter's output is not the same program; a blank source stays as it is.
+fn canonical(text: String, input: Reading) -> (String, Reading)? {
     if text.trim() == "" {
-        return Some(text)
+        return Some((text, input))
     }
-    let input = format_check.read(text)
     if syntax.diagnostics(input.lexed, input.parsed).len() > 0 {
         return None
     }
     let output = format.format(input.bytes, input.lexed.tokens, input.parsed.tree)
-    if format_check.same_program(input, format_check.read(output)) {
-        Some(output)
-    } else {
-        None
-    }
+    let reread = format_check.read(output)
+    if format_check.same_program(input, reread) { Some((output, reread)) } else { None }
 }
 
 /// The outline of one source read as module `main` of a program of its own, with the standard

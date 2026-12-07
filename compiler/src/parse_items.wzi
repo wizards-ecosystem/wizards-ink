@@ -26,7 +26,7 @@ pub fn module(p: inout Parser) {
         }
         let before = p.position
         item(&p)
-        if !p.at(Newline) && !p.at_eof() {
+        if p.current != Newline && !p.at_eof() {
             if !p.at_rejected() {
                 p.error_here("expected", "expected a newline after this item")
             }
@@ -39,12 +39,12 @@ pub fn module(p: inout Parser) {
             }
         }
     }
-    p.next_raw = p.tokens.kinds.len()
+    p.next_raw = p.token_kinds.len()
     p.close(start, Module)
 }
 
 fn item(p: inout Parser) {
-    let after_pub = if p.at(Pub) { 1 } else { 0 }
+    let after_pub = if p.current == Pub { 1 } else { 0 }
     let sealed = p.nth(after_pub) == Opaque
     let kind = p.nth(after_pub + if sealed { 1 } else { 0 })
     if sealed && kind != Struct && kind != Resource && kind != Enum {
@@ -92,10 +92,10 @@ fn item(p: inout Parser) {
             let diagnostic = p.reserved_diagnostic()
             p.diagnostics.push(diagnostic)
             p.advance()
-            while !p.at(Newline) && !p.at(Lbrace) && !p.at_eof() {
+            while p.current != Newline && p.current != Lbrace && !p.at_eof() {
                 p.advance()
             }
-            if p.at(Lbrace) {
+            if p.current == Lbrace {
                 p.skip_balanced(false)
             }
             p.close(start, ErrorTree)
@@ -116,7 +116,7 @@ fn import_item(p: inout Parser) {
     let start = p.mark()
     p.expect(Import)
     p.expect(Ident)
-    while p.at(Dot) {
+    while p.current == Dot {
         p.path_colons()
         if p.nth(1) == Star || p.nth(1) == Lbrace {
             import_list(&p)
@@ -125,7 +125,7 @@ fn import_item(p: inout Parser) {
         p.advance()
         p.expect(Ident)
     }
-    if p.at(As) {
+    if p.current == As {
         let binding = p.mark()
         p.advance()
         p.expect(Ident)
@@ -139,7 +139,7 @@ fn import_list(p: inout Parser) {
     let start = p.mark()
     let (from, _) = p.current_span()
     p.advance()
-    let glob = p.at(Star)
+    let glob = p.current == Star
     if glob {
         p.advance()
     } else {
@@ -172,7 +172,7 @@ fn struct_item(p: inout Parser) {
     p.expect(Lbrace)
     loop {
         p.skip_separators()
-        if p.at(Rbrace) || p.at_eof() {
+        if p.current == Rbrace || p.at_eof() {
             break
         }
         field_def(&p)
@@ -192,12 +192,12 @@ fn enum_item(p: inout Parser) {
     p.expect(Lbrace)
     loop {
         p.skip_separators()
-        if p.at(Rbrace) || p.at_eof() {
+        if p.current == Rbrace || p.at_eof() {
             break
         }
         let variant = p.mark()
         p.expect(Ident)
-        if p.at(Lparen) {
+        if p.current == Lparen {
             variant_fields(&p)
         }
         p.close(variant, VariantDef)
@@ -214,7 +214,7 @@ fn field_def(p: inout Parser) {
     parse_types.type_ref(&p)
     // `as "key"` after a field's type: the name a format writes it under.
     if p.eat(As) {
-        if p.at(StringOpen) {
+        if p.current == StringOpen {
             parse_exprs.string(&p)
         } else {
             p.error_here(
@@ -227,7 +227,7 @@ fn field_def(p: inout Parser) {
 }
 
 fn end_field(p: inout Parser, missing: String) {
-    if !p.at(Newline) && !p.at(Comma) && !p.at(Rbrace) {
+    if p.current != Newline && p.current != Comma && p.current != Rbrace {
         p.error_here("expected", missing)
         p.sync_to_newline()
     }
@@ -239,10 +239,10 @@ fn variant_fields(p: inout Parser) {
     let saved = p.set_newlines(false)
     loop {
         p.skip_newlines()
-        if p.at(Rparen) || p.at_eof() {
+        if p.current == Rparen || p.at_eof() {
             break
         }
-        if p.at(Ident) && (p.nth(1) == Colon || p.colons_at(1)) {
+        if p.current == Ident && (p.nth(1) == Colon || p.colons_at(1)) {
             field_def(&p)
         } else {
             parse_types.type_ref(&p)
@@ -273,12 +273,12 @@ fn const_item(p: inout Parser) {
 fn test_item(p: inout Parser) {
     let start = p.mark()
     p.expect(Test)
-    if p.at(StringOpen) {
+    if p.current == StringOpen {
         parse_exprs.string(&p)
     } else {
         p.error_here("expected", "expected a test name string")
     }
-    if p.at(Lparen) {
+    if p.current == Lparen {
         parameters(&p)
     }
     if p.at_past_newlines(Lbrace) {
@@ -298,10 +298,10 @@ fn interface_item(p: inout Parser) {
     p.expect(Lbrace)
     loop {
         p.skip_newlines()
-        if p.at(Rbrace) || p.at_eof() {
+        if p.current == Rbrace || p.at_eof() {
             break
         }
-        if p.at(Fn) {
+        if p.current == Fn {
             requirement_item(&p)
         } else {
             p.error_here(
@@ -332,7 +332,7 @@ fn requirement_item(p: inout Parser) {
         p.skip_newlines()
         uses_clause(&p)
     }
-    if p.at(Lbrace) {
+    if p.current == Lbrace {
         p.error_here(
             "requirement-body",
             "a requirement is a signature: each `conform` block supplies its body",
@@ -347,7 +347,7 @@ fn requirement_item(p: inout Parser) {
 /// `conform Type<Params> to Interface<Args> { fn ... { body } }`.
 fn conform_item(p: inout Parser) {
     let start = p.mark()
-    if p.at(Pub) {
+    if p.current == Pub {
         p.error_here(
             "pub-conformance",
             "a conformance has no visibility: it holds wherever its type and interface can be named",
@@ -360,7 +360,7 @@ fn conform_item(p: inout Parser) {
     p.path_rest()
     optional_generic_params(&p)
     p.close(target, ConformTarget)
-    if p.at(Ident) && p.spelled(0, "to") {
+    if p.current == Ident && p.spelled(0, "to") {
         p.advance()
     } else {
         p.error_here(
@@ -372,10 +372,10 @@ fn conform_item(p: inout Parser) {
     p.expect(Lbrace)
     loop {
         p.skip_newlines()
-        if p.at(Rbrace) || p.at_eof() {
+        if p.current == Rbrace || p.at_eof() {
             break
         }
-        if p.at(Fn) || (p.at(Pub) && p.nth(1) == Fn) {
+        if p.current == Fn || (p.current == Pub && p.nth(1) == Fn) {
             function(&p, false)
         } else {
             p.error_here(
@@ -432,7 +432,7 @@ pub fn parameters(p: inout Parser) {
     let saved = p.set_newlines(false)
     loop {
         p.skip_newlines()
-        if p.at(Rparen) || p.at_eof() {
+        if p.current == Rparen || p.at_eof() {
             break
         }
         let parameter = p.mark()
@@ -463,7 +463,7 @@ pub fn passing(p: inout Parser) {
 }
 
 fn at_read_mode(p: Parser) -> Bool {
-    p.at(Ident) && p.spelled(0, "read")
+    p.current == Ident && p.spelled(0, "read")
         && match p.nth(1) {
             Ident | Fn | Lparen => true
             _ => false
@@ -471,7 +471,7 @@ fn at_read_mode(p: Parser) -> Bool {
 }
 
 fn optional_generic_params(p: inout Parser) {
-    if !p.at(Lt) {
+    if p.current != Lt {
         return
     }
     let start = p.mark()
@@ -485,7 +485,7 @@ fn optional_generic_params(p: inout Parser) {
             break
         }
         p.skip_newlines()
-        if p.at(Gt) {
+        if p.current == Gt {
             break
         }
     }
@@ -509,7 +509,7 @@ pub fn generic_param(p: inout Parser) {
 
 /// A bound, written as a type; a missing one is reported without taking the `>` or `+` after it.
 fn bound(p: inout Parser) {
-    if p.at(Gt) || p.at(Plus) {
+    if p.current == Gt || p.current == Plus {
         p.error_here("expected-type", "expected a type")
     } else {
         parse_types.type_ref(&p)
@@ -518,7 +518,7 @@ fn bound(p: inout Parser) {
 
 /// `fn +(...)` or `fn operator==(...)`, read without a name so the body is still checked.
 fn operator_name(p: inout Parser) -> Bool {
-    let first = if p.at(Ident) && p.spelled(0, "operator") { 1 } else { 0 }
+    let first = if p.current == Ident && p.spelled(0, "operator") { 1 } else { 0 }
     var end = first
     while is_operator_token(p.nth(end)) {
         end += 1
@@ -594,7 +594,7 @@ fn foreign_item(p: inout Parser, boundary: Boundary) {
     p.advance()
     p.expect(Ident)
     p.advance()
-    if p.at(StringOpen) {
+    if p.current == StringOpen {
         parse_exprs.string(&p)
     } else {
         p.error_here(
@@ -605,15 +605,15 @@ fn foreign_item(p: inout Parser, boundary: Boundary) {
     p.expect(Lbrace)
     loop {
         p.skip_newlines()
-        if p.at(Rbrace) || p.at_eof() {
+        if p.current == Rbrace || p.at_eof() {
             break
         }
-        let kind = p.nth(0)
+        let kind = p.current
         if boundary == Binding && kind == Fn {
             foreign_member(&p)
             while at_function_clause(p) {
                 p.skip_newlines()
-                if p.at(Uses) {
+                if p.current == Uses {
                     uses_clause(&p)
                 } else {
                     foreign_clause(&p, MemberClause)
@@ -642,17 +642,17 @@ fn foreign_item(p: inout Parser, boundary: Boundary) {
 /// A function, import or resource a foreign declaration lists.
 fn foreign_member(p: inout Parser) {
     let start = p.mark()
-    let introducer = p.nth(0)
+    let introducer = p.current
     p.advance()
     p.expect(Ident)
     if introducer == Resource {
         p.expect(Lbrace)
         loop {
             p.skip_newlines()
-            if p.at(Rbrace) || p.at_eof() {
+            if p.current == Rbrace || p.at_eof() {
                 break
             }
-            if p.at(Fn) {
+            if p.current == Fn {
                 foreign_member(&p)
             } else {
                 p.error_here(
@@ -669,7 +669,7 @@ fn foreign_member(p: inout Parser) {
         if p.eat(Arrow) {
             parse_types.type_ref(&p)
         }
-        if p.at(Uses) {
+        if p.current == Uses {
             uses_clause(&p)
         }
     }
@@ -698,9 +698,9 @@ fn foreign_clause(p: inout Parser, kind: NodeKind) {
     let start = p.mark()
     p.advance()
     while !p.at_member_end() {
-        if p.at(StringOpen) {
+        if p.current == StringOpen {
             parse_exprs.string(&p)
-        } else if is_word_part(p.nth(0)) {
+        } else if is_word_part(p.current) {
             clause_word(&p)
         } else {
             p.error_here(
@@ -719,7 +719,7 @@ fn clause_word(p: inout Parser) {
     loop {
         let touching = p.flush_right()
         p.advance()
-        if !touching || !is_word_part(p.nth(0)) {
+        if !touching || !is_word_part(p.current) {
             break
         }
     }

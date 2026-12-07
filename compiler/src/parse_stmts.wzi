@@ -43,7 +43,7 @@ pub fn block(p: inout Parser) {
 
 pub fn statement(p: inout Parser) {
     p.reported_too_deep = false
-    match p.nth(0) {
+    match p.current {
         Fn => {
             if p.nth(1) == Ident {
                 parse_items.function(&p, true)
@@ -69,7 +69,7 @@ pub fn statement(p: inout Parser) {
         While => {
             let start = p.mark()
             p.advance()
-            if p.at(Lbrace) {
+            if p.current == Lbrace {
                 p.error_here(
                     "while-needs-condition",
                     "`while` needs a `Bool` condition or `let PAT = EXPR` before its block",
@@ -83,7 +83,7 @@ pub fn statement(p: inout Parser) {
         Loop => {
             let start = p.mark()
             p.advance()
-            if !p.at(Lbrace) {
+            if p.current != Lbrace {
                 p.error_here(
                     "loop-has-condition",
                     "`loop` takes no condition: use `while condition` for a pre-test loop",
@@ -92,7 +92,7 @@ pub fn statement(p: inout Parser) {
                     parse_exprs.expression(&p, 0)
                 }
             }
-            if p.at(Lbrace) {
+            if p.current == Lbrace {
                 block(&p)
             } else {
                 p.expect(Lbrace)
@@ -121,7 +121,7 @@ pub fn statement(p: inout Parser) {
 fn expression_statement(p: inout Parser) {
     let start = p.mark()
     parse_exprs.expression(&p, 0)
-    match p.nth(0) {
+    match p.current {
         Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq => {
             p.advance()
             p.skip_newlines()
@@ -164,18 +164,18 @@ fn for_statement(p: inout Parser) {
 /// `break`, `continue` or `return`; only `return` carries a value.
 pub fn jump(p: inout Parser) {
     let start = p.mark()
-    let kind = match p.nth(0) {
+    let kind = match p.current {
         Break => BreakStmt
         Continue => ContinueStmt
         _ => ReturnStmt
     }
     p.advance()
     if kind == ReturnStmt {
-        if !p.at(Newline) && !p.at(Rbrace) && !p.at_eof() {
+        if p.current != Newline && p.current != Rbrace && !p.at_eof() {
             parse_exprs.expression(&p, 0)
         }
-    } else if !p.at(Newline) && !p.at(Comma) && !p.at_eof()
-        && !parser.is_closer(p.nth(0)) {
+    } else if p.current != Newline && p.current != Comma && !p.at_eof()
+        && !parser.is_closer(p.current) {
         if kind == ContinueStmt {
             p.error_here(
                 "no-loop-values",
@@ -196,7 +196,7 @@ pub fn jump(p: inout Parser) {
 
 /// The test of an `if` or a `while`: a `Bool`, or `let PAT = EXPR`.
 fn condition(p: inout Parser) {
-    if !p.at(Let) {
+    if p.current != Let {
         return parse_exprs.expression(&p, 0)
     }
     let start = p.mark()
@@ -215,11 +215,11 @@ pub fn if_expression(p: inout Parser) {
     p.expect(If)
     condition(&p)
     block(&p)
-    if !p.at(Else) && p.at_past_newlines(Else) {
+    if p.current != Else && p.at_past_newlines(Else) {
         else_on_its_own_line(&p)
     }
     if p.eat(Else) {
-        if !p.at(If) {
+        if p.current != If {
             block(&p)
         } else if p.depth_refusals != refusals {
             refused_if(&p)
@@ -248,13 +248,13 @@ fn refused_if(p: inout Parser) {
         p.expect(If)
         condition(&p)
         block(&p)
-        if !p.at(Else) && p.at_past_newlines(Else) {
+        if p.current != Else && p.at_past_newlines(Else) {
             p.skip_newlines()
         }
         if !p.eat(Else) {
             break
         }
-        if !p.at(If) {
+        if p.current != If {
             block(&p)
             break
         }
@@ -269,7 +269,7 @@ fn else_on_its_own_line(p: inout Parser) {
     let (start, end) = p.current_span()
     var commented = false
     for index in block_end + 1..p.raw[p.position] {
-        match p.tokens.kinds[index] {
+        match p.token_kinds[index] {
             Comment | DocComment => {
                 commented = true
             }
@@ -304,7 +304,7 @@ pub fn match_expression(p: inout Parser) {
         }
         let before = p.position
         arm(&p, before)
-        match p.nth(0) {
+        match p.current {
             Newline | HoleRejected | StringRejected | Comma | Rbrace => {}
             _ => {
                 if !p.at_eof() {
@@ -326,7 +326,7 @@ pub fn match_expression(p: inout Parser) {
 fn arm(p: inout Parser, first: Int) {
     let start = p.mark()
     parse_types.pattern(&p)
-    if p.at(If) {
+    if p.current == If {
         let guard = p.mark()
         p.advance()
         parse_exprs.expression(&p, 0)
@@ -339,7 +339,7 @@ fn arm(p: inout Parser, first: Int) {
         return p.close(start, MatchArm)
     }
     p.skip_newlines()
-    if p.at(Lbrace) {
+    if p.current == Lbrace {
         block(&p)
     } else {
         let value = p.mark()
@@ -351,7 +351,7 @@ fn arm(p: inout Parser, first: Int) {
 
 /// An arm's value followed by `=` is an assignment, which only a block arm holds: it is refused whole.
 fn refused_assignment(p: inout Parser, value: Mark) {
-    match p.nth(0) {
+    match p.current {
         Eq | PlusEq | MinusEq | StarEq | SlashEq | PercentEq => {
             p.error_here(
                 "expected",
@@ -385,8 +385,8 @@ fn swallowed_arrow(p: inout Parser, first: Int) {
                 depth -= 1
                 if depth == 0 {
                     if hole {
-                        let start = p.tokens.starts[p.raw[first]]
-                        let end = p.tokens.starts[p.raw[index] + 1]
+                        let start = p.starts[p.raw[first]]
+                        let end = p.starts[p.raw[index] + 1]
                         p.error_at(
                             "pattern-string-hole",
                             start,
@@ -410,7 +410,7 @@ pub fn closure(p: inout Parser) {
     let saved = p.set_newlines(false)
     loop {
         p.skip_newlines()
-        if p.at(Rparen) || p.at_eof() {
+        if p.current == Rparen || p.at_eof() {
             break
         }
         let parameter = p.mark()

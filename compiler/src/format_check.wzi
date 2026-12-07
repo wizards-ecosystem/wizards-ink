@@ -17,38 +17,36 @@ import tree
 import tree.NodeId
 import tree.NodeKind
 
-/// A source as it lexes and parses.
+/// A source as it lexes and parses, with what the check compares, taken once.
 pub struct Reading {
     bytes: Bytes
     lexed: Lexed
     parsed: Parsed
+    shape: List<Entry>
+    comments: List<String>
 }
 
 pub fn read(text: String) -> Reading {
     let lexed = lexer.lex(text)
     let bytes = text.encode_utf8()
-    Reading(bytes, lexed, parsed: parser.parse(bytes, lexed.tokens))
-}
-
-pub fn same_program(input: Reading, output: Reading) -> Bool {
-    let before = reader(input)
-    let after = reader(output)
-    output.lexed.diagnostics.len() == 0 && output.parsed.diagnostics.len() == 0
-        && shape(before) == shape(after)
-        && comments(before) == comments(after)
-}
-
-/// A formatter over a reading, for the questions the formatter already answers about a tree.
-fn reader(reading: Reading) -> Formatter {
-    Formatter(
-        bytes: reading.bytes,
-        tokens: reading.lexed.tokens,
-        tree: reading.parsed.tree,
+    let parsed = parser.parse(bytes, lexed.tokens)
+    // A formatter over the reading, for the questions the formatter already answers about a tree.
+    let f = Formatter(
+        bytes,
+        tokens: lexed.tokens,
+        tree: parsed.tree,
         d: layout.docs(),
         cursor: 0,
         emitted_any: false,
         in_hole: false,
     )
+    Reading(bytes, lexed, parsed, shape: shape(f), comments: comments(f))
+}
+
+pub fn same_program(input: Reading, output: Reading) -> Bool {
+    output.lexed.diagnostics.len() == 0 && output.parsed.diagnostics.len() == 0
+        && input.shape == output.shape
+        && input.comments == output.comments
 }
 
 enum Step {
@@ -56,43 +54,58 @@ enum Step {
     Token(index: Int, parent: NodeKind)
 }
 
-/// The nodes and significant tokens in source order, each token with its node's kind. `T?` and
-/// `Option<T>` read alike, commas are left out, and a `uses` row is its sorted set of effects.
-fn shape(f: Formatter) -> List<String> {
-    var found = List<String>()
+/// One element of a reading's shape: a node, a significant token under its node's kind, or an
+/// effect a `uses` row names.
+pub enum Entry {
+    Branch(NodeKind)
+    Leaf(parent: NodeKind, text: Bytes)
+    Named(String)
+}
+
+/// The nodes and significant tokens in source order. `T?` and `Option<T>` read alike, commas are
+/// left out, string text has its line endings made `\n`, and a `uses` row is its sorted set of
+/// effects.
+fn shape(f: Formatter) -> List<Entry> {
+    var found = List<Entry>()
     var pending = [Node(f.tree.root())]
     while let Some(step) = pending.pop() {
         match step {
             Token(index, parent) => {
                 let kind = format.kind_of(f, index)
-                if format.is_significant(kind) && kind != Comma {
-                    var spelled = format.text_of(f, index)
-                    if kind == StringText {
-                        spelled = spelled.replace("\r\n", "\n").replace("\r", "\n")
-                    }
-                    found.push("{parent} {spelled}")
+                if kind == StringText {
+                    let text = format
+                        .text_of(f, index)
+                        .replace("\r\n", "\n")
+                        .replace("\r", "\n")
+                    found.push(Leaf(parent, text: text.encode_utf8()))
+                } else if format.is_significant(kind) && kind != Comma {
+                    let starts = f.tokens.starts
+                    found.push(
+                        Leaf(parent, text: f.bytes[starts[index]..starts[index + 1]]),
+                    )
                 }
             }
             Node(node) => {
                 if let Some(inner) = format_exprs.optional_inner(f, node) {
-                    found.push("OptionalType")
+                    found.push(Branch(OptionalType))
                     pending.push(Node(inner))
                 } else if f.tree.kind(node) == UsesClause {
-                    found.push("UsesClause")
+                    found.push(Branch(UsesClause))
                     for path in effects(f, node) {
-                        found.push("EffectPath {path}")
+                        found.push(Named(path))
                     }
                 } else {
                     let kind = f.tree.kind(node)
-                    found.push("{kind}")
-                    var later = List<Step>()
-                    for part in format.parts_of(f, node) {
-                        match part {
-                            Tok(index) => later.push(Token(index, parent: kind))
-                            Sub(child) => later.push(Node(child))
+                    found.push(Branch(kind))
+                    let parts = format.parts_of(f, node)
+                    var at = parts.len()
+                    while at > 0 {
+                        at -= 1
+                        match parts[at] {
+                            Tok(index) => pending.push(Token(index, parent: kind))
+                            Sub(child) => pending.push(Node(child))
                         }
                     }
-                    pending.extend(later.reversed())
                 }
             }
         }

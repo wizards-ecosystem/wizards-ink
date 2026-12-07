@@ -108,7 +108,7 @@ pub fn lex(text: String) -> Lexed {
 }
 
 fn byte(bytes: Bytes, at: Int) -> Int {
-    utf8.byte_at(bytes, at)
+    if at < bytes.len() { Int(bytes[at]) } else { -1 }
 }
 
 /// The bytes of the character that starts at `at`, judged from its first byte.
@@ -138,7 +138,10 @@ fn is_digit(code: Int) -> Bool {
 }
 
 fn is_name_part(code: Int) -> Bool {
-    is_letter(code) || is_digit(code) || code == 0x5f
+    match code {
+        0x61..=0x7a | 0x41..=0x5a | 0x30..=0x39 | 0x5f => true
+        _ => false
+    }
 }
 
 fn is_blank(code: Int) -> Bool {
@@ -173,7 +176,7 @@ fn line_start(bytes: Bytes, from: Int) -> Int {
 /// The end of the blanks that start at `from`.
 fn skip_blanks(bytes: Bytes, from: Int) -> Int {
     var at = from
-    while is_blank(byte(bytes, at)) {
+    while at < bytes.len() && is_blank(Int(bytes[at])) {
         at += 1
     }
     at
@@ -181,7 +184,7 @@ fn skip_blanks(bytes: Bytes, from: Int) -> Int {
 
 fn name_end(bytes: Bytes, from: Int) -> Int {
     var at = from
-    while is_name_part(byte(bytes, at)) {
+    while at < bytes.len() && is_name_part(Int(bytes[at])) {
         at += 1
     }
     at
