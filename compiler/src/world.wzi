@@ -205,6 +205,7 @@ pub struct World {
     prelude: Int
     /// The compiler-owned types every module names bare, by name.
     owned: Map<String, Int>
+    built_in_types: BuiltinTypes
     lang: Lang
     /// The program's entry, once the entry pass finds it.
     main: MainEntry?
@@ -233,6 +234,15 @@ pub struct Names {
     owned: Set<String>
     hosts: Map<String, Set<String>>
     effects: List<String>
+    built_in_types: BuiltinTypes
+}
+
+/// The built-in scalars and containers the language source's rows name.
+pub struct BuiltinTypes {
+    /// Each scalar's name, by every name it is written by.
+    scalars: Map<String, String>
+    /// The trait each of a container's arguments must have, if any, by its name.
+    containers: Map<String, List<Trait?>>
 }
 
 /// The modules the host provides under `std`, in the order `std has ...` lists them.
@@ -278,14 +288,22 @@ pub fn trait_name(wanted: Trait) -> String {
     }
 }
 
-/// A written trait name's bit, or 0 for a name that is no trait.
-pub fn trait_bit(name: String) -> Int {
+/// The trait a written name is, if any.
+pub fn trait_named(name: String) -> Trait? {
     for known in every_trait() {
         if trait_name(known) == name {
-            return bit(known)
+            return Some(known)
         }
     }
-    0
+    None
+}
+
+/// A written trait name's bit, or 0 for a name that is no trait.
+pub fn trait_bit(name: String) -> Int {
+    match trait_named(name) {
+        Some(known) => bit(known)
+        None => 0
+    }
 }
 
 /// A bound set with what its traits imply.
@@ -315,7 +333,7 @@ pub fn no_generics() -> Generics {
 }
 
 /// The world before any program module: `std` and the host modules; the language source adds the
-/// standard effect forest and the compiler-owned and host types.
+/// standard effect forest, the scalars and containers, and the compiler-owned and host types.
 pub fn new() -> World {
     var world = World(
         types: types.new(),
@@ -333,6 +351,10 @@ pub fn new() -> World {
         hosts: 0,
         prelude: -1,
         owned: Map<String, Int>(),
+        built_in_types: BuiltinTypes(
+            scalars: Map<String, String>(),
+            containers: Map<String, List<Trait?>>(),
+        ),
         lang: Lang(stride: None, restart: None, json: None),
         main: None,
     )
@@ -348,26 +370,12 @@ pub fn is_standard_effect(names: Names, path: String) -> Bool {
     names.effects.any(fn(known) { known == path || known.starts_with("{path}.") })
 }
 
-/// The type a scalar name means, by the name it is shown by: `Int64` is `Int`, `Byte` is `Uint8`.
-pub fn scalar(name: String) -> String? {
-    match name {
-        "Int" | "Int64" => Some("Int")
-        "Byte" | "Uint8" => Some("Uint8")
-        "Float" |
-            "Bool" |
-            "String" |
-            "Bytes" |
-            "Int8" |
-            "Int16" |
-            "Int32" |
-            "Int128" |
-            "Uint16" |
-            "Uint32" |
-            "Uint64" |
-            "Uint128" |
-            "Float32" |
-            "Float64" => Some(name)
-        _ => None
+/// The scalar a program's type name means, by the name it is shown by: `Int64` is `Int`, `Byte`
+/// is `Uint8`. A program names no `Never`, which only an expression that never completes has.
+pub fn scalar(found: BuiltinTypes, name: String) -> String? {
+    match found.scalars[name] {
+        Some("Never") => None
+        shown => shown
     }
 }
 
@@ -380,45 +388,41 @@ pub fn scalar_lacks(name: String) -> Int {
     }
 }
 
-/// A built-in container: how many type arguments it takes, the trait its first argument must
-/// have, the traits it never has, and those it has whatever its arguments are.
-pub struct Container {
-    arity: Int
-    bound: Trait?
+/// The trait each of a container's arguments must have, if any, by parameter.
+pub fn container(found: BuiltinTypes, name: String) -> List<Trait?>? {
+    found.containers[name]
+}
+
+/// The traits a built-in container never has, and those it has whatever its arguments are.
+pub struct ContainerTraits {
     lacks: Int
     keeps: Int
 }
 
-pub fn container(name: String) -> Container? {
+pub fn container_traits(name: String) -> ContainerTraits {
     let only_copy = show | eq | ord | hash | transfer
     match name {
-        "List" | "Deque" => Some(Container(arity: 1, bound: None, lacks: 0, keeps: 0))
-        "Set" => Some(Container(arity: 1, bound: Some(Hash), lacks: ord, keeps: 0))
-        "Map" => Some(Container(arity: 2, bound: Some(Hash), lacks: ord, keeps: 0))
-        "Heap" => Some(Container(arity: 1, bound: Some(Ord), lacks: ord | hash, keeps: 0))
-        "Task" =>
-            Some(Container(arity: 1, bound: Some(Transfer), lacks: only_copy, keeps: 0))
-        "Channel" =>
-            Some(
-                Container(arity: 1, bound: Some(Transfer), lacks: only_copy, keeps: copy),
-            )
-        _ => None
+        "Set" | "Map" => ContainerTraits(lacks: ord, keeps: 0)
+        "Heap" => ContainerTraits(lacks: ord | hash, keeps: 0)
+        "Task" => ContainerTraits(lacks: only_copy, keeps: 0)
+        "Channel" => ContainerTraits(lacks: only_copy, keeps: copy)
+        _ => ContainerTraits(lacks: 0, keeps: 0)
     }
 }
 
-/// A name no program type, interface or import binding takes: a scalar, a container, a
-/// compiler-owned type, or `Never`.
+/// A name no program type, interface or import binding takes: a scalar, a container, or a
+/// compiler-owned type.
 pub fn is_reserved_type_name(names: Names, name: String) -> Bool {
-    is_built_in(name) || names.owned.contains(name)
+    is_built_in(names.built_in_types, name) || names.owned.contains(name)
 }
 
 /// `is_reserved_type_name` once the world holds the compiler-owned types.
 pub fn reserves(world: World, name: String) -> Bool {
-    is_built_in(name) || world.owned.contains_key(name)
+    is_built_in(world.built_in_types, name) || world.owned.contains_key(name)
 }
 
-fn is_built_in(name: String) -> Bool {
-    scalar(name).is_some() || container(name).is_some() || name == "Never"
+fn is_built_in(found: BuiltinTypes, name: String) -> Bool {
+    found.scalars.contains_key(name) || found.containers.contains_key(name)
 }
 
 pub fn scope_named(name: String) -> Scope {

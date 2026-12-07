@@ -25,6 +25,7 @@ import world.Generics
 import world.Param
 import world.Passing
 import world.Signature
+import world.Trait
 import world.Variant
 import world.World
 
@@ -85,6 +86,8 @@ pub fn source(written: String) -> Result<Language, String> {
             continue
         }
         let keys = match section.name {
+            "scalar" if section.repeated => ["name", "spellings"]
+            "container" if section.repeated => ["name", "params"]
             "type" if section.repeated => type_keys
             "function" if section.repeated => function_keys
             _ =>
@@ -101,6 +104,16 @@ pub fn source(written: String) -> Result<Language, String> {
                 return Err("{entry.at.line}: `{entry.key}` is written twice")
             }
             seen.add(entry.key)
+        }
+        if section.name == "scalar" {
+            if let Err(why) = scalar_row(section.entries, &found) {
+                return Err("{section.at.line}: {why}")
+            }
+        }
+        if section.name == "container" {
+            if let Err(why) = container_row(section.entries, &found) {
+                return Err("{section.at.line}: {why}")
+            }
         }
         if section.name == "type" {
             match shell(section.entries, &found) {
@@ -131,8 +144,68 @@ pub fn source(written: String) -> Result<Language, String> {
         let types = found.modules[module].types
         hosts[found.modules[module].name] = types.keys().to_set()
     }
-    let names = world.Names(owned: found.owned.keys().to_set(), hosts, effects: standard)
+    let names = world.Names(
+        owned: found.owned.keys().to_set(),
+        hosts,
+        effects: standard,
+        built_in_types: found.built_in_types,
+    )
     Ok(Language(doc, world: found, prelude, names))
+}
+
+/// A `[[scalar]]` row's name and its other spellings, each the name of one built-in type.
+fn scalar_row(entries: List<Entry>, found: inout World) -> Result<(), String> {
+    let name = try text(entries, "name")
+    var names = [name]
+    names.extend(try texts(entries, "spellings"))
+    for written in names {
+        if built_in(found, written) {
+            return Err("`{written}` names one built-in type")
+        }
+        found.built_in_types.scalars[written] = name
+    }
+    Ok(())
+}
+
+/// A `[[container]]` row's name and its parameters, each read as a written type parameter: the one
+/// trait its argument must have, if any.
+fn container_row(entries: List<Entry>, found: inout World) -> Result<(), String> {
+    let name = try text(entries, "name")
+    if built_in(found, name) {
+        return Err("`{name}` names one built-in type")
+    }
+    let params = try texts(entries, "params")
+    if params.len() == 0 {
+        return Err("a container takes `params`")
+    }
+    var bounds = List<Trait?>()
+    for written in params {
+        let s = fragment(written, GenericText) ?? return Err("`{written}` does not read")
+        let node = root(s)
+        if view.has_token(s, node, TokenKind.Resource) {
+            return Err("`{written}` is a named type parameter")
+        }
+        let written_bounds = view.children(s, node)
+        if written_bounds.len() > 1 {
+            return Err("`{written}` has one bound at most")
+        }
+        match written_bounds.get(0) {
+            Some(bound) => {
+                let wanted =
+                    world.trait_named(view.text(s, bound))
+                        ?? return Err("a bound is a built-in trait")
+                bounds.push(Some(wanted))
+            }
+            None => bounds.push(None)
+        }
+    }
+    found.built_in_types.containers[name] = bounds
+    Ok(())
+}
+
+fn built_in(found: World, name: String) -> Bool {
+    found.built_in_types.scalars.contains_key(name)
+        || found.built_in_types.containers.contains_key(name)
 }
 
 /// Whether an `[effects]` entry reads: an effect not written before, and an inline table of its
@@ -503,12 +576,12 @@ fn named(
     if name == "Never" {
         return Ok(found.types.intern(Never))
     }
-    if let Some(shown) = world.scalar(name) {
+    if let Some(shown) = world.scalar(found.built_in_types, name) {
         return Ok(found.types.scalar(shown))
     }
-    if let Some(facts) = world.container(name) {
-        if args.len() != facts.arity {
-            return Err("`{name}` takes {facts.arity} type arguments")
+    if let Some(bounds) = world.container(found.built_in_types, name) {
+        if args.len() != bounds.len() {
+            return Err("`{name}` takes {bounds.len()} type arguments")
         }
         return Ok(found.types.container(name, args))
     }

@@ -15,8 +15,7 @@ use crate::syntax::parser::{Fragment, Parsed, parse_fragment, parse_with};
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
-use super::type_lowering::scalar_type;
-use super::{EnumInfo, Sealed, StructInfo, TypeDef};
+use super::{BuiltinType, EnumInfo, Sealed, StructInfo, TypeDef, builtin_type};
 
 /// A built-in function of the language table, its types read on first use.
 #[derive(Debug)]
@@ -197,36 +196,20 @@ impl Reader<'_> {
             self.arity(name, &args, 0);
             return Ty::Param(index as u32);
         }
-        let scalar = if name == "Never" {
-            Some(Ty::Never)
-        } else {
-            scalar_type(name)
-        };
-        if let Some(ty) = scalar {
-            self.arity(name, &args, 0);
-            return ty;
-        }
-        let unary: fn(Box<Ty>) -> Ty = match name {
-            "List" => Ty::List,
-            "Set" => Ty::Set,
-            "Deque" => Ty::Deque,
-            "Heap" => Ty::Heap,
-            "Task" => Ty::Task,
-            "Channel" => Ty::Chan,
-            "Map" => {
-                self.arity(name, &args, 2);
-                let mut args = args.into_iter().map(Box::new);
-                return match (args.next(), args.next()) {
-                    (Some(key), Some(value)) => Ty::Map(key, value),
-                    _ => self.refuse(format_args!("`Map` takes 2 type arguments")),
-                };
+        let container = match builtin_type(name) {
+            Some(BuiltinType::Scalar(_, ty)) => {
+                self.arity(name, &args, 0);
+                return ty.clone();
             }
-            _ => return self.nominal(None, name, args),
+            Some(BuiltinType::Container(container)) => container,
+            None => return self.nominal(None, name, args),
         };
-        self.arity(name, &args, 1);
-        match args.into_iter().next() {
-            Some(element) => unary(Box::new(element)),
-            None => self.refuse(format_args!("`{name}` takes 1 type argument")),
+        self.arity(name, &args, container.bounds.len());
+        let mut args = args.into_iter().map(Box::new);
+        match (container.kind.unary(), args.next(), args.next()) {
+            (Some(unary), Some(element), None) => unary(element),
+            (None, Some(key), Some(value)) => Ty::Map(key, value),
+            _ => self.refuse(format_args!("`{name}` takes its type arguments")),
         }
     }
 
@@ -395,6 +378,44 @@ fn read_nominals() -> Nominals {
         shells.enums[index].variants = read;
     }
     shells
+}
+
+/// A container row's parameters, each read as a written type parameter: the one trait its argument
+/// must have, if any. A container holds any value, so a parameter has no `Copy` unless it says so.
+pub(super) fn container_bounds(row: &'static wizir::language::Container) -> Vec<Option<Trait>> {
+    let none = Nominals {
+        structs: Vec::new(),
+        enums: Vec::new(),
+        bare: Vec::new(),
+    };
+    let reader = Reader {
+        line: row.line,
+        name: &row.name,
+        names: Vec::new(),
+        nominals: &none,
+    };
+    row.params
+        .iter()
+        .map(|source| {
+            let text = reader.text(source, Fragment::Generic);
+            let node = text.root();
+            if text.word(node, TokenKind::Ident).is_none()
+                || text.word(node, TokenKind::Resource).is_some()
+            {
+                reader.refuse(format_args!("`{source}` is a named type parameter"));
+            }
+            let mut bounds = text.parsed.tree.child_nodes(node).map(|bound| {
+                text.plain(bound)
+                    .and_then(Trait::parse)
+                    .unwrap_or_else(|| reader.refuse(format_args!("a bound is a built-in trait")))
+            });
+            let bound = bounds.next();
+            if bounds.next().is_some() {
+                reader.refuse(format_args!("`{source}` has one bound at most"));
+            }
+            bound
+        })
+        .collect()
 }
 
 /// Each type parameter's bounds, `Copy` unless it is a `resource`, and the resources without `Copy`.

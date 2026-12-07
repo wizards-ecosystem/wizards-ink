@@ -94,6 +94,23 @@ pub struct Type {
     pub docs: Cow<'static, str>,
 }
 
+/// A built-in scalar type: its name, and the other names it is written by (`Int64` is `Int`).
+#[derive(Debug)]
+pub struct Scalar {
+    pub name: Cow<'static, str>,
+    pub line: u32,
+    pub spellings: Vec<Cow<'static, str>>,
+}
+
+/// A built-in container type: its name, and its type parameters as written, each with the bounds
+/// its argument must meet.
+#[derive(Debug)]
+pub struct Container {
+    pub name: Cow<'static, str>,
+    pub line: u32,
+    pub params: Vec<Cow<'static, str>>,
+}
+
 /// What the runtime knows of a type row by its position: its name and, for an enum, its variants in order.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Nominal<'row> {
@@ -173,6 +190,8 @@ fn is_word(text: &str) -> bool {
 
 struct Table {
     effects: Vec<Effect>,
+    scalars: Vec<Scalar>,
+    containers: Vec<Container>,
     functions: Vec<Function>,
     types: Vec<Type>,
     carriable: Vec<&'static str>,
@@ -186,6 +205,16 @@ fn table() -> &'static Table {
 /// The standard effect forest, in the order of the embedded source, which is the order a world declares them in.
 pub fn effects() -> &'static [Effect] {
     &table().effects
+}
+
+/// Every built-in scalar type, in the order of the embedded source.
+pub fn scalars() -> &'static [Scalar] {
+    &table().scalars
+}
+
+/// Every built-in container type, in the order of the embedded source.
+pub fn containers() -> &'static [Container] {
+    &table().containers
 }
 
 /// Every built-in function, in the order of the embedded source, which is the order of their ids.
@@ -313,6 +342,8 @@ keyed!(Key, formatter {
 /// The table or row being read.
 enum Open {
     Effects,
+    Scalar(Named),
+    Container(Named),
     Function(Written),
     Type(WrittenType),
 }
@@ -320,6 +351,8 @@ enum Open {
 fn read_table() -> Table {
     let mut effects: Vec<Effect> = Vec::new();
     let mut effects_read = false;
+    let mut scalars = Vec::new();
+    let mut containers = Vec::new();
     let mut functions = Vec::new();
     let mut types = Vec::new();
     let mut open: Option<Open> = None;
@@ -336,6 +369,8 @@ fn read_table() -> Table {
                         effects_read = true;
                         Open::Effects
                     }
+                    (true, "scalar") => Open::Scalar(Named::new(number, NamedKey::Spellings)),
+                    (true, "container") => Open::Container(Named::new(number, NamedKey::Params)),
                     (true, "function") => Open::Function(Written::new(number)),
                     (true, "type") => Open::Type(WrittenType::new(number)),
                     (false, "effects") => {
@@ -343,24 +378,33 @@ fn read_table() -> Table {
                     }
                     _ => defect(number, format_args!("`{name}` is no table of the language")),
                 };
-                match open.replace(next) {
-                    Some(Open::Function(row)) => functions.push(row.finish()),
-                    Some(Open::Type(row)) => types.push(row.finish()),
-                    Some(Open::Effects) | None => {}
+                if let Some(row) = open.replace(next) {
+                    close(
+                        row,
+                        &mut scalars,
+                        &mut containers,
+                        &mut functions,
+                        &mut types,
+                    );
                 }
             }
             Line::Entry(entry) => match open.as_mut() {
                 Some(Open::Effects) => effects.push(standard_effect(number, entry, &effects)),
+                Some(Open::Scalar(row) | Open::Container(row)) => row.entry(number, entry),
                 Some(Open::Function(row)) => row.entry(number, entry, &effects),
                 Some(Open::Type(row)) => row.entry(number, entry),
                 None => defect(number, format_args!("`{}` is outside a table", entry.key)),
             },
         }
     }
-    match open {
-        Some(Open::Function(row)) => functions.push(row.finish()),
-        Some(Open::Type(row)) => types.push(row.finish()),
-        Some(Open::Effects) | None => {}
+    if let Some(row) = open {
+        close(
+            row,
+            &mut scalars,
+            &mut containers,
+            &mut functions,
+            &mut types,
+        );
     }
     let mut carriable: Vec<&'static str> = Vec::with_capacity(effects.len());
     for function in &functions {
@@ -372,9 +416,120 @@ fn read_table() -> Table {
     }
     Table {
         effects,
+        scalars,
+        containers,
         functions,
         types,
         carriable,
+    }
+}
+
+fn close(
+    row: Open,
+    scalars: &mut Vec<Scalar>,
+    containers: &mut Vec<Container>,
+    functions: &mut Vec<Function>,
+    types: &mut Vec<Type>,
+) {
+    match row {
+        Open::Effects => {}
+        Open::Scalar(row) => {
+            let (name, line, spellings) = row.finish(false);
+            for (at, written) in spellings.iter().enumerate() {
+                if *written == name || spellings[..at].contains(written) {
+                    defect(line, format_args!("`{written}` names one built-in type"));
+                }
+            }
+            for written in [&name].into_iter().chain(&spellings) {
+                written_once(line, written, scalars, containers);
+            }
+            scalars.push(Scalar {
+                name,
+                line,
+                spellings,
+            });
+        }
+        Open::Container(row) => {
+            let (name, line, params) = row.finish(true);
+            written_once(line, &name, scalars, containers);
+            containers.push(Container { name, line, params });
+        }
+        Open::Function(row) => functions.push(row.finish()),
+        Open::Type(row) => types.push(row.finish()),
+    }
+}
+
+fn written_once(line: u32, name: &str, scalars: &[Scalar], containers: &[Container]) {
+    let mut known = scalars
+        .iter()
+        .flat_map(|scalar| [&scalar.name].into_iter().chain(&scalar.spellings))
+        .chain(containers.iter().map(|container| &container.name));
+    if known.any(|known| known == name) {
+        defect(line, format_args!("`{name}` names one built-in type"));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamedKey {
+    Name,
+    Spellings,
+    Params,
+}
+
+keyed!(NamedKey, formatter {
+    Name = "name",
+    Spellings = "spellings",
+    Params = "params",
+});
+
+/// A `[[scalar]]` or `[[container]]` row being read: a name and one list.
+struct Named {
+    line: u32,
+    list_key: NamedKey,
+    seen: Vec<NamedKey>,
+    name: Option<Cow<'static, str>>,
+    list: Vec<Cow<'static, str>>,
+}
+
+impl Named {
+    fn new(line: u32, list_key: NamedKey) -> Self {
+        Self {
+            line,
+            list_key,
+            seen: Vec::new(),
+            name: None,
+            list: Vec::new(),
+        }
+    }
+
+    fn entry(&mut self, number: u32, entry: EntryLine<'static>) {
+        let key = NamedKey::keyed(&[&*entry.key])
+            .filter(|key| *key == NamedKey::Name || *key == self.list_key)
+            .unwrap_or_else(|| defect(number, format_args!("this row has no `{}`", entry.key)));
+        if self.seen.contains(&key) {
+            defect(number, format_args!("`{key}` is written twice"));
+        }
+        self.seen.push(key);
+        if key == NamedKey::Name {
+            self.name = Some(read(entry.string()));
+        } else {
+            self.list = strings(entry);
+        }
+    }
+
+    fn finish(self, list_needed: bool) -> (Cow<'static, str>, u32, Vec<Cow<'static, str>>) {
+        let line = self.line;
+        let name = self
+            .name
+            .unwrap_or_else(|| defect(line, format_args!("this row needs `name`")));
+        if list_needed && self.list.is_empty() {
+            refused(
+                line,
+                &name,
+                format_args!("a container takes `{}`", self.list_key),
+            );
+        }
+        (name, line, self.list)
     }
 }
 

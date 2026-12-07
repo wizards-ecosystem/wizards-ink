@@ -10,7 +10,6 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
 use super::capabilities::standard_nominal;
@@ -18,8 +17,9 @@ use super::conformances::{BoundWitness, InterfaceBounds};
 use super::materialize;
 use super::materialize::{function, leaf, nominal, tuple, vector};
 use super::{
-    RejectedSignature, SignatureTypeCheck, TypeDef, World, copy_bounds_for_world,
-    copy_names_for_world, copy_ty_for_world, declarations, prepare_ty_vector_drop, with_display_in,
+    BuiltinType, ContainerKind, ContainerType, RejectedSignature, SignatureTypeCheck, TypeDef,
+    World, builtin_type, copy_bounds_for_world, copy_names_for_world, copy_ty_for_world,
+    declarations, prepare_ty_vector_drop, with_display_in,
 };
 
 enum Step {
@@ -696,11 +696,10 @@ impl World {
         if let Some(def) = standard_nominal(name) {
             return self.lower_standard_nominal(meter, def, name, args, span, output);
         }
-        match name {
-            "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
-                self.lower_container_type(meter, scope, name, args, span, output)
+        match builtin_type(name) {
+            Some(BuiltinType::Container(container)) => {
+                self.lower_container_type(meter, scope, container, args, span, output)
             }
-            "Map" => self.lower_map_type(meter, scope, args, span, output),
             _ => self.lower_declared_type(meter, scope, name, args, span, output),
         }
     }
@@ -910,87 +909,62 @@ impl World {
         &self,
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
-        name: &str,
+        container: &'static ContainerType,
         args: Vec<Ty>,
         span: Span,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 1, name, span, output)? {
+        let name: &'static str = &container.row.name;
+        if !type_arity(
+            meter,
+            args.len(),
+            container.bounds.len(),
+            name,
+            span,
+            output,
+        )? {
             return invalid_type(meter, args);
         }
         meter.work(1)?;
-        let value = args.into_iter().next().expect("one type argument");
-        let wanted = match name {
-            "Heap" => Some(Trait::Ord),
-            "Task" | "Channel" => Some(Trait::Transfer),
-            _ => None,
-        };
-        if let Some(wanted) = wanted {
-            output.require_bound(
-                meter,
-                self,
-                BoundRequirement {
-                    scope: scope.bound_scope(),
-                    arg: &value,
-                    wanted,
-                    owner: name,
-                    span,
-                },
-            )?;
-        } else if name == "Set" {
+        for (arg, bound) in args.iter().zip(&container.bounds) {
+            let position = match (bound, container.kind) {
+                (None, _) => continue,
+                (Some(Trait::Hash), ContainerKind::Map) => HashablePosition::MapKey,
+                (Some(Trait::Hash), ContainerKind::Set) => HashablePosition::SetElement,
+                (Some(wanted), _) => {
+                    output.require_bound(
+                        meter,
+                        self,
+                        BoundRequirement {
+                            scope: scope.bound_scope(),
+                            arg,
+                            wanted: *wanted,
+                            owner: name,
+                            span,
+                        },
+                    )?;
+                    continue;
+                }
+            };
             output.require_hashable(
                 meter,
                 self,
                 HashableRequirement {
                     from: scope.module_id,
-                    ty: &value,
+                    ty: arg,
                     bounds: scope.bounds,
                     names: scope.generics,
                     span,
-                    position: HashablePosition::SetElement,
+                    position,
                 },
             )?;
         }
-        let make = match name {
-            "List" => Ty::List,
-            "Set" => Ty::Set,
-            "Deque" => Ty::Deque,
-            "Heap" => Ty::Heap,
-            "Task" => Ty::Task,
-            "Channel" => Ty::Chan,
-            _ => unreachable!("a container type name"),
-        };
-        materialize::unary(meter, value, make)
-    }
-
-    fn lower_map_type(
-        &self,
-        meter: &Controlled<'_>,
-        scope: TypeLoweringScope<'_>,
-        args: Vec<Ty>,
-        span: Span,
-        output: &mut TypeLoweringOutput<'_>,
-    ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 2, "Map", span, output)? {
-            return invalid_type(meter, args);
-        }
-        meter.work(1)?;
         let mut values = args.into_iter();
-        let key = values.next().expect("a map key");
-        let value = values.next().expect("a map value");
-        output.require_hashable(
-            meter,
-            self,
-            HashableRequirement {
-                from: scope.module_id,
-                ty: &key,
-                bounds: scope.bounds,
-                names: scope.generics,
-                span,
-                position: HashablePosition::MapKey,
-            },
-        )?;
-        materialize::map(meter, key, value)
+        match (container.kind.unary(), values.next(), values.next()) {
+            (Some(make), Some(value), None) => materialize::unary(meter, value, make),
+            (None, Some(key), Some(value)) => materialize::map(meter, key, value),
+            _ => unreachable!("the arity is checked"),
+        }
     }
 
     fn lower_declared_type(
@@ -1103,15 +1077,12 @@ impl World {
     }
 }
 
+/// The scalar a program's type name means; a program names no `Never`, which only an expression that
+/// never completes has.
 pub(super) fn scalar_type(name: &str) -> Option<Ty> {
-    match name {
-        "Float" => Some(Ty::Float),
-        "Bool" => Some(Ty::Bool),
-        "String" => Some(Ty::Str),
-        "Bytes" => Some(Ty::Bytes),
-        _ => IntKind::named(name)
-            .map(Ty::integer)
-            .or_else(|| FloatKind::named(name).map(Ty::Raw)),
+    match builtin_type(name)? {
+        BuiltinType::Scalar(_, Ty::Never) | BuiltinType::Container(_) => None,
+        BuiltinType::Scalar(_, ty) => Some(ty.clone()),
     }
 }
 

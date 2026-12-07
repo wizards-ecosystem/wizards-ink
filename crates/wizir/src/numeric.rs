@@ -32,7 +32,7 @@ impl IntKind {
         Self::U128,
     ];
 
-    /// The canonical type name: `Int64` is `Int`, and `Uint8` keeps its name beside the alias `Byte`.
+    /// The name its scalar row is written by.
     pub fn name(self) -> &'static str {
         match self {
             Self::I8 => "Int8",
@@ -48,21 +48,9 @@ impl IntKind {
         }
     }
 
-    /// The type a name denotes, aliases included.
+    /// The type its canonical name denotes; the language source's scalar rows give the other spellings.
     pub fn named(name: &str) -> Option<Self> {
-        Some(match name {
-            "Int8" => Self::I8,
-            "Int16" => Self::I16,
-            "Int32" => Self::I32,
-            "Int" | "Int64" => Self::I64,
-            "Int128" => Self::I128,
-            "Uint8" | "Byte" => Self::U8,
-            "Uint16" => Self::U16,
-            "Uint32" => Self::U32,
-            "Uint64" => Self::U64,
-            "Uint128" => Self::U128,
-            _ => return None,
-        })
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
     pub fn bits(self) -> u32 {
@@ -110,6 +98,8 @@ pub enum FloatKind {
 }
 
 impl FloatKind {
+    pub const ALL: [Self; 2] = [Self::F32, Self::F64];
+
     pub fn name(self) -> &'static str {
         match self {
             Self::F32 => "Float32",
@@ -118,11 +108,7 @@ impl FloatKind {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        match name {
-            "Float32" => Some(Self::F32),
-            "Float64" => Some(Self::F64),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
     /// The unsigned integer domain that carries its bits.

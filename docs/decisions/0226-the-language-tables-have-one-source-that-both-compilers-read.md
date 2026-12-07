@@ -193,3 +193,12 @@ says so instead of listing it as a peer. A grant on a namespace (`fs:`, `net:`) 
 some effect beneath it takes. Stage 0's forest, the built-ins' `uses`, the authority checker's target
 forms and its full-authority test read it; the Wizzy compiler builds its forest from it.
 
+**Amended 2026-12-07 (decision 3).** `[[scalar]]` and `[[container]]` land in both compilers. A
+scalar row has `name` and the other `spellings` it is written by; `Never` is one, and since a program
+names no `Never` (only an expression that never completes has it), each compiler binds that row to its
+never type and lowers no written `Never`, as before. A container row has `name` and `params`, each
+read as a written type parameter for its bound alone: a container holds any value, so a parameter
+without a bound needs no `Copy`, and it has one bound at most. Which traits a scalar or container
+lacks, or has whatever its arguments (`Float` has no `Hash`, a `Channel` is always `Copy`), stays each
+compiler's trait logic, as stage 0's solver decides it from the type.
+

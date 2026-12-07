@@ -14,6 +14,87 @@ random = { target = "none" }
 secrets = { target = "none" }
 time = { target = "none" }
 
+[[scalar]]
+name = "Int"
+spellings = ["Int64"]
+
+[[scalar]]
+name = "Float"
+
+[[scalar]]
+name = "Int8"
+
+[[scalar]]
+name = "Int16"
+
+[[scalar]]
+name = "Int32"
+
+[[scalar]]
+name = "Int128"
+
+[[scalar]]
+name = "Uint8"
+spellings = ["Byte"]
+
+[[scalar]]
+name = "Uint16"
+
+[[scalar]]
+name = "Uint32"
+
+[[scalar]]
+name = "Uint64"
+
+[[scalar]]
+name = "Uint128"
+
+[[scalar]]
+name = "Float32"
+
+[[scalar]]
+name = "Float64"
+
+[[scalar]]
+name = "Bool"
+
+[[scalar]]
+name = "String"
+
+[[scalar]]
+name = "Bytes"
+
+[[scalar]]
+name = "Never"
+
+[[container]]
+name = "List"
+params = ["T"]
+
+[[container]]
+name = "Map"
+params = ["K: Hash", "V"]
+
+[[container]]
+name = "Set"
+params = ["T: Hash"]
+
+[[container]]
+name = "Deque"
+params = ["T"]
+
+[[container]]
+name = "Heap"
+params = ["T: Ord"]
+
+[[container]]
+name = "Task"
+params = ["T: Transfer"]
+
+[[container]]
+name = "Channel"
+params = ["T: Transfer"]
+
 [[type]]
 declaration = "struct Range { start: Int, end: Int, inclusive: Bool }"
 docs = "An Int range produced by `a..b` or `a..=b`."

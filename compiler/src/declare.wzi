@@ -1156,7 +1156,7 @@ fn conformance_head(
     let bare =
         words.len() == 1
             && (
-                world.scalar(words[0].text).is_some()
+                world.scalar(d.world.built_in_types, words[0].text).is_some()
                     || reading.generics.names.contains(words[0].text)
             )
     var args = List<TypeId>()
@@ -1862,7 +1862,7 @@ fn lower_bare(
         }
         return d.world.types.intern(Generic(index))
     }
-    if let Some(shown) = world.scalar(name) {
+    if let Some(shown) = world.scalar(d.world.built_in_types, name) {
         let _ = arity(&d, code, args.len(), 0, name, start, end)
         return d.world.types.scalar(shown)
     }
@@ -1880,16 +1880,18 @@ fn lower_bare(
         }
         return d.world.types.nominal(def, args)
     }
-    if let Some(facts) = world.container(name) {
-        if !arity(&d, code, args.len(), facts.arity, name, start, end) {
+    if let Some(bounds) = world.container(d.world.built_in_types, name) {
+        if !arity(&d, code, args.len(), bounds.len(), name, start, end) {
             return d.world.types.failed()
         }
-        match facts.bound {
-            Some(Hash) =>
-                postpone(&d, Hashable(args[0], name == "Map"), reading, start, end)
-            Some(wanted) =>
-                postpone(&d, Needs(args[0], wanted, name), reading, start, end)
-            None => {}
+        for at in 0..bounds.len() {
+            match bounds[at] {
+                Some(Hash) =>
+                    postpone(&d, Hashable(args[at], name == "Map"), reading, start, end)
+                Some(wanted) =>
+                    postpone(&d, Needs(args[at], wanted, name), reading, start, end)
+                None => {}
+            }
         }
         return d.world.types.container(name, args)
     }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::check::effects::{BehaviorFacet, FnEffects};
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{
-    BuiltinId, EnumId, FnId, StructId, TypeNames, WithParams, with_display_in,
+    BuiltinId, EnumId, FnId, StructId, Ty, TypeNames, WithParams, with_display_in,
 };
 use crate::check::world::{self, InterfaceInfo, RequirementNames, ValueDef};
 use crate::compiler_control::budget::Budget;
@@ -330,15 +330,28 @@ fn push_type_entries(
     world: &world::World,
     rows: &mut CollectedEntries<'_>,
 ) -> Result<(), CompilerError> {
-    for name in world::PRELUDE_TYPE_NAMES {
+    for name in world::reserved_type_names() {
         budget.work(1)?;
         let signature = if let Some(id) = world.prelude_struct(name) {
-            Cow::Owned(struct_signature(budget, world.struct_info(id))?)
+            struct_signature(budget, world.struct_info(id))?
         } else if let Some(id) = world.prelude_enum(name) {
-            Cow::Owned(enum_signature(budget, world.enum_info(id))?)
+            enum_signature(budget, world.enum_info(id))?
         } else {
-            Cow::Borrowed(type_signature(name))
+            match world::builtin_type(name) {
+                Some(world::BuiltinType::Scalar(_, Ty::Never)) | None => continue,
+                Some(world::BuiltinType::Scalar(row, _)) if row.name == *name => {
+                    format_prepaid_text(budget, format_args!("type {name}"))?
+                }
+                Some(world::BuiltinType::Scalar(row, _)) => {
+                    format_prepaid_text(budget, format_args!("type {name} = {}", row.name))?
+                }
+                Some(world::BuiltinType::Container(container)) => format_prepaid_text(
+                    budget,
+                    format_args!("type {name}<{}>", container.row.params.join(", ")),
+                )?,
+            }
         };
+        let signature = Cow::Owned(signature);
         let entry = effect_free_entry(budget, "prelude", name, signature, "type")?;
         rows.push(budget, entry)?;
     }
@@ -594,37 +607,6 @@ fn entry_without_effects(
         authority: copy_prepaid_text(budget, "none")?,
         behavior: copy_prepaid_text(budget, "none")?,
     })
-}
-
-fn type_signature(name: &str) -> &'static str {
-    match name {
-        "Int" => "type Int",
-        "Float" => "type Float",
-        "Int8" => "type Int8",
-        "Int16" => "type Int16",
-        "Int32" => "type Int32",
-        "Int64" => "type Int64 = Int",
-        "Int128" => "type Int128",
-        "Uint8" => "type Uint8",
-        "Uint16" => "type Uint16",
-        "Uint32" => "type Uint32",
-        "Uint64" => "type Uint64",
-        "Uint128" => "type Uint128",
-        "Byte" => "type Byte = Uint8",
-        "Float32" => "type Float32",
-        "Float64" => "type Float64",
-        "Bool" => "type Bool",
-        "String" => "type String",
-        "Bytes" => "type Bytes",
-        "List" => "type List<T>",
-        "Map" => "type Map<K: Hash, V>",
-        "Set" => "type Set<T: Hash>",
-        "Deque" => "type Deque<T>",
-        "Heap" => "type Heap<T: Ord>",
-        "Task" => "type Task<T: Transfer>",
-        "Channel" => "type Channel<T: Transfer>",
-        _ => unreachable!("a prelude type that is no nominal is listed here"),
-    }
 }
 
 fn admit_inventory_entry(budget: &dyn Budget) -> Result<(), CompilerError> {

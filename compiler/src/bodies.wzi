@@ -2152,7 +2152,8 @@ fn call(
 fn applied_call(c: inout Checker, node: NodeId, callee: NodeId) -> TypeId {
     let list = view.child(c.s, node, TypeArgList) ?? return c.world.types.failed()
     let word = view.words(c.s, callee).get(0) ?? return c.world.types.failed()
-    if view.kind(c.s, callee) != NameExpr || world.container(word.text).is_none() {
+    if view.kind(c.s, callee) != NameExpr
+        || world.container(c.world.built_in_types, word.text).is_none() {
         not_yet(&c, "a call with type arguments")
         return c.world.types.failed()
     }
@@ -3139,10 +3140,10 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
             if let Some(index) = c.generics.index_of(written.text) {
                 return c.world.types.intern(Generic(index))
             }
-            if let Some(shown) = world.scalar(written.text) {
+            if let Some(shown) = world.scalar(c.world.built_in_types, written.text) {
                 return scalar(&c, shown)
             }
-            if world.container(written.text).is_some() {
+            if world.container(c.world.built_in_types, written.text).is_some() {
                 return c.world.types.container(written.text, args)
             }
             if written.text == "Never" {

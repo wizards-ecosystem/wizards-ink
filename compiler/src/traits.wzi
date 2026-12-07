@@ -251,10 +251,12 @@ fn all_of(found: World, table: Table, roots: List<TypeId>) -> Formula {
                 }
             }
             Container(name, parts) => {
-                match world.container(name) {
-                    Some(facts) if facts.lacks & wanted != 0 => return fails()
-                    Some(facts) if facts.keeps & wanted != 0 => {}
-                    _ => pending.extend(found.types.items(parts))
+                let facts = world.container_traits(name)
+                if facts.lacks & wanted != 0 {
+                    return fails()
+                }
+                if facts.keeps & wanted == 0 {
+                    pending.extend(found.types.items(parts))
                 }
             }
             Nominal(def, parts) => {

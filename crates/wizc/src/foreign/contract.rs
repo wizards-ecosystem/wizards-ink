@@ -4,7 +4,7 @@ use crate::ast::{
     ClauseWord, ForeignClause, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Name,
     Param, PatKind, TypeId, TypeRefKind,
 };
-use crate::check::world::RESERVED_TYPE_NAMES;
+use crate::check::world::reserved_type_names;
 use crate::diagnostics::Diagnostic;
 use crate::level::Level;
 use crate::span::Span;
@@ -168,7 +168,7 @@ fn spliced(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) -> Optio
     let kind = name.as_ref().and_then(|name| {
         let kind = name
             .camel(level)
-            .filter(|kind| !RESERVED_TYPE_NAMES.contains(&kind.as_str()));
+            .filter(|kind| !reserved_type_names().contains(&kind.as_str()));
         if kind.is_none() {
             found.push(Finding::new(
                 "foreign-word",
@@ -329,7 +329,7 @@ fn word(
         ));
         return None;
     };
-    if resource && RESERVED_TYPE_NAMES.contains(&text) {
+    if resource && reserved_type_names().contains(&text) {
         found.push(Finding::new(
             "reserved-type-name",
             span,

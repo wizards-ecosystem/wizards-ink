@@ -21,7 +21,8 @@ mod storage;
 mod type_lowering;
 mod visibility;
 
-pub use builtins::{PRELUDE_ENUMS, PRELUDE_TYPE_NAMES, RESERVED_TYPE_NAMES};
+pub(crate) use builtins::{BuiltinType, ContainerKind, ContainerType, builtin_type};
+pub use builtins::{PRELUDE_ENUMS, reserved_type_names};
 pub use capabilities::{CAPABILITIES, Capability, Sealed, capability, holds_authority};
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{

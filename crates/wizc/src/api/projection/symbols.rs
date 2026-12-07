@@ -255,7 +255,7 @@ impl Projection<'_, '_> {
             let symbol = self.type_symbol(name, *definition)?;
             push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
-        for name in crate::check::world::RESERVED_TYPE_NAMES {
+        for name in crate::check::world::reserved_type_names() {
             meter.work(1)?;
             let kind = if self.view.checked.world.prelude_enum(name).is_some() {
                 SymbolKind::Enum
