@@ -666,6 +666,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `Dir` | `pub opaque type Dir` | type | none | none |
 | `std.fs` | `Error` | `type Error` | type | none | none |
 | `std.fs` | `File` | `pub opaque resource type File` | type | none | none |
+| `std.fs` | `Kind` | `type Kind` | type | none | none |
 | `std.fs` | `Metadata` | `type Metadata` | type | none | none |
 | `std.fs` | `create_new` | `fn create_new(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `create_private` | `fn create_private(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
@@ -673,6 +674,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `exists` | `fn exists(String) -> Bool` | primitive | fs.read | state, nonportable |
 | `std.fs` | `list_dir` | `fn list_dir(Dir, String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `list_dir` | `fn list_dir(String) -> Result<List<String>, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `lstat` | `fn lstat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `mkdir_all` | `fn mkdir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `open_append` | `fn open_append(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `open_read` | `fn open_read(Dir, String) -> Result<File, Error>` | primitive | fs.read | state, nonportable |
