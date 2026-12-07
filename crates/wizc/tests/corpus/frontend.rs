@@ -86,6 +86,12 @@ fn sketches() -> Vec<(String, String)> {
 
 /// What the Wizzy compiler writes for `source` on standard input, run with `args` over `host`.
 fn frontend_run(args: &[&str], host: &Host, source: &str) -> Result<String, String> {
+    frontend_output(args, host, source.as_bytes())
+        .map(|stdout| String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// The bytes the Wizzy compiler writes for `stdin`, run with `args` over `host`.
+fn frontend_output(args: &[&str], host: &Host, stdin: &[u8]) -> Result<Vec<u8>, String> {
     let program = frontend();
     let profile = ExecutionProfile::default();
     let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
@@ -112,7 +118,7 @@ fn frontend_run(args: &[&str], host: &Host, source: &str) -> Result<String, Stri
             parent = directory.parent();
         }
     }
-    driver.stdin = source.bytes().collect();
+    driver.stdin = stdin.iter().copied().collect();
     let outcome = vm::run_compiled_main(
         program,
         &Launch::unflagged_for(program),
@@ -121,9 +127,27 @@ fn frontend_run(args: &[&str], host: &Host, source: &str) -> Result<String, Stri
     );
     match outcome.failure.or(outcome.entry_error) {
         Some(failure) => Err(failure),
-        None if driver.stderr.is_empty() => Ok(driver.stdout_text()),
+        None if driver.stderr.is_empty() => Ok(std::mem::take(&mut driver.stdout)),
         None => Err(driver.stderr.clone()),
     }
+}
+
+/// What the Wizzy compiler writes for the project at `root` in project `mode`, beside the standard sources in
+/// `standard`.
+fn project_output(mode: &str, root: &Path, standard: &Host) -> Result<Vec<u8>, String> {
+    let mut seeded = standard.clone();
+    let project = project_files(root);
+    seeded.files.extend(project.files);
+    seeded.links.extend(project.links);
+    seeded.others.extend(project.others);
+    let levels = Level::SUPPORTED
+        .iter()
+        .map(|level| level.name())
+        .collect::<Vec<_>>()
+        .join(",");
+    let label = label_of(root);
+    let args = [mode, &label, "/std", env!("CARGO_PKG_VERSION"), &levels];
+    frontend_output(&args, &seeded, b"")
 }
 
 /// Every `sample`th input's tokens, syntax tree, syntax diagnostics and canonical format from the Wizzy
@@ -318,24 +342,8 @@ fn declarations_agree(sample: usize, stage: Stage) {
             }
             Err(error) => panic!("{label}: stage 0 stopped: {error:?}"),
         };
-        let mut seeded = files.clone();
-        let project = project_files(root);
-        seeded.files.extend(project.files);
-        seeded.links.extend(project.links);
-        seeded.others.extend(project.others);
-        let levels = Level::SUPPORTED
-            .iter()
-            .map(|level| level.name())
-            .collect::<Vec<_>>()
-            .join(",");
-        let args = [
-            stage.project_mode(),
-            &label,
-            "/std",
-            env!("CARGO_PKG_VERSION"),
-            &levels,
-        ];
-        let actual = frontend_run(&args, &seeded, "");
+        let actual = project_output(stage.project_mode(), root, &files)
+            .map(|stdout| String::from_utf8_lossy(&stdout).into_owned());
         runs.push((label, expected, actual, read, true));
     }
     let emitted: BTreeSet<&str> = runs
@@ -557,4 +565,78 @@ fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
 #[ignore = "every input, run by the nightly soak"]
 fn every_input_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Bodies);
+}
+
+/// Whether the Wizzy compiler has its `image` mode: a mode it does not have writes the syntax dump of its input.
+fn wizzy_writes_images() -> bool {
+    static WRITES: OnceLock<bool> = OnceLock::new();
+    *WRITES.get_or_init(|| {
+        frontend_output(&["image", "/std"], &standard_files(), b"")
+            != frontend_output(&[], &Host::default(), b"")
+    })
+}
+
+/// The image a run program or project is run from: the Wizzy compiler's once it has its `image` mode, stage 0's
+/// until then.
+fn image_for(case: &Case, built: &Built) -> Result<Vec<u8>, String> {
+    if !wizzy_writes_images() {
+        return image::encode(&built.program).map_err(|error| error.to_string());
+    }
+    match &case.project {
+        Some(root) => project_output("project-image", root, &standard_files()),
+        None => frontend_output(
+            &["image", "/std"],
+            &standard_files(),
+            case.source.as_bytes(),
+        ),
+    }
+}
+
+/// A case's image, presented with its checked source and run under the launch computed from that source, runs as the
+/// VM runs the source: the same output and exit code, and the counter laws optimisation does not change.
+fn runs_alike_from_its_image(case: &Case) -> Vec<String> {
+    let built = match built_of(case, case.project.as_deref()) {
+        Ok(built) => built,
+        Err(error) => return vec![error],
+    };
+    if built.checked.main_entry().is_none() {
+        return Vec::new();
+    }
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let program = match image_for(case, &built).and_then(|bytes| {
+        vm::decode_for(&bytes, &built.checked, &units).map_err(|error| error.to_string())
+    }) {
+        Ok(program) => program,
+        Err(error) => return vec![error],
+    };
+    let vm = observe(&built, case, Engine::Vm);
+    let image = observe(&built, case, Engine::Compiled(&program));
+    let alike = image.stdout == vm.stdout
+        && image.stderr == vm.stderr
+        && image.exit == vm.exit
+        && image.counted.allocations == image.counted.logical_frees
+        && image.counted.unpaired_releases == vm.counted.unpaired_releases;
+    if alike {
+        Vec::new()
+    } else {
+        vec![format!(
+            "the run from its image diverged\n  vm:    {vm:?}\n  image: {image:?}"
+        )]
+    }
+}
+
+fn images_run_alike(sample: usize) {
+    let failures = on_workers(&cases(), sample, runs_alike_from_its_image);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_sample_of_programs_runs_alike_from_their_images() {
+    images_run_alike(64);
+}
+
+#[test]
+#[ignore = "every program, run by the nightly soak"]
+fn every_program_runs_alike_from_its_image() {
+    images_run_alike(1);
 }

@@ -628,10 +628,7 @@ fn new_compiler<'checked>(
             components: component_sites(units),
             #[cfg(not(target_family = "wasm"))]
             bindings: binding_sites(units),
-            locations: crate::interp::locations(
-                units,
-                checked.entry.0 as usize - crate::check::world::STD_MODULES,
-            ),
+            locations: source_locations(checked, units),
             conformance_slots: conformance_slots(checked),
             ..Program::default()
         },
@@ -649,8 +646,18 @@ fn new_compiler<'checked>(
     })
 }
 
+pub(super) fn source_locations(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> crate::interp::Locations {
+    crate::interp::locations(
+        units,
+        checked.entry.0 as usize - crate::check::world::STD_MODULES,
+    )
+}
+
 #[cfg(not(target_family = "wasm"))]
-fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> {
+pub(super) fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> {
     let mut sites = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         for (item, def) in unit.ast.items.iter().enumerate() {
@@ -672,7 +679,7 @@ fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> 
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::BindingSite> {
+pub(super) fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::BindingSite> {
     let mut sites = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         for (item, def) in unit.ast.items.iter().enumerate() {

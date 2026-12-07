@@ -52,3 +52,59 @@ fn a_sample_of_programs_compiles_to_one_image() {
 fn every_program_compiles_to_one_image() {
     images_are_deterministic(1);
 }
+
+/// A corpus program compiled by stage 0, read under `file` when given.
+fn compiled(path: &str, file: Option<&str>) -> Built {
+    let path = repo().join(path);
+    let mut case = program_case(
+        &path,
+        Some(Mode::Check),
+        Golden::Beside(path.with_extension("")),
+        Vec::new(),
+    );
+    if let Some(file) = file {
+        case.file = file.to_string();
+    }
+    built_of(&case, None).expect("the program compiles")
+}
+
+#[test]
+fn an_image_is_refused_for_a_source_it_was_not_compiled_from() {
+    let binding = compiled(
+        "crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi",
+        None,
+    );
+    let component = compiled(
+        "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
+        None,
+    );
+    let hello = compiled("examples/v0.1/hello.wzi", None);
+    let quiet = compiled(
+        "crates/wizc/tests/programs/core/overloads_declared_after_main_check_through_an_archive.wzi",
+        None,
+    );
+    let library = compiled("evals/leetcode/problems/lc0001_two_sum.wzi", None);
+    let moved = compiled("examples/v0.1/hello.wzi", Some("moved.wzi"));
+    for (from, presented, refused) in [
+        (&binding, &binding, None),
+        (&component, &component, None),
+        (&hello, &hello, None),
+        (&quiet, &quiet, None),
+        (&binding, &component, Some("binding declarations")),
+        (&component, &hello, Some("component declarations")),
+        (&hello, &quiet, Some("entry effects")),
+        (&quiet, &library, Some("entry")),
+        (&hello, &moved, Some("module locations")),
+    ] {
+        let bytes = image::encode(&from.program).expect("stage 0 encodes its program");
+        let units: Vec<_> = presented
+            .modules
+            .iter()
+            .map(|module| module.unit())
+            .collect();
+        assert_eq!(
+            vm::decode_for(&bytes, &presented.checked, &units).err(),
+            refused.map(vm::CheckedImageError::Mismatch),
+        );
+    }
+}

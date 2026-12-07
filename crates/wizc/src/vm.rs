@@ -1,5 +1,6 @@
 //! The bytecode backend: compile the typed AST once, then run it.
 
+mod checked_image;
 mod compile;
 pub mod coverage;
 pub mod exec;
@@ -15,6 +16,7 @@ mod verify {
 pub(super) use wizir::memory;
 pub use wizir::{code, image};
 
+pub use checked_image::{CheckedImageError, decode_for};
 pub use code::Program;
 pub use compile::{compile, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
