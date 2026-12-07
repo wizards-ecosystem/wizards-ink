@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use super::files::{
-    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Metadata, OpenMode,
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode,
     bound_remainder, parts,
 };
 use super::{READ_CHUNK, SimulationDriver, gone};
@@ -106,8 +106,9 @@ impl SimulationDriver {
                 } else {
                     format!("{target}/")
                 };
-                names.extend(self.links.keys().filter_map(|link| {
-                    link.strip_prefix(&prefix)
+                names.extend(self.links.keys().chain(&self.others).filter_map(|entry| {
+                    entry
+                        .strip_prefix(&prefix)
                         .filter(|rest| !rest.contains('/'))
                         .map(str::to_string)
                 }));
@@ -209,17 +210,27 @@ impl SimulationDriver {
                 Some(Open::File { .. }) => Ok(FsReply::Done),
                 _ => Err(Self::unknown(*file)),
             },
-            FsRequest::Stat { dir, path } => {
-                let target = self.beneath(*dir, path)?;
-                let directory = self.is_directory(&target);
-                if !directory && !self.files.contains_key(&target) {
+            FsRequest::Stat { dir, path, follow } => {
+                let target = if *follow {
+                    self.beneath(*dir, path)?
+                } else {
+                    self.entry(*dir, path)?
+                };
+                let (kind, size) = if let Some(link) = self.links.get(&target) {
+                    (Kind::Link, link.len())
+                } else if self.others.contains(&target) {
+                    (Kind::Other, 0)
+                } else if self.is_directory(&target) {
+                    (Kind::Dir, 0)
+                } else if let Some(bytes) = self.files.get(&target) {
+                    (Kind::File, bytes.len())
+                } else {
                     return Err(failure(io::ErrorKind::NotFound, target));
-                }
-                let size = self.files.get(&target).map_or(0, Vec::len) as u64;
+                };
                 let identity = self.node(&target);
                 Ok(FsReply::Metadata(Metadata {
-                    is_dir: directory,
-                    size,
+                    kind,
+                    size: size as u64,
                     modified_ms: self.now_ms,
                     identity: format!("sim:{identity}"),
                 }))
@@ -245,7 +256,7 @@ impl SimulationDriver {
             }
             FsRequest::Remove { dir, path, all } => {
                 let target = self.beneath(*dir, path)?;
-                if self.links.remove(&target).is_some() {
+                if self.links.remove(&target).is_some() || self.others.remove(&target) {
                     return Ok(FsReply::Done);
                 }
                 if *all {
@@ -359,6 +370,10 @@ impl SimulationDriver {
             .into_iter()
             .map(|(name, link)| (moved(name), link))
             .collect();
+        self.others = std::mem::take(&mut self.others)
+            .into_iter()
+            .map(&moved)
+            .collect();
         self.handles.nodes = std::mem::take(&mut self.handles.nodes)
             .into_iter()
             .map(|(name, node)| (moved(name), node))
@@ -386,6 +401,17 @@ impl SimulationDriver {
     fn beneath(&self, dir: Handle, path: &HostPath) -> Result<String, FsFailure> {
         let root = self.dir_path(dir)?;
         self.resolve(&root, path.to_str()?)
+    }
+
+    /// The entry `path` names beneath `dir`, a link at its last name not followed.
+    fn entry(&self, dir: Handle, path: &HostPath) -> Result<String, FsFailure> {
+        let root = self.dir_path(dir)?;
+        let text = path.to_str()?;
+        let (parent, last) = text.rsplit_once('/').unwrap_or(("", text));
+        if matches!(last, "" | "." | "..") {
+            return self.resolve(&root, text);
+        }
+        Ok(join(&self.resolve(&root, parent)?, last))
     }
 
     fn node(&mut self, path: &str) -> u64 {
@@ -478,8 +504,14 @@ impl SimulationDriver {
         Ok(current)
     }
 
+    /// A file's bytes; a simulated pipe or device has no end to read to, so reading one fails.
     pub(super) fn load(&self, path: &str) -> io::Result<Vec<u8>> {
         self.refuse_non_file(path)?;
+        if self.others.contains(path) {
+            return Err(io::Error::other(format!(
+                "{path} is neither a file nor a directory"
+            )));
+        }
         self.files
             .get(path)
             .cloned()

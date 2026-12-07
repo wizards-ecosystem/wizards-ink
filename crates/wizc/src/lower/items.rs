@@ -429,10 +429,9 @@ impl Lowerer<'_, '_, '_> {
 
     fn foreign_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let public = self.item_has_prefix(node, T::Pub)?;
-        let kind = if self.has(node, T::Reserved)? {
-            ForeignKind::Component
-        } else {
-            ForeignKind::Binding
+        let kind = match self.item_declaration(node)? {
+            Some(word) if word.kind == T::Reserved => ForeignKind::Component,
+            _ => ForeignKind::Binding,
         };
         let name = self.item_name(node)?;
         let origin = match self.string_child(node)? {

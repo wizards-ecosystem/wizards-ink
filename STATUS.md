@@ -248,9 +248,6 @@ plugins, and `supervise`.
   disk's spelling. A swap of a real parent directory between the check
   and the load is then excluded only by NTFS refusing to rename a directory that holds an open file
   (`assumed`; no test exercises it). A junction above the project root is outside the check.
-- The Wizzy compiler in `compiler/` does not yet refuse a symlink inside a path dependency, as stage 0
-  does with `symlink-in-package`: `std.fs` cannot see an entry's own kind, since `fs.stat` follows a link,
-  so a link in a dependency's tree is read and hashed as its target.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - The WIR-M verifier does not yet check register types: it checks an operand's representation only where it can
   derive it, so an image from an untrusted source can reach an engine panic or a crash. ADR-0225's gate (its

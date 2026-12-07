@@ -750,6 +750,8 @@ pub struct SimulationDriver {
     pub files: BTreeMap<String, Vec<u8>>,
     pub directories: BTreeSet<String>,
     pub links: BTreeMap<String, String>,
+    /// Entries that are neither a file nor a directory, such as a pipe or a device.
+    pub others: BTreeSet<String>,
     pub roots: BTreeSet<String>,
     /// Standard input, one byte stream that `read_line` and `read_bytes` both consume.
     pub stdin: VecDeque<u8>,
@@ -805,6 +807,7 @@ impl SimulationDriver {
             files: BTreeMap::new(),
             directories: BTreeSet::new(),
             links: BTreeMap::new(),
+            others: BTreeSet::new(),
             roots: BTreeSet::new(),
             stdin: VecDeque::new(),
             scripts: Vec::new(),

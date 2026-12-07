@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
+use unicode_width::UnicodeWidthStr;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{fs_reason, io_reason};
@@ -137,10 +138,7 @@ pub(super) fn read_tree(
             "invalid-package-path",
             label,
             None,
-            format_args!(
-                "`{}` is not a portable file name: {why}",
-                path.escape_debug()
-            ),
+            format_args!("`{}` is not a portable file name: {why}", shown(&path)),
         )
     })?;
     Ok(files)
@@ -286,6 +284,23 @@ pub(super) fn read_bounded(
         return Err(too_large(label));
     }
     Ok(content)
+}
+
+/// A path as a refusal shows it (spec 14): a control character, quote or backslash as `char::escape_debug` writes it, and U+00AD or any character `unicode-width`, the table `std.unicode` is generated from, gives no column as `\u{hex}`.
+fn shown(path: &str) -> String {
+    path.chars()
+        .map(|c| {
+            let mut one = [0; 4];
+            let hidden = c == '\u{ad}' || UnicodeWidthStr::width(&*c.encode_utf8(&mut one)) == 0;
+            if c.is_control() || matches!(c, '"' | '\'' | '\\') {
+                c.escape_debug().to_string()
+            } else if hidden {
+                format!("\\u{{{:x}}}", u32::from(c))
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
 }
 
 /// The first path of `files` with a component some supported host cannot hold, or that another path only differs from in case.

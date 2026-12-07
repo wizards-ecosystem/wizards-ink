@@ -85,9 +85,13 @@ struct Outliner {
     effects: Set<String>
     naming: List<Diagnostic>
     registering: List<Diagnostic>
+    /// The foreign declarations whose wrappers can be written: the contract holds and every
+    /// spliced word reads.
+    wrappable: Set<NodeId>
+    names: world.Names
 }
 
-pub fn outline(s: Syntax) -> Outline {
+pub fn outline(s: Syntax, names: world.Names) -> Outline {
     var o = Outliner(
         s,
         items: Items(
@@ -108,11 +112,13 @@ pub fn outline(s: Syntax) -> Outline {
         effects: Set<String>(),
         naming: [],
         registering: [],
+        wrappable: Set<NodeId>(),
+        names,
     )
     for node in o.s.tree.children(o.s.tree.root()) {
         item(&o, node)
     }
-    let made = generated.build(o.s, o.items, imports_json(o.imports))
+    let made = generated.build(o.s, o.items, imports_json(o.imports), o.wrappable)
     for built in made.items {
         generated_item(&o, built)
     }
@@ -479,9 +485,13 @@ fn foreign_item(o: inout Outliner, node: NodeId) {
     let name = item_name(o, node)
     check(&o, name, Snake, "foreign declaration")
     members(&o, node)
-    let kind = if has_token(o, node, Reserved) { ComponentDecl } else { BindingDecl }
+    let kind = if foreign.is_component(o.s, node) { ComponentDecl } else { BindingDecl }
     push_item(&o, kind, name.text, has_prefix(o, node, Pub), false, node)
-    o.registering.extend(foreign.findings(o.s, node))
+    let (found, spliced) = foreign.checked(o.s, node, o.names)
+    if found.len() == 0 && spliced {
+        o.wrappable.add(node)
+    }
+    o.registering.extend(found)
 }
 
 fn members(o: inout Outliner, node: NodeId) {
@@ -509,7 +519,7 @@ fn register_type(o: inout Outliner, name: Name, index: Int) {
 }
 
 fn type_name_free(o: inout Outliner, name: Name) -> Bool {
-    if world.is_reserved_type_name(name.text) {
+    if world.is_reserved_type_name(o.names, name.text) {
         let message = "`{name.text}` is a built-in type name"
         o
             .registering

@@ -942,7 +942,7 @@ fn lower_param(
     }
     let passing = if view.has_token(s, param, TokenKind.Inout) {
         Passing.Inout
-    } else if read_marked(s, param) {
+    } else if view.reads(s, param) {
         Read
     } else {
         ByValue
@@ -986,15 +986,6 @@ fn forwarded(
             d.world.types.intern(Callable(params, result, Forwarded))
         _ => ty
     }
-}
-
-fn read_marked(s: Syntax, param: NodeId) -> Bool {
-    for at in view.tokens_of(s, param) {
-        if s.tokens.kinds[at] == Ident && view.word_at(s, at).text == "read" {
-            return true
-        }
-    }
-    false
 }
 
 fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
@@ -1093,7 +1084,7 @@ fn shadowing_parameters(
         let word = generic_name(s, param)
         let name = word.text
         let named =
-            world.is_reserved_type_name(name)
+            world.reserves(d.world, name)
                 || d.world.modules[module].types.contains_key(name)
                 || d.world.modules[module].interfaces.contains_key(name)
         if named {
@@ -1423,7 +1414,7 @@ fn named_bound(d: Declarer, module: Int, segments: List<Word>) -> Named? {
         if world.trait_bit(name) != 0 {
             return Some(Derived)
         }
-        if world.is_reserved_type_name(name)
+        if world.reserves(d.world, name)
             || d.world.modules[module].types.contains_key(name) {
             return Some(Kind)
         }

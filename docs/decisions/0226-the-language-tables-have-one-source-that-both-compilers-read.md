@@ -7,6 +7,9 @@
   in what the two-frontend differential compares (the readings of one source, not two copies of it)
 - Amended 2026-12-06: the data file is `crates/wizir/src/language.toml`, in the crate with no
   dependencies, so every crate that needs a fact can embed it
+- Amended 2026-12-07: the toolchain release and the levels it reads reach the Wizzy compiler from
+  the toolchain that launches it (decision 6), and `[toolchain]` is not a table; a `[[type]]` row
+  may say `prelude`; the other data tables of decision 3 are deferred
 
 ## Problem
 
@@ -154,3 +157,30 @@ person and by both compilers' existing readers, and keeps the language's definit
 They are `[[type]]` rows instead. The runtime and images know these types by position, and their order
 interleaves modules, so reading them file by file would renumber them and every image seed; the row
 order is the position. `keeps` and `affine` on the row replace `[[sealed]]`, which was never written.
+
+**Amended 2026-12-07 (decisions 3 and 6).** The Wizzy compiler cannot read the workspace `Cargo.toml`:
+an installed compiler has none, and neither TOML reader accepts its integers and multi-line arrays. The
+release also cannot be a `[toolchain]` row, since Cargo needs the workspace version and the row would be
+its second copy, and the levels a toolchain reads depend on how stage 0 was built (the test-only
+`rehearsal-level` feature adds one). So the facts stay where stage 0 has them, the workspace version
+(`TOOLCHAIN`) and `Level::SUPPORTED`, and the toolchain that launches the Wizzy compiler hands both
+over as arguments of a project mode: the release as named, and the levels it reads, the current one
+first. The Wizzy compiler keeps no copy. A package at a level it reads but whose switches it does not
+implement yet loads as `not-yet`. This holds while stage 0 launches the Wizzy compiler; once the Wizzy
+compiler is built on its own, the release it names is its own package manifest's version.
+
+**Amended 2026-12-07 (decisions 2 and 3).** Both compilers build the compiler-owned and host types
+from the `[[type]]` rows alone, in row order: a row without `module` is named bare in every module,
+and a row with `module` belongs to that host module unless it says `prelude = true`, as `Secret` does,
+which every module names bare while `std.secrets` still owns it for sealing. The other tables of
+decision 3, `[[scalar]]`, `[[container]]`, `[lang]`, `[effects]`, `[foreign]` and `[words]`, are
+deferred, and both compilers keep them as code until each lands whole: stage 0 in `wizir::language`
+(`STD_EFFECTS`), `check/world/builtins.rs` (the reserved and prelude type names, which also list the
+scalars and containers), `check/world/type_lowering.rs`, `foreign/contract.rs` and
+`wizir::prelude` (the host module names); the Wizzy compiler in `world.wzi` and `foreign.wzi`. Each
+table is the input of a stage 0 subsystem (the authority checker's grant targets, type lowering, the
+foreign contract checker, the lexer's level switches), so landing one means moving that subsystem onto
+the rows, which is audit units U6 and U7, not a change to the Wizzy compiler alone; reading only part
+of a table would leave its other half restated. Until then a disagreement in those tables shows up
+only through the dump comparison.
+

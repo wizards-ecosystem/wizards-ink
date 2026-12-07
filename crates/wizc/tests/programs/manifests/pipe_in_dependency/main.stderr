@@ -1,0 +1,1 @@
+symlink-in-package: vendor/d: `src/feed.wzi` is neither a file nor a directory

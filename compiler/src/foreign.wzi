@@ -16,6 +16,7 @@ import world
 
 struct Contract {
     s: Syntax
+    names: world.Names
     found: List<Diagnostic>
 }
 
@@ -95,28 +96,54 @@ pub fn read(s: Syntax, node: NodeId) -> Foreign {
     Foreign(
         name: word_name(s, node),
         node,
-        isolated: has_token(s, node, Reserved),
+        isolated: is_component(s, node),
         public,
         clauses,
         members,
     )
 }
 
-/// What a foreign declaration's contract gets wrong, in the order stage 0 finds it.
-pub fn findings(s: Syntax, node: NodeId) -> List<Diagnostic> {
-    let (found, _) = checked(s, node)
-    found
+/// Whether the declaring word is `component`, which lexes as a reserved word, not `binding`.
+pub fn is_component(s: Syntax, node: NodeId) -> Bool {
+    for token in tree.token_children(s.tree, s.tokens, node) {
+        let kind = s.tokens.kinds[token]
+        if kind == Ident || kind == Reserved {
+            return kind == Reserved
+        }
+    }
+    false
 }
 
-/// Whether a declaration's wrappers can be written: its contract holds and every word they
-/// splice reads, an empty one the parser has already reported included.
-pub fn wrappable(s: Syntax, node: NodeId) -> Bool {
-    let (found, spliced) = checked(s, node)
-    found.len() == 0 && spliced
+/// The library or artifact a declaration loads: the string after `from`, or its name where it
+/// has none.
+pub fn artifact(s: Syntax, node: NodeId) -> String {
+    for child in s.tree.children(node) {
+        let kind = s.tree.kind(child)
+        if kind == StringExpr || kind == RejectedStringExpr {
+            return outline.plain_text(s.source, s.tokens, s.tree, child)
+        }
+    }
+    word_name(s, node).text
 }
 
-fn checked(s: Syntax, node: NodeId) -> (List<Diagnostic>, Bool) {
-    var c = Contract(s, found: [])
+/// What a lock records of a declaration: the evidence class its contract claims, then what it
+/// is, its name and the artifact it loads.
+pub fn native_fact(s: Syntax, node: NodeId) -> String {
+    let def = read(s, node)
+    let (class, kind) = if def.isolated {
+        ("component-enforced", "component")
+    } else if header_word(def, "trust") == Some("trusted-native") {
+        ("trusted-native", "binding")
+    } else {
+        ("opaque-native", "binding")
+    }
+    "{class} {kind} {def.name.text} {artifact(s, node)}"
+}
+
+/// What a foreign declaration's contract gets wrong, in the order stage 0 finds it, and whether
+/// every word its wrappers splice reads, an empty one the parser has already reported included.
+pub fn checked(s: Syntax, node: NodeId, names: world.Names) -> (List<Diagnostic>, Bool) {
+    var c = Contract(s, names, found: [])
     let def = read(s, node)
     if def.isolated {
         component_contract(&c, def.name, def.clauses, def.members)
@@ -203,7 +230,7 @@ fn spliced(c: inout Contract, def: Foreign) -> Bool {
     let name = def.name.text
     var read = word(&c, name, def.name.start, def.name.end, false)
     if is_name(name)
-        && (!is_name(camel(name)) || world.is_reserved_type_name(camel(name))) {
+        && (!is_name(camel(name)) || world.is_reserved_type_name(c.names, camel(name))) {
         read = false
         push(
             &c,
@@ -326,7 +353,7 @@ fn word(c: inout Contract, text: String, start: Int, end: Int, typed: Bool) -> B
             end,
             "`{text}` is no Wizzy name, and a foreign declaration's wrappers are Wizzy items named by it: write letters, digits and `_`, starting with a letter or `_`",
         )
-    } else if typed && world.is_reserved_type_name(text) {
+    } else if typed && world.is_reserved_type_name(c.names, text) {
         push(
             &c,
             "reserved-type-name",
@@ -364,10 +391,6 @@ pub fn is_canonical_scalar(name: String) -> Bool {
 /// The result type a member writes after `->`.
 pub fn result_type(s: Syntax, node: NodeId) -> NodeId? {
     if has_token(s, node, Arrow) { first_type(s, node) } else { None }
-}
-
-pub fn is_read(s: Syntax, param: NodeId) -> Bool {
-    has_token(s, param, Ident)
 }
 
 pub fn is_inout(s: Syntax, param: NodeId) -> Bool {
@@ -614,7 +637,7 @@ fn native_params(
         let (shape, text) = classify(c.s, written)
         let (start, end) = span(c.s, written)
         let writable = is_inout(c.s, param)
-        let read = is_read(c.s, param)
+        let read = view.reads(c.s, param)
         if writable && shape != View {
             let message =
                 "`inout {text}` has no place in the shape table: only `inout Bytes` crosses, as a writable region"
@@ -769,13 +792,13 @@ fn native_callbacks(
         unsupported(&c, "callback-context", callback.start, callback.end, message)
     }
     if let Some(thunk) = signature.callback_at {
-        if decimal(position.text) != Some(thunk + 1) {
+        if integer(position.text, false) != Some(thunk + 1) {
             let message =
                 "`via {position.text}` is not the context of `{callback.text}`: a callback crosses as its thunk at C argument {thunk} and its context at {thunk + 1}, the next"
             unsupported(&c, "callback-context", position.start, position.end, message)
         }
     }
-    if value.string || !is_integer(value.text) {
+    if value.string || integer(value.text, true).is_none() {
         let message =
             "`abort` takes the integer foreign code receives when the callback fails"
         push(&c, "foreign-clause-shape", value.start, value.end, message)
@@ -1392,26 +1415,33 @@ fn span(s: Syntax, written: NodeId?) -> (Int, Int) {
     }
 }
 
-fn decimal(text: String) -> Int? {
-    let bytes = text.encode_utf8()
-    if bytes.len() == 0 || bytes.len() > 18 {
+/// `text` as Rust reads a 64-bit integer: an optional `+`, or `-` where `signed`, then decimal
+/// digits, refused where the value overflows.
+fn integer(text: String, signed: Bool) -> Int? {
+    let negative = signed && text.starts_with("-")
+    let digits = if negative || text.starts_with("+") {
+        text.byte_slice(1..text.byte_count())
+    } else {
+        text
+    }
+    if digits == "" {
         return None
     }
     var value = 0
-    for byte in bytes {
+    for byte in digits.encode_utf8() {
         if !(0x30 <= byte <= 0x39) {
             return None
         }
-        value = value * 10 + (Int(byte) - 0x30)
+        let digit = Int(byte) - 0x30
+        let shifted = value.checked_mul(10) ?? return None
+        let next = if negative {
+            shifted.checked_sub(digit)
+        } else {
+            shifted.checked_add(digit)
+        }
+        value = next ?? return None
     }
     Some(value)
-}
-
-fn is_integer(text: String) -> Bool {
-    if text.starts_with("-") {
-        return decimal(text.slice(1..text.len())) != None
-    }
-    decimal(text) != None
 }
 
 fn push(c: inout Contract, code: String, start: Int, end: Int, message: String) {

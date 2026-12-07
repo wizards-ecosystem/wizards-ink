@@ -60,7 +60,7 @@ pub struct Generated {
 
 /// What the compiler adds to the module whose written items are `items`; a declaration the checker
 /// refuses has no wrappers.
-pub fn build(s: Syntax, items: Items, json: Bool) -> Generated {
+pub fn build(s: Syntax, items: Items, json: Bool, wrappable: Set<NodeId>) -> Generated {
     var out = Generated(items: [], codecs: [], diagnostics: [])
     var declarations = List<Foreign>()
     for index in 0..items.nodes.len() {
@@ -70,17 +70,16 @@ pub fn build(s: Syntax, items: Items, json: Bool) -> Generated {
             _ => {}
         }
     }
-    let resources = component_resources(declarations)
     for def in declarations {
-        if def.isolated && foreign.wrappable(s, def.node) && readable_component(s, def) {
+        if def.isolated && wrappable.contains(def.node) && readable_component(s, def) {
             match misplaced_self(s, def) {
                 Some(finding) => out.diagnostics.push(finding)
-                None => component_wrappers(&out, s, def, resources)
+                None => component_wrappers(&out, s, def)
             }
         }
     }
     for def in declarations {
-        if !def.isolated && readable_binding(s, def) {
+        if !def.isolated && wrappable.contains(def.node) && readable_binding(s, def) {
             binding_wrappers(&out, s, def)
         }
     }
@@ -145,20 +144,6 @@ fn label_of(s: Syntax, param: NodeId, unnamed: inout Int) -> String {
             "#argument{unnamed}"
         }
     }
-}
-
-fn component_resources(declarations: List<Foreign>) -> List<String> {
-    var found = List<String>()
-    for def in declarations {
-        if def.isolated {
-            for member in def.members {
-                if member.kind == Resource {
-                    found.push(member.name.text)
-                }
-            }
-        }
-    }
-    found
 }
 
 /// A whole path type with no arguments: its last segment.
@@ -240,7 +225,7 @@ fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
             let first = foreign.params(s, method.node).get(0)
             let borrowed = match first {
                 Some(param) => {
-                    foreign.is_read(s, param)
+                    view.reads(s, param)
                         && bare_name(s, foreign.param_type(s, param)) == Some(name)
                 }
                 None => false
@@ -262,12 +247,7 @@ fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
     None
 }
 
-fn component_wrappers(
-    out: inout Generated,
-    s: Syntax,
-    def: Foreign,
-    resources: List<String>,
-) {
+fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign) {
     let at = named(def.name)
     let kind = foreign.camel(def.name.text)
     let instance = "{kind}Instance"
@@ -328,7 +308,7 @@ fn wrapped(
     var unnamed = 0
     for param in foreign.params(s, member.node) {
         let label = label_of(s, param, &unnamed)
-        let passing = if foreign.is_read(s, param) { Passing.Read } else { ByValue }
+        let passing = if view.reads(s, param) { Passing.Read } else { ByValue }
         params.push(
             Param(label, passing, ty: copied(foreign.param_type(s, param), false)),
         )
@@ -341,11 +321,10 @@ fn wrapped(
     add(&out, member.name.text, def, named(member.name), made)
 }
 
-/// Whether the runtime calls through a binding: its contract holds and every function returns in a
+/// Whether the runtime calls through a binding whose contract holds: every function returns in a
 /// way the boundary carries.
 fn readable_binding(s: Syntax, def: Foreign) -> Bool {
-    if !foreign.wrappable(s, def.node)
-        || def.members.any(fn(member) { member.kind != Fn }) {
+    if def.members.any(fn(member) { member.kind != Fn }) {
         return false
     }
     let resources = resource_clauses(def)
@@ -478,7 +457,7 @@ fn native(out: inout Generated, s: Syntax, def: Foreign, member: Member, kind: S
         }
         let passing = if foreign.is_inout(s, param) {
             Passing.Inout
-        } else if foreign.is_read(s, param) {
+        } else if view.reads(s, param) {
             Read
         } else {
             ByValue

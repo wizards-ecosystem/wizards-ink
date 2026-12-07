@@ -63,7 +63,16 @@ fn frontend() -> &'static Program {
 
 /// What the Wizzy frontend writes for `source`, or why it did not finish.
 fn frontend_dump(source: &str) -> Result<String, String> {
-    frontend_run(&[], &BTreeMap::new(), source)
+    frontend_run(&[], &Host::default(), source)
+}
+
+/// What the simulated host holds, by path from the repository root under `/`: files, symbolic
+/// links with their targets, and entries that are neither, such as a pipe.
+#[derive(Clone, Default)]
+struct Host {
+    files: BTreeMap<String, Vec<u8>>,
+    links: BTreeMap<String, String>,
+    others: BTreeSet<String>,
 }
 
 /// The design sketches of `examples/future`, which only have to lex: they are parse errors by
@@ -75,12 +84,8 @@ fn sketches() -> Vec<(String, String)> {
         .collect()
 }
 
-/// What the Wizzy compiler writes for `source` on standard input, run with `args` over `files`.
-fn frontend_run(
-    args: &[&str],
-    files: &BTreeMap<String, Vec<u8>>,
-    source: &str,
-) -> Result<String, String> {
+/// What the Wizzy compiler writes for `source` on standard input, run with `args` over `host`.
+fn frontend_run(args: &[&str], host: &Host, source: &str) -> Result<String, String> {
     let program = frontend();
     let profile = ExecutionProfile::default();
     let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
@@ -90,8 +95,15 @@ fn frontend_run(
         .chain(args.iter().copied())
         .map(ToString::to_string)
         .collect();
-    driver.files.clone_from(files);
-    for path in files.keys() {
+    driver.files.clone_from(&host.files);
+    driver.links.clone_from(&host.links);
+    driver.others.clone_from(&host.others);
+    for path in host
+        .files
+        .keys()
+        .chain(host.links.keys())
+        .chain(&host.others)
+    {
         let mut parent = Path::new(path).parent();
         while let Some(directory) = parent.filter(|directory| !directory.as_os_str().is_empty()) {
             driver
@@ -145,7 +157,7 @@ fn frontend_agrees(sample: usize) {
         let lexed = syntax::lex(source).expect("stage 0 lexes");
         tokens += lexed.tokens.len();
         compared += 1;
-        let actual = frontend_run(&["lex"], &BTreeMap::new(), source);
+        let actual = frontend_run(&["lex"], &Host::default(), source);
         compare_dumps(label, &syntax::dump::lexed(&lexed), actual, &mut failures);
     }
     let elapsed = started.elapsed();
@@ -171,12 +183,12 @@ fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
 
 /// The standard sources written in Wizzy, the prelude and the language source, as the Wizzy
 /// compiler reads them: `/std/<name>`.
-fn standard_files() -> BTreeMap<String, Vec<u8>> {
+fn standard_files() -> Host {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = wzi_files(&source.join("standard"), false);
     paths.push(source.join("prelude.wzi"));
     paths.push(repo().join(wizir::language::PATH));
-    paths
+    let files = paths
         .into_iter()
         .map(|path| {
             let name = path.file_name().expect("a file name").to_string_lossy();
@@ -185,7 +197,11 @@ fn standard_files() -> BTreeMap<String, Vec<u8>> {
                 std::fs::read(&path).expect("a standard source"),
             )
         })
-        .collect()
+        .collect();
+    Host {
+        files,
+        ..Host::default()
+    }
 }
 
 /// A stage both compilers dump: the outline, the resolved signatures, or the typed bodies.
@@ -254,7 +270,10 @@ fn not_yet(actual: &Result<String, String>) -> Option<String> {
 /// `sample`th project's; an input outside the stage's subset is counted by why. The codes the Wizzy
 /// passes emit are the ones their dumps of these inputs show.
 fn declarations_agree(sample: usize, stage: Stage) {
-    let inputs = frontend_inputs();
+    let inputs: Vec<_> = frontend_inputs()
+        .into_iter()
+        .filter(|(label, _)| selected(label))
+        .collect();
     let files = standard_files();
     let started = std::time::Instant::now();
     let mut runs = Vec::new();
@@ -267,11 +286,21 @@ fn declarations_agree(sample: usize, stage: Stage) {
         let read = modules[0].lexed.tokens.len();
         runs.push((label.clone(), expected, actual, read, false));
     }
-    let roots = package_roots();
+    let roots: Vec<_> = package_roots()
+        .into_iter()
+        .filter(|root| selected(&label_of(root)))
+        .collect();
     for root in roots.iter().step_by(sample) {
         let label = label_of(root);
         let mut read = 0;
-        let expected = match project::load_project(root) {
+        let Some(disk) = materialized(root) else {
+            continue;
+        };
+        let loaded = project::load_project(&disk);
+        if disk != *root {
+            let _ = std::fs::remove_dir_all(&disk);
+        }
+        let expected = match loaded {
             Ok((modules, entry)) => {
                 read = modules
                     .iter()
@@ -290,8 +319,23 @@ fn declarations_agree(sample: usize, stage: Stage) {
             Err(error) => panic!("{label}: stage 0 stopped: {error:?}"),
         };
         let mut seeded = files.clone();
-        seeded.extend(project_files(root));
-        let actual = frontend_run(&[stage.project_mode(), &label, "/std"], &seeded, "");
+        let project = project_files(root);
+        seeded.files.extend(project.files);
+        seeded.links.extend(project.links);
+        seeded.others.extend(project.others);
+        let levels = Level::SUPPORTED
+            .iter()
+            .map(|level| level.name())
+            .collect::<Vec<_>>()
+            .join(",");
+        let args = [
+            stage.project_mode(),
+            &label,
+            "/std",
+            env!("CARGO_PKG_VERSION"),
+            &levels,
+        ];
+        let actual = frontend_run(&args, &seeded, "");
         runs.push((label, expected, actual, read, true));
     }
     let emitted: BTreeSet<&str> = runs
@@ -378,26 +422,53 @@ fn package_roots() -> Vec<PathBuf> {
     found
 }
 
-/// The files a project's loader may read, keyed by their path from the repository root under `/`:
-/// everything under the project, and under each directory its `wzi.toml` names by `path`; a
-/// manifest stage 0 cannot read names no dependency, since both compilers refuse that package.
-fn project_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(dir: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+/// What a project's loader may read, keyed by its path from the repository root under `/`:
+/// everything under the project, and under each directory its `wzi.toml` names by `path`, each
+/// entry as what it is, a link never followed; a manifest stage 0 cannot read names no
+/// dependency, since both compilers refuse that package.
+fn project_files(root: &Path) -> Host {
+    fn walk(dir: &Path, host: &mut Host) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
         for entry in entries {
-            let path = entry.expect("directory entry").path();
-            if path.is_dir() {
-                walk(&path, files);
-            } else if let Ok(relative) = path.strip_prefix(repo()) {
-                let key = format!("/{}", relative.to_string_lossy().replace('\\', "/"));
-                files.insert(key, std::fs::read(&path).expect("a project file"));
+            let entry = entry.expect("directory entry");
+            let path = entry.path();
+            let Ok(relative) = path.strip_prefix(repo()) else {
+                continue;
+            };
+            let key = format!("/{}", relative.to_string_lossy().replace('\\', "/"));
+            let kind = entry.file_type().expect("an entry's kind");
+            if kind.is_symlink() {
+                let target = std::fs::read_link(&path).expect("a link's target");
+                host.links
+                    .insert(key, target.to_string_lossy().replace('\\', "/"));
+            } else if kind.is_dir() {
+                walk(&path, host);
+            } else if kind.is_file() {
+                host.files
+                    .insert(key, std::fs::read(&path).expect("a project file"));
+            } else {
+                host.others.insert(key);
             }
         }
     }
-    let mut files = BTreeMap::new();
+    let mut files = Host::default();
     walk(root, &mut files);
+    let label = label_of(root);
+    for entry in world_entries(root) {
+        match entry {
+            WorldEntry::Link(path, target) => {
+                files.links.insert(format!("/{label}/{path}"), target);
+            }
+            WorldEntry::Pipe(path) => {
+                files.others.insert(format!("/{label}/{path}"));
+            }
+            WorldEntry::File(path) => {
+                files.files.insert(format!("/{label}/{path}"), Vec::new());
+            }
+        }
+    }
     let manifest =
         std::fs::read_to_string(root.join("wzi.toml")).expect("a package root's manifest");
     let request = CompilerRequest::new(CompilerProfile::default());

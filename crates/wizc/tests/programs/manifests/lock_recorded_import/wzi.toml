@@ -1,0 +1,6 @@
+[package]
+name = "r"
+version = "0.1.0"
+
+[dependencies]
+d = { path = "vendor/d" }

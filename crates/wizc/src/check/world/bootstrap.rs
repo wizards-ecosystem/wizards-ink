@@ -20,8 +20,9 @@ use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::shapes::{Reach, Shapes, UnboundedShapes};
 use super::storage::{MapStorage, ModuleStorage, WorldStorage};
 use super::{
-    CHILD, CLOCK, COMMAND, CONSOLE, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA,
-    NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
+    CHILD, CLOCK, COMMAND, CONSOLE, DIR, FILE, FS_KIND, HOST, IDENTITY, LISTENER, LIVENESS,
+    METADATA, NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS,
+    STDIO, VARS,
 };
 use super::{Close, Domains, EnumInfo, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 
@@ -505,6 +506,7 @@ fn module_types(name: &str) -> &'static [(&'static str, TypeDef)] {
             ("Dir", TypeDef::Struct(DIR)),
             ("File", TypeDef::Struct(FILE)),
             ("Metadata", TypeDef::Struct(METADATA)),
+            ("Kind", TypeDef::Enum(FS_KIND)),
         ],
         "env" => &[("Vars", TypeDef::Struct(VARS))],
         "io" => &[("Console", TypeDef::Struct(CONSOLE))],

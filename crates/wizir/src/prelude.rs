@@ -44,3 +44,4 @@ pub const STATUS: EnumId = EnumId(8);
 pub const LIVENESS: EnumId = EnumId(9);
 pub const PROCESS_ERROR: EnumId = EnumId(10);
 pub const NET_ERROR: EnumId = EnumId(11);
+pub const FS_KIND: EnumId = EnumId(12);

@@ -6,7 +6,7 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
 use super::bound_remainder;
-use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Metadata, OpenMode};
+use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
@@ -122,11 +122,15 @@ impl HostFiles {
                 self.file(*file)?.sync_all()?;
                 Ok(FsReply::Done)
             }
-            FsRequest::Stat { dir, path } => {
+            FsRequest::Stat { dir, path, follow } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
-                let found = dir.metadata(path)?;
-                let identity = identity(dir, path, &found)?;
+                let found = if *follow {
+                    dir.metadata(path)?
+                } else {
+                    dir.symlink_metadata(path)?
+                };
+                let identity = identity(dir, path, &found, *follow)?;
                 Ok(FsReply::Metadata(measure(&found, identity)))
             }
             FsRequest::Mkdir { dir, path } => {
@@ -235,9 +239,22 @@ fn create_private(_dir: &Dir, _path: &HostPath) -> Result<std::fs::File, FsFailu
     ))
 }
 
+fn kind(found: &cap_std::fs::Metadata) -> Kind {
+    let found = found.file_type();
+    if found.is_symlink() {
+        Kind::Link
+    } else if found.is_dir() {
+        Kind::Dir
+    } else if found.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
+    }
+}
+
 fn measure(found: &cap_std::fs::Metadata, identity: String) -> Metadata {
     Metadata {
-        is_dir: found.is_dir(),
+        kind: kind(found),
         size: found.len(),
         modified_ms: found
             .modified()
@@ -257,23 +274,37 @@ fn identity(
     _dir: &Dir,
     _path: &std::path::Path,
     found: &cap_std::fs::Metadata,
+    _follow: bool,
 ) -> Result<String, FsFailure> {
     use cap_std::fs::MetadataExt as _;
     Ok(format!("{}:{}", found.dev(), found.ino()))
 }
 
-/// Windows names a file only through an open handle, and opening one there never waits on a peer.
+/// Windows names a file only through an open handle, and opening one there never waits on a peer;
+/// without `follow` the handle is the entry's own, a reparse point included, opened for no access.
 #[cfg(windows)]
 fn identity(
     dir: &Dir,
     path: &std::path::Path,
     found: &cap_std::fs::Metadata,
+    follow: bool,
 ) -> Result<String, FsFailure> {
-    if found.is_dir() {
-        handle_identity(&dir.open_dir(path)?)
-    } else {
-        handle_identity(&dir.open(path)?)
+    use cap_std::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    if follow {
+        return if found.is_dir() {
+            handle_identity(&dir.open_dir(path)?)
+        } else {
+            handle_identity(&dir.open(path)?)
+        };
     }
+    let mut options = OpenOptions::new();
+    options
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    handle_identity(&dir.open_with(path, &options)?)
 }
 
 #[cfg(windows)]

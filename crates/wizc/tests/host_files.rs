@@ -140,7 +140,7 @@ fn files_open_read_write_lock_move_and_close_on_the_real_host() {
     assert_eq!(run.failure, None);
     assert_eq!(
         run.stdout,
-        "wrote 11\nfirst 5\nrest 7\neof 0\nlock true false\nmoved true false\nlisted b.txt,deeper\nprivate ok\nstat 12 false\ngone false\n"
+        "wrote 11\nfirst 5\nrest 7\neof 0\nlock true false\nmoved true false\nlisted b.txt,deeper\nprivate ok\nstat 12 File\ngone false\n"
     );
     assert_eq!((run.open, run.closes), (0, 6));
     for root in &roots {
@@ -263,4 +263,57 @@ fn a_live_file_closes_once_however_the_function_ends() {
         assert!(ended(&run), "{name}: {:?} {}", run.failure, run.stdout);
         closed_once(&run, name);
     }
+}
+
+/// Creating a symbolic link needs a privilege on Windows, so this runs on Unix hosts.
+#[cfg(unix)]
+#[test]
+fn lstat_names_a_link_stat_follows_it_and_a_package_tree_refuses_it() {
+    let root = scratch("links");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("app/src")).unwrap();
+    std::fs::create_dir_all(root.join("app/dep/src")).unwrap();
+    std::fs::write(root.join("target.txt"), "hello").unwrap();
+    std::os::unix::fs::symlink("target.txt", root.join("link")).unwrap();
+    let source = r#"import std.fs
+
+fn main(caps: Caps) uses fs.read, io {
+    let dir = fs.read_only(caps, "ROOT").unwrap()
+    print("{fs.lstat(dir, "link").unwrap().kind} {fs.stat(dir, "link").unwrap().kind}")
+}
+"#;
+    let run = host(
+        &source.replace("ROOT", &text(&root)),
+        true,
+        ExecutionProfile::default(),
+    );
+    assert_eq!((run.failure, run.stdout.as_str()), (None, "Link File\n"));
+    std::fs::write(
+        root.join("app/wzi.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("app/src/main.wzi"), "fn main() {\n}\n").unwrap();
+    std::fs::write(
+        root.join("app/dep/wzi.toml"),
+        "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../../../target.txt", root.join("app/dep/src/a.wzi")).unwrap();
+    std::fs::write(
+        root.join("app/wzi.lock"),
+        format!(
+            "lock = \"wizzy.lock-v1\"\ntoolchain = {{ version = \"0.3.0\" }}\nroot = {{ name = \"app\" }}\n\n[[package]]\nname = \"dep\"\nversion = \"0.1.0\"\nsource = \"path:dep\"\ntree = \"{}\"\ndependencies = []\nauthority = {{ declared = [], inferred = [] }}\nnative = []\nplugins = []\n",
+            "0".repeat(64)
+        ),
+    )
+    .unwrap();
+    let refused = project::load_project(&root.join("app"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.starts_with("symlink-in-package: dep: "),
+        "{refused}"
+    );
+    let _ = std::fs::remove_dir_all(root);
 }

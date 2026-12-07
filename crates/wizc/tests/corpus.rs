@@ -445,6 +445,13 @@ fn run_cases(dir: &str) -> Vec<Case> {
         .collect()
 }
 
+/// Whether a run holds the case or project `label`: every one, or with `WIZZY_CASES` set, those
+/// whose label contains it, for a change that exercises only them; the whole-corpus checks then
+/// stay unrun.
+fn selected(label: &str) -> bool {
+    std::env::var("WIZZY_CASES").map_or(true, |wanted| label.contains(&wanted))
+}
+
 fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for dir in ["v0.1", "v0.2", "v0.3", "site"] {
@@ -887,7 +894,15 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
         return match (case.mode, case.to) {
             (Mode::Fix, Some(to)) => check_project_migration(case, root, to, bless),
             (Mode::Fix, None) => check_project_fix(root, bless),
-            _ => check_project(case, root, bless),
+            _ => match materialized(root) {
+                Some(copy) if copy == *root => check_project(case, root, bless),
+                Some(copy) => {
+                    let outcome = check_project(case, &copy, bless);
+                    let _ = std::fs::remove_dir_all(&copy);
+                    outcome
+                }
+                None => (Vec::new(), BTreeSet::new()),
+            },
         };
     }
     let analysis = analyze(case);
@@ -1006,6 +1021,75 @@ fn looked_inside(engine: &str, resources: bool) -> Option<String> {
     (visits != 0 && !resources).then(|| {
         format!("cleanup on the {engine} looked inside {visits} values of a program that has no resource")
     })
+}
+
+/// An entry a project's `world` file declares, which a checkout cannot hold: a symbolic link to a
+/// target, a pipe, or an empty file whose name a supported host refuses. Paths are from the project
+/// root, one entry a line: `link <path> <target>`, `pipe <path>` or `file <path>`.
+enum WorldEntry {
+    Link(String, String),
+    Pipe(String),
+    File(String),
+}
+
+fn world_entries(root: &Path) -> Vec<WorldEntry> {
+    let Ok(text) = std::fs::read_to_string(root.join("world")) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(
+            |line| match line.split(' ').collect::<Vec<_>>().as_slice() {
+                ["link", path, target] => {
+                    WorldEntry::Link((*path).to_string(), (*target).to_string())
+                }
+                ["pipe", path] => WorldEntry::Pipe((*path).to_string()),
+                ["file", path] => WorldEntry::File((*path).to_string()),
+                _ => panic!("{}: `{line}` is no world entry", root.display()),
+            },
+        )
+        .collect()
+}
+
+/// The project at `root` as stage 0 reads it from the disk: itself, or where its `world` file
+/// declares entries, a fresh copy holding them, which only a Unix host can make.
+fn materialized(root: &Path) -> Option<PathBuf> {
+    static COPIES: AtomicUsize = AtomicUsize::new(0);
+    let entries = world_entries(root);
+    if entries.is_empty() {
+        return Some(root.to_path_buf());
+    }
+    if !cfg!(unix) {
+        return None;
+    }
+    let copy = std::env::temp_dir().join(format!(
+        "wizc-world-{}-{}",
+        std::process::id(),
+        COPIES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&copy);
+    copy_tree(root, &copy);
+    for entry in entries {
+        match entry {
+            WorldEntry::Link(path, target) => {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(target, copy.join(path)).expect("make a link");
+                #[cfg(not(unix))]
+                let _ = (path, target);
+            }
+            WorldEntry::Pipe(path) => {
+                let made = std::process::Command::new("mkfifo")
+                    .arg(copy.join(path))
+                    .status()
+                    .expect("run mkfifo");
+                assert!(made.success(), "mkfifo failed");
+            }
+            WorldEntry::File(path) => {
+                std::fs::write(copy.join(path), b"").expect("make a file");
+            }
+        }
+    }
+    Some(copy)
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -1418,7 +1502,10 @@ fn counts(rule: Rule, mode: Mode) -> bool {
 #[test]
 fn every_program_behaves_as_recorded() {
     let bless = std::env::var_os("WIZZY_BLESS").is_some();
-    let cases = cases();
+    let cases: Vec<Case> = cases()
+        .into_iter()
+        .filter(|case| selected(&case.label))
+        .collect();
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let exercised = Mutex::new(BTreeSet::new());
@@ -1488,6 +1575,17 @@ fn every_program_behaves_as_recorded() {
     );
     let mut failures = failures.into_inner().unwrap();
     failures.sort();
+    if std::env::var_os("WIZZY_CASES").is_some() {
+        assert!(
+            failures.is_empty(),
+            "{}",
+            failures.join(
+                "
+"
+            )
+        );
+        return;
+    }
     let named = match_named();
     let exercised = exercised.into_inner().unwrap();
     let unexercised: BTreeSet<_> = named

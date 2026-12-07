@@ -39,6 +39,7 @@ pub struct Program {
     outlines: Map<ModuleKey, Outline>
     packages: Map<String, Map<String, String>>?
     written: List<String>
+    names: world.Names
 }
 
 pub struct Resolution {
@@ -98,7 +99,7 @@ fn bind(found: inout Resolution, alias: Name, target: Bound, program: Program) {
         Item(_, _) | HostType(_, _) => true
         _ => false
     }
-    if names_type && world.is_reserved_type_name(alias.text) {
+    if names_type && world.is_reserved_type_name(program.names, alias.text) {
         let message =
             "`{alias.text}` is a built-in type name, so the import cannot bind it: give the import its own name with `as`"
         found
@@ -177,16 +178,8 @@ fn target_of(
     match found {
         Module(key) => type_in(program, key, last, entry, &diagnostics)
         Host(host) => {
-            for (name, types) in world.host_types() {
-                if name == host
-                    && types.any(
-                        fn(declared) {
-                            let (type_name, _, _) = declared
-                            type_name == last
-                        },
-                    ) {
-                    return HostType(host, last)
-                }
+            if (program.names.hosts[host] ?? Set<String>()).contains(last) {
+                return HostType(host, last)
             }
             let message = "`{host}` has no type or interface `{last}`"
             diagnostics.push(
@@ -235,10 +228,8 @@ fn module_of(
 ) -> Bound {
     let message = if path.len() == 2 && path[0] == "std" {
         let name = path[1]
-        for (host, _) in world.host_types() {
-            if host == name {
-                return Host(host)
-            }
+        if world.host_modules.contains(name) {
+            return Host(name)
         }
         if program.written.contains(name) {
             let key = ModuleKey(package: "std", name)
@@ -247,14 +238,7 @@ fn module_of(
             }
             "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
         } else {
-            var all = world
-                .host_types()
-                .map(
-                    fn(host) {
-                        let (name, _) = host
-                        name
-                    },
-                )
+            var all = world.host_modules
             all.extend(program.written)
             "`std.{name}` does not exist: std has {all.join(", ")}"
         }

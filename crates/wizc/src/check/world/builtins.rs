@@ -1,7 +1,7 @@
 use crate::check::types::materialize::Materializer;
 
 /// The compiler-owned enums, which lead `World::enums`.
-pub const PRELUDE_ENUMS: usize = 12;
+pub const PRELUDE_ENUMS: usize = 13;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
     "Int",

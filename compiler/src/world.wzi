@@ -166,7 +166,20 @@ pub struct World {
     /// How many modules the host provides before the program's own: `std` and each host module.
     hosts: Int
     prelude: Int
+    /// The compiler-owned types every module names bare, by name.
+    owned: Map<String, Int>
 }
+
+/// What the language source names before any module is read: the types every module names bare,
+/// and each host module's types.
+pub struct Names {
+    owned: Set<String>
+    hosts: Map<String, Set<String>>
+}
+
+/// The modules the host provides under `std`, in the order `std has ...` lists them.
+pub let host_modules =
+    ["fs", "env", "io", "time", "random", "bytes", "num", "process", "secrets", "net"]
 
 pub let show = 1
 
@@ -227,8 +240,8 @@ pub fn no_generics() -> Generics {
     Generics(names: [], bounds: [], witnesses: [])
 }
 
-/// The world before any program module: the compiler-owned types, the host modules with theirs,
-/// and the standard effect forest; the language source gives the types their fields and variants.
+/// The world before any program module: `std`, the host modules, and the standard effect forest;
+/// the language source adds the compiler-owned and host types.
 pub fn new() -> World {
     var world = World(
         types: types.new(),
@@ -239,33 +252,14 @@ pub fn new() -> World {
         interfaces: [],
         conformances: [],
         effects: [],
-        modules: [],
+        modules: [scope_named("std")],
         labels: types.Names(defs: [], params: [], effects: []),
         hosts: 0,
         prelude: -1,
+        owned: Map<String, Int>(),
     )
-    for (name, kind, generics, shape, _) in owned_types() {
-        add_owned(&world, name, kind, generics, shape, -1)
-    }
-    world.modules.push(scope_named("std"))
-    for (module, names) in host_types() {
-        let index = world.modules.len()
-        var named = scope_named(module)
-        for (name, kind, shape) in names {
-            named.types[name] = world.defs.len()
-            add_owned(&world, name, kind, [], shape, index)
-        }
-        world.modules.push(named)
-    }
-    let owned = owned_types()
-    for at in 0..owned.len() {
-        let (name, _, _, _, home) = owned[at]
-        for module in 0..world.modules.len() {
-            if Some(world.modules[module].name) == home {
-                world.defs[at].module = module
-                world.modules[module].types[name] = at
-            }
-        }
+    for module in host_modules {
+        world.modules.push(scope_named(module))
     }
     world.hosts = world.modules.len()
     for path in standard_effects() {
@@ -332,14 +326,17 @@ pub fn container_arity(name: String) -> Int? {
 
 /// A name no program type, interface or import binding takes: a scalar, a container, a
 /// compiler-owned type, or `Never`.
-pub fn is_reserved_type_name(name: String) -> Bool {
+pub fn is_reserved_type_name(names: Names, name: String) -> Bool {
+    is_built_in(name) || names.owned.contains(name)
+}
+
+/// `is_reserved_type_name` once the world holds the compiler-owned types.
+pub fn reserves(world: World, name: String) -> Bool {
+    is_built_in(name) || world.owned.contains_key(name)
+}
+
+fn is_built_in(name: String) -> Bool {
     scalar(name).is_some() || container_arity(name).is_some() || name == "Never"
-        || owned_types().any(
-            fn(owned) {
-                let (owned_name, _, _, _, _) = owned
-                owned_name == name
-            },
-        )
 }
 
 pub fn scope_named(name: String) -> Scope {
@@ -352,137 +349,15 @@ pub fn scope_named(name: String) -> Scope {
     )
 }
 
-/// How a compiler-owned type shows outside its module: through its parts, or sealed, keeping
-/// only the listed traits, and moved though it is no resource where `affine`.
-pub enum Shape {
-    Plain
-    Opaque(Int, Bool)
-}
-
-fn add_owned(
-    world: inout World,
-    name: String,
-    kind: DefKind,
-    generics: List<String>,
-    shape: Shape,
-    module: Int,
-) {
-    let bounds = generics.map(fn(_) { 0 })
-    let (sealed, outside, affine) = match shape {
-        Plain => (false, 0, false)
-        Opaque(outside, affine) => (true, outside, affine)
-    }
-    let _ = add_def(
-        &world,
-        Def(
-            name,
-            module,
-            kind,
-            public: true,
-            sealed,
-            outside,
-            affine,
-            generics: Generics(names: generics, bounds, witnesses: []),
-            fields: [],
-            variants: [],
-            name_start: 0,
-            name_end: 0,
-            start: 0,
-            end: 0,
-        ),
-    )
-}
-
 pub fn add_def(world: inout World, def: Def) -> Int {
     world.defs.push(def)
     world.labels.defs.push(def.name)
     world.defs.len() - 1
 }
 
-fn value() -> Shape {
-    Opaque(0, false)
-}
-
-fn moved() -> Shape {
-    Opaque(transfer, false)
-}
-
-/// The compiler-owned nominal types a bare name means in every module, each with the host module
-/// that declares it, if one does. A plain one's parts all have every trait, so only its
-/// parameters decide.
-pub fn owned_types() -> List<(String, DefKind, List<String>, Shape, String?)> {
-    [
-        ("Range", StructDef, [], Plain, None),
-        ("Caps", StructDef, [], value(), None),
-        ("Utf8Error", StructDef, [], Plain, None),
-        ("Fault", StructDef, [], moved(), None),
-        ("Denial", StructDef, [], Plain, None),
-        ("Delegated", StructDef, ["C"], Opaque(transfer, true), None),
-        ("Revoker", ResourceDef, [], value(), None),
-        ("Secret", StructDef, [], Opaque(show | transfer, false), Some("secrets")),
-        ("Option", EnumDef, ["T"], Plain, None),
-        ("Result", EnumDef, ["T", "E"], Plain, None),
-        ("ParseError", EnumDef, [], Plain, None),
-        ("Desc", EnumDef, ["T"], Plain, None),
-        ("FaultKind", EnumDef, [], Plain, None),
-        ("Enforcer", EnumDef, [], Plain, None),
-    ]
-}
-
-/// The modules the host provides under `std`, each with the types it declares, in the order
-/// `std has ...` lists them.
-pub fn host_types() -> List<(String, List<(String, DefKind, Shape)>)> {
-    [
-        (
-            "fs",
-            [
-                ("Error", EnumDef, Plain),
-                ("Dir", StructDef, value()),
-                ("File", ResourceDef, moved()),
-                ("Metadata", StructDef, Plain),
-            ],
-        ),
-        ("env", [("Vars", StructDef, value())]),
-        ("io", [("Console", StructDef, value())]),
-        ("time", [("Clock", StructDef, value())]),
-        ("random", [("Source", StructDef, value())]),
-        ("bytes", []),
-        ("num", []),
-        (
-            "process",
-            [
-                ("Runner", StructDef, value()),
-                ("Command", StructDef, Plain),
-                ("Child", ResourceDef, moved()),
-                ("Pipe", ResourceDef, moved()),
-                ("Identity", StructDef, Plain),
-                ("Stdio", EnumDef, Plain),
-                ("Status", EnumDef, Plain),
-                ("Liveness", EnumDef, Plain),
-                ("Error", EnumDef, Plain),
-            ],
-        ),
-        ("secrets", [("Source", StructDef, value())]),
-        (
-            "net",
-            [
-                ("Host", StructDef, value()),
-                ("Listener", ResourceDef, moved()),
-                ("Socket", ResourceDef, moved()),
-                ("Error", EnumDef, Plain),
-            ],
-        ),
-    ]
-}
-
 /// The compiler-owned type a bare name means, if any.
 pub fn owned_type(world: World, name: String) -> Int? {
-    for at in 0..owned_types().len() {
-        if world.defs[at].name == name {
-            return Some(at)
-        }
-    }
-    None
+    world.owned[name]
 }
 
 /// Declares an effect and every namespace above it that is not declared yet; the id is the

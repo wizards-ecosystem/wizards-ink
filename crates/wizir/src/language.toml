@@ -30,8 +30,8 @@ docs = "A file opened through a directory, closed exactly once."
 
 [[type]]
 module = "fs"
-declaration = "struct Metadata { is_dir: Bool, size: Int, modified_ms: Int, identity: String }"
-docs = "What `fs.stat` found: the kind, size, modification time and the identity of the opened object."
+declaration = "struct Metadata { kind: fs.Kind, size: Int, modified_ms: Int, identity: String }"
+docs = "What `fs.stat` or `fs.lstat` found: the kind, size, modification time and identity of what a name leads to, or for `lstat` of the entry itself."
 
 [[type]]
 module = "env"
@@ -103,6 +103,7 @@ docs = "The right to mint secrets."
 module = "secrets"
 declaration = "opaque struct Secret {}"
 keeps = ["Show", "Transfer"]
+prelude = true
 docs = "Bytes that render as `<redacted>`, cannot be compared with `==` and are zeroed when freed."
 
 [[type]]
@@ -175,6 +176,11 @@ docs = "Why a process call did not work."
 module = "net"
 declaration = "enum Error { Invalid(String), NotFound(String), Refused(String), TimedOut(String), Other(String), Denied(Denial) }"
 docs = "Why a network call did not work."
+
+[[type]]
+module = "fs"
+declaration = "enum Kind { File, Dir, Link, Other }"
+docs = "What a directory entry is in itself: a regular file, a directory, a symbolic link or Windows name-surrogate reparse point, or anything else, such as a pipe or a device."
 
 [[function]]
 name = "List"
@@ -5445,3 +5451,13 @@ params = ["Delegated<net.Host>"]
 result = "net.Host"
 allocates = true
 implementation = "cap receive"
+
+[[function]]
+name = "lstat"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.Metadata, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap lstat"

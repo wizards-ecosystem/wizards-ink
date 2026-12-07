@@ -1,0 +1,1 @@
+lockfile-stale: wzi.lock: the path dependency `e` is not locked: run `wzi update` to rewrite it

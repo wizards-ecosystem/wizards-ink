@@ -14,12 +14,14 @@ import language
 import lexer
 import loader
 import loader.Module
+import manifest
 import report
 import resolve
 import resolve.ModuleKey
 import resolve.Program
 import syntax
 import tree
+import world
 
 /// Standard input read to its end, a chunk at a time.
 fn read_all() -> Bytes uses io {
@@ -56,20 +58,20 @@ fn main(caps: Caps) uses env, fs.read, io {
         Ok(text) if args.len() == 2 && mode == "outline" => {
             write_lines(outline_source(caps, args[1], text), "the standard sources")
         }
-        Ok(_) if args.len() == 3 && mode == "project" => {
-            write_lines(outline_project(caps, args[1], args[2]), "the workspace")
+        Ok(_) if args.len() == 5 && mode == "project" => {
+            write_lines(outline_project(caps, args), "the workspace")
         }
         Ok(text) if args.len() == 2 && mode == "signatures" => {
             write_lines(signatures_source(caps, args[1], text), "the standard sources")
         }
-        Ok(_) if args.len() == 3 && mode == "project-signatures" => {
-            write_lines(signatures_project(caps, args[1], args[2]), "the workspace")
+        Ok(_) if args.len() == 5 && mode == "project-signatures" => {
+            write_lines(signatures_project(caps, args), "the workspace")
         }
         Ok(text) if args.len() == 2 && mode == "bodies" => {
             write_lines(bodies_source(caps, args[1], text), "the standard sources")
         }
-        Ok(_) if args.len() == 3 && mode == "project-bodies" => {
-            write_lines(bodies_project(caps, args[1], args[2]), "the workspace")
+        Ok(_) if args.len() == 5 && mode == "project-bodies" => {
+            write_lines(bodies_project(caps, args), "the workspace")
         }
         Ok(text) => {
             let input = format_check.read(text)
@@ -124,6 +126,16 @@ fn canonical(text: String, input: Reading) -> (String, Reading)? {
     if format_check.same_program(input, reread) { Some((output, reread)) } else { None }
 }
 
+/// The language source among the standard sources, or the dump line of why it does not read.
+fn language_of(sources: fs.Dir) -> Result<Result<language.Language, String>, fs.Error>
+    uses fs.read
+{
+    match language.source(try fs.read_text(sources, "language.toml")) {
+        Ok(found) => Ok(Ok(found))
+        Err(why) => Ok(Err("language.toml:{why}"))
+    }
+}
+
 /// The outline of one source read as module `main` of a program of its own, with the standard
 /// sources it imports read from `standard`.
 fn outline_source(
@@ -134,17 +146,24 @@ fn outline_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let key = ModuleKey(package: "", name: "main")
-    let main = loader.outlined(text)
-    var program = Program(
-        outlines: [key: main.outline],
-        packages: None,
-        written: try loader.written(sources),
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(line) => return Ok([line])
+    }
+    let (modules, program) = try source_program(sources, text, found.names, false)
+    let main = modules[0]
+    let resolution = resolve.resolve(program, main.key)
+    let diagnostics = shown_diagnostics(main.outlined, resolution, [])
+    Ok(
+        dump.outline(
+            "main",
+            "main.wzi",
+            main.outlined.outline,
+            resolution,
+            diagnostics,
+            program,
+        ),
     )
-    let _ = try loader.add_standard(sources, &program)
-    let resolution = resolve.resolve(program, key)
-    let diagnostics = shown_diagnostics(main, resolution, [])
-    Ok(dump.outline("main", "main.wzi", main.outline, resolution, diagnostics, program))
 }
 
 /// Every diagnostic of a module up to `declared`, where a check shows it.
@@ -160,60 +179,118 @@ fn shown_diagnostics(
     all
 }
 
-/// The outline of every program module of the project at `root`, read from the simulated host's
-/// root with the standard sources from `standard`, or the reason it did not load.
-fn outline_project(
-    caps: Caps,
-    root: String,
-    standard: String,
-) -> Result<List<String>, fs.Error>
-    uses fs.read
-{
-    let workspace = try fs.read_only(caps, "/")
-    let sources = try fs.read_only(caps, standard)
-    match loader.load_project(workspace, root, sources) {
-        Ok(loaded) => {
-            var lines = List<String>()
-            for module in loaded.modules {
-                let resolution = resolve.resolve(loaded.program, module.key)
-                let name = resolve.qualified(module.key)
-                let found = module.outlined
-                lines.extend(
-                    dump.outline(
-                        name,
-                        module.path,
-                        found.outline,
-                        resolution,
-                        shown_diagnostics(found, resolution, []),
-                        loaded.program,
-                    ),
-                )
-            }
-            Ok(lines)
-        }
-        Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+/// A project mode's arguments: the project's root, the standard sources, and the release and the
+/// comma-separated levels of the toolchain that launched this compiler.
+struct Project {
+    root: String
+    standard: String
+    toolchain: manifest.Toolchain
+}
+
+fn project(args: List<String>) -> Project {
+    match manifest.toolchain(args[3], args[4]) {
+        Some(toolchain) => Project(root: args[1], standard: args[2], toolchain)
+        None => panic("`{args[3]}` and `{args[4]}` are no toolchain release and levels")
     }
 }
 
-/// One source read as module `main` of a program of its own, with the prelude and the standard
-/// modules it imports after it.
+/// A project's modules with the standard modules after its own, and the prelude between them
+/// where it was asked for, how many are its own, and the language source; or the dump line of
+/// why it did not load.
+struct Opened {
+    modules: List<Module>
+    program: Program
+    count: Int
+    language: language.Language
+}
+
+fn open_project(
+    caps: Caps,
+    args: List<String>,
+    prelude: Bool,
+) -> Result<Result<Opened, String>, fs.Error>
+    uses fs.read
+{
+    let wanted = project(args)
+    let workspace = try fs.read_only(caps, "/")
+    let sources = try fs.read_only(caps, wanted.standard)
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(line) => return Ok(Err(line))
+    }
+    let loaded = match loader.load_project(
+        workspace,
+        wanted.root,
+        sources,
+        wanted.toolchain,
+        found.names,
+    ) {
+        Ok(loaded) => loaded
+        Err(loader.Unloaded.Refused(error)) =>
+            return Ok(Err(dump.load_error(error.code, error.path, error.message)))
+        Err(loader.Unloaded.NotYet(what)) => return Ok(Err("not-yet {what}"))
+    }
+    var program = loaded.program
+    var modules = loaded.modules
+    let count = modules.len()
+    if prelude {
+        modules.push(try loader.add_prelude(sources, &program))
+    }
+    modules.extend(loaded.standard)
+    Ok(Ok(Opened(modules, program, count, language: found)))
+}
+
+/// The outline of every program module of a project, read from the simulated host's root with
+/// the standard sources, or the reason it did not load.
+fn outline_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let opened = match try open_project(caps, args, false) {
+        Ok(opened) => opened
+        Err(line) => return Ok([line])
+    }
+    var lines = List<String>()
+    for index in 0..opened.count {
+        let module = opened.modules[index]
+        let resolution = resolve.resolve(opened.program, module.key)
+        let found = module.outlined
+        lines.extend(
+            dump.outline(
+                resolve.qualified(module.key),
+                module.path,
+                found.outline,
+                resolution,
+                shown_diagnostics(found, resolution, []),
+                opened.program,
+            ),
+        )
+    }
+    Ok(lines)
+}
+
+/// One source read as module `main` of a program of its own, with the standard modules it
+/// imports after it, and the prelude between them where `prelude`.
 fn source_program(
     sources: fs.Dir,
     text: String,
+    names: world.Names,
+    prelude: Bool,
 ) -> Result<(List<Module>, Program), fs.Error>
     uses fs.read
 {
     let key = ModuleKey(package: "", name: "main")
-    let main = loader.outlined(text)
+    let main = loader.outlined(text, names)
     var program = Program(
         outlines: [key: main.outline],
         packages: None,
         written: try loader.written(sources),
+        names,
     )
     let added = try loader.add_standard(sources, &program)
-    let prelude = try loader.add_prelude(sources, &program)
     var modules = [Module(key, path: "main.wzi", outlined: main)]
-    modules.push(prelude)
+    if prelude {
+        modules.push(try loader.add_prelude(sources, &program))
+    }
     modules.extend(added)
     Ok((modules, program))
 }
@@ -227,52 +304,24 @@ fn signatures_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let (modules, program) = try source_program(sources, text)
-    match language.source(try fs.read_text(sources, "language.toml")) {
-        Ok(found) => Ok(signature_lines(declared_units(modules, program, found), 1))
-        Err(why) => Ok(["language.toml:{why}"])
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(line) => return Ok([line])
     }
+    let (modules, program) = try source_program(sources, text, found.names, true)
+    Ok(signature_lines(declared_units(modules, program, found), 1))
 }
 
-/// The resolved signatures of every program module of the project at `root`.
-fn signatures_project(
-    caps: Caps,
-    root: String,
-    standard: String,
-) -> Result<List<String>, fs.Error>
+/// The resolved signatures of every program module of a project.
+fn signatures_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    let workspace = try fs.read_only(caps, "/")
-    let sources = try fs.read_only(caps, standard)
-    match loader.load_project(workspace, root, sources) {
-        Ok(loaded) => {
-            let (modules, program, count) = try project_program(sources, loaded)
-            match language.source(try fs.read_text(sources, "language.toml")) {
-                Ok(found) => {
-                    Ok(signature_lines(declared_units(modules, program, found), count))
-                }
-                Err(why) => Ok(["language.toml:{why}"])
-            }
+    match try open_project(caps, args, true) {
+        Ok(o) => {
+            Ok(signature_lines(declared_units(o.modules, o.program, o.language), o.count))
         }
-        Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+        Err(line) => Ok([line])
     }
-}
-
-/// A loaded project's modules with the prelude and the standard modules after its own, and how
-/// many are its own.
-fn project_program(
-    sources: fs.Dir,
-    loaded: loader.Loaded,
-) -> Result<(List<Module>, Program, Int), fs.Error>
-    uses fs.read
-{
-    var program = loaded.program
-    let prelude = try loader.add_prelude(sources, &program)
-    var modules = loaded.modules
-    let count = modules.len()
-    modules.push(prelude)
-    modules.extend(loaded.standard)
-    Ok((modules, program, count))
 }
 
 /// Modules declared together: each one's unit, resolution and declaration diagnostics.
@@ -340,34 +389,28 @@ fn bodies_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let (modules, program) = try source_program(sources, text)
-    match language.source(try fs.read_text(sources, "language.toml")) {
-        Ok(found) => Ok(body_lines(declared_units(modules, program, found), 1, found))
-        Err(why) => Ok(["language.toml:{why}"])
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(line) => return Ok([line])
     }
+    let (modules, program) = try source_program(sources, text, found.names, true)
+    Ok(body_lines(declared_units(modules, program, found), 1, found))
 }
 
-/// The typed bodies of every program module of the project at `root`.
-fn bodies_project(
-    caps: Caps,
-    root: String,
-    standard: String,
-) -> Result<List<String>, fs.Error>
+/// The typed bodies of every program module of a project.
+fn bodies_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    let workspace = try fs.read_only(caps, "/")
-    let sources = try fs.read_only(caps, standard)
-    match loader.load_project(workspace, root, sources) {
-        Ok(loaded) => {
-            let (modules, program, count) = try project_program(sources, loaded)
-            match language.source(try fs.read_text(sources, "language.toml")) {
-                Ok(found) => {
-                    Ok(body_lines(declared_units(modules, program, found), count, found))
-                }
-                Err(why) => Ok(["language.toml:{why}"])
-            }
-        }
-        Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+    match try open_project(caps, args, true) {
+        Ok(o) =>
+            Ok(
+                body_lines(
+                    declared_units(o.modules, o.program, o.language),
+                    o.count,
+                    o.language,
+                ),
+            )
+        Err(line) => Ok([line])
     }
 }
 

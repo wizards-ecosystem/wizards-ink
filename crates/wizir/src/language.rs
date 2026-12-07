@@ -75,6 +75,8 @@ pub struct Type {
     pub keeps: Vec<Cow<'static, str>>,
     /// Whether it moves though it is no resource.
     pub affine: bool,
+    /// Whether every module names it bare though a standard module declares it.
+    pub prelude: bool,
     pub docs: Cow<'static, str>,
 }
 
@@ -167,6 +169,7 @@ enum TypeKey {
     Declaration,
     Keeps,
     Affine,
+    Prelude,
     Docs,
 }
 
@@ -175,6 +178,7 @@ keyed!(TypeKey, formatter {
     Declaration = "declaration",
     Keeps = "keeps",
     Affine = "affine",
+    Prelude = "prelude",
     Docs = "docs",
 });
 
@@ -273,6 +277,7 @@ struct WrittenType {
     declaration: Option<Cow<'static, str>>,
     keeps: Vec<Cow<'static, str>>,
     affine: bool,
+    prelude: bool,
     docs: Option<Cow<'static, str>>,
 }
 
@@ -296,6 +301,7 @@ impl WrittenType {
             TypeKey::Declaration => self.declaration = Some(read(entry.string())),
             TypeKey::Keeps => self.keeps = strings(entry),
             TypeKey::Affine => self.affine = read(entry.boolean()),
+            TypeKey::Prelude => self.prelude = read(entry.boolean()),
             TypeKey::Docs => self.docs = Some(read(entry.string())),
         }
     }
@@ -310,6 +316,7 @@ impl WrittenType {
                 .unwrap_or_else(|| defect(line, format_args!("a type needs `declaration`"))),
             keeps: self.keeps,
             affine: self.affine,
+            prelude: self.prelude,
             docs: self
                 .docs
                 .unwrap_or_else(|| defect(line, format_args!("a type needs `docs`"))),

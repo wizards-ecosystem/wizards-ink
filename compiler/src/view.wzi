@@ -61,6 +61,12 @@ pub fn tokens_of(s: Syntax, node: NodeId) -> List<Int> {
     tree.token_children(s.tree, s.tokens, node)
 }
 
+/// Whether a parameter passes `read`: its name is a pattern below it, so a word among its own
+/// tokens can only be that mark, as stage 0 reads it.
+pub fn reads(s: Syntax, param: NodeId) -> Bool {
+    has_token(s, param, Ident)
+}
+
 pub fn has_token(s: Syntax, node: NodeId, kind: TokenKind) -> Bool {
     for at in tokens_of(s, node) {
         if s.tokens.kinds[at] == kind {

@@ -21,11 +21,18 @@ pub struct Row {
     tree: String
     /// The locked packages it imports, each written `name@version`.
     dependencies: List<String>
+    /// The facts its sources and package file determine: each foreign declaration, each shipped
+    /// component as `artifact:sha256`, and its plugin's declaration.
+    native: List<String>
+    components: List<String>
+    plugins: List<String>
 }
 
 pub struct Lock {
     root: String
     packages: List<Row>
+    /// The step each `[[trust]]` row trusts, in order.
+    trust: List<String>
 }
 
 let header = "wizzy.lock-v1"
@@ -113,7 +120,7 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
     }
     try check_libraries(path, steps, libraries)
     try check_held(path, packages)
-    Ok(Lock(root, packages))
+    Ok(Lock(root, packages, trust: steps))
 }
 
 fn out_of_order(path: String, section: Section) -> LoadError {
@@ -231,16 +238,16 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
     let dependencies = try texts(row, "dependencies")
     let _ = try texts(authority, "declared")
     let _ = try texts(authority, "inferred")
-    let _ = try texts(row, "native")
-    let _ = try texts(row, "plugins")
-    var last: String? = None
+    let native = try texts(row, "native")
+    let plugins = try texts(row, "plugins")
+    var components = List<String>()
     for (item, at) in (try manifest.strings(row, "components")) ?? [] {
         let pinned = match split_pin(item) {
             Some((artifact, pin)) =>
                 is_digest(pin) && manifest.path_problem(artifact, false).is_none()
             None => false
         }
-        let ordered = match last {
+        let ordered = match components.last() {
             Some(held) => held < item
             None => true
         }
@@ -253,14 +260,26 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
                 ),
             )
         }
-        last = Some(item)
+        components.push(item)
     }
     let _ = try manifest.flag(row, "yanked")
-    var imports = List<String>()
-    for (item, _) in dependencies {
-        imports.push(item)
-    }
-    Ok(Row(name, version, source, tree, dependencies: imports))
+    Ok(
+        Row(
+            name,
+            version,
+            source,
+            tree,
+            dependencies: dependencies.map(item_text),
+            native: native.map(item_text),
+            components,
+            plugins: plugins.map(item_text),
+        ),
+    )
+}
+
+fn item_text(item: (String, Pos)) -> String {
+    let (text, _) = item
+    text
 }
 
 fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<(), LoadError> {

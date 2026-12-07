@@ -454,7 +454,10 @@ A path of a tree is portable on every supported host or the tree is `invalid-pac
 publish and whenever an artifact is read. The rule is closed. A name has no control character and none of
 `\ : < > " | ? *`, does not end in `.` or a space, and its part before the first `.` is not `CON`, `PRN`,
 `AUX`, `NUL`, `COM1` to `COM9` or `LPT1` to `LPT9` in any case. Two paths of a tree never differ only in
-case.
+case. The refusal shows the path with every character that would not show escaped as `\u{hex}`: a
+control character (`\t`, `\r`, `\n` and `\0` keep their short forms), U+00AD, and every character to
+which `std.unicode.width` gives no column, which covers zero-width spaces and joiners, U+FEFF and
+combining marks; `"`, `'` and `\` take a backslash.
 
 The cache is `<project>/.wzi/cache/<tree-digest>/`. An entry is written beside its final name and
 moved into place whole, so a stopped request leaves no entry. Loading a project re-hashes each cached

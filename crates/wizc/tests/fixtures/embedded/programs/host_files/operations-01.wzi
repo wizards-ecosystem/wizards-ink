@@ -36,7 +36,7 @@ fn main(caps: Caps) uses fs, io {
         Err(_) => print("private failed")
     }
     let found = fs.stat(dir, "nest/b.txt").unwrap()
-    print("stat {found.size} {found.is_dir}")
+    print("stat {found.size} {found.kind}")
     fs.remove_file(dir, "nest/b.txt").unwrap()
     fs.remove_dir_all(dir, "nest").unwrap()
     print("gone {fs.exists(dir, "nest").unwrap()}")

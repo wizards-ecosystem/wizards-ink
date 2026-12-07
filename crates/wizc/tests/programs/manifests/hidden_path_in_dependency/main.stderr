@@ -1,0 +1,1 @@
+invalid-package-path: vendor/d: `src/\u{301}a\u{200b}\u{ad}\u{feff}.` is not a portable file name: it ends in a dot or a space

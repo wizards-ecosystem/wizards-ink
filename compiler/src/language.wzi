@@ -18,6 +18,7 @@ import view
 import view.Syntax
 import world
 import world.Builtin
+import world.Def
 import world.DefKind
 import world.Field
 import world.Generics
@@ -28,25 +29,66 @@ import world.Variant
 import world.World
 
 /// The language source read, with the world before any module: the compiler-owned and host
-/// types with the fields and variants their rows declare.
+/// types, each at its row's place, with the fields and variants their rows declare.
 pub struct Language {
     doc: toml.Document
     world: World
     /// The names of the prelude's built-in functions, the rows without a module.
     prelude: Set<String>
+    names: world.Names
 }
+
+let type_keys = ["module", "declaration", "keeps", "affine", "prelude", "docs"]
+
+let function_keys =
+    [
+        "name",
+        "module",
+        "generics",
+        "params",
+        "result",
+        "uses",
+        "behavior",
+        "cleanup",
+        "normal-cleanup",
+        "allocates",
+        "wrapper-only",
+        "implementation",
+    ]
 
 pub fn source(written: String) -> Result<Language, String> {
     let doc = match toml.read(written) {
         Ok(doc) => doc
         Err(failure) => return Err("{failure.at.line}:{failure.at.column}: {failure.why}")
     }
+    if let Some(entry) = doc.root.get(0) {
+        return Err("{entry.at.line}: `{entry.key}` is outside a table")
+    }
     var found = world.new()
     var prelude = Set<String>()
+    var declarations = List<(Int, Int, Syntax)>()
     for section in doc.sections {
+        let keys = match section.name {
+            "type" if section.repeated => type_keys
+            "function" if section.repeated => function_keys
+            _ =>
+                return Err(
+                    "{section.at.line}: `{section.name}` is no table of the language",
+                )
+        }
+        var seen = Set<String>()
+        for entry in section.entries {
+            if !keys.contains(entry.key) {
+                return Err("{entry.at.line}: a {section.name} row has no `{entry.key}`")
+            }
+            if seen.contains(entry.key) {
+                return Err("{entry.at.line}: `{entry.key}` is written twice")
+            }
+            seen.add(entry.key)
+        }
         if section.name == "type" {
-            match declared(section.entries, &found) {
-                Ok(_) => {}
+            match shell(section.entries, &found) {
+                Ok((def, s)) => declarations.push((section.at.line, def, s))
                 Err(why) => return Err("{section.at.line}: {why}")
             }
         }
@@ -58,7 +100,18 @@ pub fn source(written: String) -> Result<Language, String> {
             }
         }
     }
-    Ok(Language(doc, world: found, prelude))
+    for (line, def, s) in declarations {
+        if let Err(why) = members(def, s, &found) {
+            return Err("{line}: `{found.defs[def].name}`: {why}")
+        }
+    }
+    var hosts = Map<String, Set<String>>()
+    for module in 1..found.hosts {
+        let types = found.modules[module].types
+        hosts[found.modules[module].name] = types.keys().to_set()
+    }
+    let names = world.Names(owned: found.owned.keys().to_set(), hosts)
+    Ok(Language(doc, world: found, prelude, names))
 }
 
 /// Every `[[function]]` row added to the world's built-ins, or why a row does not read.
@@ -72,25 +125,22 @@ pub fn read(language: Language, found: inout World) -> Result<(), String> {
     Ok(())
 }
 
-/// A `[[type]]` row's fields or variants given to the type the world declares by its name; its
-/// kind, sealing and parameters are the world's.
-fn declared(entries: List<Entry>, found: inout World) -> Result<(), String> {
+/// A `[[type]]` row's type added to the world at the row's place, with its kind, sealing and
+/// parameters and no members yet: under its host module, and by its bare name where it has none or
+/// is `prelude`.
+fn shell(entries: List<Entry>, found: inout World) -> Result<(Int, Syntax), String> {
     let written = try text(entries, "declaration")
     let refuse = fn(why: String) { "`{written}`: {why}" }
     let s = module_text(written) ?? return Err(refuse("does not read"))
     let item = root(s)
     let name = ident(s, item) ?? return Err(refuse("a type has a name"))
-    let named = match toml.entry_of(entries, "module") {
-        Some(_) => {
-            let host = try text(entries, "module")
-            let module =
-                host_module(found, host)
-                    ?? return Err(refuse("`{host}` is no standard module"))
-            found.modules[module].types[name]
-        }
-        None => world.owned_type(found, name)
+    var module = -1
+    if toml.entry_of(entries, "module").is_some() {
+        let host = try text(entries, "module")
+        module =
+            host_module(found, host)
+                ?? return Err(refuse("`{host}` is no standard module"))
     }
-    let def = named ?? return Err(refuse("the world declares no such type"))
     let kind = match view.kind(s, item) {
         EnumItem => DefKind.EnumDef
         StructItem if view.has_token(s, item, TokenKind.Resource) => DefKind.ResourceDef
@@ -105,42 +155,80 @@ fn declared(entries: List<Entry>, found: inout World) -> Result<(), String> {
             )
         }
     }
+    let sealed = view.has_token(s, item, TokenKind.Opaque)
     var outside = 0
     for kept in try texts(entries, "keeps") {
-        outside = outside | world.trait_bit(kept)
+        let bit = world.trait_bit(kept)
+        if bit == 0 {
+            return Err(refuse("a type keeps no `{kept}`"))
+        }
+        outside = outside | bit
     }
-    let affine = match toml.entry_of(entries, "affine") {
-        Some(Entry(value: Flag(flag), ..)) => flag
-        Some(_) => return Err(refuse("`affine` is a boolean"))
-        None => false
+    if !sealed && outside != 0 {
+        return Err(refuse("only an opaque type keeps traits outside its module"))
     }
-    let known = found.defs[def]
-    if known.kind != kind || known.generics.names != generics
-        || known.sealed != view.has_token(s, item, TokenKind.Opaque)
-        || known.outside != outside
-        || known.affine != affine {
-        return Err(refuse("the world declares the type otherwise"))
+    let affine = try flag(entries, "affine")
+    let def = world.add_def(
+        &found,
+        Def(
+            name,
+            module,
+            kind,
+            public: true,
+            sealed,
+            outside,
+            affine,
+            generics: Generics(
+                names: generics,
+                bounds: generics.map(fn(_) { 0 }),
+                witnesses: [],
+            ),
+            fields: [],
+            variants: [],
+            name_start: 0,
+            name_end: 0,
+            start: 0,
+            end: 0,
+        ),
+    )
+    let prelude = try flag(entries, "prelude")
+    if module < 0 || prelude {
+        found.owned[name] = def
+    } else {
+        found.modules[module].types[name] = def
     }
+    Ok((def, s))
+}
+
+fn flag(entries: List<Entry>, key: String) -> Result<Bool, String> {
+    match toml.entry_of(entries, key) {
+        Some(Entry(value: Flag(set), ..)) => Ok(set)
+        Some(_) => Err("`{key}` is a boolean")
+        None => Ok(false)
+    }
+}
+
+/// The fields or variants a type row's declaration gives the type at `def`.
+fn members(def: Int, s: Syntax, found: inout World) -> Result<(), String> {
+    let item = root(s)
+    let generics = found.defs[def].generics.names
     var fields = List<Field>()
     var variants = List<Variant>()
     for member in view.children(s, item) {
         match view.kind(s, member) {
             FieldDef => {
-                let field_name =
-                    ident(s, member) ?? return Err(refuse("a field has a name"))
+                let field_name = ident(s, member) ?? return Err("a field has a name")
                 let written_type =
-                    view.children(s, member).get(0)
-                        ?? return Err(refuse("a field has a type"))
+                    view.children(s, member).get(0) ?? return Err("a field has a type")
                 let ty = try lower(s, written_type, generics, &found)
                 fields.push(Field(name: field_name, ty))
             }
             VariantDef => {
-                let variant =
-                    ident(s, member) ?? return Err(refuse("a variant has a name"))
+                let variant = ident(s, member) ?? return Err("a variant has a name")
                 var payload = List<TypeId>()
                 for part in view.children(s, member) {
                     if view.kind(s, part) == FieldDef {
-                        return Err(refuse("a built-in variant is unlabeled"))
+                        return Err("a built-in variant is unlabeled")
                     }
                     payload.push(try lower(s, part, generics, &found))
                 }
@@ -210,7 +298,7 @@ fn function(entries: List<Entry>, found: inout World) -> Result<Builtin, String>
         let node = root(s)
         let passing = if view.has_token(s, node, TokenKind.Inout) {
             Passing.Inout
-        } else if view.words(s, node).any(fn(word) { word.text == "read" }) {
+        } else if view.reads(s, node) {
             Passing.Read
         } else {
             Passing.ByValue
@@ -329,7 +417,9 @@ fn lower(
                 view.children(s, node).get(0)
                     ?? return Err("an optional type names its type")
             let inner = try lower(s, written, generics, &found)
-            let option = world.owned_type(found, "Option") ?? 0
+            let option =
+                world.owned_type(found, "Option")
+                    ?? return Err("the language declares no `Option`")
             Ok(found.types.nominal(option, [inner]))
         }
         _ => Err("a built-in takes no function type")
@@ -346,9 +436,14 @@ fn named(
         let module =
             host_module(found, segments[0])
                 ?? return Err("`{segments[0]}` is no standard module")
-        let def =
-            found.modules[module].types[segments[1]]
-                ?? return Err("`{segments[0]}.{segments[1]}` is no built-in type")
+        let missing = "`{segments[0]}.{segments[1]}` is no built-in type"
+        let def = match found.modules[module].types[segments[1]] {
+            Some(def) => def
+            None => match found.owned[segments[1]] {
+                Some(def) if found.defs[def].module == module => def
+                _ => return Err(missing)
+            }
+        }
         return applied(def, args, &found)
     }
     let name = segments.get(0) ?? return Err("a type path has one or two segments")

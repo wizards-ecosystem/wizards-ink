@@ -1,6 +1,5 @@
 use wizir::prelude::{
-    CAPS, CLOCK, CONSOLE, DELEGATED, DENIAL, DESC, DIR, ENFORCER, FAULT, FAULT_KIND, HOST, OPTION,
-    PARSE_ERROR, RANGE, RESULT, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOURCE, UTF8_ERROR, VARS,
+    CAPS, CLOCK, CONSOLE, DIR, HOST, REVOKER, RUNNER, SECRETS_SOURCE, SOURCE, VARS,
 };
 
 use super::TypeDef;
@@ -95,27 +94,11 @@ impl Sealed {
     };
 }
 
-/// The compiler-owned nominal types a bare name means in every module.
-const STANDARD_NOMINALS: [(&str, TypeDef); 14] = [
-    ("Range", TypeDef::Struct(RANGE)),
-    ("Caps", TypeDef::Struct(CAPS)),
-    ("Utf8Error", TypeDef::Struct(UTF8_ERROR)),
-    ("Fault", TypeDef::Struct(FAULT)),
-    ("Denial", TypeDef::Struct(DENIAL)),
-    ("Delegated", TypeDef::Struct(DELEGATED)),
-    ("Revoker", TypeDef::Struct(REVOKER)),
-    ("Secret", TypeDef::Struct(SECRET)),
-    ("Option", TypeDef::Enum(OPTION)),
-    ("Result", TypeDef::Enum(RESULT)),
-    ("ParseError", TypeDef::Enum(PARSE_ERROR)),
-    ("Desc", TypeDef::Enum(DESC)),
-    ("FaultKind", TypeDef::Enum(FAULT_KIND)),
-    ("Enforcer", TypeDef::Enum(ENFORCER)),
-];
-
+/// The compiler-owned type a bare name means in every module.
 pub(super) fn standard_nominal(name: &str) -> Option<TypeDef> {
-    STANDARD_NOMINALS
+    super::compiler_owned()
+        .bare
         .iter()
-        .find(|(known, _)| *known == name)
+        .find(|(known, _)| known == name)
         .map(|&(_, def)| def)
 }

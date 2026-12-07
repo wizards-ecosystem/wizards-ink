@@ -6,8 +6,8 @@ use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{
-    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, METADATA, REVOKER, SOURCE, VARS,
-    capability,
+    CLOCK, CONSOLE, CapOp, DELEGATED, DENIAL, DIR, ENFORCER, FILE, FS_KIND, METADATA, REVOKER,
+    SOURCE, VARS, capability,
 };
 use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
 use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
@@ -316,6 +316,7 @@ impl dyn Host + '_ {
             | C::Exists
             | C::ListDir
             | C::Stat
+            | C::Lstat
             | C::MkdirAll
             | C::RemoveFile
             | C::RemoveDirAll
@@ -753,6 +754,7 @@ impl dyn Host + '_ {
             C::Exists => ("fs.exists", READ),
             C::ListDir => ("fs.list_dir", READ),
             C::Stat => ("fs.stat", READ),
+            C::Lstat => ("fs.lstat", READ),
             C::OpenRead => ("fs.open_read", READ),
             C::WriteText => ("fs.write_text", WRITE),
             C::WriteBytes => ("fs.write_bytes", WRITE),
@@ -805,9 +807,10 @@ impl dyn Host + '_ {
                 dir,
                 path: path.clone().into(),
             },
-            C::Exists | C::Stat => FsRequest::Stat {
+            C::Exists | C::Stat | C::Lstat => FsRequest::Stat {
                 dir,
                 path: path.clone().into(),
+                follow: !matches!(op, C::Lstat),
             },
             C::MkdirAll => FsRequest::Mkdir {
                 dir,
@@ -860,10 +863,10 @@ impl dyn Host + '_ {
                 names.into_iter().map(Value::str).collect(),
             ))),
             (C::Exists, _) => self.ok_value(Value::Bool(true)),
-            (C::Stat, FsReply::Metadata(found)) => self.ok_value(structure(
+            (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(structure(
                 METADATA,
                 vec![
-                    Value::Bool(found.is_dir),
+                    Value::new_enum(FS_KIND, found.kind.variant(), []),
                     Value::Int(found.size as i64),
                     Value::Int(found.modified_ms),
                     Value::str(found.identity),

@@ -158,9 +158,6 @@ fn close_shape(info: world.Def) -> String {
         let bits = info.generics.bounds.get(index) ?? 0
         let marker = if bits & world.copy == 0 { "resource " } else { "" }
         var implied = world.copy
-        if bits & (world.show | world.eq) != 0 {
-            implied = implied | world.copy
-        }
         if bits & (world.ord | world.hash) != 0 {
             implied = implied | world.eq
         }
@@ -195,18 +192,23 @@ fn opaque_contracts(found: World, module: Int, out: inout List<Diagnostic>) {
 }
 
 fn overloads(found: World, module: Int, json: Int, out: inout List<Diagnostic>) {
-    var groups = Map<String, List<Int>>()
+    var slots = Map<String, Int>()
+    var groups = List<List<Int>>()
     for index in 0..found.fns.len() {
         let function = found.fns[index]
         if function.module != module || function.name == ""
             || (module == json && function.conformance.is_some()) {
             continue
         }
-        var group = groups[function.name] ?? []
-        group.push(index)
-        groups[function.name] = group
+        match slots[function.name] {
+            Some(at) => groups[at].push(index)
+            None => {
+                slots[function.name] = groups.len()
+                groups.push([index])
+            }
+        }
     }
-    for (_, group) in groups {
+    for group in groups {
         for later in 1..group.len() {
             for earlier in 0..later {
                 overload_pair(

@@ -1,0 +1,1 @@
+lockfile-stale: wzi.lock: the imports it records for d 0.1.0 are not the package's own: run `wzi update` to rewrite it

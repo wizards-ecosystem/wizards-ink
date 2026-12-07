@@ -164,9 +164,11 @@ pub enum FsRequest {
     Sync {
         file: Handle,
     },
+    /// What a name leads to, or with `follow` false the entry itself.
     Stat {
         dir: Handle,
         path: HostPath,
+        follow: bool,
     },
     Mkdir {
         dir: Handle,
@@ -214,7 +216,10 @@ impl FsRequest {
             Self::Read { file, max } => format!("fs.read:#{file}:{max}"),
             Self::Write { file, bytes } => format!("fs.write:#{file}:{} bytes", bytes.len()),
             Self::Sync { file } => format!("fs.sync:#{file}"),
-            Self::Stat { dir, path } => format!("fs.stat:#{dir}:{path:?}"),
+            Self::Stat { dir, path, follow } => format!(
+                "fs.{}:#{dir}:{path:?}",
+                if *follow { "stat" } else { "lstat" }
+            ),
             Self::Mkdir { dir, path } => format!("fs.mkdir:#{dir}:{path:?}"),
             Self::Remove { dir, path, all } => {
                 format!(
@@ -229,9 +234,34 @@ impl FsRequest {
     }
 }
 
+/// What an entry is in itself, its last name never followed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    File,
+    Dir,
+    Link,
+    Other,
+}
+
+impl Kind {
+    /// Its variant's place in `fs.Kind`.
+    pub fn variant(self) -> u32 {
+        self as u32
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Dir => "dir",
+            Self::Link => "link",
+            Self::Other => "other",
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Metadata {
-    pub is_dir: bool,
+    pub kind: Kind,
     pub size: u64,
     pub modified_ms: i64,
     pub identity: String,
@@ -276,7 +306,7 @@ pub fn render(outcome: &FsOutcome) -> String {
         Ok(FsReply::Flag(flag)) => format!("Ok({flag})"),
         Ok(FsReply::Metadata(found)) => format!(
             "Ok({}:{}:{}:{})",
-            if found.is_dir { "dir" } else { "file" },
+            found.kind.name(),
             found.size,
             found.modified_ms,
             found.identity

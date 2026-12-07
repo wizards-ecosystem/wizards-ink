@@ -1,0 +1,1 @@
+symlink-in-package: vendor/d: `src/notes.txt` is a symlink: a package holds files and directories only

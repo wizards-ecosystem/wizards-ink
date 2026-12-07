@@ -2,6 +2,7 @@
 // table and key is one the schema names, and every value is checked where it is written.
 
 import std.fs
+import std.unicode
 import token
 import toml
 import toml.Entry
@@ -51,19 +52,60 @@ pub enum Requirement {
 pub struct Dependency {
     key: String
     requirement: Requirement
+    at: Pos
+}
+
+/// A `[build.<step>]` table: the plugin it runs, what it reads and writes, and whether it names
+/// native libraries.
+pub struct Step {
+    name: String
+    plugin: String
+    inputs: List<String>
+    outputs: List<String>
+    libraries: Bool
+}
+
+/// What a `[plugin]` table declares: its facts as a lock records them, and whether it builds
+/// native code.
+pub struct Plugin {
+    facts: List<String>
+    native_compiler: Bool
 }
 
 pub struct PackageFile {
     name: String
     version: Version
+    level: String
     dependencies: List<Dependency>
+    /// The rank of the highest evidence class `max_evidence` admits.
+    max_evidence: Int
+    plugin: Plugin?
+    steps: List<Step>
 }
 
-// The toolchain release and the language level this compiler is, as stage 0's `TOOLCHAIN` and
-// `Level::CURRENT` are.
-let release = Version(major: 0, minor: 3, patch: 0)
+/// The toolchain running this compiler, as the toolchain that launched it says: its release as
+/// named, that release with a development build's suffix dropped, and the language levels it
+/// reads, the current one first.
+pub struct Toolchain {
+    named: String
+    release: Version
+    levels: List<String>
+}
 
-let level = "2026"
+/// The toolchain `named` reading the comma-separated `levels`, when the release is
+/// `major.minor.patch`, with an optional `-` suffix, and a level is named.
+pub fn toolchain(named: String, levels: String) -> Toolchain? {
+    let release = parse_version(named.split("-")[0]) ?? return None
+    let read = levels.split(",")
+    if read.contains("") {
+        return None
+    }
+    Some(Toolchain(named, release, levels: read))
+}
+
+/// The evidence classes in rank order, as `max_evidence` and a native fact name them.
+pub let evidence_classes =
+    ["checked", "component-enforced", "trusted-native", "opaque-native"]
 
 let max_name_bytes = 64
 
@@ -141,7 +183,12 @@ fn is_letter(byte: Uint8) -> Bool {
 }
 
 /// The package file at `path`, read as the root package's or a dependency's.
-pub fn read(path: String, text: String, root: Bool) -> Result<PackageFile, LoadError> {
+pub fn read(
+    path: String,
+    text: String,
+    root: Bool,
+    toolchain: Toolchain,
+) -> Result<PackageFile, LoadError> {
     let doc = try document(path, text)
     let start = Pos(line: 1, column: 1)
     let _ = try closed(path, package_codes, "the top level", start, doc.root, [])
@@ -170,7 +217,7 @@ pub fn read(path: String, text: String, root: Bool) -> Result<PackageFile, LoadE
     let package =
         tables["package"]
             ?? return Err(refusal("missing-package-field", path, Some(start), why))
-    let (name, version) = try identity(path, package)
+    let (name, version, level) = try identity(path, package, toolchain)
     let dependencies = match tables["dependencies"] {
         Some(section) => try read_dependencies(path, name, root, section)
         None => []
@@ -178,21 +225,34 @@ pub fn read(path: String, text: String, root: Bool) -> Result<PackageFile, LoadE
     if let Some(section) = tables["registries"] {
         try read_registries(path, section)
     }
-    if let Some(section) = tables["policy"] {
-        try read_policy(path, section)
+    let max_evidence = match tables["policy"] {
+        Some(section) => try read_policy(path, section)
+        None => evidence_classes.len() - 1
     }
     if let Some(section) = tables["audit"] {
         try read_audit(path, section)
     }
-    if let Some(section) = tables["plugin"] {
-        try read_plugin(path, section)
+    let plugin = match tables["plugin"] {
+        Some(section) => Some(try read_plugin(path, section))
+        None => None
     }
+    var built = List<Step>()
     for section in steps {
         let step = section.name.byte_slice(6..section.name.byte_count())
         try check_identifier(path, step, section.at, "build step name")
-        try read_step(path, step, section, dependencies)
+        built.push(try read_step(path, step, section, dependencies))
     }
-    Ok(PackageFile(name, version, dependencies))
+    Ok(
+        PackageFile(
+            name,
+            version,
+            level,
+            dependencies,
+            max_evidence,
+            plugin,
+            steps: built,
+        ),
+    )
 }
 
 /// The file at `path` read as the grammar both the package file and the lock are written in.
@@ -420,7 +480,11 @@ fn check_name(
 
 /// `[package]`: the package's name and version, its language level and the oldest toolchain
 /// that builds it.
-fn identity(path: String, package: Section) -> Result<(String, Version), LoadError> {
+fn identity(
+    path: String,
+    package: Section,
+    toolchain: Toolchain,
+) -> Result<(String, Version, String), LoadError> {
     let fields = try closed(
         path,
         package_codes,
@@ -435,25 +499,28 @@ fn identity(path: String, package: Section) -> Result<(String, Version), LoadErr
     let why =
         "`{written}` is not a version: write `major.minor.patch`, with no prerelease"
     let version = parse_version(written) ?? return Err(invalid(fields, version_at, why))
-    let toolchain = shown(release)
+    let running = toolchain.named
+    var level = toolchain.levels[0]
     if let Some((found, at)) = try string(fields, "level") {
-        if found != level {
+        if !toolchain.levels.contains(found) {
+            let listed = toolchain.levels.map(fn(known) { "`{known}`" }).join(", ")
             let why =
-                "`{name}` is written at language level `{found}`, and toolchain {toolchain} reads `{level}`"
+                "`{name}` is written at language level `{found}`, and toolchain {running} reads {listed}"
             return Err(refusal("unsupported-level", path, Some(at), why))
         }
+        level = found
     }
     if let Some((found, at)) = try string(fields, "toolchain") {
         let why =
             "`{found}` is not a toolchain release: write `major.minor.patch`, with no prerelease"
         let needed = parse_version(found) ?? return Err(invalid(fields, at, why))
-        if needed > release {
+        if needed > toolchain.release {
             let why =
-                "`{name}` needs toolchain {shown(needed)} or newer, and this is toolchain {toolchain}"
+                "`{name}` needs toolchain {shown(needed)} or newer, and this is toolchain {running}"
             return Err(refusal("toolchain-too-old", path, Some(at), why))
         }
     }
-    Ok((name, version))
+    Ok((name, version, level))
 }
 
 /// Names that read alike share a reading: case and `_` are ignored, `0` reads as `o`, and `1` and
@@ -525,7 +592,7 @@ fn read_dependencies(
         }
         by_key[key] = found.len()
         by_reading[read_as] = found.len()
-        found.push(Dependency(key, requirement))
+        found.push(Dependency(key, requirement, at: entry.at))
     }
     Ok(found)
 }
@@ -665,7 +732,8 @@ fn sextet(byte: Uint8) -> Int? {
     }
 }
 
-fn read_policy(path: String, section: Section) -> Result<(), LoadError> {
+/// `[policy]` checked, answering the rank of the highest evidence class it admits.
+fn read_policy(path: String, section: Section) -> Result<Int, LoadError> {
     let dispositions = ["declared", "inferred", "native", "provenance", "artifacts"]
     var allowed = dispositions
     allowed.extend(["require_provenance", "max_evidence", "build_from_source"])
@@ -688,18 +756,16 @@ fn read_policy(path: String, section: Section) -> Result<(), LoadError> {
             )
         }
     }
+    var bound = evidence_classes.len() - 1
     if let Some((found, at)) = try string(fields, "max_evidence") {
-        let classes = ["checked", "component-enforced", "trusted-native", "opaque-native"]
         if found == "proved" {
             let why =
                 "`proved` is now spelled `checked` (ADR-0208): write `max_evidence = \"checked\"`"
             return Err(invalid(fields, at, why))
         }
-        if !classes.contains(found) {
-            let why =
-                "`{found}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
-            return Err(invalid(fields, at, why))
-        }
+        let why =
+            "`{found}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
+        bound = evidence_classes.index_of(found) ?? return Err(invalid(fields, at, why))
     }
     let _ = try flag(fields, "build_from_source")
     for key in dispositions {
@@ -711,7 +777,7 @@ fn read_policy(path: String, section: Section) -> Result<(), LoadError> {
             }
         }
     }
-    Ok(())
+    Ok(bound)
 }
 
 fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
@@ -733,7 +799,7 @@ fn read_audit(path: String, section: Section) -> Result<(), LoadError> {
     Ok(())
 }
 
-fn read_plugin(path: String, section: Section) -> Result<(), LoadError> {
+fn read_plugin(path: String, section: Section) -> Result<Plugin, LoadError> {
     let fields = try closed(
         path,
         package_codes,
@@ -770,11 +836,25 @@ fn read_plugin(path: String, section: Section) -> Result<(), LoadError> {
             "`{determinism}` is not a determinism class: write `reproducible` or `tool_dependent`"
         return Err(invalid(fields, at, why))
     }
-    try distinct_names(fields, "environment", is_variable, "an environment variable name")
-    try distinct_names(fields, "tools", is_tool, "a bare executable name")
-    let _ = try flag(fields, "network")
-    let _ = try flag(fields, "native_compiler")
-    Ok(())
+    let environment = try distinct_names(
+        fields,
+        "environment",
+        is_variable,
+        "an environment variable name",
+    )
+    let tools = try distinct_names(fields, "tools", is_tool, "a bare executable name")
+    let network = (try flag(fields, "network")) ?? false
+    let native_compiler = (try flag(fields, "native_compiler")) ?? false
+    var facts = ["entry:main", "determinism:{determinism}"]
+    facts.extend(environment.map(fn(name) { "env:{name}" }))
+    facts.extend(tools.map(fn(name) { "tool:{name}" }))
+    if network {
+        facts.push("network")
+    }
+    if native_compiler {
+        facts.push("native_compiler")
+    }
+    Ok(Plugin(facts: facts.sorted(), native_compiler))
 }
 
 fn distinct_names(
@@ -782,8 +862,8 @@ fn distinct_names(
     key: String,
     valid: fn(String) -> Bool,
     what: String,
-) -> Result<(), LoadError> {
-    var seen = Set<String>()
+) -> Result<List<String>, LoadError> {
+    var seen = List<String>()
     for (name, at) in try bounded_strings(fields, key, false) {
         if !valid(name) {
             return Err(invalid(fields, at, "`{name}` is not {what}"))
@@ -791,9 +871,9 @@ fn distinct_names(
         if seen.contains(name) {
             return Err(invalid(fields, at, "`{name}` is listed twice"))
         }
-        seen.add(name)
+        seen.push(name)
     }
-    Ok(())
+    Ok(seen)
 }
 
 fn is_variable(name: String) -> Bool {
@@ -833,7 +913,7 @@ fn read_step(
     step: String,
     section: Section,
     dependencies: List<Dependency>,
-) -> Result<(), LoadError> {
+) -> Result<Step, LoadError> {
     let fields = try closed(
         path,
         package_codes,
@@ -863,7 +943,8 @@ fn read_step(
             return Err(invalid(fields, section.at, why))
         }
     }
-    read_libraries(fields, outputs)
+    let libraries = try read_libraries(fields, outputs)
+    Ok(Step(name: step, plugin, inputs, outputs, libraries))
 }
 
 /// A step's `inputs` or `outputs`: distinct relative paths of portable names, sorted, where only
@@ -891,9 +972,10 @@ fn step_paths(
     Ok(seen.to_list().sorted())
 }
 
-/// `libraries = { name = "output path" }`: each a library a binding loads from one of the outputs.
-fn read_libraries(fields: Fields, outputs: List<String>) -> Result<(), LoadError> {
-    let (entries, at) = (try inline(fields, "libraries")) ?? return Ok(())
+/// `libraries = { name = "output path" }`: each a library a binding loads from one of the
+/// outputs; whether it names any.
+fn read_libraries(fields: Fields, outputs: List<String>) -> Result<Bool, LoadError> {
+    let (entries, at) = (try inline(fields, "libraries")) ?? return Ok(false)
     if entries.len() > max_list {
         let why = "`libraries` names at most {max_list} libraries"
         return Err(refusal("program-limit", fields.path, Some(at), why))
@@ -928,7 +1010,7 @@ fn read_libraries(fields: Fields, outputs: List<String>) -> Result<(), LoadError
         names.add(entry.key)
         paths.add(library)
     }
-    Ok(())
+    Ok(entries.len() > 0)
 }
 
 pub fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadError> {
@@ -990,8 +1072,13 @@ pub fn is_control(letter: String) -> Bool {
     code < 0x20 || (0x7f <= code && code <= 0x9f)
 }
 
-/// A character as Rust's `escape_debug` writes it, for the characters a name may not hold.
+/// A character of a refused path as spec 14 shows it: a control character, quote or backslash as
+/// Rust's `escape_debug` writes it, and U+00AD or any character that takes no column as `\u{hex}`.
 pub fn escaped(letter: String) -> String {
+    let code = letter.code_point()
+    if !is_control(letter) && (code == 0xad || unicode.width(letter) == 0) {
+        return "\\u{{{hex(code)}}}"
+    }
     match letter {
         "\t" => "\\t"
         "\r" => "\\r"
@@ -1039,7 +1126,7 @@ fn lower(byte: Uint8) -> Uint8 {
 
 /// Whether the input pattern `pattern` names the relative `path`: the same directory, and a last
 /// name `*` matches any run of characters in.
-fn names(pattern: String, path: String) -> Bool {
+pub fn names(pattern: String, path: String) -> Bool {
     let (directory, name) = split_last(pattern)
     let (held, file) = split_last(path)
     directory == held && name_matches(name, file)

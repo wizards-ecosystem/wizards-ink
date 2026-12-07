@@ -16,7 +16,7 @@ use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
 use super::type_lowering::scalar_type;
-use super::{EnumInfo, Sealed, StructInfo};
+use super::{EnumInfo, Sealed, StructInfo, TypeDef};
 
 /// A built-in function of the language table, its types read on first use.
 #[derive(Debug)]
@@ -278,10 +278,12 @@ impl Reader<'_> {
     }
 }
 
-/// The compiler-owned and host types, each kind in the order of its rows.
+/// The compiler-owned and host types, each kind in the order of its rows, and the ones every
+/// module names bare.
 pub(crate) struct Nominals {
     pub(crate) structs: Vec<StructInfo>,
     pub(crate) enums: Vec<EnumInfo>,
+    pub(crate) bare: Vec<(String, TypeDef)>,
 }
 
 pub(crate) fn compiler_owned() -> &'static Nominals {
@@ -294,6 +296,7 @@ struct TypeRow {
     module: ModuleId,
     declaration: &'static str,
     sealed: Sealed,
+    prelude: bool,
     docs: &'static str,
 }
 
@@ -319,6 +322,7 @@ fn typed_row(row: &'static wizir::language::Type) -> TypeRow {
         module: ModuleId(module as u32),
         declaration: &row.declaration,
         sealed,
+        prelude: row.prelude,
         docs: &row.docs,
     }
 }
@@ -330,6 +334,7 @@ fn read_nominals() -> Nominals {
     let mut shells = Nominals {
         structs: Vec::new(),
         enums: Vec::new(),
+        bare: Vec::new(),
     };
     let mut declared = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -501,6 +506,14 @@ fn shell<'row>(row: &'row TypeRow, shells: &mut Nominals) -> (Text<'row>, bool, 
         });
         shells.structs.len() - 1
     };
+    if row.module == ModuleId(0) || row.prelude {
+        let def = if enumeration {
+            TypeDef::Enum(EnumId(index as u32))
+        } else {
+            TypeDef::Struct(StructId(index as u32))
+        };
+        shells.bare.push((name.to_string(), def));
+    }
     (text, enumeration, index)
 }
 

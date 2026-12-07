@@ -1,0 +1,1 @@
+lockfile-stale: wzi.lock: the `native` it records for d 0.1.0 is not what the package declares: run `wzi update` to rewrite it
