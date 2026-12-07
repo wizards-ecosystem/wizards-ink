@@ -630,7 +630,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             let body = parts.get(parts.len() - 1) ?? return c.world.types.failed()
             if parts.len() == 2 {
                 let policy = infer_expr(&c, parts[0], None)
-                match prelude_type(c, "Restart") {
+                match c.world.lang.restart {
                     Some(restart) => {
                         let wanted = c.world.types.nominal(restart, [])
                         let _ = unify(&c, policy, wanted)
@@ -1133,8 +1133,8 @@ fn element_of(c: inout Checker, ty: TypeId) -> TypeId {
             }
         }
         Scalar("Bytes") => scalar(&c, "Uint8")
-        Nominal(def, _) if def == c.owned.range
-            || Some(def) == prelude_type(c, "Stride") => scalar(&c, "Int")
+        Nominal(def, _) if def == c.owned.range || Some(def) == c.world.lang.stride =>
+            scalar(&c, "Int")
         Never | Failed => found
         _ => {
             not_yet(&c, "iterating a value stage 0 refuses")
@@ -1487,11 +1487,7 @@ fn variant_holders(c: Checker) -> List<Int> {
     for (_, def) in c.world.modules[c.module].types {
         defs.push(def)
     }
-    for owned in ["Option", "Result", "Desc"] {
-        if let Some(def) = world.owned_type(c.world, owned) {
-            defs.push(def)
-        }
-    }
+    defs.extend(world.variant_enums(c.world))
     defs
 }
 
@@ -1538,11 +1534,9 @@ fn suggestion(c: Checker, written: String) -> String? {
             }
         }
     }
-    for owned in ["Option", "Result", "Desc"] {
-        if let Some(def) = world.owned_type(c.world, owned) {
-            for variant in c.world.defs[def].variants {
-                offer(&ranks, variant.name, 3)
-            }
+    for def in world.variant_enums(c.world) {
+        for variant in c.world.defs[def].variants {
+            offer(&ranks, variant.name, 3)
         }
     }
     for ((module, name), _) in c.catalog.builtins {
@@ -2081,7 +2075,7 @@ fn call(
 fn applied_call(c: inout Checker, node: NodeId, callee: NodeId) -> TypeId {
     let list = view.child(c.s, node, TypeArgList) ?? return c.world.types.failed()
     let word = view.words(c.s, callee).get(0) ?? return c.world.types.failed()
-    if view.kind(c.s, callee) != NameExpr || world.container_arity(word.text).is_none() {
+    if view.kind(c.s, callee) != NameExpr || world.container(word.text).is_none() {
         not_yet(&c, "a call with type arguments")
         return c.world.types.failed()
     }
@@ -2949,7 +2943,7 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
             if let Some(shown) = world.scalar(written.text) {
                 return scalar(&c, shown)
             }
-            if world.container_arity(written.text).is_some() {
+            if world.container(written.text).is_some() {
                 return c.world.types.container(written.text, args)
             }
             if written.text == "Never" {

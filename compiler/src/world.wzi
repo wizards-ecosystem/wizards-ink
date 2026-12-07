@@ -160,6 +160,8 @@ pub struct World {
     interfaces: List<Interface>
     conformances: List<Conformance>
     effects: List<Effect>
+    /// Each effect by its path and its owner.
+    effect_ids: Map<(String, Int), Int>
     modules: List<Scope>
     /// Each definition's name and each effect's path, by index, as type text reads them.
     labels: types.Names
@@ -168,6 +170,24 @@ pub struct World {
     prelude: Int
     /// The compiler-owned types every module names bare, by name.
     owned: Map<String, Int>
+    lang: Lang
+}
+
+/// The items of the prelude and `std.json` the compiler gives a meaning to, once they are declared.
+pub struct Lang {
+    stride: Int?
+    restart: Int?
+    json: Int?
+}
+
+/// The derived traits, in the order a bound set is shown.
+pub enum Trait {
+    Show
+    Eq
+    Ord
+    Hash
+    Transfer
+    Copy
 }
 
 /// What the language source names before any module is read: the types every module names bare,
@@ -193,17 +213,41 @@ pub let transfer = 16
 
 pub let copy = 32
 
+pub fn every_trait() -> List<Trait> {
+    [Show, Eq, Ord, Hash, Transfer, Copy]
+}
+
+/// A trait's bit in a bound set.
+pub fn bit(wanted: Trait) -> Int {
+    match wanted {
+        Show => show
+        Eq => eq
+        Ord => ord
+        Hash => hash
+        Transfer => transfer
+        Copy => copy
+    }
+}
+
+pub fn trait_name(wanted: Trait) -> String {
+    match wanted {
+        Show => "Show"
+        Eq => "Eq"
+        Ord => "Ord"
+        Hash => "Hash"
+        Transfer => "Transfer"
+        Copy => "Copy"
+    }
+}
+
 /// A written trait name's bit, or 0 for a name that is no trait.
 pub fn trait_bit(name: String) -> Int {
-    match name {
-        "Show" => show
-        "Eq" => eq
-        "Ord" => ord
-        "Hash" => hash
-        "Transfer" => transfer
-        "Copy" => copy
-        _ => 0
+    for known in every_trait() {
+        if trait_name(known) == name {
+            return bit(known)
+        }
     }
+    0
 }
 
 /// A bound set with what its traits imply.
@@ -218,22 +262,14 @@ pub fn closed(bits: Int) -> Int {
     found
 }
 
+/// The traits of a bound set, in trait order.
+pub fn traits_of(bits: Int) -> List<Trait> {
+    every_trait().filter(fn(known) { bits & bit(known) != 0 })
+}
+
 /// A bound set as the dump writes it, in trait order.
 pub fn trait_names(bits: Int) -> List<String> {
-    var found = List<String>()
-    for (bit, name) in [
-        (show, "Show"),
-        (eq, "Eq"),
-        (ord, "Ord"),
-        (hash, "Hash"),
-        (transfer, "Transfer"),
-        (copy, "Copy"),
-    ] {
-        if bits & bit != 0 {
-            found.push(name)
-        }
-    }
-    found
+    traits_of(bits).map(trait_name)
 }
 
 pub fn no_generics() -> Generics {
@@ -252,11 +288,13 @@ pub fn new() -> World {
         interfaces: [],
         conformances: [],
         effects: [],
+        effect_ids: Map<(String, Int), Int>(),
         modules: [scope_named("std")],
         labels: types.Names(defs: [], params: [], effects: []),
         hosts: 0,
         prelude: -1,
         owned: Map<String, Int>(),
+        lang: Lang(stride: None, restart: None, json: None),
     )
     for module in host_modules {
         world.modules.push(scope_named(module))
@@ -315,11 +353,37 @@ pub fn scalar(name: String) -> String? {
     }
 }
 
-/// How many type arguments a built-in container takes, for a name that is one.
-pub fn container_arity(name: String) -> Int? {
+/// The derived traits a scalar, by the name it is shown by, lacks.
+pub fn scalar_lacks(name: String) -> Int {
     match name {
-        "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => Some(1)
-        "Map" => Some(2)
+        "Float" => hash
+        "Float32" | "Float64" => eq | ord | hash
+        _ => 0
+    }
+}
+
+/// A built-in container: how many type arguments it takes, the trait its first argument must
+/// have, the traits it never has, and those it has whatever its arguments are.
+pub struct Container {
+    arity: Int
+    bound: Trait?
+    lacks: Int
+    keeps: Int
+}
+
+pub fn container(name: String) -> Container? {
+    let only_copy = show | eq | ord | hash | transfer
+    match name {
+        "List" | "Deque" => Some(Container(arity: 1, bound: None, lacks: 0, keeps: 0))
+        "Set" => Some(Container(arity: 1, bound: Some(Hash), lacks: ord, keeps: 0))
+        "Map" => Some(Container(arity: 2, bound: Some(Hash), lacks: ord, keeps: 0))
+        "Heap" => Some(Container(arity: 1, bound: Some(Ord), lacks: ord | hash, keeps: 0))
+        "Task" =>
+            Some(Container(arity: 1, bound: Some(Transfer), lacks: only_copy, keeps: 0))
+        "Channel" =>
+            Some(
+                Container(arity: 1, bound: Some(Transfer), lacks: only_copy, keeps: copy),
+            )
         _ => None
     }
 }
@@ -336,7 +400,7 @@ pub fn reserves(world: World, name: String) -> Bool {
 }
 
 fn is_built_in(name: String) -> Bool {
-    scalar(name).is_some() || container_arity(name).is_some() || name == "Never"
+    scalar(name).is_some() || container(name).is_some() || name == "Never"
 }
 
 pub fn scope_named(name: String) -> Scope {
@@ -360,6 +424,30 @@ pub fn owned_type(world: World, name: String) -> Int? {
     world.owned[name]
 }
 
+/// The compiler-owned types the language gives a meaning to, by the names it reads them by; the
+/// language source is refused without one, so a world always has them.
+pub let lang_types = ["Option", "Result", "Desc"]
+
+/// The compiler-owned enum `T?` names.
+pub fn option(world: World) -> Int {
+    match world.owned["Option"] {
+        Some(def) => def
+        None => panic("the language source declares `Option`")
+    }
+}
+
+/// The compiler-owned enums whose variants every module names bare: Option, Result and Desc.
+pub fn variant_enums(world: World) -> List<Int> {
+    var found = List<Int>()
+    for name in lang_types {
+        match world.owned[name] {
+            Some(def) => found.push(def)
+            None => panic("the language source declares `{name}`")
+        }
+    }
+    found
+}
+
 /// Declares an effect and every namespace above it that is not declared yet; the id is the
 /// effect's.
 pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool) -> Int {
@@ -371,9 +459,11 @@ pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool
         found = match effect_named(world, partial, owner) {
             Some(known) => known
             None => {
+                let id = world.effects.len()
                 world.effects.push(Effect(path: partial, owner, public))
+                world.effect_ids[(partial, owner)] = id
                 world.labels.effects.push(partial)
-                world.effects.len() - 1
+                id
             }
         }
     }
@@ -382,13 +472,16 @@ pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool
 
 /// The effect `path` declared by `owner`, -1 for the standard library.
 pub fn effect_named(world: World, path: String, owner: Int) -> Int? {
-    for at in 0..world.effects.len() {
-        let known = world.effects[at]
-        if known.path == path && known.owner == owner {
-            return Some(at)
-        }
+    world.effect_ids[(path, owner)]
+}
+
+/// Every field's and every payload's type, in order.
+pub fn parts(def: Def) -> List<TypeId> {
+    var found = def.fields.map(fn(field) { field.ty })
+    for variant in def.variants {
+        found.extend(variant.payload)
     }
-    None
+    found
 }
 
 pub fn display(world: World, generics: List<String>, ty: TypeId) -> String {

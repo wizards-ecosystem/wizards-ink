@@ -507,16 +507,22 @@ fn external_names(l: inout Lowering, fields: List<NodeId>) {
                 )
         }
     }
+    var first = Map<String, Int>()
+    var first_renamed = Map<String, Int>()
     for index in 0..written.len() {
         let (name, key, start, end, renamed) = written[index]
-        for earlier in 0..index {
-            let (earlier_name, earlier_key, _, _, earlier_renamed) = written[earlier]
-            if (renamed || earlier_renamed) && earlier_key == key {
-                let message =
-                    "`{earlier_name}` and `{name}` would both be written as `{key}`: give one of them its own name with `as \"key\"`"
-                l.found.push(report.error("duplicate-external-name", start, end, message))
-                break
-            }
+        let clash = if renamed { first[key] } else { first_renamed[key] }
+        if let Some(earlier) = clash {
+            let (earlier_name, _, _, _, _) = written[earlier]
+            let message =
+                "`{earlier_name}` and `{name}` would both be written as `{key}`: give one of them its own name with `as \"key\"`"
+            l.found.push(report.error("duplicate-external-name", start, end, message))
+        }
+        if !first.contains_key(key) {
+            first[key] = index
+        }
+        if renamed && !first_renamed.contains_key(key) {
+            first_renamed[key] = index
         }
     }
 }

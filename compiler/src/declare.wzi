@@ -38,6 +38,7 @@ import world.Param
 import world.Passing
 import world.Requirement
 import world.Signature
+import world.Trait
 import world.Variant
 import world.Witness
 import world.World
@@ -63,7 +64,7 @@ struct Rows {
 /// A requirement on a signature's type checked once every module's types are known.
 enum Pending {
     Hashable(TypeId, Bool)
-    Needs(TypeId, Int, String)
+    Needs(TypeId, Trait, String)
 }
 
 struct Check {
@@ -86,15 +87,12 @@ struct Declarer {
     diagnostics: List<List<Diagnostic>>
     checks: List<List<Check>>
     at: Int
-    /// The code an arity mismatch takes where the type being read is a conformance's target.
-    arity_code: String
     /// Whether the module being declared is `std.json`, whose conformances are compiler-written.
     json: Bool
-    tables: Map<(Int, Int), traits.Table>
+    /// Each unit's index by its key.
+    keyed: Map<ModuleKey, Int>
     /// The prelude's built-in function names, which no variant may take.
     builtins: Set<String>
-    /// Where the generated item being read is, which every diagnostic about it is shown at.
-    origin: (Int, Int)?
 }
 
 pub struct Declared {
@@ -111,18 +109,25 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
         diagnostics: [],
         checks: [],
         at: 0,
-        arity_code: "type-arity",
         json: false,
-        tables: Map<(Int, Int), traits.Table>(),
+        keyed: Map<ModuleKey, Int>(),
         builtins,
-        origin: None,
     )
+    for index in 0..d.units.len() {
+        d.keyed[d.units[index].key] = index
+    }
     for index in 0..d.units.len() {
         d.at = index
         d.diagnostics.push([])
         register(&d)
+        let module = module_of(d, index)
         if d.units[index].key == ModuleKey(package: "std", name: "prelude") {
-            d.world.prelude = module_of(d, index)
+            d.world.prelude = module
+            d.world.lang.stride = public_type(d.world, module, "Stride")
+            d.world.lang.restart = public_type(d.world, module, "Restart")
+        }
+        if d.units[index].key == ModuleKey(package: "std", name: "json") {
+            d.world.lang.json = d.world.modules[module].interfaces["Json"]
         }
     }
     for index in 0..d.units.len() {
@@ -133,12 +138,18 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
         d.at = index
         d.json = d.units[index].key == ModuleKey(package: "std", name: "json")
         d.checks.push([])
-        lower_signatures(&d)
+        lower_interfaces(&d)
     }
     for index in 0..d.units.len() {
         d.at = index
+        d.json = d.units[index].key == ModuleKey(package: "std", name: "json")
+        lower_signatures(&d)
+    }
+    let solved = traits.solve(d.world)
+    for index in 0..d.units.len() {
+        d.at = index
         for check in d.checks[index] {
-            validate(&d, check)
+            validate(&d, solved, check)
         }
     }
     var packages = List<String>()
@@ -153,16 +164,24 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
         }
     }
     for index in 0..d.units.len() {
-        let found = surface.check(&d.world, module_of(d, index), packages, json)
+        let found = surface.check(&d.world, module_of(d, index), packages, json, solved)
         d.diagnostics[index].extend(found)
     }
     if json >= 0 {
-        derive_codecs(&d, json)
+        derive_codecs(&d, json, solved)
     }
     for (module, diagnostic) in inhabited.check(d.world) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
     Declared(world: d.world, diagnostics: d.diagnostics)
+}
+
+/// A public type a module declares, by the name the compiler gives a meaning to.
+fn public_type(found: World, module: Int, name: String) -> Int? {
+    match found.modules[module].types[name] {
+        Some(def) if found.defs[def].public => Some(def)
+        _ => None
+    }
 }
 
 /// The world's index of the module of unit `index`: the host's modules come first.
@@ -175,8 +194,7 @@ fn unit(d: Declarer) -> Unit {
 }
 
 fn complain(d: inout Declarer, code: String, start: Int, end: Int, message: String) {
-    let (from, to) = d.origin ?? (start, end)
-    d.diagnostics[d.at].push(report.error(code, from, to, message))
+    d.diagnostics[d.at].push(report.error(code, start, end, message))
 }
 
 fn register(d: inout Declarer) {
@@ -240,7 +258,7 @@ fn register(d: inout Declarer) {
                                 module,
                                 public: items.public[index],
                                 generics: generics_of(s, node, [], [], false),
-                                requirements: requirements_of(s, node),
+                                requirements: [],
                             ),
                         )
                 }
@@ -430,32 +448,6 @@ fn written_trait(s: Syntax, bound: NodeId) -> Int {
     world.trait_bit(words[0].text)
 }
 
-fn requirements_of(s: Syntax, node: NodeId) -> List<Requirement> {
-    var found = List<Requirement>()
-    var seen = Set<String>()
-    for requirement in view.children_of(s, node, RequirementItem) {
-        let name = item_name(s, requirement).text
-        if name != "" && seen.contains(name) {
-            continue
-        }
-        seen.add(name)
-        let signature = Signature(
-            params: [],
-            result: types.TypeId(index: -1),
-            effects: [],
-        )
-        found.push(
-            Requirement(
-                name,
-                signature,
-                start: view.start(s, requirement),
-                end: view.end(s, requirement),
-            ),
-        )
-    }
-    found
-}
-
 /// A declaration's name: the first word after its keyword, or empty where it starts.
 fn item_name(s: Syntax, node: NodeId) -> Word {
     var after = -1
@@ -539,12 +531,21 @@ fn bind_imports(d: inout Declarer) {
 }
 
 fn unit_of(d: Declarer, key: ModuleKey) -> Int? {
-    for index in 0..d.units.len() {
-        if d.units[index].key == key {
-            return Some(index)
+    d.keyed[key]
+}
+
+/// The module's interfaces, read before every other signature, since a conformance anywhere is
+/// held to their requirements.
+fn lower_interfaces(d: inout Declarer) {
+    let found = unit(d)
+    let items = found.outline.items
+    for index in 0..items.nodes.len() {
+        if items.kinds[index] == InterfaceDecl {
+            if let Some(id) = d.rows[d.at].interfaces[index] {
+                lower_interface(&d, found.syntax, items.nodes[index], id)
+            }
         }
     }
-    None
 }
 
 fn lower_signatures(d: inout Declarer) {
@@ -579,11 +580,6 @@ fn lower_signatures(d: inout Declarer) {
                     }
                 }
             }
-            InterfaceDecl => {
-                if let Some(id) = rows.interfaces[index] {
-                    lower_interface(&d, s, node, id)
-                }
-            }
             ConformDecl => {
                 if let Some(id) = rows.conformances[index] {
                     lower_conformance(&d, s, node, id)
@@ -609,7 +605,8 @@ fn lower_generated(
 ) {
     let reading = Reading(module, generics: world.no_generics())
     let at = (built.start, built.end)
-    d.origin = Some(at)
+    let shown = d.diagnostics[d.at].len()
+    let checked = d.checks[d.at].len()
     match built.form {
         generated.Form.Structure(fields, linear: _) => {
             if let Some(id) = rows.defs[index] {
@@ -658,7 +655,14 @@ fn lower_generated(
         }
         generated.Form.Value => {}
     }
-    d.origin = None
+    for later in shown..d.diagnostics[d.at].len() {
+        d.diagnostics[d.at][later].start = built.start
+        d.diagnostics[d.at][later].end = built.end
+    }
+    for later in checked..d.checks[d.at].len() {
+        d.checks[d.at][later].start = built.start
+        d.checks[d.at][later].end = built.end
+    }
 }
 
 /// A type a generated item writes, read in the module of `reading`.
@@ -673,7 +677,7 @@ fn lower_shape(
         generated.Shape.Copied(node, closed: _) => lower_type(&d, s, node, reading)
         generated.Shape.Named(name) => {
             let (start, end) = at
-            lower_bare(&d, name, [], start, end, reading)
+            lower_bare(&d, name, [], start, end, reading, "type-arity")
         }
         generated.Shape.Callable(params, result, row) => {
             var inputs = List<TypeId>()
@@ -730,9 +734,10 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
             }
         }
         var lowered = List<Variant>()
+        var named = Set<String>()
         for variant in variants {
             let name = (view.words(s, variant).get(0) ?? Word(text: "", start: 0, end: 0))
-            if lowered.any(fn(earlier) { earlier.name == name.text }) {
+            if named.contains(name.text) {
                 complain(
                     &d,
                     "duplicate-variant",
@@ -751,14 +756,16 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
                     "variant `{def.name}.{name.text}` would take `{name.text}(...)` from the built-in `{name.text}`",
                 )
             }
+            named.add(name.text)
             var payload = List<TypeId>()
             var labels = List<String>()
+            var labeled_once = Set<String>()
             var positional = false
             for part in view.children(s, variant) {
                 if view.kind(s, part) == FieldDef {
                     let label =
                         view.words(s, part).get(0) ?? Word(text: "", start: 0, end: 0)
-                    if labels.contains(label.text) {
+                    if labeled_once.contains(label.text) {
                         complain(
                             &d,
                             "duplicate-field",
@@ -767,6 +774,7 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
                             "field `{label.text}` appears twice",
                         )
                     } else {
+                        labeled_once.add(label.text)
                         labels.push(label.text)
                     }
                     if let Some(ty) = type_child(s, part) {
@@ -786,9 +794,10 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
         return
     }
     var fields = List<Field>()
+    var named = Set<String>()
     for field in view.children_of(s, node, FieldDef) {
         let name = view.words(s, field).get(0) ?? Word(text: "", start: 0, end: 0)
-        if fields.any(fn(earlier) { earlier.name == name.text }) {
+        if named.contains(name.text) {
             complain(
                 &d,
                 "duplicate-field",
@@ -798,6 +807,7 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
             )
             continue
         }
+        named.add(name.text)
         let ty = match type_child(s, field) {
             Some(written) => lower_type(&d, s, written, reading)
             None => d.world.types.failed()
@@ -995,8 +1005,7 @@ fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     generics.bounds.push(0)
     let reading = Reading(module: contract.module, generics)
     let _ = interface_bounds(&d, s, node, 0, false, reading)
-    var requirements = contract.requirements
-    var at = 0
+    var requirements = List<Requirement>()
     var seen = Set<String>()
     for written in view.children_of(s, node, RequirementItem) {
         let name = item_name(s, written).text
@@ -1022,8 +1031,14 @@ fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
                 widened.generics.bounds.push(0)
             }
         }
-        requirements[at].signature = lower_signature(&d, s, written, widened, true)
-        at += 1
+        requirements.push(
+            Requirement(
+                name,
+                signature: lower_signature(&d, s, written, widened, true),
+                start: view.start(s, written),
+                end: view.end(s, written),
+            ),
+        )
     }
     d.world.interfaces[id].requirements = requirements
 }
@@ -1134,9 +1149,7 @@ fn conformance_head(
             args.push(d.world.types.intern(Generic(index)))
         }
     }
-    d.arity_code = "conformance-target"
-    let ty = lower_path(&d, words, args, start, end, reading)
-    d.arity_code = "type-arity"
+    let ty = lower_path(&d, words, args, start, end, reading, "conformance-target")
     let headed = match d.world.types.kind(ty) {
         Scalar(_) | Container(_, _) | Nominal(_, _) => true
         _ => false
@@ -1339,8 +1352,7 @@ fn complain_fixed(
     message: String,
     fix: report.FixIt,
 ) {
-    let (from, to) = d.origin ?? (start, end)
-    d.diagnostics[d.at].push(report.error(code, from, to, message).with_fix(fix))
+    d.diagnostics[d.at].push(report.error(code, start, end, message).with_fix(fix))
 }
 
 fn written_bound(
@@ -1511,22 +1523,13 @@ fn interface_arguments(
     let declared = d.world.interfaces[contract]
     let start = view.start(s, written)
     let end = view.end(s, written)
-    if !arity(&d, args.len(), declared.generics.names.len(), declared.name, start, end) {
+    let expected = declared.generics.names.len()
+    if !arity(&d, "type-arity", args.len(), expected, declared.name, start, end) {
         return None
     }
     for at in 0..args.len() {
-        let wanted = declared.generics.bounds.get(at) ?? 0
-        for bit in [
-            world.show,
-            world.eq,
-            world.ord,
-            world.hash,
-            world.transfer,
-            world.copy,
-        ] {
-            if wanted & bit != 0 {
-                postpone(&d, Needs(args[at], bit, declared.name), reading, start, end)
-            }
+        for wanted in world.traits_of(declared.generics.bounds.get(at) ?? 0) {
+            postpone(&d, Needs(args[at], wanted, declared.name), reading, start, end)
         }
     }
     Some(args)
@@ -1644,6 +1647,7 @@ fn lower_type(d: inout Declarer, s: Syntax, node: NodeId, reading: Reading) -> T
                 view.start(s, node),
                 view.end(s, node),
                 reading,
+                "type-arity",
             )
         }
         TupleType => {
@@ -1658,8 +1662,7 @@ fn lower_type(d: inout Declarer, s: Syntax, node: NodeId, reading: Reading) -> T
                 Some(written) => lower_type(&d, s, written, reading)
                 None => d.world.types.failed()
             }
-            let option = world.owned_type(d.world, "Option") ?? 0
-            d.world.types.nominal(option, [inner])
+            d.world.types.nominal(world.option(d.world), [inner])
         }
         FnType => lower_function_type(&d, s, node, reading)
         _ => d.world.types.failed()
@@ -1724,8 +1727,11 @@ fn resolve_row(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> Lis
     found
 }
 
+/// Whether a type takes as many arguments as it is given; `code` names the complaint, which
+/// depends on where the type is written.
 fn arity(
     d: inout Declarer,
+    code: String,
     actual: Int,
     expected: Int,
     name: String,
@@ -1736,7 +1742,6 @@ fn arity(
         return true
     }
     let plural = if expected == 1 { "" } else { "s" }
-    let code = d.arity_code
     complain(
         &d,
         code,
@@ -1754,9 +1759,10 @@ fn lower_path(
     start: Int,
     end: Int,
     reading: Reading,
+    code: String,
 ) -> TypeId {
     if segments.len() == 1 {
-        return lower_bare(&d, segments[0].text, args, start, end, reading)
+        return lower_bare(&d, segments[0].text, args, start, end, reading, code)
     }
     if segments.len() != 2 {
         complain(&d, "unknown-type", start, end, "types are `Name` or `module.Name`")
@@ -1816,7 +1822,7 @@ fn lower_path(
             "`{alias}.{name}` is private: mark it `pub` to use it here",
         )
     }
-    applied(&d, def, args, start, end, reading)
+    applied(&d, def, args, start, end, reading, code)
 }
 
 fn lower_bare(
@@ -1826,6 +1832,7 @@ fn lower_bare(
     start: Int,
     end: Int,
     reading: Reading,
+    code: String,
 ) -> TypeId {
     if let Some(index) = reading.generics.names.index_of(name) {
         if args.len() > 0 {
@@ -1840,12 +1847,13 @@ fn lower_bare(
         return d.world.types.intern(Generic(index))
     }
     if let Some(shown) = world.scalar(name) {
-        let _ = arity(&d, args.len(), 0, name, start, end)
+        let _ = arity(&d, code, args.len(), 0, name, start, end)
         return d.world.types.scalar(shown)
     }
     if let Some(def) = world.owned_type(d.world, name) {
         if !arity(
             &d,
+            code,
             args.len(),
             d.world.defs[def].generics.names.len(),
             name,
@@ -1856,23 +1864,22 @@ fn lower_bare(
         }
         return d.world.types.nominal(def, args)
     }
-    if let Some(wanted) = world.container_arity(name) {
-        if !arity(&d, args.len(), wanted, name, start, end) {
+    if let Some(facts) = world.container(name) {
+        if !arity(&d, code, args.len(), facts.arity, name, start, end) {
             return d.world.types.failed()
         }
-        match name {
-            "Heap" => postpone(&d, Needs(args[0], world.ord, name), reading, start, end)
-            "Task" | "Channel" =>
-                postpone(&d, Needs(args[0], world.transfer, name), reading, start, end)
-            "Set" => postpone(&d, Hashable(args[0], false), reading, start, end)
-            "Map" => postpone(&d, Hashable(args[0], true), reading, start, end)
-            _ => {}
+        match facts.bound {
+            Some(Hash) =>
+                postpone(&d, Hashable(args[0], name == "Map"), reading, start, end)
+            Some(wanted) =>
+                postpone(&d, Needs(args[0], wanted, name), reading, start, end)
+            None => {}
         }
         return d.world.types.container(name, args)
     }
     let here = d.world.modules[reading.module]
     if let Some(def) = here.types[name] {
-        return applied(&d, def, args, start, end, reading)
+        return applied(&d, def, args, start, end, reading, code)
     }
     if here.failed.contains(name) {
         return d.world.types.failed()
@@ -1881,7 +1888,7 @@ fn lower_bare(
         here.interfaces.contains_key(name) || prelude_interface(d.world, name)
     if !names_interface {
         if let Some(def) = prelude_type(d.world, name) {
-            return applied(&d, def, args, start, end, reading)
+            return applied(&d, def, args, start, end, reading, code)
         }
         complain(&d, "unknown-type", start, end, "cannot find type `{name}`")
     } else {
@@ -1925,6 +1932,7 @@ fn applied(
     start: Int,
     end: Int,
     reading: Reading,
+    code: String,
 ) -> TypeId {
     let declared = d.world.defs[def]
     for at in 0..args.len() {
@@ -1932,39 +1940,38 @@ fn applied(
             let wanted = declared.generics.bounds[at]
             let implies_copy =
                 wanted & (world.show | world.eq | world.ord | world.hash) != 0
-            for bit in [
-                world.show,
-                world.eq,
-                world.ord,
-                world.hash,
-                world.transfer,
-                world.copy,
-            ] {
-                if wanted & bit != 0 && !(bit == world.copy && implies_copy) {
-                    postpone(&d, Needs(args[at], bit, declared.name), reading, start, end)
+            for needed in world.traits_of(wanted) {
+                if !(needed == Copy && implies_copy) {
+                    postpone(
+                        &d,
+                        Needs(args[at], needed, declared.name),
+                        reading,
+                        start,
+                        end,
+                    )
                 }
             }
         }
     }
-    if !arity(&d, args.len(), declared.generics.names.len(), declared.name, start, end) {
+    let expected = declared.generics.names.len()
+    if !arity(&d, code, args.len(), expected, declared.name, start, end) {
         return d.world.types.failed()
     }
     d.world.types.nominal(def, args)
 }
 
 fn postpone(d: inout Declarer, pending: Pending, reading: Reading, start: Int, end: Int) {
-    let (from, to) = d.origin ?? (start, end)
-    d.checks[d.at].push(Check(pending, generics: reading.generics, start: from, end: to))
+    d.checks[d.at].push(Check(pending, generics: reading.generics, start, end))
 }
 
 /// A postponed requirement checked against the derived traits of the finished signatures.
-fn validate(d: inout Declarer, check: Check) {
+fn validate(d: inout Declarer, solved: traits.Solved, check: Check) {
     let module = module_of(d, d.at)
     let bounds = check.generics.bounds
     let names = check.generics.names
     match check.pending {
         Hashable(ty, key) => {
-            let table = table_for(&d, world.hash, module)
+            let table = traits.table(solved, Hash, module)
             if traits.holds(d.world, table, ty, bounds) {
                 return
             }
@@ -1986,7 +1993,7 @@ fn validate(d: inout Declarer, check: Check) {
             complain(&d, code, check.start, check.end, message)
         }
         Needs(ty, wanted, owner) => {
-            let table = table_for(&d, wanted, module)
+            let table = traits.table(solved, wanted, module)
             if traits.holds(d.world, table, ty, bounds) {
                 return
             }
@@ -2003,24 +2010,15 @@ fn validate(d: inout Declarer, check: Check) {
 }
 
 /// What a type with the trait can do, as the clause after "must".
-fn requirement(wanted: Int) -> String {
+fn requirement(wanted: Trait) -> String {
     match wanted {
-        1 => "have a text form"
-        2 => "be compared with `==`"
-        4 => "be ordered"
-        8 => "be a map key"
-        16 => "cross between tasks"
-        _ => "be copied"
+        Show => "have a text form"
+        Trait.Eq => "be compared with `==`"
+        Ord => "be ordered"
+        Hash => "be a map key"
+        Transfer => "cross between tasks"
+        Copy => "be copied"
     }
-}
-
-fn table_for(d: inout Declarer, wanted: Int, module: Int) -> traits.Table {
-    if let Some(found) = d.tables[(wanted, module)] {
-        return found
-    }
-    let solved = traits.solve(d.world, wanted, module)
-    d.tables[(wanted, module)] = solved
-    solved
 }
 
 /// A type a derived codec is registered for, and its module.
@@ -2031,13 +2029,14 @@ struct Candidate {
 
 /// The JSON codecs derived for the types of each module that imports `std.json`, registered for
 /// every type whose parts all have one: a conformance is kept only while each field or payload
-/// entails `Json` under its bounds.
-fn derive_codecs(d: inout Declarer, json: Int) {
-    let contract = match d.world.modules[json].interfaces["Json"] {
-        Some(id) if d.world.interfaces[id].module == json => id
-        _ => return
+/// entails `Json` under its bounds, so dropping one revisits only the candidates naming its type.
+fn derive_codecs(d: inout Declarer, json: Int, solved: traits.Solved) {
+    let contract = match d.world.lang.json {
+        Some(id) => id
+        None => return
     }
     var candidates = List<Candidate>()
+    var listed = Set<Int>()
     for index in 0..d.units.len() {
         let module = module_of(d, index)
         if d.units[index].key.package == "std" || module == json {
@@ -2048,9 +2047,10 @@ fn derive_codecs(d: inout Declarer, json: Int) {
                 Some(def) if d.world.defs[def].module == module => def
                 _ => continue
             }
-            if candidates.any(fn(candidate) { candidate.def == def }) {
+            if listed.contains(def) {
                 continue
             }
+            listed.add(def)
             candidates.push(Candidate(module, def))
         }
     }
@@ -2087,17 +2087,33 @@ fn derive_codecs(d: inout Declarer, json: Int) {
                 ),
             )
     }
-    loop {
-        var changed = false
-        for index in first..d.world.conformances.len() {
-            if d.world.conformances[index].target.is_some()
-                && !parts_have_codecs(&d, index, contract) {
-                d.world.conformances[index].target = None
-                changed = true
-            }
+    let known = entail.known(d.world, solved)
+    var holders = d.world.defs.map(fn(_) { List<Int>() })
+    for offset in 0..candidates.len() {
+        let parts = world.parts(d.world.defs[candidates[offset].def])
+        for named in traits.mentioned(d.world, parts) {
+            holders[named].push(offset)
         }
-        if !changed {
-            break
+    }
+    var pending = List<Int>()
+    for offset in (0..candidates.len()).reversed() {
+        pending.push(offset)
+    }
+    var queued = pending.to_set()
+    while let Some(offset) = pending.pop() {
+        let _ = queued.remove(offset)
+        let index = first + offset
+        if d.world.conformances[index].target.is_none()
+            || parts_have_codecs(&d, known, index, contract) {
+            continue
+        }
+        d.world.conformances[index].target = None
+        for holder in holders[candidates[offset].def] {
+            if d.world.conformances[first + holder].target.is_some()
+                && !queued.contains(holder) {
+                queued.add(holder)
+                pending.push(holder)
+            }
         }
     }
     var kept = List<(Conformance, Candidate)>()
@@ -2115,7 +2131,12 @@ fn derive_codecs(d: inout Declarer, json: Int) {
     }
 }
 
-fn parts_have_codecs(d: inout Declarer, index: Int, contract: Int) -> Bool {
+fn parts_have_codecs(
+    d: inout Declarer,
+    known: entail.Known,
+    index: Int,
+    contract: Int,
+) -> Bool {
     let info = d.world.conformances[index]
     let held = entail.Scope(
         bounds: info.generics.bounds,
@@ -2130,12 +2151,8 @@ fn parts_have_codecs(d: inout Declarer, index: Int, contract: Int) -> Bool {
         }
         None => return false
     }
-    var parts = def.fields.map(fn(field) { field.ty })
-    for variant in def.variants {
-        parts.extend(variant.payload)
-    }
-    for part in parts {
-        if entail.entails(&d.world, part, contract, [], held) != Holds {
+    for part in world.parts(def) {
+        if entail.entails(&d.world, known, part, contract, [], held) != Holds {
             return false
         }
     }

@@ -14,6 +14,7 @@ import world.Conformance
 import world.DefKind
 import world.Function
 import world.Passing
+import world.Trait
 import world.World
 
 /// Every finding of these checks for `module`, in the order stage 0 makes them; `packages` gives
@@ -23,9 +24,10 @@ pub fn check(
     module: Int,
     packages: List<String>,
     json: Int,
+    solved: traits.Solved,
 ) -> List<Diagnostic> {
     var out = List<Diagnostic>()
-    opaque_contracts(found, module, &out)
+    opaque_contracts(found, module, traits.table(solved, Trait.Copy, module), &out)
     overloads(found, module, json, &out)
     public_surface(found, module, &out)
     conformances(&found, module, packages, json, &out)
@@ -168,14 +170,18 @@ fn close_shape(info: world.Def) -> String {
     "fn close<{params.join(", ")}>(value: {info.name}<{info.generics.names.join(", ")}>)"
 }
 
-fn opaque_contracts(found: World, module: Int, out: inout List<Diagnostic>) {
-    let table = traits.solve(found, world.copy, module)
+fn opaque_contracts(
+    found: World,
+    module: Int,
+    table: traits.Table,
+    out: inout List<Diagnostic>,
+) {
     for index in 0..found.defs.len() {
         let def = found.defs[index]
         if def.module != module || !def.public || !def.sealed || def.kind == ResourceDef {
             continue
         }
-        if table.defs[index].never {
+        if traits.formula(table, index).never {
             let message =
                 "ordinary opaque type `{def.name}` promises `Copy`, but its hidden representation is not copyable"
             let fix = report.suggest(
@@ -508,9 +514,7 @@ fn conformances(
             _ => continue
         }
         let interface_module = found.interfaces[contract].module
-        if json >= 0 && interface_module == json
-            && found.interfaces[contract].name == "Json"
-            && module != json {
+        if found.lang.json == Some(contract) && module != json {
             let message =
                 "`{found.display(info.generics.names, target)}` cannot be conformed to `Json` by hand: the compiler derives each type's one JSON encoding from its declaration, so convert to a type whose encoding is the one you need, such as `json.Value`"
             out.push(report.error("derived-conformance", info.start, info.end, message))

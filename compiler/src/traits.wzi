@@ -7,6 +7,7 @@ import types.Type
 import types.TypeId
 import world
 import world.DefKind
+import world.Trait
 import world.World
 
 /// Never, or holds when each listed parameter's argument does.
@@ -15,11 +16,29 @@ pub struct Formula {
     params: List<Int>
 }
 
-/// One trait's formulas for every definition, as seen from one module.
+/// One trait's formulas as a module sees them: every sealed type shows only its outside, except
+/// the module's own, whose formulas and those of every definition holding one are `own`.
 pub struct Table {
-    wanted: Int
-    from: Int
+    wanted: Trait
+    from: Int?
     defs: List<Formula>
+    own: Map<Int, Formula>
+}
+
+/// One trait solved for a module that seals nothing, and the overlay of each module that does.
+pub struct Solution {
+    defs: List<Formula>
+    overlays: Map<Int, Map<Int, Formula>>
+}
+
+/// Every derived trait solved once.
+pub struct Solved {
+    show: Solution
+    eq: Solution
+    ord: Solution
+    hash: Solution
+    transfer: Solution
+    copy: Solution
 }
 
 fn holds_always() -> Formula {
@@ -52,19 +71,152 @@ fn both(left: Formula, right: Formula) -> Formula {
     Formula(never: false, params: params.sorted())
 }
 
-pub fn solve(found: World, wanted: Int, from: Int) -> Table {
-    var table = Table(wanted, from, defs: found.defs.map(fn(_) { holds_always() }))
-    loop {
-        var changed = false
-        for index in 0..found.defs.len() {
-            let next = definition(found, table, index)
-            if next != table.defs[index] {
-                table.defs[index] = next
-                changed = true
-            }
+/// Each trait's greatest fixed point, found by a worklist that revisits a definition only when
+/// one it reads changed; a module that seals a type re-solves only what reaches that type.
+pub fn solve(found: World) -> Solved {
+    let readers = readers(found)
+    let sealing = sealing(found)
+    Solved(
+        show: solution(found, readers, sealing, Show),
+        eq: solution(found, readers, sealing, Eq),
+        ord: solution(found, readers, sealing, Ord),
+        hash: solution(found, readers, sealing, Hash),
+        transfer: solution(found, readers, sealing, Transfer),
+        copy: solution(found, readers, sealing, Copy),
+    )
+}
+
+/// The sealed definitions of each program module that has any.
+fn sealing(found: World) -> Map<Int, List<Int>> {
+    var sealing = Map<Int, List<Int>>()
+    for index in 0..found.defs.len() {
+        let def = found.defs[index]
+        if def.sealed && def.module >= found.hosts {
+            var sealed = sealing[def.module] ?? []
+            sealed.push(index)
+            sealing[def.module] = sealed
         }
-        if !changed {
-            return table
+    }
+    sealing
+}
+
+fn solution(
+    found: World,
+    readers: List<List<Int>>,
+    sealing: Map<Int, List<Int>>,
+    wanted: Trait,
+) -> Solution {
+    var every = List<Int>()
+    for index in 0..found.defs.len() {
+        every.push(index)
+    }
+    var base = Table(
+        wanted,
+        from: None,
+        defs: found.defs.map(fn(_) { holds_always() }),
+        own: Map<Int, Formula>(),
+    )
+    settle(found, &base, readers, every)
+    var overlays = Map<Int, Map<Int, Formula>>()
+    for (module, sealed) in sealing {
+        let reached = reaching(readers, sealed)
+        var overlay = Table(
+            wanted,
+            from: Some(module),
+            defs: base.defs,
+            own: Map<Int, Formula>(),
+        )
+        for index in reached {
+            overlay.own[index] = holds_always()
+        }
+        settle(found, &overlay, readers, reached)
+        overlays[module] = overlay.own
+    }
+    Solution(defs: base.defs, overlays)
+}
+
+/// The trait `wanted` as module `from` sees it.
+pub fn table(solved: Solved, wanted: Trait, from: Int) -> Table {
+    let solution = match wanted {
+        Show => solved.show
+        Eq => solved.eq
+        Ord => solved.ord
+        Hash => solved.hash
+        Transfer => solved.transfer
+        Copy => solved.copy
+    }
+    let own = solution.overlays[from] ?? Map<Int, Formula>()
+    Table(wanted, from: Some(from), defs: solution.defs, own)
+}
+
+pub fn formula(table: Table, def: Int) -> Formula {
+    table.own[def] ?? table.defs[def]
+}
+
+/// Each definition's readers: the definitions whose parts name it.
+fn readers(found: World) -> List<List<Int>> {
+    var found_by = found.defs.map(fn(_) { List<Int>() })
+    for index in 0..found.defs.len() {
+        for named in mentioned(found, world.parts(found.defs[index])) {
+            found_by[named].push(index)
+        }
+    }
+    found_by
+}
+
+/// The definitions the types name outside a function type, which is all their derived traits
+/// read.
+pub fn mentioned(found: World, roots: List<TypeId>) -> Set<Int> {
+    var named = Set<Int>()
+    var pending = roots
+    while let Some(ty) = pending.pop() {
+        match found.types.kind(ty) {
+            Tuple(parts) | Container(_, parts) => pending.extend(found.types.items(parts))
+            Nominal(def, parts) => {
+                named.add(def)
+                pending.extend(found.types.items(parts))
+            }
+            _ => {}
+        }
+    }
+    named
+}
+
+/// The definitions and every reader of one, transitively.
+fn reaching(readers: List<List<Int>>, from: List<Int>) -> List<Int> {
+    var reached = Set<Int>()
+    var order = List<Int>()
+    var pending = from
+    while let Some(index) = pending.pop() {
+        if reached.contains(index) {
+            continue
+        }
+        reached.add(index)
+        order.push(index)
+        pending.extend(readers[index])
+    }
+    order
+}
+
+fn settle(found: World, table: inout Table, readers: List<List<Int>>, start: List<Int>) {
+    var pending = start
+    var queued = start.to_set()
+    while let Some(index) = pending.pop() {
+        let _ = queued.remove(index)
+        let next = definition(found, table, index)
+        if next == formula(table, index) {
+            continue
+        }
+        if table.from.is_some() {
+            table.own[index] = next
+        } else {
+            table.defs[index] = next
+        }
+        for reader in readers[index] {
+            if !queued.contains(reader) {
+                queued.add(reader)
+                pending.push(reader)
+            }
         }
     }
 }
@@ -72,68 +224,44 @@ pub fn solve(found: World, wanted: Int, from: Int) -> Table {
 fn definition(found: World, table: Table, index: Int) -> Formula {
     let def = found.defs[index]
     let wanted = table.wanted
-    if def.sealed && def.module != table.from {
-        if def.outside & wanted != 0 {
+    if def.sealed && table.from != Some(def.module) {
+        if def.outside & world.bit(wanted) != 0 {
             return holds_always()
         }
-        if wanted == world.copy && def.kind != ResourceDef && !def.affine {
+        if wanted == Copy && def.kind != ResourceDef && !def.affine {
             return every_param(def.generics.names.len())
         }
         return fails()
     }
-    if def.kind == ResourceDef && wanted != world.transfer {
+    if def.kind == ResourceDef && wanted != Transfer {
         return fails()
     }
-    var next = holds_always()
-    for field in def.fields {
-        next = both(next, of(found, table, field.ty))
-    }
-    for variant in def.variants {
-        for ty in variant.payload {
-            next = both(next, of(found, table, ty))
-        }
-    }
-    next
+    all_of(found, table, world.parts(def))
 }
 
 fn of(found: World, table: Table, ty: TypeId) -> Formula {
-    let wanted = table.wanted
+    let wanted = world.bit(table.wanted)
     match found.types.kind(ty) {
-        Scalar(name) => {
-            let lacks = match name {
-                "Float" => wanted == world.hash
-                "Float32" | "Float64" => wanted & (world.eq | world.ord | world.hash) != 0
-                _ => false
-            }
-            if lacks { fails() } else { holds_always() }
-        }
+        Scalar(name) =>
+            if world.scalar_lacks(name) & wanted != 0 { fails() } else { holds_always() }
         Generic(index) => Formula(never: false, params: [index])
         Tuple(parts) => all_of(found, table, found.types.items(parts))
-        Callable(_, _, _) => if wanted == world.copy { holds_always() } else { fails() }
+        Callable(_, _, _) => if table.wanted == Copy { holds_always() } else { fails() }
         Container(name, parts) => {
-            let items = found.types.items(parts)
-            match name {
-                "Task" => {
-                    if wanted == world.copy {
-                        of(found, table, items[0])
-                    } else {
-                        fails()
-                    }
-                }
-                "Channel" => if wanted == world.copy { holds_always() } else { fails() }
-                "Map" | "Set" if wanted == world.ord => fails()
-                "Heap" if wanted == world.ord || wanted == world.hash => fails()
-                _ => all_of(found, table, items)
+            match world.container(name) {
+                Some(facts) if facts.lacks & wanted != 0 => fails()
+                Some(facts) if facts.keeps & wanted != 0 => holds_always()
+                _ => all_of(found, table, found.types.items(parts))
             }
         }
         Nominal(def, parts) => {
-            let formula = table.defs[def]
-            if formula.never {
+            let held = formula(table, def)
+            if held.never {
                 return fails()
             }
             let args = found.types.items(parts)
             var next = holds_always()
-            for param in formula.params {
+            for param in held.params {
                 if let Some(arg) = args.get(param) {
                     next = both(next, of(found, table, arg))
                 }
@@ -159,7 +287,7 @@ pub fn holds(found: World, table: Table, ty: TypeId, bounds: List<Int>) -> Bool 
         return false
     }
     for param in formula.params {
-        if (bounds.get(param) ?? 0) & table.wanted == 0 {
+        if (bounds.get(param) ?? 0) & world.bit(table.wanted) == 0 {
             return false
         }
     }
@@ -200,7 +328,7 @@ fn failing_part(
             match name {
                 "List" | "Deque" => Some(items[0])
                 "Heap" => {
-                    if (wanted != world.ord && wanted != world.hash)
+                    if (wanted != Ord && wanted != Hash)
                         || !holds(found, table, items[0], bounds) {
                         Some(items[0])
                     } else {
@@ -208,7 +336,7 @@ fn failing_part(
                     }
                 }
                 "Set" => {
-                    if wanted != world.ord || !holds(found, table, items[0], bounds) {
+                    if wanted != Ord || !holds(found, table, items[0], bounds) {
                         Some(items[0])
                     } else {
                         None
@@ -216,7 +344,7 @@ fn failing_part(
                 }
                 "Map" => {
                     let key_fails = !holds(found, table, items[0], bounds)
-                    if wanted != world.ord {
+                    if wanted != Ord {
                         Some(if key_fails { items[0] } else { items[1] })
                     } else if key_fails {
                         Some(items[0])
@@ -239,15 +367,11 @@ fn failing_part(
         }
         Nominal(def, parts) => {
             let info = found.defs[def]
-            if info.sealed && info.module != table.from {
+            if info.sealed && table.from != Some(info.module) {
                 return None
             }
             let args = found.types.items(parts)
-            var members = info.fields.map(fn(field) { field.ty })
-            for variant in info.variants {
-                members.extend(variant.payload)
-            }
-            for member in members {
+            for member in world.parts(info) {
                 let instance = found.types.instantiate(member, args)
                 if !holds(found, table, instance, bounds) {
                     return Some(instance)

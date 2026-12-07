@@ -100,6 +100,11 @@ pub fn source(written: String) -> Result<Language, String> {
             }
         }
     }
+    for name in world.lang_types {
+        if !found.owned.contains_key(name) {
+            return Err("no `[[type]]` row declares `{name}`")
+        }
+    }
     for (line, def, s) in declarations {
         if let Err(why) = members(def, s, &found) {
             return Err("{line}: `{found.defs[def].name}`: {why}")
@@ -417,10 +422,7 @@ fn lower(
                 view.children(s, node).get(0)
                     ?? return Err("an optional type names its type")
             let inner = try lower(s, written, generics, &found)
-            let option =
-                world.owned_type(found, "Option")
-                    ?? return Err("the language declares no `Option`")
-            Ok(found.types.nominal(option, [inner]))
+            Ok(found.types.nominal(world.option(found), [inner]))
         }
         _ => Err("a built-in takes no function type")
     }
@@ -459,9 +461,9 @@ fn named(
     if let Some(shown) = world.scalar(name) {
         return Ok(found.types.scalar(shown))
     }
-    if let Some(arity) = world.container_arity(name) {
-        if args.len() != arity {
-            return Err("`{name}` takes {arity} type arguments")
+    if let Some(facts) = world.container(name) {
+        if args.len() != facts.arity {
+            return Err("`{name}` takes {facts.arity} type arguments")
         }
         return Ok(found.types.container(name, args))
     }

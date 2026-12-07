@@ -22,8 +22,30 @@ pub struct Scope {
     witnesses: List<Witness>
 }
 
+/// What entailment reads besides the world: the derived traits, and each conformance by the head
+/// of its type and its interface, in declaration order.
+pub struct Known {
+    traits: traits.Solved
+    heads: Map<(Type, Int), List<Int>>
+}
+
+pub fn known(found: World, solved: traits.Solved) -> Known {
+    var heads = Map<(Type, Int), List<Int>>()
+    for index in 0..found.conformances.len() {
+        let info = found.conformances[index]
+        if let (Some(target), Some(contract)) = (info.target, info.conformed) {
+            let key = (surface.head_of(found, target), contract)
+            var listed = heads[key] ?? []
+            listed.push(index)
+            heads[key] = listed
+        }
+    }
+    Known(traits: solved, heads)
+}
+
 pub fn entails(
     found: inout World,
+    known: Known,
     ty: TypeId,
     contract: Int,
     args: List<TypeId>,
@@ -55,7 +77,7 @@ pub fn entails(
                 }
             }
             _ => {
-                match conformance_for(&found, subject, wanted, wanted_args, held) {
+                match conformance_for(&found, known, subject, wanted, wanted_args, held) {
                     Some(id) => {
                         let actual = arguments_of(found, subject)
                         let witnesses = found.conformances[id].generics.witnesses
@@ -92,9 +114,11 @@ pub fn arguments_of(found: World, ty: TypeId) -> List<TypeId> {
     }
 }
 
-/// The conformance of `ty`'s head to `contract<args>`, its bounds judged where it is declared.
+/// The conformance of `ty`'s head to `contract<args>`, its bounds judged where it is declared; a
+/// conformance whose type was taken away since `known` was made is passed over.
 fn conformance_for(
     found: inout World,
+    known: Known,
     ty: TypeId,
     contract: Int,
     args: List<TypeId>,
@@ -109,13 +133,9 @@ fn conformance_for(
         return None
     }
     let actual = arguments_of(found, ty)
-    for index in 0..found.conformances.len() {
+    for index in known.heads[(head, contract)] ?? [] {
         let info = found.conformances[index]
-        let same_head = match info.target {
-            Some(target) => surface.head_of(found, target) == head
-            None => false
-        }
-        if !same_head || info.conformed != Some(contract) {
+        if info.target.is_none() {
             continue
         }
         let wanted = info.args.map(fn(arg) { found.types.instantiate(arg, actual) })
@@ -123,20 +143,10 @@ fn conformance_for(
             continue
         }
         for at in 0..actual.len() {
-            let bits = info.generics.bounds.get(at) ?? 0
-            for bit in [
-                world.show,
-                world.eq,
-                world.ord,
-                world.hash,
-                world.transfer,
-                world.copy,
-            ] {
-                if bits & bit != 0 {
-                    let table = traits.solve(found, bit, info.module)
-                    if !traits.holds(found, table, actual[at], held.bounds) {
-                        return None
-                    }
+            for wanted in world.traits_of(info.generics.bounds.get(at) ?? 0) {
+                let table = traits.table(known.traits, wanted, info.module)
+                if !traits.holds(found, table, actual[at], held.bounds) {
+                    return None
                 }
             }
         }
