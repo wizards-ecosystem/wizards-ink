@@ -27,6 +27,7 @@ name = "host_matrix"
 harness = false
 
 [dependencies]
+wizexec = { workspace = true, features = ["serde"] }
 wizir.workspace = true
 wizrt.workspace = true
 serde.workspace = true
@@ -46,7 +47,6 @@ cap-std.workspace = true
 cranelift.workspace = true
 wasmtime.workspace = true
 wasmparser.workspace = true
-getrandom.workspace = true
 
 [target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]
 libc.workspace = true

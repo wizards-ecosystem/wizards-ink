@@ -1,3 +1,4 @@
+use wizc::authority::CheckedLaunch;
 use wizc::authority::{Allowance, Launch, LaunchRefusal, NativeReach, Withheld};
 use wizc::foreign::evidence::EvidenceClass;
 use wizc::project::{self, ModuleData};

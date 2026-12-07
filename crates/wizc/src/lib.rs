@@ -14,7 +14,6 @@ pub mod compiler_control;
 mod db;
 pub mod diagnostics;
 pub mod docgen;
-pub mod execution;
 pub mod explain;
 pub mod fmt;
 pub mod foreign;
@@ -31,15 +30,14 @@ pub mod native;
 pub mod package;
 pub mod project;
 pub mod repl;
-pub mod runtime;
 #[cfg(not(target_family = "wasm"))]
 pub mod service;
-pub mod sha256;
 pub mod span;
 mod standard;
 pub mod syntax;
 pub mod vm;
 
+pub use wizexec::{execution, runtime, sha256};
 pub use wizir::{bytes, numeric};
 
 pub use db::{QueryCounts, RootDatabase, SemanticQueryCounts};

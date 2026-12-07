@@ -78,7 +78,7 @@ const SCALARS: &[&str] = &[
     "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "Uint8", "Uint16", "Uint32", "Uint64",
 ];
 const FLOATS: &[&str] = &["Float", "Float32", "Float64"];
-pub const MAX_ARGUMENTS: usize = 8;
+pub use wizir::foreign::MAX_ARGUMENTS;
 pub const MAX_FLOATS: usize = 2;
 
 pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {

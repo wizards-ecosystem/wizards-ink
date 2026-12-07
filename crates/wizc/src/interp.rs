@@ -1,11 +1,7 @@
-pub mod builtins;
 pub mod eval;
-mod failure;
-pub(super) mod heap;
-mod key;
-pub mod value;
 
-use std::fmt::{self, Write as _};
+use crate::authority::CheckedLaunch;
+use std::fmt::Write as _;
 use std::io::Write;
 
 use crate::ast;
@@ -13,109 +9,21 @@ use crate::authority::Launch;
 use crate::check::types::{BuiltinId, FnId, ModuleId, StructId};
 use crate::check::world::World;
 use crate::check::{Checked, MainAbi, MainEntry};
-use crate::execution::{
-    ConfigurationError, ExecutionProfile, FailureCause, FailureSite, ResourceLimit,
-};
+use crate::execution::{ExecutionProfile, FailureCause, FailureSite};
 use crate::span::Span;
 
 use eval::{Interp, Signal};
 use value::{Value, WzList};
+pub(super) use wizexec::interp::heap;
+pub use wizexec::interp::{
+    COMPONENT_VM_ONLY, DOMAIN_VM_ONLY, ExecutionError, NATIVE_VM_ONLY, Panic, RunOutcome,
+    StackEntry, VM_ONLY, builtins, value,
+};
 pub(crate) use wizir::run_world::BuiltinDeclaration;
 pub use wizir::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 
-/// What the tree-walker says when it meets something only the VM implements.
-pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM";
-pub const COMPONENT_VM_ONLY: &str = "a component runs only on the bytecode VM";
-pub const NATIVE_VM_ONLY: &str = "a native binding runs only on the bytecode VM";
-pub const DOMAIN_VM_ONLY: &str = "a graph domain's slots are reached only on the bytecode VM";
-
 /// How many frames to print at each end of a long stack trace.
 const TRACE_ENDS: usize = 8;
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum ExecutionError {
-    Configuration(ConfigurationError),
-    NotAssembled,
-    UnitCount {
-        expected: usize,
-        found: usize,
-    },
-    UnitMismatch {
-        index: usize,
-        expected: String,
-    },
-    InvalidEntry,
-    PreludeEntry,
-    SyntaxErrors {
-        module: String,
-    },
-    CheckingErrors,
-    ProgramMismatch,
-    /// The compiled program did not pass through its image, which is a compiler defect.
-    Image(String),
-    InvalidBytecode {
-        body: Option<u32>,
-        pc: Option<u32>,
-        invariant: &'static str,
-    },
-}
-
-impl From<wizir::verify::InvalidBytecode> for ExecutionError {
-    fn from(error: wizir::verify::InvalidBytecode) -> Self {
-        Self::InvalidBytecode {
-            body: error.body,
-            pc: error.pc,
-            invariant: error.invariant,
-        }
-    }
-}
-
-impl From<ConfigurationError> for ExecutionError {
-    fn from(error: ConfigurationError) -> Self {
-        Self::Configuration(error)
-    }
-}
-
-impl fmt::Display for ExecutionError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Configuration(error) => write!(formatter, "{error}"),
-            Self::NotAssembled => formatter.write_str(
-                "the checked program is not bound to loaded modules; assemble it with `project::check_modules`",
-            ),
-            Self::UnitCount { expected, found } => write!(
-                formatter,
-                "the checker saw {expected} modules but execution received {found}"
-            ),
-            Self::UnitMismatch { index, expected } => write!(
-                formatter,
-                "execution module {index} is not the checked `{expected}` module"
-            ),
-            Self::InvalidEntry => formatter.write_str("the checked entry module is invalid"),
-            Self::PreludeEntry => formatter.write_str("the prelude cannot be an entry module"),
-            Self::SyntaxErrors { module } => {
-                write!(formatter, "`{module}` has syntax errors and cannot execute")
-            }
-            Self::CheckingErrors => {
-                formatter.write_str("a program with checking errors cannot execute")
-            }
-            Self::ProgramMismatch => {
-                formatter.write_str("the bytecode program belongs to a different check")
-            }
-            Self::Image(reason) => write!(formatter, "the compiled program has no image: {reason}"),
-            Self::InvalidBytecode { body, pc, invariant } => fmt::Display::fmt(
-                &wizir::verify::InvalidBytecode {
-                    body: *body,
-                    pc: *pc,
-                    invariant,
-                },
-                formatter,
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ExecutionError {}
 
 /// One loaded module: name, on-disk path, source, and lowered AST.
 #[derive(Debug)]
@@ -125,6 +33,20 @@ pub struct ModuleUnit<'source> {
     pub source: &'source str,
     pub ast: &'source ast::Module,
     assembly: &'source std::sync::Arc<crate::project::AnalysisIdentity>,
+}
+
+impl wizexec::interp::LoadedModule for ModuleUnit<'_> {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn source(&self) -> &str {
+        self.source
+    }
 }
 
 impl<'source> ModuleUnit<'source> {
@@ -137,64 +59,6 @@ impl<'source> ModuleUnit<'source> {
             assembly: module.execution_identity(),
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct Panic {
-    pub message: String,
-    pub cause: FailureCause,
-    pub module: ModuleId,
-    pub span: Span,
-    pub stack: Vec<StackEntry>,
-    pub suppressed: Vec<Self>,
-    pub(super) unwind_module: ModuleId,
-    pub(super) unwind_span: Span,
-    /// The node the tree-walker's current frame fails at; the bytecode machine plans by instruction instead.
-    pub(super) unwind_site: Option<ast::Site>,
-}
-
-impl Panic {
-    pub(super) fn new(
-        message: String,
-        cause: FailureCause,
-        module: ModuleId,
-        span: Span,
-        stack: Vec<StackEntry>,
-    ) -> Self {
-        Self {
-            message,
-            cause,
-            module,
-            span,
-            stack,
-            suppressed: Vec::new(),
-            unwind_module: module,
-            unwind_span: span,
-            unwind_site: None,
-        }
-    }
-
-    fn resource_limit(
-        limit: ResourceLimit,
-        module: ModuleId,
-        span: Span,
-        stack: Vec<StackEntry>,
-    ) -> Self {
-        Self::new(
-            limit.to_string(),
-            FailureCause::ResourceLimit(limit),
-            module,
-            span,
-            stack,
-        )
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct StackEntry {
-    pub name: std::sync::Arc<str>,
-    pub module: ModuleId,
-    pub span: Span,
 }
 
 #[derive(Debug)]
@@ -216,45 +80,6 @@ impl TestOutcome {
             .iter()
             .filter(|test| test.failure.is_some())
             .count()
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct RunOutcome {
-    pub code: u8,
-    /// A recoverable error returned by the entry point, rendered for its host.
-    pub entry_error: Option<String>,
-    pub failure: Option<String>,
-    pub failure_detail: Option<Panic>,
-    pub configuration_error: Option<ConfigurationError>,
-}
-
-impl RunOutcome {
-    pub fn configuration_refusal(error: ConfigurationError) -> Self {
-        let failure = format!("error: {error}");
-        Self {
-            configuration_error: Some(error),
-            ..Self::failed(failure)
-        }
-    }
-
-    /// A failure of one line, ended as every rendered failure is.
-    pub(super) fn failed(mut line: String) -> Self {
-        line.push('\n');
-        Self {
-            failure: Some(line),
-            ..Self::exited(1)
-        }
-    }
-
-    fn exited(code: u8) -> Self {
-        Self {
-            code,
-            entry_error: None,
-            failure: None,
-            failure_detail: None,
-            configuration_error: None,
-        }
     }
 }
 

@@ -7,5 +7,5 @@ pub mod contract;
 pub mod declaration;
 pub mod evidence;
 #[cfg(any(windows, all(unix, not(target_family = "wasm"))))]
-pub mod native;
-pub mod sources;
+pub use wizexec::foreign::native;
+pub use wizexec::foreign::sources;

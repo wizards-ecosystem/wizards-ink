@@ -1,6 +1,7 @@
 //! `wzi repl`: each entry joins one accumulating source, is checked whole, and only its new code runs.
 //! A name written again takes over; what held it is renamed, so `:source` still does what ran.
 
+use crate::authority::CheckedLaunch;
 use std::cell::RefCell;
 use std::fmt;
 use std::io::Write;
@@ -71,7 +72,10 @@ impl Repl {
     /// Records every admission of the session, for `audit_report` at its end.
     #[must_use]
     pub fn audited(mut self) -> Self {
-        self.audit = Some(AuditLog::new(self.allowance.mode(), &[]));
+        self.audit = Some(AuditLog::new(
+            self.allowance.mode(),
+            &[] as &[crate::interp::ModuleUnit<'_>],
+        ));
         self
     }
 

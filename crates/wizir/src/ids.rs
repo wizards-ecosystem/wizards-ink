@@ -62,3 +62,17 @@ pub struct MainEntry {
     pub function: FnId,
     pub abi: MainAbi,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct ExprId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct PatId(pub u32);
+
+/// The node a cleanup plan belongs to; a statement is named by its block and its position there ([ADR-0229]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Site {
+    Expr(ExprId),
+    Pat(PatId),
+    Stmt(ExprId, u32),
+}

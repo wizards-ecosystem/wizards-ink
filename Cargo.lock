@@ -1716,7 +1716,6 @@ dependencies = [
  "cranelift",
  "ct-codecs",
  "ed25519-compact",
- "getrandom",
  "libc",
  "rustix",
  "serde",
@@ -1729,6 +1728,7 @@ dependencies = [
  "wit-component",
  "wit-parser",
  "wizcore",
+ "wizexec",
  "wizir",
  "wizrt",
 ]
@@ -1736,6 +1736,20 @@ dependencies = [
 [[package]]
 name = "wizcore"
 version = "0.3.0"
+
+[[package]]
+name = "wizexec"
+version = "0.3.0"
+dependencies = [
+ "cap-std",
+ "getrandom",
+ "libc",
+ "rustix",
+ "serde",
+ "serde_json",
+ "windows-sys 0.61.2",
+ "wizir",
+]
 
 [[package]]
 name = "wizir"

@@ -6,14 +6,6 @@ use crate::project::ModuleData;
 
 pub use wizir::foreign::evidence::EvidenceClass;
 
-/// An optional class as every report shows it: its name.
-pub fn optional<S: serde::Serializer>(
-    class: &Option<EvidenceClass>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serde::Serialize::serialize(&class.map(EvidenceClass::name), serializer)
-}
-
 /// A binding function, a component export or a method of a component resource, named by where its declaration is written.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ForeignId {

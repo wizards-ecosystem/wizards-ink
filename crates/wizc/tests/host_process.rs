@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
+use wizc::authority::CheckedLaunch;
 
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;

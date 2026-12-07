@@ -1,3 +1,4 @@
+use crate::authority::CheckedLaunch;
 use crate::authority::audit::audited;
 use crate::authority::{Allowance, AuditLog, Launch};
 use crate::check::Checked;

@@ -5,6 +5,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use wizc::authority::CheckedLaunch;
 
 use wizc::authority::{Allowance, Launch};
 use wizc::check::Checked;

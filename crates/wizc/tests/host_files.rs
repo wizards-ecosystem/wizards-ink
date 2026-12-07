@@ -1,6 +1,7 @@
 //! Root-bound files: the `fs.File` lifetime matrix and the directory operations, on the real host and on the simulated one.
 
 use std::path::Path;
+use wizc::authority::CheckedLaunch;
 
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;

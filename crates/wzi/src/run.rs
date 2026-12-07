@@ -1,5 +1,6 @@
 use std::path::Path;
 use std::process::ExitCode;
+use wizc::authority::CheckedLaunch;
 
 use wizc::authority::audit::{Mode, audited};
 use wizc::authority::{AuditLog, Launch};

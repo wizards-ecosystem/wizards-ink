@@ -45,3 +45,69 @@ pub const LIVENESS: EnumId = EnumId(9);
 pub const PROCESS_ERROR: EnumId = EnumId(10);
 pub const NET_ERROR: EnumId = EnumId(11);
 pub const FS_KIND: EnumId = EnumId(12);
+
+/// A type that is authority to hold: the name it is written with and the effect namespace it grants, empty for the root, which grants what its launch did.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Capability {
+    pub id: StructId,
+    pub name: &'static str,
+    pub effect: &'static str,
+}
+
+/// Every type that is authority to hold and may be delegated: each crosses into a task only inside `Delegated`.
+pub const CAPABILITIES: [Capability; 9] = [
+    Capability {
+        id: CAPS,
+        name: "Caps",
+        effect: "",
+    },
+    Capability {
+        id: DIR,
+        name: "fs.Dir",
+        effect: "fs",
+    },
+    Capability {
+        id: VARS,
+        name: "env.Vars",
+        effect: "env",
+    },
+    Capability {
+        id: CLOCK,
+        name: "time.Clock",
+        effect: "time",
+    },
+    Capability {
+        id: SOURCE,
+        name: "random.Source",
+        effect: "random",
+    },
+    Capability {
+        id: CONSOLE,
+        name: "io.Console",
+        effect: "io",
+    },
+    Capability {
+        id: RUNNER,
+        name: "process.Runner",
+        effect: "process",
+    },
+    Capability {
+        id: SECRETS_SOURCE,
+        name: "secrets.Source",
+        effect: "secrets",
+    },
+    Capability {
+        id: HOST,
+        name: "net.Host",
+        effect: "net",
+    },
+];
+
+pub fn capability(id: StructId) -> Option<Capability> {
+    CAPABILITIES.into_iter().find(|held| held.id == id)
+}
+
+/// Whether a value of the struct is authority: a capability, or the right to revoke one.
+pub fn holds_authority(id: StructId) -> bool {
+    id == REVOKER || capability(id).is_some()
+}

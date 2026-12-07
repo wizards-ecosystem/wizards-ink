@@ -5,7 +5,7 @@ mod native {
     use std::sync::mpsc;
     use std::time::Instant;
 
-    use wizc::authority::Launch;
+    use wizc::authority::{CheckedLaunch, Launch};
     use wizc::execution::ExecutionProfile;
     use wizc::foreign::native::libraries::host_triple;
     use wizc::foreign::sources::{LockedLibrary, Sources};

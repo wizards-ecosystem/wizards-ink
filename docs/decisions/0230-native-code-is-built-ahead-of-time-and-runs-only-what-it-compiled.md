@@ -98,6 +98,9 @@ an answer changes that item alone.
    feature, which ADR-0199 rejects as a budget. Neither archive crate has a build script. The image names
    a builtin by its written signature in the language table of ADR-0226, so decoding needs no checker.
    `wizrt`, `wizrun` and `wizcore` are unchanged.
+   Amended 2026-12-07: `wizexec` has an optional `serde` feature (serde and serde_json, for reports,
+   replay and driver scripts) that `wizc` enables and no executable links; its default build stays
+   inside this budget.
 7. **One CPU baseline per target.** It is the one rustc assumes by default: x86-64 with SSE2 and nothing
    later, and AArch64 Armv8.0-A. Cranelift's flags name it; no build detects the host's CPU.
 8. **Launch authority.** An executable's launch is computed at build by the Rust substrate from the

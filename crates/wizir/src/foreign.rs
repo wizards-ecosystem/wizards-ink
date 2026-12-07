@@ -3,3 +3,6 @@
 pub mod binding;
 pub mod declaration;
 pub mod evidence;
+
+/// The most arguments a native call or callback crosses, its context included.
+pub const MAX_ARGUMENTS: usize = 8;

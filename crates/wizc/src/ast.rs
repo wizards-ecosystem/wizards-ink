@@ -8,26 +8,12 @@ use crate::numeric::Exact;
 use crate::span::Span;
 
 pub use wizir::expr::{Align, BinOp, FmtKind, FormatSpec};
-pub use wizir::ids::{ClosureId, ItemId};
+pub use wizir::ids::{ClosureId, ExprId, ItemId, PatId, Site};
 
 pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ExprId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct PatId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TypeId(pub u32);
-
-/// The node a cleanup plan belongs to; a statement is named by its block and its position there ([ADR-0229]).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Site {
-    Expr(ExprId),
-    Pat(PatId),
-    Stmt(ExprId, u32),
-}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Name {

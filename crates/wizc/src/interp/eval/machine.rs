@@ -567,14 +567,12 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         let site = Site::Expr(expr);
         match node.kind {
             ast::ExprKind::Missing(_) => unreachable!("missing expression survived checking"),
-            ast::ExprKind::Int(value) => Action::Value(Value::int_literal(
-                value,
-                self.interp.literal_type(module, expr),
-            )),
-            ast::ExprKind::Float(value) => Action::Value(Value::float_literal(
-                value,
-                self.interp.literal_type(module, expr),
-            )),
+            ast::ExprKind::Int(value) => {
+                Action::Value(int_literal(value, self.interp.literal_type(module, expr)))
+            }
+            ast::ExprKind::Float(value) => {
+                Action::Value(float_literal(value, self.interp.literal_type(module, expr)))
+            }
             ast::ExprKind::Bool(value) => Action::Value(Value::Bool(value)),
             ast::ExprKind::Str(parts) => self.next_string(StringState {
                 parts,
@@ -1696,4 +1694,32 @@ fn run_on_root<'checked>(
     let (result, root) = machine.run_action(action);
     *frame = root;
     result
+}
+
+fn int_literal(value: crate::numeric::Exact, ty: Option<&crate::check::types::Ty>) -> Value {
+    let kind = ty
+        .and_then(crate::check::types::Ty::int_kind)
+        .unwrap_or(crate::numeric::IntKind::I64);
+    Value::integer(
+        crate::numeric::FixedInt::from_exact(kind, value)
+            .expect("the checker admits only literals that fit"),
+    )
+}
+
+fn float_literal(value: ast::FloatLit, ty: Option<&crate::check::types::Ty>) -> Value {
+    use crate::check::types::Ty;
+    use crate::numeric::{FloatKind, RawFloat};
+
+    match ty {
+        Some(Ty::Raw(FloatKind::F32)) => Value::Raw(RawFloat::from_f32(
+            value
+                .single
+                .expect("the checker admits only binary32 literals that fit"),
+        )),
+        Some(Ty::Raw(FloatKind::F64)) => Value::Raw(RawFloat::from_f64(value.double)),
+        _ => Value::Float(
+            crate::interp::value::checked_float(value.double)
+                .expect("lowering admits only finite Float literals"),
+        ),
+    }
 }

@@ -1,6 +1,7 @@
 //! Runs that repeat: replay, seeds and simulated hosts.
 //! [ADR-0030].
 
+use wizc::authority::CheckedLaunch;
 use wizc::authority::Launch;
 use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::interp::ModuleUnit;

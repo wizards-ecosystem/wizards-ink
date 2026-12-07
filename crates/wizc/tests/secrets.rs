@@ -4,6 +4,7 @@
 #[path = "support/backends.rs"]
 mod backends;
 
+use wizc::authority::CheckedLaunch;
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;
 use wizc::interp::{self, RunOutcome};

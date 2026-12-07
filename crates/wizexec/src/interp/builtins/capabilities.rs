@@ -1,0 +1,985 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::rc::Rc;
+
+use crate::authority::Enforcer;
+use crate::authority::audit::{CapabilityEvent, EventKind};
+use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
+use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
+use wizir::builtin::CapOp;
+use wizir::ids::{EnumId, ModuleId, StructId};
+use wizir::prelude::{
+    CLOCK, CONSOLE, DELEGATED, DENIAL, DIR, ENFORCER, FILE, FS_KIND, METADATA, REVOKER, SOURCE,
+    VARS, capability,
+};
+use wizir::span::Span;
+
+use super::{BuiltinArgs, Host, RawOutcome};
+
+const READ: i64 = 1;
+const WRITE: i64 = 2;
+
+type ChildIdentity = (i64, i64, String);
+
+#[derive(Default, Debug)]
+pub struct CapabilityState {
+    next: i64,
+    issued: BTreeMap<i64, String>,
+    revoked: BTreeSet<i64>,
+    released: Rc<RefCell<Vec<u64>>>,
+    texts: VecDeque<ZeroedBytes>,
+    runners: i64,
+    children: BTreeMap<u64, (i64, Option<ChildIdentity>)>,
+}
+
+/// The shortest text a report redacts: `<redacted>` itself is ten bytes, so nothing shorter is told from its own mark.
+const MIN_REDACTED: usize = 12;
+/// ADR-0139 redacts a `Secret` value; text given to `wrap` or taken by `expose` is ordinary text, so remembering it is bounded and the oldest is forgotten first.
+const MAX_REMEMBERED: usize = 1024;
+
+impl CapabilityState {
+    /// Remembers text a secret was made from or turned into, so a failure report can leave it out.
+    pub(super) fn remember_text(&mut self, text: &str) {
+        if text.len() < MIN_REDACTED
+            || self
+                .texts
+                .iter()
+                .any(|known| known.as_slice() == text.as_bytes())
+        {
+            return;
+        }
+        if self.texts.len() == MAX_REMEMBERED {
+            self.texts.pop_front();
+        }
+        self.texts
+            .push_back(ZeroedBytes::new(text.as_bytes().to_vec()));
+    }
+
+    /// `message` with every remembered secret text replaced by `<redacted>`, the longest first.
+    pub fn redact(&self, message: String) -> String {
+        let mut known: Vec<&str> = self
+            .texts
+            .iter()
+            .filter_map(|text| std::str::from_utf8(text.as_slice()).ok())
+            .filter(|text| message.contains(text))
+            .collect();
+        known.sort_by_key(|text| std::cmp::Reverse(text.len()));
+        known
+            .into_iter()
+            .fold(message, |message, text| message.replace(text, "<redacted>"))
+    }
+
+    fn issue(&mut self, effect: String) -> i64 {
+        self.next += 1;
+        self.issued.insert(self.next, effect);
+        self.next
+    }
+
+    /// The effect the revoker's capability held, the first time it is revoked.
+    fn revoke(&mut self, id: i64) -> Option<String> {
+        let effect = self.issued.remove(&id)?;
+        self.revoked.insert(id);
+        Some(effect)
+    }
+
+    pub(super) fn revoked(&self, chain: &[Value]) -> bool {
+        chain.iter().any(|id| match id {
+            Value::Int(id) => self.revoked.contains(id),
+            _ => false,
+        })
+    }
+
+    pub(super) fn mint_runner(&mut self) -> i64 {
+        self.runners += 1;
+        self.runners
+    }
+
+    pub(super) fn spawned(&mut self, child: u64, runner: i64) {
+        self.children.insert(child, (runner, None));
+    }
+
+    /// A closed child is forgotten with its identity, so what a runner holds stays bounded by its live children.
+    pub(super) fn forget_child(&mut self, child: u64) {
+        self.children.remove(&child);
+    }
+
+    /// Remembers the identity of a live child, the only kind its runner may probe or terminate.
+    pub(super) fn named(&mut self, child: u64, pid: i64, start: i64, token: String) {
+        if let Some((_, identity)) = self.children.get_mut(&child) {
+            *identity = Some((pid, start, token));
+        }
+    }
+
+    pub(super) fn started_by(&self, runner: i64, pid: i64, start: i64, token: &str) -> bool {
+        self.children.values().any(|(owner, identity)| {
+            *owner == runner
+                && identity
+                    .as_ref()
+                    .is_some_and(|(p, s, t)| *p == pid && *s == start && t == token)
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Held {
+    needs: i64,
+    rights: i64,
+    capability: &'static str,
+}
+
+impl Held {
+    fn outside(self, operation: &str, path: &str, enforcer: Enforcer) -> Denial {
+        Denial {
+            capability: self.capability,
+            operation: format!("{operation} {path:?}"),
+            required: rights_text(self.needs),
+            granted: format!("{} beneath its directory", rights_text(self.rights)),
+            enforcer,
+        }
+    }
+}
+
+pub(super) struct Denial {
+    pub(super) capability: &'static str,
+    pub(super) operation: String,
+    pub(super) required: String,
+    pub(super) granted: String,
+    pub(super) enforcer: Enforcer,
+}
+
+pub(super) fn field(value: &Value, index: usize) -> &Value {
+    let Value::Struct(fields) = value else {
+        unreachable!("a checked capability argument, found {value:?}")
+    };
+    &fields[index]
+}
+
+fn lease(value: &Value) -> u64 {
+    let Value::Lease(lease) = value else {
+        unreachable!("a directory field that holds a Lease")
+    };
+    lease.handle()
+}
+
+pub(super) fn int(value: &Value) -> i64 {
+    let Value::Int(value) = value else {
+        unreachable!("a capability field that holds an Int")
+    };
+    *value
+}
+
+/// The elements of a list of text or tuples.
+pub(super) fn items(value: &Value) -> &[Value] {
+    let Value::List(items) = value else {
+        unreachable!("a capability field that holds a List")
+    };
+    items.general()
+}
+
+/// The elements of a list of `Int`s, which is flat.
+pub(super) fn ints(value: &Value) -> Vec<Value> {
+    let Value::List(items) = value else {
+        unreachable!("a capability field that holds a List")
+    };
+    items.to_vec()
+}
+
+pub(super) fn text(value: &Value) -> &str {
+    let Value::Str(text) = value else {
+        unreachable!("a checked String")
+    };
+    text.as_ref()
+}
+
+pub(super) fn structure(id: StructId, fields: Vec<Value>) -> Value {
+    Value::new_struct(id, fields)
+}
+
+fn rights_text(rights: i64) -> String {
+    match (rights & READ != 0, rights & WRITE != 0) {
+        (true, true) => "fs.read, fs.write",
+        (true, false) => "fs.read",
+        (false, true) => "fs.write",
+        (false, false) => "nothing",
+    }
+    .to_string()
+}
+
+fn capability_name(value: &Value) -> &'static str {
+    let Some(id) = value.struct_id() else {
+        unreachable!("a checked capability argument")
+    };
+    // An `fs.File` is admitted like the directory that opened it and is the one such value that is no capability.
+    capability(id).map_or("fs.File", |held| held.name)
+}
+
+fn capability_effect(value: &Value) -> String {
+    let Some(id) = value.struct_id() else {
+        unreachable!("a checked capability argument")
+    };
+    match id {
+        DIR | FILE => rights_text(int(field(value, 1))),
+        id => match capability(id) {
+            Some(held) if !held.effect.is_empty() => held.effect.to_string(),
+            _ => root_grants(value).collect::<Vec<_>>().join(", "),
+        },
+    }
+}
+
+/// The effects a root `Caps` holds.
+pub(super) fn root_grants(caps: &Value) -> impl Iterator<Item = &str> {
+    items(field(caps, 0)).iter().map(text)
+}
+
+/// Whether `grant` covers `effect`: the effect itself, or the namespace it belongs to.
+pub(super) fn covers(grant: &str, effect: &str) -> bool {
+    effect
+        .strip_prefix(grant)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
+/// The targets a launch bounded `effect` to on a root `Caps`; none when the grant is whole.
+pub(super) fn root_bounds<'caps>(
+    caps: &'caps Value,
+    effect: &'caps str,
+) -> impl Iterator<Item = &'caps str> {
+    items(field(caps, 1)).iter().filter_map(move |entry| {
+        let Value::Tuple(pair) = entry else {
+            unreachable!("a root bound is an (effect, target) pair")
+        };
+        (text(&pair[0]) == effect).then(|| text(&pair[1]))
+    })
+}
+
+impl dyn Host + '_ {
+    fn read_through_console(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        self.driver().through("io.Console");
+        self.driver().read_line()
+    }
+
+    pub(super) fn audit(&mut self, event: CapabilityEvent) {
+        self.driver().capability(event);
+    }
+
+    fn language_checked(&mut self, kind: EventKind, value: &Value, operation: &str) {
+        let event = CapabilityEvent {
+            kind,
+            effect: capability_effect(value),
+            capability: capability_name(value),
+            from: None,
+            target: None,
+            operation: operation.to_string(),
+            enforcer: Enforcer::LanguageCheck,
+            boundary: None,
+        };
+        self.audit(event);
+    }
+
+    pub(super) fn narrowed_from_root(
+        &mut self,
+        capability: &'static str,
+        effect: &str,
+        target: Option<String>,
+        operation: &str,
+    ) {
+        self.audit(CapabilityEvent {
+            kind: EventKind::Attenuated,
+            effect: effect.to_string(),
+            capability,
+            from: Some("Caps"),
+            target,
+            operation: operation.to_string(),
+            enforcer: Enforcer::HostEnforcement,
+            boundary: None,
+        });
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm per capability operation")]
+    pub(super) fn capability_builtin(
+        &mut self,
+        op: CapOp,
+        args: &mut BuiltinArgs,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
+        use CapOp as C;
+        let plain = |value: Value| Ok((value, None));
+        let released = std::mem::take(&mut *self.capability_state().released.borrow_mut());
+        for handle in released {
+            self.driver().release_directory(handle);
+        }
+        match op {
+            C::OpenDir { write } => plain(self.open_dir(write, args)),
+            C::ReadText
+            | C::ReadBytes
+            | C::WriteText
+            | C::WriteBytes
+            | C::Exists
+            | C::ListDir
+            | C::Stat
+            | C::Lstat
+            | C::MkdirAll
+            | C::RemoveFile
+            | C::RemoveDirAll
+            | C::RenameReplace
+            | C::OpenRead
+            | C::OpenWrite
+            | C::OpenAppend
+            | C::CreateNew
+            | C::CreatePrivate => plain(self.directory_operation(op, args)),
+            C::FileRead | C::FileWrite | C::FileSync | C::TryLock => {
+                if matches!(op, C::FileRead) && args.int(1) < 0 {
+                    return Err(self.panic_at(module, span, "fs.read needs max >= 0"));
+                }
+                let reply = self.file_operation(op, args);
+                Ok((reply, Some(args.swap_remove(0))))
+            }
+            C::FileRelease => {
+                let handle = int(field(&args[0], 0)) as u64;
+                args.swap_remove(0);
+                let _ = self.driver().fs(FsRequest::Close { handle });
+                plain(Value::unit())
+            }
+            C::EnvVars => {
+                let vars = Self::env_vars(args);
+                let target = Some(
+                    items(field(&vars, 0))
+                        .iter()
+                        .map(text)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                );
+                self.narrowed_from_root(
+                    "env.Vars",
+                    "env",
+                    target.filter(|names| !names.is_empty()),
+                    "env.vars",
+                );
+                plain(vars)
+            }
+            C::EnvOnly => {
+                let vars = Self::env_only(args);
+                let names = items(field(&vars, 0))
+                    .iter()
+                    .map(text)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                self.audit(CapabilityEvent {
+                    kind: EventKind::Attenuated,
+                    effect: "env".to_string(),
+                    capability: "env.Vars",
+                    from: Some("env.Vars"),
+                    target: Some(names),
+                    operation: "env.only".to_string(),
+                    enforcer: Enforcer::HostEnforcement,
+                    boundary: None,
+                });
+                plain(vars)
+            }
+            C::EnvGet => {
+                self.driver().through("env.Vars");
+                let name = args.text(1);
+                let value = if visible(&args[0], name.as_ref()) {
+                    self.driver().env_var(name.as_ref())
+                } else {
+                    None
+                };
+                plain(self.option_value(value.map(Value::str)))
+            }
+            C::EnvNames => {
+                self.driver().through("env.Vars");
+                let names = self.driver().env_names(&|name| visible(&args[0], name));
+                plain(Value::List(WzList::new(
+                    names.into_iter().map(Value::str).collect(),
+                )))
+            }
+            C::TimeClock => {
+                self.narrowed_from_root("time.Clock", "time", None, "time.clock");
+                plain(structure(CLOCK, Vec::new()))
+            }
+            C::TimeNow => {
+                self.driver().through("time.Clock");
+                plain(Value::Int(self.driver().now_ms()))
+            }
+            C::TimeMonotonic => {
+                self.driver().through("time.Clock");
+                plain(Value::Int(self.driver().monotonic_ms()))
+            }
+            C::TimeSleep => {
+                self.driver().through("time.Clock");
+                self.sleep_blocking(args.int(1), module, span)
+            }
+            C::RandomSource => {
+                self.narrowed_from_root("random.Source", "random", None, "random.source");
+                plain(structure(SOURCE, Vec::new()))
+            }
+            C::RandomInt => {
+                self.driver().through("random.Source");
+                self.random_between(args.int(1), args.int(2), module, span)
+            }
+            C::RandomFloat => {
+                self.driver().through("random.Source");
+                plain(self.random_unit())
+            }
+            C::SecretsSource
+            | C::SecretToken { .. }
+            | C::SecretBytes { .. }
+            | C::SecretInt { .. }
+            | C::SecretWrap
+            | C::SecretWrapBytes
+            | C::SecretEqual
+            | C::SecretExpose
+            | C::SecretExposeBytes => self.secrets_builtin(op, args, module, span),
+            C::IoConsole => {
+                self.narrowed_from_root("io.Console", "io", None, "io.console");
+                plain(structure(CONSOLE, Vec::new()))
+            }
+            C::IoPrint => {
+                self.driver().through("io.Console");
+                let line = format!("{}\n", args.text(1));
+                self.driver()
+                    .stdout(line.as_bytes())
+                    .map_err(|_| self.panic_at(module, span, super::STDOUT_FAILED))?;
+                plain(Value::unit())
+            }
+            C::IoEprint => {
+                self.driver().through("io.Console");
+                let text = args.text(1);
+                self.driver()
+                    .stderr(text)
+                    .map_err(|_| self.panic_at(module, span, super::STDERR_FAILED))?;
+                plain(Value::unit())
+            }
+            C::IoReadLine => {
+                let read = self.read_through_console();
+                self.line_read(read, module, span)
+            }
+            C::IoWrite => {
+                self.driver().through("io.Console");
+                self.write_out(args.text(1).as_bytes(), module, span)
+            }
+            C::IoWriteBytes => {
+                self.driver().through("io.Console");
+                self.write_out(args.bytes(1).as_slice(), module, span)
+            }
+            C::IoFlush => {
+                self.driver().through("io.Console");
+                self.flush_out(module, span)
+            }
+            C::IoReadBytes => {
+                self.driver().through("io.Console");
+                self.read_in(args.int(1), module, span)
+            }
+            C::ProcRunner
+            | C::ProcSpawn
+            | C::ProcTakeStdin
+            | C::ProcTakeStdout
+            | C::ProcTakeStderr
+            | C::ProcIdentity
+            | C::ProcLiveness
+            | C::ProcTerminate
+            | C::PipeRelease
+            | C::ChildRelease => self.process_builtin(op, args, module, span),
+            C::ProcRead | C::ProcWrite | C::ProcWait => {
+                Err(self.panic_at(module, span, crate::interp::VM_ONLY))
+            }
+            C::NetHost
+            | C::NetName
+            | C::NetConnect
+            | C::NetListen
+            | C::NetAccept
+            | C::NetRead
+            | C::NetWrite
+            | C::NetShutdown
+            | C::NetLocalPort
+            | C::ListenerRelease
+            | C::SocketRelease => self.net_builtin(op, args, module, span),
+            C::Delegate => {
+                self.language_checked(EventKind::Delegated, &args[0], "delegate");
+                plain(structure(DELEGATED, vec![args.swap_remove(0)]))
+            }
+            C::Receive => {
+                let received = field(&args[0], 0).clone();
+                self.language_checked(EventKind::Received, &received, "receive");
+                plain(received)
+            }
+            C::Revocable => {
+                let name = capability_name(&args[0]);
+                let effect = capability_effect(&args[0]);
+                self.audit(CapabilityEvent {
+                    kind: EventKind::Attenuated,
+                    effect: effect.clone(),
+                    capability: name,
+                    from: Some(name),
+                    target: None,
+                    operation: "revocable".to_string(),
+                    enforcer: Enforcer::HostEnforcement,
+                    boundary: None,
+                });
+                let id = self.capability_state().issue(effect);
+                let Value::Struct(fields) = &args[0] else {
+                    unreachable!("a checked capability argument")
+                };
+                let kind = StructId(fields.id());
+                let mut chain = ints(&fields[2]);
+                chain.push(Value::Int(id));
+                let mut kept = fields.iter().cloned().collect::<Vec<_>>();
+                kept[2] = Value::List(WzList::new(chain));
+                let narrowed = structure(kind, kept);
+                let revoker = structure(REVOKER, vec![Value::Int(id)]);
+                plain(Value::new_tuple(vec![narrowed, revoker]))
+            }
+            C::TestRoot => plain(self.root()),
+            C::Revoke => {
+                let id = int(field(&args[0], 0));
+                args.swap_remove(0);
+                if let Some(effect) = self.capability_state().revoke(id) {
+                    self.audit(CapabilityEvent {
+                        kind: EventKind::Revoked,
+                        effect,
+                        capability: "Revoker",
+                        from: None,
+                        target: Some(format!("#{id}")),
+                        operation: "revoke".to_string(),
+                        enforcer: Enforcer::HostEnforcement,
+                        boundary: None,
+                    });
+                    self.driver().revoked(id);
+                }
+                plain(Value::unit())
+            }
+        }
+    }
+
+    fn enforcer(enforcer: Enforcer) -> Value {
+        Value::new_enum(ENFORCER, enforcer.variant(), [])
+    }
+
+    fn denied(&mut self, denial: Denial) -> Value {
+        let error = self.world().fs_error;
+        self.denial_value(error, 3, denial)
+    }
+
+    pub(super) fn denial_value(&mut self, error: EnumId, variant: u32, denial: Denial) -> Value {
+        self.audit(CapabilityEvent {
+            kind: EventKind::Denied,
+            effect: denial.required.clone(),
+            capability: denial.capability,
+            from: None,
+            target: None,
+            operation: denial.operation.clone(),
+            enforcer: denial.enforcer,
+            boundary: None,
+        });
+        let denial = structure(
+            DENIAL,
+            vec![
+                Value::str(denial.operation),
+                Value::str(denial.required),
+                Value::str(denial.granted),
+                Self::enforcer(denial.enforcer),
+            ],
+        );
+        self.err_value(Value::new_enum(error, variant, vec![denial]))
+    }
+
+    fn admit(&mut self, operation: &str, held: &Value, needs: i64) -> Result<(), Value> {
+        let rights = int(field(held, 1));
+        let chain = ints(field(held, 2));
+        let (required, granted) = if self.capability_state().revoked(&chain) {
+            (rights_text(needs), "nothing: it was revoked".to_string())
+        } else if rights & needs == needs {
+            return Ok(());
+        } else {
+            (rights_text(needs & !rights), rights_text(rights))
+        };
+        Err(self.denied(Denial {
+            capability: capability_name(held),
+            operation: operation.to_string(),
+            required,
+            granted,
+            enforcer: Enforcer::HostEnforcement,
+        }))
+    }
+
+    fn beneath(&mut self, operation: &str, path: &str, held: Held) -> Result<(), Value> {
+        if files::lexically_beneath(path) {
+            return Ok(());
+        }
+        Err(self.denied(held.outside(operation, path, Enforcer::HostEnforcement)))
+    }
+
+    fn failed(&mut self, operation: &str, path: &str, held: Held, failure: FsFailure) -> Value {
+        match failure {
+            FsFailure::Io(error) => self.err_value(self.fs_error(&error, path)),
+            FsFailure::Escape(_) => {
+                self.denied(held.outside(operation, path, Enforcer::HostEnforcement))
+            }
+            FsFailure::Unsupported(what) => self.denied(Denial {
+                capability: held.capability,
+                operation: format!("{operation} {path:?}"),
+                required: rights_text(held.needs),
+                granted: format!("nothing on this host: {what}"),
+                enforcer: Enforcer::Unsupported,
+            }),
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one branch per narrowing source")]
+    fn open_dir(&mut self, write: bool, args: &BuiltinArgs) -> Value {
+        let operation = if write {
+            "fs.read_write"
+        } else {
+            "fs.read_only"
+        };
+        let path = args.text(1).to_string();
+        let wanted = if write { WRITE } else { READ };
+        let Some(id) = args[0].struct_id() else {
+            unreachable!("a checked capability argument")
+        };
+        let (parent, bounds, rights, chain) = if id == DIR {
+            let held = &args[0];
+            if let Err(denial) = self.admit(operation, held, wanted) {
+                return denial;
+            }
+            let held_rights = Held {
+                needs: wanted,
+                rights: int(field(held, 1)),
+                capability: "fs.Dir",
+            };
+            if let Err(denial) = self.beneath(operation, &path, held_rights) {
+                return denial;
+            }
+            let rights = wanted | (int(field(held, 1)) & READ);
+            (
+                Some(lease(field(held, 0))),
+                Vec::new(),
+                rights,
+                field(held, 2).clone(),
+            )
+        } else {
+            let granted: Vec<&str> = root_grants(&args[0]).collect();
+            let effect = if write { "fs.write" } else { "fs.read" };
+            if !granted.contains(&effect) {
+                let held = ["fs.read", "fs.write"]
+                    .into_iter()
+                    .filter(|effect| granted.contains(effect))
+                    .collect::<Vec<_>>();
+                return self.denied(Denial {
+                    capability: "fs.Dir",
+                    operation: operation.to_string(),
+                    required: effect.to_string(),
+                    granted: if held.is_empty() {
+                        "nothing".to_string()
+                    } else {
+                        held.join(", ")
+                    },
+                    enforcer: Enforcer::HostEnforcement,
+                });
+            }
+            let rights = wanted
+                | if granted.contains(&"fs.read") {
+                    READ
+                } else {
+                    0
+                };
+            let bound = |effect: &str| -> Vec<String> {
+                root_bounds(&args[0], effect).map(str::to_string).collect()
+            };
+            let mut bounds = bound(effect);
+            if write {
+                let reads = bound("fs.read");
+                if !bounds.is_empty() && !reads.is_empty() && bounds != reads {
+                    return self.denied(Denial {
+                        capability: "fs.Dir",
+                        operation: operation.to_string(),
+                        required: "fs.read and fs.write within one directory".to_string(),
+                        granted: format!("fs.read within {reads:?}, fs.write within {bounds:?}"),
+                        enforcer: Enforcer::HostEnforcement,
+                    });
+                }
+                if bounds.is_empty() {
+                    bounds = reads;
+                }
+            }
+            (None, bounds, rights, Value::List(WzList::new(Vec::new())))
+        };
+        let from = if parent.is_some() { "fs.Dir" } else { "Caps" };
+        let request = FsRequest::OpenDir {
+            parent,
+            path: path.clone().into(),
+            bounds,
+        };
+        match self.driver().fs(request) {
+            Ok(FsReply::Handle(handle)) => {
+                self.audit(CapabilityEvent {
+                    kind: EventKind::Attenuated,
+                    effect: rights_text(rights),
+                    capability: "fs.Dir",
+                    from: Some(from),
+                    target: Some(path.clone()),
+                    operation: operation.to_string(),
+                    enforcer: Enforcer::HostEnforcement,
+                    boundary: None,
+                });
+                let released = Rc::clone(&self.capability_state().released);
+                self.ok_value(structure(
+                    DIR,
+                    vec![
+                        Value::Lease(Rc::new(Lease::new(handle, released))),
+                        Value::Int(rights),
+                        chain,
+                    ],
+                ))
+            }
+            Ok(_) => unreachable!("opening a directory answers a handle"),
+            Err(failure) => self.failed(
+                operation,
+                &path,
+                Held {
+                    needs: wanted,
+                    rights,
+                    capability: "fs.Dir",
+                },
+                failure,
+            ),
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "one arm per directory operation")]
+    fn directory_operation(&mut self, op: CapOp, args: &BuiltinArgs) -> Value {
+        use CapOp as C;
+        let (operation, needs) = match op {
+            C::ReadText => ("fs.read_text", READ),
+            C::ReadBytes => ("fs.read_bytes", READ),
+            C::Exists => ("fs.exists", READ),
+            C::ListDir => ("fs.list_dir", READ),
+            C::Stat => ("fs.stat", READ),
+            C::Lstat => ("fs.lstat", READ),
+            C::OpenRead => ("fs.open_read", READ),
+            C::WriteText => ("fs.write_text", WRITE),
+            C::WriteBytes => ("fs.write_bytes", WRITE),
+            C::MkdirAll => ("fs.mkdir_all", WRITE),
+            C::RemoveFile => ("fs.remove_file", WRITE),
+            C::RemoveDirAll => ("fs.remove_dir_all", WRITE),
+            C::RenameReplace => ("fs.rename_replace", WRITE),
+            C::OpenWrite => ("fs.open_write", WRITE),
+            C::OpenAppend => ("fs.open_append", WRITE),
+            C::CreateNew => ("fs.create_new", WRITE),
+            C::CreatePrivate => ("fs.create_private", WRITE),
+            _ => unreachable!("a directory operation"),
+        };
+        let held = &args[0];
+        if let Err(denial) = self.admit(operation, held, needs) {
+            return denial;
+        }
+        let held_rights = Held {
+            needs,
+            rights: int(field(held, 1)),
+            capability: "fs.Dir",
+        };
+        let path = args.text(1).to_string();
+        let mut paths = vec![path.as_str()];
+        if matches!(op, C::RenameReplace) {
+            paths.push(args.text(2));
+        }
+        for path in paths {
+            if let Err(denial) = self.beneath(operation, path, held_rights) {
+                return denial;
+            }
+        }
+        let dir = lease(field(held, 0));
+        let request = match op {
+            C::ReadText | C::ReadBytes => FsRequest::ReadFile {
+                dir,
+                path: path.clone().into(),
+            },
+            C::WriteText => FsRequest::WriteFile {
+                dir,
+                path: path.clone().into(),
+                bytes: args.text(2).as_bytes().to_vec(),
+            },
+            C::WriteBytes => FsRequest::WriteFile {
+                dir,
+                path: path.clone().into(),
+                bytes: args.bytes(2).as_slice().to_vec(),
+            },
+            C::ListDir => FsRequest::ListDir {
+                dir,
+                path: path.clone().into(),
+            },
+            C::Exists | C::Stat | C::Lstat => FsRequest::Stat {
+                dir,
+                path: path.clone().into(),
+                follow: !matches!(op, C::Lstat),
+            },
+            C::MkdirAll => FsRequest::Mkdir {
+                dir,
+                path: path.clone().into(),
+            },
+            C::RemoveFile | C::RemoveDirAll => FsRequest::Remove {
+                dir,
+                path: path.clone().into(),
+                all: matches!(op, C::RemoveDirAll),
+            },
+            C::RenameReplace => FsRequest::Rename {
+                dir,
+                from: path.clone().into(),
+                to: args.text(2).to_string().into(),
+            },
+            C::OpenRead => open(dir, &path, OpenMode::Read),
+            C::OpenWrite => open(dir, &path, OpenMode::Truncate),
+            C::OpenAppend => open(dir, &path, OpenMode::Append),
+            C::CreateNew => open(dir, &path, OpenMode::CreateNew),
+            C::CreatePrivate => FsRequest::CreatePrivate {
+                dir,
+                path: path.clone().into(),
+            },
+            _ => unreachable!("a directory operation"),
+        };
+        let reply = match self.driver().fs(request) {
+            Ok(reply) => reply,
+            Err(FsFailure::Io(error))
+                if matches!(op, C::Exists) && error.kind() == std::io::ErrorKind::NotFound =>
+            {
+                return self.ok_value(Value::Bool(false));
+            }
+            Err(failure) => return self.failed(operation, &path, held_rights, failure),
+        };
+        match (op, reply) {
+            (C::ReadText, FsReply::Bytes(bytes)) => match String::from_utf8(bytes) {
+                Ok(text) => self.ok_value(Value::str(text)),
+                Err(_) => self.err_value(self.fs_error(
+                    &std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    ),
+                    &path,
+                )),
+            },
+            (C::ReadBytes, FsReply::Bytes(bytes)) => {
+                self.ok_value(Value::Bytes(WzBytes::new(bytes)))
+            }
+            (C::ListDir, FsReply::Names(names)) => self.ok_value(Value::List(WzList::new(
+                names.into_iter().map(Value::str).collect(),
+            ))),
+            (C::Exists, _) => self.ok_value(Value::Bool(true)),
+            (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(structure(
+                METADATA,
+                vec![
+                    Value::new_enum(FS_KIND, found.kind.variant(), []),
+                    Value::Int(found.size as i64),
+                    Value::Int(found.modified_ms),
+                    Value::str(found.identity),
+                ],
+            )),
+            (
+                C::OpenRead | C::OpenWrite | C::OpenAppend | C::CreateNew | C::CreatePrivate,
+                FsReply::Handle(handle),
+            ) => {
+                let rights = if matches!(op, C::OpenRead) {
+                    READ
+                } else {
+                    WRITE
+                };
+                self.ok_value(structure(
+                    FILE,
+                    vec![
+                        Value::Int(handle as i64),
+                        Value::Int(rights),
+                        field(held, 2).clone(),
+                    ],
+                ))
+            }
+            (_, FsReply::Done) => self.ok_value(Value::unit()),
+            _ => unreachable!("a request answers its own reply"),
+        }
+    }
+
+    fn file_operation(&mut self, op: CapOp, args: &BuiltinArgs) -> Value {
+        use CapOp as C;
+        let (operation, needs) = match op {
+            C::FileRead => ("fs.read", READ),
+            C::FileWrite => ("fs.write", WRITE),
+            C::FileSync => ("fs.sync", WRITE),
+            _ => ("fs.try_lock_exclusive", WRITE),
+        };
+        let held = &args[0];
+        if let Err(denial) = self.admit(operation, held, needs) {
+            return denial;
+        }
+        let file = int(field(held, 0)) as u64;
+        let request = match op {
+            C::FileRead => FsRequest::Read {
+                file,
+                max: args.int(1) as u64,
+            },
+            C::FileWrite => FsRequest::Write {
+                file,
+                bytes: args.bytes(1).as_slice().to_vec(),
+            },
+            C::FileSync => FsRequest::Sync { file },
+            _ => FsRequest::Lock { file },
+        };
+        match self.driver().fs(request) {
+            Ok(FsReply::Bytes(bytes)) => self.ok_value(Value::Bytes(WzBytes::new(bytes))),
+            Ok(FsReply::Count(count)) => self.ok_value(Value::Int(count as i64)),
+            Ok(FsReply::Flag(flag)) => self.ok_value(Value::Bool(flag)),
+            Ok(_) => self.ok_value(Value::unit()),
+            Err(failure) => self.failed(
+                operation,
+                "",
+                Held {
+                    needs,
+                    rights: int(field(held, 1)),
+                    capability: "fs.File",
+                },
+                failure,
+            ),
+        }
+    }
+
+    fn env_vars(args: &BuiltinArgs) -> Value {
+        let granted = root_grants(&args[0]).any(|effect| effect == "env");
+        let names: Vec<Value> = root_bounds(&args[0], "env")
+            .flat_map(|list| list.split(',').map(Value::str))
+            .collect();
+        let restricted = !granted || !names.is_empty();
+        structure(
+            VARS,
+            vec![Value::List(WzList::new(names)), Value::Bool(restricted)],
+        )
+    }
+
+    fn env_only(args: &BuiltinArgs) -> Value {
+        let vars = &args[0];
+        let wanted = items(&args[1]);
+        let kept = wanted
+            .iter()
+            .filter(|name| visible(vars, text(name)))
+            .cloned()
+            .collect();
+        structure(
+            VARS,
+            vec![Value::List(WzList::new(kept)), Value::Bool(true)],
+        )
+    }
+}
+
+fn visible(vars: &Value, name: &str) -> bool {
+    let Value::Bool(restricted) = field(vars, 1) else {
+        unreachable!("a checked env.Vars")
+    };
+    !restricted
+        || items(field(vars, 0))
+            .iter()
+            .any(|allowed| text(allowed) == name)
+}
+
+fn open(dir: u64, path: &str, mode: OpenMode) -> FsRequest {
+    FsRequest::Open {
+        dir,
+        path: path.into(),
+        mode,
+    }
+}

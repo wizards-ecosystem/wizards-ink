@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+use wizc::authority::CheckedLaunch;
 
 use wizc::authority::{Allowance, Launch};
 use wizc::execution::{ExecutionProfile, FailureCause};

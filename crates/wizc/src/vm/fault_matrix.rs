@@ -2,6 +2,7 @@ pub(super) mod bounds;
 
 pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
 
+use crate::authority::CheckedLaunch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

@@ -1,0 +1,1704 @@
+pub mod files;
+pub mod host;
+pub mod network;
+pub mod observations;
+mod scripted;
+mod simulated;
+mod simulated_net;
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
+use std::io::{self, Write};
+
+use crate::authority::audit::{CapabilityEvent, EventKind};
+use crate::execution::{ConfigurationError, ExecutionProfile};
+use wizir::foreign::evidence::EvidenceClass;
+
+use files::{FsFailure, FsOutcome, FsRequest, HostPath};
+use host::{
+    Completion, HostIo, HostOp, HostSignal, OpId, ProcOutcome, ProcRequest, render_proc, signals,
+};
+use network::render_net;
+pub use network::{NetOutcome, NetRequest, ScriptedNetwork};
+pub use scripted::ScriptedProcess;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct EffectEvent {
+    pub index: u64,
+    pub operation: EffectOperation,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct EffectOperation(Cow<'static, str>);
+
+impl EffectOperation {
+    pub fn as_str(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+
+impl From<String> for EffectOperation {
+    fn from(value: String) -> Self {
+        Self(Cow::Owned(value))
+    }
+}
+
+impl From<&'static str> for EffectOperation {
+    fn from(value: &'static str) -> Self {
+        Self(Cow::Borrowed(value))
+    }
+}
+
+impl fmt::Display for EffectOperation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Recording {
+    pub seed: u64,
+    pub decisions: Vec<usize>,
+    pub effects: Vec<EffectEvent>,
+    profile: ExecutionProfile,
+}
+
+impl Recording {
+    pub fn profile(&self) -> ExecutionProfile {
+        self.profile
+    }
+
+    pub fn from_matrix_parts(
+        seed: u64,
+        profile: ExecutionProfile,
+        decisions: Vec<usize>,
+        effects: Vec<EffectEvent>,
+    ) -> Self {
+        Self {
+            seed,
+            decisions,
+            effects,
+            profile,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct HostOccurrence {
+    pub index: u64,
+    pub operation: String,
+    pub request: HostRequest,
+    pub occurrence: u64,
+    pub injected: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(tag = "kind", rename_all = "camelCase"))]
+pub enum HostRequest {
+    Stdout {
+        text: String,
+    },
+    /// Standard output that is not UTF-8.
+    StdoutBytes {
+        bytes: Vec<u8>,
+    },
+    StdoutFlush,
+    Stderr {
+        text: String,
+    },
+    ReadLine,
+    ReadStdin {
+        count: u64,
+    },
+    ReadText {
+        path: String,
+    },
+    WriteText {
+        path: String,
+        text: String,
+    },
+    ReadBytes {
+        path: String,
+    },
+    WriteBytes {
+        path: String,
+        bytes: Vec<u8>,
+    },
+    ListDirectory {
+        path: String,
+    },
+    Fs(FsRequest),
+    Native {
+        call: String,
+        digest: String,
+    },
+    Op(HostOp),
+    Process(ProcRequest),
+}
+
+impl HostRequest {
+    fn operation(&self) -> String {
+        match self {
+            Self::Stdout { text } => format!("stdout:{text:?}"),
+            Self::StdoutBytes { bytes } => format!("stdout:{}", hex(bytes)),
+            Self::StdoutFlush => "stdout.flush".to_string(),
+            Self::Stderr { text } => format!("stderr:{text:?}"),
+            Self::ReadLine => "stdin.read_line".to_string(),
+            Self::ReadStdin { count } => format!("stdin.read_bytes:{count}"),
+            Self::ReadText { path } => format!("fs.read:{path:?}"),
+            Self::WriteText { path, text } => format!("fs.write:{path:?}:{} bytes", text.len()),
+            Self::ReadBytes { path } => format!("fs.read_bytes:{path:?}"),
+            Self::WriteBytes { path, bytes } => {
+                format!("fs.write_bytes:{path:?}:{} bytes", bytes.len())
+            }
+            Self::ListDirectory { path } => format!("fs.list_dir:{path:?}"),
+            Self::Fs(request) => request.operation(),
+            Self::Native { call, digest } => format!("native:{call}:{digest}"),
+            Self::Op(op) => op.operation(),
+            Self::Process(request) => request.operation(),
+        }
+    }
+}
+
+const DELAYED_EXIT_MS: u64 = 60_000;
+/// The most one read answers, whatever the caller asked for.
+const READ_CHUNK: u64 = 1 << 20;
+const MAX_DELAY_MS: u64 = 86_400_000;
+
+fn gone(handle: files::Handle) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("no open handle #{handle}"))
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Error,
+    Short(u64),
+    Delay(u64),
+}
+
+#[derive(Debug)]
+enum Fault {
+    None,
+    Error(io::Error),
+    Short(u64),
+    Delay(u64),
+}
+
+#[derive(Clone, Debug)]
+pub struct ScriptedFault {
+    pub operation: String,
+    pub occurrence: u64,
+    pub kind: io::ErrorKind,
+    pub message: String,
+    shape: Shape,
+    fired: bool,
+    exact: Option<(u64, HostRequest)>,
+}
+
+impl ScriptedFault {
+    pub fn new(
+        operation: impl Into<String>,
+        occurrence: u64,
+        kind: io::ErrorKind,
+        message: impl Into<String>,
+    ) -> Self {
+        assert!(occurrence > 0, "a fault occurrence is one-based");
+        Self {
+            operation: operation.into(),
+            occurrence,
+            kind,
+            message: message.into(),
+            shape: Shape::Error,
+            fired: false,
+            exact: None,
+        }
+    }
+
+    /// The fault the matrix injects at `target`: a short read, a late exit, or an error.
+    pub fn for_occurrence(target: &HostOccurrence) -> Result<Self, String> {
+        let shape = match &target.request {
+            HostRequest::Op(HostOp::Read { .. } | HostOp::Recv { .. }) => Shape::Short(1),
+            HostRequest::Op(HostOp::Wait { .. }) => Shape::Delay(DELAYED_EXIT_MS),
+            _ => Shape::Error,
+        };
+        Ok(Self {
+            shape,
+            ..Self::at_host_occurrence(
+                target,
+                io::ErrorKind::PermissionDenied,
+                "deterministic single host fault",
+            )?
+        })
+    }
+
+    pub fn at_host_occurrence(
+        target: &HostOccurrence,
+        kind: io::ErrorKind,
+        message: impl Into<String>,
+    ) -> Result<Self, String> {
+        if target.occurrence == 0 || target.operation != target.request.operation() {
+            return Err("exact fault target does not match its typed host occurrence".to_string());
+        }
+        Ok(Self {
+            exact: Some((target.index, target.request.clone())),
+            ..Self::new(&target.operation, target.occurrence, kind, message)
+        })
+    }
+
+    fn targets(&self, actual: &HostOccurrence) -> bool {
+        match &self.exact {
+            Some((index, request)) => {
+                actual.index == *index
+                    && actual.request == *request
+                    && actual.operation == self.operation
+                    && actual.occurrence == self.occurrence
+            }
+            None => {
+                actual.operation == self.operation
+                    || actual
+                        .operation
+                        .strip_prefix(&self.operation)
+                        .is_some_and(|rest| rest.starts_with(':'))
+            }
+        }
+    }
+}
+
+/// Who answers a binding call: the library, or the twin the binding declares.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NativeAnswer {
+    Library,
+    Twin,
+}
+
+#[derive(Clone, Debug)]
+pub enum ScheduleStrategy {
+    Fifo,
+    Seeded,
+    /// PCT (Burckhardt et al., ASPLOS 2010) from its own seed: `depth - 1` priority change points among decisions
+    /// 1 through `steps`, leaving the run's other randomness to the driver's seed.
+    Pct {
+        seed: u64,
+        depth: u32,
+        steps: u64,
+    },
+    Replay(Vec<usize>),
+}
+
+pub trait RuntimeDriver {
+    /// Whether `observe` collects, so the runtime records what only an observer reads.
+    fn observing(&self) -> bool {
+        false
+    }
+    fn observe(&mut self, _event: observations::Observation) {}
+    fn observation_site(&mut self, _site: Option<observations::SourceSite>) {}
+    fn observation_task(&mut self, _task: Option<observations::Task>) {}
+
+    fn begin_execution(&mut self, _profile: ExecutionProfile) -> Result<(), ConfigurationError> {
+        Ok(())
+    }
+
+    /// Writes the bytes to standard output exactly.
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()>;
+    fn stderr(&mut self, text: &str) -> io::Result<()>;
+    /// Delivers what standard output holds to the host.
+    fn flush(&mut self) -> io::Result<()>;
+    /// The octets of standard input through its next `\n`, or to its end; `None` once it has ended.
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>;
+    /// `count` bytes of standard input, fewer only where it ends; `None` once it has ended.
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>>;
+    fn args(&mut self) -> &[String];
+    fn env_var(&mut self, name: &str) -> Option<String>;
+    /// The names `allowed` admits, leaving out any that is not valid Unicode; the trace holds only those.
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String>;
+    fn fs(&mut self, request: FsRequest) -> FsOutcome;
+    fn revoked(&mut self, revoker: i64);
+    /// Whether a program's native libraries are opened; a driver that answers every binding call from a twin never opens one.
+    fn loads_native(&self) -> bool {
+        true
+    }
+    /// Whether a host signal reaches the program, so a pending one may end a running component call; a simulated run's signals are scripted instead.
+    fn takes_host_signals(&self) -> bool {
+        false
+    }
+    /// A binding call is about to run: the driver records it with the binding's evidence `class` and says who answers; an error is the call failing before it starts. `digest` names the arguments and is asked only by a driver that records it.
+    fn native(
+        &mut self,
+        call: &str,
+        class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer>;
+    /// A capability was narrowed, delegated, received, revoked or refused: an event for an auditor, not an effect, so no trace event.
+    fn capability(&mut self, event: CapabilityEvent);
+    /// The next host request is made through this capability value; for an auditor.
+    fn through(&mut self, capability: &'static str);
+    /// The last reference to a directory handle dropped; no request, no trace event.
+    fn release_directory(&mut self, handle: u64);
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String>;
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()>;
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>>;
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()>;
+    fn fs_exists(&mut self, path: &HostPath) -> bool;
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>>;
+    fn now_ms(&mut self) -> i64;
+    /// Milliseconds since the run began; it never goes back, and the wall clock's adjustments do not move it.
+    fn monotonic_ms(&mut self) -> i64;
+    /// The host signal a user or supervisor sent since the last call; a driver with none answers `None`.
+    fn signal(&mut self) -> Option<HostSignal>;
+    /// Starts a parking host operation; its completion arrives from `complete`.
+    fn submit(&mut self, op: HostOp) -> OpId;
+    /// The operations that finished; with `block`, waits for at least one when any is outstanding.
+    fn complete(&mut self, block: bool) -> Vec<Completion>;
+    /// The operation's task is gone: its completion, if it arrives, is dropped.
+    fn abandon(&mut self, op: OpId);
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome;
+    fn network(&mut self, request: NetRequest) -> NetOutcome;
+    fn entropy(&mut self) -> u64;
+    /// `count` bytes of secret-grade randomness; the trace names the count and never the bytes.
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>>;
+    fn request_exit(&mut self, code: u8);
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize;
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
+        if let (front, []) = runnable.as_slices() {
+            self.choose_task(front, event)
+        } else {
+            let runnable: Vec<_> = runnable.iter().copied().collect();
+            self.choose_task(&runnable, event)
+        }
+    }
+    fn effect_trace(&self) -> &[EffectEvent];
+    fn requested_exits(&self) -> &[u8];
+    /// The run is over: standard output is flushed, which fails as any write does.
+    fn finish(&mut self) -> io::Result<()>;
+}
+
+/// Runs one host operation to completion on the calling thread, for a machine with no scheduler.
+pub fn block_on(driver: &mut dyn RuntimeDriver, op: HostOp) -> io::Result<host::Reply> {
+    let id = driver.submit(op);
+    loop {
+        if let Some(done) = driver
+            .complete(true)
+            .into_iter()
+            .find(|completion| completion.op == id)
+        {
+            return done.result;
+        }
+    }
+}
+
+pub struct ProductionDriver<'stdout> {
+    args: Vec<String>,
+    stdout: &'stdout mut dyn Write,
+    stderr: &'stdout mut dyn Write,
+    rng: u64,
+    files: files::HostFiles,
+    host: HostIo,
+    leaked_handles: usize,
+    started: std::time::Instant,
+    trace: Option<Vec<EffectEvent>>,
+    exits: Vec<u8>,
+}
+
+/// Records an effect only when the driver was built `traced`, so an untraced run formats nothing.
+macro_rules! trace {
+    ($driver:ident, $operation:expr) => {
+        if let Some(trace) = &mut $driver.trace {
+            let index = trace.len() as u64;
+            trace.push(EffectEvent {
+                index,
+                operation: $operation.into(),
+            });
+        }
+    };
+}
+
+impl<'stdout> ProductionDriver<'stdout> {
+    pub fn new(
+        args: Vec<String>,
+        seed: u64,
+        stdout: &'stdout mut dyn Write,
+        stderr: &'stdout mut dyn Write,
+    ) -> Self {
+        Self {
+            args,
+            stdout,
+            stderr,
+            rng: seed,
+            files: files::HostFiles::default(),
+            host: HostIo::default(),
+            leaked_handles: 0,
+            started: std::time::Instant::now(),
+            trace: None,
+            exits: Vec::new(),
+        }
+    }
+
+    /// Keeps the effect trace `effect_trace` answers; without it the trace is empty.
+    #[must_use]
+    pub fn traced(mut self) -> Self {
+        self.trace = Some(Vec::new());
+        self
+    }
+
+    /// Scoped file grants and a child's relative working directory name directories below `base` instead of below the working directory.
+    #[cfg(not(target_family = "wasm"))]
+    #[must_use]
+    pub fn below(mut self, base: std::path::PathBuf) -> Self {
+        self.host.below(base.clone());
+        self.files = files::HostFiles::below(base);
+        self
+    }
+
+    pub fn open_files(&self) -> usize {
+        self.files.open_files()
+    }
+
+    /// The process handles still open when the run ended; the driver closed them, and a program should have.
+    pub fn leaked_process_handles(&self) -> usize {
+        self.leaked_handles
+    }
+}
+
+impl fmt::Debug for ProductionDriver<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProductionDriver")
+            .finish_non_exhaustive()
+    }
+}
+
+impl RuntimeDriver for ProductionDriver<'_> {
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let result = self.stdout.write_all(bytes);
+        trace!(
+            self,
+            format!(
+                "{}=>{}",
+                stdout_request(bytes).operation(),
+                io_result(&result)
+            )
+        );
+        result
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.stdout.flush();
+        trace!(self, format!("stdout.flush=>{}", io_result(&result)));
+        result
+    }
+
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        let result = std::io::stdin()
+            .lock()
+            .take(count as u64)
+            .read_to_end(&mut bytes)
+            .map(|read| (read > 0 || count == 0).then_some(bytes));
+        trace!(
+            self,
+            format!("stdin.read_bytes:{count}=>{}", io_result(&result))
+        );
+        result
+    }
+
+    fn stderr(&mut self, text: &str) -> io::Result<()> {
+        let result = self.stderr.write_all(text.as_bytes());
+        trace!(self, format!("stderr:{text:?}=>{}", io_result(&result)));
+        result
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        use std::io::BufRead as _;
+        let mut line = Vec::new();
+        let result = std::io::stdin()
+            .lock()
+            .read_until(b'\n', &mut line)
+            .map(|read| (read > 0).then_some(StdinLine(line)));
+        trace!(self, format!("stdin.read_line=>{}", io_result(&result)));
+        result.map(|line| line.map(|StdinLine(octets)| octets))
+    }
+
+    fn args(&mut self) -> &[String] {
+        trace!(self, format!("env.args=>{:?}", self.args));
+        &self.args
+    }
+
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        let value = std::env::var(name).ok();
+        trace!(self, format!("env:{name:?}=>{value:?}"));
+        value
+    }
+
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let mut names: Vec<String> = std::env::vars_os()
+            .filter_map(|(name, _)| name.into_string().ok())
+            .filter(|name| allowed(name))
+            .collect();
+        names.sort();
+        trace!(self, format!("env.names=>{names:?}"));
+        names
+    }
+
+    fn revoked(&mut self, revoker: i64) {
+        trace!(self, format!("cap.revoke:#{revoker}"));
+    }
+
+    fn native(
+        &mut self,
+        call: &str,
+        _class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer> {
+        trace!(self, format!("native:{call}:{}", digest()));
+        Ok(NativeAnswer::Library)
+    }
+
+    fn capability(&mut self, _event: CapabilityEvent) {}
+
+    fn through(&mut self, _capability: &'static str) {}
+
+    fn release_directory(&mut self, handle: u64) {
+        self.files.release_directory(handle);
+    }
+
+    fn fs(&mut self, request: FsRequest) -> FsOutcome {
+        let outcome = self.files.handle(&request);
+        trace!(
+            self,
+            format!("{}=>{}", request.operation(), files::render(&outcome))
+        );
+        outcome
+    }
+
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
+        let result = path.to_path().and_then(std::fs::read_to_string);
+        trace!(self, format!("fs.read:{path:?}=>{}", io_result(&result)));
+        result
+    }
+
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
+        let result = path.to_path().and_then(|path| std::fs::write(path, text));
+        trace!(
+            self,
+            format!(
+                "fs.write:{path:?}:{} bytes=>{}",
+                text.len(),
+                io_result(&result)
+            )
+        );
+        result
+    }
+
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
+        let result = path.to_path().and_then(std::fs::read);
+        trace!(
+            self,
+            format!("fs.read_bytes:{path:?}=>{}", bytes_result(&result))
+        );
+        result
+    }
+
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
+        let result = path.to_path().and_then(|path| std::fs::write(path, bytes));
+        trace!(
+            self,
+            format!(
+                "fs.write_bytes:{path:?}:{} bytes=>{}",
+                bytes.len(),
+                io_result(&result)
+            )
+        );
+        result
+    }
+
+    fn fs_exists(&mut self, path: &HostPath) -> bool {
+        let exists = path.to_path().is_ok_and(std::path::Path::exists);
+        trace!(self, format!("fs.exists:{path:?}=>{exists}"));
+        exists
+    }
+
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
+        let result = (|| {
+            let mut names = Vec::new();
+            for entry in std::fs::read_dir(path.to_path()?)? {
+                names.push(directory_entry_name(entry?.file_name())?);
+            }
+            names.sort();
+            Ok(names)
+        })();
+        trace!(
+            self,
+            format!("fs.list_dir:{path:?}=>{}", io_result(&result))
+        );
+        result
+    }
+
+    fn now_ms(&mut self) -> i64 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis() as i64);
+        trace!(self, format!("time.now_ms=>{now}"));
+        now
+    }
+
+    fn monotonic_ms(&mut self) -> i64 {
+        let elapsed = i64::try_from(self.started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        trace!(self, format!("time.monotonic_ms=>{elapsed}"));
+        elapsed
+    }
+
+    fn takes_host_signals(&self) -> bool {
+        true
+    }
+
+    fn signal(&mut self) -> Option<HostSignal> {
+        let signal = signals::take()?;
+        trace!(self, format!("host.signal:{}", signal.name()));
+        Some(signal)
+    }
+
+    fn submit(&mut self, op: HostOp) -> OpId {
+        let id = self.host.submit(&op);
+        trace!(self, format!("host.submit:#{}:{}", id.0, op.operation()));
+        id
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<Completion> {
+        let done = self.host.complete(block);
+        for completion in &done {
+            trace!(self, completion.render());
+        }
+        done
+    }
+
+    fn abandon(&mut self, op: OpId) {
+        self.host.abandon(op);
+        trace!(self, format!("host.abandon:#{}", op.0));
+    }
+
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome {
+        let outcome = self.host.process(&request);
+        trace!(
+            self,
+            format!("{}=>{}", request.operation(), render_proc(&outcome))
+        );
+        outcome
+    }
+
+    fn network(&mut self, request: NetRequest) -> NetOutcome {
+        let outcome = self.host.network(&request);
+        trace!(
+            self,
+            format!("{}=>{}", request.operation(), render_net(&outcome))
+        );
+        outcome
+    }
+
+    fn entropy(&mut self) -> u64 {
+        let value = next_random(&mut self.rng);
+        trace!(self, format!("random.draw=>{value}"));
+        value
+    }
+
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; count];
+        let result = fill_secret(&mut bytes).map(|()| bytes);
+        trace!(self, secret_event(count, &result));
+        result
+    }
+
+    fn request_exit(&mut self, code: u8) {
+        self.exits.push(code);
+        trace!(self, format!("proc.exit:{code}=>Ok"));
+    }
+
+    fn choose_task(&mut self, _runnable: &[usize], _event: u64) -> usize {
+        trace!(self, "schedule");
+        0
+    }
+
+    fn choose_queued_task(&mut self, _runnable: &VecDeque<usize>, _event: u64) -> usize {
+        trace!(self, "schedule");
+        0
+    }
+
+    fn effect_trace(&self) -> &[EffectEvent] {
+        self.trace.as_deref().unwrap_or_default()
+    }
+
+    fn requested_exits(&self) -> &[u8] {
+        &self.exits
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        let flushed = self.stdout.flush();
+        self.leaked_handles = self.host.finish();
+        self.files.release_directories();
+        flushed
+    }
+}
+
+#[derive(Debug)]
+pub struct SimulationDriver {
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub directories: BTreeSet<String>,
+    pub links: BTreeMap<String, String>,
+    /// Entries that are neither a file nor a directory, such as a pipe or a device.
+    pub others: BTreeSet<String>,
+    pub roots: BTreeSet<String>,
+    /// Standard input, one byte stream that `read_line` and `read_bytes` both consume.
+    pub stdin: VecDeque<u8>,
+    pub scripts: Vec<ScriptedProcess>,
+    pub network: ScriptedNetwork,
+    pub stdout: Vec<u8>,
+    pub stderr: String,
+    pub now_ms: i64,
+    /// Signals the simulated host sends, each when virtual time reaches its first field.
+    pub signals: Vec<(i64, HostSignal)>,
+    pub strategy: ScheduleStrategy,
+    monotonic_ms: i64,
+    seed: u64,
+    profile: ExecutionProfile,
+    handles: simulated::Handles,
+    scripted: scripted::State,
+    simulated_net: simulated_net::State,
+    admission_refused: bool,
+    entropy_rng: u64,
+    secrets_rng: u64,
+    schedule_rng: u64,
+    trace: Vec<EffectEvent>,
+    exits: Vec<u8>,
+    delegations: u64,
+    decisions: Vec<usize>,
+    replay_at: usize,
+    expected_effects: Option<Vec<EffectEvent>>,
+    divergence: Option<String>,
+    faults: Vec<ScriptedFault>,
+    fault_counts: BTreeMap<String, u64>,
+    host_occurrences: Vec<HostOccurrence>,
+    host_counts: BTreeMap<String, u64>,
+    fault_files: Option<BTreeMap<String, Vec<u8>>>,
+    fault_stdin: Option<Vec<u8>>,
+    fault_now_ms: Option<i64>,
+    task_priorities: BTreeMap<usize, u64>,
+    pct_changes: BTreeSet<u64>,
+    pct_planned: bool,
+    last_task: Option<usize>,
+    lowest_priority: u64,
+}
+
+impl SimulationDriver {
+    pub fn new(seed: u64) -> Self {
+        Self::with_profile(seed, ExecutionProfile::default())
+    }
+
+    #[must_use]
+    pub fn with_profile(seed: u64, profile: ExecutionProfile) -> Self {
+        Self {
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            files: BTreeMap::new(),
+            directories: BTreeSet::new(),
+            links: BTreeMap::new(),
+            others: BTreeSet::new(),
+            roots: BTreeSet::new(),
+            stdin: VecDeque::new(),
+            scripts: Vec::new(),
+            network: ScriptedNetwork::default(),
+            stdout: Vec::new(),
+            stderr: String::new(),
+            now_ms: 0,
+            signals: Vec::new(),
+            strategy: ScheduleStrategy::Seeded,
+            monotonic_ms: 0,
+            seed,
+            profile,
+            handles: simulated::Handles::default(),
+            scripted: scripted::State::default(),
+            simulated_net: simulated_net::State::default(),
+            admission_refused: false,
+            entropy_rng: seed ^ 0xA076_1D64_78BD_642F,
+            secrets_rng: seed ^ SECRETS_STREAM,
+            schedule_rng: seed ^ SCHEDULE_STREAM,
+            trace: Vec::new(),
+            exits: Vec::new(),
+            delegations: 0,
+            decisions: Vec::new(),
+            replay_at: 0,
+            expected_effects: None,
+            divergence: None,
+            faults: Vec::new(),
+            fault_counts: BTreeMap::new(),
+            host_occurrences: Vec::new(),
+            host_counts: BTreeMap::new(),
+            fault_files: None,
+            fault_stdin: None,
+            fault_now_ms: None,
+            task_priorities: BTreeMap::new(),
+            pct_changes: BTreeSet::new(),
+            pct_planned: false,
+            last_task: None,
+            lowest_priority: u64::MAX,
+        }
+    }
+
+    /// Standard output as text, with any byte that is not UTF-8 shown as U+FFFD.
+    pub fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    fn stdin_line(&mut self) -> Option<Vec<u8>> {
+        let end = self
+            .stdin
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .map_or(self.stdin.len(), |at| at + 1);
+        (end > 0).then(|| self.stdin.drain(..end).collect())
+    }
+
+    pub fn replay(recording: Recording) -> Self {
+        let mut driver = Self::with_profile(recording.seed, recording.profile);
+        driver.strategy = ScheduleStrategy::Replay(recording.decisions);
+        driver.expected_effects = Some(recording.effects);
+        driver
+    }
+
+    pub fn take_matrix_record(&mut self) -> MatrixRecord {
+        MatrixRecord {
+            host_occurrences: std::mem::take(&mut self.host_occurrences),
+            fault_files: self.fault_files.take(),
+            fault_stdin: self.fault_stdin.take(),
+            fault_now_ms: self.fault_now_ms.take(),
+            decisions: std::mem::take(&mut self.decisions),
+            effects: std::mem::take(&mut self.trace),
+            requested_exits: std::mem::take(&mut self.exits),
+        }
+    }
+
+    pub fn recording(&self) -> Recording {
+        Recording {
+            seed: self.seed,
+            decisions: self.decisions.clone(),
+            effects: self.trace.clone(),
+            profile: self.profile,
+        }
+    }
+
+    pub fn profile(&self) -> ExecutionProfile {
+        self.profile
+    }
+
+    pub fn script_fault(&mut self, fault: ScriptedFault) {
+        self.faults.push(fault);
+    }
+
+    pub fn host_occurrences(&self) -> &[HostOccurrence] {
+        &self.host_occurrences
+    }
+
+    pub fn fault_files(&self) -> Option<&BTreeMap<String, Vec<u8>>> {
+        self.fault_files.as_ref()
+    }
+
+    pub fn fault_stdin(&self) -> Option<&[u8]> {
+        self.fault_stdin.as_deref()
+    }
+
+    pub fn open_files(&self) -> usize {
+        self.handles.open_files()
+    }
+
+    pub fn outstanding_operations(&self) -> usize {
+        self.scripted.outstanding()
+    }
+
+    pub fn delegations(&self) -> u64 {
+        self.delegations
+    }
+
+    pub fn applied_faults(&self) -> usize {
+        self.faults.iter().filter(|fault| fault.fired).count()
+    }
+
+    pub fn decisions(&self) -> &[usize] {
+        &self.decisions
+    }
+
+    pub fn divergence(&self) -> Option<&str> {
+        self.divergence.as_deref()
+    }
+
+    fn record_host_request(&mut self, operation: &str, request: HostRequest) -> Option<io::Error> {
+        let due = self.due_fault(operation, request)?;
+        Some(self.inject_fault(due))
+    }
+
+    fn record_host_op(&mut self, operation: &str, request: HostRequest) -> Fault {
+        let Some(due) = self.due_fault(operation, request) else {
+            return Fault::None;
+        };
+        let shape = self.faults[due].shape;
+        let error = self.inject_fault(due);
+        match shape {
+            Shape::Error => Fault::Error(error),
+            Shape::Short(limit) => Fault::Short(limit),
+            Shape::Delay(ms) => Fault::Delay(ms),
+        }
+    }
+
+    fn due_fault(&mut self, operation: &str, request: HostRequest) -> Option<usize> {
+        let count = self.host_counts.entry(operation.to_string()).or_default();
+        *count += 1;
+        self.host_occurrences.push(HostOccurrence {
+            index: self.host_occurrences.len() as u64,
+            operation: operation.to_string(),
+            request,
+            occurrence: *count,
+            injected: false,
+            error: None,
+        });
+        let actual = self.host_occurrences.last().expect("a host occurrence");
+        let matching: Vec<usize> = self
+            .faults
+            .iter()
+            .enumerate()
+            .filter(|(_, fault)| !fault.fired && fault.targets(actual))
+            .map(|(index, _)| index)
+            .collect();
+        if matching.is_empty() {
+            return None;
+        }
+        let keys: BTreeSet<String> = matching
+            .iter()
+            .filter(|index| self.faults[**index].exact.is_none())
+            .map(|index| self.faults[*index].operation.clone())
+            .collect();
+        for key in keys {
+            let count = self.fault_counts.entry(key).or_default();
+            *count += 1;
+        }
+        matching.into_iter().find(|index| {
+            let fault = &self.faults[*index];
+            fault.exact.is_some() || self.fault_counts[&fault.operation] == fault.occurrence
+        })
+    }
+
+    fn inject_fault(&mut self, index: usize) -> io::Error {
+        self.faults[index].fired = true;
+        self.fault_files = Some(self.files.clone());
+        self.fault_stdin = Some(self.stdin.iter().copied().collect());
+        self.fault_now_ms = Some(self.now_ms);
+        self.host_occurrences
+            .last_mut()
+            .expect("a host occurrence")
+            .injected = true;
+        io::Error::new(self.faults[index].kind, self.faults[index].message.clone())
+    }
+
+    fn finish_host<T: fmt::Debug>(
+        &mut self,
+        operation: &str,
+        result: io::Result<T>,
+    ) -> io::Result<T> {
+        self.host_result(&result);
+        self.event(format!("{operation}=>{}", io_result(&result)));
+        result
+    }
+
+    fn host_result<T>(&mut self, result: &io::Result<T>) {
+        if let Some(occurrence) = self.host_occurrences.last_mut() {
+            occurrence.error = result
+                .as_ref()
+                .err()
+                .map(|error| format!("{:?}", error.kind()));
+        }
+    }
+
+    fn event(&mut self, operation: impl Into<EffectOperation>) {
+        let event = EffectEvent {
+            index: self.trace.len() as u64,
+            operation: operation.into(),
+        };
+        if let Some(expected) = &self.expected_effects {
+            match expected.get(event.index as usize) {
+                Some(wanted) if wanted == &event => {}
+                Some(wanted) => {
+                    self.divergence.get_or_insert_with(|| {
+                        format!(
+                            "effect replay diverged at event {}: expected {:?}, got {:?}",
+                            event.index, wanted.operation, event.operation
+                        )
+                    });
+                }
+                None => {
+                    self.divergence.get_or_insert_with(|| {
+                        format!(
+                            "effect replay ended before event {} ({:?})",
+                            event.index, event.operation
+                        )
+                    });
+                }
+            }
+        }
+        self.trace.push(event);
+    }
+
+    fn record_choice(&mut self, task: usize) {
+        self.replay_at += 1;
+        self.last_task = Some(task);
+        self.decisions.push(task);
+        self.event("schedule");
+    }
+
+    fn pct_index(&mut self, runnable: &[usize], event: u64, depth: u32, steps: u64) -> usize {
+        if !self.pct_planned {
+            self.pct_planned = true;
+            for _ in 1..depth {
+                let point = 1 + next_random(&mut self.schedule_rng) % steps.max(1);
+                self.pct_changes.insert(point);
+            }
+        }
+        for task in runnable {
+            if !self.task_priorities.contains_key(task) {
+                let priority = next_random(&mut self.schedule_rng);
+                self.lowest_priority = self.lowest_priority.min(priority);
+                self.task_priorities.insert(*task, priority);
+            }
+        }
+        if self.pct_changes.contains(&event)
+            && let Some(task) = self.last_task
+        {
+            self.lowest_priority = self.lowest_priority.saturating_sub(1);
+            self.task_priorities.insert(task, self.lowest_priority);
+        }
+        runnable
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, task)| (self.task_priorities[task], std::cmp::Reverse(**task)))
+            .map_or(0, |(index, _)| index)
+    }
+
+    fn is_directory(&self, path: &str) -> bool {
+        path == "/"
+            || self.directories.contains(path)
+            || self
+                .files
+                .keys()
+                .chain(self.directories.iter())
+                .any(|entry| {
+                    entry
+                        .strip_prefix(path)
+                        .is_some_and(|rest| rest.starts_with('/'))
+                })
+    }
+
+    fn has_file_ancestor(&self, path: &str) -> bool {
+        let mut parent = path;
+        while let Some((prefix, _)) = parent.rsplit_once('/') {
+            if self.files.contains_key(prefix) {
+                return true;
+            }
+            parent = prefix;
+        }
+        false
+    }
+
+    fn refuse_non_file(&self, path: &str) -> io::Result<()> {
+        if self.is_directory(path) {
+            return Err(io::Error::new(io::ErrorKind::IsADirectory, path));
+        }
+        if self.has_file_ancestor(path) {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, path));
+        }
+        Ok(())
+    }
+
+    fn read_file(
+        &mut self,
+        operation: &str,
+        request: HostRequest,
+        path: &str,
+    ) -> io::Result<Vec<u8>> {
+        if let Some(error) = self.record_host_request(operation, request) {
+            return Err(error);
+        }
+        self.load(path)
+    }
+
+    fn write_file(
+        &mut self,
+        operation: &str,
+        request: HostRequest,
+        path: String,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        if let Some(error) = self.record_host_request(operation, request) {
+            return Err(error);
+        }
+        self.store(path, bytes)
+    }
+
+    fn list_directory(&self, path: &str) -> io::Result<Vec<String>> {
+        if self.files.contains_key(path) || self.has_file_ancestor(path) {
+            return Err(io::Error::new(io::ErrorKind::NotADirectory, path));
+        }
+        if !self.is_directory(path) {
+            return Err(io::Error::new(io::ErrorKind::NotFound, path));
+        }
+        let prefix = if path == "/" {
+            "/".to_string()
+        } else {
+            format!("{path}/")
+        };
+        let mut names = BTreeSet::new();
+        for candidate in self.files.keys().chain(self.directories.iter()) {
+            if let Some(rest) = candidate.strip_prefix(&prefix)
+                && let Some(name) = rest.split('/').next()
+                && !name.is_empty()
+            {
+                names.insert(name.to_string());
+            }
+        }
+        Ok(names.into_iter().collect())
+    }
+
+    fn normalized_path(path: &HostPath) -> io::Result<String> {
+        let normalized = path.to_str()?.replace('\\', "/");
+        let trimmed = normalized.trim_end_matches('/');
+        Ok(if trimmed.is_empty() {
+            "/".to_string()
+        } else {
+            trimmed.to_string()
+        })
+    }
+}
+
+impl RuntimeDriver for SimulationDriver {
+    fn begin_execution(&mut self, profile: ExecutionProfile) -> Result<(), ConfigurationError> {
+        self.admission_refused = self.profile != profile;
+        if self.profile == profile {
+            return Ok(());
+        }
+        let configured = self.profile.max_call_depth();
+        let requested = profile.max_call_depth();
+        if self.expected_effects.is_some() || matches!(self.strategy, ScheduleStrategy::Replay(_)) {
+            Err(ConfigurationError::ReplayCallDepth {
+                recorded: configured,
+                requested,
+            })
+        } else {
+            Err(ConfigurationError::DriverCallDepth {
+                configured,
+                requested,
+            })
+        }
+    }
+
+    fn stdout(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let request = stdout_request(bytes);
+        let operation = request.operation();
+        let result = if let Some(error) = self.record_host_request(&operation, request) {
+            Err(error)
+        } else {
+            self.stdout.extend_from_slice(bytes);
+            Ok(())
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let request = HostRequest::StdoutFlush;
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
+        let request = HostRequest::ReadStdin {
+            count: count as u64,
+        };
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None if count > 0 && self.stdin.is_empty() => Ok(None),
+            None => {
+                let taken = count.min(self.stdin.len());
+                Ok(Some(self.stdin.drain(..taken).collect()))
+            }
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn stderr(&mut self, text: &str) -> io::Result<()> {
+        let request = HostRequest::Stderr {
+            text: text.to_string(),
+        };
+        let operation = request.operation();
+        let result = if let Some(error) = self.record_host_request(&operation, request) {
+            Err(error)
+        } else {
+            self.stderr.push_str(text);
+            Ok(())
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn read_line(&mut self) -> io::Result<Option<Vec<u8>>> {
+        let request = HostRequest::ReadLine;
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None => Ok(self.stdin_line().map(StdinLine)),
+        };
+        self.finish_host(&operation, result)
+            .map(|line| line.map(|StdinLine(octets)| octets))
+    }
+
+    fn args(&mut self) -> &[String] {
+        self.event(format!("env.args=>{:?}", self.args));
+        &self.args
+    }
+
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        let value = self.env.get(name).cloned();
+        self.event(format!("env:{name:?}=>{value:?}"));
+        value
+    }
+
+    fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let names: Vec<String> = self
+            .env
+            .keys()
+            .filter(|name| allowed(name))
+            .cloned()
+            .collect();
+        self.event(format!("env.names=>{names:?}"));
+        names
+    }
+
+    fn release_directory(&mut self, handle: u64) {
+        self.handles.release_directory(handle);
+    }
+
+    fn capability(&mut self, event: CapabilityEvent) {
+        if event.kind == EventKind::Delegated {
+            self.delegations += 1;
+        }
+    }
+
+    fn revoked(&mut self, revoker: i64) {
+        self.event(format!("cap.revoke:#{revoker}"));
+    }
+
+    fn through(&mut self, _capability: &'static str) {}
+
+    fn loads_native(&self) -> bool {
+        false
+    }
+
+    fn native(
+        &mut self,
+        call: &str,
+        _class: EvidenceClass,
+        digest: &dyn Fn() -> String,
+    ) -> io::Result<NativeAnswer> {
+        let request = HostRequest::Native {
+            call: call.to_string(),
+            digest: digest(),
+        };
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None => Ok(NativeAnswer::Twin),
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn fs(&mut self, request: FsRequest) -> FsOutcome {
+        let operation = request.operation();
+        let outcome = match self.record_host_request(&operation, HostRequest::Fs(request.clone())) {
+            Some(error) => Err(FsFailure::Io(error)),
+            None => self.sim_fs(&request),
+        };
+        if let Some(occurrence) = self.host_occurrences.last_mut() {
+            occurrence.error = match &outcome {
+                Err(FsFailure::Io(error)) => Some(format!("{:?}", error.kind())),
+                _ => None,
+            };
+        }
+        self.event(format!("{operation}=>{}", files::render(&outcome)));
+        outcome
+    }
+
+    fn fs_read_text(&mut self, path: &HostPath) -> io::Result<String> {
+        let path = Self::normalized_path(path)?;
+        let request = HostRequest::ReadText { path: path.clone() };
+        let operation = request.operation();
+        let result = self
+            .read_file(&operation, request, &path)
+            .and_then(|bytes| {
+                String::from_utf8(bytes).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    )
+                })
+            });
+        self.finish_host(&operation, result)
+    }
+
+    fn fs_write_text(&mut self, path: &HostPath, text: &str) -> io::Result<()> {
+        let path = Self::normalized_path(path)?;
+        let request = HostRequest::WriteText {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let operation = request.operation();
+        let result = self.write_file(&operation, request, path, text.as_bytes());
+        self.finish_host(&operation, result)
+    }
+
+    fn fs_read_bytes(&mut self, path: &HostPath) -> io::Result<Vec<u8>> {
+        let path = Self::normalized_path(path)?;
+        let request = HostRequest::ReadBytes { path: path.clone() };
+        let operation = request.operation();
+        let result = self.read_file(&operation, request, &path);
+        self.host_result(&result);
+        self.event(format!("{operation}=>{}", bytes_result(&result)));
+        result
+    }
+
+    fn fs_write_bytes(&mut self, path: &HostPath, bytes: &[u8]) -> io::Result<()> {
+        let path = Self::normalized_path(path)?;
+        let request = HostRequest::WriteBytes {
+            path: path.clone(),
+            bytes: bytes.to_vec(),
+        };
+        let operation = request.operation();
+        let result = self.write_file(&operation, request, path, bytes);
+        self.finish_host(&operation, result)
+    }
+
+    fn fs_exists(&mut self, path: &HostPath) -> bool {
+        let (shown, exists) = match Self::normalized_path(path) {
+            Ok(path) => {
+                let exists = self.files.contains_key(&path) || self.is_directory(&path);
+                (path, exists)
+            }
+            Err(_) => (path.to_string(), false),
+        };
+        self.event(format!("fs.exists:{shown:?}=>{exists}"));
+        exists
+    }
+
+    fn fs_list_dir(&mut self, path: &HostPath) -> io::Result<Vec<String>> {
+        let path = Self::normalized_path(path)?;
+        let request = HostRequest::ListDirectory { path: path.clone() };
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
+            Some(error) => Err(error),
+            None => self.list_directory(&path),
+        };
+        self.finish_host(&operation, result)
+    }
+
+    fn now_ms(&mut self) -> i64 {
+        let now = self.now_ms;
+        self.event(format!("time.now_ms=>{now}"));
+        now
+    }
+
+    fn monotonic_ms(&mut self) -> i64 {
+        let elapsed = self.monotonic_ms;
+        self.event(format!("time.monotonic_ms=>{elapsed}"));
+        elapsed
+    }
+
+    fn signal(&mut self) -> Option<HostSignal> {
+        let due = self
+            .signals
+            .iter()
+            .enumerate()
+            .filter(|(_, (at, _))| *at <= self.now_ms)
+            .min_by_key(|(_, (at, _))| *at)
+            .map(|(index, _)| index)?;
+        let (_, signal) = self.signals.remove(due);
+        self.event(format!("host.signal:{}", signal.name()));
+        Some(signal)
+    }
+
+    fn submit(&mut self, op: HostOp) -> OpId {
+        let operation = op.operation();
+        let fault = if matches!(op, HostOp::Sleep { .. }) {
+            Fault::None
+        } else {
+            self.record_host_op(&operation, HostRequest::Op(op.clone()))
+        };
+        let id = self.sim_submit(op, fault);
+        self.event(format!("host.submit:#{}:{operation}", id.0));
+        id
+    }
+
+    fn complete(&mut self, block: bool) -> Vec<Completion> {
+        let done = self.sim_complete(block);
+        for completion in &done {
+            self.event(completion.render());
+        }
+        done
+    }
+
+    fn abandon(&mut self, op: OpId) {
+        self.sim_abandon(op);
+        self.event(format!("host.abandon:#{}", op.0));
+    }
+
+    fn process(&mut self, request: ProcRequest) -> ProcOutcome {
+        let operation = request.operation();
+        let outcome = if matches!(request, ProcRequest::Spawn(_)) {
+            let outcome =
+                match self.record_host_request(&operation, HostRequest::Process(request.clone())) {
+                    Some(error) => Err(error),
+                    None => self.sim_process(&request),
+                };
+            self.host_result(&outcome);
+            outcome
+        } else {
+            self.sim_process(&request)
+        };
+        self.event(format!("{operation}=>{}", render_proc(&outcome)));
+        outcome
+    }
+
+    fn network(&mut self, request: NetRequest) -> NetOutcome {
+        let operation = request.operation();
+        let outcome = self.sim_network(&request);
+        self.event(format!("{operation}=>{}", render_net(&outcome)));
+        outcome
+    }
+
+    fn entropy(&mut self) -> u64 {
+        let value = next_random(&mut self.entropy_rng);
+        self.event(format!("random.draw=>{value}"));
+        value
+    }
+
+    fn secret_bytes(&mut self, count: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::with_capacity(count + 7);
+        while bytes.len() < count {
+            bytes.extend(next_random(&mut self.secrets_rng).to_le_bytes());
+        }
+        bytes.truncate(count);
+        self.event(secret_event(count, &Ok(())));
+        Ok(bytes)
+    }
+
+    fn request_exit(&mut self, code: u8) {
+        self.exits.push(code);
+        self.event(format!("proc.exit:{code}=>Ok"));
+    }
+
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
+        let index = match &self.strategy {
+            ScheduleStrategy::Fifo => 0,
+            ScheduleStrategy::Seeded => self.pct_index(runnable, event, 3, 10_000),
+            ScheduleStrategy::Pct { seed, depth, steps } => {
+                let (seed, depth, steps) = (*seed, *depth, *steps);
+                if !self.pct_planned {
+                    self.schedule_rng = seed ^ SCHEDULE_STREAM;
+                }
+                self.pct_index(runnable, event, depth, steps)
+            }
+            ScheduleStrategy::Replay(expected) => {
+                let Some(&task) = expected.get(self.replay_at) else {
+                    self.divergence
+                        .get_or_insert_with(|| format!("replay ended at decision {event}"));
+                    self.replay_at += 1;
+                    self.decisions.push(runnable[0]);
+                    self.event("schedule");
+                    return 0;
+                };
+                runnable
+                    .iter()
+                    .position(|candidate| *candidate == task)
+                    .unwrap_or_else(|| {
+                        self.divergence.get_or_insert_with(|| {
+                            format!(
+                                "replay diverged at decision {event}: task {task} is not runnable"
+                            )
+                        });
+                        0
+                    })
+            }
+        };
+        self.record_choice(runnable[index]);
+        index
+    }
+
+    fn choose_queued_task(&mut self, runnable: &VecDeque<usize>, event: u64) -> usize {
+        if matches!(self.strategy, ScheduleStrategy::Fifo) {
+            self.record_choice(runnable[0]);
+            return 0;
+        }
+        if let (front, []) = runnable.as_slices() {
+            self.choose_task(front, event)
+        } else {
+            let runnable: Vec<_> = runnable.iter().copied().collect();
+            self.choose_task(&runnable, event)
+        }
+    }
+
+    fn effect_trace(&self) -> &[EffectEvent] {
+        &self.trace
+    }
+
+    fn requested_exits(&self) -> &[u8] {
+        &self.exits
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        self.handles.release_directories();
+        if self.admission_refused || self.divergence.is_some() {
+            return Ok(());
+        }
+        if let Some(expected) = &self.expected_effects
+            && self.trace.len() < expected.len()
+        {
+            self.divergence = Some(format!(
+                "effect replay ended at event {}; {} recorded event(s) remain",
+                self.trace.len(),
+                expected.len() - self.trace.len()
+            ));
+            return Ok(());
+        }
+        if let ScheduleStrategy::Replay(expected) = &self.strategy
+            && self.replay_at < expected.len()
+        {
+            self.divergence = Some(format!(
+                "schedule replay ended at decision {}; {} recorded decision(s) remain",
+                self.replay_at,
+                expected.len() - self.replay_at
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct MatrixRecord {
+    pub host_occurrences: Vec<HostOccurrence>,
+    pub fault_files: Option<BTreeMap<String, Vec<u8>>>,
+    pub fault_stdin: Option<Vec<u8>>,
+    pub fault_now_ms: Option<i64>,
+    pub decisions: Vec<usize>,
+    pub effects: Vec<EffectEvent>,
+    pub requested_exits: Vec<u8>,
+}
+
+/// Bytes in a trace or request, as `Bytes` shows them.
+fn hex(bytes: &[u8]) -> String {
+    crate::interp::value::WzBytes::new(bytes.to_vec()).to_string()
+}
+
+fn io_result<T: fmt::Debug>(result: &io::Result<T>) -> String {
+    match result {
+        Ok(value) => format!("Ok({value:?})"),
+        Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
+/// A line of standard input as traces and reports show it: quoted text when it is UTF-8, `Bytes[..]` otherwise.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StdinLine(pub Vec<u8>);
+
+impl fmt::Debug for StdinLine {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match std::str::from_utf8(&self.0) {
+            Ok(text) => write!(formatter, "{text:?}"),
+            Err(_) => formatter.write_str(&hex(&self.0)),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for StdinLine {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{self:?}"))
+    }
+}
+
+pub fn stdout_request(bytes: &[u8]) -> HostRequest {
+    match std::str::from_utf8(bytes) {
+        Ok(text) => HostRequest::Stdout {
+            text: text.to_string(),
+        },
+        Err(_) => HostRequest::StdoutBytes {
+            bytes: bytes.to_vec(),
+        },
+    }
+}
+
+fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
+    match result {
+        Ok(bytes) => format!("Ok({})", hex(bytes)),
+        Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
+#[expect(
+    clippy::unnecessary_debug_formatting,
+    reason = "the name is not Unicode, so its escapes show it"
+)]
+fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
+    name.into_string().map_err(|name| {
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("name is not valid Unicode: {name:?}"),
+        )
+    })
+}
+
+/// The simulated secrets stream's offset from the seed, independent of the replayable and scheduling streams.
+const SECRETS_STREAM: u64 = 0x8CB9_2BA7_2F3D_8DD7;
+const SCHEDULE_STREAM: u64 = 0xE703_7ED1_A0B4_28DB;
+
+fn secret_event<T>(count: usize, result: &io::Result<T>) -> String {
+    match result {
+        Ok(_) => format!("secrets.bytes:{count}=><redacted>"),
+        Err(error) => format!("secrets.bytes:{count}=>Err({:?})", error.kind()),
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn fill_secret(bytes: &mut [u8]) -> io::Result<()> {
+    getrandom::fill(bytes).map_err(|error| io::Error::other(error.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+fn fill_secret(_bytes: &mut [u8]) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this host has no secure random source",
+    ))
+}
+
+fn next_random(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut mixed = *state;
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^ (mixed >> 31)
+}

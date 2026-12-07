@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
+use wizc::authority::CheckedLaunch;
 
 use wizc::authority::Launch;
 use wizc::execution::ExecutionProfile;

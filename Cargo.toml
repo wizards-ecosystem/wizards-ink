@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/wizc",
     "crates/wizcore",
+    "crates/wizexec",
     "crates/wizir",
     "crates/wzi",
     "crates/wizrt",
@@ -65,6 +66,7 @@ fn_params_excessive_bools = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.3.0" }
+wizexec = { path = "crates/wizexec", version = "0.3.0" }
 wizir = { path = "crates/wizir", version = "0.3.0" }
 wizrt = { path = "crates/wizrt", version = "0.3.0" }
 serde ={ version = "1", features = ["derive"] }

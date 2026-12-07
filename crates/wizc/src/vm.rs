@@ -25,6 +25,7 @@ pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,
 };
 
+use crate::authority::CheckedLaunch;
 use std::io::Write;
 
 use crate::check::Checked;

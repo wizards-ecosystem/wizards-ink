@@ -1,6 +1,7 @@
 //! `supervise`: a panic or resource limit in the body is a value for its supervisor, and nothing
 //! else catches it. Every program runs again without `supervise` and ends the process with code 1.
 
+use wizc::authority::CheckedLaunch;
 use wizc::check::Checked;
 use wizc::execution::{ExecutionOptions, ExecutionProfile};
 use wizc::interp::{self, ModuleUnit, RunOutcome};
