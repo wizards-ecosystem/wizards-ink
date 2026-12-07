@@ -157,11 +157,11 @@ mod os {
     static WAKE_PORT: AtomicIsize = AtomicIsize::new(0);
 
     /// The completion port a blocked wait dequeues from; a delivered signal posts a packet to it.
-    pub fn set_wake_port(port: isize) {
+    pub(crate) fn set_wake_port(port: isize) {
         WAKE_PORT.store(port, Ordering::SeqCst);
     }
 
-    pub fn clear_wake_port(port: isize) {
+    pub(crate) fn clear_wake_port(port: isize) {
         let _ = WAKE_PORT.compare_exchange(port, 0, Ordering::SeqCst, Ordering::SeqCst);
     }
 
