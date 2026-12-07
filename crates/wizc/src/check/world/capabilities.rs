@@ -96,7 +96,7 @@ impl Sealed {
 
 /// The compiler-owned type a bare name means in every module.
 pub(super) fn standard_nominal(name: &str) -> Option<TypeDef> {
-    super::compiler_owned()
+    super::language::compiler_owned()
         .bare
         .iter()
         .find(|(known, _)| known == name)
