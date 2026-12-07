@@ -1,9 +1,10 @@
 name: ci
 
+# A landing on main is checked before it lands (scripts/verify.py land) and the night job runs the deep
+# checks, so a push starts nothing here: this workflow serves pull requests and runs on request.
 on:
-  push:
-    branches: [main]
   pull_request:
+  workflow_dispatch:
   workflow_call:
     inputs:
       run_soak:
