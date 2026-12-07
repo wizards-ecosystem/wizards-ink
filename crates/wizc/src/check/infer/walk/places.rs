@@ -4,6 +4,7 @@ use crate::check::infer::obligations::UNKNOWN_HERE;
 use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
+use crate::check::world::Domains;
 use crate::span::Span;
 
 use super::Walk;
@@ -31,6 +32,7 @@ impl<'input> Walk<'input> {
                     }
                     walk.next(move |checker, walk| {
                         let base_ty = walk.take()?;
+                        checker.push_expr_ty(base, checker.copy_ty(&base_ty)?)?;
                         let ty = checker.place_field(expr, &base_ty, &name, span)?;
                         walk.result(ty)
                     })?;
@@ -40,6 +42,7 @@ impl<'input> Walk<'input> {
                     walk.next(move |checker, walk| {
                         walk.take()?;
                         let base_ty = checker.place_type_only(base)?;
+                        checker.push_expr_ty(base, checker.copy_ty(&base_ty)?)?;
                         walk.next(move |checker, walk| {
                             let ty = walk.take()?;
                             checker.push_audit(span, checker.copy_ty(&ty)?)?;
@@ -148,6 +151,17 @@ impl<'input> Walk<'input> {
                 self.next(move |checker, walk| walk.string_index(checker, write, span))?;
                 self.infer(index, None)?;
             }
+            Ty::Struct(id, args)
+                if let Some(domains) = checker.world.domains
+                    && (*id == domains.arena || *id == domains.graph) =>
+            {
+                let graph = *id == domains.graph;
+                let args = std::mem::take(args);
+                self.next(move |checker, walk| {
+                    walk.domain_index(checker, expr, domains, graph, args, index)
+                })?;
+                self.infer(index, None)?;
+            }
             Ty::Never => self.unindexed(index, materialize::never_type(checker.budget)?)?,
             Ty::Error => self.unindexed(index, materialize::error_type(checker.budget)?)?,
             Ty::Var(_) if open => {
@@ -206,6 +220,41 @@ impl<'input> Walk<'input> {
             Ty::List(element) => element.take(),
             _ => materialize::integer_type(budget, crate::numeric::IntKind::U8)?,
         };
+        self.result(element)
+    }
+
+    fn domain_index(
+        &mut self,
+        checker: &mut Checker<'input>,
+        expr: ExprId,
+        domains: Domains,
+        graph: bool,
+        mut args: Vec<Ty>,
+        index: ExprId,
+    ) -> CheckResult<()> {
+        let found = self.take()?;
+        let budget = checker.budget;
+        let link =
+            graph && matches!(checker.shallow(&found)?, Ty::Struct(id, _) if id == domains.link);
+        let (kind, wanted, element) = if link {
+            let wanted = materialize::struct_type(budget, domains.link, checker.copy_tys(&args)?)?;
+            (IndexKind::Link, wanted, args[1].take())
+        } else {
+            let handle =
+                materialize::struct_type(budget, domains.handle, checker.copy_tys(&args[..1])?)?;
+            let kind = if graph {
+                IndexKind::Node
+            } else {
+                IndexKind::Slot
+            };
+            (kind, handle, args[0].take())
+        };
+        let span = checker.ast.expr(index).span;
+        let result = checker.unify_at(&found, &wanted, span, "a handle into this domain");
+        let result = retire::finish(budget, wanted, result);
+        let result = retire::finish(budget, args, result);
+        retire::finish(budget, found, result)?;
+        checker.insert_index_kind(expr, kind)?;
         self.result(element)
     }
 

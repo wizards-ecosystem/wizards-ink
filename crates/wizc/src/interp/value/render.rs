@@ -37,6 +37,7 @@ impl<'value> Rendering<'_, 'value> {
             KeyView::Tuple(items) => push_keys(work, "(", ")", key, items),
             KeyView::List(items) => push_keys(work, "[", "]", key, items),
             KeyView::Deque(items) => push_keys(work, "Deque([", "])", key, items),
+            KeyView::Struct(..) if push_domain(self.world, work, Source::Key(key)) => {}
             KeyView::Struct(id, fields) => {
                 self.push_struct(StructId(id), fields.len(), |index| {
                     Piece::Key(key.child(fields[index]))
@@ -101,6 +102,17 @@ impl<'value> Rendering<'_, 'value> {
         });
     }
 
+    fn push_denial(&mut self, required: &Value, granted: &Value) {
+        let (Value::Str(required), Value::Str(granted)) = (required, granted) else {
+            unreachable!("a checked Denial")
+        };
+        self.text
+            .push_str("the capability you hold does not include ");
+        self.text.push_str(required.as_str());
+        self.text.push_str("; it holds ");
+        self.text.push_str(granted.as_str());
+    }
+
     fn render_value(&mut self, value: &'value Value) {
         let world = self.world;
         let work = &mut self.work;
@@ -161,15 +173,9 @@ impl<'value> Rendering<'_, 'value> {
                 });
             }
             Value::Struct(fields) if fields.id() == DENIAL.0 => {
-                let (Value::Str(required), Value::Str(granted)) = (&fields[1], &fields[2]) else {
-                    unreachable!("a checked Denial")
-                };
-                self.text
-                    .push_str("the capability you hold does not include ");
-                self.text.push_str(required.as_str());
-                self.text.push_str("; it holds ");
-                self.text.push_str(granted.as_str());
+                self.push_denial(&fields[1], &fields[2]);
             }
+            Value::Struct(_) if push_domain(world, work, Source::Value(value)) => {}
             Value::Struct(fields) => {
                 self.push_struct(StructId(fields.id()), fields.len(), |index| {
                     Piece::Value(&fields[index])
@@ -204,6 +210,230 @@ impl<'value> Rendering<'_, 'value> {
             Value::Secret(_) => self.text.push_str("<redacted>"),
         }
     }
+}
+
+/// A part of a value being shown, whether it is held as a value or inside a map key.
+#[derive(Clone, Copy)]
+enum Source<'value> {
+    Value(&'value Value),
+    Key(KeyRef<'value>),
+}
+
+impl<'value> Source<'value> {
+    fn piece(self) -> Piece<'value> {
+        match self {
+            Self::Value(value) => Piece::Value(value),
+            Self::Key(key) => Piece::Key(key),
+        }
+    }
+
+    fn fields(self) -> Option<(StructId, Vec<Self>)> {
+        match self {
+            Self::Value(Value::Struct(fields)) => Some((
+                StructId(fields.id()),
+                fields.iter().map(Self::Value).collect(),
+            )),
+            Self::Key(key) => match key.view() {
+                KeyView::Struct(id, fields) => Some((
+                    StructId(id),
+                    fields
+                        .iter()
+                        .map(|&field| Self::Key(key.child(field)))
+                        .collect(),
+                )),
+                _ => None,
+            },
+            Self::Value(_) => None,
+        }
+    }
+
+    fn items(self) -> Option<Vec<Self>> {
+        match self {
+            Self::Value(Value::List(items)) if items.flat().is_none() || items.is_empty() => {
+                Some(items.general().iter().map(Self::Value).collect())
+            }
+            Self::Key(key) => match key.view() {
+                KeyView::List(items) => Some(
+                    items
+                        .iter()
+                        .map(|&item| Self::Key(key.child(item)))
+                        .collect(),
+                ),
+                _ => None,
+            },
+            Self::Value(_) => None,
+        }
+    }
+
+    fn ints(self) -> Option<Vec<i64>> {
+        match self {
+            Self::Value(Value::List(items)) => items
+                .iter()
+                .map(|item| match *item {
+                    Value::Int(value) => Some(value),
+                    _ => None,
+                })
+                .collect(),
+            Self::Key(key) => match key.view() {
+                KeyView::List(items) => items
+                    .iter()
+                    .map(|&item| match key.child(item).view() {
+                        KeyView::Int(value) => Some(value),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => None,
+            },
+            Self::Value(_) => None,
+        }
+    }
+
+    fn fixed(self) -> Option<String> {
+        match self {
+            Self::Value(Value::Fixed(value)) => Some(value.to_string()),
+            Self::Key(key) => match key.view() {
+                KeyView::Fixed(value) => Some(value.to_string()),
+                _ => None,
+            },
+            Self::Value(_) => None,
+        }
+    }
+
+    /// The parts of an enum value's variant.
+    fn parts(self) -> Option<Vec<Self>> {
+        match self {
+            Self::Value(Value::Enum(payload)) => Some(payload.iter().map(Self::Value).collect()),
+            Self::Key(key) => match key.view() {
+                KeyView::Enum(_, _, parts) => Some(
+                    parts
+                        .iter()
+                        .map(|&part| Self::Key(key.child(part)))
+                        .collect(),
+                ),
+                _ => None,
+            },
+            Self::Value(_) => None,
+        }
+    }
+}
+
+/// An arena's tag and slots: per slot its mark, the generation while live, minus it while vacant
+/// and 0 once retired, with a live slot's payload.
+struct Slots<'value> {
+    tag: String,
+    marks: Vec<i64>,
+    payloads: Vec<Option<Source<'value>>>,
+}
+
+fn named<'value>(
+    world: &RunWorld,
+    id: StructId,
+    fields: &[Source<'value>],
+    name: &str,
+) -> Option<Source<'value>> {
+    let at = world
+        .struct_info(id)
+        .fields
+        .iter()
+        .position(|field| field == name)?;
+    fields.get(at).copied()
+}
+
+fn arena_slots<'value>(
+    world: &RunWorld,
+    arena: StructId,
+    source: Source<'value>,
+) -> Option<Slots<'value>> {
+    let (id, fields) = source.fields()?;
+    if id != arena {
+        return None;
+    }
+    let marks = named(world, id, &fields, "marks")?.ints()?;
+    let payloads = named(world, id, &fields, "values")?
+        .items()?
+        .into_iter()
+        .map(|item| match item.parts()?.as_slice() {
+            [] => Some(None),
+            [part] => Some(Some(*part)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let consistent = marks.len() == payloads.len()
+        && marks
+            .iter()
+            .zip(&payloads)
+            .all(|(mark, payload)| (*mark > 0) == payload.is_some());
+    consistent.then_some(Slots {
+        tag: named(world, id, &fields, "tag")?.fixed()?,
+        marks,
+        payloads,
+    })
+}
+
+/// `0@2: "next"`, `1@3: vacant` or `2: retired` per slot, and a live link's ends after its generation.
+fn push_slots<'value>(work: &mut Vec<Piece<'value>>, slots: Slots<'value>, ends: Option<&[i64]>) {
+    let Slots {
+        marks, payloads, ..
+    } = slots;
+    for (slot, (mark, payload)) in marks.into_iter().zip(payloads).enumerate().rev() {
+        if let Some(payload) = payload {
+            work.push(payload.piece());
+            let joined = ends.map_or_else(String::new, |ends| {
+                format!("{} -> {}: ", ends[2 * slot], ends[2 * slot + 1])
+            });
+            work.push(Piece::Owned(format!("{slot}@{mark}: {joined}")));
+        } else if mark < 0 {
+            work.push(Piece::Owned(format!(
+                "{slot}@{}: vacant",
+                mark.unsigned_abs()
+            )));
+        } else {
+            work.push(Piece::Owned(format!("{slot}: retired")));
+        }
+        if slot > 0 {
+            work.push(Piece::Text(", "));
+        }
+    }
+}
+
+/// Pushes an `Arena` or a `Graph` as its tag and slots ([ADR-0206]); false for any other value, or
+/// for a representation that does not read as a domain, which then shows as a struct.
+fn push_domain<'value>(
+    world: &RunWorld,
+    work: &mut Vec<Piece<'value>>,
+    source: Source<'value>,
+) -> bool {
+    let Some(domains) = world.domains else {
+        return false;
+    };
+    if let Some(slots) = arena_slots(world, domains.arena, source) {
+        work.push(Piece::Text("])"));
+        let open = format!("Arena(tag: {}, [", slots.tag);
+        push_slots(work, slots, None);
+        work.push(Piece::Owned(open));
+        return true;
+    }
+    let Some((id, fields)) = source.fields().filter(|(id, _)| *id == domains.graph) else {
+        return false;
+    };
+    let part = |name| named(world, id, &fields, name);
+    let (Some(nodes), Some(links), Some(ends)) = (
+        part("nodes").and_then(|nodes| arena_slots(world, domains.arena, nodes)),
+        part("links").and_then(|links| arena_slots(world, domains.arena, links)),
+        part("ends").and_then(Source::ints),
+    ) else {
+        return false;
+    };
+    if ends.len() != 2 * links.marks.len() {
+        return false;
+    }
+    work.push(Piece::Text("])"));
+    push_slots(work, links, Some(&ends));
+    work.push(Piece::Text("], links: ["));
+    let open = format!("Graph(tag: {}, nodes: [", nodes.tag);
+    push_slots(work, nodes, None);
+    work.push(Piece::Owned(open));
+    true
 }
 
 /// The text of a `{expr:spec}` hole, with spec `[align][sign][0][width][,][.prec][type]`.

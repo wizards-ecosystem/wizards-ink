@@ -114,9 +114,8 @@ surface and laws are fixed in [Graph domains](#graph-domains) below.
 A graph domain is an `Arena<T>`: one value that owns a set of slots, read and written through
 handles. This section is the design fixed at M3 by
 [ADR-0206](../decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md).
-It is `specified` and not built: the types arrive as prelude types at M6 with G-096, and the
-specification describes them only then. The compiler's route until then is
-[ADR-0207](../decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md).
+The types are prelude types written in Wizzy (G-096); the compiler written in Wizzy keeps the typed
+ids of [ADR-0207](../decisions/0207-the-m4-compiler-uses-typed-ids-until-arenas-land-at-m6.md).
 
 **A handle is a checked position.** `Handle<T>` is three `Uint32` values: the tag of the domain
 that issued it, a slot and a generation. The tag is an argument the program chooses,
@@ -159,18 +158,22 @@ unit per occupied slot, counted in `domain_slots_reclaimed`, on scheduler turns 
 synthetic turns alike. A linear domain closes its live payloads in descending slot order when it is
 abandoned.
 
-**Persistence.** A domain encodes whole: its tag, then every slot with its generation and, when
-live, its payload. A handle encodes as its three numbers wherever it appears. Decoding rejects a
-malformed image with a path, such as a vacant slot at generation 1, and does not verify handles,
-because every access checks them. A program that merges a loaded domain into a live one remaps its
+**Persistence.** `snapshot()` turns a domain into plain records, its tag and every slot with its
+generation and, when live, its payload, which `std.json` encodes as any derived struct; `restore()`
+rejects a malformed snapshot with a path, such as a vacant slot at generation 1, and does not verify
+handles, because every access checks them. A handle has no plain form yet. A program that merges a loaded domain into a live one remaps its
 handles through a `Map<Handle<T>, Handle<T>>`.
 
 | Operation | Semantic complexity | Note |
 | --- | --- | --- |
-| `insert`, `remove` | O(log v), v the number of vacant slots | Plus one copy of the slot table when the domain's storage is shared |
-| `get`, `contains`, `a[h]` | O(1) | A write through `a[h]` on shared storage copies the slot table once, one count per payload |
+| `insert` | Amortized O(1) when it appends, O(log s) when it reuses a vacant slot, s the slot count | A tree of vacancy counts over the slots finds the lowest vacant slot; it doubles as the slots grow. Every list moves out of the domain for the call, so nothing is copied while the domain's storage is unshared |
+| `remove` | O(log s) | Plus one copy of each list it writes when the domain's storage is shared |
+| `get`, `contains`, `a[h]` | O(1) | `a[h]` runs one stale-handle check, then reaches the slot as a path. A write through `a[h]` on shared storage copies the slot table once, one count per payload |
 | Copying a domain | O(1) | Storage is shared until the first write |
-| `connect`, `disconnect`, `remove_node` | O(degree) of the endpoints, plus `insert` or `remove` | Adjacency is kept in ascending link-slot order |
+| `add_node` | Amortized O(1), or `insert`'s O(log s) on reuse | Appends two empty adjacency lists for a new slot |
+| `connect` | `insert` plus O(degree) of the endpoints | Adjacency is kept in ascending link-slot order, so a link in a new highest slot is placed in O(1) |
+| `disconnect`, `remove_node` | O(degree) per link removed, plus `remove` | |
+| `outgoing`, `incoming`, `source`, `target` | O(degree) for a node's links, O(1) for a link's ends | `outgoing` and `incoming` build a new list of links |
 | Encoding, decoding | O(slots + payload) | Decoding a graph also checks every link's endpoints |
 | Reclamation | O(slots) in total, at most the per-turn budget per turn | |
 
@@ -462,7 +465,7 @@ and makes no cost claim.
 | Assignment `let b = a` | O(1): a value is copied, and later writes to either are invisible to the other | The count is shared; the last use of `a` transfers it with no count operation |
 | Building a struct, enum value or tuple | O(fields) | One block from the frame's pool; a variant with no fields is the process's one immortal block, with no allocation ([value layout](#value-layout)) |
 | Reading or writing a list element | O(1) | A list of one scalar type stores its elements flat at their width; any other list stores 32-byte values. A write to shared storage copies the visible window first |
-| Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; eligible local field, index and key paths move out and back, uniquifying each shared hop. Cells, borrowed roots, slices and cleanup-observed places retain conservative seating. A function's plain `<T>` is copyable, so its body shares a `List<T>` argument and never scans it for resources on exit; only a `<resource T>` body that takes a container by value walks it at exit, and its signature says so ([ADR-0179](../decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)). A `read` parameter avoids the walk |
+| Passing an argument | O(1) by value; `inout` threads the place in and out | Read-only arguments are borrowed; eligible local field, index and key paths move out and back, uniquifying each shared hop. A path into a linear owner moves out and back too, and the owner's cleanup plans name the moved path. Cells, borrowed roots, slices and copyable owners held to their block's end retain conservative seating: the place shares its value with the call, and a write in the callee copies it. A function's plain `<T>` is copyable, so its body shares a `List<T>` argument and never scans it for resources on exit; only a `<resource T>` body that takes a container by value walks it at exit, and its signature says so ([ADR-0179](../decisions/0179-a-function-type-parameter-is-copyable-unless-marked-resource.md)). A `read` parameter avoids the walk |
 | A channel send | O(1) for the handoff; the receiver gets its own value | A unique last use moves; otherwise both sides share the storage until one writes, which copies the written path |
 | A crossing of a resource (`Transfer`) | O(1) move; the sender's binding is gone | The same move; no count changes |
 | Slicing `xs[a..b]` | O(1): a slice is a new list value | A window over the shared storage; a write detaches the visible window. A list whose elements may be linear cannot be sliced (`linear-slice`), so taking a slice never copies |
@@ -482,8 +485,8 @@ and makes no cost claim.
 | Fallback | None: the native tier gives the VM's answer | A body or region the native tier does not compile runs on the VM; a guard that fails falls back at that loop |
 
 Three tools expose the optimization column. `wzi explain-memory` reads the compiled code
-and names each place that is threaded rather than copied, each path write and the hops
-it uniquifies, and how each channel send and each spawned task's capture crosses: moves
+and names each place that is threaded rather than copied, each `inout` place that shares its
+value with the call instead, each path write and the hops it uniquifies, and how each channel send and each spawned task's capture crosses: moves
 because its type forbids a copy, moves unless something else shares it, or is copied.
 It also names every list or `Bytes` slice as a window that keeps its source's storage
 alive. `wzi run --observations` reports a `crossed` event for every committed send, spawned

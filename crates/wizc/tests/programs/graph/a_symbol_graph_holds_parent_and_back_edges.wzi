@@ -1,0 +1,51 @@
+// run
+struct Symbol {
+    name: String
+    parent: Handle<Symbol>?
+    callers: List<Handle<Symbol>>
+}
+
+fn record_call(
+    symbols: inout Arena<Symbol>,
+    caller: Handle<Symbol>,
+    callee: Handle<Symbol>,
+) {
+    symbols[callee].callers.push(caller)
+}
+
+fn rename(symbol: inout Symbol, name: String) {
+    symbol.name = name
+}
+
+fn qualified(symbols: Arena<Symbol>, at: Handle<Symbol>) -> String {
+    var parts = List<String>()
+    var cursor = Some(at)
+    while let Some(here) = cursor {
+        parts.push(symbols[here].name)
+        cursor = symbols[here].parent
+    }
+    parts.reversed().join(".")
+}
+
+fn main() uses io {
+    var symbols = Arena<Symbol>(tag: 1)
+    let module = symbols.insert(Symbol(name: "main", parent: None, callers: []))
+    let f = symbols.insert(Symbol(name: "f", parent: Some(module), callers: []))
+    let helper = symbols.insert(Symbol(name: "helper", parent: Some(f), callers: []))
+    record_call(&symbols, f, f)
+    record_call(&symbols, helper, f)
+    record_call(&symbols, f, helper)
+    print("{symbols[f].name} has {symbols[f].callers.len()} callers")
+    symbols[module].callers.push(f)
+    rename(&symbols[f], "g")
+    print(
+        "{symbols[f].name} {symbols[module].callers.len()} {qualified(symbols, helper)}",
+    )
+    for (at, symbol) in symbols {
+        var names = List<String>()
+        for caller in symbol.callers {
+            names.push(symbols[caller].name)
+        }
+        print("{at} {symbol.name} <- {names}")
+    }
+}

@@ -230,14 +230,25 @@ impl Compiler<'_> {
         let module = self.module();
         let mark = self.mark();
         let kind = self.tables(module).index_kind[&expr];
+        let hop = self.domain_hop(kind);
+        let written = base;
         self.after_read(base, move |this, base| {
             this.after_temp(index, move |this, index| {
-                let projection = match kind {
-                    IndexKind::ListIndex => Proj::Index(index),
-                    IndexKind::MapKey => Proj::Key(index),
-                    IndexKind::ListSlice => Proj::Slice(index),
+                let path = if let Some((prefix, link)) = hop {
+                    let (guard, path) = this.slot_guard(written, prefix, index, link);
+                    this.emit_slot_guards(Root::Local(base), &[guard], at);
+                    path
+                } else {
+                    vec![match kind {
+                        IndexKind::ListIndex => Proj::Index(index),
+                        IndexKind::MapKey => Proj::Key(index),
+                        IndexKind::ListSlice => Proj::Slice(index),
+                        IndexKind::Slot | IndexKind::Node | IndexKind::Link => {
+                            unreachable!("a domain index is a hop")
+                        }
+                    }]
                 };
-                let path = this.intern_path(vec![projection]);
+                let path = this.intern_path(path);
                 this.emit(
                     Op::ReadPath(dst, Operand::at(Root::Local(base), path, OperandMode::Copy)),
                     at,

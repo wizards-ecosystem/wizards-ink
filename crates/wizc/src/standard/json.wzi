@@ -1246,3 +1246,114 @@ conform Option<T: Json> to Json {
         true
     }
 }
+
+conform SlotSnapshot<T: Json> to Json {
+    fn encode(value: SlotSnapshot<T>, out: inout Writer) {
+        out.open_object()
+        out.member("generation", value.generation)
+        out.member("value", value.value)
+        out.close_object()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<SlotSnapshot<T>, Error> {
+        let fields = try document.fields(at, "SlotSnapshot")
+        fields.done(
+            SlotSnapshot(
+                generation: try fields.field("generation"),
+                value: try fields.field("value"),
+            ),
+        )
+    }
+
+    fn absent(at: Path) -> Result<SlotSnapshot<T>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform ArenaSnapshot<T: Json> to Json {
+    fn encode(value: ArenaSnapshot<T>, out: inout Writer) {
+        out.open_object()
+        out.member("tag", value.tag)
+        out.member("slots", value.slots)
+        out.close_object()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<ArenaSnapshot<T>, Error> {
+        let fields = try document.fields(at, "ArenaSnapshot")
+        fields.done(
+            ArenaSnapshot(tag: try fields.field("tag"), slots: try fields.field("slots")),
+        )
+    }
+
+    fn absent(at: Path) -> Result<ArenaSnapshot<T>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform LinkSnapshot<E: Json> to Json {
+    fn encode(value: LinkSnapshot<E>, out: inout Writer) {
+        out.open_object()
+        out.member("generation", value.generation)
+        out.member("value", value.value)
+        out.member("source", value.source)
+        out.member("target", value.target)
+        out.close_object()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<LinkSnapshot<E>, Error> {
+        let fields = try document.fields(at, "LinkSnapshot")
+        fields.done(
+            LinkSnapshot(
+                generation: try fields.field("generation"),
+                value: try fields.field("value"),
+                source: try fields.field("source"),
+                target: try fields.field("target"),
+            ),
+        )
+    }
+
+    fn absent(at: Path) -> Result<LinkSnapshot<E>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}
+
+conform GraphSnapshot<N: Json, E: Json> to Json {
+    fn encode(value: GraphSnapshot<N, E>, out: inout Writer) {
+        out.open_object()
+        out.member("tag", value.tag)
+        out.member("nodes", value.nodes)
+        out.member("links", value.links)
+        out.close_object()
+    }
+
+    fn decode(document: Value, at: Path) -> Result<GraphSnapshot<N, E>, Error> {
+        let fields = try document.fields(at, "GraphSnapshot")
+        fields.done(
+            GraphSnapshot(
+                tag: try fields.field("tag"),
+                nodes: try fields.field("nodes"),
+                links: try fields.field("links"),
+            ),
+        )
+    }
+
+    fn absent(at: Path) -> Result<GraphSnapshot<N, E>, Error> {
+        at.missing()
+    }
+
+    fn emits_null() -> Bool {
+        false
+    }
+}

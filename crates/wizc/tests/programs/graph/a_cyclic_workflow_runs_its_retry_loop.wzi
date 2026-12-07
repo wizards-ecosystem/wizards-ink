@@ -1,0 +1,78 @@
+// run
+struct Step {
+    name: String
+    runs: Int
+}
+
+enum Edge {
+    Next
+    Retry(limit: Int)
+}
+
+fn following(flow: Graph<Step, Edge>, here: Handle<Step>) -> Handle<Step>? {
+    var next = None
+    for link in flow.outgoing(here) {
+        match flow[link] {
+            Retry(limit: limit) => {
+                if flow[here].runs < limit {
+                    return Some(flow.target(link))
+                }
+            }
+            Next => {
+                next = Some(flow.target(link))
+            }
+        }
+    }
+    next
+}
+
+fn has_cycle(flow: Graph<Step, Edge>) -> Bool {
+    var state = Map<Handle<Step>, Int>()
+    for start in flow.nodes() {
+        if state.contains_key(start) {
+            continue
+        }
+        var stack = [(start, false)]
+        while let Some((at, leaving)) = stack.pop() {
+            if leaving {
+                state[at] = 2
+                continue
+            }
+            if state.contains_key(at) {
+                continue
+            }
+            state[at] = 1
+            stack.push((at, true))
+            for link in flow.outgoing(at) {
+                let next = flow.target(link)
+                match state[next] {
+                    Some(1) => return true
+                    Some(_) => {}
+                    None => stack.push((next, false))
+                }
+            }
+        }
+    }
+    false
+}
+
+fn main() uses io {
+    var flow = Graph<Step, Edge>()
+    let build = flow.add_node(Step(name: "build", runs: 0))
+    let verify = flow.add_node(Step(name: "test", runs: 0))
+    let deploy = flow.add_node(Step(name: "deploy", runs: 0))
+    let _ = flow.connect(build, verify, Next)
+    let _ = flow.connect(verify, build, Retry(limit: 3))
+    let _ = flow.connect(verify, deploy, Next)
+    print("cycle: {has_cycle(flow)}")
+    var trace = List<String>()
+    var at = Some(build)
+    while let Some(here) = at {
+        flow[here].runs += 1
+        trace.push("{flow[here].name}#{flow[here].runs}")
+        at = following(flow, here)
+    }
+    print(trace.join(" "))
+    let _ = flow.remove_node(verify)
+    print("cycle: {has_cycle(flow)} {flow.link_count()}")
+}

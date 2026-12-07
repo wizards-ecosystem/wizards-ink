@@ -430,6 +430,10 @@ impl Writer {
         ] {
             self.u32(id.0);
         }
+        self.option(world.domains.as_ref(), |writer, domains| {
+            writer.u32(domains.arena.0);
+            writer.u32(domains.graph.0);
+        });
         Ok(())
     }
 

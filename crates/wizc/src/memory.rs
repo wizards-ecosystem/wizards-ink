@@ -47,13 +47,13 @@ const REPORT_FOOTER: &str = "Every threaded or written line above is a value the
 /// One place the engine decided not to copy, a value it hands to another task, or a value it builds.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Decision {
-    /// `threaded`, `written`, `sliced`, `sent`, `captured` or `built`; [`render`] explains each.
+    /// `threaded`, `shared`, `written`, `sliced`, `sent`, `captured` or `built`; [`render`] explains each.
     pub kind: &'static str,
     /// The place as it is written in the source.
     pub place: String,
     /// How many hops of the path are uniquified on the way to the leaf.
     pub hops: usize,
-    /// For a threaded argument, what it was handed to.
+    /// For a threaded or shared argument, what it was handed to.
     pub callee: Option<String>,
     /// For a crossing ([ADR-0132]): `move`, `move-if-unshared` or `copy`.
     pub crossing: Option<&'static str>,
@@ -114,7 +114,7 @@ struct BodyScan<'scan> {
 
 impl BodyScan<'_> {
     fn decisions(&self) -> Result<Vec<Decision>, ExplainError> {
-        let world = &self.session.checked.world;
+        let builtins = &self.program.world.builtins;
         let mut decisions = Vec::new();
         for (pc, (op, span)) in self.body.code.iter().zip(&self.body.spans).enumerate() {
             if let Some(layout) = built_layout(self.body, op) {
@@ -126,7 +126,7 @@ impl BodyScan<'_> {
             }
             match op {
                 Op::Call(_, Callee::Builtin(id), start, 2, _)
-                    if world.builtin(*id).written.kind == Builtin::ChanSend =>
+                    if builtins[id.0 as usize].row.kind == Builtin::ChanSend =>
                 {
                     self.push_sent(pc, start + 1, &mut decisions)?;
                 }
@@ -217,13 +217,22 @@ impl BodyScan<'_> {
                     .name
                     .clone(),
             ),
-            Callee::Builtin(id) => Some(world.builtin(*id).written.name.to_string()),
+            Callee::Builtin(id) => Some(
+                self.program.world.builtins[id.0 as usize]
+                    .row
+                    .name
+                    .to_string(),
+            ),
             _ => None,
         };
         for writeback in &self.program.writebacks[writebacks] {
+            let kind = match writeback.source.mode {
+                OperandMode::Copy => "shared",
+                OperandMode::Move | OperandMode::Borrow => "threaded",
+            };
             decisions.push(Decision {
                 callee: callee.clone(),
-                ..self.decision("threaded", writeback.source.place.path, writeback.span)?
+                ..self.decision(kind, writeback.source.place.path, writeback.span)?
             });
         }
         Ok(())
@@ -486,6 +495,10 @@ fn decision_summary(decision: &Decision) -> String {
     match (decision.kind, &decision.callee) {
         ("threaded", Some(callee)) => format!("moved out and put back around `{callee}`"),
         ("threaded", None) => "moved out and put back".to_string(),
+        ("shared", Some(callee)) => {
+            format!("shared with its place around `{callee}`, so a write there copies it")
+        }
+        ("shared", None) => "shared with its place, so a write there copies it".to_string(),
         ("sent", _) => format!("sent to another task, {crossed}"),
         ("captured", _) => format!("taken by a spawned task, {crossed}"),
         ("sliced", _) => {

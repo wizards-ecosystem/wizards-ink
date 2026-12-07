@@ -79,6 +79,10 @@ pub struct Sealed {
     pub show: bool,
     /// Not `Copy`, though it is no resource.
     pub affine: bool,
+    /// Keeps every trait its fields give it, as a graph domain's handle does ([ADR-0206]).
+    pub structural: bool,
+    /// Of those, keeps no `Ord`: a domain's slots have no order.
+    pub domain: bool,
 }
 
 impl Sealed {
@@ -86,6 +90,8 @@ impl Sealed {
         transfer: false,
         show: false,
         affine: false,
+        structural: false,
+        domain: false,
     };
     pub(super) const TRANSFER: Self = Self {
         transfer: true,

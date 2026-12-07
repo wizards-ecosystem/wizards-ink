@@ -171,6 +171,16 @@ It prints:
 
 [examples/v0.1/collections.stdout](../examples/v0.1/collections.stdout)
 
+`Arena<T>()` owns values that name one another by `Handle<T>`, so a structure with cycles,
+parents or back edges needs no integer ids: `let h = a.insert(v)`, then `a[h]` reads and
+writes like `xs[i]`, `a.remove(h)` moves the value out, and a removed handle is stale, so
+`a.get(h)` is `None` and `a[h]` panics. `Graph<N, E>()` adds links: `add_node`, `connect`,
+`outgoing`, `incoming`, `target`, `remove_node`, with `g[n]` and `g[l]`. Traverse with a
+`List` as the stack. To save one, `json.write(g.snapshot())`; to load, parse a
+`GraphSnapshot<N, E>` and call `restore()`, which answers `Err` for a malformed one.
+
+[crates/wizc/tests/programs/graph/a_symbol_graph_holds_parent_and_back_edges.wzi](../crates/wizc/tests/programs/graph/a_symbol_graph_holds_parent_and_back_edges.wzi)
+
 Lists also have `pop`, `remove`, `truncate`, `extend`, `contains`, `index_of`, `sort` and `sort_by_key` (in
 place), `sorted`, `reversed`, `sum`, `min`, `max`, `count`, `any`, `all` and `concat`; maps
 have `keys`, `values`, `contains_key`, `remove` and `insert_if_absent`.
@@ -376,7 +386,7 @@ function that calls it declares the module's effect.
 
 | Module | What it holds | Effect |
 | --- | --- | --- |
-| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
+| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
 | `std.io` | `io.print(console, text)`, `eprint`, `read_line`, `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |

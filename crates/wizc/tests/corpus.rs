@@ -151,6 +151,8 @@ struct Counted {
     cow_clones: u64,
     crossing_moves: u64,
     crossing_copies: u64,
+    domains_retired: u64,
+    domain_slots_reclaimed: u64,
 }
 
 fn repo() -> &'static Path {
@@ -648,6 +650,7 @@ fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
         .filter_map(|(extension, actual, default)| {
             blessed(&base.with_extension(extension), &actual, default, bless)
         })
+        .chain(clones_recorded(base, observed.counted.cow_clones, bless))
         .collect(),
         Golden::Recorded(stdout) => {
             let mut failures = Vec::new();
@@ -668,6 +671,25 @@ fn compare(case: &Case, observed: &Observed, bless: bool) -> Vec<String> {
             failures
         }
     }
+}
+
+/// A program with a `.clones` file beside it makes exactly that many copy-on-write clones.
+fn clones_recorded(base: &Path, clones: u64, bless: bool) -> Option<String> {
+    let path = base.with_extension("clones");
+    let recorded = std::fs::read_to_string(&path).ok()?;
+    let actual = clones.to_string();
+    if recorded.trim() == actual {
+        return None;
+    }
+    if bless {
+        std::fs::write(&path, format!("{actual}\n")).expect("write the recorded clones");
+        return None;
+    }
+    Some(format!(
+        "{}: recorded {} copy-on-write clones, the run made {actual}",
+        path.display(),
+        recorded.trim()
+    ))
 }
 
 fn build(analysis: Analysis) -> Result<Built, String> {
@@ -760,6 +782,8 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
             cow_clones: counters.cow_clones,
             crossing_moves: counters.crossing_moves,
             crossing_copies: counters.crossing_copies,
+            domains_retired: counters.domains_retired,
+            domain_slots_reclaimed: counters.domain_slots_reclaimed,
         },
     }
 }

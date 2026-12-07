@@ -39,7 +39,7 @@ use wizir::prelude::{
 use crate::check::effects::Effects;
 use crate::check::traits;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
-use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
+use crate::check::types::{BuiltinId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
@@ -54,7 +54,7 @@ use super::{
     CHILD, CLOCK, COMMAND, CONSOLE, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA,
     NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
-use super::{Close, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
+use super::{Close, Domains, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 
 impl World {
     pub fn new() -> Self {
@@ -145,7 +145,87 @@ impl World {
         self.stride = stride;
         self.restart = restart;
         self.range_reversal = reversal;
+        self.domains = self.bind_domains(meter, prelude)?;
         Ok(())
+    }
+
+    /// Outside the prelude a domain type keeps the traits its representation gives it, which the
+    /// solver asks before any signature is lowered.
+    pub(in crate::check) fn seal_domains_in(
+        &mut self,
+        budget: &dyn Budget,
+        prelude: ModuleId,
+    ) -> Result<(), CompilerError> {
+        for (name, domain) in [
+            ("Handle", false),
+            ("Link", false),
+            ("Arena", true),
+            ("Graph", true),
+        ] {
+            budget.work(1)?;
+            if let Some(TypeDef::Struct(id)) = self.declared_type(prelude, name) {
+                let sealed = &mut self.structs[id.0 as usize].sealed;
+                sealed.structural = true;
+                sealed.domain = domain;
+            }
+        }
+        Ok(())
+    }
+
+    fn bind_domains<M: Producer>(
+        &self,
+        meter: &M,
+        prelude: ModuleId,
+    ) -> Result<Option<Domains>, M::Error> {
+        let declared = |name: &str| match self.declared_type(prelude, name) {
+            Some(TypeDef::Struct(id)) => Some(id),
+            _ => None,
+        };
+        let field = |id: StructId, name: &str| {
+            let fields = &self.struct_info(id).fields;
+            let at = fields.iter().position(|(field, _)| field == name)?;
+            u32::try_from(at).ok()
+        };
+        let mut functions = [
+            ("arena", None),
+            ("graph", None),
+            ("slot_of", None),
+            ("link_slot_of", None),
+            ("entries", None),
+        ];
+        for (index, info) in self.fns.iter().enumerate() {
+            meter.work(1)?;
+            if info.module != prelude {
+                continue;
+            }
+            for (name, found) in &mut functions {
+                if info.name == *name {
+                    *found = Some(FnId(meter.index(index)?));
+                }
+            }
+        }
+        let [arena_new, graph_new, slot_of, link_slot_of, entries] =
+            functions.map(|(_, found)| found);
+        let bound = (|| {
+            let (arena, graph) = (declared("Arena")?, declared("Graph")?);
+            Some(Domains {
+                handle: declared("Handle")?,
+                link: declared("Link")?,
+                arena,
+                graph,
+                arena_new: arena_new?,
+                graph_new: graph_new?,
+                slot_of: slot_of?,
+                link_slot_of: link_slot_of?,
+                entries: entries?,
+                tag: field(arena, "tag")?,
+                marks: field(arena, "marks")?,
+                values: field(arena, "values")?,
+                nodes: field(graph, "nodes")?,
+                links: field(graph, "links")?,
+            })
+        })();
+        Ok(bound)
     }
 }
 
@@ -252,6 +332,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         stride: None,
         restart: None,
         range_reversal: None,
+        domains: None,
         packages: None,
         range: RANGE,
         caps: CAPS,

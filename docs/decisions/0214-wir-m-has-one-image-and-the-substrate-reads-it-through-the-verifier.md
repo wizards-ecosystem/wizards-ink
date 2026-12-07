@@ -20,6 +20,9 @@
   hold one, so the verifier refuses an owner released unsearched that may hold one
 - Amended 2026-12-06 (format version 5): a builtin is named by the signature its row of the language
   table writes, which the decoder reads without the checker
+- Amended 2026-12-06 (format version 6): the image names the prelude's `Arena` and `Graph` struct
+  types after the fault kind, which the verifier checks are in the type table, so the runtime shows
+  a domain and counts its retirement ([ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md))
 
 ## Problem
 

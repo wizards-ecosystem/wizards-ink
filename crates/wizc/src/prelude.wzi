@@ -287,3 +287,604 @@ pub fn restart(limit: Int) -> Restart {
     }
     Restart(limit: limit)
 }
+
+/// A position in a graph domain: the domain's tag, a slot, and the slot's generation when the
+/// handle was issued. Every access checks all three.
+pub opaque struct Handle<T> {
+    tag: Uint32
+    slot: Uint32
+    generation: Uint32
+}
+
+/// A link of a `Graph<N, E>`, a position among its links as a `Handle<N>` is among its nodes.
+pub opaque struct Link<N, E> {
+    tag: Uint32
+    slot: Uint32
+    generation: Uint32
+}
+
+/// An owned domain of values that may name one another by handle. `a[h]` reads and writes the
+/// value `h` names; a stale handle answers `None` from `get` and panics at `a[h]`.
+pub opaque struct Arena<T> {
+    tag: Uint32
+    // Per slot: its generation while live, minus its generation while vacant, 0 once retired.
+    marks: List<Int>
+    values: List<T?>
+    // The count of vacant slots under each node of a binary tree over the slots, so the lowest
+    // vacant slot is found from the root.
+    vacant: List<Int>
+    live: Int
+}
+
+fn arena<resource T>(tag: Uint32 = 0) -> Arena<T> {
+    Arena(tag: tag, marks: [], values: [], vacant: [0, 0], live: 0)
+}
+
+fn lowest_vacant(vacant: List<Int>) -> Int? {
+    if vacant[1] == 0 {
+        return None
+    }
+    let width = vacant.len() / 2
+    var at = 1
+    while at < width {
+        at = 2 * at
+        if vacant[at] == 0 {
+            at += 1
+        }
+    }
+    Some(at - width)
+}
+
+fn count_vacancy(vacant: inout List<Int>, slot: Int, change: Int) {
+    var at = vacant.len() / 2 + slot
+    while at >= 1 {
+        vacant[at] += change
+        at = at / 2
+    }
+}
+
+fn cover(vacant: inout List<Int>, slots: Int) {
+    let width = vacant.len() / 2
+    if slots <= width {
+        return
+    }
+    var wider = 2 * width
+    while wider < slots {
+        wider = 2 * wider
+    }
+    var tree = filled(2 * wider, 0)
+    for slot in 0..width {
+        tree[wider + slot] = vacant[width + slot]
+    }
+    var at = wider - 1
+    while at >= 1 {
+        tree[at] = tree[2 * at] + tree[2 * at + 1]
+        at -= 1
+    }
+    vacant = tree
+}
+
+/// Stores `value` in the lowest vacant slot, or in a new one, and issues its handle.
+pub fn insert<resource T>(domain: inout Arena<T>, value: T) -> Handle<T> {
+    let slot = match lowest_vacant(domain.vacant) {
+        Some(slot) => {
+            domain.vacant.count_vacancy(slot, -1)
+            domain.marks[slot] = -domain.marks[slot]
+            let last = domain.values.len()
+            domain.values.push(Some(value))
+            domain.values.swap(slot, last)
+            let _ = domain.values.pop()
+            slot
+        }
+        None => {
+            let slot = domain.marks.len()
+            if slot == 4294967295 {
+                panic("arena full: every one of its 4294967295 slots is live or retired")
+            }
+            domain.marks.push(1)
+            domain.values.push(Some(value))
+            domain.vacant.cover(slot + 1)
+            slot
+        }
+    }
+    domain.live += 1
+    Handle(tag: domain.tag, slot: Uint32(slot), generation: Uint32(domain.marks[slot]))
+}
+
+/// Moves the value `at` names out, or answers `None` for a stale handle. The slot's generation
+/// advances, and a slot that cannot advance again retires.
+pub fn remove<resource T>(domain: inout Arena<T>, at: Handle<T>) -> T? {
+    if !domain.contains(at) {
+        return None
+    }
+    let slot = Int(at.slot)
+    let generation = domain.marks[slot]
+    if generation == 4294967295 {
+        domain.marks[slot] = 0
+    } else {
+        domain.marks[slot] = -(generation + 1)
+        domain.vacant.count_vacancy(slot, 1)
+    }
+    domain.live -= 1
+    let last = domain.values.len()
+    domain.values.push(None)
+    domain.values.swap(slot, last)
+    match domain.values.pop() {
+        Some(taken) => taken
+        None => None
+    }
+}
+
+/// A copy of the value `at` names, or `None` for a stale handle.
+pub fn get<T>(domain: Arena<T>, at: Handle<T>) -> T? {
+    if domain.contains(at) {
+        return domain.values[Int(at.slot)]
+    }
+    None
+}
+
+/// Whether `at` names a live value of this domain.
+pub fn contains<resource T>(domain: read Arena<T>, at: Handle<T>) -> Bool {
+    let slot = Int(at.slot)
+    let known = at.tag == domain.tag && slot < domain.marks.len()
+    known && domain.marks[slot] == Int(at.generation)
+}
+
+/// The number of live values.
+pub fn len<resource T>(domain: read Arena<T>) -> Int {
+    domain.live
+}
+
+/// The live handles in ascending slot order.
+pub fn handles<resource T>(domain: read Arena<T>) -> List<Handle<T>> {
+    var out = List<Handle<T>>()
+    for slot in 0..domain.marks.len() {
+        let mark = domain.marks[slot]
+        if mark > 0 {
+            out.push(
+                Handle(tag: domain.tag, slot: Uint32(slot), generation: Uint32(mark)),
+            )
+        }
+    }
+    out
+}
+
+// What `for (h, value) in domain` walks: the live entries in ascending slot order.
+fn entries<resource T>(domain: Arena<T>) -> List<(Handle<T>, T)> {
+    match domain {
+        Arena(tag: tag, marks: marks, values: values, ..) => {
+            var out = List<(Handle<T>, T)>()
+            var slot = 0
+            for value in values {
+                if let Some(taken) = value {
+                    let generation = Uint32(marks[slot])
+                    out.push((Handle(tag, slot: Uint32(slot), generation), taken))
+                }
+                slot += 1
+            }
+            out
+        }
+    }
+}
+
+// The slot `a[h]` reaches, found where the domain is reached: a stale handle panics naming the
+// place and the first check that failed.
+fn slot_of<resource T>(
+    tag: Uint32,
+    marks: List<Int>,
+    at: Handle<T>,
+    place: String,
+) -> Int {
+    let slot = Int(at.slot)
+    if at.tag == tag && slot < marks.len() && marks[slot] == Int(at.generation) {
+        return slot
+    }
+    panic("stale handle {at} into {place}: {staleness(tag, marks, at.tag, slot)}")
+}
+
+fn link_slot_of<resource N, resource E>(
+    tag: Uint32,
+    marks: List<Int>,
+    at: Link<N, E>,
+    place: String,
+) -> Int {
+    let slot = Int(at.slot)
+    if at.tag == tag && slot < marks.len() && marks[slot] == Int(at.generation) {
+        return slot
+    }
+    panic("stale link {at} into {place}: {staleness(tag, marks, at.tag, slot)}")
+}
+
+fn staleness(tag: Uint32, marks: List<Int>, at_tag: Uint32, slot: Int) -> String {
+    if at_tag != tag {
+        return "the handle's tag is {at_tag} and the domain's is {tag}"
+    }
+    if slot >= marks.len() {
+        return "slot {slot} does not exist"
+    }
+    if marks[slot] == 0 {
+        return "slot {slot} is retired"
+    }
+    "slot {slot} is at generation {abs(marks[slot])}"
+}
+
+/// Nodes and the links between them, which may form any cycle. `g[n]` and `g[l]` read and write
+/// a node and a link's payload.
+pub opaque struct Graph<N, E> {
+    nodes: Arena<N>
+    links: Arena<E>
+    // Per link slot, the node slots it leaves and enters while live, and -1 and -1 otherwise.
+    ends: List<Int>
+    // Per node slot, its outgoing and incoming link slots in ascending order.
+    outgoing: List<List<Int>>
+    incoming: List<List<Int>>
+}
+
+fn graph<resource N, resource E>(tag: Uint32 = 0) -> Graph<N, E> {
+    Graph(nodes: arena(tag), links: arena(tag), ends: [], outgoing: [], incoming: [])
+}
+
+fn link_handle<resource N, resource E>(at: Link<N, E>) -> Handle<E> {
+    Handle(tag: at.tag, slot: at.slot, generation: at.generation)
+}
+
+fn node_handle<resource N, resource E>(
+    network: read Graph<N, E>,
+    slot: Int,
+) -> Handle<N> {
+    let generation = Uint32(network.nodes.marks[slot])
+    Handle(tag: network.nodes.tag, slot: Uint32(slot), generation: generation)
+}
+
+fn links_at<resource N, resource E>(
+    network: read Graph<N, E>,
+    slots: List<Int>,
+) -> List<Link<N, E>> {
+    var out = List<Link<N, E>>()
+    for slot in slots {
+        let generation = Uint32(network.links.marks[slot])
+        out.push(Link(tag: network.links.tag, slot: Uint32(slot), generation: generation))
+    }
+    out
+}
+
+fn add_sorted(items: inout List<Int>, value: Int) {
+    items.push(value)
+    var at = items.len() - 1
+    while at > 0 && items[at - 1] > value {
+        items.swap(at - 1, at)
+        at -= 1
+    }
+}
+
+fn drop_value(items: inout List<Int>, value: Int) {
+    if let Some(at) = items.index_of(value) {
+        let _ = items.remove(at)
+    }
+}
+
+/// Adds a node and issues its handle.
+pub fn add_node<resource N, resource E>(
+    network: inout Graph<N, E>,
+    value: N,
+) -> Handle<N> {
+    let at = network.nodes.insert(value)
+    if Int(at.slot) == network.outgoing.len() {
+        network.outgoing.push([])
+        network.incoming.push([])
+    }
+    at
+}
+
+/// Removes the node `at` names and every link that touches it, handing back the node and the
+/// links' payloads in ascending link-slot order; `None` for a stale handle.
+pub fn remove_node<resource N, resource E>(
+    network: inout Graph<N, E>,
+    at: Handle<N>,
+) -> (N, List<E>)? {
+    match network.nodes.remove(at) {
+        Some(node) => {
+            let slot = Int(at.slot)
+            var touching = network.outgoing[slot]
+            for link in network.incoming[slot] {
+                if !touching.contains(link) {
+                    touching.push(link)
+                }
+            }
+            touching.sort()
+            var payloads = List<E>()
+            for link in links_at(network, touching) {
+                if let Some(payload) = network.disconnect(link) {
+                    payloads.push(payload)
+                }
+            }
+            Some((node, payloads))
+        }
+        None => None
+    }
+}
+
+/// Links `source` to `target` with `value`; a stale endpoint panics.
+pub fn connect<resource N, resource E>(
+    network: inout Graph<N, E>,
+    source: Handle<N>,
+    target: Handle<N>,
+    value: E,
+) -> Link<N, E> {
+    let from = slot_of(network.nodes.tag, network.nodes.marks, source, "the graph")
+    let to = slot_of(network.nodes.tag, network.nodes.marks, target, "the graph")
+    let at = network.links.insert(value)
+    let slot = Int(at.slot)
+    if 2 * slot == network.ends.len() {
+        network.ends.push(from)
+        network.ends.push(to)
+    } else {
+        network.ends[2 * slot] = from
+        network.ends[2 * slot + 1] = to
+    }
+    network.outgoing[from].add_sorted(slot)
+    network.incoming[to].add_sorted(slot)
+    Link(tag: at.tag, slot: at.slot, generation: at.generation)
+}
+
+/// Removes the link `at` names and hands back its payload, or `None` for a stale link.
+pub fn disconnect<resource N, resource E>(
+    network: inout Graph<N, E>,
+    at: Link<N, E>,
+) -> E? {
+    match network.links.remove(link_handle(at)) {
+        Some(value) => {
+            let slot = Int(at.slot)
+            let from = network.ends[2 * slot]
+            let to = network.ends[2 * slot + 1]
+            network.outgoing[from].drop_value(slot)
+            network.incoming[to].drop_value(slot)
+            network.ends[2 * slot] = -1
+            network.ends[2 * slot + 1] = -1
+            Some(value)
+        }
+        None => None
+    }
+}
+
+/// A copy of the node `at` names, or `None` for a stale handle.
+pub fn node<N, resource E>(network: read Graph<N, E>, at: Handle<N>) -> N? {
+    network.nodes.get(at)
+}
+
+/// A copy of the payload of the link `at` names, or `None` for a stale link.
+pub fn link<resource N, E>(network: read Graph<N, E>, at: Link<N, E>) -> E? {
+    network.links.get(link_handle(at))
+}
+
+pub fn contains_node<resource N, resource E>(
+    network: read Graph<N, E>,
+    at: Handle<N>,
+) -> Bool {
+    network.nodes.contains(at)
+}
+
+pub fn contains_link<resource N, resource E>(
+    network: read Graph<N, E>,
+    at: Link<N, E>,
+) -> Bool {
+    network.links.contains(link_handle(at))
+}
+
+/// The node a link leaves; a stale link panics.
+pub fn source<resource N, resource E>(
+    network: read Graph<N, E>,
+    at: Link<N, E>,
+) -> Handle<N> {
+    let slot = link_slot_of(network.links.tag, network.links.marks, at, "the graph")
+    network.node_handle(network.ends[2 * slot])
+}
+
+/// The node a link enters; a stale link panics.
+pub fn target<resource N, resource E>(
+    network: read Graph<N, E>,
+    at: Link<N, E>,
+) -> Handle<N> {
+    let slot = link_slot_of(network.links.tag, network.links.marks, at, "the graph")
+    network.node_handle(network.ends[2 * slot + 1])
+}
+
+/// The links leaving `at` in ascending link-slot order; a stale node panics.
+pub fn outgoing<resource N, resource E>(
+    network: read Graph<N, E>,
+    at: Handle<N>,
+) -> List<Link<N, E>> {
+    let slot = slot_of(network.nodes.tag, network.nodes.marks, at, "the graph")
+    links_at(network, network.outgoing[slot])
+}
+
+/// The links entering `at` in ascending link-slot order; a stale node panics.
+pub fn incoming<resource N, resource E>(
+    network: read Graph<N, E>,
+    at: Handle<N>,
+) -> List<Link<N, E>> {
+    let slot = slot_of(network.nodes.tag, network.nodes.marks, at, "the graph")
+    links_at(network, network.incoming[slot])
+}
+
+/// The live node handles in ascending slot order.
+pub fn nodes<resource N, resource E>(network: read Graph<N, E>) -> List<Handle<N>> {
+    network.nodes.handles()
+}
+
+/// The live links in ascending slot order.
+pub fn links<resource N, resource E>(network: read Graph<N, E>) -> List<Link<N, E>> {
+    var out = List<Link<N, E>>()
+    for at in network.links.handles() {
+        out.push(Link(tag: at.tag, slot: at.slot, generation: at.generation))
+    }
+    out
+}
+
+pub fn node_count<resource N, resource E>(network: read Graph<N, E>) -> Int {
+    network.nodes.len()
+}
+
+pub fn link_count<resource N, resource E>(network: read Graph<N, E>) -> Int {
+    network.links.len()
+}
+
+/// One slot of a saved domain: live with its value at generation 1 or more, vacant at generation
+/// 2 or more, or retired at generation 0.
+pub struct SlotSnapshot<T> {
+    generation: Uint32
+    value: T?
+}
+
+/// An `Arena` as plain data: its tag and every slot in order.
+pub struct ArenaSnapshot<T> {
+    tag: Uint32
+    slots: List<SlotSnapshot<T>>
+}
+
+/// One link slot of a saved graph; a live link also names the node slots it leaves and enters.
+pub struct LinkSnapshot<E> {
+    generation: Uint32
+    value: E?
+    source: Uint32?
+    target: Uint32?
+}
+
+/// A `Graph` as plain data: its tag, its node slots and its link slots.
+pub struct GraphSnapshot<N, E> {
+    tag: Uint32
+    nodes: List<SlotSnapshot<N>>
+    links: List<LinkSnapshot<E>>
+}
+
+/// The domain as plain data, coordinates and generations included.
+pub fn snapshot<T>(domain: Arena<T>) -> ArenaSnapshot<T> {
+    var slots = List<SlotSnapshot<T>>()
+    for slot in 0..domain.marks.len() {
+        let generation = Uint32(abs(domain.marks[slot]))
+        slots.push(SlotSnapshot(generation: generation, value: domain.values[slot]))
+    }
+    ArenaSnapshot(tag: domain.tag, slots: slots)
+}
+
+/// The domain `saved` describes, or where and why it describes none.
+pub fn restore<T>(saved: ArenaSnapshot<T>) -> Result<Arena<T>, String> {
+    restored(saved.tag, saved.slots, "slots")
+}
+
+fn restored<T>(
+    tag: Uint32,
+    slots: List<SlotSnapshot<T>>,
+    at: String,
+) -> Result<Arena<T>, String> {
+    if slots.len() > 4294967295 {
+        return Err("{at}: {slots.len()} slots, and a domain holds at most 4294967295")
+    }
+    var domain = arena(tag)
+    domain.vacant.cover(slots.len())
+    var slot = 0
+    for saved in slots {
+        let generation = Int(saved.generation)
+        match saved.value {
+            Some(value) => {
+                if generation == 0 {
+                    return Err("{at}[{slot}]: a live slot is at generation 0")
+                }
+                domain.marks.push(generation)
+                domain.values.push(Some(value))
+                domain.live += 1
+            }
+            None => {
+                if generation == 1 {
+                    return Err("{at}[{slot}]: a vacant slot is at generation 1")
+                }
+                domain.marks.push(-generation)
+                domain.values.push(None)
+                if generation > 0 {
+                    domain.vacant.count_vacancy(slot, 1)
+                }
+            }
+        }
+        slot += 1
+    }
+    Ok(domain)
+}
+
+/// The graph as plain data, coordinates and generations included.
+pub fn snapshot<N, E>(network: Graph<N, E>) -> GraphSnapshot<N, E> {
+    var links = List<LinkSnapshot<E>>()
+    for saved in network.links.snapshot().slots {
+        let slot = links.len()
+        let from = network.ends[2 * slot]
+        let to = network.ends[2 * slot + 1]
+        let live = from >= 0
+        links.push(
+            LinkSnapshot(
+                generation: saved.generation,
+                value: saved.value,
+                source: if live { Some(Uint32(from)) } else { None },
+                target: if live { Some(Uint32(to)) } else { None },
+            ),
+        )
+    }
+    GraphSnapshot(
+        tag: network.nodes.tag,
+        nodes: network.nodes.snapshot().slots,
+        links: links,
+    )
+}
+
+/// The graph `saved` describes, or where and why it describes none: every live link must join
+/// live nodes, and no other link names an end.
+pub fn restore<N, E>(saved: GraphSnapshot<N, E>) -> Result<Graph<N, E>, String> {
+    let nodes = try restored(saved.tag, saved.nodes, "nodes")
+    var payloads = List<SlotSnapshot<E>>()
+    for link in saved.links {
+        payloads.push(SlotSnapshot(generation: link.generation, value: link.value))
+    }
+    let links = try restored(saved.tag, payloads, "links")
+    let count = nodes.marks.len()
+    var network = Graph(
+        nodes: nodes,
+        links: links,
+        ends: [],
+        outgoing: filled(count, List<Int>()),
+        incoming: filled(count, List<Int>()),
+    )
+    var slot = 0
+    for link in saved.links {
+        let live = network.links.marks[slot] > 0
+        match (link.source, link.target) {
+            (Some(source), Some(target)) if live => {
+                let from = try end_of(network.nodes.marks, source, "links[{slot}].source")
+                let to = try end_of(network.nodes.marks, target, "links[{slot}].target")
+                network.ends.push(from)
+                network.ends.push(to)
+                network.outgoing[from].push(slot)
+                network.incoming[to].push(slot)
+            }
+            (None, None) if !live => {
+                network.ends.push(-1)
+                network.ends.push(-1)
+            }
+            _ => {
+                if live {
+                    return Err(
+                        "links[{slot}]: a live link names its source and its target",
+                    )
+                }
+                return Err("links[{slot}]: a link that is not live names no end")
+            }
+        }
+        slot += 1
+    }
+    Ok(network)
+}
+
+fn end_of(marks: List<Int>, end: Uint32, at: String) -> Result<Int, String> {
+    let slot = Int(end)
+    if slot >= marks.len() || marks[slot] <= 0 {
+        return Err("{at}: node slot {slot} is not live")
+    }
+    Ok(slot)
+}

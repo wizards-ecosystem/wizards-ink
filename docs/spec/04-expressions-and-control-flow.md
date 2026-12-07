@@ -117,7 +117,8 @@ compatibility forms, or special migration cases in the parser.
 
 `for x in e` iterates a `List<T>`, `Set<T>`, or `Deque<T>` (binding each element by
 value), `Bytes` (binding each `Byte` in order), a range or a reversed range ([Ranges](#ranges)), or a `Map<K, V>` (binding
-`(key, value)` in insertion order; see tuple note below). Set iteration is insertion order; deque iteration is front to back. Loops
+`(key, value)` in insertion order; see tuple note below), or an `Arena<T>` (binding
+`(handle, value)` for each live slot in ascending slot order, and consuming a linear arena). Set iteration is insertion order; deque iteration is front to back. Loops
 are statements and evaluate to `()`.
 
 The binder is a **pattern**, not a name, and it destructures whatever it is given,

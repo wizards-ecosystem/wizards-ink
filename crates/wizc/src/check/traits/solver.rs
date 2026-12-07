@@ -87,7 +87,11 @@ impl Table {
         info: &StructInfo,
         meter: &M,
     ) -> Result<Formula, M::Error> {
-        if info.opaque && info.module != self.from {
+        if info.opaque && info.module != self.from && info.sealed.structural {
+            if info.sealed.domain && self.wanted == Trait::Ord {
+                return Formula::new(true, meter);
+            }
+        } else if info.opaque && info.module != self.from {
             let held = match self.wanted {
                 Trait::Transfer => info.sealed.transfer,
                 Trait::Show => info.sealed.show,

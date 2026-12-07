@@ -1,0 +1,30 @@
+// run
+fn before_copy() uses io {
+    var a = Arena<String>()
+    let root = a.insert("root")
+    let b = a
+    print("{a[root]} {b[root]}")
+}
+
+fn one_sided() uses io {
+    var a = Arena<String>()
+    let _ = a.insert("root")
+    let b = a
+    let left = a.insert("left")
+    print("{a.contains(left)} {b.contains(left)} {b.get(left)}")
+}
+
+fn two_sided() uses io {
+    var a = Arena<String>()
+    let _ = a.insert("root")
+    var b = a
+    let left = a.insert("left")
+    let right = b.insert("right")
+    print("{left == right} {a[left]} {b[left]}")
+}
+
+fn main() uses io {
+    before_copy()
+    one_sided()
+    two_sided()
+}

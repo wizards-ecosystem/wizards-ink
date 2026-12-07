@@ -20,13 +20,14 @@ use crate::span::Span;
 
 use eval::{Interp, Signal};
 pub(crate) use run_world::BuiltinDeclaration;
-pub use run_world::{RunEnum, RunFn, RunStruct, RunWorld};
+pub use run_world::{RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 use value::{Value, WzList};
 
 /// What the tree-walker says when it meets something only the VM implements.
 pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM";
 pub const COMPONENT_VM_ONLY: &str = "a component runs only on the bytecode VM";
 pub const NATIVE_VM_ONLY: &str = "a native binding runs only on the bytecode VM";
+pub const DOMAIN_VM_ONLY: &str = "a graph domain's slots are reached only on the bytecode VM";
 
 /// How many frames to print at each end of a long stack trace.
 const TRACE_ENDS: usize = 8;

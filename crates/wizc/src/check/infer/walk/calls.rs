@@ -365,7 +365,12 @@ impl Checker<'_> {
     }
     fn fn_signature(&mut self, id: FnId, expr: ExprId, span: Span) -> CheckResult<CallSignature> {
         let info = self.world.fn_info(id);
-        if info.module != self.module_id && !info.public {
+        // A domain's constructor is reached only through its public type's name.
+        let constructor = self
+            .world
+            .domains
+            .is_some_and(|domains| domains.constructs(id));
+        if info.module != self.module_id && !info.public && !constructor {
             self.error(
                 "private-item",
                 span,

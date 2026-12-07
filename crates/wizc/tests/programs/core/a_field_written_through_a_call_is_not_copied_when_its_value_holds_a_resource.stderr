@@ -1,0 +1,5 @@
+panic: burnt out
+  --> a_field_written_through_a_call_is_not_copied_when_its_value_holds_a_resource.wzi:29:5
+  in burn_out at a_field_written_through_a_call_is_not_copied_when_its_value_holds_a_resource.wzi:45:5
+  in main at a_field_written_through_a_call_is_not_copied_when_its_value_holds_a_resource.wzi:32:1
+

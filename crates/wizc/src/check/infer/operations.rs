@@ -316,7 +316,13 @@ impl Checker<'_> {
         let open = self.hole_open(ty)?;
         let elem_ty = self.iteration_element(ty, open, span)?;
         if self.recovery_boundary().is_none() {
-            let slot = self.reserve_hidden(self.resolve(ty)?)?;
+            // A loop over a domain walks the list of its live entries, which the loop takes in its place.
+            let held = if self.iterates_domain(ty)? {
+                self.list_of(self.copy_ty(&elem_ty)?)?
+            } else {
+                self.resolve(ty)?
+            };
+            let slot = self.reserve_hidden(held)?;
             self.tables.insert_in(
                 |tables| &mut tables.iter_slots,
                 iterable,
@@ -426,6 +432,15 @@ impl Checker<'_> {
         self.error(code, span, message)
     }
 
+    fn iterates_domain(&self, ty: &Ty) -> CheckResult<bool> {
+        let shape = self.shallow(ty)?;
+        let domain = matches!(
+            (&shape, self.world.domains),
+            (Ty::Struct(id, _), Some(domains)) if *id == domains.arena
+        );
+        retire::finish(self.budget, shape, Ok(domain))
+    }
+
     fn iteration_element(&mut self, ty: &Ty, open: bool, span: Span) -> CheckResult<Ty> {
         Ok(match &mut self.shallow(ty)? {
             // A loop over what only a hole produces never runs a pass.
@@ -452,11 +467,24 @@ impl Checker<'_> {
             Ty::Struct(id, _) if *id == self.world.range || Some(*id) == self.world.stride() => {
                 materialize::int_type(self.budget)?
             }
+            Ty::Struct(id, args)
+                if let Some(domains) = self.world.domains
+                    && *id == domains.arena =>
+            {
+                let handle =
+                    materialize::struct_type(self.budget, domains.handle, self.copy_tys(args)?)?;
+                let mut parts = Vec::new();
+                reserve_vec(self.budget, &mut parts, &mut 0, 2)?;
+                self.budget.work(2)?;
+                parts.push(handle);
+                parts.push(args[0].take());
+                self.tuple_type(parts)?
+            }
             other => self.reject_resolved("not-iterable", span, other, |budget, shown| {
                 format_text(
                     budget,
                     format_args!(
-                        "`for` iterates a List, Map, Set, Deque, Bytes, Range, or Stride, not {shown}"
+                        "`for` iterates a List, Map, Set, Deque, Bytes, Range, Stride, or Arena, not {shown}"
                     ),
                 )
             })?,

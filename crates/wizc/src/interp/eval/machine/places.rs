@@ -155,6 +155,11 @@ impl Machine<'_, '_> {
                 PlaceStep::Field(field) => state.projs.push(Proj::Field(*field)),
                 PlaceStep::Index(kind, expr) => {
                     let (kind, expr) = (*kind, *expr);
+                    if kind.is_domain() {
+                        let module = self.module();
+                        let refusal = crate::interp::DOMAIN_VM_ONLY;
+                        return Action::Signal(*self.interp.panic_at(module, state.site, refusal));
+                    }
                     self.conts.push(Cont::PlaceStep(state, kind));
                     return Action::Eval(expr);
                 }

@@ -631,6 +631,22 @@ operator works on `Result`; failure handling belongs to `try`
   underneath, exactly as a `Set`'s is not its insertion vector. A heap derives no `Ord` and
   no `Hash`, so it is neither sorted nor used as a map key or set element.
 
+- `Arena<T>` and `Graph<N, E>`: owned graph domains, constructed empty as `Arena<T>()` or
+  `Arena<T>(tag: 7)` and `Graph<N, E>()`
+  ([ADR-0206](../decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md),
+  which fixes the laws). `a.insert(v)` issues a `Handle<T>`, a sealed tag, slot and
+  generation; `a[h]` reads and writes the value as `xs[i]` does, and panics on a stale handle;
+  `get`, `contains` and `remove` answer `None`, `false` and `None` for one. A graph adds nodes
+  (`add_node`, `remove_node`, which hands back the incident links' payloads) and links
+  (`connect`, `disconnect`, `source`, `target`, `outgoing`, `incoming`), with `g[n]` and
+  `g[l]` as places. A domain is `Copy`, `Eq`, `Hash`, `Data` and `Transfer` exactly when its
+  payloads are, has `Show` when they do (`Arena(tag: 0, [0@2: "next", 1@3: vacant, 2: retired])`),
+  and has no `Ord` and no JSON encoding of its own. `a.snapshot()` turns a domain into plain
+  public records (`ArenaSnapshot<T>` of `SlotSnapshot<T>`, `GraphSnapshot<N, E>` with
+  `LinkSnapshot<E>`, whose live links name their node slots), which `std.json` encodes, and
+  `saved.restore()` reads one back as `Result<Arena<T>, String>`, refusing a malformed one
+  with a path such as `slots[1]: a vacant slot is at generation 1`.
+
 Map keys are any type with a derived `Hash` ([chapter 10](10-traits.md)): every integer
 type, `String`, `Bytes`, `Bool`, `Range`, unit and tuples, lists, deques, sets, structs,
 enums, and maps composed of hashable values. Set elements follow the same rule. That mechanically

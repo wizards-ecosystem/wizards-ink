@@ -1,0 +1,46 @@
+// run
+resource Bulb {
+    name: String
+    hours: List<Int>
+}
+
+fn close(bulb: Bulb) uses io {
+    match bulb {
+        Bulb(name: name, hours: hours) => print("closed {name} after {hours.len()} hours")
+    }
+}
+
+struct Shelf<T> {
+    counts: List<Int>
+    items: List<T>
+}
+
+fn stock<resource T>(shelf: inout Shelf<T>, item: T) {
+    shelf.counts.push(shelf.items.len())
+    shelf.items.push(item)
+}
+
+fn burn(hours: inout List<Int>, hour: Int) {
+    hours.push(hour)
+}
+
+fn burn_out(hours: inout List<Int>) {
+    hours.push(0)
+    panic("burnt out")
+}
+
+fn main() uses io {
+    var numbers: Shelf<Int> = Shelf(counts: [], items: [])
+    var bulbs: Shelf<Bulb> = Shelf(counts: [], items: [])
+    bulbs.stock(Bulb(name: "shelf", hours: [1]))
+    var racks = [bulbs]
+    var shelves = Arena<Shelf<Bulb>>(tag: 0)
+    let shelf = shelves.insert(Shelf(counts: [], items: [Bulb(name: "arena", hours: [])]))
+    for hour in 0..200 {
+        numbers.stock(hour)
+        racks[0].counts.burn(hour)
+        shelves[shelf].counts.push(hour)
+    }
+    print("{numbers.counts.len()} {numbers.items.len()}")
+    racks[0].items[0].hours.burn_out()
+}

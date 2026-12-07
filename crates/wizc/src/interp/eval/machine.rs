@@ -875,6 +875,9 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 IndexKind::ListIndex => self.index_list(base, &value, module, site),
                 IndexKind::MapKey => self.index_map(base, &value),
                 IndexKind::ListSlice => self.index_slice(&base, &value, module, site),
+                IndexKind::Slot | IndexKind::Node | IndexKind::Link => {
+                    unreachable!("a domain index is refused when its base is read")
+                }
             },
             Cont::RangeStart { end, inclusive } => {
                 let Value::Int(start) = value else {
@@ -1019,6 +1022,13 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
         site: Site,
     ) -> Action {
         let kind = self.interp.tables(module).index_kind[&expr];
+        if kind.is_domain() {
+            return Action::Signal(*self.interp.panic_at(
+                module,
+                site,
+                crate::interp::DOMAIN_VM_ONLY,
+            ));
+        }
         self.conts.push(Cont::IndexValue {
             kind,
             base,
@@ -1549,6 +1559,9 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 Proj::Key(MapKey::of(&value).expect("map key type survived checking"))
             }
             IndexKind::ListSlice => Proj::Slice(value),
+            IndexKind::Slot | IndexKind::Node | IndexKind::Link => {
+                unreachable!("a domain place is refused before its index is read")
+            }
         });
         self.next_place(state)
     }

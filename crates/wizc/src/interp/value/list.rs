@@ -424,7 +424,6 @@ impl WzList {
         self.len
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn is_empty(&self) -> bool {
         self.len == 0
     }
@@ -477,7 +476,6 @@ impl WzList {
         self.iter().map(Cow::into_owned).collect()
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn is_unique(&self) -> bool {
         self.storage.is_unique()
     }

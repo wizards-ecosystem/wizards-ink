@@ -1,0 +1,5 @@
+f has 2 callers
+g 1 main.g.helper
+Handle(tag: 1, slot: 0, generation: 1) main <- ["g"]
+Handle(tag: 1, slot: 1, generation: 1) g <- ["g", "helper"]
+Handle(tag: 1, slot: 2, generation: 1) helper <- ["g"]

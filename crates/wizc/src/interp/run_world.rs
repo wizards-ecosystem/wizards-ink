@@ -25,7 +25,15 @@ pub struct RunWorld {
     pub fs_error: EnumId,
     pub desc: EnumId,
     pub fault_kind: EnumId,
+    /// The prelude's `Arena` and `Graph`, which show as domains ([ADR-0206]).
+    pub domains: Option<RunDomains>,
     pub(crate) fn_sites: HashMap<(ModuleId, ItemId), FnId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RunDomains {
+    pub arena: StructId,
+    pub graph: StructId,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +90,7 @@ impl Default for RunWorld {
             fs_error: EnumId(0),
             desc: EnumId(0),
             fault_kind: EnumId(0),
+            domains: None,
             fn_sites: HashMap::new(),
         }
     }
@@ -146,6 +155,10 @@ impl RunWorld {
             fs_error: world.fs_error,
             desc: world.desc,
             fault_kind: world.fault_kind,
+            domains: world.domains.map(|domains| RunDomains {
+                arena: domains.arena,
+                graph: domains.graph,
+            }),
             fn_sites: HashMap::new(),
         };
         assert!(
@@ -172,6 +185,20 @@ impl RunWorld {
             }
         }
         true
+    }
+
+    pub(crate) fn domain_layout(&self) -> Option<crate::interp::heap::DomainLayout> {
+        let arena = self.domains?.arena;
+        let values = self
+            .structs
+            .get(arena.0 as usize)?
+            .fields
+            .iter()
+            .position(|field| field == "values")?;
+        Some(crate::interp::heap::DomainLayout {
+            arena: arena.0,
+            values,
+        })
     }
 
     pub fn struct_info(&self, id: StructId) -> &RunStruct {

@@ -347,7 +347,7 @@ impl<'program> Vm<'program> {
         let root_heap = TaskContext::new(TaskActivation::Active);
         let observing = driver.observing();
         Self {
-            _running: heap::RunningMachine::new(),
+            _running: heap::RunningMachine::new(program.world.domain_layout()),
             linear: program
                 .bodies
                 .iter()

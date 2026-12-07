@@ -1,0 +1,50 @@
+// run
+resource Lamp {
+    name: String
+}
+
+fn close(lamp: Lamp) uses io {
+    match lamp {
+        Lamp(name: name) => print("closed {name}")
+    }
+}
+
+fn lights() uses io {
+    var lamps = Arena<Lamp>()
+    let key = lamps.insert(Lamp(name: "key"))
+    let fill = lamps.insert(Lamp(name: "fill"))
+    let back = lamps.insert(Lamp(name: "back"))
+    if let Some(lamp) = lamps.remove(fill) {
+        close(lamp)
+    }
+    print("{lamps.contains(key)} {lamps.contains(back)} {lamps.len()}")
+}
+
+fn wires() uses io {
+    var stage = Graph<String, Lamp>(tag: 3)
+    let desk = stage.add_node("desk")
+    let left = stage.add_node("left")
+    let right = stage.add_node("right")
+    let _ = stage.connect(desk, left, Lamp(name: "desk to left"))
+    let loop_back = stage.connect(right, desk, Lamp(name: "right to desk"))
+    let _ = stage.connect(left, right, Lamp(name: "left to right"))
+    let _ = stage.connect(desk, desk, Lamp(name: "desk to itself"))
+    print(
+        "{stage.source(loop_back)} {stage.outgoing(desk).len()} {stage.incoming(desk).len()}",
+    )
+    match stage.remove_node(desk) {
+        Some((name, payloads)) => {
+            print("removed {name} with {payloads.len()} links")
+            for lamp in payloads {
+                close(lamp)
+            }
+        }
+        None => print("stale")
+    }
+    print("{stage.node_count()} {stage.link_count()} {stage.contains_link(loop_back)}")
+}
+
+fn main() uses io {
+    lights()
+    wires()
+}

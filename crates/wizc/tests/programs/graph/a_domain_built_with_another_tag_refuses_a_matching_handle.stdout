@@ -1,0 +1,3 @@
+main false None
+y
+stale handle Handle(tag: 1, slot: 0, generation: 1) into names: Arena<String>: the handle's tag is 1 and the domain's is 2

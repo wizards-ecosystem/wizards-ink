@@ -25,7 +25,7 @@ use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::span::Span;
 use crate::vm::code::{
     BodyId, BuiltinDeclaration, CaptureDecl, CleanupDrop, CleanupPlan, FailureMetadata,
-    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Program, Proj, Reg, Root,
+    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program, Proj, Reg, Root,
     ScalarType,
 };
 
@@ -86,6 +86,8 @@ struct FrameBuilder {
     held_results: HashMap<Reg, u32>,
     /// Where each such temporary is written: an owner from that instruction on.
     held_temps: Vec<(usize, Reg)>,
+    /// `inout` places inside a resource, whose `close` sees them as they were if the call fails.
+    closed_places: Vec<Place>,
     pattern_alternatives: HashMap<PatId, Reg>,
     loops: Vec<LoopContext>,
     /// Open scopes, innermost last, each with the slots live when it opened.

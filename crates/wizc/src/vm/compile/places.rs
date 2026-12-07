@@ -1,6 +1,8 @@
 use crate::ast::{ExprId, ExprKind};
+use crate::check::types::{Ty, display};
 use crate::check::{IndexKind, NameRes};
-use crate::vm::code::{Mode as OperandMode, Op, Operand, Proj, Reg, Root};
+use crate::numeric::IntKind;
+use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, Proj, Reg, Root};
 
 use super::walk::Continuation;
 use super::{At, Compiler};
@@ -50,6 +52,21 @@ impl<'checked> Compiler<'checked> {
         })
     }
 
+    /// Whether a resource holds the place, so its `close` sees the place if a call that took it fails.
+    pub(super) fn inside_resource(&self, expr: ExprId) -> bool {
+        let module = self.module();
+        let (_, steps) = self.projection_steps(expr);
+        steps
+            .into_iter()
+            .any(|step| match self.ast(module).expr(step).kind {
+                ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => self
+                    .checked
+                    .world
+                    .is_resource(&self.tables(module).expr_tys[&base]),
+                _ => unreachable!("path step is a field or an index"),
+            })
+    }
+
     pub(super) fn binding_place(&self, expr: ExprId) -> bool {
         let (root, steps) = self.projection_steps(expr);
         matches!(
@@ -64,6 +81,22 @@ impl<'checked> Compiler<'checked> {
     }
 
     pub(super) fn place_of(&mut self, expr: ExprId, next: Continuation<'checked, (Root, u32)>) {
+        let at = self.at_expr(expr);
+        self.guarded_place_of(
+            expr,
+            Box::new(move |this, (root, path, guards)| {
+                this.emit_slot_guards(root, &guards, at);
+                next(this, (root, path));
+            }),
+        );
+    }
+
+    /// The place, and the slot guards its domain hops need run before each access to it.
+    pub(super) fn guarded_place_of(
+        &mut self,
+        expr: ExprId,
+        next: Continuation<'checked, (Root, u32, Vec<SlotGuard>)>,
+    ) {
         let (cursor, steps) = self.projection_steps(expr);
         let root = match self
             .tables(self.module())
@@ -77,12 +110,114 @@ impl<'checked> Compiler<'checked> {
         };
         self.projections(
             steps.into_iter(),
-            Vec::new(),
-            Box::new(move |this, projs| {
+            (Vec::new(), Vec::new()),
+            Box::new(move |this, (projs, guards)| {
                 let path = this.intern_path(projs);
-                next(this, (root, path));
+                next(this, (root, path, guards));
             }),
         );
+    }
+
+    /// How `a[h]` reaches a slot of the domain kind `kind` names: the path to the arena, and
+    /// whether the index is a link ([ADR-0206]).
+    pub(super) fn domain_hop(&self, kind: IndexKind) -> Option<(Vec<Proj>, bool)> {
+        let domains = self.checked.world.domains?;
+        match kind {
+            IndexKind::Slot => Some((Vec::new(), false)),
+            IndexKind::Node => Some((vec![Proj::Field(domains.nodes)], false)),
+            IndexKind::Link => Some((vec![Proj::Field(domains.links)], true)),
+            IndexKind::ListIndex | IndexKind::ListSlice | IndexKind::MapKey => None,
+        }
+    }
+
+    /// The guard that finds the slot `handle` names in the arena at `domain`, which `base` wrote,
+    /// and the path through that slot's value.
+    pub(super) fn slot_guard(
+        &mut self,
+        base: ExprId,
+        mut domain: Vec<Proj>,
+        handle: Reg,
+        link: bool,
+    ) -> (SlotGuard, Vec<Proj>) {
+        let domains = self
+            .checked
+            .world
+            .domains
+            .expect("a domain index was checked against the prelude's domains");
+        let module = self.module();
+        let slot = self.temp();
+        self.declare_value(slot, module, &Ty::Int);
+        let span = self.ast(module).expr(base).span;
+        let unit = &self.units[module.0 as usize - crate::check::world::STD_MODULES];
+        let written = unit
+            .source
+            .get(span.start as usize..span.end as usize)
+            .expect("a span lies in its module's source");
+        let ty = &self.tables(module).expr_tys[&base];
+        let place = format!("{written}: {}", display(ty, &self.checked.world));
+        let guard = SlotGuard {
+            domain: domain.clone(),
+            handle,
+            slot,
+            link,
+            place,
+        };
+        // The payload of a live slot's `Some`.
+        domain.extend([
+            Proj::Field(domains.values),
+            Proj::Index(slot),
+            Proj::Field(0),
+        ]);
+        (guard, domain)
+    }
+
+    /// Finds each guard's slot in its domain as it is now, or panics with the stale handle.
+    pub(super) fn emit_slot_guards(&mut self, root: Root, guards: &[SlotGuard], at: At) {
+        let module = self.module();
+        for guard in guards {
+            let domains = self
+                .checked
+                .world
+                .domains
+                .expect("a slot guard comes from the prelude's domains");
+            let mark = self.mark();
+            let window = self.temps(4);
+            let mut tag = guard.domain.clone();
+            tag.push(Proj::Field(domains.tag));
+            let tag = self.intern_path(tag);
+            let mut marks = guard.domain.clone();
+            marks.push(Proj::Field(domains.marks));
+            let marks = self.intern_path(marks);
+            self.declare_value(window, module, &Ty::Fixed(IntKind::U32));
+            self.emit(
+                Op::Load(window, Operand::at(root, tag, OperandMode::Copy)),
+                at,
+            );
+            self.declare_value(window + 1, module, &Ty::List(Box::new(Ty::Int)));
+            self.emit(
+                Op::Load(window + 1, Operand::at(root, marks, OperandMode::Copy)),
+                at,
+            );
+            self.copy_ownership(window + 2, guard.handle);
+            self.emit(
+                Op::Assign(window + 2, Operand::local(guard.handle, OperandMode::Copy)),
+                at,
+            );
+            self.declare_value(window + 3, module, &Ty::Str);
+            let place = self.program.intern_string(&guard.place);
+            self.emit(Op::Str(window + 3, place), at);
+            let locate = if guard.link {
+                domains.link_slot_of
+            } else {
+                domains.slot_of
+            };
+            self.emit_pending(
+                Op::Call(guard.slot, Callee::Fn(locate), window, 4, 0),
+                at,
+                &[],
+            );
+            self.release(mark);
+        }
     }
 
     pub(super) fn flatten_tuple_targets(&self, targets: &[ExprId]) -> Vec<(ExprId, Vec<Proj>)> {
@@ -133,8 +268,8 @@ impl<'checked> Compiler<'checked> {
     fn projections(
         &mut self,
         mut steps: std::vec::IntoIter<ExprId>,
-        mut projs: Vec<Proj>,
-        next: Continuation<'checked, Vec<Proj>>,
+        (mut projs, mut guards): (Vec<Proj>, Vec<SlotGuard>),
+        next: Continuation<'checked, (Vec<Proj>, Vec<SlotGuard>)>,
     ) {
         let module = self.module();
         for step in steps.by_ref() {
@@ -142,21 +277,43 @@ impl<'checked> Compiler<'checked> {
                 ExprKind::Field { .. } => {
                     projs.push(Proj::Field(self.tables(module).field_resolutions[&step]));
                 }
-                ExprKind::Index { index, .. } => {
+                ExprKind::Index { base, index } => {
                     let kind = self.tables(module).index_kind[&step];
+                    let hop = self.domain_hop(kind);
                     self.after_temp(index, move |this, index| {
-                        projs.push(match kind {
-                            IndexKind::ListIndex => Proj::Index(index),
-                            IndexKind::MapKey => Proj::Key(index),
-                            IndexKind::ListSlice => Proj::Slice(index),
-                        });
-                        this.projections(steps, projs, next);
+                        if let Some((prefix, link)) = hop {
+                            projs.extend(prefix);
+                            let (guard, path) = this.slot_guard(base, projs, index, link);
+                            guards.push(guard);
+                            projs = path;
+                        } else {
+                            projs.push(match kind {
+                                IndexKind::ListIndex => Proj::Index(index),
+                                IndexKind::MapKey => Proj::Key(index),
+                                IndexKind::ListSlice => Proj::Slice(index),
+                                IndexKind::Slot | IndexKind::Node | IndexKind::Link => {
+                                    unreachable!("a domain index is a hop")
+                                }
+                            });
+                        }
+                        this.projections(steps, (projs, guards), next);
                     });
                     return;
                 }
                 _ => unreachable!("path step is a field or an index"),
             }
         }
-        self.defer(move |this| next(this, projs));
+        self.defer(move |this| next(this, (projs, guards)));
     }
+}
+
+/// A domain hop of a place: the handle in `handle` names `slot` of the arena at `domain` once the
+/// guard runs, and `place` is the text a stale handle's panic names.
+#[derive(Clone)]
+pub(super) struct SlotGuard {
+    domain: Vec<Proj>,
+    handle: Reg,
+    slot: Reg,
+    link: bool,
+    place: String,
 }

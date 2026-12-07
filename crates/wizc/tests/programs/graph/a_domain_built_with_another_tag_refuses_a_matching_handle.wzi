@@ -1,0 +1,25 @@
+// run
+fn read(names: Arena<String>, at: Handle<String>) -> String {
+    names[at]
+}
+
+fn main() uses io {
+    var before = Arena<String>(tag: 1)
+    let entry = before.insert("main")
+    var after = Arena<String>(tag: 2)
+    let _ = after.insert("helper")
+    print("{before[entry]} {after.contains(entry)} {after.get(entry)}")
+
+    var untagged = Arena<String>()
+    let other = untagged.insert("x")
+    var unrelated = Arena<String>()
+    let _ = unrelated.insert("y")
+    print(unrelated[other])
+
+    match supervise {
+        read(after, entry)
+    } {
+        Ok(name) => print(name)
+        Err(fault) => print(fault.message())
+    }
+}

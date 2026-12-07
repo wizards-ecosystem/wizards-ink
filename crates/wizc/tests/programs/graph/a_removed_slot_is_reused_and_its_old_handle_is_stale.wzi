@@ -1,0 +1,25 @@
+// run
+fn read(names: Arena<String>, at: Handle<String>) -> String {
+    names[at]
+}
+
+fn main() uses io {
+    var names = Arena<String>()
+    let old = names.insert("temp")
+    let _ = names.remove(old)
+    let fresh = names.insert("next")
+    print("{old} {fresh}")
+    print("{names.contains(old)} {names.get(old)} {names[fresh]}")
+    match supervise {
+        read(names, old)
+    } {
+        Ok(name) => print(name)
+        Err(fault) => print(fault.message())
+    }
+    let beyond = names.insert("last")
+    let _ = names.remove(beyond)
+    let _ = names.remove(fresh)
+    print("{names.len()} {names.handles()}")
+    let again = names.insert("again")
+    print("{again} {names}")
+}

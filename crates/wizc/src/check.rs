@@ -360,6 +360,18 @@ pub enum IndexKind {
     /// A range of a list or a `Bytes`.
     ListSlice,
     MapKey,
+    /// A slot of an `Arena`, named by a `Handle` ([ADR-0206]).
+    Slot,
+    /// A node of a `Graph`, named by a `Handle`.
+    Node,
+    /// A link's payload in a `Graph`, named by a `Link`.
+    Link,
+}
+
+impl IndexKind {
+    pub fn is_domain(self) -> bool {
+        matches!(self, Self::Slot | Self::Node | Self::Link)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -964,6 +976,8 @@ fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, b
         (Ty::List(_) | Ty::Bytes, IndexKind::ListSlice) => Some((base, false)),
         (Ty::Bytes, IndexKind::ListIndex) => Some((&BYTE, false)),
         (Ty::Map(_, value), IndexKind::MapKey) => Some((value, true)),
+        (Ty::Struct(_, args), IndexKind::Slot | IndexKind::Node) => Some((args.first()?, false)),
+        (Ty::Struct(_, args), IndexKind::Link) => Some((args.get(1)?, false)),
         _ => None,
     }
 }
@@ -1168,6 +1182,7 @@ fn outlined(
     register_modules(budget, &mut world, modules, &mut slots)?;
     // Signature lowering reads the prelude's interfaces before its functions are published.
     world.prelude_module = Some(slots.ids.as_slice()[standard.prelude]);
+    world.seal_domains_in(budget, slots.ids.as_slice()[standard.prelude])?;
     resolve_imports(budget, &mut world, modules, &mut slots)?;
     Ok((world, slots))
 }

@@ -281,7 +281,7 @@ fn answer_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerErr
 }
 
 fn work_needed(modules: &[ModuleData]) -> u64 {
-    let (mut low, mut high) = (0u64, 1 << 22);
+    let (mut low, mut high) = (0u64, 1 << 24);
     assert!(
         answer_under(modules, high).is_ok(),
         "a generated program checks within the search range"

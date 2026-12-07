@@ -93,6 +93,10 @@ pub struct RuntimeCounters {
     /// Values retired with no heap task to defer to, outside the per-turn bound. Zero on a path is
     /// the only proof that path avoids this drain.
     pub unbudgeted_drained: u64,
+    /// `Arena` values released by their last owner, a `Graph`'s two included ([ADR-0206]).
+    pub domains_retired: u64,
+    /// Slots of released arenas whose slot table entered the drain with them.
+    pub domain_slots_reclaimed: u64,
     /// Values cleanup looked inside to find the resources an abandoned value holds.
     pub cleanup_visits: u64,
     /// Bytecode the VM dispatched, flushed when each machine drops; native code dispatches none.
@@ -296,6 +300,8 @@ struct Engine {
     /// closes their linear parts before executing further ([ADR-0132]).
     retired: Vec<Value>,
     machines: u32,
+    /// Where the running program's `Arena` keeps its slots, so its release counts as a domain's.
+    domain: Option<DomainLayout>,
     live: u64,
     counters: RuntimeCounters,
     /// Elements each copy-on-write separation copied since a watch last took them.
@@ -343,9 +349,19 @@ impl Engine {
 /// The mark of a running machine, so identities that retire meanwhile hand it what they own.
 pub(crate) struct RunningMachine(PhantomData<Rc<()>>);
 
+/// An `Arena`'s struct id and the field that holds its slots ([ADR-0206]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct DomainLayout {
+    pub(crate) arena: u32,
+    pub(crate) values: usize,
+}
+
 impl RunningMachine {
-    pub(crate) fn new() -> Self {
-        let _ = engine(|engine| engine.machines += 1);
+    pub(crate) fn new(domain: Option<DomainLayout>) -> Self {
+        let _ = engine(|engine| {
+            engine.machines += 1;
+            engine.domain = domain;
+        });
         Self(PhantomData)
     }
 }
@@ -1196,8 +1212,10 @@ impl Block {
         if !release_word(&this.header().word) {
             return;
         }
+        let start = work.len();
         // SAFETY: the final release leaves exclusive ownership of every field.
         unsafe { take_fields(this.ptr, work) };
+        count_released_domain(this.header(), &work[start..]);
         retire_block(this.ptr);
     }
 
@@ -1244,6 +1262,7 @@ impl Drop for Block {
         let mut work = Vec::new();
         // SAFETY: the final release leaves exclusive ownership of every field.
         unsafe { take_fields(self.ptr, &mut work) };
+        count_released_domain(self.header(), &work);
         retire_block(self.ptr);
         super::value::drain_values(work);
     }
@@ -1611,6 +1630,25 @@ unsafe fn drop_value<T>(ptr: NonNull<u8>) {
     // SAFETY: callers use this function only for an initialized block tagged and
     // allocated as `Node<T>`, under the pool's exclusive ownership.
     unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
+}
+
+/// A released `Arena` retires one domain, and its slots are reclaimed with it unless another copy
+/// still holds them.
+fn count_released_domain(header: &BlockHeader, fields: &[Value]) {
+    if header.kind != BLOCK_STRUCT || !tracking() {
+        return;
+    }
+    let _ = engine(|engine| {
+        let Some(domain) = engine.domain.filter(|domain| domain.arena == header.id) else {
+            return;
+        };
+        engine.counters.domains_retired += 1;
+        if let Some(Value::List(slots)) = fields.get(domain.values)
+            && slots.is_unique()
+        {
+            engine.counters.domain_slots_reclaimed += slots.len() as u64;
+        }
+    });
 }
 
 fn count(record: impl FnOnce(&mut RuntimeCounters)) {

@@ -8,6 +8,8 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | Scope | Name | Signature | Implementation | Authority | Behavior |
 | --- | --- | --- | --- | --- | --- |
 | `prelude` | `%test_root` | `fn %test_root() -> Caps` | primitive | none | none |
+| `prelude` | `Arena` | `pub opaque type Arena<T>` | type | none | none |
+| `prelude` | `ArenaSnapshot` | `type ArenaSnapshot<T>` | type | none | none |
 | `prelude` | `Bool` | `type Bool` | type | none | none |
 | `prelude` | `Byte` | `type Byte = Uint8` | type | none | none |
 | `prelude` | `Bytes` | `fn Bytes() -> Bytes` | primitive | none | none |
@@ -44,6 +46,9 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `Float64` | `fn Float64(Float) -> Float64` | primitive | none | none |
 | `prelude` | `Float64` | `fn Float64(Float32) -> Float64` | primitive | none | none |
 | `prelude` | `Float64` | `type Float64` | type | none | none |
+| `prelude` | `Graph` | `pub opaque type Graph<N, E>` | type | none | none |
+| `prelude` | `GraphSnapshot` | `type GraphSnapshot<N, E>` | type | none | none |
+| `prelude` | `Handle` | `pub opaque type Handle<T>` | type | none | none |
 | `prelude` | `Heap` | `fn Heap<T: Ord>() -> Heap<T>` | primitive | none | none |
 | `prelude` | `Heap` | `type Heap<T: Ord>` | type | none | none |
 | `prelude` | `Int` | `fn Int(Float) -> Int` | primitive | none | none |
@@ -103,6 +108,8 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `Int8` | `fn Int8(Uint8) -> Int8` | primitive | none | none |
 | `prelude` | `Int8` | `type Int8` | type | none | none |
 | `prelude` | `Iterator` | `interface Iterator<Item> { fn next(inout Self) -> Option<Item> }` | interface | none | none |
+| `prelude` | `Link` | `pub opaque type Link<N, E>` | type | none | none |
+| `prelude` | `LinkSnapshot` | `type LinkSnapshot<E>` | type | none | none |
 | `prelude` | `List` | `fn List<resource T>() -> List<T>` | primitive | none | none |
 | `prelude` | `List` | `type List<T>` | type | none | none |
 | `prelude` | `Map` | `fn Map<T: Hash, resource U>() -> Map<T, U>` | primitive | none | none |
@@ -118,6 +125,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `Secret` | `pub opaque type Secret` | type | none | none |
 | `prelude` | `Set` | `fn Set<T: Hash>() -> Set<T>` | primitive | none | none |
 | `prelude` | `Set` | `type Set<T: Hash>` | type | none | none |
+| `prelude` | `SlotSnapshot` | `type SlotSnapshot<T>` | type | none | none |
 | `prelude` | `Some` | `fn Some<resource T>(T) -> Option<T>` | variant | none | none |
 | `prelude` | `Stride` | `pub opaque type Stride` | type | none | none |
 | `prelude` | `String` | `type String` | type | none | none |
@@ -185,6 +193,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `abs` | `fn abs(Int32) -> Int32` | primitive | none | none |
 | `prelude` | `abs` | `fn abs(Int8) -> Int8` | primitive | none | none |
 | `prelude` | `add` | `fn add<T: Hash>(inout Set<T>, T) -> ()` | primitive | none | none |
+| `prelude` | `add_node` | `fn add_node<resource N, resource E>(inout Graph<N, E>, N) -> Handle<N>` | Wizzy | none | forwards cleanup N + E |
 | `prelude` | `all` | `fn all<T>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback |
 | `prelude` | `any` | `fn any<T>(List<T>, fn(T) -> Bool) -> Bool` | Wizzy | none | forwards callback |
 | `prelude` | `back` | `fn back<T>(Deque<T>) -> Option<T>` | primitive | none | none |
@@ -395,10 +404,14 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `component_instantiate` | `fn component_instantiate<resource T>(T) -> Int` | primitive | none | state, nonportable |
 | `prelude` | `concat` | `fn concat(Bytes, Bytes) -> Bytes` | primitive | none | none |
 | `prelude` | `concat` | `fn concat<resource T>(List<T>, List<T>) -> List<T>` | primitive | none | none |
+| `prelude` | `connect` | `fn connect<resource N, resource E>(inout Graph<N, E>, Handle<N>, Handle<N>, E) -> Link<N, E>` | Wizzy | none | forwards cleanup N + E |
 | `prelude` | `contains` | `fn contains(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `contains` | `fn contains<T: Eq>(List<T>, T) -> Bool` | primitive | none | none |
 | `prelude` | `contains` | `fn contains<T: Hash>(Set<T>, T) -> Bool` | primitive | none | none |
+| `prelude` | `contains` | `fn contains<resource T>(read Arena<T>, Handle<T>) -> Bool` | Wizzy | none | none |
 | `prelude` | `contains_key` | `fn contains_key<T: Hash, resource U>(read Map<T, U>, T) -> Bool` | primitive | none | none |
+| `prelude` | `contains_link` | `fn contains_link<resource N, resource E>(read Graph<N, E>, Link<N, E>) -> Bool` | Wizzy | none | none |
+| `prelude` | `contains_node` | `fn contains_node<resource N, resource E>(read Graph<N, E>, Handle<N>) -> Bool` | Wizzy | none | none |
 | `prelude` | `count` | `fn count<T>(List<T>, fn(T) -> Bool) -> Int` | Wizzy | none | forwards callback |
 | `prelude` | `count_ones` | `fn count_ones(Int) -> Int` | primitive | none | none |
 | `prelude` | `count_ones` | `fn count_ones(Int128) -> Int` | primitive | none | none |
@@ -421,6 +434,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `delegate` | `fn delegate(Source) -> Delegated<Source>` | primitive | none | none |
 | `prelude` | `delegate` | `fn delegate(Vars) -> Delegated<Vars>` | primitive | none | none |
 | `prelude` | `difference` | `fn difference<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
+| `prelude` | `disconnect` | `fn disconnect<resource N, resource E>(inout Graph<N, E>, Link<N, E>) -> Option<E>` | Wizzy | none | forwards cleanup N + E |
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate |
@@ -431,9 +445,13 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `first_entry` | `fn first_entry<T: Hash, U>(Map<T, U>) -> Option<(T, U)>` | primitive | none | none |
 | `prelude` | `front` | `fn front<T>(Deque<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `get` | `fn get(Bytes, Int) -> Option<Uint8>` | primitive | none | none |
+| `prelude` | `get` | `fn get<T>(Arena<T>, Handle<T>) -> Option<T>` | Wizzy | none | none |
 | `prelude` | `get` | `fn get<T>(List<T>, Int) -> Option<T>` | primitive | none | none |
+| `prelude` | `handles` | `fn handles<resource T>(read Arena<T>) -> List<Handle<T>>` | Wizzy | none | none |
+| `prelude` | `incoming` | `fn incoming<resource N, resource E>(read Graph<N, E>, Handle<N>) -> List<Link<N, E>>` | Wizzy | none | none |
 | `prelude` | `index_of` | `fn index_of<T: Eq>(List<T>, T) -> Option<Int>` | primitive | none | none |
 | `prelude` | `inner` | `fn inner<T>(Desc<T>) -> T` | Wizzy | none | none |
+| `prelude` | `insert` | `fn insert<resource T>(inout Arena<T>, T) -> Handle<T>` | Wizzy | none | forwards cleanup T |
 | `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash, V>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
 | `prelude` | `insertion_point` | `fn insertion_point<T: Ord>(List<T>, T) -> Int` | primitive | none | none |
 | `prelude` | `intersect` | `fn intersect<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
@@ -455,9 +473,13 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `len` | `fn len<T: Hash, resource U>(read Map<T, U>) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len<T: Hash>(Set<T>) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len<resource T>(Heap<T>) -> Int` | primitive | none | forwards cleanup T |
+| `prelude` | `len` | `fn len<resource T>(read Arena<T>) -> Int` | Wizzy | none | none |
 | `prelude` | `len` | `fn len<resource T>(read Deque<T>) -> Int` | primitive | none | none |
 | `prelude` | `len` | `fn len<resource T>(read List<T>) -> Int` | primitive | none | none |
 | `prelude` | `lines` | `fn lines(String) -> List<String>` | primitive | none | none |
+| `prelude` | `link` | `fn link<resource N, E>(read Graph<N, E>, Link<N, E>) -> Option<E>` | Wizzy | none | none |
+| `prelude` | `link_count` | `fn link_count<resource N, resource E>(read Graph<N, E>) -> Int` | Wizzy | none | none |
+| `prelude` | `links` | `fn links<resource N, resource E>(read Graph<N, E>) -> List<Link<N, E>>` | Wizzy | none | none |
 | `prelude` | `map` | `fn map<T, resource U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `map` | `fn map<resource T, resource U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T |
 | `prelude` | `map` | `fn map<resource U>(Range, fn(Int) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
@@ -488,6 +510,10 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `min` | `fn min<T: Ord>(List<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `native_call` | `fn native_call<resource T, resource U>(T) -> U` | primitive | none | state, nonportable |
 | `prelude` | `native_twin` | `fn native_twin<resource T>(T) -> Bool` | primitive | none | state, nonportable |
+| `prelude` | `node` | `fn node<N, resource E>(read Graph<N, E>, Handle<N>) -> Option<N>` | Wizzy | none | none |
+| `prelude` | `node_count` | `fn node_count<resource N, resource E>(read Graph<N, E>) -> Int` | Wizzy | none | none |
+| `prelude` | `nodes` | `fn nodes<resource N, resource E>(read Graph<N, E>) -> List<Handle<N>>` | Wizzy | none | none |
+| `prelude` | `outgoing` | `fn outgoing<resource N, resource E>(read Graph<N, E>, Handle<N>) -> List<Link<N, E>>` | Wizzy | none | none |
 | `prelude` | `panic` | `fn panic(String) -> Never` | primitive | none | none |
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | none | none |
 | `prelude` | `parse_int` | `fn parse_int(String) -> Result<Int, ParseError>` | primitive | none | none |
@@ -519,12 +545,16 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
+| `prelude` | `remove` | `fn remove<resource T>(inout Arena<T>, Handle<T>) -> Option<T>` | Wizzy | none | forwards cleanup T |
 | `prelude` | `remove` | `fn remove<resource T>(inout List<T>, Int) -> T` | Wizzy | none | forwards cleanup T |
+| `prelude` | `remove_node` | `fn remove_node<resource N, resource E>(inout Graph<N, E>, Handle<N>) -> Option<(N, List<E>)>` | Wizzy | none | forwards cleanup N + E |
 | `prelude` | `repeat` | `fn repeat(String, Int) -> String` | primitive | none | none |
 | `prelude` | `replace` | `fn replace(String, String, String) -> String` | primitive | none | none |
 | `prelude` | `report` | `fn report(Fault) -> String` | primitive | none | none |
 | `prelude` | `restart` | `fn restart(Int) -> Restart` | Wizzy | none | none |
 | `prelude` | `restarts` | `fn restarts(Fault) -> Int` | primitive | none | none |
+| `prelude` | `restore` | `fn restore<N, E>(GraphSnapshot<N, E>) -> Result<Graph<N, E>, String>` | Wizzy | none | none |
+| `prelude` | `restore` | `fn restore<T>(ArenaSnapshot<T>) -> Result<Arena<T>, String>` | Wizzy | none | none |
 | `prelude` | `reversed` | `fn reversed(Range) -> Stride` | Wizzy | none | none |
 | `prelude` | `reversed` | `fn reversed<T>(List<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `revocable` | `fn revocable(Dir) -> (Dir, Revoker)` | primitive | none | state |
@@ -532,9 +562,12 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `send` | `fn send<resource T>(Channel<T>, T) -> ()` | primitive | none | state, suspend, forwards cleanup T |
 | `prelude` | `site` | `fn site(Fault) -> String` | primitive | none | none |
 | `prelude` | `slice` | `fn slice(String, Range) -> String` | primitive | none | none |
+| `prelude` | `snapshot` | `fn snapshot<N, E>(Graph<N, E>) -> GraphSnapshot<N, E>` | Wizzy | none | none |
+| `prelude` | `snapshot` | `fn snapshot<T>(Arena<T>) -> ArenaSnapshot<T>` | Wizzy | none | none |
 | `prelude` | `sort` | `fn sort<T: Ord>(inout List<T>) -> ()` | primitive | none | none |
 | `prelude` | `sort_by_key` | `fn sort_by_key<T, K: Ord>(inout List<T>, fn(T) -> K) -> ()` | Wizzy | none | forwards callback |
 | `prelude` | `sorted` | `fn sorted<T: Ord>(List<T>) -> List<T>` | primitive | none | none |
+| `prelude` | `source` | `fn source<resource N, resource E>(read Graph<N, E>, Link<N, E>) -> Handle<N>` | Wizzy | none | none |
 | `prelude` | `split` | `fn split(String, String) -> List<String>` | primitive | none | none |
 | `prelude` | `sqrt` | `fn sqrt(Float) -> Float` | primitive | none | none |
 | `prelude` | `starts_with` | `fn starts_with(String, String) -> Bool` | primitive | none | none |
@@ -542,6 +575,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `summary` | `fn summary(Fault) -> String` | primitive | none | none |
 | `prelude` | `suppressed` | `fn suppressed(Fault) -> List<Fault>` | primitive | none | none |
 | `prelude` | `swap` | `fn swap<resource T>(inout List<T>, Int, Int) -> ()` | primitive | none | none |
+| `prelude` | `target` | `fn target<resource N, resource E>(read Graph<N, E>, Link<N, E>) -> Handle<N>` | Wizzy | none | none |
 | `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none |
 | `prelude` | `to_list` | `fn to_list<T: Hash>(Set<T>) -> List<T>` | Wizzy | none | none |

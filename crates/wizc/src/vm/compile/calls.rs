@@ -671,6 +671,9 @@ impl<'checked> Compiler<'checked> {
         (root, path): (Root, u32),
         place: ExprId,
     ) {
+        if self.inside_resource(place) {
+            self.frame_mut().closed_places.push(Place { root, path });
+        }
         state.filled[param as usize] = true;
         let fact = state
             .resolution

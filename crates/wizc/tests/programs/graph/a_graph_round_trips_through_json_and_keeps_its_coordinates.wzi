@@ -1,0 +1,60 @@
+// run
+import std.json
+
+fn load(text: String) -> Result<Graph<String, Int>, String> {
+    let parsed: Result<GraphSnapshot<String, Int>, json.Error> = json.parse(text)
+    match parsed {
+        Ok(saved) => saved.restore()
+        Err(problem) => Err(json.message(problem))
+    }
+}
+
+fn main() uses io {
+    var roads = Graph<String, Int>(tag: 4)
+    let home = roads.add_node("home")
+    let shop = roads.add_node("shop")
+    let park = roads.add_node("park")
+    let _ = roads.connect(home, shop, 3)
+    let detour = roads.connect(shop, park, 7)
+    let _ = roads.connect(park, home, 5)
+    let _ = roads.disconnect(detour)
+    let _ = roads.remove_node(park)
+    let text = json.write(roads.snapshot())
+    print(text)
+    print("{roads}")
+    match load(text) {
+        Ok(back) => {
+            print(
+                "{back == roads} {back[home]} {back.contains_node(park)} {back.outgoing(home).len()}",
+            )
+            var grown = back
+            let lake = grown.add_node("lake")
+            print("{lake} {grown.node_count()} {grown.link_count()}")
+        }
+        Err(problem) => print(problem)
+    }
+    let broken: GraphSnapshot<String, Int> = GraphSnapshot(
+        tag: 0,
+        nodes: [SlotSnapshot(generation: 1, value: None)],
+        links: [],
+    )
+    match broken.restore() {
+        Ok(_) => print("restored")
+        Err(problem) => print(problem)
+    }
+    let dangling = LinkSnapshot(
+        generation: 1,
+        value: Some(2),
+        source: Some(0),
+        target: Some(1),
+    )
+    let named = SlotSnapshot(generation: 1, value: Some("only"))
+    match GraphSnapshot(tag: 0, nodes: [named], links: [dangling]).restore() {
+        Ok(_) => print("restored")
+        Err(problem) => print(problem)
+    }
+    match load("{{\"tag\":0,\"nodes\":[{{\"generation\":-1}}],\"links\":[]}}") {
+        Ok(_) => print("restored")
+        Err(problem) => print(problem)
+    }
+}

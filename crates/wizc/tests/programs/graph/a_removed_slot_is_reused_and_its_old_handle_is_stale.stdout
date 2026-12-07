@@ -1,0 +1,5 @@
+Handle(tag: 0, slot: 0, generation: 1) Handle(tag: 0, slot: 0, generation: 2)
+false None next
+stale handle Handle(tag: 0, slot: 0, generation: 1) into names: Arena<String>: slot 0 is at generation 2
+0 []
+Handle(tag: 0, slot: 0, generation: 3) Arena(tag: 0, [0@3: "again", 1@2: vacant])

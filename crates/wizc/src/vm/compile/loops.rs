@@ -1,8 +1,8 @@
 use crate::ast::{self, ExprId, ExprKind, PatId, Site};
 use crate::check::CallTarget;
-use crate::check::types::Ty;
+use crate::check::types::{FnId, Ty};
 use crate::check::world::CleanupHold;
-use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
 use super::{At, Compiler, LoopContext, LoopLimit};
 
@@ -49,6 +49,15 @@ impl Compiler<'_> {
             self.tables(module).expr_tys.get(&iterable),
             Some(Ty::Struct(id, _)) if Some(*id) == self.checked.world.stride()
         );
+        let domain = match (
+            self.tables(module).expr_tys.get(&iterable),
+            self.checked.world.domains,
+        ) {
+            (Some(Ty::Struct(id, _)), Some(domains)) if *id == domains.arena => {
+                Some(domains.entries)
+            }
+            _ => None,
+        };
         // Only tombstoned containers have positions the cursor steps past ([ADR-0095], [ADR-0097]).
         let tombstoned = matches!(
             self.tables(module).expr_tys.get(&iterable),
@@ -82,6 +91,8 @@ impl Compiler<'_> {
             self.for_literal_descent(window, for_loop);
         } else if stride {
             self.for_stride_value(iterable, for_loop);
+        } else if let Some(entries) = domain {
+            self.for_domain(iterable, entries, for_loop);
         } else if !range {
             self.after_expr(iterable, collection, move |this| {
                 this.emit(Op::Int(index, 0), at);
@@ -298,6 +309,28 @@ impl Compiler<'_> {
                 };
                 this.enter_for_body(for_loop, LoopLimit::Descending, vec![exit]);
             });
+        });
+    }
+
+    /// A domain's loop walks its live entries, which `entries` moves out of it into the loop's slot.
+    fn for_domain(&mut self, iterable: ExprId, entries: FnId, for_loop: ForLoop) {
+        let ForLoop {
+            index,
+            limit,
+            collection,
+            site,
+            ..
+        } = for_loop;
+        let at = self.at(site);
+        self.after_temp(iterable, move |this, domain| {
+            this.emit_pending(
+                Op::Call(collection, Callee::Fn(entries), domain, 1, 0),
+                at,
+                &[],
+            );
+            this.emit(Op::Int(index, 0), at);
+            this.emit(Op::IterLen(limit, collection), at);
+            this.enter_for_body(for_loop, LoopLimit::Exclusive, Vec::new());
         });
     }
 

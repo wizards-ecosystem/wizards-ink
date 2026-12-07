@@ -1,0 +1,41 @@
+// run
+fn main() uses io {
+    let count = 40000
+    var tree = Graph<Int, Bool>()
+    var nodes = List<Handle<Int>>()
+    for value in 0..count {
+        nodes.push(tree.add_node(value))
+    }
+    for child in 1..count {
+        let parent = nodes[(child - 1) / 2]
+        let _ = tree.connect(parent, nodes[child], true)
+        let _ = tree.connect(nodes[child], parent, false)
+    }
+    var seen = Set<Handle<Int>>()
+    var stack = [nodes[0]]
+    var total = 0
+    while let Some(at) = stack.pop() {
+        if seen.contains(at) {
+            continue
+        }
+        seen.add(at)
+        total += tree[at]
+        for link in tree.outgoing(at) {
+            let next = tree.target(link)
+            if !seen.contains(next) {
+                stack.push(next)
+            }
+        }
+    }
+    var depth = 0
+    var cursor = nodes[count - 1]
+    while cursor != nodes[0] {
+        for link in tree.outgoing(cursor) {
+            if !tree[link] {
+                cursor = tree.target(link)
+            }
+        }
+        depth += 1
+    }
+    print("{seen.len()} {total} {tree.link_count()} {depth}")
+}

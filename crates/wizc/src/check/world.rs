@@ -112,6 +112,8 @@ pub struct World {
     pub stride: Option<StructId>,
     pub restart: Option<StructId>,
     pub range_reversal: Option<FnId>,
+    /// The prelude's graph domains ([ADR-0206]), which the compiler constructs, indexes and iterates.
+    pub domains: Option<Domains>,
     /// The packages the program's modules belong to; `None` for modules that carry no package graph.
     pub packages: Option<std::sync::Arc<crate::package::Packages>>,
     pub range: StructId,
@@ -740,6 +742,43 @@ pub enum CleanupHold {
     None,
     Tested,
     Lexical,
+}
+
+/// The prelude's `Handle`, `Link`, `Arena` and `Graph`, with the parts of their representation the
+/// compiler reaches: `a[h]` is the slot `values[s]` once `slot_of` has found `s` in the domain's
+/// `tag` and `marks`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Domains {
+    pub handle: StructId,
+    pub link: StructId,
+    pub arena: StructId,
+    pub graph: StructId,
+    pub arena_new: FnId,
+    pub graph_new: FnId,
+    pub slot_of: FnId,
+    pub link_slot_of: FnId,
+    pub entries: FnId,
+    pub tag: u32,
+    pub marks: u32,
+    pub values: u32,
+    pub nodes: u32,
+    pub links: u32,
+}
+
+impl Domains {
+    pub fn constructor(&self, id: StructId) -> Option<FnId> {
+        if id == self.arena {
+            Some(self.arena_new)
+        } else if id == self.graph {
+            Some(self.graph_new)
+        } else {
+            None
+        }
+    }
+
+    pub fn constructs(&self, id: FnId) -> bool {
+        id == self.arena_new || id == self.graph_new
+    }
 }
 
 #[derive(Debug)]

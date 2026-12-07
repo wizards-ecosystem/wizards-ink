@@ -12,7 +12,7 @@ use crate::interp::ExecutionError;
 use crate::vm::code::Program;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
-pub const FORMAT_VERSION: u32 = 5;
+pub const FORMAT_VERSION: u32 = 6;
 /// The language level the image's sources were checked at; empty is the first level.
 pub const FIRST_LEVEL: &str = "";
 

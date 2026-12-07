@@ -183,7 +183,7 @@ struct RetainedRegisters<'body> {
     /// A binding held to its block's end leaves its register only by its `Cleanup` or `Release`.
     cleanup_slots: Vec<Reg>,
     borrowed_roots: Vec<Reg>,
-    borrowed_values: Vec<bool>,
+    borrowed_values: Vec<Vec<Root>>,
 }
 
 impl RetainedRegisters<'_> {
@@ -195,7 +195,7 @@ impl RetainedRegisters<'_> {
         (!live[src as usize]
             && shadow_in(self.shadows, src).is_none()
             && src >= self.params
-            && (path == 0 || !self.borrowed_values[src as usize])
+            && (path == 0 || self.borrowed_values[src as usize].is_empty())
             && !self.cells.contains(&src)
             && !self.cleanup_slots.contains(&src)
             && !self.borrowed_roots.contains(&src))
@@ -204,7 +204,6 @@ impl RetainedRegisters<'_> {
 }
 
 pub(super) fn optimize(program: &mut Program) {
-    strengthen_inout_seating(program);
     let borrowable = borrowable_params(program);
     let load_classes: Vec<_> = program
         .bodies
@@ -249,13 +248,16 @@ fn borrowed_roots(code: &[Op]) -> impl Iterator<Item = Reg> {
     })
 }
 
-fn borrowed_values(code: &[Op], registers: usize) -> Vec<bool> {
-    let mut borrowed_values = vec![false; registers];
+/// Per register, the roots it holds a borrow of, followed through moves.
+fn borrowed_values(code: &[Op], registers: usize) -> Vec<Vec<Root>> {
+    let mut borrowed_values = vec![Vec::new(); registers];
     let mut transfers = vec![Vec::new(); registers];
     let mut pending_borrows = Vec::new();
     for op in code {
         match *op {
-            Op::Load(dst, operand!(_, _, OperandMode::Borrow)) => pending_borrows.push(dst),
+            Op::Load(dst, operand!(root, _, OperandMode::Borrow)) => {
+                pending_borrows.push((dst, root));
+            }
             Op::Assign(dst, local_operand!(src, _))
             | Op::Load(dst, local_operand!(src, OperandMode::Move))
             | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
@@ -264,11 +266,13 @@ fn borrowed_values(code: &[Op], registers: usize) -> Vec<bool> {
             _ => {}
         }
     }
-    while let Some(reg) = pending_borrows.pop() {
-        if std::mem::replace(&mut borrowed_values[reg as usize], true) {
+    while let Some((reg, root)) = pending_borrows.pop() {
+        let roots = &mut borrowed_values[reg as usize];
+        if roots.contains(&root) {
             continue;
         }
-        pending_borrows.extend_from_slice(&transfers[reg as usize]);
+        roots.push(root);
+        pending_borrows.extend(transfers[reg as usize].iter().map(|&dst| (dst, root)));
     }
     borrowed_values
 }
@@ -339,49 +343,55 @@ fn root_class(body: &Body, classes: &[OwnershipClass], root: Root) -> OwnershipC
     }
 }
 
-fn strengthen_inout_seating(program: &mut Program) {
+/// Runs before the frame's plans are placed, so a linear owner's plans name the path it moves. A
+/// place stays whole when a copyable owner a plan holds to its block's end holds it ([ADR-0209]),
+/// while a borrow of its root is live, and when a resource's `close` would see it after a failure.
+pub(super) fn strengthen_inout_seating(program: &mut Program, id: BodyId, closed: &[Place]) {
+    let body = program.body(id);
+    let registers = body.registers as usize;
+    let borrows = borrowed_values(&body.code, registers);
+    let (live_in, _) = solve_liveness(&body.code, &body_flows(body, program.tables()), registers);
+    let held = plan_owned_registers(program.tables(), body);
     let mut replacements = Vec::new();
-    for (body_index, body) in program.bodies.iter().enumerate() {
-        let borrowed: Vec<_> = borrowed_roots(&body.code).collect();
-        let cleanup = plan_owned_registers(program.tables(), body);
-        let flow = OwnershipFlow::new(program, body);
-        flow.walk(program, body, |pc, classes| {
-            let Op::Call(_, _, _, _, writebacks) = body.code[pc] else {
-                return;
+    OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
+        let Op::Call(_, _, _, _, writebacks) = body.code[pc] else {
+            return;
+        };
+        let mut entries = program.writebacks[writebacks as usize].clone();
+        let mut changed = false;
+        for entry in &mut entries {
+            let local_operand!(root, path, OperandMode::Copy) = entry.source else {
+                continue;
             };
-            let mut entries = program.writebacks[writebacks as usize].clone();
-            let mut changed = false;
-            for entry in &mut entries {
-                let local_operand!(root, path, OperandMode::Copy) = entry.source else {
-                    continue;
-                };
-                if !program.paths[path as usize]
+            if !program.paths[path as usize]
+                .iter()
+                .any(|proj| matches!(proj, Proj::Slice(_)))
+                && !body.cells.contains(&root)
+                && !closed.contains(&entry.source.place)
+                && !borrows
                     .iter()
-                    .any(|proj| matches!(proj, Proj::Slice(_)))
-                    && !classes[root as usize].is_linear()
-                    && !body.cells.contains(&root)
-                    && !borrowed.contains(&root)
-                    && !cleanup.contains(&root)
-                {
-                    entry.source.mode = OperandMode::Move;
-                    changed = true;
-                }
+                    .enumerate()
+                    .any(|(view, roots)| live_in[pc][view] && roots.contains(&Root::Local(root)))
+                && (classes[root as usize].is_linear() || !held.contains(&root))
+            {
+                entry.source.mode = OperandMode::Move;
+                changed = true;
             }
-            if changed {
-                replacements.push((body_index, pc, entries));
-            }
-        });
-    }
-    for (body, pc, entries) in replacements {
+        }
+        if changed {
+            replacements.push((pc, entries));
+        }
+    });
+    for (pc, entries) in replacements {
         #[cfg(debug_assertions)]
-        if let Op::Call(_, _, _, _, before) = program.bodies[body].code[pc] {
+        if let Op::Call(_, _, _, _, before) = program.body(id).code[pc] {
             assert!(
                 invariants::is_safe_seating(&program.writebacks[before as usize], &entries),
                 "inout seating relation"
             );
         }
         let pushed = program.push_writebacks(entries);
-        if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
+        if let Op::Call(_, _, _, _, current) = &mut program.bodies[id.0 as usize].code[pc] {
             *current = pushed;
         }
     }

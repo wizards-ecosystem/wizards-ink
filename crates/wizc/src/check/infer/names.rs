@@ -261,6 +261,9 @@ impl Checker<'_> {
             });
         }
         self.budget.lookup(name.len() as u64)?;
+        if let Some(TypeDef::Struct(id)) = world.public_prelude_type(name) {
+            return Ok(Resolved::StructType(id));
+        }
         Ok(world
             .prelude_enum(name)
             .map_or(Resolved::Unknown, Resolved::EnumType))

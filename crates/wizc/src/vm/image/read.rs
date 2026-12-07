@@ -12,7 +12,7 @@ use crate::execution::FailureSite;
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Returns, Scalar};
 use crate::foreign::declaration::{Declaration, Function, Resource, Wit};
 use crate::foreign::evidence::EvidenceClass;
-use crate::interp::{Locations, RunEnum, RunFn, RunStruct, RunWorld};
+use crate::interp::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 #[cfg(not(target_family = "wasm"))]
@@ -315,7 +315,10 @@ fn references(program: &Program) -> Result<(), &'static str> {
                 world.fault_kind,
             ]
             .into_iter()
-            .all(|id| (id.0 as usize) < enums),
+            .all(|id| (id.0 as usize) < enums)
+            && world
+                .domains
+                .is_none_or(|domains| struct_id(domains.arena) && struct_id(domains.graph)),
         "the prelude's types are in the type tables",
     )?;
     require(
@@ -575,6 +578,12 @@ impl Reader<'_> {
         world.fs_error = EnumId(self.u32()?);
         world.desc = EnumId(self.u32()?);
         world.fault_kind = EnumId(self.u32()?);
+        world.domains = self.option(|reader| {
+            Ok(RunDomains {
+                arena: StructId(reader.u32()?),
+                graph: StructId(reader.u32()?),
+            })
+        })?;
         Ok((world, arities))
     }
 

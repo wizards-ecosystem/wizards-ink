@@ -178,6 +178,17 @@ impl<'input> Walk<'input> {
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
+            let constructor = checker
+                .world
+                .domains
+                .and_then(|domains| domains.constructor(id));
+            if let Some(constructor) = constructor
+                && checker.struct_is_sealed(id)
+                && !args.first().is_some_and(|arg| arg.base)
+            {
+                let target = CallTarget::Fn(constructor);
+                return walk.function_call(expr, target, args, None, span, expected);
+            }
             if checker.sealed_struct(id, span)? {
                 walk.abandon_call(args)?;
                 return Ok(());

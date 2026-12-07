@@ -1,5 +1,5 @@
 use crate::ast::{self, ExprId, PatId, Site};
-use crate::check::types::{ModuleId, StructId};
+use crate::check::types::{ModuleId, StructId, Ty};
 use crate::interp::eval::Slot;
 use crate::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
 
@@ -278,6 +278,16 @@ impl Machine<'_, '_> {
                     iterable,
                     body,
                 } => {
+                    let domain = self.interp.world().domains.is_some_and(|domains| {
+                        matches!(
+                            self.interp.tables(module).expr_tys.get(&iterable),
+                            Some(Ty::Struct(id, _)) if *id == domains.arena
+                        )
+                    });
+                    if domain {
+                        let refusal = crate::interp::DOMAIN_VM_ONLY;
+                        return Action::Signal(*self.interp.panic_at(module, site, refusal));
+                    }
                     let slot = self.interp.tables(module).iter_slots[&iterable];
                     let linear = self.frame_tables().linear_expr(iterable);
                     self.conts.push(Cont::IterStart {

@@ -44,11 +44,14 @@ impl Compiler<'_> {
             });
             return;
         }
-        self.place_of(
+        // A domain's slot is found again just before the write: the right side may change the domain.
+        self.guarded_place_of(
             target,
-            Box::new(move |this, (root, path)| {
+            Box::new(move |this, (root, path, guards)| {
                 let direct = this.program.paths[path as usize].is_empty();
+                let write_guards = guards.clone();
                 let finish = move |this: &mut Self, new| {
+                    this.emit_slot_guards(root, &write_guards, at);
                     this.abandon_residue(target, root, path);
                     let source = Operand::local(new, source_mode);
                     let write = if direct {
@@ -65,6 +68,7 @@ impl Compiler<'_> {
                 let current = this.temp();
                 this.note_ownership(current, OwnershipClass::Counted);
                 let read_path = if direct { 0 } else { path };
+                this.emit_slot_guards(root, &guards, at);
                 this.emit(
                     Op::Load(current, Operand::at(root, read_path, OperandMode::Copy)),
                     at,

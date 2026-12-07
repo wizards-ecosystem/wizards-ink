@@ -440,6 +440,7 @@ impl Compiler<'_> {
             result_contexts: HashMap::new(),
             held_results: HashMap::new(),
             held_temps: Vec::new(),
+            closed_places: Vec::new(),
             pattern_alternatives: HashMap::new(),
             loops: Vec::new(),
             scopes: Vec::new(),
@@ -550,6 +551,7 @@ impl Compiler<'_> {
             target.site = Some((module, site));
             self.program.closure_bodies.insert((module.0, site), id);
         }
+        crate::vm::memory::strengthen_inout_seating(&mut self.program, id, &frame.closed_places);
         crate::vm::memory::annotate_disposition(
             &mut self.program,
             id,
