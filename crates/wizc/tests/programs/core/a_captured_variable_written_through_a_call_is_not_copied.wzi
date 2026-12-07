@@ -1,0 +1,28 @@
+// run
+struct Log {
+    lines: List<Int>
+    count: Int
+}
+
+fn note(lines: inout List<Int>, value: Int) {
+    lines.push(value)
+}
+
+fn each(count: Int, visit: fn(Int)) {
+    for value in 0..count {
+        visit(value)
+    }
+}
+
+fn main() uses io {
+    var seen = List<Int>()
+    var log = Log(lines: [], count: 0)
+    each(300, fn(value) {
+        seen.push(value)
+        note(&log.lines, value)
+        log.count += 1
+    })
+    note(&log.lines, -1)
+    seen.push(-1)
+    print("{seen.len()} {log.lines.len()} {log.count}")
+}

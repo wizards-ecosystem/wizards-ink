@@ -1,6 +1,6 @@
 use crate::ast::{self, ExprId, ExprKind, Site};
 use crate::check::types::{FnId, InterfaceId, ModuleId, Ty};
-use crate::check::world::Evidence;
+use crate::check::world::{CleanupHold, Evidence};
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use crate::span::Span;
 use crate::vm::code::{
@@ -682,6 +682,9 @@ impl<'checked> Compiler<'checked> {
             .find(|fact| fact.param == param)
             .expect("a checked inout source");
         let ownership = self.ownership_class(state.module, &fact.ty, &self.frame().param_bounds);
+        if self.checked.world.cleanup_hold(&fact.ty) != CleanupHold::None {
+            self.frame_mut().channel_places.push(Place { root, path });
+        }
         let writeback = Writeback {
             param,
             ownership,

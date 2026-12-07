@@ -88,6 +88,8 @@ struct FrameBuilder {
     held_temps: Vec<(usize, Reg)>,
     /// `inout` places inside a resource, whose `close` sees them as they were if the call fails.
     closed_places: Vec<Place>,
+    /// `inout` places whose value may reach a channel, so a held owner releases them in order.
+    channel_places: Vec<Place>,
     pattern_alternatives: HashMap<PatId, Reg>,
     loops: Vec<LoopContext>,
     /// Open scopes, innermost last, each with the slots live when it opened.

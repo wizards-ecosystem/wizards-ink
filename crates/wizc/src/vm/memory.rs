@@ -344,14 +344,19 @@ fn root_class(body: &Body, classes: &[OwnershipClass], root: Root) -> OwnershipC
 }
 
 /// Runs before the frame's plans are placed, so a linear owner's plans name the path it moves. A
-/// place stays whole when a copyable owner a plan holds to its block's end holds it ([ADR-0209]),
-/// while a borrow of its root is live, and when a resource's `close` would see it after a failure.
-pub(super) fn strengthen_inout_seating(program: &mut Program, id: BodyId, closed: &[Place]) {
+/// place stays whole while a borrow of its root is live, when a resource's `close` would see it
+/// after a failure, and when its value may reach a channel and its owner is held to its block's
+/// end ([ADR-0209]): a captured variable, a closure's cell, or a copyable owner a plan holds.
+pub(super) fn strengthen_inout_seating(
+    program: &mut Program,
+    id: BodyId,
+    (closed, reaching): (&[Place], &[Place]),
+) {
     let body = program.body(id);
     let registers = body.registers as usize;
     let borrows = borrowed_values(&body.code, registers);
     let (live_in, _) = solve_liveness(&body.code, &body_flows(body, program.tables()), registers);
-    let held = plan_owned_registers(program.tables(), body);
+    let plan_held = plan_owned_registers(program.tables(), body);
     let mut replacements = Vec::new();
     OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
         let Op::Call(_, _, _, _, writebacks) = body.code[pc] else {
@@ -360,19 +365,25 @@ pub(super) fn strengthen_inout_seating(program: &mut Program, id: BodyId, closed
         let mut entries = program.writebacks[writebacks as usize].clone();
         let mut changed = false;
         for entry in &mut entries {
-            let local_operand!(root, path, OperandMode::Copy) = entry.source else {
+            let operand!(root, path, OperandMode::Copy) = entry.source else {
                 continue;
+            };
+            let held = match root {
+                Root::Local(reg) => {
+                    body.cells.contains(&reg)
+                        || (!classes[reg as usize].is_linear() && plan_held.contains(&reg))
+                }
+                Root::Capture(_) => true,
             };
             if !program.paths[path as usize]
                 .iter()
                 .any(|proj| matches!(proj, Proj::Slice(_)))
-                && !body.cells.contains(&root)
                 && !closed.contains(&entry.source.place)
+                && (!held || !reaching.contains(&entry.source.place))
                 && !borrows
                     .iter()
                     .enumerate()
-                    .any(|(view, roots)| live_in[pc][view] && roots.contains(&Root::Local(root)))
-                && (classes[root as usize].is_linear() || !held.contains(&root))
+                    .any(|(view, roots)| live_in[pc][view] && roots.contains(&root))
             {
                 entry.source.mode = OperandMode::Move;
                 changed = true;
