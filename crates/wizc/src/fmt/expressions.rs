@@ -68,10 +68,7 @@ impl Builder<'_> {
 
     fn emit_string(&mut self, node: NodeId) -> Result<(), CompilerError> {
         if let (Some(first), Some(last)) = (self.first_token(node)?, self.last_token(node)?) {
-            let opening = self.token_text(first);
-            let multiline = self.kind(first) == T::StringOpen
-                && opening.len() >= 3
-                && scan::starts_with(self.budget, &opening[opening.len() - 3..], "\"\"\"")?;
+            let multiline = self.opens_multiline(first)?;
             let commented = self.has_comments(first, last)?;
             if multiline || commented {
                 let leading = self.gap_doc(first)?;
@@ -90,6 +87,13 @@ impl Builder<'_> {
             }
         }
         self.flat(node, Flat::Flush(Emit::StringHole))
+    }
+
+    pub(super) fn opens_multiline(&self, token: usize) -> Result<bool, CompilerError> {
+        let opening = self.token_text(token);
+        Ok(self.kind(token) == T::StringOpen
+            && opening.len() >= 3
+            && scan::starts_with(self.budget, &opening[opening.len() - 3..], "\"\"\"")?)
     }
 
     fn emit_paren(&mut self, node: NodeId) -> Result<(), CompilerError> {

@@ -124,7 +124,7 @@ pub fn kind_of(f: Formatter, index: Int) -> TokenKind {
 pub fn text_of(f: Formatter, index: Int) -> String {
     match f.bytes[f.tokens.starts[index]..f.tokens.starts[index + 1]].decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("source text split inside a UTF-8 character")
     }
 }
 
@@ -980,7 +980,8 @@ fn assigned(f: inout Formatter, child: NodeId) -> Int {
     group(&f, inner)
 }
 
-/// A hole's reading, on one line unless it holds a block of two statements or more.
+/// A hole's reading, on one line unless it holds a block of two statements or more or a
+/// multiline string, whose text is verbatim.
 fn hole_reading(f: inout Formatter, child: NodeId) -> Int {
     let needs_lines = hole_needs_lines(f, child)
     let outer = f.in_hole
@@ -996,8 +997,19 @@ fn hole_reading(f: inout Formatter, child: NodeId) -> Int {
 
 fn hole_needs_lines(f: Formatter, node: NodeId) -> Bool {
     let children = f.tree.children(node)
-    if f.tree.kind(node) == Block && children.len() >= 2 {
-        return true
+    match f.tree.kind(node) {
+        Block => {
+            if children.len() >= 2 {
+                return true
+            }
+        }
+        StringExpr => {
+            let first = first_token(f, node)
+            if first >= 0 && opens_multiline(f, first) {
+                return true
+            }
+        }
+        _ => {}
     }
     for child in children {
         if hole_needs_lines(f, child) {
@@ -1005,6 +1017,10 @@ fn hole_needs_lines(f: Formatter, node: NodeId) -> Bool {
         }
     }
     false
+}
+
+pub fn opens_multiline(f: Formatter, token: Int) -> Bool {
+    kind_of(f, token) == StringOpen && text_of(f, token).ends_with("\"\"\"")
 }
 
 /// The text on one line: each line break and the indentation after it become one space.

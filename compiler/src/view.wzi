@@ -75,7 +75,7 @@ pub fn word_at(s: Syntax, at: Int) -> Word {
     let end = s.tokens.starts[at + 1]
     let text = match s.source[start..end].decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("source text split inside a UTF-8 character")
     }
     Word(text, start, end)
 }
@@ -95,6 +95,6 @@ pub fn words(s: Syntax, node: NodeId) -> List<Word> {
 pub fn text(s: Syntax, node: NodeId) -> String {
     match s.source[start(s, node)..end(s, node)].decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("source text split inside a UTF-8 character")
     }
 }

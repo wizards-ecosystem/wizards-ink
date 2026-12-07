@@ -103,81 +103,108 @@ pub struct Tokens {
     starts: List<Int>
 }
 
-pub struct TokenId {
-    index: Int
+/// The keyword each kind is spelled as; the reserved words all lex as `Reserved`.
+pub let spellings: Map<TokenKind, String> =
+    [
+        Fn: "fn",
+        Let: "let",
+        Var: "var",
+        Struct: "struct",
+        Enum: "enum",
+        Match: "match",
+        If: "if",
+        Else: "else",
+        For: "for",
+        While: "while",
+        Loop: "loop",
+        In: "in",
+        Break: "break",
+        Continue: "continue",
+        Return: "return",
+        Try: "try",
+        Import: "import",
+        As: "as",
+        Pub: "pub",
+        Inout: "inout",
+        True: "true",
+        False: "false",
+        Test: "test",
+        Assert: "assert",
+        Uses: "uses",
+        Effect: "effect",
+        Spawn: "spawn",
+        Scope: "scope",
+        Supervise: "supervise",
+        Resource: "resource",
+        Opaque: "opaque",
+        Interface: "interface",
+        Conform: "conform",
+    ]
+
+/// What a reserved word is held for: a construct Wizzy answers another way, refused with its own
+/// code, or a use a decision already names.
+pub enum Held {
+    Refused(code: String, message: String)
+    Decided(purpose: String)
 }
 
-pub fn kind(tokens: Tokens, token: TokenId) -> TokenKind {
-    tokens.kinds[token.index]
-}
+let verification = "contracts and ghost code are the verification dial, ADR-0036"
 
-pub fn start(tokens: Tokens, token: TokenId) -> Int {
-    tokens.starts[token.index]
-}
+/// Every reserved word: it lexes as `Reserved` and is refused where it is parsed.
+pub let reserved_words: Map<String, Held> =
+    [
+        "do": Refused(
+            code: "no-do-while",
+            message: "Wizzy has no `do while` loop: use `loop` with an internal `break`",
+        ),
+        "where": Refused(
+            code: "no-where-clause",
+            message: "Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`",
+        ),
+        "defer": Refused(
+            code: "no-defer",
+            message: "Wizzy has no `defer`: a resource binding is closed automatically when its scope exits",
+        ),
+        "trait": Refused(
+            code: "no-user-traits",
+            message: "Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly",
+        ),
+        "impl": Refused(
+            code: "no-user-traits",
+            message: "Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions",
+        ),
+        "unsafe": Refused(
+            code: "no-unsafe",
+            message: "Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128, ADR-0195)",
+        ),
+        "query": Decided(
+            purpose: "`query fn` is memoization the compiler guarantees, decided in ADR-0035",
+        ),
+        "requires": Decided(purpose: verification),
+        "ensures": Decided(purpose: verification),
+        "spec": Decided(purpose: verification),
+        "fip": Decided(purpose: "`fip` is the inferred allocation badge, ADR-0032"),
+        "component": Decided(
+            purpose: "a `component` is the isolated foreign boundary, declared as `component name from \"artifact.wasm\" {{ ... }}` at the head of an item (ADR-0026, ADR-0128, ADR-0196)",
+        ),
+        "shared": Decided(
+            purpose: "`Shared<T>` is acyclic-by-type shared state in the expert shared-memory module, ADR-0032 and ADR-0135",
+        ),
+        "actor": Decided(
+            purpose: "actors are the ordinary shared-service model, ADR-0135",
+        ),
+        "extern": Decided(
+            purpose: "foreign code crosses one of two declared boundaries, a Wasm component or a generated native binding (ADR-0128, ADR-0195); a linked symbol is neither",
+        ),
+    ]
 
-pub fn end(tokens: Tokens, token: TokenId) -> Int {
-    tokens.starts[token.index + 1]
-}
-
-/// The keywords by their bytes; a reserved word lexes as one kind and is refused where it is parsed.
+/// Every keyword by its bytes, as the lexer looks a word up.
 pub fn keywords() -> Map<Bytes, TokenKind> {
     var found = Map<Bytes, TokenKind>()
-    let words = [
-        ("fn", Fn),
-        ("let", Let),
-        ("var", Var),
-        ("struct", Struct),
-        ("enum", Enum),
-        ("match", Match),
-        ("if", If),
-        ("else", Else),
-        ("for", For),
-        ("while", While),
-        ("loop", Loop),
-        ("in", In),
-        ("break", Break),
-        ("continue", Continue),
-        ("return", Return),
-        ("try", Try),
-        ("import", Import),
-        ("as", As),
-        ("pub", Pub),
-        ("inout", Inout),
-        ("true", True),
-        ("false", False),
-        ("test", Test),
-        ("assert", Assert),
-        ("uses", Uses),
-        ("effect", Effect),
-        ("spawn", Spawn),
-        ("scope", Scope),
-        ("supervise", Supervise),
-        ("resource", Resource),
-        ("opaque", Opaque),
-        ("interface", Interface),
-        ("conform", Conform),
-    ]
-    for (word, kind) in words {
+    for (kind, word) in spellings {
         found[word.encode_utf8()] = kind
     }
-    let reserved = [
-        "trait",
-        "impl",
-        "actor",
-        "shared",
-        "unsafe",
-        "extern",
-        "where",
-        "defer",
-        "do",
-        "query",
-        "requires",
-        "ensures",
-        "spec",
-        "fip",
-        "component",
-    ]
-    for word in reserved {
+    for (word, _) in reserved_words {
         found[word.encode_utf8()] = Reserved
     }
     found

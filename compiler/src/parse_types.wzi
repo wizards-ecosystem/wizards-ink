@@ -7,17 +7,30 @@ import parser.Parser
 import token.TokenKind
 import tree.NodeKind
 
-/// A type, then any `?` that makes it optional.
+/// A type, then any `?` that makes it optional, each a level above the deepest the type reached,
+/// as `Option<...>` is.
 pub fn type_ref(p: inout Parser) {
     let depth = p.depth
     if !p.enter(true) {
         return
     }
+    let outer = p.deepest_type
+    p.deepest_type = p.depth
     let start = p.mark()
     type_atom(&p)
-    while p.eat(Question) {
+    p.depth = p.deepest_type
+    while p.at(Question) {
+        if p.depth >= parser.max_nesting {
+            p.too_deep()
+            while p.eat(Question) {}
+            p.close(start, ErrorTree)
+            break
+        }
+        p.depth += 1
+        p.advance()
         p.close(start, OptionalType)
     }
+    p.deepest_type = if outer > p.depth { outer } else { p.depth }
     if p.at(QuestionQuestion) {
         p.error_here(
             "optional-type-nesting",
@@ -58,7 +71,7 @@ fn type_atom(p: inout Parser) {
             }
             p.close(start, PathType)
         }
-        Reserved | Opaque | Interface | Conform => p.reserved_error()
+        kind if parser.refused_name(kind) => p.reserved_error()
         Star | Amp => pointer_type(&p)
         _ => p.advance_with_error("expected-type", "expected a type")
     }

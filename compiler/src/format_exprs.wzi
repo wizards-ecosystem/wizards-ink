@@ -42,9 +42,7 @@ fn string(f: inout Formatter, node: NodeId) -> Int {
     let first = format.first_token(f, node)
     let last = format.last_token(f, node)
     if first >= 0 && last >= 0 {
-        let opening = format.text_of(f, first)
-        let multiline =
-            format.kind_of(f, first) == StringOpen && opening.ends_with("\"\"\"")
+        let multiline = format.opens_multiline(f, first)
         if multiline || format.has_comments(f, first, last) {
             let leading = format.gap_doc(&f, first)
             let text = source_text(f, first, last)
@@ -66,7 +64,7 @@ fn source_text(f: Formatter, first: Int, last: Int) -> String {
         .bytes[f.tokens.starts[first]..f.tokens.starts[last + 1]]
         .decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("source text split inside a UTF-8 character")
     }
     raw.replace("\r\n", "\n").replace("\r", "\n")
 }
@@ -552,7 +550,7 @@ fn option_inner(f: Formatter, node: NodeId) -> NodeId? {
 }
 
 /// What a type makes optional, when it is `T?` or `Option<T>`.
-fn optional_inner(f: Formatter, node: NodeId) -> NodeId? {
+pub fn optional_inner(f: Formatter, node: NodeId) -> NodeId? {
     match f.tree.kind(node) {
         OptionalType => format.find_node(f, node, format.is_type)
         PathType => option_inner(f, node)
@@ -673,14 +671,15 @@ fn optional(f: inout Formatter, node: NodeId) -> Int {
     if question < 0 {
         return format.verbatim(&f, node)
     }
-    let explicit = needs_explicit_option(f, inner)
-    let made = type_ref(&f, inner)
-    if explicit {
-        let open = layout.text(&f.d, "Option<")
-        let before_close = format.skip(&f, question)
-        let close = layout.text(&f.d, ">")
-        return format.concat(&f, [open, made, before_close, close])
+    // The explicit form is laid out as a written `Option<T>` is, so formatting it again changes nothing.
+    if needs_explicit_option(f, inner) {
+        let head = layout.text(&f.d, "Option")
+        let marks = format.delimiters(-1, -1, "<", ">")
+        let arguments = format.list(&f, marks, [inner], AsType, true)
+        let after = format.skip(&f, question)
+        return format.concat(&f, [head, arguments, after])
     }
+    let made = type_ref(&f, inner)
     let mark = format.token(&f, question)
     format.concat(&f, [made, mark])
 }

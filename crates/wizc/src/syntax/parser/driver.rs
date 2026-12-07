@@ -193,10 +193,13 @@ impl<M: Budget> Parser<'_, '_, M> {
                 Step::Pattern(patterns::Frame::Atom),
                 Step::Pattern(patterns::Frame::AfterAtom),
             ])?,
-            Rule::Type => work.schedule([
-                Step::Type(types::Frame::Atom),
-                Step::Type(types::Frame::Optional),
-            ])?,
+            Rule::Type => {
+                let outer = std::mem::replace(&mut self.deepest_type, self.depth);
+                work.schedule([
+                    Step::Type(types::Frame::Atom),
+                    Step::Type(types::Frame::Optional { outer }),
+                ])?;
+            }
             Rule::TypeArguments => {
                 let mark = self.open()?;
                 self.expect(T::Lt)?;

@@ -7,6 +7,7 @@ import declare
 import declare.Unit
 import dump
 import format
+import format_check
 import lexer
 import loader
 import loader.Module
@@ -100,19 +101,22 @@ fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io {
     }
 }
 
-/// The canonical text of a source, or None when it has a syntax complaint; a blank source stays
-/// as it is.
+/// The canonical text of a source, or None when it has a syntax complaint or the formatter's
+/// output is not the same program; a blank source stays as it is.
 fn canonical(text: String) -> String? {
     if text.trim() == "" {
         return Some(text)
     }
-    let lexed = lexer.lex(text)
-    let source = text.encode_utf8()
-    let parsed = parser.parse(source, lexed.tokens)
-    if syntax.diagnostics(lexed, parsed).len() > 0 {
+    let input = format_check.read(text)
+    if syntax.diagnostics(input.lexed, input.parsed).len() > 0 {
         return None
     }
-    Some(format.format(source, lexed.tokens, parsed.tree))
+    let output = format.format(input.bytes, input.lexed.tokens, input.parsed.tree)
+    if format_check.same_program(input, format_check.read(output)) {
+        Some(output)
+    } else {
+        None
+    }
 }
 
 /// The outline of one source read as module `main` of a program of its own, with the standard

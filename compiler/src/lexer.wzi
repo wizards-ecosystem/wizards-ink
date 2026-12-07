@@ -125,7 +125,7 @@ fn bump(lx: inout Lexer) {
 fn text_of(bytes: Bytes, start: Int, end: Int) -> String {
     match bytes[start..end].decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("source text split inside a UTF-8 character")
     }
 }
 

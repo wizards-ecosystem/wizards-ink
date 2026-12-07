@@ -7,6 +7,8 @@ import parse_items
 import parse_types
 import report
 import report.Diagnostic
+import token
+import token.Held
 import token.TokenKind
 import token.Tokens
 import tree
@@ -45,6 +47,8 @@ pub struct Parser {
     /// Whether a line break ends what is being read; inside brackets it does not.
     newlines: Bool
     depth: Int
+    /// The deepest level the type being read has reached, so a `?` suffix nests above all it wraps.
+    deepest_type: Int
     /// Every refusal at the nesting limit, so an enclosing construct sees a child's.
     depth_refusals: Int
     reported_too_deep: Bool
@@ -80,6 +84,7 @@ pub fn parse(bytes: Bytes, tokens: Tokens) -> Parsed {
         uncertain_colons: None,
         newlines: true,
         depth: 0,
+        deepest_type: 0,
         depth_refusals: 0,
         reported_too_deep: false,
     )
@@ -126,7 +131,7 @@ pub fn previous_token_end(p: Parser) -> Int {
 pub fn text(p: Parser, start: Int, end: Int) -> String {
     match p.bytes[start..end].decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("source text split inside a UTF-8 character")
     }
 }
 
@@ -430,87 +435,20 @@ pub fn reserved_diagnostic(p: Parser) -> Diagnostic {
     }
     let word = text_at(p, 0)
     let (start, end) = current_span(p)
-    if let Some((code, message)) = refused_word(word) {
-        return report.error(code, start, end, message)
-    }
-    let message = match decided_word(word) {
-        Some(purpose) => "`{word}` is reserved: {purpose}"
-        None => "`{word}` is reserved for a future version of Wizzy"
-    }
-    report.error("reserved-word", start, end, message)
-}
-
-/// A reserved word for a construct Wizzy answers another way, with that refusal's code and message.
-fn refused_word(word: String) -> (String, String)? {
-    match word {
-        "do" =>
-            Some(
-                (
-                    "no-do-while",
-                    "Wizzy has no `do while` loop: use `loop` with an internal `break`",
-                ),
-            )
-        "where" =>
-            Some(
-                (
-                    "no-where-clause",
-                    "Wizzy has no `where` clauses: write bounds inline as `T: Ord`; match guards use `if`",
-                ),
-            )
-        "defer" =>
-            Some(
-                (
-                    "no-defer",
-                    "Wizzy has no `defer`: a resource binding is closed automatically when its scope exits",
-                ),
-            )
-        "trait" =>
-            Some(
-                (
-                    "no-user-traits",
-                    "Wizzy has no `trait` declarations: declare an `interface`, and `conform` each type to it explicitly",
-                ),
-            )
-        "impl" =>
-            Some(
-                (
-                    "no-user-traits",
-                    "Wizzy has no `impl` blocks: a `conform` block supplies an interface's functions, which stay ordinary functions",
-                ),
-            )
-        "unsafe" =>
-            Some(
-                (
-                    "no-unsafe",
-                    "Wizzy has no `unsafe` escape hatch: foreign authority belongs behind a component boundary or a generated native binding (ADR-0128, ADR-0195)",
-                ),
-            )
-        _ => None
+    match token.reserved_words[word] {
+        Some(Refused(code, message)) => report.error(code, start, end, message)
+        Some(Decided(purpose)) =>
+            report.error("reserved-word", start, end, "`{word}` is reserved: {purpose}")
+        None => panic("`{word}` lexed as a reserved word that is not one")
     }
 }
 
-/// What a reserved word is held for, where a decision already names its use.
-fn decided_word(word: String) -> String? {
-    let verification = "contracts and ghost code are the verification dial, ADR-0036"
-    match word {
-        "query" =>
-            Some("`query fn` is memoization the compiler guarantees, decided in ADR-0035")
-        "requires" | "ensures" | "spec" => Some(verification)
-        "fip" => Some("`fip` is the inferred allocation badge, ADR-0032")
-        "component" =>
-            Some(
-                "a `component` is the isolated foreign boundary, declared as `component name from \"artifact.wasm\" {{ ... }}` at the head of an item (ADR-0026, ADR-0128, ADR-0196)",
-            )
-        "shared" =>
-            Some(
-                "`Shared<T>` is acyclic-by-type shared state in the expert shared-memory module, ADR-0032 and ADR-0135",
-            )
-        "actor" => Some("actors are the ordinary shared-service model, ADR-0135")
-        "extern" =>
-            Some(
-                "foreign code crosses one of two declared boundaries, a Wasm component or a generated native binding (ADR-0128, ADR-0195); a linked symbol is neither",
-            )
-        _ => None
+/// A word refused where a name or an operand goes: a reserved word, or a keyword that declares a
+/// kind of type.
+pub fn refused_name(kind: TokenKind) -> Bool {
+    match kind {
+        Reserved | Opaque | Interface | Conform => true
+        _ => false
     }
 }
 
@@ -727,44 +665,7 @@ fn refuse_colons(p: inout Parser, message: String, fix: String, replacement: Str
 
 /// A name or any keyword, reserved words included.
 pub fn is_word(kind: TokenKind) -> Bool {
-    match kind {
-        Ident |
-            Fn |
-            Let |
-            Var |
-            Struct |
-            Enum |
-            Match |
-            If |
-            Else |
-            For |
-            While |
-            Loop |
-            In |
-            Break |
-            Continue |
-            Return |
-            Try |
-            Import |
-            As |
-            Pub |
-            Inout |
-            True |
-            False |
-            Test |
-            Assert |
-            Uses |
-            Effect |
-            Spawn |
-            Scope |
-            Supervise |
-            Resource |
-            Opaque |
-            Interface |
-            Conform |
-            Reserved => true
-        _ => false
-    }
+    kind == Ident || kind == Reserved || token.spellings.contains_key(kind)
 }
 
 pub fn is_closer(kind: TokenKind) -> Bool {

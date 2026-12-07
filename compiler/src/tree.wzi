@@ -206,25 +206,47 @@ fn take(extent: inout Extent, start: Int, end: Int) {
     extent.found = true
 }
 
+/// One step of reading the tree in source order: a node opens, its own tokens and its children
+/// follow in order, and it closes.
+pub enum Visit {
+    Open(NodeId)
+    Raw(first: Int, end: Int)
+    Close(NodeId)
+}
+
+/// The whole tree in source order, walked with a stack of its own, so no nesting reaches the call
+/// stack.
+pub fn walk(tree: Tree) -> List<Visit> {
+    var found = List<Visit>()
+    var pending = [Open(root(tree))]
+    while let Some(next) = pending.pop() {
+        found.push(next)
+        if let Open(node) = next {
+            pending.push(Close(node))
+            var end = tree.token_end[node.index]
+            var child = node.index - 1
+            let stop = node.index - tree.size[node.index]
+            while child > stop {
+                pending.push(Raw(first: tree.token_end[child], end))
+                pending.push(Open(NodeId(index: child)))
+                end = tree.first_token[child]
+                child -= tree.size[child]
+            }
+            pending.push(Raw(first: tree.first_token[node.index], end))
+        }
+    }
+    found
+}
+
 /// The source written back out from the tree's tokens in tree order; a lossless tree gives the input.
 pub fn text(tree: Tree, tokens: Tokens, source: Bytes) -> Bytes {
     var out = Bytes()
-    write(tree, tokens, source, root(tree), &out)
-    out
-}
-
-fn write(tree: Tree, tokens: Tokens, source: Bytes, node: NodeId, out: inout Bytes) {
-    var next = tree.first_token[node.index]
-    for child in children(tree, node) {
-        copy(tokens, source, next, tree.first_token[child.index], &out)
-        write(tree, tokens, source, child, &out)
-        next = tree.token_end[child.index]
+    for visit in walk(tree) {
+        if let Raw(first, end) = visit {
+            out.extend(source[tokens.starts[first]..tokens.starts[end]])
+        }
     }
-    copy(tokens, source, next, tree.token_end[node.index], &out)
-}
-
-fn copy(tokens: Tokens, source: Bytes, first: Int, end: Int, out: inout Bytes) {
-    out.extend(source[tokens.starts[first]..tokens.starts[end]])
+    out
 }
 
 /// The significant tokens a node holds itself, in order: those of its range that no child holds.

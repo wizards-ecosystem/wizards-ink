@@ -158,6 +158,7 @@ struct Checkpoint {
     uncertain_colons: Option<usize>,
     newlines_significant: bool,
     depth: u32,
+    deepest_type: u32,
     depth_refusals: u32,
     reported_too_deep: bool,
 }
@@ -179,6 +180,8 @@ struct Parser<'source, 'meter, M> {
     uncertain_colons: Option<usize>,
     newlines_significant: bool,
     depth: u32,
+    /// The deepest level the type being read has reached, so a `?` suffix nests above all it wraps, as `Option<...>` does.
+    deepest_type: u32,
     /// Monotonic, so an enclosing construct sees a child's refusal even after a nested statement resets `reported_too_deep`.
     depth_refusals: u32,
     reported_too_deep: bool,
@@ -817,6 +820,7 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
             uncertain_colons,
             newlines_significant,
             depth,
+            deepest_type,
             depth_refusals,
             reported_too_deep,
         } = self;
@@ -827,6 +831,7 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
             uncertain_colons: *uncertain_colons,
             newlines_significant: *newlines_significant,
             depth: *depth,
+            deepest_type: *deepest_type,
             depth_refusals: *depth_refusals,
             reported_too_deep: *reported_too_deep,
         }
@@ -840,6 +845,7 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
             uncertain_colons,
             newlines_significant,
             depth,
+            deepest_type,
             depth_refusals,
             reported_too_deep,
         } = checkpoint;
@@ -850,6 +856,7 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
         self.uncertain_colons = uncertain_colons;
         self.newlines_significant = newlines_significant;
         self.depth = depth;
+        self.deepest_type = deepest_type;
         self.depth_refusals = depth_refusals;
         self.reported_too_deep = reported_too_deep;
         Ok(())
@@ -957,6 +964,7 @@ fn parse_rooted<'source, M: Budget>(
         uncertain_colons: None,
         newlines_significant: true,
         depth: 0,
+        deepest_type: 0,
         depth_refusals: 0,
         reported_too_deep: false,
     };

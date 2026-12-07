@@ -22,16 +22,3 @@ pub fn code_at(bytes: Bytes, at: Int) -> Int {
     let fourth = byte_at(bytes, at + 3) & 0x3f
     ((lead & 0x07) << 18) | (second << 12) | (third << 6) | fourth
 }
-
-/// How many bytes UTF-8 spends on a code point.
-pub fn width(code: Int) -> Int {
-    if code < 0x80 {
-        1
-    } else if code < 0x800 {
-        2
-    } else if code < 0x10000 {
-        3
-    } else {
-        4
-    }
-}

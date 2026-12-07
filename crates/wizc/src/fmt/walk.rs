@@ -391,12 +391,19 @@ impl<'builder> Builder<'builder> {
         })
     }
 
+    /// Whether a hole's reading keeps its lines: it holds a block of two statements or more, or a multiline string.
     fn hole_needs_lines(&self, root: NodeId) -> Result<bool, CompilerError> {
         let mut pending = Buffer::from_records(self.budget, [root])?;
         while !pending.is_empty() {
             self.budget.work(1)?;
             let node = pending.pop().expect("a formatter work item");
             let children = &self.tree.node(node).children;
+            if self.tree.kind(node) == N::StringExpr
+                && let Some(first) = self.first_token(node)?
+                && self.opens_multiline(first)?
+            {
+                return Ok(true);
+            }
             if self.tree.kind(node) == N::Block {
                 let mut count = 0;
                 for child in children {

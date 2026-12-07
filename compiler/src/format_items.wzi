@@ -256,7 +256,7 @@ pub fn uses_clause(f: inout Formatter, node: NodeId) -> (Int, List<String>?) {
     (format.concat(&f, parts), below)
 }
 
-fn sorted_unique(paths: List<String>) -> List<String> {
+pub fn sorted_unique(paths: List<String>) -> List<String> {
     var found = List<String>()
     for path in paths.sorted() {
         if found.last() != Some(path) {

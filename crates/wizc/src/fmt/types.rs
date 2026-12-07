@@ -146,19 +146,24 @@ impl Builder<'_> {
         else {
             return self.emit_verbatim(node);
         };
-        let explicit = self.optional_needs_explicit_form(inner)?;
-        let open = if explicit {
-            Some(self.arena.text("Option<")?)
-        } else {
-            None
-        };
+        // The explicit form is laid out as a written `Option<T>` is, so formatting it again changes nothing.
+        if self.optional_needs_explicit_form(inner)? {
+            let head = self.arena.text("Option")?;
+            self.later(move |this| {
+                let arguments = this.take_doc()?;
+                let after = this.skip(question)?;
+                this.complete_concat([head, arguments, after])
+            })?;
+            let elements = Buffer::from_iter(self.budget, [inner])?;
+            return self.emit_list(
+                Delimiters::angles(None, None),
+                elements,
+                Emit::Type,
+                Grouping::Grouped,
+            );
+        }
         self.later(move |this| {
             let inner = this.take_doc()?;
-            if let Some(open) = open {
-                let before_close = this.skip(question)?;
-                let close = this.arena.text(">")?;
-                return this.complete_concat([open, inner, before_close, close]);
-            }
             let question = this.token(question)?;
             this.complete_concat([inner, question])
         })?;

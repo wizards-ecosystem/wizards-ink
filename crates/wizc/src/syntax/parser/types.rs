@@ -6,7 +6,7 @@ use crate::syntax::kind::NodeKind::{
 };
 
 use super::driver::{Rule, Step, Work};
-use super::{MarkClosed, MarkOpened, Parser, T};
+use super::{MAX_NESTING, MarkClosed, MarkOpened, Parser, T};
 
 pub(super) struct TypeList {
     pub(super) mark: MarkOpened,
@@ -26,7 +26,10 @@ impl TypeList {
 
 pub(super) enum Frame {
     Atom,
-    Optional,
+    /// The `?` suffixes, each a level above the deepest the type reached; `outer` is the enclosing type's deepest.
+    Optional {
+        outer: u32,
+    },
     List(TypeList),
     AfterElement(TypeList),
     EndList(TypeList),
@@ -41,12 +44,23 @@ impl<M: Budget> Parser<'_, '_, M> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Atom => self.type_atom(work)?,
-            Frame::Optional => {
+            Frame::Optional { outer } => {
                 let mut ty = work.closed()?;
-                while self.eat(T::Question)? {
+                self.depth = self.deepest_type;
+                while self.at(T::Question)? {
+                    if self.depth >= MAX_NESTING {
+                        self.too_deep()?;
+                        let refused = self.open_before(ty)?;
+                        while self.eat(T::Question)? {}
+                        ty = self.close(refused, ErrorTree)?;
+                        break;
+                    }
+                    self.depth += 1;
+                    self.advance()?;
                     let optional = self.open_before(ty)?;
                     ty = self.close(optional, OptionalType)?;
                 }
+                self.deepest_type = outer.max(self.depth);
                 if self.at(T::QuestionQuestion)? {
                     self.error_here(
                         "optional-type-nesting",

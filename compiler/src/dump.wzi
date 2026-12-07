@@ -11,9 +11,8 @@ import resolve.Program
 import resolve.Resolution
 import token.TokenKind
 import token.Tokens
-import tree.NodeId
-import tree.Spans
 import tree.Tree
+import tree.Visit
 import world
 import world.DefKind
 import world.Generics
@@ -51,30 +50,25 @@ pub fn lexed(lexed: Lexed) -> List<String> {
 /// then the syntax diagnostics. No node is named by its index.
 pub fn parsed(tree: Tree, tokens: Tokens, diagnostics: List<Diagnostic>) -> List<String> {
     var lines = List<String>()
-    node_lines(&lines, tree, tree.spans(tokens), tree.root())
+    let spans = tree.spans(tokens)
+    for visit in tree.walk() {
+        match visit {
+            Open(node) => {
+                let at = node.index
+                lines.push("node {tree.kind(node)} {spans.starts[at]} {spans.ends[at]}")
+            }
+            Raw(first, end) => {
+                for index in first..end {
+                    lines.push("token {index}")
+                }
+            }
+            Close(_) => lines.push("end")
+        }
+    }
     for diagnostic in diagnostics {
         diagnostic_lines(&lines, diagnostic)
     }
     lines
-}
-
-fn node_lines(lines: inout List<String>, tree: Tree, spans: Spans, node: NodeId) {
-    let at = node.index
-    lines.push("node {tree.kind(node)} {spans.starts[at]} {spans.ends[at]}")
-    var next = tree.first_token[node.index]
-    for child in tree.children(node) {
-        token_lines(&lines, next, tree.first_token[child.index])
-        node_lines(&lines, tree, spans, child)
-        next = tree.token_end[child.index]
-    }
-    token_lines(&lines, next, tree.token_end[node.index])
-    lines.push("end")
-}
-
-fn token_lines(lines: inout List<String>, first: Int, end: Int) {
-    for index in first..end {
-        lines.push("token {index}")
-    }
 }
 
 /// The formatter's canonical text, or `refused` for a source it does not format.

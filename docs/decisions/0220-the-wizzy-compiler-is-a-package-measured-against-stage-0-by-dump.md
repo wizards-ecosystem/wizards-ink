@@ -98,8 +98,8 @@ compiler's WIR-M images must verify and behave as stage 0's do, not equal their 
 equality is between the Wizzy compiler's own generations, as G-113 asks.
 
 **Amended 2026-11-21.** The dump ends with the formatter's answer, `format` and the canonical text as
-one quoted line, or `format refused` for a source with a syntax complaint (`wizc::syntax::dump::formatted`
-over `wizc::fmt::format`). The Wizzy frontend also formats its own output again and fails an input whose
+one quoted line, or `format refused` for a source with a syntax complaint or whose canonical text does not
+read back as the same program (`wizc::syntax::dump::formatted` over `wizc::fmt::format`). The Wizzy frontend also formats its own output again and fails an input whose
 canonical text would change, and the sweep holds the Wizzy compiler's own sources to their canonical
 form.
 

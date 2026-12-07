@@ -227,7 +227,7 @@ pub fn render(d: Docs, root: Int, limit: Int) -> String {
     append(&out, "\n")
     match out.bytes.decode_utf8() {
         Ok(text) => text
-        Err(_) => ""
+        Err(_) => panic("the rendered text is not UTF-8")
     }
 }
 

@@ -100,7 +100,7 @@ fn operand(p: inout Parser) {
             p.close(start, SuperviseExpr)
         }
         Minus | Bang | Tilde => prefix_operator(&p)
-        Reserved | Opaque | Interface | Conform => reserved_operand(&p)
+        kind if parser.refused_name(kind) => reserved_operand(&p)
         Return | Break | Continue => parse_stmts.jump(&p)
         _ => p.advance_with_error("expected-expression", "expected an expression")
     }
@@ -629,10 +629,7 @@ pub fn arguments(p: inout Parser) {
 /// `label:` before an argument or a field pattern; a reserved word there is still a label.
 pub fn argument_label(p: inout Parser) {
     p.note_uncertain_colons()
-    let reserved = match p.nth(0) {
-        Reserved | Opaque | Interface | Conform => true
-        _ => false
-    }
+    let reserved = parser.refused_name(p.nth(0))
     if (p.at(Ident) || reserved) && p.nth(1) == Colon {
         if reserved {
             let diagnostic = p.reserved_diagnostic()

@@ -1,0 +1,129 @@
+// Whether the formatter's output is the program it was given: it reads back with no complaint,
+// with the same nodes and significant tokens in the same order, up to the spellings the formatter
+// chooses between, and with the same comments.
+
+import format
+import format.Formatter
+import format.Part
+import format_exprs
+import format_items
+import layout
+import lexer
+import lexer.Lexed
+import parser
+import parser.Parsed
+import token.TokenKind
+import tree
+import tree.NodeId
+import tree.NodeKind
+
+/// A source as it lexes and parses.
+pub struct Reading {
+    bytes: Bytes
+    lexed: Lexed
+    parsed: Parsed
+}
+
+pub fn read(text: String) -> Reading {
+    let lexed = lexer.lex(text)
+    let bytes = text.encode_utf8()
+    Reading(bytes, lexed, parsed: parser.parse(bytes, lexed.tokens))
+}
+
+pub fn same_program(input: Reading, output: Reading) -> Bool {
+    let before = reader(input)
+    let after = reader(output)
+    output.lexed.diagnostics.len() == 0 && output.parsed.diagnostics.len() == 0
+        && shape(before) == shape(after)
+        && comments(before) == comments(after)
+}
+
+/// A formatter over a reading, for the questions the formatter already answers about a tree.
+fn reader(reading: Reading) -> Formatter {
+    Formatter(
+        bytes: reading.bytes,
+        tokens: reading.lexed.tokens,
+        tree: reading.parsed.tree,
+        d: layout.docs(),
+        cursor: 0,
+        emitted_any: false,
+        in_hole: false,
+    )
+}
+
+enum Step {
+    Node(NodeId)
+    Token(index: Int, parent: NodeKind)
+}
+
+/// The nodes and significant tokens in source order, each token with its node's kind. `T?` and
+/// `Option<T>` read alike, commas are left out, and a `uses` row is its sorted set of effects.
+fn shape(f: Formatter) -> List<String> {
+    var found = List<String>()
+    var pending = [Node(f.tree.root())]
+    while let Some(step) = pending.pop() {
+        match step {
+            Token(index, parent) => {
+                let kind = format.kind_of(f, index)
+                if format.is_significant(kind) && kind != Comma {
+                    var spelled = format.text_of(f, index)
+                    if kind == StringText {
+                        spelled = spelled.replace("\r\n", "\n").replace("\r", "\n")
+                    }
+                    found.push("{parent} {spelled}")
+                }
+            }
+            Node(node) => {
+                if let Some(inner) = format_exprs.optional_inner(f, node) {
+                    found.push("OptionalType")
+                    pending.push(Node(inner))
+                } else if f.tree.kind(node) == UsesClause {
+                    found.push("UsesClause")
+                    for path in effects(f, node) {
+                        found.push("EffectPath {path}")
+                    }
+                } else {
+                    let kind = f.tree.kind(node)
+                    found.push("{kind}")
+                    var later = List<Step>()
+                    for part in format.parts_of(f, node) {
+                        match part {
+                            Tok(index) => later.push(Token(index, parent: kind))
+                            Sub(child) => later.push(Node(child))
+                        }
+                    }
+                    pending.extend(later.reversed())
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Each effect a `uses` row names, as its tokens' text, sorted and once each.
+fn effects(f: Formatter, node: NodeId) -> List<String> {
+    var paths = List<String>()
+    for child in f.tree.children(node) {
+        if f.tree.kind(child) == EffectPath {
+            var path = ""
+            for index in f.tree.first_token[child.index]..f.tree.token_end[child.index] {
+                if !tree.is_trivia(format.kind_of(f, index)) {
+                    path = "{path}{format.text_of(f, index)}"
+                }
+            }
+            paths.push(path)
+        }
+    }
+    format_items.sorted_unique(paths)
+}
+
+fn comments(f: Formatter) -> List<String> {
+    var found = List<String>()
+    for index in 0..f.tokens.kinds.len() {
+        match format.kind_of(f, index) {
+            Comment | DocComment => found.push(format.text_of(f, index).trim_end())
+            _ => {}
+        }
+    }
+    found
+}
