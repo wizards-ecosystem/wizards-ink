@@ -57,7 +57,7 @@ pub(super) fn clauses(
         }
         let wrapper = modules
             .get((info.module.0 as usize).wrapping_sub(world::STD_MODULES))
-            .is_some_and(|(_, ast)| ast.is_wrapped_span(info.name_span));
+            .is_some_and(|(_, ast)| ast.is_wrapper_expr(info.body));
         if wrapper {
             continue;
         }
@@ -172,7 +172,7 @@ pub(super) fn callbacks(
                 };
                 let sig = world.builtin(*builtin);
                 let span = ast.expr(*expr).span;
-                if sig.wrapper_only && !ast.is_wrapped_span(span) {
+                if sig.wrapper_only && !ast.is_wrapper_expr(*expr) {
                     refusals.push((id, reserved(sig.kind, sig.name, span)));
                 }
             }
@@ -184,7 +184,7 @@ pub(super) fn callbacks(
                     let sig = world.builtin(builtin);
                     let span = ast.expr(*expr).span;
                     if sig.wrapper_only
-                        && !ast.is_wrapped_span(span)
+                        && !ast.is_wrapper_expr(*expr)
                         && !refusals.iter().any(|(_, seen)| seen.span == span)
                     {
                         refusals.push((id, reserved(sig.kind, sig.name, span)));
@@ -198,7 +198,7 @@ pub(super) fn callbacks(
                 let Some(callee_ast) = module(info.module) else {
                     continue;
                 };
-                if !callee_ast.is_wrapped_span(info.name_span) {
+                if !callee_ast.is_wrapper_expr(info.body) {
                     continue;
                 }
                 let arguments: Vec<ExprId> = match &ast.expr(*expr).kind {

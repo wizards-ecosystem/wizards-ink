@@ -26,7 +26,9 @@ fn statements(module: &ast::Module) -> Vec<wizc::span::Span> {
     let mut spans: Vec<_> = module
         .exprs
         .iter()
-        .filter(|expr| !module.is_derived_span(expr.span) && !module.is_wrapped_span(expr.span))
+        .enumerate()
+        .filter(|(at, _)| !module.is_generated_expr(ast::ExprId(*at as u32)))
+        .map(|(_, expr)| expr)
         .filter_map(|expr| match &expr.kind {
             ExprKind::Block(block) => Some(block.statements.iter().map(|statement| statement.span)),
             _ => None,

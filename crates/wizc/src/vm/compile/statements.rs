@@ -1,16 +1,15 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind};
+use crate::ast::{self, BinOp, ExprId, ExprKind, Site};
 use crate::check::types::Ty;
-use crate::span::Span;
 use crate::vm::code::{
     FailureProbePhase, FailureSiteKind, Mode as OperandMode, Numeric, Op, Operand, OwnershipClass,
     Place, Proj, Reg, Root,
 };
 
-use super::Compiler;
+use super::{At, Compiler};
 
 impl Compiler<'_> {
-    pub(super) fn statement(&mut self, statement: ast::Stmt) {
-        let span = statement.span;
+    pub(super) fn statement(&mut self, site: Site, statement: ast::Stmt) {
+        let at = self.at(site);
         let mark = self.mark();
         self.defer(move |this| this.release(mark));
         match statement.kind {
@@ -18,29 +17,30 @@ impl Compiler<'_> {
                 unreachable!("rejected declaration survived checking")
             }
             ast::StmtKind::Let { target, value, .. } => self.after_temp(value, move |this, reg| {
-                this.bind(target, reg, span);
-                this.abandon(span);
+                this.bind(target, reg, at);
+                this.abandon(site);
             }),
-            ast::StmtKind::Assign { target, op, value } => self.assign(target, op, value, span),
+            ast::StmtKind::Assign { target, op, value } => self.assign(target, op, value, site),
             ast::StmtKind::Expr(expr) => {
                 self.after_temp(expr, move |this, result| {
-                    this.complete_expr(expr, result, span, true);
+                    this.complete_expr(expr, result, site, true);
                 });
             }
-            ast::StmtKind::Loop(loop_kind) => self.loop_statement(&loop_kind, span),
+            ast::StmtKind::Loop(loop_kind) => self.loop_statement(&loop_kind, site),
             ast::StmtKind::Assert { condition, message } => {
-                self.assertion(condition, message, span);
+                self.assertion(condition, message, at);
             }
         }
     }
 
-    fn assign(&mut self, target: ExprId, op: Option<BinOp>, value: ExprId, span: Span) {
+    fn assign(&mut self, target: ExprId, op: Option<BinOp>, value: ExprId, site: Site) {
+        let at = self.at(site);
         let module = self.module();
         let source_mode = self.source_mode(value);
         if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
             self.after_temp(value, move |this, source| {
                 let targets = this.flatten_tuple_targets(&targets);
-                this.tuple_assign(targets.into_iter(), source, value, span);
+                this.tuple_assign(targets.into_iter(), source, value, site);
             });
             return;
         }
@@ -56,7 +56,7 @@ impl Compiler<'_> {
                     } else {
                         Op::WritePath(Place { root, path }, source)
                     };
-                    this.emit(write, span);
+                    this.emit(write, at);
                 };
                 let Some(op) = op else {
                     this.after_temp(value, finish);
@@ -67,19 +67,19 @@ impl Compiler<'_> {
                 let read_path = if direct { 0 } else { path };
                 this.emit(
                     Op::Load(current, Operand::at(root, read_path, OperandMode::Copy)),
-                    span,
+                    at,
                 );
                 this.after_temp(value, move |this, rhs| {
                     let dst = this.temp();
                     let compound = this.compound_op(op, value, dst, current, rhs);
-                    this.emit(compound, span);
+                    this.emit(compound, at);
                     finish(this, dst);
                 });
             }),
         );
     }
 
-    fn assertion(&mut self, condition: ExprId, message: Option<ExprId>, span: Span) {
+    fn assertion(&mut self, condition: ExprId, message: Option<ExprId>, at: At) {
         let compared = match &self.ast(self.module()).expr(condition).kind {
             ExprKind::Binary { op, lhs, rhs } if message.is_none() && op.is_comparison() => {
                 Some((*op, *lhs, *rhs))
@@ -89,10 +89,10 @@ impl Compiler<'_> {
         if let Some((op, lhs, rhs)) = compared {
             let start = self.temps(4);
             let lead = self.program.intern_string("assertion failed: ");
-            self.emit(Op::Str(start, lead), span);
+            self.emit(Op::Str(start, lead), at);
             self.after_read_expr(lhs, start + 1, move |this| {
                 let middle = this.program.intern_string(&format!(" {} ", op.spelling()));
-                this.emit(Op::Str(start + 2, middle), span);
+                this.emit(Op::Str(start + 2, middle), at);
                 this.after_read_expr(rhs, start + 3, move |this| {
                     let reg = this.temp();
                     let compare = match op {
@@ -103,13 +103,13 @@ impl Compiler<'_> {
                         BinOp::Gt => Op::Gt(reg, start + 1, start + 3),
                         _ => Op::Ge(reg, start + 1, start + 3),
                     };
-                    this.emit(compare, span);
-                    this.assert_test(reg, Some(start), message, span);
+                    this.emit(compare, at);
+                    this.assert_test(reg, Some(start), message, at);
                 });
             });
         } else {
             self.after_temp(condition, move |this, reg| {
-                this.assert_test(reg, None, message, span);
+                this.assert_test(reg, None, message, at);
             });
         }
     }
@@ -119,7 +119,7 @@ impl Compiler<'_> {
         mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>,
         source: Reg,
         value: ExprId,
-        completion: Span,
+        completion: Site,
     ) {
         if let Some((target, source_path)) = targets.next() {
             self.place_of(
@@ -135,11 +135,11 @@ impl Compiler<'_> {
                     let ownership =
                         this.ownership_class(this.module(), ty, &this.frame().param_bounds);
                     let source_path = this.intern_path(source_path);
-                    let span = this.ast(this.module()).expr(target).span;
+                    let at = this.at_expr(target);
                     this.abandon_residue(target, root, path);
                     this.emit(
                         Op::TupleWrite(root, path, source, source_path, ownership),
-                        span,
+                        at,
                     );
                     this.tuple_assign(targets, source, value, completion);
                 }),
@@ -151,13 +151,13 @@ impl Compiler<'_> {
 
     /// A replacement of a value whose linear parts all moved abandons what is left of it first.
     fn abandon_residue(&mut self, target: ExprId, root: Root, path: u32) {
-        let span = self.expr_span(target);
+        let at = self.at_expr(target);
         let Root::Local(slot) = root else {
             return;
         };
         let Some(residue) = self
             .frame_tables()
-            .drops(self.frame().body, span)
+            .drops(self.frame().body, Site::Expr(target))
             .and_then(|drops| drops.iter().find(|drop| drop.slot == slot))
         else {
             return;
@@ -181,7 +181,7 @@ impl Compiler<'_> {
             .map(|moved| moved[prefix.len()..].to_vec())
             .collect();
         if prefix.is_empty() {
-            self.dispose_residue(slot, moved, span);
+            self.dispose_residue(slot, moved, at);
             return;
         }
         let mark = self.mark();
@@ -189,9 +189,9 @@ impl Compiler<'_> {
         self.note_ownership(part, class);
         self.emit(
             Op::Load(part, Operand::at(root, path, OperandMode::Move)),
-            span,
+            at,
         );
-        self.dispose_residue(part, moved, span);
+        self.dispose_residue(part, moved, at);
         self.release(mark);
     }
 
@@ -219,15 +219,9 @@ impl Compiler<'_> {
         }
     }
 
-    fn assert_test(
-        &mut self,
-        condition: Reg,
-        sides: Option<Reg>,
-        message: Option<ExprId>,
-        span: Span,
-    ) {
-        let pass = self.emit(Op::JumpIfTrue(condition, 0), span);
-        let site = self.failure_site(FailureSiteKind::Assertion, span);
+    fn assert_test(&mut self, condition: Reg, sides: Option<Reg>, message: Option<ExprId>, at: At) {
+        let pass = self.emit(Op::JumpIfTrue(condition, 0), at);
+        let site = self.failure_site(FailureSiteKind::Assertion, at.span);
         self.failure_probe(
             pass,
             site,
@@ -236,7 +230,7 @@ impl Compiler<'_> {
             },
         );
         let finish = move |this: &mut Self, message| {
-            let signal = this.emit(Op::Panic(message), span);
+            let signal = this.emit(Op::Panic(message), at);
             this.failure_probe(signal, site, FailureProbePhase::Signal);
             let after = this.here();
             this.patch(pass, after);
@@ -245,13 +239,13 @@ impl Compiler<'_> {
             (Some(message), _) => self.after_temp(message, finish),
             (None, Some(start)) => {
                 let reg = self.temp();
-                self.emit(Op::Concat(reg, start, 4), span);
+                self.emit(Op::Concat(reg, start, 4), at);
                 finish(self, reg);
             }
             (None, None) => {
                 let pool = self.program.intern_string("assertion failed");
                 let reg = self.temp();
-                self.emit(Op::Str(reg, pool), span);
+                self.emit(Op::Str(reg, pool), at);
                 finish(self, reg);
             }
         }

@@ -2,10 +2,9 @@ use std::collections::HashMap;
 
 use crate::ast::{ExprId, ExprKind};
 use crate::check::world::CleanupHold;
-use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
-use super::{Compiler, scalar_type};
+use super::{At, Compiler, scalar_type};
 
 fn leave_context(contexts: &mut HashMap<Reg, u32>, dst: Reg) {
     let count = contexts
@@ -35,12 +34,12 @@ impl<'checked> Compiler<'checked> {
                     let ty = self.tables(module).expr_tys.get(&expr);
                     let scalar = ty.and_then(scalar_type);
                     if crate::check::never_yields(self.tables(module), self.ast(module), expr) {
-                        let node = self.ast(module).expr(expr);
                         let call = matches!(
-                            node.kind,
+                            self.ast(module).expr(expr).kind,
                             ExprKind::Call { .. } | ExprKind::MethodCall { .. }
                         );
-                        self.end_diverging(dst, node.span, call);
+                        let at = self.at_expr(expr);
+                        self.end_diverging(dst, at, call);
                     }
                     self.set_scalar_hint(dst, scalar);
                     let held = dst >= self.frame().temps_start()
@@ -66,7 +65,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     /// `dst` keeps the class the paths that write it declare.
-    pub(super) fn end_diverging(&mut self, dst: Reg, span: Span, terminate: bool) {
+    pub(super) fn end_diverging(&mut self, dst: Reg, at: At, terminate: bool) {
         let declared = self
             .frame_mut()
             .ownership
@@ -76,7 +75,7 @@ impl<'checked> Compiler<'checked> {
             .unwrap_or(OwnershipClass::None);
         self.defer(move |this| {
             if terminate {
-                this.emit(Op::Unreachable, span);
+                this.emit(Op::Unreachable, at);
             }
             this.note_ownership(dst, declared);
         });
@@ -132,7 +131,7 @@ impl<'checked> Compiler<'checked> {
         dst: Reg,
         next: impl FnOnce(&mut Self) + 'checked,
     ) {
-        let span = self.expr_span(expr);
+        let at = self.at_expr(expr);
         let ty = &self.tables(self.module()).expr_tys[&expr];
         let class = self.ownership_class(self.module(), ty, &self.frame().param_bounds);
         self.note_ownership(dst, class);
@@ -141,7 +140,7 @@ impl<'checked> Compiler<'checked> {
             Box::new(move |this, (root, path)| {
                 this.emit(
                     Op::Load(dst, Operand::at(root, path, OperandMode::Borrow)),
-                    span,
+                    at,
                 );
                 next(this);
             }),

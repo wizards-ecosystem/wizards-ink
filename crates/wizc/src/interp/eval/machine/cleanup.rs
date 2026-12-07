@@ -1,40 +1,40 @@
 use std::collections::VecDeque;
 
+use crate::ast::Site;
 use crate::check::types::ModuleId;
 use crate::check::world::Close;
 use crate::execution::CallAdmission;
 use crate::interp::eval::Signal;
 use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, owned_plan};
-use crate::span::Span;
 
 use super::{Action, AfterCleanup, Cleanup, Cont, Machine, NamedCall, OwnedDrop};
 
 impl Machine<'_, '_> {
-    pub(super) fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
-        self.start_cleanup(span, AfterCleanup::Signal(signal))
+    pub(super) fn start_abandon(&mut self, site: Site, signal: Signal) -> Action {
+        self.start_cleanup(site, AfterCleanup::Signal(signal))
     }
 
-    pub(super) fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
+    pub(super) fn start_cleanup(&mut self, site: Site, after: AfterCleanup) -> Action {
         let drops = self
-            .frame_drops(span)
+            .frame_drops(site)
             .map(<[_]>::to_vec)
             .unwrap_or_default()
             .into_iter()
             .map(OwnedDrop::from)
             .collect();
-        self.start_drops(drops, span, after)
+        self.start_drops(drops, site, after)
     }
 
     pub(super) fn start_drops(
         &mut self,
         drops: Vec<OwnedDrop>,
-        span: Span,
+        site: Site,
         after: AfterCleanup,
     ) -> Action {
         let module = self.module();
         self.next_cleanup(Cleanup {
             drops,
-            ..Cleanup::new(module, span, after)
+            ..Cleanup::new(module, site, after)
         })
     }
 
@@ -42,12 +42,12 @@ impl Machine<'_, '_> {
         &mut self,
         values: Vec<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
         after: AfterCleanup,
     ) -> Action {
         self.next_cleanup(Cleanup {
             leaves: cleanup_values(values, self.interp.run_world()),
-            ..Cleanup::new(module, span, after)
+            ..Cleanup::new(module, site, after)
         })
     }
 
@@ -56,7 +56,7 @@ impl Machine<'_, '_> {
         values: Vec<Value>,
         pending: Option<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
         signal: Signal,
     ) -> Action {
         self.next_cleanup(Cleanup {
@@ -64,7 +64,7 @@ impl Machine<'_, '_> {
             tail: pending.map_or_else(VecDeque::new, |value| {
                 cleanup_plan(value, self.interp.run_world(), &[])
             }),
-            ..Cleanup::new(module, span, AfterCleanup::Signal(signal))
+            ..Cleanup::new(module, site, AfterCleanup::Signal(signal))
         })
     }
 
@@ -73,25 +73,26 @@ impl Machine<'_, '_> {
             unreachable!("only panics unwind frames")
         };
         let module = self.module();
-        let planned = self.frame_unwind_drops(panic.unwind_span);
-        let drops = self
+        let site = panic
+            .unwind_site
+            .expect("an interpreted failure names the node it leaves its frame at");
+        let entry = self
             .frames
             .last_mut()
             .expect("frame being unwound")
             .entry_drops
-            .take()
-            .unwrap_or_else(|| {
-                planned
-                    .map(<[_]>::to_vec)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(OwnedDrop::from)
-                    .collect()
-            });
-        let span = panic.unwind_span;
+            .take();
+        let drops = entry.unwrap_or_else(|| {
+            self.frame_unwind_drops(site)
+                .map(<[_]>::to_vec)
+                .unwrap_or_default()
+                .into_iter()
+                .map(OwnedDrop::from)
+                .collect()
+        });
         self.next_cleanup(Cleanup {
             drops,
-            ..Cleanup::new(module, span, AfterCleanup::Signal(signal))
+            ..Cleanup::new(module, site, AfterCleanup::Signal(signal))
         })
     }
 
@@ -133,7 +134,7 @@ impl Machine<'_, '_> {
 
     fn close_value(&mut self, state: Cleanup, close: Close, value: Value) -> Action {
         let caller_module = state.module;
-        let span = state.span;
+        let site = state.site;
         self.conts.push(Cont::Cleanup(state));
         match close {
             Close::Fn(id) => self.enter_named(NamedCall {
@@ -142,11 +143,11 @@ impl Machine<'_, '_> {
                 writebacks: Vec::new(),
                 expr: None,
                 caller_module,
-                span,
+                site,
                 admission: CallAdmission::Cleanup,
             }),
             Close::Builtin(id) => {
-                self.enter_value(Value::Builtin(id), vec![value], caller_module, span)
+                self.enter_value(Value::Builtin(id), vec![value], caller_module, site)
             }
         }
     }

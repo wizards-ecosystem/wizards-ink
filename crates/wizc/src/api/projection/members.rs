@@ -45,7 +45,7 @@ impl Projection<'_, '_> {
         let module = &self.view.modules[index].lowered.module;
         let mut found = Vec::new();
         let mut capacity = 0;
-        for (item, expr) in module.exprs.iter().enumerate() {
+        for (item, expr) in module.written_exprs().iter().enumerate() {
             meter.work(1)?;
             if expr.span.start <= offset
                 && offset <= expr.span.end

@@ -213,7 +213,7 @@ impl Session {
         let contains = |span: Span| span.start <= offset && offset <= span.end;
         // A conformance's parameters reach its functions, an interface's its requirements.
         let mut scopes: [Option<(Span, &[ast::GenericParam])>; 2] = [None, None];
-        for item in module.written_items() {
+        for item in module.source_items() {
             budget.work(1)?;
             let candidate = match item {
                 ast::Item::Struct(def) if contains(def.span) => Some((def.span, &def.generics[..])),
@@ -536,7 +536,13 @@ impl Session {
         offset: u32,
     ) -> Result<Option<ExprId>, CompilerError> {
         let mut best = None;
-        for (item, expr) in self.modules[index].lowered.module.exprs.iter().enumerate() {
+        for (item, expr) in self.modules[index]
+            .lowered
+            .module
+            .written_exprs()
+            .iter()
+            .enumerate()
+        {
             budget.work(1)?;
             let span = expr.span;
             if span.start > offset || span.end < offset || span.end == span.start {

@@ -481,12 +481,14 @@ fn selected_declaration(
     module: usize,
     offset: u32,
 ) -> Result<Option<usize>, CompilerError> {
+    let ast = view.modules[module].ast();
     let mut selected = None;
     for (index, info) in view.checked.world.fns.iter().enumerate() {
         meter.work(1)?;
         if info.module != super::module_id(module)
             || info.conformance.is_some()
             || !matches!(info.site, ast::ItemId::Item(_))
+            || ast.is_generated_expr(info.body)
             || offset < info.name_span.start
             || offset >= info.name_span.end
         {

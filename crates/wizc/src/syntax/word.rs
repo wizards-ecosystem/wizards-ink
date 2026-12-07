@@ -1,4 +1,4 @@
-//! A word the compiler splices into source it generates and parses back.
+//! A word the compiler names the items it generates with.
 
 use std::fmt;
 
@@ -6,7 +6,7 @@ use crate::level::Level;
 
 /// An identifier that reads back as itself at a language level: an ASCII letter or `_` first, then letters, digits
 /// and `_`, with a letter or digit somewhere, and no keyword. It is built only by [`Word::read`] and from other
-/// words, so generated source that names items with words cannot change shape.
+/// words, so every item generated with one has a name a program can write and refer to.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Word(String);
 

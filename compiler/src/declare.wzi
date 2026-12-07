@@ -3,6 +3,7 @@
 
 import entail
 import entail.Entailment
+import generated
 import inhabited
 import outline
 import outline.ItemKind
@@ -41,17 +42,16 @@ import world.Variant
 import world.Witness
 import world.World
 
-/// One module as declaration reads it: its name and outline, what its imports bind, and its
-/// syntax by region: its own text, then the source generated after it.
+/// One module as declaration reads it: its name, syntax and outline, and what its imports bind.
 pub struct Unit {
     key: ModuleKey
     name: String
     outline: Outline
     bound: Map<String, Bound>
-    regions: List<Syntax>
+    syntax: Syntax
 }
 
-/// Which row of the world each written item became, by item index.
+/// Which row of the world each item became, by item index.
 struct Rows {
     defs: Map<Int, Int>
     fns: Map<Int, Int>
@@ -91,6 +91,8 @@ struct Declarer {
     /// Whether the module being declared is `std.json`, whose conformances are compiler-written.
     json: Bool
     tables: Map<(Int, Int), traits.Table>
+    /// Where the generated item being read is, which every diagnostic about it is shown at.
+    origin: (Int, Int)?
 }
 
 pub struct Declared {
@@ -110,6 +112,7 @@ pub fn declare(units: List<Unit>) -> Declared {
         arity_code: "type-arity",
         json: false,
         tables: Map<(Int, Int), traits.Table>(),
+        origin: None,
     )
     for index in 0..d.units.len() {
         d.at = index
@@ -169,7 +172,8 @@ fn unit(d: Declarer) -> Unit {
 }
 
 fn complain(d: inout Declarer, code: String, start: Int, end: Int, message: String) {
-    d.diagnostics[d.at].push(report.error(code, start, end, message))
+    let (from, to) = d.origin ?? (start, end)
+    d.diagnostics[d.at].push(report.error(code, from, to, message))
 }
 
 fn register(d: inout Declarer) {
@@ -188,8 +192,6 @@ fn register(d: inout Declarer) {
     var seen_values = Map<String, Bool>()
     var conformance: Int? = None
     for index in 0..items.kinds.len() {
-        let s = found.regions[items.regions[index]]
-        let node = items.nodes[index]
         let name = items.names[index]
         match items.kinds[index] {
             StructDecl | ResourceDecl | EnumDecl => {
@@ -199,6 +201,7 @@ fn register(d: inout Declarer) {
                         ResourceDecl => ResourceDef
                         _ => EnumDef
                     }
+                    let (generics, word) = head(found, index, world.no_generics(), false)
                     let def = Def(
                         name,
                         module,
@@ -207,11 +210,11 @@ fn register(d: inout Declarer) {
                         sealed: items.hidden[index],
                         outside: 0,
                         affine: false,
-                        generics: generics_of(s, node, [], [], false),
+                        generics,
                         fields: [],
                         variants: [],
-                        name_start: item_name(s, node).start,
-                        name_end: item_name(s, node).end,
+                        name_start: word.start,
+                        name_end: word.end,
                         start: items.starts[index],
                         end: items.ends[index],
                     )
@@ -222,6 +225,7 @@ fn register(d: inout Declarer) {
             }
             InterfaceDecl => {
                 if declared.interfaces[name] == Some(index) {
+                    let (s, node) = (found.syntax, items.nodes[index])
                     rows.interfaces[index] = d.world.interfaces.len()
                     names.interfaces[name] = d.world.interfaces.len()
                     d
@@ -239,6 +243,7 @@ fn register(d: inout Declarer) {
                 }
             }
             ConformDecl => {
+                let (s, node) = (found.syntax, items.nodes[index])
                 let target = view.child(s, node, ConformTarget)
                 let generics = match target {
                     Some(at) => generics_of(s, at, [], [], true)
@@ -285,7 +290,7 @@ fn register(d: inout Declarer) {
                     _ => world.no_generics()
                 }
                 rows.fns[index] = d.world.fns.len()
-                let word = item_name(s, node)
+                let (generics, word) = head(found, index, leading, true)
                 d
                     .world
                     .fns
@@ -302,13 +307,7 @@ fn register(d: inout Declarer) {
                             } else {
                                 None
                             },
-                            generics: generics_of(
-                                s,
-                                node,
-                                leading.names,
-                                leading.bounds,
-                                true,
-                            ),
+                            generics,
                             signature: Signature(
                                 params: [],
                                 result: d.world.types.unit(),
@@ -353,6 +352,27 @@ fn register(d: inout Declarer) {
     }
     d.world.modules.push(names)
     d.rows.push(rows)
+}
+
+/// A row's type parameters after `leading` and its name: a written item's as written, and a
+/// generated one's none, named where it is.
+fn head(found: Unit, index: Int, leading: Generics, copyable: Bool) -> (Generics, Word) {
+    let items = found.outline.items
+    match items.nodes.get(index) {
+        Some(node) => {
+            let s = found.syntax
+            let generics = generics_of(s, node, leading.names, leading.bounds, copyable)
+            (generics, item_name(s, node))
+        }
+        None => {
+            let word = Word(
+                text: items.names[index],
+                start: items.starts[index],
+                end: items.ends[index],
+            )
+            (leading, word)
+        }
+    }
 }
 
 fn is_declared_effect(found: World, path: String, module: Int) -> Bool {
@@ -530,7 +550,11 @@ fn lower_signatures(d: inout Declarer) {
     let rows = d.rows[d.at]
     let module = module_of(d, d.at)
     for index in 0..items.kinds.len() {
-        let s = found.regions[items.regions[index]]
+        if let Some(built) = outline.generated_at(found.outline, index) {
+            lower_generated(&d, found.syntax, built, rows, index, module)
+            continue
+        }
+        let s = found.syntax
         let node = items.nodes[index]
         match items.kinds[index] {
             StructDecl | ResourceDecl | EnumDecl => {
@@ -568,6 +592,102 @@ fn lower_signatures(d: inout Declarer) {
     }
     for (_, id) in rows.conformances {
         report_missing_implementations(&d, id)
+    }
+}
+
+/// A generated item's fields or signature, with every diagnostic about them shown where it is.
+fn lower_generated(
+    d: inout Declarer,
+    s: Syntax,
+    built: generated.Item,
+    rows: Rows,
+    index: Int,
+    module: Int,
+) {
+    let reading = Reading(module, generics: world.no_generics())
+    let at = (built.start, built.end)
+    d.origin = Some(at)
+    match built.form {
+        generated.Form.Structure(fields, linear: _) => {
+            if let Some(id) = rows.defs[index] {
+                var lowered = List<Field>()
+                for (name, shape) in fields {
+                    lowered.push(Field(name, ty: lower_shape(&d, s, shape, reading, at)))
+                }
+                d.world.defs[id].fields = lowered
+            }
+        }
+        generated.Form.Function(params, result, row) => {
+            if let Some(id) = rows.fns[index] {
+                var lowered = List<Param>()
+                for param in params {
+                    let shaped = lower_shape(&d, s, param.ty, reading, at)
+                    let ty = match param.ty {
+                        generated.Shape.Copied(node, closed) if !closed =>
+                            forwarded(&d, s, node, shaped, param.passing)
+                        _ => shaped
+                    }
+                    lowered.push(
+                        Param(
+                            label: Some(param.label),
+                            passing: param.passing,
+                            ty,
+                            default: false,
+                            start: built.start,
+                            end: built.end,
+                        ),
+                    )
+                }
+                let returned = match result {
+                    Some(shape) => lower_shape(&d, s, shape, reading, at)
+                    None => d.world.types.unit()
+                }
+                let paths = row.map(
+                    fn(path) { (path.split("."), built.start, built.end) },
+                )
+                let effects = resolve_paths(&d, paths, module)
+                d.world.fns[id].signature = Signature(
+                    params: lowered,
+                    result: returned,
+                    effects,
+                )
+            }
+        }
+        generated.Form.Value => {}
+    }
+    d.origin = None
+}
+
+/// A type a generated item writes, read in the module of `reading`.
+fn lower_shape(
+    d: inout Declarer,
+    s: Syntax,
+    shape: generated.Shape,
+    reading: Reading,
+    at: (Int, Int),
+) -> TypeId {
+    match shape {
+        generated.Shape.Copied(node, closed: _) => lower_type(&d, s, node, reading)
+        generated.Shape.Named(name) => {
+            let (start, end) = at
+            lower_bare(&d, name, [], start, end, reading)
+        }
+        generated.Shape.Callable(params, result, row) => {
+            var inputs = List<TypeId>()
+            for param in params {
+                inputs.push(lower_shape(&d, s, param, reading, at))
+            }
+            let returned = match result {
+                Some(written) => lower_shape(&d, s, written, reading, at)
+                None => d.world.types.unit()
+            }
+            let effects = match row {
+                Some(clause) => resolve_row(&d, s, clause, reading.module)
+                None => []
+            }
+            d.world.types.function(inputs, returned, Row.Uses(effects))
+        }
+        generated.Shape.Missing => d.world.types.failed()
     }
 }
 
@@ -1225,7 +1345,8 @@ fn complain_fixed(
     message: String,
     fix: report.FixIt,
 ) {
-    d.diagnostics[d.at].push(report.error(code, start, end, message).with_fix(fix))
+    let (from, to) = d.origin ?? (start, end)
+    d.diagnostics[d.at].push(report.error(code, from, to, message).with_fix(fix))
 }
 
 fn written_bound(
@@ -1437,9 +1558,25 @@ fn report_missing_implementations(d: inout Declarer, conformance: Int) {
 }
 
 fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
+    let paths = view
+        .children_of(s, clause, EffectPath)
+        .map(
+            fn(path) {
+                let segments = view.words(s, path).map(fn(word) { word.text })
+                (segments, view.start(s, path), view.end(s, path))
+            },
+        )
+    resolve_paths(&d, paths, module)
+}
+
+/// Each effect path, as its segments and where it is written, resolved in `module`.
+fn resolve_paths(
+    d: inout Declarer,
+    paths: List<(List<String>, Int, Int)>,
+    module: Int,
+) -> List<Int> {
     var found = List<Int>()
-    for path in view.children_of(s, clause, EffectPath) {
-        let segments = view.words(s, path).map(fn(word) { word.text })
+    for (segments, start, end) in paths {
         let text = segments.join(".")
         match resolve_effect(d.world, module, segments) {
             Some(id) => {
@@ -1449,8 +1586,8 @@ fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> Li
                     complain(
                         &d,
                         "private-effect",
-                        view.start(s, path),
-                        view.end(s, path),
+                        start,
+                        end,
                         "effect `{text}` is private to module `{owner}`: mark it `pub effect {known.path}` there to use it here",
                     )
                 } else if !found.contains(id) {
@@ -1461,8 +1598,8 @@ fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> Li
                 complain(
                     &d,
                     "unknown-effect",
-                    view.start(s, path),
-                    view.end(s, path),
+                    start,
+                    end,
                     "no effect `{text}` is declared: an effect is declared by the module that owns its primitives, with `effect {text}`",
                 )
         }
@@ -1822,7 +1959,8 @@ fn applied(
 }
 
 fn postpone(d: inout Declarer, pending: Pending, reading: Reading, start: Int, end: Int) {
-    d.checks[d.at].push(Check(pending, generics: reading.generics, start, end))
+    let (from, to) = d.origin ?? (start, end)
+    d.checks[d.at].push(Check(pending, generics: reading.generics, start: from, end: to))
 }
 
 /// A postponed requirement checked against the derived traits of the finished signatures.
@@ -1891,16 +2029,15 @@ fn table_for(d: inout Declarer, wanted: Int, module: Int) -> traits.Table {
     solved
 }
 
-/// One derived `conform` block and the type it is written for.
+/// A type a derived codec is registered for, and its module.
 struct Candidate {
     module: Int
     def: Int
-    block: NodeId
-    syntax: Syntax
 }
 
-/// The JSON codecs lowering derived, registered for every type whose parts all have one: a
-/// conformance is kept only while each field or payload entails `Json` under its bounds.
+/// The JSON codecs derived for the types of each module that imports `std.json`, registered for
+/// every type whose parts all have one: a conformance is kept only while each field or payload
+/// entails `Json` under its bounds.
 fn derive_codecs(d: inout Declarer, json: Int) {
     let contract = match d.world.modules[json].interfaces["Json"] {
         Some(id) if d.world.interfaces[id].module == json => id
@@ -1912,19 +2049,7 @@ fn derive_codecs(d: inout Declarer, json: Int) {
         if d.units[index].key.package == "std" || module == json {
             continue
         }
-        let derived = match d.units[index].regions.get(1) {
-            Some(derived) => derived
-            None => continue
-        }
-        for block in view.children_of(derived, derived.tree.root(), ConformItem) {
-            let name = match view.child(derived, block, ConformTarget) {
-                Some(target) =>
-                    (
-                        view.words(derived, target).get(0)
-                            ?? Word(text: "", start: 0, end: 0)
-                    ).text
-                None => continue
-            }
+        for name in d.units[index].outline.generated.codecs {
             let def = match d.world.modules[module].types[name] {
                 Some(def) if d.world.defs[def].module == module => def
                 _ => continue
@@ -1932,7 +2057,7 @@ fn derive_codecs(d: inout Declarer, json: Int) {
             if candidates.any(fn(candidate) { candidate.def == def }) {
                 continue
             }
-            candidates.push(Candidate(module, def, block, syntax: derived))
+            candidates.push(Candidate(module, def))
         }
     }
     let first = d.world.conformances.len()
@@ -2023,8 +2148,8 @@ fn parts_have_codecs(d: inout Declarer, index: Int, contract: Int) -> Bool {
     true
 }
 
-/// The functions of a derived block, each with its requirement's signature read for the
-/// conforming type.
+/// The functions of a derived codec, one per requirement, each with the requirement's signature
+/// read for the conforming type.
 fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: Int) {
     let info = d.world.conformances[id]
     let substitution = match info.target {
@@ -2032,14 +2157,8 @@ fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: I
         None => []
     }
     let requirements = d.world.interfaces[contract].requirements
-    for member in view.children_of(candidate.syntax, candidate.block, FnItem) {
-        let name = item_name(candidate.syntax, member).text
-        let index = match requirements
-            .map(fn(requirement) { requirement.name })
-            .index_of(name) {
-            Some(index) => index
-            None => continue
-        }
+    for index in 0..requirements.len() {
+        let name = requirements[index].name
         let wanted = requirements[index].signature
         var params = List<Param>()
         for param in wanted.params {

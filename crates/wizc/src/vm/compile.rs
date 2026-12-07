@@ -15,7 +15,7 @@ mod walk;
 
 use std::collections::HashMap;
 
-use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::ast::{self, ExprId, ExprKind, PatId, Site};
 use crate::check::traits::TraitSet;
 use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::check::world::Close;
@@ -80,7 +80,7 @@ struct FrameBuilder {
     ownership: Vec<Option<OwnershipClass>>,
 
     unwind: Vec<u32>,
-    span_plans: HashMap<Span, u32>,
+    site_plans: HashMap<Site, u32>,
     acquisitions: Vec<crate::vm::memory::Acquisition>,
     result_contexts: HashMap<Reg, u32>,
     /// Temporaries being evaluated whose value may reach a channel, so an unwind releases them
@@ -104,6 +104,20 @@ impl FrameBuilder {
     /// The first register past the checker's slots and their shadows.
     fn temps_start(&self) -> Reg {
         (self.shadows.len() + self.shadows.iter().flatten().count()) as Reg
+    }
+}
+
+/// Where an instruction comes from: its position, and the node whose unwind plan it takes, if any.
+#[derive(Clone, Copy)]
+struct At {
+    span: Span,
+    site: Option<Site>,
+}
+
+impl At {
+    /// A position that takes no unwind plan: a body's entry and exit, or an update's labelled field.
+    fn position(span: Span) -> Self {
+        Self { span, site: None }
     }
 }
 
@@ -165,8 +179,15 @@ impl<'checked> Compiler<'checked> {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
 
-    fn expr_span(&self, expr: ExprId) -> Span {
-        self.ast(self.module()).expr(expr).span
+    fn at(&self, site: Site) -> At {
+        At {
+            span: self.ast(self.module()).site_span(site),
+            site: Some(site),
+        }
+    }
+
+    fn at_expr(&self, expr: ExprId) -> At {
+        self.at(Site::Expr(expr))
     }
 
     fn tables(&self, module: ModuleId) -> &'checked ModuleTables {
@@ -206,17 +227,17 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn move_all_into(&mut self, start: Reg, values: Vec<Reg>, span: Span) {
+    fn move_all_into(&mut self, start: Reg, values: Vec<Reg>, at: At) {
         for (index, value) in values.into_iter().enumerate() {
-            self.move_into(start + index as u32, value, span);
+            self.move_into(start + index as u32, value, at);
         }
     }
 
-    fn move_into(&mut self, dst: Reg, src: Reg, span: Span) {
+    fn move_into(&mut self, dst: Reg, src: Reg, at: At) {
         if dst != src {
             self.emit(
                 Op::Assign(dst, Operand::new(Root::Local(src), OperandMode::Move)),
-                span,
+                at,
             );
         }
     }
@@ -225,7 +246,7 @@ impl<'checked> Compiler<'checked> {
         moved_or_copied(self.frame_tables().linear_expr(expr))
     }
 
-    fn resolved_name(&mut self, expr: ExprId, dst: Reg, span: Span) {
+    fn resolved_name(&mut self, expr: ExprId, dst: Reg, at: At) {
         let module = self.module();
         let Some(resolution) = self.tables(module).name_resolutions.get(&expr).copied() else {
             unreachable!("an unresolved name never survives checking")
@@ -240,34 +261,34 @@ impl<'checked> Compiler<'checked> {
             NameRes::Variant(enumeration, index) => Op::VariantRef(dst, enumeration, index),
             NameRes::StructCtor(id) => Op::StructCtorRef(dst, id),
         };
-        self.emit(op, span);
+        self.emit(op, at);
     }
 
-    fn jump_unless_some(&mut self, value: Reg, span: Span) -> usize {
+    fn jump_unless_some(&mut self, value: Reg, at: At) -> usize {
         let option = self.checked.world.option;
         let is_some = self.temp();
-        self.emit(Op::IsVariant(is_some, value, option, 0), span);
-        self.emit(Op::JumpIfFalse(is_some, 0), span)
+        self.emit(Op::IsVariant(is_some, value, option, 0), at);
+        self.emit(Op::JumpIfFalse(is_some, 0), at)
     }
 
-    fn borrow_payload(&mut self, value: Reg, span: Span) -> Reg {
+    fn borrow_payload(&mut self, value: Reg, at: At) -> Reg {
         let payload = self.temp();
         self.copy_ownership(payload, value);
-        self.emit_field(payload, value, OperandMode::Borrow, 0, span);
+        self.emit_field(payload, value, OperandMode::Borrow, 0, at);
         payload
     }
 
-    fn join_optional(&mut self, expr: ExprId, dst: Reg, none_jump: usize, span: Span) {
-        self.rewrap_optional(expr, dst, span);
-        let to_end = self.emit(Op::Jump(0), span);
+    fn join_optional(&mut self, expr: ExprId, dst: Reg, none_jump: usize, at: At) {
+        self.rewrap_optional(expr, dst, at);
+        let to_end = self.emit(Op::Jump(0), at);
         let none_at = self.here();
         self.patch(none_jump, none_at);
-        self.emit(Op::None(dst), span);
+        self.emit(Op::None(dst), at);
         let end = self.here();
         self.patch(to_end, end);
     }
 
-    fn rewrap_optional(&mut self, expr: ExprId, dst: Reg, span: Span) {
+    fn rewrap_optional(&mut self, expr: ExprId, dst: Reg, at: At) {
         let module = self.module();
         let flatten = self
             .tables(module)
@@ -278,18 +299,18 @@ impl<'checked> Compiler<'checked> {
         if !flatten {
             self.emit(
                 Op::Some(dst, Operand::new(Root::Local(dst), OperandMode::Move)),
-                span,
+                at,
             );
         }
     }
 
-    fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, span: Span) {
+    fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, at: At) {
         self.emit_cleanup(
             vec![CleanupDrop {
                 moved,
                 ..self.owner(slot)
             }],
-            span,
+            at,
         );
     }
 
@@ -327,20 +348,21 @@ impl<'checked> Compiler<'checked> {
 
     fn abandon_unless_block(&mut self, expr: ExprId) {
         if !matches!(self.ast(self.module()).expr(expr).kind, ExprKind::Block(_)) {
-            self.abandon(self.expr_span(expr));
+            self.abandon(Site::Expr(expr));
         }
     }
 
     /// Closes the resources a path leaves behind, newest first ([`crate::check::linear`]).
-    fn abandon(&mut self, at: Span) {
+    fn abandon(&mut self, site: Site) {
         let open = self.frame_mut().scopes.len() as u32;
-        self.leave_scopes(at, open);
+        self.leave_scopes(site, open);
     }
 
     /// Each scope above `depth` closes after what it acquired and before what it found live.
-    fn leave_scopes(&mut self, at: Span, depth: u32) {
+    fn leave_scopes(&mut self, site: Site, depth: u32) {
+        let at = self.at(site);
         let open = self.frame_mut().scopes.len();
-        let Some(drops) = self.frame_tables().drops(self.frame().body, at) else {
+        let Some(drops) = self.frame_tables().drops(self.frame().body, site) else {
             for _ in depth as usize..open {
                 self.emit(Op::ScopeExit, at);
             }
@@ -362,7 +384,7 @@ impl<'checked> Compiler<'checked> {
         self.emit_cleanup(entries, at);
     }
 
-    fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: Span) {
+    fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: At) {
         let cleanup = self.intern_plan(CleanupPlan::scope(entries));
         let mark = self.mark();
         let scratch = self.temp();
@@ -370,23 +392,24 @@ impl<'checked> Compiler<'checked> {
         self.release(mark);
     }
 
-    fn complete_expr(&mut self, expr: ExprId, value: Reg, at: Span, discard: bool) {
-        self.complete_expr_with_owners(expr, value, at, discard, Vec::new());
+    fn complete_expr(&mut self, expr: ExprId, value: Reg, site: Site, discard: bool) {
+        self.complete_expr_with_owners(expr, value, site, discard, Vec::new());
     }
 
     fn complete_expr_with_owners(
         &mut self,
         expr: ExprId,
         value: Reg,
-        at: Span,
+        site: Site,
         discard: bool,
         mut entries: Vec<CleanupDrop>,
     ) {
+        let at = self.at(site);
         let tables = self.frame_tables();
         let result = tables.linear_temp(expr);
         entries.extend(
             tables
-                .drops(self.frame().body, at)
+                .drops(self.frame().body, site)
                 .into_iter()
                 .flatten()
                 .filter(|drop| (Some(drop.slot) == result) == discard)
@@ -399,7 +422,7 @@ impl<'checked> Compiler<'checked> {
         let mark = self.mark();
         let scratch = self.temp();
         if !discard && tables.linear_expr(expr) {
-            let continuation = self.scope_plan(at);
+            let continuation = self.scope_plan(at.site);
             let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
             if !remaining.iter().any(|drop| drop.slot == value) {
                 remaining.insert(0, self.owner(value));

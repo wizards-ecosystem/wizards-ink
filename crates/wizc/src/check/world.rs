@@ -757,6 +757,8 @@ pub struct StructInfo {
     pub resource: bool,
     /// A component's instance or resource, which stays on the task that created it ([ADR-0196]).
     pub task_bound: bool,
+    /// Built by the compiler for a foreign declaration rather than written ([ADR-0229]).
+    pub generated: bool,
     pub sealed: Sealed,
     /// The `close` a resource is abandoned to when a path leaves without consuming it.
     pub close: Option<Close>,

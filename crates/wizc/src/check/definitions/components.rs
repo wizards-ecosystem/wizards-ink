@@ -369,7 +369,7 @@ impl Coordinates {
         let mappings = super::identity::Mappings::new(budget)?;
         let mut owner_capacity = 0;
         let mut modules = Self::empty_modules(budget, keys, sources)?;
-        Self::add_owners(budget, world, keys, &mut modules)?;
+        Self::add_owners(budget, world, keys, sources, &mut modules)?;
         for (index, module) in modules.iter_mut().enumerate() {
             module.index_nodes(budget, sources[index].ast)?;
         }
@@ -451,15 +451,10 @@ impl Coordinates {
         reserve_vec(budget, &mut modules, &mut capacity, sources.len())?;
         for (index, source) in sources.iter().enumerate() {
             budget.work(1)?;
-            // Derived source follows the module's text, and the module owns it.
-            let length = match &source.ast.derived {
-                Some(derived) => derived.text.end as usize,
-                None => source.text.len(),
-            };
             modules.push(ModuleCoordinates::new(
                 budget,
                 &keys.modules[STD_MODULES + index],
-                length,
+                source.text.len(),
             )?);
         }
         Ok(modules)
@@ -469,8 +464,15 @@ impl Coordinates {
         budget: &dyn Budget,
         world: &World,
         keys: &DefinitionKeys,
+        sources: &[SourceModule<'_>],
         modules: &mut [ModuleCoordinates],
     ) -> Result<(), CompilerError> {
+        let generated = |module: crate::check::types::ModuleId, expr| {
+            (module.0 as usize)
+                .checked_sub(STD_MODULES)
+                .and_then(|index| sources.get(index))
+                .is_some_and(|source| source.ast.is_generated_expr(expr))
+        };
         let mut add = |module: crate::check::types::ModuleId, key, span| {
             budget.work(1)?;
             if let Some(index) = (module.0 as usize).checked_sub(STD_MODULES) {
@@ -479,20 +481,26 @@ impl Coordinates {
             }
             Ok::<_, CompilerError>(())
         };
-        // A derived function has no source: its nodes belong to its declaration.
+        // A generated item has no source of its own: its nodes belong to its declaration.
         for (index, info) in world.fns.iter().enumerate() {
-            if world.is_derived(crate::check::types::FnId(index as u32)) {
+            if generated(info.module, info.body) {
                 continue;
             }
             add(info.module, &keys.functions[index], info.span)?;
         }
         for (index, info) in world.consts.iter().enumerate() {
+            if generated(info.module, info.value) {
+                continue;
+            }
             add(info.module, &keys.constants[index], info.span)?;
         }
         for (index, info) in world.tests.iter().enumerate() {
             add(info.module, &keys.tests[index], info.span)?;
         }
         for (index, info) in world.structs.iter().enumerate() {
+            if info.generated {
+                continue;
+            }
             add(info.module, &keys.structs[index], info.span)?;
         }
         for (index, info) in world.enums.iter().enumerate() {

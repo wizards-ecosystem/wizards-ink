@@ -17,12 +17,6 @@ struct ArenaCheck<'source> {
 impl ArenaCheck<'_> {
     fn span(&self, span: Span) -> Result<bool, CompilerError> {
         self.budget.work(1)?;
-        // Derived source follows the module's text and is checked against its own text where it is lowered.
-        if let Some(derived) = self.module.derived
-            && span.start >= derived.text.start
-        {
-            return Ok(span.start <= span.end && span.end <= derived.text.end);
-        }
         Ok(crate::syntax::invariants::span(self.source, span))
     }
 

@@ -322,7 +322,7 @@ fn operand_at(
     offset: u32,
 ) -> Result<Option<ExprId>, CompilerError> {
     let mut best: Option<(ExprId, u32)> = None;
-    for (item, expr) in ast.exprs.iter().enumerate() {
+    for (item, expr) in ast.written_exprs().iter().enumerate() {
         budget.work(1)?;
         let span = expr.span;
         if span.start == offset && span.end > offset && best.is_none_or(|(_, end)| span.end > end) {
@@ -359,7 +359,7 @@ fn block_at<'ast>(
     ast: &'ast ast::Module,
     at: u32,
 ) -> Result<Option<(ExprId, &'ast ast::Block)>, CompilerError> {
-    for (item, expr) in ast.exprs.iter().enumerate() {
+    for (item, expr) in ast.written_exprs().iter().enumerate() {
         budget.work(1)?;
         if let ast::ExprKind::Block(block) = &expr.kind
             && expr.span.start == at
@@ -419,7 +419,7 @@ fn match_at<'ast>(
     at: u32,
 ) -> Result<Option<(ExprId, &'ast [ast::MatchArm])>, CompilerError> {
     let mut best: Option<(ExprId, &[ast::MatchArm], u32)> = None;
-    for (item, expr) in ast.exprs.iter().enumerate() {
+    for (item, expr) in ast.written_exprs().iter().enumerate() {
         budget.work(1)?;
         let span = expr.span;
         if let ast::ExprKind::Match {
@@ -449,7 +449,7 @@ fn referenced_before(
     let mut used = Vec::new();
     let mut capacity = 0;
     let found = (|| {
-        for (item, expr) in ast.exprs.iter().enumerate() {
+        for (item, expr) in ast.written_exprs().iter().enumerate() {
             budget.work(1)?;
             let ast::ExprKind::Name(name) = &expr.kind else {
                 continue;

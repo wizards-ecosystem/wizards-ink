@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::project::ModuleData;
@@ -80,18 +80,18 @@ impl BodyProof<'_> {
         let tables = self.tables;
         let mut complete = true;
         walk_body(budget, self.ast, self.body, |node| {
-            let span = match node {
+            let site = match node {
                 Node::Expr(expr) => {
                     let Some(value) = self.ast.exprs.get(expr.0 as usize) else {
                         complete = false;
                         return Ok(false);
                     };
                     complete &= self.scan_expr(budget, slots, expr, value)?;
-                    value.span
+                    Site::Expr(expr)
                 }
-                Node::Stmt(statement) => {
+                Node::Stmt(site, statement) => {
                     complete &= self.scan_statement(budget, slots, candidates, statement)?;
-                    statement.span
+                    site
                 }
                 Node::Pat(pat) => {
                     let Some(pattern) = self.ast.pats.get(pat.0 as usize) else {
@@ -101,14 +101,14 @@ impl BodyProof<'_> {
                     if matches!(pattern.kind, ast::PatKind::Missing(_)) {
                         complete = false;
                     }
-                    pattern.span
+                    Site::Pat(pat)
                 }
             };
             budget.lookup(12)?;
             budget.lookup(12)?;
             for drops in [
-                tables.drops.get(&(self.body, span)),
-                tables.unwind_drops.get(&(self.body, span)),
+                tables.drops.get(&(self.body, site)),
+                tables.unwind_drops.get(&(self.body, site)),
             ]
             .into_iter()
             .flatten()
@@ -524,7 +524,7 @@ fn collect_module(
                     let (entries, node_index) = match node {
                         Node::Expr(expr) => (&mut expr_membership, expr.0 as usize),
                         Node::Pat(pat) => (&mut pat_membership, pat.0 as usize),
-                        Node::Stmt(_) => return Ok(true),
+                        Node::Stmt(..) => return Ok(true),
                     };
                     let Some(entry) = entries.as_mut_slice().get_mut(node_index) else {
                         expr_membership.as_mut_slice()[index].invalid_body = true;

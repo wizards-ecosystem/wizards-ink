@@ -358,7 +358,7 @@ impl World {
         Ok(())
     }
 
-    /// A derived codec's type: its parameters' names and bounds, and its declaration, which the generated source has no text for.
+    /// A derived codec's type: its parameters' names and bounds, and its declaration's span.
     fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
         match head {
             Head::Struct(id) => {

@@ -134,7 +134,6 @@ core_rules!(type_rules, TYPE_RULES, TypeRefKind, {
 });
 
 pub(super) fn rules_written(module: &ast::Module) -> BTreeSet<Rule> {
-    let written = |span| !module.is_derived_span(span) && !module.is_wrapped_span(span);
     let mut rules = BTreeSet::new();
     for item in module.written_items() {
         rules.extend(item_rules(item));
@@ -147,7 +146,13 @@ pub(super) fn rules_written(module: &ast::Module) -> BTreeSet<Rule> {
             }
         }
     }
-    for expr in module.exprs.iter().filter(|expr| written(expr.span)) {
+    for expr in module
+        .exprs
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !module.is_generated_expr(ast::ExprId(*at as u32)))
+        .map(|(_, expr)| expr)
+    {
         rules.extend(expr_rules(&expr.kind));
         match &expr.kind {
             ExprKind::Block(block) => {
@@ -177,10 +182,22 @@ pub(super) fn rules_written(module: &ast::Module) -> BTreeSet<Rule> {
             _ => {}
         }
     }
-    for pat in module.pats.iter().filter(|pat| written(pat.span)) {
+    for pat in module
+        .pats
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !module.is_generated_pat(ast::PatId(*at as u32)))
+        .map(|(_, pat)| pat)
+    {
         rules.extend(pat_rules(&pat.kind));
     }
-    for ty in module.types.iter().filter(|ty| written(ty.span)) {
+    for ty in module
+        .types
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !module.is_generated_type(ast::TypeId(*at as u32)))
+        .map(|(_, ty)| ty)
+    {
         rules.extend(type_rules(&ty.kind));
     }
     rules

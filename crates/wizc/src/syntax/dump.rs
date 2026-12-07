@@ -87,8 +87,8 @@ pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerErr
             ),
         );
         let ast = module.ast();
-        for item in ast.written_items() {
-            if (item_span(item).start as usize) < module.source.len() {
+        for (at, item) in ast.items.iter().enumerate() {
+            if !ast.is_generated_item(at) {
                 write_item(&mut text, item);
             }
         }
@@ -96,7 +96,7 @@ pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerErr
         write_bindings(&mut text, &world, id);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.append(&mut outlined);
-        write_shown(&mut text, ast, diagnostics);
+        write_shown(&mut text, diagnostics);
     }
     Ok(text)
 }
@@ -117,7 +117,7 @@ pub fn signatures(modules: &[ModuleData]) -> Result<String, CompilerError> {
         write_signatures(&mut text, &world, id);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.append(&mut found);
-        write_shown(&mut text, module.ast(), diagnostics);
+        write_shown(&mut text, diagnostics);
     }
     Ok(text)
 }
@@ -154,11 +154,13 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
         let mut typed: Vec<_> = tables
             .expr_tys
             .iter()
+            .filter(|(expr, _)| !ast.is_generated_expr(**expr))
             .map(|(expr, ty)| shown("expr", ast.expr(*expr).span, ty))
             .chain(
                 tables
                     .pat_tys
                     .iter()
+                    .filter(|(pat, _)| !ast.is_generated_pat(**pat))
                     .map(|(pat, ty)| shown("pat", ast.pat(*pat).span, ty)),
             )
             .collect();
@@ -169,7 +171,7 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
         }
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.extend(tables.diagnostics.iter().cloned());
-        write_shown(&mut text, ast, diagnostics);
+        write_shown(&mut text, diagnostics);
     }
     Ok(text)
 }
@@ -213,12 +215,8 @@ fn declared<T>(
     })
 }
 
-/// The diagnostics a check shows for a module: spans mapped out of derived text, sorted by span,
-/// with a diagnostic equal to the one before it removed.
-fn write_shown(text: &mut String, ast: &ast::Module, mut diagnostics: Vec<Diagnostic>) {
-    for diagnostic in &mut diagnostics {
-        diagnostic.span = ast.shown_span(diagnostic.span);
-    }
+/// The diagnostics a check shows for a module, sorted by span, with a diagnostic equal to the one before it removed.
+fn write_shown(text: &mut String, mut diagnostics: Vec<Diagnostic>) {
     diagnostics.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     diagnostics.dedup_by(|later, kept| {
         later.code == kept.code && later.span == kept.span && later.message == kept.message
@@ -506,21 +504,6 @@ pub fn load_error(error: &LoadError) -> String {
         quoted(&error.path),
         quoted(&error.message)
     )
-}
-
-fn item_span(item: &ast::Item) -> Span {
-    match item {
-        ast::Item::Import(import) => import.span,
-        ast::Item::Struct(def) => def.span,
-        ast::Item::Enum(def) => def.span,
-        ast::Item::Fn(def) => def.span,
-        ast::Item::Const(def) => def.span,
-        ast::Item::Test(def) => def.span,
-        ast::Item::Effect(def) => def.span,
-        ast::Item::Interface(def) => def.span,
-        ast::Item::Conform(def) => def.span,
-        ast::Item::Foreign(def) => def.span,
-    }
 }
 
 fn write_item(text: &mut String, item: &ast::Item) {

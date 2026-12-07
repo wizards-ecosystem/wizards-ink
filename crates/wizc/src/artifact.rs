@@ -490,14 +490,14 @@ fn refuse_domains(
         else {
             continue;
         };
-        let inside =
-            |span: crate::span::Span| span.start >= info.span.start && span.end <= info.span.end;
+        let tables = checked.tables(info.module);
+        let roots = info.params.iter().filter_map(|param| param.default);
         let mut found = None;
-        for (expr, ty) in &checked.tables(info.module).expr_tys {
-            let span = unit.ast.expr(*expr).span;
-            if !inside(span) {
+        for expr in unit.ast.expressions_under(roots.chain([info.body])) {
+            let Some(ty) = tables.expr_tys.get(&expr) else {
                 continue;
-            }
+            };
+            let span = unit.ast.expr(expr).span;
             let Some(domain) = uncarried_domain(ty)? else {
                 continue;
             };

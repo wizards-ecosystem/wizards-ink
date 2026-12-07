@@ -233,8 +233,7 @@ impl<'modules> ProgramView<'modules> {
                 admit_collection_growth(meter, capacity, required)?;
                 request.reserve_vec(&mut all, &mut capacity, required)?;
                 let slot = RetirementPermit::new(meter, 1)?;
-                let mut diagnostic = diagnostics::copy(meter, diagnostic)?;
-                diagnostic.span = module.ast().shown_span(diagnostic.span);
+                let diagnostic = diagnostics::copy(meter, diagnostic)?;
                 let diagnostic = project_diagnostic(meter, lines, &module.path, diagnostic)?;
                 all.push(slot.create(|| diagnostic).into_inner());
                 meter.poll()

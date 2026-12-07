@@ -218,7 +218,7 @@ impl<'names> KeyNames<'names> {
         // A derived codec's or a wrapper's signature is not program text: its block and name identify it.
         let dispatch = match definition.and_then(|definition| definition.params.first()) {
             Some(_) if world.is_derived(crate::check::types::FnId(index as u32)) => "",
-            Some(param) if source.ast.is_derived_span(source.ast.ty(param.ty).span) => "",
+            Some(param) if source.ast.is_generated_type(param.ty) => "",
             Some(param) => source_slice(budget, source.text, source.ast.ty(param.ty).span)?,
             None => "",
         };

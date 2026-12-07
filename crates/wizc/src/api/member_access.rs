@@ -793,7 +793,7 @@ fn method_call_receiver(
     module: &ast::Module,
     access: &MemberAccess,
 ) -> Result<Option<ExprId>, CompilerError> {
-    for expr in &module.exprs {
+    for expr in module.written_exprs() {
         meter.work(1)?;
         if let ast::ExprKind::MethodCall {
             base,
@@ -878,7 +878,7 @@ fn widest_expr_within(
 ) -> Result<Option<ExprId>, CompilerError> {
     let mut best = None;
     let mut best_width = 0;
-    for (expr_index, expr) in module.exprs.iter().enumerate() {
+    for (expr_index, expr) in module.written_exprs().iter().enumerate() {
         meter.work(1)?;
         if base_span.start <= expr.span.start
             && expr.span.end <= base_span.end
@@ -902,7 +902,7 @@ fn widest_expr_ending_at(
 ) -> Result<Option<ExprId>, CompilerError> {
     let mut exact = None;
     let mut exact_width = 0;
-    for (expr_index, expr) in module.exprs.iter().enumerate() {
+    for (expr_index, expr) in module.written_exprs().iter().enumerate() {
         meter.work(1)?;
         if expr.span.end == receiver_end
             && expr.span.end > expr.span.start

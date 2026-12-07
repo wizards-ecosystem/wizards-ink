@@ -69,8 +69,7 @@ impl Session {
             let mut machine = diagnostic.code == "noncanonical-name";
             inspect_machine_edits(request.control(), diagnostic, &mut machine)?;
             if machine {
-                let mut copied = diagnostics::copy(request.control(), diagnostic)?;
-                copied.span = self.modules[index].ast().shown_span(copied.span);
+                let copied = diagnostics::copy(request.control(), diagnostic)?;
                 found.push(request, copied)?;
             }
             Ok(())
@@ -97,8 +96,7 @@ impl Session {
         module.visit_shown_diagnostics_in(request.control(), &table.diagnostics, |diagnostic| {
             request.work(1)?;
             if diagnostic.severity == Severity::Error {
-                let span = module.ast().shown_span(diagnostic.span);
-                found.push(request, (diagnostic.code, span.start))?;
+                found.push(request, (diagnostic.code, diagnostic.span.start))?;
             }
             Ok(())
         })?;

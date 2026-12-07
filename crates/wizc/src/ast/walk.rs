@@ -136,6 +136,17 @@ impl Module {
         Ok(sink.valid)
     }
 
+    /// Every expression under `roots`, theirs included, closure bodies too.
+    pub(crate) fn expressions_under(&self, roots: impl IntoIterator<Item = ExprId>) -> Vec<ExprId> {
+        let mut found = Vec::new();
+        let mut pending: Vec<ExprId> = roots.into_iter().collect();
+        while let Some(expr) = pending.pop() {
+            found.push(expr);
+            ordinary(self.children(expr, &mut pending));
+        }
+        found
+    }
+
     pub(crate) fn expression_children(&self, expr: ExprId) -> Vec<ExprId> {
         let mut values = Vec::new();
         ordinary(self.children(expr, &mut values));

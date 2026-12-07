@@ -21,7 +21,7 @@ pub(super) struct Capacities {
     exprs: u64,
     pats: u64,
     types: u64,
-    diagnostics: u64,
+    pub(super) diagnostics: u64,
     pub(super) pending: u64,
     pub(super) completed: u64,
     closures: [u64; 2],

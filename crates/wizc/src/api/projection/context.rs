@@ -306,7 +306,7 @@ fn body_owner(
         };
     for (item, info) in world.fns.iter().enumerate() {
         budget.work(1)?;
-        if info.module == module {
+        if info.module == module && !ast.is_generated_expr(info.body) {
             let id = FnId(u32::try_from(item).map_err(|_| budget.overflow_error())?);
             consider(
                 linear::Definition::Function(id),

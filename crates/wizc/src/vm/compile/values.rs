@@ -1,9 +1,8 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, StrPart};
+use crate::ast::{self, BinOp, ExprId, ExprKind, Site, StrPart};
 use crate::check::types::Ty;
-use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Numeric, Op, Reg};
 
-use super::Compiler;
+use super::{At, Compiler};
 
 /// An ordering chain: every comparison writes `dst`, and each but the last jumps to the end on failure.
 pub(super) struct Chain {
@@ -12,7 +11,7 @@ pub(super) struct Chain {
     pub(super) exits: Vec<usize>,
     pub(super) dst: Reg,
     pub(super) mark: u32,
-    pub(super) span: Span,
+    pub(super) at: At,
 }
 
 impl Compiler<'_> {
@@ -21,7 +20,7 @@ impl Compiler<'_> {
         let operand = chain.operands[index];
         self.after_read(operand, move |this, right| {
             if let Some(left) = left {
-                let (dst, span) = (chain.dst, chain.span);
+                let (dst, at) = (chain.dst, chain.at);
                 let op = match chain.ops[index - 1] {
                     BinOp::Eq => Op::Eq(dst, left, right),
                     BinOp::Ne => Op::Ne(dst, left, right),
@@ -31,7 +30,7 @@ impl Compiler<'_> {
                     BinOp::Ge => Op::Ge(dst, left, right),
                     other => unreachable!("a chain joins comparisons, not `{}`", other.spelling()),
                 };
-                this.emit(op, span);
+                this.emit(op, at);
                 if index + 1 == chain.operands.len() {
                     let end = this.here();
                     for exit in chain.exits {
@@ -40,20 +39,20 @@ impl Compiler<'_> {
                     this.release(chain.mark);
                     return;
                 }
-                let exit = this.emit(Op::JumpIfFalse(dst, 0), span);
+                let exit = this.emit(Op::JumpIfFalse(dst, 0), at);
                 chain.exits.push(exit);
             }
             this.chain(chain, Some(right), index + 1);
         });
     }
 
-    pub(super) fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
+    pub(super) fn binary(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, at: At) {
         match op {
             BinOp::And | BinOp::Or => {
                 self.after_expr(lhs, dst, move |this| {
                     let jump = match op {
-                        BinOp::And => this.emit(Op::JumpIfFalse(dst, 0), span),
-                        _ => this.emit(Op::JumpIfTrue(dst, 0), span),
+                        BinOp::And => this.emit(Op::JumpIfFalse(dst, 0), at),
+                        _ => this.emit(Op::JumpIfTrue(dst, 0), at),
                     };
                     this.after_expr(rhs, dst, move |this| {
                         let end = this.here();
@@ -61,22 +60,22 @@ impl Compiler<'_> {
                     });
                 });
             }
-            BinOp::OrElse => self.or_else(lhs, rhs, dst, span),
-            _ => self.arithmetic(op, lhs, rhs, dst, span),
+            BinOp::OrElse => self.or_else(lhs, rhs, dst, at),
+            _ => self.arithmetic(op, lhs, rhs, dst, at),
         }
     }
 
-    pub(super) fn string(&mut self, parts: Vec<StrPart>, dst: Reg, span: Span) {
+    pub(super) fn string(&mut self, parts: Vec<StrPart>, dst: Reg, at: At) {
         if parts.len() == 1
             && let StrPart::Text(text) = &parts[0]
         {
             let index = self.program.intern_string(text);
-            self.emit(Op::Str(dst, index), span);
+            self.emit(Op::Str(dst, index), at);
             return;
         }
         if parts.is_empty() {
             let index = self.program.intern_string("");
-            self.emit(Op::Str(dst, index), span);
+            self.emit(Op::Str(dst, index), at);
             return;
         }
         let mark = self.mark();
@@ -93,9 +92,9 @@ impl Compiler<'_> {
             })
             .collect();
         self.defer(move |this| {
-            this.emit(Op::Concat(dst, start, count), span);
+            this.emit(Op::Concat(dst, start, count), at);
             for owner in owners.into_iter().rev() {
-                this.dispose_residue(owner, Vec::new(), span);
+                this.dispose_residue(owner, Vec::new(), at);
             }
             this.release(mark);
         });
@@ -104,7 +103,7 @@ impl Compiler<'_> {
             self.defer(move |this| match part {
                 StrPart::Text(text) => {
                     let pool = this.program.intern_string(&text);
-                    this.emit(Op::Str(reg, pool), span);
+                    this.emit(Op::Str(reg, pool), at);
                 }
                 StrPart::Hole { expr, format, .. } => {
                     if let Some(spec) = format
@@ -113,8 +112,8 @@ impl Compiler<'_> {
                         let mark = this.mark();
                         this.after_temp(expr, move |this, value| {
                             let index = this.program.intern_spec(spec);
-                            this.emit(Op::Format(reg, value, index), span);
-                            this.dispose_residue(value, Vec::new(), span);
+                            this.emit(Op::Format(reg, value, index), at);
+                            this.dispose_residue(value, Vec::new(), at);
                             this.release(mark);
                         });
                         return;
@@ -122,7 +121,7 @@ impl Compiler<'_> {
                     this.after_expr(expr, reg, move |this| {
                         if let Some(spec) = format {
                             let index = this.program.intern_spec(spec);
-                            this.emit(Op::Format(reg, reg, index), span);
+                            this.emit(Op::Format(reg, reg, index), at);
                         }
                     });
                 }
@@ -135,7 +134,7 @@ impl Compiler<'_> {
         mut arms: std::vec::IntoIter<ast::MatchArm>,
         value: Reg,
         dst: Reg,
-        span: Span,
+        at: At,
         mut ends: Vec<usize>,
         mark: u32,
     ) {
@@ -144,8 +143,8 @@ impl Compiler<'_> {
                 .program
                 .intern_string("no matching arm survived exhaustive checking");
             let failure = self.temp();
-            self.emit(Op::Str(failure, message), span);
-            self.emit(Op::Panic(failure), span);
+            self.emit(Op::Str(failure, message), at);
+            self.emit(Op::Panic(failure), at);
             let end = self.here();
             for jump in ends {
                 self.patch(jump, end);
@@ -155,31 +154,31 @@ impl Compiler<'_> {
         };
         let mut fails = Vec::new();
         if arm.guard.is_some() {
-            self.initialize_wildcards(arm.pat, span);
+            self.initialize_wildcards(arm.pat, at);
         }
-        self.pattern(arm.pat, value, &mut fails, span, arm.guard.is_some());
+        self.pattern(arm.pat, value, &mut fails, at, arm.guard.is_some());
         let body = move |this: &mut Self, fails: Vec<usize>| {
-            this.bind(arm.pat, value, span);
+            this.bind(arm.pat, value, at);
             this.after_expr(arm.body, dst, move |this| {
                 if !matches!(
                     this.ast(this.module()).expr(arm.body).kind,
                     ExprKind::Block(_)
                 ) {
-                    this.abandon(this.ast(this.module()).expr(arm.body).span);
+                    this.abandon(Site::Expr(arm.body));
                 }
-                ends.push(this.emit(Op::Jump(0), span));
+                ends.push(this.emit(Op::Jump(0), at));
                 let next = this.here();
                 for fail in fails {
                     this.patch(fail, next);
                 }
-                this.match_arms(arms, value, dst, span, ends, mark);
+                this.match_arms(arms, value, dst, at, ends, mark);
             });
         };
         if let Some(guard) = arm.guard {
             let guard_mark = self.mark();
             self.after_temp(guard, move |this, guard_reg| {
                 this.release(guard_mark);
-                fails.push(this.emit(Op::JumpIfFalse(guard_reg, 0), span));
+                fails.push(this.emit(Op::JumpIfFalse(guard_reg, 0), at));
                 body(this, fails);
             });
         } else {
@@ -187,21 +186,21 @@ impl Compiler<'_> {
         }
     }
 
-    fn or_else(&mut self, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
+    fn or_else(&mut self, lhs: ExprId, rhs: ExprId, dst: Reg, at: At) {
         let mark = self.mark();
         let mode = self.source_mode(lhs);
         self.after_temp(lhs, move |this, left| {
-            let to_default = this.jump_unless_some(left, span);
-            this.emit_field(dst, left, mode, 0, span);
+            let to_default = this.jump_unless_some(left, at);
+            this.emit_field(dst, left, mode, 0, at);
             if mode == OperandMode::Move {
-                this.dispose_residue(left, vec![vec![0]], span);
+                this.dispose_residue(left, vec![vec![0]], at);
             }
-            let jump_end = this.emit(Op::Jump(0), span);
+            let jump_end = this.emit(Op::Jump(0), at);
             let default_at = this.here();
             this.patch(to_default, default_at);
             this.after_expr(rhs, dst, move |this| {
                 if mode == OperandMode::Move {
-                    this.dispose_residue(left, Vec::new(), span);
+                    this.dispose_residue(left, Vec::new(), at);
                 }
                 let end = this.here();
                 this.patch(jump_end, end);
@@ -210,7 +209,7 @@ impl Compiler<'_> {
         });
     }
 
-    fn arithmetic(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
+    fn arithmetic(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, at: At) {
         let mark = self.mark();
         self.after_read(lhs, move |this, left| {
             if matches!(this.expr_ty(lhs), Some(Ty::Int))
@@ -226,7 +225,7 @@ impl Compiler<'_> {
                     _ => None,
                 };
                 if let Some(immediate) = immediate {
-                    this.emit(immediate, span);
+                    this.emit(immediate, at);
                     this.release(mark);
                     return;
                 }
@@ -239,7 +238,7 @@ impl Compiler<'_> {
                         kind: this.numeric_kind(lhs, numeric)?,
                     })
                 });
-                this.emit(binary_op(op, float, numeric, dst, left, right), span);
+                this.emit(binary_op(op, float, numeric, dst, left, right), at);
                 this.release(mark);
             });
         });

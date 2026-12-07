@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId};
+use crate::ast::{self, ExprId, Site};
 use crate::interp::eval::{Flow, Place, Proj, Signal};
 use crate::interp::value::Value;
 
@@ -11,7 +11,7 @@ impl Machine<'_, '_> {
                 op,
                 value,
                 module,
-                span,
+                site,
             } => {
                 let held = match op {
                     Some(op) => match self.read_place(&place) {
@@ -25,7 +25,7 @@ impl Machine<'_, '_> {
                     source: value,
                     held,
                     module,
-                    span,
+                    site,
                 });
                 Action::Eval(value)
             }
@@ -34,7 +34,7 @@ impl Machine<'_, '_> {
                 mut value,
                 mut next,
                 source,
-                span,
+                site,
             } => {
                 let transferred =
                     self.swap_tuple_part(source, &mut value, &targets[next].path, Value::unit());
@@ -46,7 +46,7 @@ impl Machine<'_, '_> {
                 }
                 next += 1;
                 if next == targets.len() {
-                    self.start_cleanup(span, AfterCleanup::Value(Value::unit()))
+                    self.start_cleanup(site, AfterCleanup::Value(Value::unit()))
                 } else {
                     let target = targets[next].expr;
                     self.conts.push(Cont::TupleAssignPlace {
@@ -54,7 +54,7 @@ impl Machine<'_, '_> {
                         value,
                         next,
                         source,
-                        span,
+                        site,
                     });
                     Action::EvalPlace(target)
                 }
@@ -101,7 +101,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn eval_place(&mut self, expr: ExprId) -> Action {
         let module = self.module();
-        let span = self.interp.ast(module).expr(expr).span;
+        let site = Site::Expr(expr);
         let mut chain = Vec::new();
         let mut current = expr;
         let root = loop {
@@ -136,7 +136,7 @@ impl Machine<'_, '_> {
             steps,
             next: 0,
             projs: Vec::new(),
-            span,
+            site,
         })
     }
 
@@ -146,7 +146,7 @@ impl Machine<'_, '_> {
                 return Action::Place(Place {
                     root: state.root,
                     projs: state.projs,
-                    span: state.span,
+                    site: state.site,
                 });
             }
             let step = &state.steps[state.next];
@@ -251,7 +251,7 @@ impl Machine<'_, '_> {
 
     fn static_place(&self, expr: ExprId) -> Option<Place> {
         let module = self.module();
-        let span = self.interp.ast(module).expr(expr).span;
+        let site = Site::Expr(expr);
         let mut fields = Vec::new();
         let mut current = expr;
         let root = loop {
@@ -270,7 +270,7 @@ impl Machine<'_, '_> {
         Some(Place {
             root,
             projs: fields.into_iter().map(Proj::Field).collect(),
-            span,
+            site,
         })
     }
 

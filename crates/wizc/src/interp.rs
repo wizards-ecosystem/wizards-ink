@@ -140,6 +140,8 @@ pub struct Panic {
     pub suppressed: Vec<Self>,
     pub(super) unwind_module: ModuleId,
     pub(super) unwind_span: Span,
+    /// The node the tree-walker's current frame fails at; the bytecode machine plans by instruction instead.
+    pub(super) unwind_site: Option<ast::Site>,
 }
 
 impl Panic {
@@ -159,6 +161,7 @@ impl Panic {
             suppressed: Vec::new(),
             unwind_module: module,
             unwind_span: span,
+            unwind_site: None,
         }
     }
 
@@ -513,11 +516,7 @@ pub(crate) trait Locate {
 impl Locate for [ModuleUnit<'_>] {
     fn locate(&self, module: ModuleId, span: Span) -> String {
         let unit = unit_of(self, module);
-        position(
-            &unit.path,
-            unit.source,
-            unit.ast.shown_span(span).start as usize,
-        )
+        position(&unit.path, unit.source, span.start as usize)
     }
 }
 
@@ -529,32 +528,23 @@ pub struct Locations(Vec<Located>);
 struct Located {
     path: String,
     source: String,
-    shown: crate::ast::ShownSpans,
 }
 
 impl Locations {
-    pub(crate) fn from_parts(parts: Vec<(String, String, crate::ast::ShownSpans)>) -> Self {
+    pub(crate) fn from_parts(parts: Vec<(String, String)>) -> Self {
         Self(
             parts
                 .into_iter()
-                .map(|(path, source, shown)| Located {
-                    path,
-                    source,
-                    shown,
-                })
+                .map(|(path, source)| Located { path, source })
                 .collect(),
         )
     }
 
-    /// Each module's shown path, source and shown spans, in module order.
-    pub(crate) fn parts(&self) -> impl Iterator<Item = (&str, &str, &crate::ast::ShownSpans)> {
-        self.0.iter().map(|located| {
-            (
-                located.path.as_str(),
-                located.source.as_str(),
-                &located.shown,
-            )
-        })
+    /// Each module's shown path and source, in module order.
+    pub(crate) fn parts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .map(|located| (located.path.as_str(), located.source.as_str()))
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -566,11 +556,7 @@ impl Locations {
         (module.0 as usize)
             .checked_sub(crate::check::world::STD_MODULES)
             .and_then(|index| self.0.get(index))
-            .is_some_and(|located| {
-                located
-                    .source
-                    .is_char_boundary(located.shown.shown(span).start as usize)
-            })
+            .is_some_and(|located| located.source.is_char_boundary(span.start as usize))
     }
 
     /// Each module shown by a path that does not depend on where the project is checked out:
@@ -611,7 +597,6 @@ impl Locations {
                 .map(|unit| Located {
                     path: shown(unit),
                     source: unit.source.to_string(),
-                    shown: unit.ast.shown_spans(),
                 })
                 .collect(),
         )
@@ -624,11 +609,7 @@ impl Locate for Locations {
             .0
             .get(module.0 as usize - crate::check::world::STD_MODULES)
             .expect("every module the checker saw is in the program's locations");
-        position(
-            &located.path,
-            &located.source,
-            located.shown.shown(span).start as usize,
-        )
+        position(&located.path, &located.source, span.start as usize)
     }
 }
 

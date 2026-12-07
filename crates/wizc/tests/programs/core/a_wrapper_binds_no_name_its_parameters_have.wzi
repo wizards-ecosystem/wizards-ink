@@ -17,7 +17,7 @@ binding cells from "cellx" {
     fn fill(
         raw: inout Bytes,
         region0: inout Bytes,
-        _binding: Uint8,
+        from_code: Uint8,
     ) -> Result<Int, CellError>
         symbol "cell_fill"
         returns size-or-error
@@ -37,7 +37,7 @@ component clock from "clock.wasm" {
     resource Tick {
         fn width(instance: read Tick, result: Int32) -> Int32
     }
-    fn open(instance: Int32) -> Tick
+    fn open(id: Int32) -> Tick
     fn finish(tick: Tick, tick_handle: Int32, handle: Int32) -> Int32
 }
 

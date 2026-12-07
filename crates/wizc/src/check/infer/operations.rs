@@ -339,7 +339,7 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
-        match self.resolve_name(name)? {
+        match self.resolve_name(expr, name)? {
             Resolved::MarkedLocal(mark, ty) => {
                 self.insert_marked_name(expr, mark)?;
                 Ok(ty)
@@ -576,7 +576,7 @@ impl Checker<'_> {
             self.budget.work(1)?;
             match &self.ast.expr(expr).kind {
                 ExprKind::Name(name) => {
-                    return match self.resolve_name(name)? {
+                    return match self.resolve_name(expr, name)? {
                         Resolved::Value(_, ty) | Resolved::MarkedLocal(_, ty) => Ok(ty),
                         _ => materialize::error_type(self.budget),
                     };

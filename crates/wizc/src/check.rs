@@ -217,7 +217,7 @@ pub struct ModuleTables {
     pub linear_pats: HashMap<ast::PatId, types::Ty>,
     /// What each scope exit closes on its way out ([`linear::Drops`]).
     pub drops: linear::Drops,
-    /// What a panic at each expression leaves live in its current frame.
+    /// What a panic at each node leaves live in its current frame.
     pub unwind_drops: linear::Drops,
     /// Caller ownership after argument evaluation, before transfer, and on entry to a `scope`.
     pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
@@ -247,19 +247,11 @@ impl ModuleTables {
         self.linear_temps.get(&expr).copied()
     }
 
-    pub(crate) fn drops(
-        &self,
-        body: ast::ExprId,
-        at: crate::span::Span,
-    ) -> Option<&[linear::Drop]> {
+    pub(crate) fn drops(&self, body: ast::ExprId, at: ast::Site) -> Option<&[linear::Drop]> {
         self.drops.get(&(body, at)).map(Vec::as_slice)
     }
 
-    pub(crate) fn unwind_drops(
-        &self,
-        body: ast::ExprId,
-        at: crate::span::Span,
-    ) -> Option<&[linear::Drop]> {
+    pub(crate) fn unwind_drops(&self, body: ast::ExprId, at: ast::Site) -> Option<&[linear::Drop]> {
         self.unwind_drops.get(&(body, at)).map(Vec::as_slice)
     }
 

@@ -76,7 +76,7 @@ impl<'input> Walk<'input> {
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(base).kind)?
                 && !optional
             {
-                match checker.resolve_field_base_name(&base_name, &name.text)? {
+                match checker.resolve_field_base_name(base, &base_name, &name.text)? {
                     Resolved::Module(module) => {
                         return walk.module_call(checker, &input, module);
                     }

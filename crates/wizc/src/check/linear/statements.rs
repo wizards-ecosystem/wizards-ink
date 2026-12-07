@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
 
 use super::driver::{Frame, Use, Work};
 use super::storage::{Path, Result};
@@ -7,6 +7,7 @@ use super::{PlaceRoot, Walk};
 impl<'budget> Walk<'budget> {
     pub(super) fn start_statement(
         &mut self,
+        site: Site,
         statement: &'budget ast::Stmt,
         work: &mut Work<'budget>,
     ) -> Result<()> {
@@ -17,7 +18,7 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Let {
                     target: *target,
                     value: *value,
-                    span: statement.span,
+                    site,
                 })?;
                 work.push(|| Frame::Expr(*value, usage))?;
             }
@@ -27,7 +28,7 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Assignment {
                     target: *target,
                     value: *value,
-                    span: statement.span,
+                    site,
                 })?;
                 let source = if matches!(self.expr_kind(*target)?, ExprKind::Tuple(_)) {
                     Some((*value, Path::new(self.budget)?))
@@ -46,15 +47,13 @@ impl<'budget> Walk<'budget> {
                 }
             }
             StmtKind::Expr(expr) => {
-                work.push(|| Frame::Discard(*expr, statement.span))?;
+                work.push(|| Frame::Discard(*expr, site))?;
+                work.push(|| Frame::Unwind(site))?;
                 work.push(|| Frame::Expr(*expr, Use::Value))?;
             }
-            StmtKind::Loop(kind) => work.push(|| Frame::Loop {
-                kind,
-                span: statement.span,
-            })?,
+            StmtKind::Loop(kind) => work.push(|| Frame::Loop { kind, site })?,
             StmtKind::Assert { condition, message } => {
-                work.push(|| Frame::Unwind(statement.span))?;
+                work.push(|| Frame::Unwind(site))?;
                 if let Some(message) = message {
                     work.push(|| Frame::Maybe(*message, Use::Value))?;
                 }
@@ -76,10 +75,10 @@ impl<'budget> Walk<'budget> {
         if let Some((root, path)) = self.place(target)? {
             if let PlaceRoot::Local(slot) = root {
                 if source.is_some() {
-                    self.record_unwind(span)?;
+                    self.record_unwind(Site::Expr(target))?;
                 }
                 let result = if gives_linear {
-                    self.restore_path(slot, path.as_slice(), span)
+                    self.restore_path(slot, path.as_slice(), target)
                 } else {
                     self.read_path(slot, path.as_slice(), span)
                 };

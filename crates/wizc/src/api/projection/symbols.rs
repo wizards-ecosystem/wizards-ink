@@ -437,10 +437,11 @@ impl Projection<'_, '_> {
     ) -> Result<Option<FnId>, CompilerError> {
         let meter = self.meter();
         let module = module_id(index);
+        let ast = self.view.modules[index].ast();
         let mut best: Option<(FnId, u32)> = None;
         for (item, info) in self.view.checked.world.fns.iter().enumerate() {
             meter.work(1)?;
-            if info.module != module {
+            if info.module != module || ast.is_generated_expr(info.body) {
                 continue;
             }
             let span = info.span;

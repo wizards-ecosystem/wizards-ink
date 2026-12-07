@@ -1,10 +1,9 @@
 use crate::ast::{ExprId, ExprKind};
 use crate::check::{IndexKind, NameRes};
-use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, Proj, Reg, Root};
 
-use super::Compiler;
 use super::walk::Continuation;
+use super::{At, Compiler};
 
 impl<'checked> Compiler<'checked> {
     pub(super) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
@@ -28,10 +27,10 @@ impl<'checked> Compiler<'checked> {
         source: Reg,
         mode: OperandMode,
         field: u32,
-        span: Span,
+        at: At,
     ) -> usize {
         let operand = self.field_operand(source, mode, field);
-        self.emit(Op::Load(dst, operand), span)
+        self.emit(Op::Load(dst, operand), at)
     }
 
     /// A linear place a `read` parameter borrows: a binding and its fields.

@@ -8,11 +8,11 @@ use crate::vm::code::{
     local_operand, local_place, operand,
 };
 
-use super::{Compiler, ScalarState, scalar_type};
+use super::{At, Compiler, ScalarState, scalar_type};
 
 impl Compiler<'_> {
-    pub(super) fn emit(&mut self, op: Op, span: Span) -> usize {
-        let resume = self.scope_plan(span);
+    pub(super) fn emit(&mut self, op: Op, at: At) -> usize {
+        let resume = self.scope_plan(at.site);
         let plan = if let Op::Cleanup(_, cleanup) = op {
             let mut entries = self.program.cleanups[cleanup as usize].entries.clone();
             for entry in &self.program.cleanups[resume as usize].entries {
@@ -24,10 +24,11 @@ impl Compiler<'_> {
         } else {
             resume
         };
-        self.emit_planned(op, span, plan)
+        self.emit_planned(op, at, plan)
     }
 
-    pub(super) fn emit_planned(&mut self, op: Op, span: Span, plan: u32) -> usize {
+    pub(super) fn emit_planned(&mut self, op: Op, at: At, plan: u32) -> usize {
+        let span = at.span;
         let assigned = op.assigned_reg();
         let hinted_scalar = assigned.and_then(|reg| self.take_scalar_hint(reg));
         let scalar_result = self.op_scalar_result(op, hinted_scalar);
@@ -178,25 +179,19 @@ impl Compiler<'_> {
         self.note_ownership(dst, ownership);
     }
 
-    pub(super) fn emit_int(&mut self, dst: Reg, value: Exact, ty: Option<&Ty>, span: Span) {
+    pub(super) fn emit_int(&mut self, dst: Reg, value: Exact, ty: Option<&Ty>, at: At) {
         let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
         let value =
             FixedInt::from_exact(kind, value).expect("the checker admits only literals that fit");
         if kind == IntKind::I64 {
-            self.emit(Op::Int(dst, value.as_i64()), span);
+            self.emit(Op::Int(dst, value.as_i64()), at);
         } else {
             let index = self.program.intern_number(Number::Fixed(value));
-            self.emit(Op::Number(dst, index), span);
+            self.emit(Op::Number(dst, index), at);
         }
     }
 
-    pub(super) fn emit_float(
-        &mut self,
-        dst: Reg,
-        value: ast::FloatLit,
-        ty: Option<&Ty>,
-        span: Span,
-    ) {
+    pub(super) fn emit_float(&mut self, dst: Reg, value: ast::FloatLit, ty: Option<&Ty>, at: At) {
         let raw = match ty {
             Some(Ty::Raw(FloatKind::F32)) => RawFloat::from_f32(
                 value
@@ -205,12 +200,12 @@ impl Compiler<'_> {
             ),
             Some(Ty::Raw(FloatKind::F64)) => RawFloat::from_f64(value.double),
             _ => {
-                self.emit(Op::Float(dst, value.double), span);
+                self.emit(Op::Float(dst, value.double), at);
                 return;
             }
         };
         let index = self.program.intern_number(Number::Raw(raw));
-        self.emit(Op::Number(dst, index), span);
+        self.emit(Op::Number(dst, index), at);
     }
 
     fn take_scalar_hint(&mut self, reg: Reg) -> Option<ScalarType> {

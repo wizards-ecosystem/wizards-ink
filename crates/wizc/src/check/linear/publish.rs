@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::ExprId;
+use crate::ast::{ExprId, Site};
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
 use crate::check::transaction::PreparedMapCapacity;
@@ -8,7 +8,6 @@ use crate::check::transaction::retire::{self, PreparedDiagnosticBatch, add, admi
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_set, reserve_vec};
-use crate::span::Span;
 
 use super::storage::{ModuleOutput, PlanMap, Result, TempPlan};
 use super::{CallDrops, Drops, WritebackDrops, owned_vec, storage};
@@ -37,8 +36,8 @@ struct PreparedModule<'diagnostics> {
     target_writeback: &'diagnostics mut WritebackDrops,
     target_bodies: &'diagnostics mut HashMap<ExprId, crate::check::BodyInfo>,
     temps: TempPlan,
-    drops: PlanMap<(ExprId, Span)>,
-    unwind: PlanMap<(ExprId, Span)>,
+    drops: PlanMap<(ExprId, Site)>,
+    unwind: PlanMap<(ExprId, Site)>,
     pre_call: PlanMap<ExprId>,
     writeback: PlanMap<(ExprId, u32)>,
 }
@@ -105,8 +104,8 @@ fn prepare_module<'diagnostics>(
     } = table;
     validate_body_patch_keys(budget, &temps.bodies)?;
     let temp_entries = prepare_entries(budget, &temps.values, target_temps, 4)?;
-    let drop_entries = prepare_entries(budget, &drops.values, target_drops, 12)?;
-    let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 12)?;
+    let drop_entries = prepare_entries(budget, &drops.values, target_drops, 16)?;
+    let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 16)?;
     let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
     let writeback_entries = prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
     let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(

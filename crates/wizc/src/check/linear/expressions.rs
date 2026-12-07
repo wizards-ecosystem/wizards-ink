@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprId, ExprKind, Site};
 use crate::compiler_control::CompilerError;
 use crate::span::Span;
 
@@ -45,7 +45,7 @@ impl<'budget> Walk<'budget> {
                 ..
             } => self.start_method_call(expr, *base, args, *optional, work)?,
             ExprKind::Call { callee, args, .. } => {
-                self.start_call(expr, *callee, args, span, work)?;
+                self.start_call(expr, *callee, args, work)?;
             }
             ExprKind::Index { base, index } => {
                 self.start_index(expr, *base, *index, span, as_place, work)?;
@@ -54,8 +54,8 @@ impl<'budget> Walk<'budget> {
             ExprKind::Unary { operand, .. } => {
                 work.consumed(*operand)?;
             }
-            ExprKind::Binary { op, lhs, rhs } => start_binary(*op, *lhs, *rhs, span, work)?,
-            ExprKind::Chain { operands, .. } => self.start_chain(operands, span, work)?,
+            ExprKind::Binary { op, lhs, rhs } => start_binary(expr, *op, *lhs, *rhs, work)?,
+            ExprKind::Chain { operands, .. } => self.start_chain(expr, operands, work)?,
             ExprKind::If {
                 condition,
                 then_branch,
@@ -74,15 +74,15 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Match(*scrutinee, arms))?;
                 work.push(|| Frame::Expr(*scrutinee, usage))?;
             }
-            ExprKind::Block(block) => self.start_block(block, span, work)?,
+            ExprKind::Block(block) => self.start_block(expr, block, work)?,
             ExprKind::Closure { params, body, .. } => {
                 self.start_closure(expr, params, *body, span, work)?;
             }
-            ExprKind::Break => self.start_loop_exit(true, span, work)?,
-            ExprKind::Continue => self.start_loop_exit(false, span, work)?,
-            ExprKind::Return(value) => start_return(*value, span, work)?,
+            ExprKind::Break => self.start_loop_exit(expr, true, work)?,
+            ExprKind::Continue => self.start_loop_exit(expr, false, work)?,
+            ExprKind::Return(value) => start_return(expr, *value, work)?,
             ExprKind::Try(inner) => {
-                work.push(|| Frame::Drops(span))?;
+                work.push(|| Frame::Drops(Site::Expr(expr)))?;
                 work.consumed(*inner)?;
             }
             ExprKind::Spawn(thunk) => {
@@ -94,7 +94,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Supervise { policy, thunk } => {
                 let drops = self.live_drops(&[])?;
                 self.pre_call_drops.set(self.budget, expr, drops)?;
-                work.push(|| Frame::Drops(span))?;
+                work.push(|| Frame::Drops(Site::Expr(expr)))?;
                 work.push(|| Frame::SuperviseBody(*thunk, policy.is_some()))?;
                 if let Some(policy) = policy {
                     work.consumed(*policy)?;
@@ -134,7 +134,7 @@ impl<'budget> Walk<'budget> {
             }
             path.finish(self.budget)?;
         }
-        self.record_unwind(span)?;
+        self.record_unwind(Site::Expr(expr))?;
         if matches!(usage, Use::Value | Use::Retire) {
             self.own_result(expr, Flow::Normal)?;
         }
@@ -161,7 +161,7 @@ impl<'budget> Walk<'budget> {
     ) -> Result<()> {
         let place = self.place(expr)?;
         let linear = self.linear_ty(expr)?.is_some();
-        work.push(|| Frame::Discard(base, span))?;
+        work.push(|| Frame::Discard(base, Site::Expr(expr)))?;
         match place {
             Some((PlaceRoot::Local(slot), path)) => {
                 if !as_place {
@@ -218,12 +218,11 @@ impl<'budget> Walk<'budget> {
         expr: ExprId,
         callee: ExprId,
         args: &'budget [ast::Arg],
-        span: Span,
         work: &mut Work<'budget>,
     ) -> Result<()> {
         self.lint_send(expr)?;
         work.push(|| Frame::Writebacks(expr))?;
-        work.push(|| Frame::Discard(callee, span))?;
+        work.push(|| Frame::Discard(callee, Site::Expr(expr)))?;
         work.push(|| Frame::Arguments(expr, args))?;
         work.push(|| Frame::Expr(callee, Use::Borrow))
     }
@@ -258,7 +257,7 @@ impl<'budget> Walk<'budget> {
                 "consume it with `pop`, `remove`, or linear iteration",
             )?;
         }
-        work.push(|| Frame::Discard(base, span))?;
+        work.push(|| Frame::Discard(base, Site::Expr(expr)))?;
         work.consumed(index)?;
         let base_use = if as_place { Use::Place } else { Use::Borrow };
         work.push(|| Frame::Expr(base, base_use))?;
@@ -267,13 +266,13 @@ impl<'budget> Walk<'budget> {
 
     fn start_chain(
         &mut self,
+        expr: ExprId,
         operands: &[ExprId],
-        span: Span,
         work: &mut Work<'budget>,
     ) -> Result<()> {
         for operand in operands.iter().rev() {
             self.budget.work(1)?;
-            work.push(|| Frame::Discard(*operand, span))?;
+            work.push(|| Frame::Discard(*operand, Site::Expr(expr)))?;
         }
         for (index, operand) in operands.iter().enumerate().skip(1).rev() {
             self.budget.work(1)?;
@@ -289,14 +288,14 @@ impl<'budget> Walk<'budget> {
 
     fn start_block(
         &mut self,
+        expr: ExprId,
         block: &'budget ast::Block,
-        span: Span,
         work: &mut Work<'budget>,
     ) -> Result<()> {
         self.open_block()?;
         work.push(|| {
             Frame::BlockNext(BlockState {
-                span,
+                block: expr,
                 statements: &block.statements,
                 next: 0,
                 tail: block.tail,
@@ -336,14 +335,14 @@ impl<'budget> Walk<'budget> {
         for param in params {
             self.budget.work(1)?;
             self.bind_pattern(param.pat)?;
-            self.discard_pattern(param.pat, self.ast.pat(param.pat).span)?;
+            self.discard_pattern(param.pat, Site::Pat(param.pat))?;
         }
         if spawned {
             for (index, _) in captures.iter().enumerate() {
                 self.budget.work(1)?;
                 let capture = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
                 if let Some((slot, ty)) = self.entry_slot(capture)? {
-                    self.declare(slot, span, ty)?;
+                    self.declare_temp(slot, span, ty)?;
                 }
             }
         }
@@ -359,12 +358,12 @@ impl<'budget> Walk<'budget> {
 
     fn start_loop_exit(
         &mut self,
+        expr: ExprId,
         breaks: bool,
-        span: Span,
         work: &mut Work<'budget>,
     ) -> Result<()> {
         let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
-        self.record_drops(span, if breaks { floors.0 } else { floors.1 })?;
+        self.record_drops(Site::Expr(expr), if breaks { floors.0 } else { floors.1 })?;
         if !self.loop_exits.is_empty() {
             let state = self.state.copy_in(self.budget)?;
             let exits = self.loop_exits.last_mut().expect("an enclosing loop");
@@ -499,15 +498,15 @@ impl<'budget> Walk<'budget> {
 }
 
 fn start_binary(
+    expr: ExprId,
     op: ast::BinOp,
     lhs: ExprId,
     rhs: ExprId,
-    span: Span,
     work: &mut Work<'_>,
 ) -> Result<()> {
     if op.is_comparison() {
-        work.push(|| Frame::Discard(rhs, span))?;
-        work.push(|| Frame::Discard(lhs, span))?;
+        work.push(|| Frame::Discard(rhs, Site::Expr(expr)))?;
+        work.push(|| Frame::Discard(lhs, Site::Expr(expr)))?;
         work.push(|| Frame::Expr(rhs, Use::Borrow))?;
         work.push(|| Frame::Expr(lhs, Use::Borrow))?;
     } else {
@@ -523,9 +522,9 @@ fn start_binary(
     Ok(())
 }
 
-fn start_return(value: Option<ExprId>, span: Span, work: &mut Work<'_>) -> Result<()> {
+fn start_return(expr: ExprId, value: Option<ExprId>, work: &mut Work<'_>) -> Result<()> {
     work.push(|| Frame::Flow(Flow::Diverged))?;
-    work.push(|| Frame::Drops(span))?;
+    work.push(|| Frame::Drops(Site::Expr(expr)))?;
     if let Some(value) = value {
         work.consumed(value)?;
     }

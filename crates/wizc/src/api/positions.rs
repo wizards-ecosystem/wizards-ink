@@ -216,20 +216,28 @@ impl ModuleIndex {
         let owned = module.copy_in(budget)?;
         let file = project::file_key_in(budget, &module.path)?;
         let positions = SourceIndex::new(budget, &module.source)?;
-        // Derived source has no position in the file, so nothing indexes it.
+        // A generated node is placed at its origin but is no node of the file, so nothing indexes it.
         let ast = module.ast();
-        let placed = |span: Span| match &ast.derived {
-            Some(derived) if span.start >= derived.text.start => Span::new(0, 0),
-            _ => span,
-        };
         let expressions = Ranges::new(
             budget,
-            ast.exprs.iter().map(|expr| placed(expr.span)),
+            ast.exprs.iter().enumerate().map(|(index, expr)| {
+                if ast.is_generated_expr(crate::ast::ExprId(index as u32)) {
+                    Span::new(0, 0)
+                } else {
+                    expr.span
+                }
+            }),
             u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
         )?;
         let patterns = Ranges::new(
             budget,
-            ast.pats.iter().map(|pat| placed(pat.span)),
+            ast.pats.iter().enumerate().map(|(index, pat)| {
+                if ast.is_generated_pat(crate::ast::PatId(index as u32)) {
+                    Span::new(0, 0)
+                } else {
+                    pat.span
+                }
+            }),
             u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
         )?;
         admit_aggregate_owner(budget)?;

@@ -12,11 +12,19 @@ pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ExprId(pub u32);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct PatId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TypeId(pub u32);
+
+/// The node a cleanup plan belongs to; a statement is named by its block and its position there ([ADR-0229]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Site {
+    Expr(ExprId),
+    Pat(PatId),
+    Stmt(ExprId, u32),
+}
 
 /// A closure's identity in one module, stable while an item or `main` grows by appended source.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -51,44 +59,6 @@ pub struct Name {
     pub span: Span,
 }
 
-/// Where a module shows its derived source: at the declaration each block came from.
-#[derive(Clone, Default, Debug)]
-pub struct ShownSpans {
-    text_start: Option<u32>,
-    blocks: Vec<(Span, Option<Span>)>,
-}
-
-impl ShownSpans {
-    pub(crate) fn new(text_start: Option<u32>, blocks: Vec<(Span, Option<Span>)>) -> Self {
-        Self { text_start, blocks }
-    }
-
-    pub(crate) fn text_start(&self) -> Option<u32> {
-        self.text_start
-    }
-
-    pub(crate) fn blocks(&self) -> &[(Span, Option<Span>)] {
-        &self.blocks
-    }
-
-    pub fn shown(&self, span: Span) -> Span {
-        let Some(start) = self.text_start else {
-            return span;
-        };
-        if span.start < start {
-            return span;
-        }
-        let covering = self
-            .blocks
-            .iter()
-            .find(|(block, _)| block.start <= span.start && span.end <= block.end);
-        match covering {
-            Some((_, Some(named))) => *named,
-            _ => Span::new(start, start),
-        }
-    }
-}
-
 /// What a primitive call in a foreign declaration's wrappers reaches: the declaration's item, its member, and a resource's method.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ForeignCall {
@@ -101,12 +71,16 @@ pub struct ForeignCall {
 pub struct Module {
     pub items: Vec<Item>,
     pub import_edges: u64,
-    /// The JSON codecs derived after the written items ([ADR-0159]).
-    pub derived: Option<Derived>,
-    /// The generated source of each component declaration, and the name that declaration is shown at.
-    pub wrapped: Vec<(Span, Span)>,
-    /// Each foreign primitive call the wrappers make, by its span, in source order, and what it reaches.
-    pub foreign_calls: Vec<(Span, ForeignCall)>,
+    /// Where the items the compiler built after the written ones begin ([ADR-0229]).
+    pub generated: Option<Generated>,
+    /// The wrappers of each foreign declaration, in item order.
+    pub wrappers: Vec<Wrapper>,
+    /// Each foreign primitive call the wrappers make, by its expression in increasing order, and what it reaches.
+    pub foreign_calls: Vec<(ExprId, ForeignCall)>,
+    /// The generated names that resolve in the module's scope, never to a local, in increasing order.
+    pub scoped: Vec<ExprId>,
+    /// The scoped names that resolve in the prelude, never to a module item: primitives and prelude variants, in increasing order.
+    pub prelude: Vec<ExprId>,
     pub exprs: Vec<Expr>,
     pub pats: Vec<Pat>,
     pub types: Vec<TypeRef>,
@@ -126,9 +100,18 @@ impl Module {
         }
     }
 
+    /// The items lowering read from the text and the wrappers built for its foreign declarations; the codecs follow.
     pub fn written_items(&self) -> &[Item] {
-        match &self.derived {
-            Some(derived) => &self.items[..derived.first_item as usize],
+        match &self.generated {
+            Some(generated) => &self.items[..generated.codecs as usize],
+            None => &self.items,
+        }
+    }
+
+    /// The items lowering read from the text, without the wrappers built for its foreign declarations.
+    pub fn source_items(&self) -> &[Item] {
+        match &self.generated {
+            Some(generated) => &self.items[..generated.items as usize],
             None => &self.items,
         }
     }
@@ -137,107 +120,88 @@ impl Module {
         &self.items[self.written_items().len()..]
     }
 
-    /// Whether `span` is in the derived source, which has no place in the module's text.
-    pub fn is_derived_span(&self, span: Span) -> bool {
-        self.derived
-            .is_some_and(|derived| span.start >= derived.text.start)
+    /// Whether the item at `index` was built by the compiler: a wrapper or a codec.
+    pub fn is_generated_item(&self, index: usize) -> bool {
+        self.generated
+            .is_some_and(|generated| index >= generated.items as usize)
     }
 
-    /// Whether `span` is in a component declaration's generated wrappers, whose clauses the compiler wrote.
-    pub fn is_wrapped_span(&self, span: Span) -> bool {
-        self.wrapped
+    /// The expressions lowering read from the text: every generated one follows them.
+    pub fn written_exprs(&self) -> &[Expr] {
+        match &self.generated {
+            Some(generated) => &self.exprs[..generated.exprs as usize],
+            None => &self.exprs,
+        }
+    }
+
+    pub fn written_pats(&self) -> &[Pat] {
+        match &self.generated {
+            Some(generated) => &self.pats[..generated.pats as usize],
+            None => &self.pats,
+        }
+    }
+
+    pub fn is_generated_expr(&self, id: ExprId) -> bool {
+        self.generated
+            .is_some_and(|generated| id.0 >= generated.exprs)
+    }
+
+    pub fn is_generated_pat(&self, id: PatId) -> bool {
+        self.generated
+            .is_some_and(|generated| id.0 >= generated.pats)
+    }
+
+    pub fn is_generated_type(&self, id: TypeId) -> bool {
+        self.generated
+            .is_some_and(|generated| id.0 >= generated.types)
+    }
+
+    /// The foreign declaration whose wrappers hold the item at `index`.
+    pub fn wrapped_by(&self, index: usize) -> Option<&ForeignDef> {
+        let wrapper = self.wrappers.iter().find(|wrapper| {
+            wrapper.items.0 as usize <= index && index < wrapper.items.1 as usize
+        })?;
+        match self.items.get(wrapper.declaration as usize) {
+            Some(Item::Foreign(def)) => Some(def),
+            _ => None,
+        }
+    }
+
+    /// Whether `id` is an expression of a foreign declaration's wrappers.
+    pub fn is_wrapper_expr(&self, id: ExprId) -> bool {
+        self.wrappers
             .iter()
-            .any(|(text, _)| text.start <= span.start && span.end <= text.end)
+            .any(|wrapper| wrapper.exprs.0 <= id.0 && id.0 < wrapper.exprs.1)
     }
 
-    /// What the wrappers' primitive call at `span` reaches.
-    pub fn foreign_call(&self, span: Span) -> Option<ForeignCall> {
+    /// What the wrappers' primitive call `id` reaches.
+    pub fn foreign_call(&self, id: ExprId) -> Option<ForeignCall> {
         let at = self
             .foreign_calls
-            .binary_search_by_key(&span.start, |(call, _)| call.start)
+            .binary_search_by_key(&id.0, |(call, _)| call.0)
             .ok()?;
-        let (call, reach) = self.foreign_calls[at];
-        (call == span).then_some(reach)
+        Some(self.foreign_calls[at].1)
     }
 
-    /// Whether the generated resource `name` at `span` belongs to a binding whose contract says `transfer yes` for it ([ADR-0195]).
-    pub fn transfers(&self, name: &str, span: Span) -> bool {
-        let Some((_, declaration)) = self
-            .wrapped
-            .iter()
-            .find(|(text, _)| text.start <= span.start && span.end <= text.end)
-        else {
-            return false;
-        };
-        self.items.iter().any(|item| {
-            matches!(item, Item::Foreign(def)
-                if def.name.span == *declaration
-                    && def
-                        .resources()
-                        .any(|resource| resource.name == name && resource.transfer))
-        })
+    /// Whether the name `id` resolves in the prelude, past every local and module item.
+    pub fn is_prelude(&self, id: ExprId) -> bool {
+        self.prelude
+            .binary_search_by_key(&id.0, |prelude| prelude.0)
+            .is_ok()
     }
 
-    /// Where `span` is shown: derived source is shown at the name of the declaration it came from.
-    pub fn shown_span(&self, span: Span) -> Span {
-        let Some(derived) = &self.derived else {
-            return span;
-        };
-        if span.start < derived.text.start {
-            return span;
-        }
-        if let Some((_, declaration)) = self
-            .wrapped
-            .iter()
-            .find(|(text, _)| text.start <= span.start && span.end <= text.end)
-        {
-            return *declaration;
-        }
-        for item in self.derived_items() {
-            if let Item::Conform(block) = item
-                && block.span.start <= span.start
-                && span.end <= block.span.end
-                && let Some(named) = self.block_origin(block)
-            {
-                return named;
-            }
-        }
-        Span::new(derived.text.start, derived.text.start)
+    /// Whether the name `id` resolves in the module's scope, past every local.
+    pub fn is_scoped(&self, id: ExprId) -> bool {
+        self.scoped
+            .binary_search_by_key(&id.0, |scoped| scoped.0)
+            .is_ok()
     }
 
-    /// `shown_span` for many spans: the blocks and their origins are found once.
-    pub fn shown_spans(&self) -> ShownSpans {
-        let Some(derived) = &self.derived else {
-            return ShownSpans::default();
-        };
-        let blocks = self
-            .derived_items()
-            .iter()
-            .filter_map(|item| match item {
-                Item::Conform(block) => Some((block.span, self.block_origin(block))),
-                _ => None,
-            })
-            .chain(
-                self.wrapped
-                    .iter()
-                    .map(|(text, declaration)| (*text, Some(*declaration))),
-            )
-            .collect();
-        ShownSpans {
-            text_start: Some(derived.text.start),
-            blocks,
-        }
-    }
-
-    fn block_origin(&self, block: &ConformDef) -> Option<Span> {
-        let target = block.target.first()?;
-        self.written_items().iter().find_map(|written| {
-            let name = match written {
-                Item::Struct(def) => &def.name,
-                Item::Enum(def) => &def.name,
-                _ => return None,
-            };
-            (name.text == target.text).then_some(name.span)
+    /// Whether the resource at item `index`, a wrapper's, belongs to a binding whose contract says `transfer yes` for it ([ADR-0195]).
+    pub fn transfers(&self, index: usize, name: &str) -> bool {
+        self.wrapped_by(index).is_some_and(|def| {
+            def.resources()
+                .any(|resource| resource.name == name && resource.transfer)
         })
     }
 
@@ -316,6 +280,21 @@ impl Module {
         &self.pats[id.0 as usize]
     }
 
+    pub fn stmt(&self, block: ExprId, index: u32) -> &Stmt {
+        match &self.expr(block).kind {
+            ExprKind::Block(body) => &body.statements[index as usize],
+            _ => panic!("a statement site names a block"),
+        }
+    }
+
+    pub fn site_span(&self, site: Site) -> Span {
+        match site {
+            Site::Expr(expr) => self.expr(expr).span,
+            Site::Pat(pat) => self.pat(pat).span,
+            Site::Stmt(block, index) => self.stmt(block, index).span,
+        }
+    }
+
     pub fn ty(&self, id: TypeId) -> &TypeRef {
         &self.types[id.0 as usize]
     }
@@ -335,11 +314,22 @@ impl Module {
     }
 }
 
-/// Derived items' first index in [`Module::items`] and the span of their generated source, which follows the module's text.
+/// The first item, expression, pattern and type the compiler built rather than read, and the first codec item.
 #[derive(Clone, Copy, Debug)]
-pub struct Derived {
-    pub first_item: u32,
-    pub text: Span,
+pub struct Generated {
+    pub items: u32,
+    pub exprs: u32,
+    pub pats: u32,
+    pub types: u32,
+    pub codecs: u32,
+}
+
+/// The items and expressions, each from the first to one past the last, of one foreign declaration's wrappers, and its item.
+#[derive(Clone, Copy, Debug)]
+pub struct Wrapper {
+    pub items: (u32, u32),
+    pub exprs: (u32, u32),
+    pub declaration: u32,
 }
 
 #[derive(Clone, Debug)]

@@ -2,6 +2,8 @@
 // diagnostics of naming and registration. It reads the module's own tree and nothing else.
 
 import foreign
+import generated
+import generated.Generated
 import names
 import names.NameClass
 import parser
@@ -39,8 +41,8 @@ pub enum ItemKind {
     ComponentDecl
 }
 
-/// One row per item, in source order; `nodes` is where each one is in the tree of its region:
-/// 0 for the module's own text, 1 for the source generated after it.
+/// One row per item: the written ones in source order, then the generated ones; `nodes` is where
+/// each written one is in the module's tree.
 pub struct Items {
     kinds: List<ItemKind>
     names: List<String>
@@ -49,7 +51,6 @@ pub struct Items {
     starts: List<Int>
     ends: List<Int>
     nodes: List<NodeId>
-    regions: List<Int>
 }
 
 pub struct Import {
@@ -72,11 +73,12 @@ pub struct Outline {
     imports: List<Import>
     declared: Declared
     diagnostics: List<Diagnostic>
+    /// The items after the written ones, row for row.
+    generated: Generated
 }
 
 struct Outliner {
     s: Syntax
-    region: Int
     items: Items
     imports: List<Import>
     declared: Declared
@@ -88,7 +90,6 @@ struct Outliner {
 pub fn outline(s: Syntax) -> Outline {
     var o = Outliner(
         s,
-        region: 0,
         items: Items(
             kinds: [],
             names: [],
@@ -97,7 +98,6 @@ pub fn outline(s: Syntax) -> Outline {
             starts: [],
             ends: [],
             nodes: [],
-            regions: [],
         ),
         imports: [],
         declared: Declared(
@@ -112,37 +112,74 @@ pub fn outline(s: Syntax) -> Outline {
     for node in o.s.tree.children(o.s.tree.root()) {
         item(&o, node)
     }
+    let made = generated.build(o.s, o.items, imports_json(o.imports))
+    for built in made.items {
+        generated_item(&o, built)
+    }
     binders(&o)
     var diagnostics = o.naming
     diagnostics.extend(o.registering)
-    Outline(items: o.items, imports: o.imports, declared: o.declared, diagnostics)
+    Outline(
+        items: o.items,
+        imports: o.imports,
+        declared: o.declared,
+        diagnostics,
+        generated: made,
+    )
 }
 
-/// The outline with the items of the source generated after the module's own text, up to its
-/// first `conform` block, named and registered as written ones are; the blocks after them are
-/// derived, and declaration reads them apart.
-pub fn extended(found: Outline, generated: Syntax) -> Outline {
-    var o = Outliner(
-        s: generated,
-        region: 1,
-        items: found.items,
-        imports: found.imports,
-        declared: found.declared,
-        effects: Set<String>(),
-        naming: [],
-        registering: [],
+/// The generated item a row is, when it is not written.
+pub fn generated_at(found: Outline, index: Int) -> generated.Item? {
+    let written = found.items.nodes.len()
+    if index < written { None } else { found.generated.items.get(index - written) }
+}
+
+fn imports_json(imports: List<Import>) -> Bool {
+    imports.any(
+        fn(entry) {
+            entry.path.len() >= 2 && entry.path[0].text == "std"
+                && entry.path[1].text == "json"
+        },
     )
-    for node in o.s.tree.children(o.s.tree.root()) {
-        if o.s.tree.kind(node) == ConformItem {
-            break
+}
+
+/// A generated item named and registered as a written one of its kind is.
+fn generated_item(o: inout Outliner, built: generated.Item) {
+    let name = Name(text: built.name, start: built.start, end: built.end)
+    let index = o.items.kinds.len()
+    let kind = match built.form {
+        generated.Form.Structure(fields, linear) => {
+            check(&o, name, UpperCamel, "type")
+            for (field, _) in fields {
+                check(
+                    &o,
+                    Name(text: field, start: built.start, end: built.end),
+                    Snake,
+                    "field",
+                )
+            }
+            if linear { ResourceDecl } else { StructDecl }
         }
-        item(&o, node)
+        generated.Form.Value => {
+            check(&o, name, Snake, "module value")
+            ValueDecl
+        }
+        generated.Form.Function(params: _, result: _, row: _) => {
+            check(&o, name, Snake, "function")
+            FnDecl
+        }
     }
-    binders(&o)
-    var diagnostics = found.diagnostics
-    diagnostics.extend(o.naming)
-    diagnostics.extend(o.registering)
-    Outline(..found, items: o.items, declared: o.declared, diagnostics)
+    o.items.kinds.push(kind)
+    o.items.names.push(built.name)
+    o.items.public.push(built.public)
+    o.items.hidden.push(built.hidden)
+    o.items.starts.push(built.start)
+    o.items.ends.push(built.end)
+    match kind {
+        ValueDecl => value_name(&o, name)
+        FnDecl => function_name(&o, name)
+        _ => register_type(&o, name, index)
+    }
 }
 
 fn item(o: inout Outliner, node: NodeId) {
@@ -176,7 +213,6 @@ fn push_item(
     o.items.starts.push(o.s.spans.starts[node.index])
     o.items.ends.push(o.s.spans.ends[node.index])
     o.items.nodes.push(node)
-    o.items.regions.push(o.region)
 }
 
 fn import_item(o: inout Outliner, node: NodeId) {
@@ -299,6 +335,10 @@ fn fn_item(o: inout Outliner, node: NodeId, member: Bool) {
         false,
         node,
     )
+    function_name(&o, name)
+}
+
+fn function_name(o: inout Outliner, name: Name) {
     if o.declared.values[name.text] == Some(false) {
         let message =
             "`{name.text}` is already defined in this module, and not as a function"
@@ -312,6 +352,10 @@ fn const_item(o: inout Outliner, node: NodeId) {
     let name = item_name(o, node)
     check(&o, name, Snake, "module value")
     push_item(&o, ValueDecl, name.text, has_prefix(o, node, Pub), false, node)
+    value_name(&o, name)
+}
+
+fn value_name(o: inout Outliner, name: Name) {
     if o.declared.values.contains_key(name.text) {
         let message = "`{name.text}` is already defined in this module"
         o.registering.push(report.error("duplicate-name", name.start, name.end, message))

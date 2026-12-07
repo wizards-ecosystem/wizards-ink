@@ -88,7 +88,45 @@ pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {
         ForeignKind::Component => component(def, module, &mut found),
     }
     spliced(def, module, &mut found);
+    receivers(def, module, &mut found);
     found
+}
+
+/// A parameter spelled like the receiver its wrapper takes before it: a call may label both, so they cannot share a name ([ADR-0229]).
+fn receivers(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {
+    for member in &def.members {
+        let receiver = match (def.kind, member.kind) {
+            (ForeignKind::Binding, MemberKind::Fn) => "_binding",
+            (ForeignKind::Component, MemberKind::Fn) => "instance",
+            _ => continue,
+        };
+        for param in &member.params {
+            if let Some(name) = param_name(module, param)
+                && name.text == receiver
+            {
+                found.push(Finding::new(
+                    "foreign-word",
+                    name.span,
+                    format!("`{receiver}` names the receiver the wrapper of `{}` takes first, and a call may label either, so this parameter needs another name", member.name.text),
+                ));
+            }
+        }
+    }
+    if def.kind == ForeignKind::Component {
+        for member in def
+            .members
+            .iter()
+            .filter(|member| member.kind == MemberKind::Import)
+        {
+            if member.name.text == "_component" {
+                found.push(Finding::new(
+                    "foreign-word",
+                    member.name.span,
+                    "`_component` names the receiver `instantiate` takes first, and a call may label either, so this import needs another name".to_string(),
+                ));
+            }
+        }
+    }
 }
 
 /// Every word a foreign declaration's wrappers are written with, each read as a [`Word`].

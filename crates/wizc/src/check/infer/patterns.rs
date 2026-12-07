@@ -181,7 +181,9 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         };
         if let (Some(root), Some((name, span))) = (root, direct_name) {
             self.checker.push_pat_ty(pat, self.checker.copy_ty(ty)?)?;
-            self.checker.attach_param_name(root, &name, span)?;
+            let generated = self.checker.ast.is_generated_pat(pat);
+            self.checker
+                .attach_param_name(root, &name, span, generated)?;
             self.checker
                 .insert_pattern_resolution(pat, PatRes::Binding(root))?;
             return Ok(());
@@ -313,9 +315,10 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             }
         } else {
             let (mutable, parameter) = self.mode.flags();
-            let slot =
-                self.checker
-                    .declare(name, mutable, parameter, self.checker.copy_ty(ty)?, span)?;
+            let ty = self.checker.copy_ty(ty)?;
+            let slot = self
+                .checker
+                .declare(name, mutable, parameter, ty, span, pat)?;
             self.checker
                 .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
             Some(slot)

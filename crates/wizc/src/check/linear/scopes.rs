@@ -1,5 +1,5 @@
 use crate::ast;
-use crate::ast::ExprId;
+use crate::ast::{ExprId, Site};
 use crate::check::PatRes;
 use crate::check::transaction::retire::{self, admit};
 use crate::check::types::{FnId, Ty};
@@ -42,10 +42,20 @@ impl<'budget> Walk<'budget> {
     }
 
     pub(super) fn declare(&mut self, slot: u32, name: Span, ty: &'budget Ty) -> Result<()> {
+        self.declare_live(slot, name, ty, false)
+    }
+
+    /// A temporary, an iterator or a spawned body's capture: owned, but no binding a position shows.
+    pub(super) fn declare_temp(&mut self, slot: u32, at: Span, ty: &'budget Ty) -> Result<()> {
+        self.declare_live(slot, at, ty, true)
+    }
+
+    fn declare_live(&mut self, slot: u32, name: Span, ty: &'budget Ty, temp: bool) -> Result<()> {
         if self.state.contains(self.budget, slot)? {
             return Ok(());
         }
-        let status = Status::new(self.budget, name, ty, Ownership::live(self.budget)?)?;
+        let mut status = Status::new(self.budget, name, ty, Ownership::live(self.budget)?)?;
+        status.temp = temp;
         self.state.insert(self.budget, slot, status)?;
         push_scalar(
             self.budget,
@@ -112,7 +122,7 @@ impl<'budget> Walk<'budget> {
                 )?;
             } else {
                 self.bind_pattern(param.pattern)?;
-                self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
+                self.discard_pattern(param.pattern, Site::Pat(param.pattern))?;
             }
         }
         Ok(())
@@ -163,7 +173,7 @@ impl<'budget> Walk<'budget> {
         let ty = self
             .linear_ty(expr)?
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-        self.declare(slot, self.expr_span(expr)?, ty)
+        self.declare_temp(slot, self.expr_span(expr)?, ty)
     }
 
     pub(super) fn consume_result(&mut self, expr: ExprId) -> Result<()> {
@@ -187,20 +197,20 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(super) fn discard_result(&mut self, expr: ExprId, at: Span) -> Result<()> {
+    pub(super) fn discard_result(&mut self, expr: ExprId, at: Site) -> Result<()> {
         let Some(slot) = self.linear_temp(expr)? else {
             return Ok(());
         };
         self.discard_slots(&[slot], at)
     }
 
-    pub(super) fn discard_pattern(&mut self, pat: ast::PatId, at: Span) -> Result<()> {
+    pub(super) fn discard_pattern(&mut self, pat: ast::PatId, at: Site) -> Result<()> {
         let slots = self.pattern_wildcards(pat)?;
         let result = self.discard_slots(&slots, at);
         retire::finish(self.budget, slots, result)
     }
 
-    pub(super) fn record_drops(&mut self, at: Span, floor: usize) -> Result<()> {
+    pub(super) fn record_drops(&mut self, at: Site, floor: usize) -> Result<()> {
         let covered = self.record_drops_except(at, floor, &[])?;
         retire::finish(self.budget, covered, Ok(()))
     }
@@ -226,17 +236,17 @@ impl<'budget> Walk<'budget> {
         Ok(live)
     }
 
-    pub(super) fn record_unwind(&mut self, at: Span) -> Result<()> {
+    pub(super) fn record_unwind(&mut self, at: Site) -> Result<()> {
         self.record_unwind_except(at, &[])
     }
 
     pub(super) fn leave_block(
         &mut self,
         flow: Flow,
-        at: Span,
+        at: Site,
         outgoing: Option<ExprId>,
     ) -> Result<()> {
-        self.observe_within(at)?;
+        self.observe_within(self.site_span(at)?)?;
         if flow == Flow::Normal {
             let mut excluded = owned_vec(self.budget)?;
             let mut capacity = 0;
@@ -293,7 +303,7 @@ impl<'budget> Walk<'budget> {
         budgeted_truncate(self.budget, &mut self.block_starts, last, 1)
     }
 
-    fn discard_slots(&mut self, slots: &[u32], at: Span) -> Result<()> {
+    fn discard_slots(&mut self, slots: &[u32], at: Site) -> Result<()> {
         let mut drops = empty_drop_list(self.budget)?;
         for slot in slots {
             self.budget.work(1)?;
@@ -320,7 +330,7 @@ impl<'budget> Walk<'budget> {
                 Some(Ownership::Live { .. })
             );
             if live {
-                let next = Ownership::moved(self.budget, at)?;
+                let next = Ownership::moved(self.budget, self.site_span(at)?)?;
                 self.state
                     .get_mut(self.budget, *slot)?
                     .expect("known linear slot")
@@ -351,7 +361,7 @@ impl<'budget> Walk<'budget> {
 
     fn record_drops_except(
         &mut self,
-        at: Span,
+        at: Site,
         floor: usize,
         excluded: &[u32],
     ) -> Result<Vec<u32>> {
@@ -422,7 +432,7 @@ impl<'budget> Walk<'budget> {
             retire::finish(self.budget, covered, Ok(()))?;
             self.report_fixit(
                 "resource-close-escape",
-                at,
+                self.site_span(at)?,
                 "a resource's own `close` leaves its argument live here, and cleanup would hand it back to this `close`",
                 "take it apart with the resource's own constructor pattern on every path",
             )?;
@@ -443,7 +453,7 @@ impl<'budget> Walk<'budget> {
         Ok(covered)
     }
 
-    fn record_unwind_except(&mut self, at: Span, excluded: &[u32]) -> Result<()> {
+    fn record_unwind_except(&mut self, at: Site, excluded: &[u32]) -> Result<()> {
         let live = self.live_drops(excluded)?;
         if live.is_empty() {
             retire::finish(self.budget, live, Ok(()))?;

@@ -1,0 +1,9 @@
+import faults.MeterError
+
+pub fn add(calc: Int, from_code: Int) -> Int {
+    calc + from_code
+}
+
+pub fn half(faults: Int) -> Result<Int, MeterError> {
+    Ok(faults / 2)
+}

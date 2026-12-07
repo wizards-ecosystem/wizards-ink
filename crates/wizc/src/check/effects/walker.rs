@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId};
+use crate::ast::{self, ExprId, Site};
 use crate::check::linear::{Crossing, Refusal, written_empty};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
@@ -11,7 +11,6 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
 use crate::diagnostics::Diagnostic;
 use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId, binding_class};
-use crate::span::Span;
 
 use super::solver::retire_effects;
 use super::summary::OrderedSet;
@@ -135,7 +134,7 @@ impl<'budget> Walk<'budget> {
         self.push_scope(None, &[], Some(id))?;
         for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
             self.budget.work(1)?;
-            self.abandon(self.ast.pat(param.pattern).span)?;
+            self.abandon(Site::Pat(param.pattern))?;
             if let Some(default) = param.default
                 && self.default_builds(default)?
             {
@@ -485,11 +484,10 @@ impl<'budget> Walk<'budget> {
     /// What the wrappers' primitive `call` reaches, as lowering recorded it; `None` for a call written by hand, which is refused.
     fn foreign_call(&self, call: ExprId) -> Option<(ast::ForeignCall, &'budget ast::ForeignDef)> {
         let ast = self.ast;
-        let span = ast.expr(call).span;
-        if !ast.is_wrapped_span(span) {
+        if !ast.is_wrapper_expr(call) {
             return None;
         }
-        let reach = ast.foreign_call(span);
+        let reach = ast.foreign_call(call);
         let def = reach.and_then(|reach| match ast.items.get(reach.item as usize) {
             Some(ast::Item::Foreign(def)) => Some(def),
             _ => None,
@@ -655,7 +653,7 @@ impl<'budget> Walk<'budget> {
         Ok(found)
     }
 
-    pub(super) fn abandon(&mut self, at: Span) -> Result<(), CompilerError> {
+    pub(super) fn abandon(&mut self, at: Site) -> Result<(), CompilerError> {
         let tables = self.tables;
         let Some(body) = self
             .scopes

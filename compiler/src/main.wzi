@@ -17,7 +17,6 @@ import resolve.ModuleKey
 import resolve.Program
 import syntax
 import tree
-import view
 
 /// Standard input read to its end, a chunk at a time.
 fn read_all() -> Bytes uses io {
@@ -149,7 +148,7 @@ fn shown_diagnostics(
     all.extend(found.outline.diagnostics)
     all.extend(resolution.diagnostics)
     all.extend(declared)
-    all.map(fn(diagnostic) { loader.shown_at(found, diagnostic) })
+    all
 }
 
 /// The outline of every program module of the project at `root`, read from the simulated host's
@@ -248,7 +247,7 @@ fn signature_lines(modules: List<Module>, shown: Int, program: Program) -> List<
                 name: resolve.qualified(module.key),
                 outline: module.outlined.outline,
                 bound: resolution.bound,
-                regions: regions(module.outlined),
+                syntax: module.outlined.syntax,
             ),
         )
     }
@@ -270,12 +269,4 @@ fn signature_lines(modules: List<Module>, shown: Int, program: Program) -> List<
         )
     }
     lines
-}
-
-/// A module's syntax by region: its own text, then the source generated after it.
-fn regions(found: loader.Outlined) -> List<view.Syntax> {
-    match found.derived {
-        Some(derived) => [found.syntax, derived]
-        None => [found.syntax]
-    }
 }

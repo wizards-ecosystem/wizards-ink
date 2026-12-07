@@ -22,7 +22,7 @@ mod walk;
 
 pub(super) use resources::{PreparedDiagnosticCapacity, TableStorage};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::ast::{self, ExprId, PatId};
 use crate::check::traits::TraitSet;
@@ -131,7 +131,15 @@ macro_rules! inference_checker {
 }
 
 type CheckResult<T> = Result<T, CompilerError>;
-type RecoveredBindings = (recovery::Bindings, HashMap<Span, (usize, usize)>);
+
+/// What a name in a recovered expression refers to: a local of a body by its slot, a binder of the
+/// recovered expression by its pattern, or a name marked across a rejected boundary, whose use marks nothing.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub(crate) enum Declared {
+    Local(usize, usize),
+    Pat(PatId),
+    Marked,
+}
 
 #[derive(Clone, PartialEq, Debug)]
 struct LocalInfo {
@@ -468,7 +476,7 @@ impl<'input> Checker<'input> {
         if let Some(missing) = self.probes.recovered_input(expr, self.budget)? {
             return Ok(missing);
         }
-        let (bindings, slots) = self.recovery_bindings()?;
+        let bindings = self.recovery_bindings()?;
         let report = recovery::Recovery::new(
             self.budget,
             self.world,
@@ -480,13 +488,12 @@ impl<'input> Checker<'input> {
         let missing = report.missing;
         let mut used_slots = Vec::new();
         let mut capacity = 0;
-        for span in &report.uses {
+        for declared in &report.uses {
             self.budget.work(1)?;
-            self.budget.lookup(8)?;
-            if let Some(slot) = slots.get(span) {
+            if let Declared::Local(body, local) = *declared {
                 self.budget.nodes(1)?;
                 reserve_next(self.budget, &mut used_slots, &mut capacity)?;
-                used_slots.push(*slot);
+                used_slots.push((body, local));
             }
         }
         self.budget.work(
@@ -509,48 +516,36 @@ impl<'input> Checker<'input> {
         Ok(missing)
     }
 
-    fn recovery_bindings(&self) -> CheckResult<RecoveredBindings> {
+    fn recovery_bindings(&self) -> CheckResult<recovery::Bindings> {
         let mut recovered = recovery::Bindings::default();
-        let mut slots = HashMap::new();
-        let slot_storage = super::transaction::MapStorage::default();
         recovered.push_scope(self.budget)?;
+        // A local of an enclosing body seen across a recovery boundary resolves but is not marked used from here.
+        let across = self.recovery_boundary().is_some();
         for (body, context) in self.bodies.iter().enumerate() {
             self.budget.work(1)?;
             for scope in &context.scopes {
                 self.budget.work(1)?;
                 for (name, entry) in scope {
                     self.budget.work(1)?;
-                    let (declaration, local) = match entry {
-                        resources::ScopeBinding::Local(slot) => {
-                            let local = *slot as usize;
-                            let binding = context.locals[local]
-                                .binding
-                                .expect("a scoped local has a binding");
-                            (self.tables.bindings[binding].declaration, Some(local))
+                    let declaration = match entry {
+                        resources::ScopeBinding::Local(slot)
+                            if !across || body + 1 == self.bodies.len() =>
+                        {
+                            Declared::Local(body, *slot as usize)
                         }
-                        resources::ScopeBinding::Marked(mark) => (mark.declaration, None),
+                        resources::ScopeBinding::Local(_) | resources::ScopeBinding::Marked(_) => {
+                            Declared::Marked
+                        }
                     };
                     let mut declarations = Vec::new();
                     reserve_vec(self.budget, &mut declarations, &mut 0, 1)?;
                     self.budget.nodes(1)?;
                     declarations.push(declaration);
                     recovered.bind(self.budget, copy_text(self.budget, name)?, declarations)?;
-                    let Some(local) = local else { continue };
-                    if self.recovery_boundary().is_some() && body + 1 != self.bodies.len() {
-                        continue;
-                    }
-                    self.budget.lookup(8)?;
-                    let new_entry = !slots.contains_key(&declaration);
-                    slot_storage.reserve_insert(self.budget, &mut slots, new_entry)?;
-                    if new_entry {
-                        self.budget.nodes(1)?;
-                    }
-                    self.budget.lookup(8)?;
-                    slots.insert(declaration, (body, local));
                 }
             }
         }
-        Ok((recovered, slots))
+        Ok(recovered)
     }
 
     fn obligation_context(&self) -> obligations::Context<'_> {

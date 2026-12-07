@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::{ExprId, ExprKind, PatId};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{self, Retirement, add, finish};
 use crate::check::types::{PrepaidText, StructId, Ty, display_prepaid_in};
@@ -17,7 +17,8 @@ use crate::span::Span;
 
 use super::resources::{self, ScopeBindings};
 use super::{
-    BodyContext, CaptureInfo, CaptureKey, CheckResult, Checker, LocalInfo, Mutability, materialize,
+    BodyContext, CaptureInfo, CaptureKey, CheckResult, Checker, Declared, LocalInfo, Mutability,
+    materialize,
 };
 
 struct BindingSpec<'name> {
@@ -541,32 +542,39 @@ impl Checker<'_> {
         parameter: bool,
         ty: Ty,
         span: Span,
+        pat: PatId,
     ) -> CheckResult<u32> {
-        let recovered_use = self.probes.recovered_use(span, self.budget)?;
+        let recovered_use = self.probes.recovered_use(Declared::Pat(pat), self.budget)?;
         if name != "_" && self.binding_exists(name)? {
             self.report_duplicate_binding(name, span)?;
         }
-        let binding = self.push_binding(BindingSpec {
-            name,
-            ty: BindingTy::Copy(&ty),
-            declaration: span,
-            visible_from: self.visible_from.unwrap_or(span.start),
-            over: *self.scope_spans.last().expect("scope"),
-            assignable,
-            parameter,
-        })?;
+        let binding = if self.ast.is_generated_pat(pat) {
+            None
+        } else {
+            Some(self.push_binding(BindingSpec {
+                name,
+                ty: BindingTy::Copy(&ty),
+                declaration: span,
+                visible_from: self.visible_from.unwrap_or(span.start),
+                over: *self.scope_spans.last().expect("scope"),
+                assignable,
+                parameter,
+            })?)
+        };
         let nothing_known = matches!(ty, Ty::Error);
         let origin = if parameter {
             LocalOrigin::Parameter
         } else {
             LocalOrigin::Other
         };
+        // `#` begins a name a generated wrapper or codec binds (ADR-0229): no program wrote it to use.
+        let unjudged = name.starts_with(['_', '#']);
         let slot = self.push_local(
             assignable,
             origin,
             ty,
-            Some(binding),
-            parameter || name.starts_with('_') || nothing_known || recovered_use,
+            binding,
+            parameter || unjudged || nothing_known || recovered_use,
         )?;
         self.push_bound_name(name, slot)?;
         Ok(slot)
@@ -585,9 +593,13 @@ impl Checker<'_> {
         slot: u32,
         name: &str,
         span: Span,
+        generated: bool,
     ) -> CheckResult<()> {
         if self.binding_exists(name)? {
             self.report_duplicate_binding(name, span)?;
+        }
+        if generated {
+            return self.push_bound_name(name, slot);
         }
         let local_ty = self.copy_ty(&self.body().locals[slot as usize].ty)?;
         let binding = self.push_binding(BindingSpec {

@@ -1,13 +1,12 @@
-use crate::ast::{self, PatId};
+use crate::ast::{self, PatId, Site};
 use crate::check::PatRes;
 use crate::check::types::{EnumId, StructId, Ty};
 use crate::numeric::Exact;
-use crate::span::Span;
 use crate::vm::code::{
     Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg, Root, local_place,
 };
 
-use super::{Compiler, moved_or_copied, scalar_type};
+use super::{At, Compiler, moved_or_copied, scalar_type};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -45,12 +44,12 @@ struct BindAlternative<'alternatives> {
 struct PatternWalk<'fails, 'alternatives> {
     pending: Vec<Step<'alternatives>>,
     fails: &'fails mut Vec<usize>,
-    span: Span,
+    at: At,
     mode: Mode,
 }
 
 impl<'checked> Compiler<'checked> {
-    pub(super) fn initialize_wildcards(&mut self, pat: PatId, span: Span) {
+    pub(super) fn initialize_wildcards(&mut self, pat: PatId, at: At) {
         let module = self.module();
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
@@ -59,7 +58,7 @@ impl<'checked> Compiler<'checked> {
                     if let Some(&PatRes::Binding(slot)) =
                         self.tables(module).pattern_resolutions.get(&pat)
                     {
-                        self.store_unit(slot, span);
+                        self.store_unit(slot, at);
                     }
                 }
                 ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
@@ -78,7 +77,7 @@ impl<'checked> Compiler<'checked> {
         pat: PatId,
         value: Reg,
         fails: &mut Vec<usize>,
-        span: Span,
+        at: At,
         bindings: bool,
     ) {
         let mut pending = vec![pat];
@@ -88,7 +87,7 @@ impl<'checked> Compiler<'checked> {
                     if self.pattern_binds(pat) {
                         let selector = self.temp();
                         self.frame_mut().pattern_alternatives.insert(pat, selector);
-                        self.emit(Op::Int(selector, 0), span);
+                        self.emit(Op::Int(selector, 0), at);
                     }
                     pending.extend(parts.iter().rev().copied());
                 }
@@ -99,13 +98,12 @@ impl<'checked> Compiler<'checked> {
                 _ => {}
             }
         }
-        self.pattern_walk(pat, value, fails, span, Mode::Test { bindings });
+        self.pattern_walk(pat, value, fails, at, Mode::Test { bindings });
     }
 
-    pub(super) fn bind(&mut self, pat: PatId, value: Reg, span: Span) {
+    pub(super) fn bind(&mut self, pat: PatId, value: Reg, at: At) {
         let start = self.here() as usize;
-        self.pattern_walk(pat, value, &mut Vec::new(), span, Mode::Bind);
-        let discarded = self.ast(self.module()).pat(pat).span;
+        self.pattern_walk(pat, value, &mut Vec::new(), at, Mode::Bind);
         let end = self.here() as usize;
         for pc in start..end {
             if let Op::Store(local_place!(reg), source) = self.frame().code[pc]
@@ -124,20 +122,20 @@ impl<'checked> Compiler<'checked> {
                     });
             }
         }
-        self.abandon(discarded);
+        self.abandon(Site::Pat(pat));
     }
 
-    fn store_unit(&mut self, slot: Reg, span: Span) {
+    fn store_unit(&mut self, slot: Reg, at: At) {
         let mark = self.mark();
         let unit = self.temp();
-        self.emit(Op::Unit(unit), span);
+        self.emit(Op::Unit(unit), at);
         let place = Place {
             root: Root::Local(slot),
             path: 0,
         };
         self.emit(
             Op::Store(place, Operand::local(unit, OperandMode::Copy)),
-            span,
+            at,
         );
         self.release(mark);
     }
@@ -166,18 +164,11 @@ impl<'checked> Compiler<'checked> {
         false
     }
 
-    fn pattern_walk(
-        &mut self,
-        pat: PatId,
-        value: Reg,
-        fails: &mut Vec<usize>,
-        span: Span,
-        mode: Mode,
-    ) {
+    fn pattern_walk(&mut self, pat: PatId, value: Reg, fails: &mut Vec<usize>, at: At, mode: Mode) {
         let mut walk = PatternWalk {
             pending: vec![Step::Visit(pat, value)],
             fails,
-            span,
+            at,
             mode,
         };
         while let Some(step) = walk.pending.pop() {
@@ -191,7 +182,7 @@ impl<'checked> Compiler<'checked> {
                         self.release(mark);
                     }
                 }
-                Step::Dispose(value, moved) => self.dispose_residue(value, moved, span),
+                Step::Dispose(value, moved) => self.dispose_residue(value, moved, at),
                 Step::Alternative(alternative) => self.after_alternative(&mut walk, alternative),
                 Step::BindAlternative(alternative) => {
                     self.after_bind_alternative(&mut walk, alternative);
@@ -201,17 +192,17 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn visit_pattern(&mut self, walk: &mut PatternWalk<'_, 'checked>, pat: PatId, value: Reg) {
-        let (span, mode) = (walk.span, walk.mode);
+        let (at, mode) = (walk.at, walk.mode);
         let module = self.module();
         let kind = &self.ast(module).pat(pat).kind;
         match kind {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             // A copyable part a wildcard matches stays with the value it was read from ([ADR-0209]).
             ast::PatKind::Wildcard(_) if !self.wildcard_owns(pat) => {}
-            ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, span, mode),
+            ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, at, mode),
             ast::PatKind::Tuple(elements) => self.tuple_pattern(walk, pat, value, elements),
             ast::PatKind::Path { .. } => match self.tables(module).pattern_resolutions.get(&pat) {
-                Some(PatRes::Binding(_)) => self.store_pattern_binding(pat, value, span, mode),
+                Some(PatRes::Binding(_)) => self.store_pattern_binding(pat, value, at, mode),
                 Some(PatRes::Variant {
                     enumeration,
                     variant,
@@ -225,12 +216,12 @@ impl<'checked> Compiler<'checked> {
             ast::PatKind::Or(alternatives) if matches!(mode, Mode::Bind) => {
                 self.bind_alternatives(walk, pat, value, alternatives);
             }
-            _ if matches!(mode, Mode::Bind) => self.store_pattern_binding(pat, value, span, mode),
+            _ if matches!(mode, Mode::Bind) => self.store_pattern_binding(pat, value, at, mode),
             ast::PatKind::LitInt(literal) => {
                 let mark = self.mark();
                 let expected = self.temp();
                 let same = self.temp();
-                self.emit_int(expected, *literal, self.pat_ty(pat), span);
+                self.emit_int(expected, *literal, self.pat_ty(pat), at);
                 self.equality_test(walk, same, value, expected);
                 self.release(mark);
             }
@@ -238,7 +229,7 @@ impl<'checked> Compiler<'checked> {
                 let mark = self.mark();
                 let expected = self.temp();
                 let same = self.temp();
-                self.emit(Op::Bool(expected, *literal), span);
+                self.emit(Op::Bool(expected, *literal), at);
                 self.equality_test(walk, same, value, expected);
                 self.release(mark);
             }
@@ -247,7 +238,7 @@ impl<'checked> Compiler<'checked> {
                 let pool = self.program.intern_string(text);
                 let expected = self.temp();
                 let same = self.temp();
-                self.emit(Op::Str(expected, pool), span);
+                self.emit(Op::Str(expected, pool), at);
                 self.equality_test(walk, same, value, expected);
                 self.release(mark);
             }
@@ -278,7 +269,7 @@ impl<'checked> Compiler<'checked> {
         value: Reg,
         index: u32,
     ) {
-        let (span, mode) = (walk.span, walk.mode);
+        let (at, mode) = (walk.at, walk.mode);
         let module = self.module();
         if matches!(mode, Mode::Test { bindings: false }) && !self.pattern_needs_test(pat) {
             return;
@@ -296,7 +287,7 @@ impl<'checked> Compiler<'checked> {
             Mode::Bind if self.frame_tables().linear_pat(pat) => OperandMode::Move,
             Mode::Bind => OperandMode::Copy,
         };
-        self.emit_field(part, value, operand_mode, index, span);
+        self.emit_field(part, value, operand_mode, index, at);
         walk.pending.push(Step::Visit(pat, part));
     }
 
@@ -305,7 +296,7 @@ impl<'checked> Compiler<'checked> {
         walk: &mut PatternWalk<'_, 'checked>,
         alternative: Alternative<'checked>,
     ) {
-        let span = walk.span;
+        let at = walk.at;
         let Alternative {
             alternatives,
             index,
@@ -315,7 +306,7 @@ impl<'checked> Compiler<'checked> {
             selector,
         } = alternative;
         if let Some(selector) = selector {
-            self.emit(Op::Int(selector, index as i64), span);
+            self.emit(Op::Int(selector, index as i64), at);
         }
         if index + 1 == alternatives.len() {
             let body = self.here();
@@ -324,7 +315,7 @@ impl<'checked> Compiler<'checked> {
             }
         } else {
             let alt_fails = walk.fails.split_off(start);
-            hits.push(self.emit(Op::Jump(0), span));
+            hits.push(self.emit(Op::Jump(0), at));
             let next = self.here();
             for fail in alt_fails {
                 self.patch(fail, next);
@@ -347,7 +338,7 @@ impl<'checked> Compiler<'checked> {
         walk: &mut PatternWalk<'_, 'checked>,
         alternative: BindAlternative<'checked>,
     ) {
-        let span = walk.span;
+        let at = walk.at;
         let BindAlternative {
             alternatives,
             index,
@@ -357,7 +348,7 @@ impl<'checked> Compiler<'checked> {
             mut hits,
         } = alternative;
         if let Some(skip) = skip {
-            hits.push(self.emit(Op::Jump(0), span));
+            hits.push(self.emit(Op::Jump(0), at));
             let next = self.here();
             self.patch(skip, next);
         }
@@ -369,7 +360,7 @@ impl<'checked> Compiler<'checked> {
         } else {
             let next_index = index + 1;
             let skip = (next_index + 1 < alternatives.len())
-                .then(|| self.selector_skip(selector, next_index, span));
+                .then(|| self.selector_skip(selector, next_index, at));
             walk.pending.push(Step::BindAlternative(BindAlternative {
                 alternatives,
                 index: next_index,
@@ -399,7 +390,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn store_pattern_binding(&mut self, pat: PatId, value: Reg, span: Span, mode: Mode) {
+    fn store_pattern_binding(&mut self, pat: PatId, value: Reg, at: At, mode: Mode) {
         if matches!(mode, Mode::Test { bindings: false }) {
             return;
         }
@@ -410,7 +401,7 @@ impl<'checked> Compiler<'checked> {
             if matches!(mode, Mode::Test { .. }) {
                 self.emit(
                     Op::Load(slot, Operand::local(value, OperandMode::Borrow)),
-                    span,
+                    at,
                 );
             } else {
                 let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
@@ -422,7 +413,7 @@ impl<'checked> Compiler<'checked> {
                         },
                         Operand::local(value, operand_mode),
                     ),
-                    span,
+                    at,
                 );
             }
         }
@@ -463,12 +454,12 @@ impl<'checked> Compiler<'checked> {
         (enumeration, variant): (EnumId, u32),
         fields: &[(u32, PatId)],
     ) {
-        let (span, mode) = (walk.span, walk.mode);
+        let (at, mode) = (walk.at, walk.mode);
         walk.pending.push(Step::Release(self.mark()));
         if matches!(mode, Mode::Test { .. }) {
             let test = self.temp();
-            self.emit(Op::IsVariant(test, value, enumeration, variant), span);
-            walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
+            self.emit(Op::IsVariant(test, value, enumeration, variant), at);
+            walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), at));
         } else if self.frame_tables().linear_pat(pat) {
             let moved = fields
                 .iter()
@@ -493,11 +484,11 @@ impl<'checked> Compiler<'checked> {
         id: StructId,
         fields: &[(u32, PatId)],
     ) {
-        let (span, mode) = (walk.span, walk.mode);
+        let (at, mode) = (walk.at, walk.mode);
         walk.pending.push(Step::Release(self.mark()));
         if matches!(mode, Mode::Bind) {
             if self.checked.world.struct_info(id).resource {
-                self.decompose_resource(pat, value, id, span);
+                self.decompose_resource(pat, value, id, at);
             }
             if self.frame().ownership[value as usize].is_some_and(OwnershipClass::is_linear) {
                 let moved = fields
@@ -523,13 +514,13 @@ impl<'checked> Compiler<'checked> {
         value: Reg,
         alternatives: &'checked [PatId],
     ) {
-        let span = walk.span;
+        let at = walk.at;
         if !self.pattern_binds(pat) {
             return;
         }
         if let Some(&first) = alternatives.first() {
             let selector = self.frame().pattern_alternatives[&pat];
-            let skip = (alternatives.len() > 1).then(|| self.selector_skip(selector, 0, span));
+            let skip = (alternatives.len() > 1).then(|| self.selector_skip(selector, 0, at));
             walk.pending.push(Step::BindAlternative(BindAlternative {
                 alternatives,
                 index: 0,
@@ -549,9 +540,9 @@ impl<'checked> Compiler<'checked> {
         value: Reg,
         expected: Reg,
     ) {
-        let span = walk.span;
-        self.emit(Op::Eq(same, value, expected), span);
-        walk.fails.push(self.emit(Op::JumpIfFalse(same, 0), span));
+        let at = walk.at;
+        self.emit(Op::Eq(same, value, expected), at);
+        walk.fails.push(self.emit(Op::JumpIfFalse(same, 0), at));
     }
 
     fn range_pattern(
@@ -562,21 +553,21 @@ impl<'checked> Compiler<'checked> {
         (lo, hi): (Exact, Exact),
         inclusive: bool,
     ) {
-        let span = walk.span;
+        let at = walk.at;
         let mark = self.mark();
         let bound = self.temp();
         let test = self.temp();
-        self.emit_int(bound, lo, self.pat_ty(pat), span);
-        self.emit(Op::Ge(test, value, bound), span);
-        walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
-        self.emit_int(bound, hi, self.pat_ty(pat), span);
+        self.emit_int(bound, lo, self.pat_ty(pat), at);
+        self.emit(Op::Ge(test, value, bound), at);
+        walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), at));
+        self.emit_int(bound, hi, self.pat_ty(pat), at);
         let op = if inclusive {
             Op::Le(test, value, bound)
         } else {
             Op::Lt(test, value, bound)
         };
-        self.emit(op, span);
-        walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), span));
+        self.emit(op, at);
+        walk.fails.push(self.emit(Op::JumpIfFalse(test, 0), at));
         self.release(mark);
     }
 
@@ -604,15 +595,15 @@ impl<'checked> Compiler<'checked> {
         false
     }
 
-    fn selector_skip(&mut self, selector: Reg, index: usize, span: Span) -> usize {
+    fn selector_skip(&mut self, selector: Reg, index: usize, at: At) -> usize {
         let expected = self.temp();
         let equal = self.temp();
-        self.emit(Op::Int(expected, index as i64), span);
-        self.emit(Op::Eq(equal, selector, expected), span);
-        self.emit(Op::JumpIfFalse(equal, 0), span)
+        self.emit(Op::Int(expected, index as i64), at);
+        self.emit(Op::Eq(equal, selector, expected), at);
+        self.emit(Op::JumpIfFalse(equal, 0), at)
     }
 
-    fn decompose_resource(&mut self, pat: PatId, value: Reg, id: StructId, span: Span) {
+    fn decompose_resource(&mut self, pat: PatId, value: Reg, id: StructId, at: At) {
         let module = self.module();
         let Some(Ty::Struct(_, args)) = self.tables(module).pat_tys.get(&pat) else {
             unreachable!("a checked struct pattern has its nominal type")
@@ -647,7 +638,7 @@ impl<'checked> Compiler<'checked> {
                 Operand::local(value, OperandMode::Move),
                 index as u32,
             ),
-            span,
+            at,
         );
     }
 }

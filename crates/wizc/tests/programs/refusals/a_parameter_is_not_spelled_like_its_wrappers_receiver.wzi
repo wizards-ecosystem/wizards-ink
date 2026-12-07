@@ -1,0 +1,30 @@
+// check-fail
+pub enum CellError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> CellError {
+    CellError.Failed(code)
+}
+
+binding cells from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CellError
+
+    fn mark(_binding: Int32) -> Result<(), CellError> //~ ERROR foreign-word
+        symbol "cell_mark"
+        returns status
+        callbacks none
+        reentrancy none
+}
+
+component clock from "clock.wasm" {
+    world "wizzy:clock/clock"
+    import _component(line: String) uses io //~ ERROR foreign-word ERROR noncanonical-name
+    fn open(instance: Int32) -> Int32 //~ ERROR foreign-word
+}
+
+fn main() {}

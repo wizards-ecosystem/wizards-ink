@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId};
+use crate::ast::{self, ExprId, Site};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
@@ -87,7 +87,7 @@ impl Retirement for LoopExits<'_> {
 }
 
 pub(super) struct LoopState<'before> {
-    span: Span,
+    site: Site,
     body: ExprId,
     binder: bool,
     iterator: Option<u32>,
@@ -100,7 +100,7 @@ impl<'budget> Walk<'budget> {
     pub(super) fn start_loop(
         &mut self,
         kind: &'budget ast::LoopKind,
-        span: Span,
+        site: Site,
         work: &mut Work<'budget>,
     ) -> Result<()> {
         self.open_loops += 1;
@@ -114,7 +114,7 @@ impl<'budget> Walk<'budget> {
         };
         work.push(|| Frame::LoopBody {
             kind,
-            span,
+            site,
             entry,
             restores,
         })?;
@@ -127,7 +127,7 @@ impl<'budget> Walk<'budget> {
     pub(super) fn start_loop_body(
         &mut self,
         kind: &'budget ast::LoopKind,
-        span: Span,
+        site: Site,
         entry: Option<State<'budget>>,
         restores: usize,
         work: &mut Work<'budget>,
@@ -146,7 +146,7 @@ impl<'budget> Walk<'budget> {
         if let Some((slot, ty, at, linear)) = iterator {
             self.open_block()?;
             if linear {
-                self.declare(slot, at, ty)?;
+                self.declare_temp(slot, at, ty)?;
             } else {
                 self.declare_held(slot, at, ty)?;
             }
@@ -162,7 +162,7 @@ impl<'budget> Walk<'budget> {
         if let Some(pattern) = binder {
             self.open_block()?;
             self.bind_pattern(pattern)?;
-            self.discard_pattern(pattern, self.ast.pat(pattern).span)?;
+            self.discard_pattern(pattern, Site::Pat(pattern))?;
         }
         push_scalar(
             self.budget,
@@ -178,7 +178,7 @@ impl<'budget> Walk<'budget> {
         }
         self.push_loop_exits(exits)?;
         let state = LoopState {
-            span,
+            site,
             body,
             binder: binder.is_some(),
             iterator: iterator.map(|(slot, ..)| slot),
@@ -193,7 +193,7 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn finish_loop(&mut self, state: LoopState<'budget>, flow: Flow) -> Result<Flow> {
         let LoopState {
-            span,
+            site,
             body,
             binder,
             iterator,
@@ -217,7 +217,7 @@ impl<'budget> Walk<'budget> {
             .pop()
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
         if binder {
-            self.leave_block(flow, self.expr_span(body)?, None)?;
+            self.leave_block(flow, Site::Expr(body), None)?;
         }
         let ends = flow == Flow::Normal;
         let exits = zero_run || !breaks.is_empty();
@@ -274,9 +274,9 @@ impl<'budget> Walk<'budget> {
             budgeted_truncate(self.budget, &mut self.restores, 0, retirement)?;
         }
         self.set_state(post)?;
-        self.record_unwind(span)?;
+        self.record_unwind(site)?;
         if iterator.is_some() {
-            self.leave_block(Flow::Normal, span, None)?;
+            self.leave_block(Flow::Normal, site, None)?;
         }
         Ok(if exits { Flow::Normal } else { Flow::Diverged })
     }

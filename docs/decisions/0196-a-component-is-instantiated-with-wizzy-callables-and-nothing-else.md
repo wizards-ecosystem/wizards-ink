@@ -10,7 +10,8 @@
   lines 114-116 (components receive canonical values and linear handles, not "copied resources")
 - Amended by: the owner's 2026-11-10 decisions (see the amendment note below),
   [ADR-0202](0202-four-records-follow-the-m2-audit.md),
-  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a component call is metered by fuel and interruptible)
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a component call is metered by fuel and interruptible),
+  [ADR-0229](0229-generated-wrappers-are-trees-with-names-no-program-can-write.md) (the wrappers are tree nodes with names no program can write)
 
 ## Problem
 

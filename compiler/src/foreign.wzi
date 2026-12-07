@@ -124,12 +124,50 @@ fn checked(s: Syntax, node: NodeId) -> (List<Diagnostic>, Bool) {
         binding(&c, def.name, def.clauses, def.members)
     }
     let spliced = spliced(&c, def)
+    receivers(&c, def)
     (c.found, spliced)
+}
+
+/// A parameter spelled like the receiver its wrapper takes before it: a call may label both, so
+/// they cannot share a name.
+fn receivers(c: inout Contract, def: Foreign) {
+    let receiver = if def.isolated { "instance" } else { "_binding" }
+    for member in def.members {
+        if member.kind != Fn {
+            continue
+        }
+        for param in params(c.s, member.node) {
+            if let Some(word) = param_word(c.s, param) {
+                if word.text == receiver {
+                    push(
+                        &c,
+                        "foreign-word",
+                        word.start,
+                        word.end,
+                        "`{receiver}` names the receiver the wrapper of `{member.name.text}` takes first, and a call may label either, so this parameter needs another name",
+                    )
+                }
+            }
+        }
+    }
+    if def.isolated {
+        for member in def.members {
+            if member.kind == Import && member.name.text == "_component" {
+                push(
+                    &c,
+                    "foreign-word",
+                    member.name.start,
+                    member.name.end,
+                    "`_component` names the receiver `instantiate` takes first, and a call may label either, so this import needs another name",
+                )
+            }
+        }
+    }
 }
 
 /// Whether `text` reads back as the one name it is: a letter or `_` first, then letters, digits
 /// and `_`, with a letter or digit somewhere, and no keyword.
-pub fn is_name(text: String) -> Bool {
+fn is_name(text: String) -> Bool {
     let bytes = text.encode_utf8()
     var named = false
     for index in 0..bytes.len() {
@@ -1119,7 +1157,7 @@ fn result_parts(s: Syntax, node: NodeId) -> (NodeId, String)? {
 }
 
 /// A type as stage 0 writes it in a message.
-pub fn describe(s: Syntax, written: NodeId?) -> String {
+fn describe(s: Syntax, written: NodeId?) -> String {
     let node = match written {
         Some(node) => node
         None => return "?"
@@ -1192,11 +1230,20 @@ pub fn param_type(s: Syntax, param: NodeId) -> NodeId? {
 
 /// A parameter's name when its pattern is one plain name.
 pub fn param_name(s: Syntax, param: NodeId) -> String? {
+    match param_word(s, param) {
+        Some(word) => Some(word.text)
+        None => None
+    }
+}
+
+fn param_word(s: Syntax, param: NodeId) -> outline.Name? {
     for child in s.tree.children(param) {
         if s.tree.kind(child) == PathPat {
-            let words = words_of(s, child)
+            let words = tree
+                .token_children(s.tree, s.tokens, child)
+                .filter(fn(token) { parser.is_word(s.tokens.kinds[token]) })
             if words.len() == 1 && node_of(s, child, PatArgList) == None {
-                return Some(words[0])
+                return Some(name_at(s, words[0]))
             }
             return None
         }

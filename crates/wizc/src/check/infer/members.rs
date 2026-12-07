@@ -22,7 +22,7 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
 
-        Ok(match self.resolve_name(name)? {
+        Ok(match self.resolve_name(expr, name)? {
             Resolved::MarkedLocal(mark, ty) => {
                 self.insert_marked_name(expr, mark)?;
                 if self.const_mode && !matches!(ty, Ty::Error) {
@@ -123,7 +123,7 @@ impl Checker<'_> {
         if let ExprKind::Name(base_name) = &ast.expr(base).kind
             && !optional
         {
-            match self.resolve_field_base_name(base_name, &name.text)? {
+            match self.resolve_field_base_name(base, base_name, &name.text)? {
                 Resolved::Module(id) => {
                     return Ok(Some(self.module_member(expr, id, name, span)?));
                 }
@@ -270,7 +270,7 @@ impl Checker<'_> {
         let ExprKind::Name(module_name) = &ast.expr(*inner).kind else {
             return Ok(None);
         };
-        let Resolved::Module(module) = self.resolve_name(module_name)? else {
+        let Resolved::Module(module) = self.resolve_name(*inner, module_name)? else {
             return Ok(None);
         };
         if let Some(lookups) = self.lookup_dependencies {
@@ -356,7 +356,9 @@ impl Checker<'_> {
         let ExprKind::Name(base_name) = &ast.expr(*base).kind else {
             return Ok(false);
         };
-        let Resolved::Module(module) = self.resolve_field_base_name(base_name, &name.text)? else {
+        let Resolved::Module(module) =
+            self.resolve_field_base_name(*base, base_name, &name.text)?
+        else {
             return Ok(false);
         };
         if declared_type(self.budget, self.world, module, &name.text)?.is_some() {

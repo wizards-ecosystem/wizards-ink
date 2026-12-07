@@ -354,15 +354,12 @@ pub(super) fn read(
             .or_default()
             .push(ConformanceId(position as u32));
     }
-    let mut spans: HashMap<ModuleId, Vec<(Span, u32)>> = HashMap::new();
+    let mut functions: HashMap<ModuleId, Vec<u32>> = HashMap::new();
     for (position, info) in world.fns.iter().enumerate() {
-        spans
+        functions
             .entry(info.module)
             .or_default()
-            .push((info.span, position as u32));
-    }
-    for module_spans in spans.values_mut() {
-        module_spans.sort_unstable_by_key(|(span, _)| span.start);
+            .push(position as u32);
     }
     let mut declared = Vec::new();
     for (index, data) in session.modules.iter().enumerate() {
@@ -371,8 +368,8 @@ pub(super) fn read(
         if world.is_standard_module(id) {
             continue;
         }
-        let module_spans = spans.get(&id).map_or(&[][..], Vec::as_slice);
-        let resolved = reader.resolved_by_function(id, module_spans)?;
+        let module_functions = functions.get(&id).map_or(&[][..], Vec::as_slice);
+        let resolved = reader.resolved_by_function(id, module_functions)?;
         for entry in documented.remove(&data.name).unwrap_or_default() {
             let resolved = match entry.origin {
                 Origin::Fn(function) => resolved.get(&function.0).cloned().unwrap_or_default(),
@@ -793,26 +790,27 @@ impl Reader<'_> {
         }))
     }
 
-    /// What each function of `module` resolves to, given that module's function spans in source order.
+    /// What each of `functions`, the functions of `module`, resolves to in its parameter defaults and body.
     fn resolved_by_function(
         &self,
         module: ModuleId,
-        spans: &[(Span, u32)],
+        functions: &[u32],
     ) -> Result<HashMap<u32, Vec<Nominal>>, CompilerError> {
-        let data = &self.session.modules[module.0 as usize - STD_MODULES];
+        let ast = self.session.modules[module.0 as usize - STD_MODULES].ast();
         let tables = self.session.checked.tables(module);
+        let mut owners: HashMap<ast::ExprId, u32> = HashMap::new();
+        for &position in functions {
+            let info = &self.world.fns[position as usize];
+            let roots = info.params.iter().filter_map(|param| param.default);
+            for expr in ast.expressions_under(roots.chain([info.body])) {
+                owners.insert(expr, position);
+            }
+        }
         self.request.control().work(
-            (spans.len() + tables.call_resolutions.len() + tables.name_resolutions.len()) as u64
+            (owners.len() + tables.call_resolutions.len() + tables.name_resolutions.len()) as u64
                 + 1,
         )?;
-        let owner = |expr: ast::ExprId| {
-            let at = data.ast().expr(expr).span;
-            let after = spans.partition_point(|(span, _)| span.start <= at.start);
-            spans[..after]
-                .last()
-                .filter(|(span, _)| at.end <= span.end)
-                .map(|(_, position)| *position)
-        };
+        let owner = |expr: ast::ExprId| owners.get(&expr).copied();
         let mut found: HashMap<u32, BTreeSet<Nominal>> = HashMap::new();
         let mut note = |expr: ast::ExprId, target: Option<Nominal>| {
             if let (Some(position), Some(target)) = (owner(expr), target) {

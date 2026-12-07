@@ -37,8 +37,7 @@ impl Machine<'_, '_> {
                     };
                     self.frames.pop().expect("panicking frame");
                     self.interp.stack.pop().expect("panicking stack entry");
-                    panic.unwind_module = boundary.module;
-                    panic.unwind_span = boundary.span;
+                    panic.unwind_site = Some(boundary.site);
                     boundary.ownership.retire(&mut self.interp.depth);
                 }
                 Cont::Cleanup(state) => {
@@ -52,11 +51,11 @@ impl Machine<'_, '_> {
                 {
                     self.abandon_temps(mark);
                 }
-                Cont::ReadDefaults(values, module, span) => {
+                Cont::ReadDefaults(values, module, site) => {
                     return Ok(self.start_owned_values(
                         values,
                         module,
-                        span,
+                        site,
                         AfterCleanup::Signal(signal),
                     ));
                 }
@@ -84,7 +83,7 @@ impl Machine<'_, '_> {
                 primary.suppressed.push(failure);
             }
             after => {
-                let planned = self.frame_unwind_drops(state.span);
+                let planned = self.frame_unwind_drops(state.site);
                 let frame = self.frames.last_mut().expect("cleanup owner frame");
                 let caller = frame.entry_drops.get_or_insert_with(|| {
                     planned
@@ -123,8 +122,7 @@ impl Machine<'_, '_> {
         let Signal::Panic(panic) = &mut signal else {
             unreachable!("a default expression can only fail with a panic")
         };
-        panic.unwind_module = module;
-        panic.unwind_span = state.span;
+        panic.unwind_site = Some(state.site);
         let drops = self
             .frame_tables()
             .pre_call_drops(state.expr)

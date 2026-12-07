@@ -169,7 +169,7 @@ impl World {
                     self.stage_struct(
                         meter,
                         module_id,
-                        module,
+                        (module, index),
                         def,
                         &mut staged,
                         staged_diagnostics,
@@ -261,7 +261,7 @@ impl World {
         &self,
         meter: &M,
         module_id: ModuleId,
-        module: &ast::Module,
+        (module, index): (&ast::Module, usize),
         def: &ast::StructDef,
         staged: &mut StagedModule,
         diagnostics: &mut M::DiagnosticStaging,
@@ -284,8 +284,9 @@ impl World {
                 public: def.public,
                 opaque: def.opaque,
                 resource: def.resource,
-                task_bound: module.is_wrapped_span(def.name.span)
-                    && !module.transfers(&def.name.text, def.name.span),
+                task_bound: module.wrapped_by(index).is_some()
+                    && !module.transfers(index, &def.name.text),
+                generated: module.is_generated_item(index),
                 sealed: super::Sealed::NONE,
                 close: None,
                 span: def.span,

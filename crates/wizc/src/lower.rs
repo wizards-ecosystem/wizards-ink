@@ -71,29 +71,6 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
         })
     }
 
-    /// The same lowering over another text: the module, its diagnostics and their reserved storage carry over.
-    fn resume<'text>(
-        self,
-        source: &'text str,
-        lexed: &'text Lexed,
-        tree: &'text SyntaxTree,
-    ) -> Lowerer<'text, 'meter, 'db> {
-        Lowerer {
-            source,
-            lexed,
-            tree,
-            meter: self.meter,
-            module: self.module,
-            diagnostics: self.diagnostics,
-            closure_owner: self.closure_owner,
-            next_closure: self.next_closure,
-            pending: self.pending,
-            completed: self.completed,
-            imports_json: self.imports_json,
-            capacity: self.capacity,
-        }
-    }
-
     fn span(&self, node: NodeId) -> Result<Span, CompilerError> {
         self.meter.work(1)?;
         Ok(self.tree.node(node).span)
@@ -336,7 +313,7 @@ pub(super) fn lower_with(
         crate::ast::invariants::check(source, &lowerer.module, meter)?,
         "arena AST invariant"
     );
-    let (module, diagnostics) = derive::codecs(lowerer, next_item)?;
+    let (module, diagnostics) = derive::generated(lowerer, next_item)?;
     meter.nodes(1)?;
     meter.poll()?;
     Ok(Lowered {

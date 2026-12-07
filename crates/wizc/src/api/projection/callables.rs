@@ -45,7 +45,7 @@ impl Projection<'_, '_> {
                 return self.empty_callable(true, None).map(Some);
             }
         }
-        for candidate in &module.exprs {
+        for candidate in module.written_exprs() {
             meter.work(1)?;
             let span = match &candidate.kind {
                 ast::ExprKind::Call { callee, .. } => module.expr(*callee).span,

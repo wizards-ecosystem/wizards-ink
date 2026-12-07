@@ -1,11 +1,10 @@
-use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::ast::{self, ExprId, ExprKind, PatId, Site};
 use crate::check::CallTarget;
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
-use crate::span::Span;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
-use super::{Compiler, LoopContext, LoopLimit};
+use super::{At, Compiler, LoopContext, LoopLimit};
 
 #[derive(Clone, Copy)]
 struct ForLoop {
@@ -21,23 +20,25 @@ struct ForLoop {
     /// The loop owns its iterable until it ends: a linear one by consuming it, a copyable one
     /// that may reach a channel by holding it ([ADR-0209]).
     owned: bool,
-    span: Span,
+    site: Site,
 }
 
 impl Compiler<'_> {
-    pub(super) fn loop_statement(&mut self, loop_kind: &ast::LoopKind, span: Span) {
+    pub(super) fn loop_statement(&mut self, loop_kind: &ast::LoopKind, site: Site) {
+        let at = self.at(site);
         match *loop_kind {
             ast::LoopKind::Iter {
                 pat,
                 iterable,
                 body,
-            } => self.for_loop(pat, iterable, body, span),
-            ast::LoopKind::While { condition, body } => self.while_loop(condition, body, span),
-            ast::LoopKind::Infinite { body } => self.infinite_loop(body, span),
+            } => self.for_loop(pat, iterable, body, site),
+            ast::LoopKind::While { condition, body } => self.while_loop(condition, body, at),
+            ast::LoopKind::Infinite { body } => self.infinite_loop(body, at),
         }
     }
 
-    fn for_loop(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
+    fn for_loop(&mut self, pat: PatId, iterable: ExprId, body: ExprId, site: Site) {
+        let at = self.at(site);
         let module = self.module();
         let literal_range = matches!(self.ast(module).expr(iterable).kind, ExprKind::Range { .. });
         let range = matches!(
@@ -75,7 +76,7 @@ impl Compiler<'_> {
             tombstoned,
             linear,
             owned,
-            span,
+            site,
         };
         if let Some(window) = self.literal_reversed_range(iterable) {
             self.for_literal_descent(window, for_loop);
@@ -83,8 +84,8 @@ impl Compiler<'_> {
             self.for_stride_value(iterable, for_loop);
         } else if !range {
             self.after_expr(iterable, collection, move |this| {
-                this.emit(Op::Int(index, 0), span);
-                this.emit(Op::IterLen(limit, collection), span);
+                this.emit(Op::Int(index, 0), at);
+                this.emit(Op::IterLen(limit, collection), at);
                 this.enter_for_body(for_loop, LoopLimit::Exclusive, Vec::new());
             });
         } else if literal_range {
@@ -94,17 +95,17 @@ impl Compiler<'_> {
         }
     }
 
-    fn while_loop(&mut self, condition: ExprId, body: ExprId, span: Span) {
+    fn while_loop(&mut self, condition: ExprId, body: ExprId, at: At) {
         let top = self.here();
         let mark = self.mark();
         self.after_temp(condition, move |this, test| {
             this.release(mark);
-            let exit = this.emit(Op::JumpIfFalse(test, 0), span);
+            let exit = this.emit(Op::JumpIfFalse(test, 0), at);
             this.enter_loop();
             let scratch = this.temp();
             this.after_expr(body, scratch, move |this| {
                 let context = this.leave_loop_body(body);
-                let latch = this.emit(Op::BackEdge(top), span) as u32;
+                let latch = this.emit(Op::BackEdge(top), at) as u32;
                 let end = this.here();
                 this.patch(exit, end);
                 this.patch_loop_jumps(context, end, latch);
@@ -112,13 +113,13 @@ impl Compiler<'_> {
         });
     }
 
-    fn infinite_loop(&mut self, body: ExprId, span: Span) {
+    fn infinite_loop(&mut self, body: ExprId, at: At) {
         let top = self.here();
         self.enter_loop();
         let scratch = self.temp();
         self.after_expr(body, scratch, move |this| {
             let context = this.leave_loop_body(body);
-            let latch = this.emit(Op::BackEdge(top), span) as u32;
+            let latch = this.emit(Op::BackEdge(top), at) as u32;
             let end = this.here();
             this.patch_loop_jumps(context, end, latch);
         });
@@ -135,27 +136,28 @@ impl Compiler<'_> {
             range,
             tombstoned,
             linear,
-            span,
+            site,
             ..
         } = for_loop;
+        let at = self.at(site);
         let module = self.module();
         let top = self.here();
         let test = self.temp();
         // Stepping past a trailing tombstone is what ends the loop, so the cursor moves first.
         if tombstoned {
-            self.emit(Op::IterAdvance(index, collection), span);
+            self.emit(Op::IterAdvance(index, collection), at);
         }
         match limit_kind {
             LoopLimit::Exclusive => {
-                exits.push(self.emit(Op::JumpIfIntGe(index, limit, 0), span));
+                exits.push(self.emit(Op::JumpIfIntGe(index, limit, 0), at));
             }
             LoopLimit::Inclusive | LoopLimit::Dynamic(_) => {
-                self.emit(Op::Lt(test, index, limit), span);
-                let before_limit = self.emit(Op::JumpIfTrue(test, 0), span);
-                self.emit(Op::Eq(test, index, limit), span);
-                exits.push(self.emit(Op::JumpIfFalse(test, 0), span));
+                self.emit(Op::Lt(test, index, limit), at);
+                let before_limit = self.emit(Op::JumpIfTrue(test, 0), at);
+                self.emit(Op::Eq(test, index, limit), at);
+                exits.push(self.emit(Op::JumpIfFalse(test, 0), at));
                 if let LoopLimit::Dynamic(inclusive) = limit_kind {
-                    exits.push(self.emit(Op::JumpIfFalse(inclusive, 0), span));
+                    exits.push(self.emit(Op::JumpIfFalse(inclusive, 0), at));
                 }
                 let enter = self.here();
                 self.patch(before_limit, enter);
@@ -167,20 +169,20 @@ impl Compiler<'_> {
         if range {
             self.emit(
                 Op::Assign(item, Operand::local(index, OperandMode::Copy)),
-                span,
+                at,
             );
         } else if linear {
             self.emit(
                 Op::IterElem(item, Operand::local(collection, OperandMode::Move), index),
-                span,
+                at,
             );
         } else {
             self.emit(
                 Op::IterElem(item, Operand::local(collection, OperandMode::Copy), index),
-                span,
+                at,
             );
         }
-        self.bind(pat, item, span);
+        self.bind(pat, item, at);
         self.enter_loop();
         let scratch = self.temp();
         self.after_expr(body, scratch, move |this| {
@@ -190,8 +192,9 @@ impl Compiler<'_> {
 
     fn for_literal_range(&mut self, iterable: ExprId, for_loop: ForLoop) {
         let ForLoop {
-            index, limit, span, ..
+            index, limit, site, ..
         } = for_loop;
+        let at = self.at(site);
         let ExprKind::Range {
             start,
             end,
@@ -209,11 +212,11 @@ impl Compiler<'_> {
             this.after_temp(end, move |this, end| {
                 this.emit(
                     Op::Assign(index, Operand::local(start, OperandMode::Copy)),
-                    span,
+                    at,
                 );
                 this.emit(
                     Op::Assign(limit, Operand::local(end, OperandMode::Copy)),
-                    span,
+                    at,
                 );
                 this.enter_for_body(for_loop, limit_kind, Vec::new());
             });
@@ -225,17 +228,18 @@ impl Compiler<'_> {
             index,
             limit,
             collection,
-            span,
+            site,
             ..
         } = for_loop;
+        let at = self.at(site);
         let inclusive = self.temp();
         self.after_expr(iterable, collection, move |this| {
             for bound in [index, limit, inclusive] {
                 this.note_ownership(bound, OwnershipClass::Counted);
             }
-            this.emit_field(index, collection, OperandMode::Copy, 0, span);
-            this.emit_field(limit, collection, OperandMode::Copy, 1, span);
-            this.emit_field(inclusive, collection, OperandMode::Copy, 2, span);
+            this.emit_field(index, collection, OperandMode::Copy, 0, at);
+            this.emit_field(limit, collection, OperandMode::Copy, 1, at);
+            this.emit_field(inclusive, collection, OperandMode::Copy, 2, at);
             this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive), Vec::new());
         });
     }
@@ -271,7 +275,8 @@ impl Compiler<'_> {
     }
 
     fn for_literal_descent(&mut self, window: ExprId, for_loop: ForLoop) {
-        let ForLoop { limit, span, .. } = for_loop;
+        let ForLoop { limit, site, .. } = for_loop;
+        let at = self.at(site);
         let ExprKind::Range {
             start,
             end,
@@ -284,7 +289,7 @@ impl Compiler<'_> {
             this.after_temp(end, move |this, end| {
                 this.emit(
                     Op::Assign(limit, Operand::local(start, OperandMode::Copy)),
-                    span,
+                    at,
                 );
                 let exit = if inclusive {
                     this.descend_inclusive(for_loop, end)
@@ -301,9 +306,10 @@ impl Compiler<'_> {
             index,
             limit,
             collection,
-            span,
+            site,
             ..
         } = for_loop;
+        let at = self.at(site);
         let window = self.temp();
         let end = self.temp();
         let inclusive = self.temp();
@@ -314,19 +320,19 @@ impl Compiler<'_> {
                 this.declare_value(bound, module, &Ty::Int);
             }
             this.declare_value(inclusive, module, &Ty::Bool);
-            this.emit_field(window, collection, OperandMode::Copy, 0, span);
-            this.emit_field(limit, window, OperandMode::Copy, 0, span);
-            this.emit_field(end, window, OperandMode::Copy, 1, span);
-            this.emit_field(inclusive, window, OperandMode::Copy, 2, span);
+            this.emit_field(window, collection, OperandMode::Copy, 0, at);
+            this.emit_field(limit, window, OperandMode::Copy, 0, at);
+            this.emit_field(end, window, OperandMode::Copy, 1, at);
+            this.emit_field(inclusive, window, OperandMode::Copy, 2, at);
             this.enter_descent(for_loop, end, inclusive);
         });
     }
 
     fn enter_descent(&mut self, for_loop: ForLoop, end: Reg, inclusive: Reg) {
-        let span = for_loop.span;
-        let closed = self.emit(Op::JumpIfTrue(inclusive, 0), span);
+        let at = self.at(for_loop.site);
+        let closed = self.emit(Op::JumpIfTrue(inclusive, 0), at);
         let mut exits = vec![self.descend_exclusive(for_loop, end)];
-        let begin = self.emit(Op::Jump(0), span);
+        let begin = self.emit(Op::Jump(0), at);
         let at_end = self.here();
         self.patch(closed, at_end);
         exits.push(self.descend_inclusive(for_loop, end));
@@ -338,24 +344,26 @@ impl Compiler<'_> {
     // An exclusive walk that ends at its start is empty, and stepping below `end` there would overflow.
     fn descend_exclusive(&mut self, for_loop: ForLoop, end: Reg) -> usize {
         let ForLoop {
-            index, limit, span, ..
+            index, limit, site, ..
         } = for_loop;
-        let exit = self.emit(Op::JumpIfIntGe(limit, end, 0), span);
-        self.emit(Op::SubIntImm(index, end, 1), span);
+        let at = self.at(site);
+        let exit = self.emit(Op::JumpIfIntGe(limit, end, 0), at);
+        self.emit(Op::SubIntImm(index, end, 1), at);
         exit
     }
 
     fn descend_inclusive(&mut self, for_loop: ForLoop, end: Reg) -> usize {
         let ForLoop {
-            index, limit, span, ..
+            index, limit, site, ..
         } = for_loop;
+        let at = self.at(site);
         let below = self.temp();
         self.emit(
             Op::Assign(index, Operand::local(end, OperandMode::Copy)),
-            span,
+            at,
         );
-        self.emit(Op::Lt(below, index, limit), span);
-        self.emit(Op::JumpIfTrue(below, 0), span)
+        self.emit(Op::Lt(below, index, limit), at);
+        self.emit(Op::JumpIfTrue(below, 0), at)
     }
 
     fn enter_loop(&mut self) {
@@ -393,9 +401,10 @@ impl Compiler<'_> {
             index,
             limit,
             owned,
-            span,
+            site,
             ..
         } = for_loop;
+        let at = self.at(site);
         let context = self.leave_loop_body(body);
         let step = self.here();
         // The step past an inclusive range's end at `Int.MAX` would overflow, so the loop leaves first.
@@ -403,14 +412,14 @@ impl Compiler<'_> {
             LoopLimit::Exclusive => None,
             LoopLimit::Inclusive | LoopLimit::Descending => {
                 let reached = self.temp();
-                self.emit(Op::Eq(reached, index, limit), span);
-                Some(self.emit(Op::JumpIfTrue(reached, 0), span))
+                self.emit(Op::Eq(reached, index, limit), at);
+                Some(self.emit(Op::JumpIfTrue(reached, 0), at))
             }
             LoopLimit::Dynamic(inclusive) => {
-                let exclusive = self.emit(Op::JumpIfFalse(inclusive, 0), span);
+                let exclusive = self.emit(Op::JumpIfFalse(inclusive, 0), at);
                 let reached = self.temp();
-                self.emit(Op::Eq(reached, index, limit), span);
-                let done = self.emit(Op::JumpIfTrue(reached, 0), span);
+                self.emit(Op::Eq(reached, index, limit), at);
+                let done = self.emit(Op::JumpIfTrue(reached, 0), at);
                 let increment = self.here();
                 self.patch(exclusive, increment);
                 Some(done)
@@ -418,21 +427,21 @@ impl Compiler<'_> {
         };
         match limit_kind {
             LoopLimit::Exclusive => {
-                self.emit(Op::IncrementInt(index, top), span);
+                self.emit(Op::IncrementInt(index, top), at);
             }
             LoopLimit::Descending => {
-                self.emit(Op::SubIntImm(index, index, 1), span);
-                self.emit(Op::BackEdge(top), span);
+                self.emit(Op::SubIntImm(index, index, 1), at);
+                self.emit(Op::BackEdge(top), at);
             }
             LoopLimit::Inclusive | LoopLimit::Dynamic(_) => {
                 let one = self.temp();
-                self.emit(Op::Int(one, 1), span);
-                self.emit(Op::AddInt(index, index, one), span);
-                self.emit(Op::BackEdge(top), span);
+                self.emit(Op::Int(one, 1), at);
+                self.emit(Op::AddInt(index, index, one), at);
+                self.emit(Op::BackEdge(top), at);
             }
         }
         // The last value's iteration leaves past its step, and its body value still consumes the loop's unit.
-        let last = done.map(|jump| (jump, self.emit(Op::BackEdge(0), span)));
+        let last = done.map(|jump| (jump, self.emit(Op::BackEdge(0), at)));
         let exhausted = self.here();
         for exit in exits {
             self.patch(exit, exhausted);
@@ -442,7 +451,7 @@ impl Compiler<'_> {
             self.patch(charge, exhausted);
         }
         if owned {
-            self.abandon(span);
+            self.abandon(site);
         }
         let end = self.here();
         self.patch_loop_jumps(context, end, step);

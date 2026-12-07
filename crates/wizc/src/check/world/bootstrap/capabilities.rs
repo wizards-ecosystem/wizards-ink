@@ -50,6 +50,7 @@ fn nominal_struct<M: WorldProducer>(
             opaque: shape.opaque,
             resource: shape.resource,
             task_bound: false,
+            generated: false,
             sealed: shape.sealed,
             close: None,
             span: Span::new(0, 0),

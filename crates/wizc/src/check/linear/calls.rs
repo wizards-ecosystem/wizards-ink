@@ -266,7 +266,7 @@ impl Walk<'_> {
                 && taken[(ordinal - 1) as usize]
                 && let Some((slot, path)) = self.owned_writeback_place(expr)?
             {
-                let result = self.restore_path(slot, path.as_slice(), self.expr_span(expr)?);
+                let result = self.restore_path(slot, path.as_slice(), expr);
                 path.finish(self.budget)?;
                 result?;
             }

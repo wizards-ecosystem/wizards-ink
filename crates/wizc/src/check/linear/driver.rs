@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprId, ExprKind, Site};
 use crate::check::transaction::retire::admit;
 use crate::check::types::StructId;
 use crate::compiler_control::CompilerError;
@@ -53,7 +53,7 @@ pub(super) struct MatchState<'arms> {
 }
 
 pub(super) struct BlockState<'statements> {
-    pub(super) span: Span,
+    pub(super) block: ExprId,
     pub(super) statements: &'statements [ast::Stmt],
     pub(super) next: usize,
     pub(super) tail: Option<ExprId>,
@@ -66,9 +66,9 @@ pub(super) enum Frame<'state> {
     Consume(ExprId),
     ReadLoan(ExprId),
     EndReadLoan,
-    Discard(ExprId, Span),
-    Unwind(Span),
-    Drops(Span),
+    Discard(ExprId, Site),
+    Unwind(Site),
+    Drops(Site),
     Maybe(ExprId, Use),
     Rejoin(State<'state>, Flow),
     Arguments(ExprId, &'state [ast::Arg]),
@@ -102,7 +102,7 @@ pub(super) enum Frame<'state> {
         pat: ast::PatId,
     },
     BlockNext(BlockState<'state>),
-    LeaveBlock(Span),
+    LeaveBlock(ExprId),
     Closure {
         body: ExprId,
         outer: Box<ClosureState<'state>>,
@@ -110,16 +110,16 @@ pub(super) enum Frame<'state> {
     },
     Spawn(bool, bool),
     SuperviseBody(ExprId, bool),
-    Statement(&'state ast::Stmt),
+    Statement(Site, &'state ast::Stmt),
     Let {
         target: ast::PatId,
         value: ExprId,
-        span: Span,
+        site: Site,
     },
     Assignment {
         target: ExprId,
         value: ExprId,
-        span: Span,
+        site: Site,
     },
     AssignTarget {
         target: ExprId,
@@ -133,11 +133,11 @@ pub(super) enum Frame<'state> {
     },
     Loop {
         kind: &'state ast::LoopKind,
-        span: Span,
+        site: Site,
     },
     LoopBody {
         kind: &'state ast::LoopKind,
-        span: Span,
+        site: Site,
         entry: Option<State<'state>>,
         restores: usize,
     },
@@ -223,9 +223,9 @@ impl<'budget> Walk<'budget> {
                 Frame::Consume(expr) => self.consume_result(expr)?,
                 Frame::ReadLoan(expr) => self.open_read_loan(expr)?,
                 Frame::EndReadLoan => self.end_read_loan()?,
-                Frame::Discard(expr, span) => self.discard_result(expr, span)?,
-                Frame::Unwind(span) => self.record_unwind(span)?,
-                Frame::Drops(span) => self.record_drops(span, 0)?,
+                Frame::Discard(expr, site) => self.discard_result(expr, site)?,
+                Frame::Unwind(site) => self.record_unwind(site)?,
+                Frame::Drops(site) => self.record_drops(site, 0)?,
                 Frame::Maybe(expr, usage) => self.start_maybe(expr, usage, &mut work)?,
                 Frame::Rejoin(entry, flow) => {
                     self.rejoin(entry, work.flow)?;
@@ -262,7 +262,7 @@ impl<'budget> Walk<'budget> {
                     pat,
                 } => self.finish_guard(outer, scrutinee, pat)?,
                 Frame::BlockNext(state) => self.next_statement(state, &mut work)?,
-                Frame::LeaveBlock(span) => self.leave_block(work.flow, span, None)?,
+                Frame::LeaveBlock(body) => self.leave_block(work.flow, Site::Expr(body), None)?,
                 Frame::Closure { body, outer, flow } => {
                     self.finish_closure(body, *outer, work.flow)?;
                     work.flow = flow;
@@ -272,23 +272,21 @@ impl<'budget> Walk<'budget> {
                     self.in_restart = restarted;
                 }
                 Frame::SuperviseBody(thunk, restart) => {
-                    self.supervised = Some(thunk);
-                    let spawned = std::mem::replace(&mut self.in_spawn, true);
-                    let restarted = std::mem::replace(&mut self.in_restart, restart);
-                    work.push(|| Frame::Spawn(spawned, restarted))?;
-                    work.push(|| Frame::Expr(thunk, Use::Walk))?;
+                    self.start_supervise_body(thunk, restart, &mut work)?;
                 }
-                Frame::Statement(statement) => self.start_statement(statement, &mut work)?,
+                Frame::Statement(site, statement) => {
+                    self.start_statement(site, statement, &mut work)?;
+                }
                 Frame::Let {
                     target,
                     value,
-                    span,
-                } => self.finish_let(target, value, span)?,
+                    site,
+                } => self.finish_let(target, value, site)?,
                 Frame::Assignment {
                     target,
                     value,
-                    span,
-                } => self.finish_assignment(target, value, span, work.flow)?,
+                    site,
+                } => self.finish_assignment(target, value, site, work.flow)?,
                 Frame::AssignTarget {
                     target,
                     gives_linear,
@@ -299,19 +297,32 @@ impl<'budget> Walk<'budget> {
                     value,
                     path,
                 } => self.deliver_assignment(target, value, path, work.flow)?,
-                Frame::Loop { kind, span } => self.start_loop(kind, span, &mut work)?,
+                Frame::Loop { kind, site } => self.start_loop(kind, site, &mut work)?,
                 Frame::LoopBody {
                     kind,
-                    span,
+                    site,
                     entry,
                     restores,
-                } => self.start_loop_body(kind, span, entry, restores, &mut work)?,
+                } => self.start_loop_body(kind, site, entry, restores, &mut work)?,
                 Frame::LoopFinish(state) => work.flow = self.finish_loop(state, work.flow)?,
             }
         }
         let flow = work.flow;
         work.finish()?;
         Ok(flow)
+    }
+
+    fn start_supervise_body(
+        &mut self,
+        thunk: ExprId,
+        restart: bool,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        self.supervised = Some(thunk);
+        let spawned = std::mem::replace(&mut self.in_spawn, true);
+        let restarted = std::mem::replace(&mut self.in_restart, restart);
+        work.push(|| Frame::Spawn(spawned, restarted))?;
+        work.push(|| Frame::Expr(thunk, Use::Walk))
     }
 
     fn observe_and_start(
@@ -325,8 +336,7 @@ impl<'budget> Walk<'budget> {
     }
 
     fn finish_expr(&mut self, expr: ExprId, own: bool, work: &mut Work<'budget>) -> Result<()> {
-        let span = self.expr_span(expr)?;
-        self.record_unwind(span)?;
+        self.record_unwind(Site::Expr(expr))?;
         if own {
             self.own_result(expr, work.flow)?;
         }
@@ -372,14 +382,13 @@ impl<'budget> Walk<'budget> {
         args: &'budget [ast::Arg],
         work: &mut Work<'budget>,
     ) -> Result<()> {
-        let span = self.expr_span(expr)?;
         for (index, arg) in args.iter().enumerate() {
             self.budget.work(1)?;
             if self.argument_reads(expr, index)? {
                 if self.is_read_loan(arg.value)? {
                     work.push(|| Frame::EndReadLoan)?;
                 } else {
-                    work.push(|| Frame::Discard(arg.value, span))?;
+                    work.push(|| Frame::Discard(arg.value, Site::Expr(expr)))?;
                 }
             }
         }
@@ -422,8 +431,7 @@ impl<'budget> Walk<'budget> {
         if self.receiver_reads(expr)? && self.is_read_loan(base)? {
             work.push(|| Frame::EndReadLoan)?;
         } else if self.receiver_borrows(expr)? || self.receiver_reads(expr)? {
-            let span = self.expr_span(expr)?;
-            work.push(|| Frame::Discard(base, span))?;
+            work.push(|| Frame::Discard(base, Site::Expr(expr)))?;
         } else {
             work.push(|| Frame::Consume(base))?;
         }
@@ -503,9 +511,9 @@ impl<'budget> Walk<'budget> {
         self.set_state(state.entry.copy_in(self.budget)?)?;
         self.open_block()?;
         let scrutinee = state.scrutinee;
-        let body_span = self.expr_span(arm.body)?;
+        let body = arm.body;
         work.push(|| Frame::MatchAfter(state))?;
-        work.push(|| Frame::LeaveBlock(body_span))?;
+        work.push(|| Frame::LeaveBlock(body))?;
         work.consumed(arm.body)?;
         if let Some(guard) = arm.guard {
             self.bind_guard_views(arm.pat)?;
@@ -550,13 +558,18 @@ impl<'budget> Walk<'budget> {
         work: &mut Work<'budget>,
     ) -> Result<()> {
         if work.flow.diverges() {
-            self.leave_block(work.flow, state.span, None)?;
+            self.leave_block(work.flow, Site::Expr(state.block), None)?;
         } else if let Some(statement) = state.statements.get(state.next) {
+            let site = Site::Stmt(
+                state.block,
+                u32::try_from(state.next).map_err(|_| self.budget.overflow_error())?,
+            );
             state.next += 1;
             work.push(|| Frame::BlockNext(state))?;
-            work.push(|| Frame::Statement(statement))?;
+            work.push(|| Frame::Statement(site, statement))?;
         } else {
-            work.push(|| Frame::LeaveBlock(state.span))?;
+            let block = state.block;
+            work.push(|| Frame::LeaveBlock(block))?;
             if let Some(tail) = state.tail {
                 work.consumed(tail)?;
             }
@@ -571,21 +584,21 @@ impl<'budget> Walk<'budget> {
         flow: Flow,
     ) -> Result<()> {
         self.consume_result(body)?;
-        self.leave_block(flow, self.expr_span(body)?, None)?;
+        self.leave_block(flow, Site::Expr(body), None)?;
         self.restore_outer(outer)
     }
 
-    fn finish_let(&mut self, target: ast::PatId, value: ExprId, span: Span) -> Result<()> {
+    fn finish_let(&mut self, target: ast::PatId, value: ExprId, site: Site) -> Result<()> {
         self.bind_pattern(target)?;
         self.consume_result(value)?;
-        self.discard_pattern(target, span)
+        self.discard_pattern(target, site)
     }
 
     fn finish_assignment(
         &mut self,
         target: ExprId,
         value: ExprId,
-        span: Span,
+        site: Site,
         flow: Flow,
     ) -> Result<()> {
         let tuple = matches!(self.expr_kind(target)?, ExprKind::Tuple(_));
@@ -593,11 +606,11 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         }
         if tuple {
-            self.record_unwind(span)?;
-            self.discard_result(value, span)?;
+            self.record_unwind(site)?;
+            self.discard_result(value, site)?;
         } else {
             self.consume_result(value)?;
-            self.record_unwind(span)?;
+            self.record_unwind(site)?;
             self.record_assign_unwinds(target)?;
         }
         Ok(())
@@ -626,7 +639,7 @@ impl<'budget> Walk<'budget> {
         if flow.diverges() {
             return path.finish(self.budget);
         }
-        self.record_unwind(self.expr_span(target)?)?;
+        self.record_unwind(Site::Expr(target))?;
         self.move_assignment_source(Some((value, path)), self.expr_span(target)?)
     }
 

@@ -1,8 +1,7 @@
-use crate::ast::{self, ExprId, PatId};
+use crate::ast::{self, ExprId, PatId, Site};
 use crate::check::types::{ModuleId, StructId};
 use crate::interp::eval::Slot;
 use crate::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
-use crate::span::Span;
 
 use super::{Action, AfterCleanup, Bound, Cont, LoopState, Machine, Resume};
 
@@ -33,12 +32,12 @@ impl Machine<'_, '_> {
                 });
                 return Action::Eval(guard);
             }
-            let span = self.interp.ast(self.module()).pat(arm.pat).span;
+            let site = Site::Pat(arm.pat);
             let leaves = {
                 let frame = self.frames.last_mut().expect("active frame");
                 self.interp.pattern_leaves(frame, arm.pat, &value)
             };
-            return self.after_bindings(vec![(leaves, span)], Resume::Scoped(arm.body));
+            return self.after_bindings(vec![(leaves, site)], Resume::Scoped(arm.body));
         }
         unreachable!("exhaustiveness was proven at check time")
     }
@@ -46,9 +45,9 @@ impl Machine<'_, '_> {
     /// The closing of what each binding discards, binding by binding, followed by `then`.
     pub(super) fn after_bindings(&mut self, bound: Vec<Bound>, then: Resume) -> Action {
         self.conts.push(Cont::Resume(then));
-        for (leaves, span) in bound.into_iter().rev() {
-            self.conts.push(Cont::Resume(Resume::Cleanup(span)));
-            self.conts.push(Cont::Resume(Resume::Leaves(leaves, span)));
+        for (leaves, site) in bound.into_iter().rev() {
+            self.conts.push(Cont::Resume(Resume::Cleanup(site)));
+            self.conts.push(Cont::Resume(Resume::Leaves(leaves, site)));
         }
         Action::Value(Value::unit())
     }
@@ -58,9 +57,7 @@ impl Machine<'_, '_> {
             self.interp.ast(self.module()).expr(expr).kind,
             ast::ExprKind::Block(_)
         ) {
-            self.conts.push(Cont::ScopeEnd(
-                self.interp.ast(self.module()).expr(expr).span,
-            ));
+            self.conts.push(Cont::ScopeEnd(Site::Expr(expr)));
         }
         Action::Eval(expr)
     }
@@ -70,7 +67,7 @@ impl Machine<'_, '_> {
         value: Value,
         pat: PatId,
         body: ExprId,
-        span: Span,
+        site: Site,
         slot: u32,
         linear: bool,
     ) -> Action {
@@ -114,7 +111,7 @@ impl Machine<'_, '_> {
         self.next_loop(LoopState::Items {
             pat,
             body,
-            span,
+            site,
             slot,
             next: 0,
             len,
@@ -125,28 +122,28 @@ impl Machine<'_, '_> {
     pub(super) fn assertion_failed(
         &self,
         module: ModuleId,
-        span: Span,
+        site: Site,
         text: impl Into<String>,
     ) -> Action {
-        Action::Signal(*self.interp.panic_at(module, span, text))
+        Action::Signal(*self.interp.panic_at(module, site, text))
     }
 
-    pub(super) fn next_block(&mut self, block: ast::Block, next: usize, span: Span) -> Action {
+    pub(super) fn next_block(&mut self, expr: ExprId, block: ast::Block, next: usize) -> Action {
         if next < block.statements.len() {
             let statement = block.statements[next].clone();
             self.conts.push(Cont::Block {
+                expr,
                 block,
                 next: next + 1,
-                span,
             });
-            return self.start_statement(statement);
+            return self.start_statement(Site::Stmt(expr, next as u32), statement);
         }
         match block.tail {
             Some(tail) => {
-                self.conts.push(Cont::ScopeEnd(span));
+                self.conts.push(Cont::ScopeEnd(Site::Expr(expr)));
                 Action::Eval(tail)
             }
-            None => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
+            None => self.start_cleanup(Site::Expr(expr), AfterCleanup::Value(Value::unit())),
         }
     }
 
@@ -155,14 +152,14 @@ impl Machine<'_, '_> {
             LoopState::Items {
                 pat,
                 body,
-                span,
+                site,
                 slot,
                 next,
                 len,
                 linear,
             } => {
                 if *next == *len {
-                    return self.start_cleanup(*span, AfterCleanup::Value(Value::unit()));
+                    return self.start_cleanup(*site, AfterCleanup::Value(Value::unit()));
                 }
                 let frame = self.frames.last_mut().expect("active frame");
                 // A map's positions are physical, so the cursor steps past tombstones ([ADR-0095]).
@@ -172,7 +169,7 @@ impl Machine<'_, '_> {
                     Slot::Uninit => unreachable!("the iterator binding is initialized"),
                 };
                 if at >= *len {
-                    return self.start_cleanup(*span, AfterCleanup::Value(Value::unit()));
+                    return self.start_cleanup(*site, AfterCleanup::Value(Value::unit()));
                 }
                 let (pat, body, slot, linear) = (*pat, *body, *slot, *linear);
                 *next = at + 1;
@@ -187,8 +184,8 @@ impl Machine<'_, '_> {
                 let leaves = self.interp.pattern_leaves(frame, pat, &value);
                 self.interp.bind_irrefutable(frame, pat, value);
                 self.conts.push(Cont::LoopBody(state));
-                let span = self.interp.ast(self.module()).pat(pat).span;
-                self.after_bindings(vec![(leaves, span)], Resume::Scoped(body))
+                let site = Site::Pat(pat);
+                self.after_bindings(vec![(leaves, site)], Resume::Scoped(body))
             }
             LoopState::Range {
                 pat,
@@ -237,7 +234,7 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn start_statement(&mut self, statement: ast::Stmt) -> Action {
+    fn start_statement(&mut self, site: Site, statement: ast::Stmt) -> Action {
         let module = self.module();
         match statement.kind {
             ast::StmtKind::RejectedFunction(_) => {
@@ -247,7 +244,7 @@ impl Machine<'_, '_> {
                 self.conts.push(Cont::Let {
                     pattern: target,
                     value,
-                    span: statement.span,
+                    site,
                 });
                 Action::Eval(value)
             }
@@ -258,7 +255,7 @@ impl Machine<'_, '_> {
                     self.conts.push(Cont::TupleAssignValue {
                         targets,
                         source: value,
-                        span: statement.span,
+                        site,
                     });
                     Action::Eval(value)
                 } else {
@@ -266,16 +263,13 @@ impl Machine<'_, '_> {
                         op,
                         value,
                         module,
-                        span: statement.span,
+                        site,
                     });
                     Action::EvalPlace(target)
                 }
             }
             ast::StmtKind::Expr(expr) => {
-                self.conts.push(Cont::Discard {
-                    span: statement.span,
-                    expr,
-                });
+                self.conts.push(Cont::Discard { site, expr });
                 Action::Eval(expr)
             }
             ast::StmtKind::Loop(loop_) => match loop_ {
@@ -289,7 +283,7 @@ impl Machine<'_, '_> {
                     self.conts.push(Cont::IterStart {
                         pat,
                         body,
-                        span: statement.span,
+                        site,
                         slot,
                         linear,
                     });
@@ -314,14 +308,14 @@ impl Machine<'_, '_> {
                         op,
                         rhs,
                         module,
-                        span: statement.span,
+                        site,
                     });
                     Action::Eval(lhs)
                 } else {
                     self.conts.push(Cont::AssertCond {
                         message,
                         module,
-                        span: statement.span,
+                        site,
                     });
                     Action::Eval(condition)
                 }

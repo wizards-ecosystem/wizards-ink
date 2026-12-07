@@ -653,7 +653,7 @@ impl<'checked> Elaborator<'checked> {
         }
         let index = module.0 as usize - STD_MODULES;
         let unit = &self.modules[index];
-        let start = unit.ast().shown_span(span).start as usize;
+        let start = span.start as usize;
         let shown = position(&self.shown[index], &unit.source, start);
         self.sites.push(Rc::from(shown));
         let site = self.sites.len() as u32 - 1;

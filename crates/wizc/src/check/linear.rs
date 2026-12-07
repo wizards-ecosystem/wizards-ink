@@ -21,7 +21,7 @@ pub(super) use storage::ModuleOutput;
 
 use std::collections::HashMap;
 
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprId, ExprKind, Site};
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
 use crate::check::traits::TraitSet;
@@ -37,8 +37,8 @@ use crate::span::Span;
 use publish::publish;
 use storage::{PlanMap, Result, State, TempPlan};
 
-/// What every scope exit cleans, keyed by the body it runs in and the span that leaves it.
-pub type Drops = HashMap<(ExprId, Span), Vec<Drop>>;
+/// What every scope exit cleans, keyed by the body it runs in and the node that leaves it.
+pub type Drops = HashMap<(ExprId, Site), Vec<Drop>>;
 
 type CallDrops = HashMap<ExprId, Vec<Drop>>;
 type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
@@ -96,8 +96,8 @@ struct Walk<'budget> {
     tables: &'budget ModuleTables,
     temps: &'budget TempPlan,
     diagnostics: &'budget mut TransferredVec<Diagnostic>,
-    drops: &'budget mut PlanMap<(ExprId, Span)>,
-    unwind_drops: &'budget mut PlanMap<(ExprId, Span)>,
+    drops: &'budget mut PlanMap<(ExprId, Site)>,
+    unwind_drops: &'budget mut PlanMap<(ExprId, Site)>,
     pre_call_drops: &'budget mut PlanMap<ExprId>,
     writeback_drops: &'budget mut PlanMap<(ExprId, u32)>,
     state: State<'budget>,
@@ -267,6 +267,11 @@ impl<'budget> Walk<'budget> {
     fn expr_span(&self, expr: ExprId) -> Result<Span> {
         self.budget.work(1)?;
         Ok(self.ast.expr(expr).span)
+    }
+
+    fn site_span(&self, site: Site) -> Result<Span> {
+        self.budget.work(1)?;
+        Ok(self.ast.site_span(site))
     }
 
     fn expr_kind(&self, expr: ExprId) -> Result<&'budget ExprKind> {
@@ -563,7 +568,7 @@ fn analyze_body(
         walk.open_block()?;
     }
     let flow = walk.expr(body)?;
-    walk.leave_block(flow, walk.expr_span(body)?, Some(body))?;
+    walk.leave_block(flow, Site::Expr(body), Some(body))?;
     let observed = walk.finish()?;
     crate::check::escape::check_task_handles(
         budget,

@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprId, ExprKind, Site};
 use crate::check::types::{FnId, InterfaceId, ModuleId, Ty};
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
@@ -8,7 +8,7 @@ use crate::vm::code::{
     Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
 };
 
-use super::{Compiler, moved_or_copied, param_mode, scalar_type};
+use super::{At, Compiler, moved_or_copied, param_mode, scalar_type};
 
 struct CallState {
     expr: ExprId,
@@ -19,8 +19,9 @@ struct CallState {
     args: std::iter::Enumerate<std::vec::IntoIter<ast::Arg>>,
     optional: bool,
     dst: Reg,
-    span: Span,
-    writebacks: Vec<Writeback>,
+    at: At,
+    /// Each writeback with the place expression it writes.
+    writebacks: Vec<(ExprId, Writeback)>,
     filled: Vec<bool>,
     receiver_reg: Option<Reg>,
     none_jump: Option<(usize, Option<Reg>)>,
@@ -49,7 +50,7 @@ struct BoundCall {
     window: Reg,
     count: u32,
     writebacks: u32,
-    span: Span,
+    at: At,
 }
 
 struct ErasedRequirement {
@@ -73,7 +74,7 @@ struct DefaultSeat {
     default: ExprId,
     param: usize,
     slot: Reg,
-    span: Span,
+    at: At,
 }
 
 /// A dictionary being built: its conformance's index at `start`, then its own bounds' dictionaries.
@@ -91,7 +92,7 @@ impl<'checked> Compiler<'checked> {
         expr: ExprId,
         operand: ExprId,
         value: Reg,
-        span: Span,
+        at: At,
     ) -> Reg {
         let module = self.module();
         let resolution = self.tables(module).call_resolutions[&expr].clone();
@@ -101,11 +102,11 @@ impl<'checked> Compiler<'checked> {
         let error_ty = parts[1].clone();
         let target_ty = self.conversion_target_ty(expr, resolution.target);
         let window = self.temps(1 + self.dictionary_registers(resolution.target));
-        self.move_error_into_window(operand, value, window, &error_ty, span);
+        self.move_error_into_window(operand, value, window, &error_ty, at);
         let converted = self.temp();
         let target_ownership = self.declare_value(converted, module, &target_ty);
-        self.call_conversion(expr, resolution.target, converted, window, span);
-        self.wrap_converted_error(converted, target_ownership, span)
+        self.call_conversion(expr, resolution.target, converted, window, at);
+        self.wrap_converted_error(converted, target_ownership, at)
     }
 
     pub(super) fn call_value(
@@ -114,7 +115,7 @@ impl<'checked> Compiler<'checked> {
         callee: ExprId,
         args: Vec<ast::Arg>,
         dst: Reg,
-        span: Span,
+        at: At,
     ) {
         let mark = self.mark();
         self.after_temp(callee, move |this, callee_reg| {
@@ -123,7 +124,7 @@ impl<'checked> Compiler<'checked> {
                 expressions.into_iter(),
                 Vec::new(),
                 Box::new(move |this, values| {
-                    this.emit_value_call(expr, callee_reg, values, dst, span);
+                    this.emit_value_call(expr, callee_reg, values, dst, at);
                     this.release(mark);
                 }),
             );
@@ -137,36 +138,36 @@ impl<'checked> Compiler<'checked> {
         args: Vec<ast::Arg>,
         optional: bool,
         dst: Reg,
-        span: Span,
+        at: At,
     ) {
         let module = self.module();
         let mark = self.mark();
         self.after_read(base, move |this, mut callee| {
             let mut none_jump = None;
             if optional {
-                none_jump = Some(this.jump_unless_some(callee, span));
-                callee = this.borrow_payload(callee, span);
+                none_jump = Some(this.jump_unless_some(callee, at));
+                callee = this.borrow_payload(callee, at);
             }
             let field = this.tables(module).field_resolutions[&expr];
             let function = this.temp();
             this.note_ownership(function, OwnershipClass::Counted);
-            this.emit_field(function, callee, OperandMode::Copy, field, span);
+            this.emit_field(function, callee, OperandMode::Copy, field, at);
             let callee = function;
             let expressions: Vec<_> = args.into_iter().map(|arg| arg.value).collect();
             this.expr_values(
                 expressions.into_iter(),
                 Vec::new(),
                 Box::new(move |this, values| {
-                    this.emit_value_call(expr, callee, values, dst, span);
+                    this.emit_value_call(expr, callee, values, dst, at);
                     if optional {
                         this.join_optional(
                             expr,
                             dst,
                             none_jump.expect("optional call has a jump"),
-                            span,
+                            at,
                         );
                     }
-                    this.complete_expr(expr, dst, span, false);
+                    this.complete_expr(expr, dst, Site::Expr(expr), false);
                     this.release(mark);
                 }),
             );
@@ -180,7 +181,7 @@ impl<'checked> Compiler<'checked> {
         args: Vec<ast::Arg>,
         optional: bool,
         dst: Reg,
-        span: Span,
+        at: At,
     ) {
         let module = self.module();
         let resolution = self.tables(module).call_resolutions[&expr].clone();
@@ -204,7 +205,7 @@ impl<'checked> Compiler<'checked> {
             args: args.into_iter().enumerate(),
             optional,
             dst,
-            span,
+            at,
             writebacks: Vec::new(),
             filled,
             receiver_reg: None,
@@ -279,19 +280,19 @@ impl<'checked> Compiler<'checked> {
         value: Reg,
         window: Reg,
         error_ty: &Ty,
-        span: Span,
+        at: At,
     ) {
         let module = self.module();
         let moved = self.frame_tables().linear_expr(operand);
         self.declare_value(window, module, error_ty);
-        self.emit_field(window, value, moved_or_copied(moved), 0, span);
+        self.emit_field(window, value, moved_or_copied(moved), 0, at);
         if moved {
             let plan = self.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                 moved: vec![vec![0]],
                 ..self.owner(value)
             }]));
             let scratch = self.temp();
-            self.emit(Op::Cleanup(scratch, plan), span);
+            self.emit(Op::Cleanup(scratch, plan), at);
         }
     }
 
@@ -301,18 +302,18 @@ impl<'checked> Compiler<'checked> {
         target: CallTarget,
         converted: Reg,
         window: Reg,
-        span: Span,
+        at: At,
     ) {
         let module = self.module();
         match target {
             CallTarget::Fn(id) => {
                 let passed = match self.tables(module).dictionaries.get(&expr).cloned() {
-                    Some(steps) => self.pass_dictionaries(window + 1, &steps, span, &[]),
+                    Some(steps) => self.pass_dictionaries(window + 1, &steps, at, &[]),
                     None => 0,
                 };
                 self.emit_pending(
                     Op::Call(converted, Callee::Fn(id), window, 1 + passed, 0),
-                    span,
+                    at,
                     &[],
                 );
             }
@@ -326,7 +327,7 @@ impl<'checked> Compiler<'checked> {
                     window,
                     count: 1,
                     writebacks: 0,
-                    span,
+                    at,
                 };
                 self.call_through_bound(call, interface, requirement, bound, &[]);
             }
@@ -338,42 +339,35 @@ impl<'checked> Compiler<'checked> {
         &mut self,
         converted: Reg,
         target_ownership: OwnershipClass,
-        span: Span,
+        at: At,
     ) -> Reg {
         let wrapped = self.temps(1);
         self.note_ownership(wrapped, target_ownership);
         self.emit(
             Op::Assign(wrapped, Operand::local(converted, OperandMode::Move)),
-            span,
+            at,
         );
         let error = self.temp();
         self.note_ownership(error, target_ownership.max(OwnershipClass::Counted));
         let result = self.checked.world.result;
         self.emit_pending(
             Op::Call(error, Callee::Variant(result, 1), wrapped, 1, 0),
-            span,
+            at,
             &[],
         );
         error
     }
 
-    fn emit_value_call(
-        &mut self,
-        expr: ExprId,
-        callee: Reg,
-        values: Vec<Reg>,
-        dst: Reg,
-        span: Span,
-    ) {
+    fn emit_value_call(&mut self, expr: ExprId, callee: Reg, values: Vec<Reg>, dst: Reg, at: At) {
         let count = values.len() as u32;
         let start = self.temps(count);
         let mut pending = self.pre_call_drops(expr);
         for (index, value) in values.into_iter().enumerate() {
-            self.seat_call_arg(&mut pending, start + index as u32, value, true, span);
+            self.seat_call_arg(&mut pending, start + index as u32, value, true, at);
         }
         self.emit_pending(
             Op::Call(dst, Callee::Value(callee), start, count, 0),
-            span,
+            at,
             &pending,
         );
     }
@@ -404,9 +398,8 @@ impl<'checked> Compiler<'checked> {
         let Some((index, arg)) = state.args.next() else {
             return self.finish_call(state);
         };
-        let module = state.module;
         if arg.by_ref {
-            let at = self.ast(module).expr(arg.value).span;
+            let place = arg.value;
             self.place_of(
                 arg.value,
                 Box::new(move |this, (root, path)| {
@@ -416,7 +409,7 @@ impl<'checked> Compiler<'checked> {
                             &|source| matches!(source, ArgSource::Given(given) if *given == index),
                         )
                         .expect("a ref argument is a parameter");
-                    this.record_writeback(&mut state, param, (root, path), at);
+                    this.record_writeback(&mut state, param, (root, path), place);
                     state.given.push(slot);
                     this.call_arguments(state);
                 }),
@@ -442,13 +435,11 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn inout_receiver(&mut self, mut state: CallState, base: ExprId, seat: Option<(Reg, u32)>) {
-        let module = state.module;
-        let at = self.ast(module).expr(base).span;
         self.place_of(
             base,
             Box::new(move |this, (root, path)| {
                 let (_, param) = seat.expect("an inout receiver is a parameter");
-                this.record_writeback(&mut state, param, (root, path), at);
+                this.record_writeback(&mut state, param, (root, path), base);
                 this.call_arguments(state);
             }),
         );
@@ -461,11 +452,11 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn borrowed_receiver(&mut self, state: CallState, base: ExprId) {
-        let (optional, span) = (state.optional, state.span);
+        let (optional, at) = (state.optional, state.at);
         self.after_borrow(base, state, move |this, mut state, reg| {
             if optional {
-                state.none_jump = Some((this.jump_unless_some(reg, span), None));
-                state.receiver_reg = Some(this.borrow_payload(reg, span));
+                state.none_jump = Some((this.jump_unless_some(reg, at), None));
+                state.receiver_reg = Some(this.borrow_payload(reg, at));
             } else {
                 state.receiver_reg = Some(reg);
             }
@@ -489,7 +480,7 @@ impl<'checked> Compiler<'checked> {
         &mut self,
         first: Reg,
         steps: &[Evidence],
-        span: Span,
+        at: At,
         pending: &[CleanupDrop],
     ) -> u32 {
         let mut open: Vec<OpenDictionary> = Vec::new();
@@ -505,14 +496,14 @@ impl<'checked> Compiler<'checked> {
                     let root = self.dictionary_root(bound);
                     self.emit_pending(
                         Op::Load(dst, Operand::at(root, 0, OperandMode::Copy)),
-                        span,
+                        at,
                         pending,
                     );
                 }
                 Evidence::Conformance(id) => {
                     let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
                     let start = self.temps(1 + size);
-                    self.emit_pending(Op::Int(start, i64::from(id.0)), span, pending);
+                    self.emit_pending(Op::Int(start, i64::from(id.0)), at, pending);
                     if size > 0 {
                         open.push(OpenDictionary {
                             dst,
@@ -522,7 +513,7 @@ impl<'checked> Compiler<'checked> {
                         });
                         continue;
                     }
-                    self.emit_pending(Op::Tuple(dst, start, 1), span, pending);
+                    self.emit_pending(Op::Tuple(dst, start, 1), at, pending);
                 }
             }
             loop {
@@ -535,11 +526,7 @@ impl<'checked> Compiler<'checked> {
                     break;
                 }
                 let done = open.pop().expect("an open dictionary");
-                self.emit_pending(
-                    Op::Tuple(done.dst, done.start, 1 + done.size),
-                    span,
-                    pending,
-                );
+                self.emit_pending(Op::Tuple(done.dst, done.start, 1 + done.size), at, pending);
             }
         }
         passed
@@ -554,18 +541,18 @@ impl<'checked> Compiler<'checked> {
         bound: u32,
         pending: &[CleanupDrop],
     ) {
-        let BoundCall { dst, span, .. } = call;
+        let BoundCall { dst, at, .. } = call;
         let erased = self.erased_requirement(interface, requirement, bound);
         let arms = self.conformance_arms(interface, requirement);
         if arms.is_empty() {
-            return self.panic_without_conformance(interface, span, pending);
+            return self.panic_without_conformance(interface, at, pending);
         }
         let dictionary = self.temp();
         self.note_ownership(dictionary, OwnershipClass::Counted);
         let root = self.dictionary_root(bound);
         self.emit_pending(
             Op::Load(dictionary, Operand::at(root, 0, OperandMode::Copy)),
-            span,
+            at,
             pending,
         );
         let hint = self
@@ -623,23 +610,23 @@ impl<'checked> Compiler<'checked> {
                 count,
                 writebacks,
             ),
-            span,
+            at,
             pending,
         );
         if target != dst {
             self.emit(
                 Op::Assign(dst, Operand::local(target, OperandMode::Move)),
-                span,
+                at,
             );
         }
     }
 
     fn finish_call(&mut self, mut state: CallState) {
-        let (expr, mark, dst, span, read_temps) = (
+        let (expr, mark, dst, at, read_temps) = (
             state.expr,
             state.mark,
             state.dst,
-            state.span,
+            state.at,
             state.read_temps,
         );
         let mut pending = self.pre_call_drops(expr);
@@ -650,7 +637,7 @@ impl<'checked> Compiler<'checked> {
                 &state.given,
                 dst,
                 &mut pending,
-                span,
+                at,
             );
             self.release(mark);
             return;
@@ -669,7 +656,7 @@ impl<'checked> Compiler<'checked> {
                 .rev()
                 .map(|reg| self.owner(reg))
                 .collect();
-            self.complete_expr_with_owners(expr, dst, span, false, owners);
+            self.complete_expr_with_owners(expr, dst, Site::Expr(expr), false, owners);
         }
         if state.optional {
             self.finish_optional_call(&state);
@@ -682,7 +669,7 @@ impl<'checked> Compiler<'checked> {
         state: &mut CallState,
         param: u32,
         (root, path): (Root, u32),
-        at: Span,
+        place: ExprId,
     ) {
         state.filled[param as usize] = true;
         let fact = state
@@ -692,13 +679,14 @@ impl<'checked> Compiler<'checked> {
             .find(|fact| fact.param == param)
             .expect("a checked inout source");
         let ownership = self.ownership_class(state.module, &fact.ty, &self.frame().param_bounds);
-        state.writebacks.push(Writeback {
+        let writeback = Writeback {
             param,
             ownership,
             source: Operand::at(root, path, OperandMode::Move),
-            span: at,
+            span: self.ast(state.module).expr(place).span,
             return_plan: 0,
-        });
+        };
+        state.writebacks.push((place, writeback));
     }
 
     /// A place is borrowed where it stands; anything else goes in a temporary the call cleans after.
@@ -721,9 +709,9 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn take_optional_receiver(&mut self, state: &mut CallState, base: ExprId, reg: Reg) {
-        let (module, span) = (state.module, state.span);
+        let (module, at) = (state.module, state.at);
         let mode = self.source_mode(base);
-        let jump = self.jump_unless_some(reg, span);
+        let jump = self.jump_unless_some(reg, at);
         state.none_jump = Some((jump, (mode == OperandMode::Move).then_some(reg)));
         let payload = self.temp();
         let Ty::Enum(_, types) = &self.tables(module).expr_tys[&base] else {
@@ -731,11 +719,11 @@ impl<'checked> Compiler<'checked> {
         };
         let ty = &types[0];
         self.declare_value(payload, module, ty);
-        self.emit_field(payload, reg, mode, 0, span);
+        self.emit_field(payload, reg, mode, 0, at);
         if mode == OperandMode::Move {
-            self.dispose_residue(reg, vec![vec![0]], span);
+            self.dispose_residue(reg, vec![vec![0]], at);
         }
-        self.move_into(reg, payload, span);
+        self.move_into(reg, payload, at);
     }
 
     fn dictionary_root(&mut self, bound: u32) -> Root {
@@ -806,7 +794,7 @@ impl<'checked> Compiler<'checked> {
     fn panic_without_conformance(
         &mut self,
         interface: InterfaceId,
-        span: Span,
+        at: At,
         pending: &[CleanupDrop],
     ) {
         let world = &self.checked.world;
@@ -816,8 +804,8 @@ impl<'checked> Compiler<'checked> {
         );
         let pool = self.program.intern_string(&text);
         let reg = self.temp();
-        self.emit_pending(Op::Str(reg, pool), span, pending);
-        self.emit_pending(Op::Panic(reg), span, pending);
+        self.emit_pending(Op::Str(reg, pool), at, pending);
+        self.emit_pending(Op::Panic(reg), at, pending);
     }
 
     /// The base becomes the result and each replacement is written in: unshared storage is reused.
@@ -828,14 +816,14 @@ impl<'checked> Compiler<'checked> {
         given: &[Reg],
         dst: Reg,
         pending: &mut [CleanupDrop],
-        span: Span,
+        at: At,
     ) {
         let module = self.module();
         let args = match &self.ast(module).expr(expr).kind {
             ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.clone(),
             _ => unreachable!("an update is a call"),
         };
-        self.seat_call_arg(pending, dst, given[0], false, span);
+        self.seat_call_arg(pending, dst, given[0], false, at);
         for (field, source) in sources.iter().enumerate() {
             let ArgSource::Given(index) = *source else {
                 unreachable!("an update field is given or kept")
@@ -847,12 +835,12 @@ impl<'checked> Compiler<'checked> {
             let mode = moved_or_copied(pending.iter().any(|drop| drop.slot == src));
             let arg = &args[index as usize];
             let end = self.ast(module).expr(arg.value).span;
-            let at = Span::new(
+            let at = At::position(Span::new(
                 arg.label
                     .as_ref()
                     .map_or(end.start, |label| label.span.start),
                 end.end,
-            );
+            ));
             let path = self.intern_path(vec![Proj::Field(field as u32)]);
             self.emit(
                 Op::WritePath(
@@ -878,7 +866,7 @@ impl<'checked> Compiler<'checked> {
             &state.borrowed,
             &state.given,
         );
-        let (window, receiver_reg, span) = (state.window, state.receiver_reg, state.span);
+        let (window, receiver_reg, at) = (state.window, state.receiver_reg, state.at);
         let mut lent = Vec::new();
         let mut read_defaults = Vec::new();
         for (param, source) in resolution.args.iter().enumerate() {
@@ -895,23 +883,23 @@ impl<'checked> Compiler<'checked> {
                     self.copy_ownership(slot, src);
                     self.emit_pending(
                         Op::Load(slot, Operand::local(src, OperandMode::Borrow)),
-                        span,
+                        at,
                         pending,
                     );
                     lent.push(slot);
                 }
                 ArgSource::Receiver => {
-                    self.seat_call_arg(pending, slot, receiver_reg.expect("receiver"), false, span);
+                    self.seat_call_arg(pending, slot, receiver_reg.expect("receiver"), false, at);
                 }
                 ArgSource::Given(index) => {
-                    self.seat_call_arg(pending, slot, given[*index as usize], false, span);
+                    self.seat_call_arg(pending, slot, given[*index as usize], false, at);
                 }
                 ArgSource::Default(default) => {
                     let seat = DefaultSeat {
                         default: *default,
                         param,
                         slot,
-                        span,
+                        at,
                     };
                     if let Some(owner) = self.seat_default(resolution.target, &seat, pending) {
                         lent.push(slot);
@@ -929,17 +917,20 @@ impl<'checked> Compiler<'checked> {
     fn writeback_table(
         &mut self,
         state: &CallState,
-        mut writebacks: Vec<Writeback>,
+        mut writebacks: Vec<(ExprId, Writeback)>,
         pending: &[CleanupDrop],
     ) -> u32 {
         let (expr, resolution) = (state.expr, &state.resolution);
-        writebacks.sort_by_key(|entry| entry.param);
-        for entry in &writebacks {
+        writebacks.sort_by_key(|(_, entry)| entry.param);
+        for (place, entry) in &writebacks {
             let Place { root, path } = entry.source.place;
             if !self.program.paths[path as usize].is_empty() {
-                self.emit_pending(Op::CheckPlace(root, path), entry.span, pending);
+                let at = self.at_expr(*place);
+                self.emit_pending(Op::CheckPlace(root, path), at, pending);
             }
         }
+        let mut writebacks: Vec<Writeback> =
+            writebacks.into_iter().map(|(_, entry)| entry).collect();
         for (ordinal, entry) in writebacks.iter_mut().enumerate() {
             entry.return_plan = self.writeback_plan(expr, ordinal as u32);
             let fact = resolution
@@ -956,7 +947,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn emit_call(&mut self, state: &CallState, writebacks: u32, pending: &[CleanupDrop]) {
-        let (expr, window, dst, span) = (state.expr, state.window, state.dst, state.span);
+        let (expr, window, dst, at) = (state.expr, state.window, state.dst, state.at);
         let resolution = &state.resolution;
         let count = resolution.args.len() as u32;
         let callee = match resolution.target {
@@ -976,7 +967,7 @@ impl<'checked> Compiler<'checked> {
                     window,
                     count,
                     writebacks,
-                    span,
+                    at,
                 };
                 self.call_through_bound(call, interface, requirement, bound, pending);
                 None
@@ -985,36 +976,36 @@ impl<'checked> Compiler<'checked> {
         if let Some(callee) = callee {
             let module = self.module();
             let passed = match self.tables(module).dictionaries.get(&expr) {
-                Some(steps) => self.pass_dictionaries(window + count, steps, span, pending),
+                Some(steps) => self.pass_dictionaries(window + count, steps, at, pending),
                 None => 0,
             };
             self.emit_pending(
                 Op::Call(dst, callee, window, count + passed, writebacks),
-                span,
+                at,
                 pending,
             );
         }
     }
 
     fn finish_optional_call(&mut self, state: &CallState) {
-        let (expr, dst, span, none_jump, read_temps) = (
+        let (expr, dst, at, none_jump, read_temps) = (
             state.expr,
             state.dst,
-            state.span,
+            state.at,
             state.none_jump,
             state.read_temps,
         );
-        self.rewrap_optional(expr, dst, span);
-        let jump_end = self.emit(Op::Jump(0), span);
+        self.rewrap_optional(expr, dst, at);
+        let jump_end = self.emit(Op::Jump(0), at);
         if let Some((jump, owner)) = none_jump {
             let none_at = self.here();
             self.patch(jump, none_at);
             if let Some(owner) = owner {
-                self.dispose_residue(owner, Vec::new(), span);
+                self.dispose_residue(owner, Vec::new(), at);
             }
-            self.emit(Op::None(dst), span);
+            self.emit(Op::None(dst), at);
             if read_temps {
-                self.complete_expr(expr, dst, span, false);
+                self.complete_expr(expr, dst, Site::Expr(expr), false);
             }
         }
         let end = self.here();
@@ -1031,7 +1022,7 @@ impl<'checked> Compiler<'checked> {
             default,
             param,
             slot,
-            span,
+            at,
         } = *seat;
         let (callee_module, bounds_key) = match target {
             CallTarget::Fn(id) => {
@@ -1058,7 +1049,7 @@ impl<'checked> Compiler<'checked> {
         let owner = if read { self.temp() } else { slot };
         self.note_ownership(owner, ownership);
         self.set_scalar_hint(owner, scalar);
-        self.emit_pending(Op::CallDefault(owner, body), span, pending);
+        self.emit_pending(Op::CallDefault(owner, body), at, pending);
         if ownership.is_linear() {
             pending.insert(0, self.owner(owner));
         }
@@ -1068,7 +1059,7 @@ impl<'checked> Compiler<'checked> {
         self.copy_ownership(slot, owner);
         self.emit_pending(
             Op::Load(slot, Operand::local(owner, OperandMode::Borrow)),
-            span,
+            at,
             pending,
         );
         Some(owner)

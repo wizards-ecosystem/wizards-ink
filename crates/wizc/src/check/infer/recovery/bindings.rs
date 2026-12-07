@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
+use super::Declared;
 use crate::check::infer::CheckResult;
 use crate::check::transaction::retire::{Retirement, add};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{copy_text, reserve_map, reserve_vec};
-use crate::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BorrowedName<'text>(&'text str);
@@ -19,7 +19,7 @@ impl Retirement for BorrowedName<'_> {
 
 #[derive(Default)]
 struct Entries {
-    values: Vec<Vec<Span>>,
+    values: Vec<Vec<Declared>>,
     capacity: u64,
 }
 
@@ -86,7 +86,7 @@ impl Bindings {
         &mut self,
         budget: &dyn Budget,
         name: String,
-        mut declarations: Vec<Span>,
+        mut declarations: Vec<Declared>,
     ) -> CheckResult<()> {
         budget.work(1)?;
         let count = u64::try_from(declarations.len()).map_err(|_| budget.overflow_error())?;
@@ -96,7 +96,7 @@ impl Bindings {
                 .checked_mul(8)
                 .ok_or_else(|| budget.overflow_error())?,
         )?;
-        declarations.sort_unstable_by_key(|span| (span.start, span.end));
+        declarations.sort_unstable();
         budget.work(count)?;
         declarations.dedup();
         let bytes = u64::try_from(name.len()).map_err(|_| budget.overflow_error())?;
@@ -156,7 +156,11 @@ impl Bindings {
         Ok(())
     }
 
-    pub(super) fn resolve(&self, budget: &dyn Budget, name: &str) -> CheckResult<Option<&[Span]>> {
+    pub(super) fn resolve(
+        &self,
+        budget: &dyn Budget,
+        name: &str,
+    ) -> CheckResult<Option<&[Declared]>> {
         budget.lookup(u64::try_from(name.len()).map_err(|_| budget.overflow_error())?)?;
         Ok(self
             .active

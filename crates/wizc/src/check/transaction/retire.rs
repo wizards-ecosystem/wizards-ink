@@ -606,6 +606,8 @@ scalars!(
     crate::check::effects::EffectId,
     ExprId,
     PatId,
+    crate::ast::Site,
+    crate::check::infer::Declared,
     Trait,
     String
 );

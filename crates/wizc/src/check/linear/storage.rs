@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
-use crate::ast::ExprId;
+use crate::ast::{ExprId, Site};
 use crate::check::transaction::retire::{
     self, FixedRetirement, Retirement, TransferredVec, add, admit,
 };
@@ -315,6 +315,7 @@ pub(super) struct Status<'ty> {
     pub(super) name: Span,
     pub(super) ty: &'ty Ty,
     pub(super) ownership: Ownership,
+    pub(super) temp: bool,
 }
 
 impl<'ty> Status<'ty> {
@@ -328,6 +329,7 @@ impl<'ty> Status<'ty> {
             name,
             ty,
             ownership,
+            temp: false,
         })
     }
 
@@ -346,7 +348,9 @@ impl<'ty> Status<'ty> {
     }
 
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
-        Self::new(budget, self.name, self.ty, self.ownership.copy_in(budget)?)
+        let mut copy = Self::new(budget, self.name, self.ty, self.ownership.copy_in(budget)?)?;
+        copy.temp = self.temp;
+        Ok(copy)
     }
 }
 
@@ -754,8 +758,8 @@ impl PlanKey for (ExprId, u32) {
     const BYTES: u64 = 8;
 }
 
-impl PlanKey for (ExprId, Span) {
-    const BYTES: u64 = 12;
+impl PlanKey for (ExprId, Site) {
+    const BYTES: u64 = 16;
 }
 
 pub(super) struct BodyPatch {
@@ -987,8 +991,8 @@ impl Retirement for TempPlan {
 pub(in crate::check) struct ModuleOutput {
     pub(super) temps: TempPlan,
     pub(super) diagnostics: TransferredVec<Diagnostic>,
-    pub(super) drops: PlanMap<(ExprId, Span)>,
-    pub(super) unwind_drops: PlanMap<(ExprId, Span)>,
+    pub(super) drops: PlanMap<(ExprId, Site)>,
+    pub(super) unwind_drops: PlanMap<(ExprId, Site)>,
     pub(super) pre_call_drops: PlanMap<ExprId>,
     pub(super) writeback_drops: PlanMap<(ExprId, u32)>,
 }
@@ -1007,8 +1011,8 @@ impl ModuleOutput {
             budget.work(1)?;
             diagnostics.try_push_with(budget, || rebinding.diagnostic_transferred(diagnostic))?;
         }
-        let planned = |(body, span): (ExprId, Span)| -> Result<(ExprId, Span)> {
-            Ok((rebinding.expr(body)?, rebinding.span(span)?))
+        let planned = |(body, site): (ExprId, Site)| -> Result<(ExprId, Site)> {
+            Ok((rebinding.expr(body)?, rebinding.site(site)?))
         };
         let drops = self.drops.rebound(rebinding, planned)?;
         let unwind_drops = self.unwind_drops.rebound(rebinding, planned)?;

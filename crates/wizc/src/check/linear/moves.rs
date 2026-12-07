@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprId, ExprKind, Site};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
@@ -317,7 +317,7 @@ impl<'budget> Walk<'budget> {
             Ok(())
         })();
         retire::finish(self.budget, nodes, result)?;
-        self.discard_pattern(pat, self.ast.pat(pat).span)
+        self.discard_pattern(pat, Site::Pat(pat))
     }
 
     /// A guard reads the arm's bindings as views of the scrutinee it has not taken yet.
@@ -386,7 +386,7 @@ impl<'budget> Walk<'budget> {
         let mut capacity = 0;
         push_scalar(self.budget, &mut pending, &mut capacity, || target)?;
         while let Some(target) = pop_scalar(self.budget, &mut pending)? {
-            self.record_unwind(self.expr_span(target)?)?;
+            self.record_unwind(Site::Expr(target))?;
             if let ExprKind::Tuple(targets) = self.expr_kind(target)? {
                 for target in targets.iter().rev() {
                     self.budget.work(1)?;
@@ -411,7 +411,8 @@ impl<'budget> Walk<'budget> {
         }
     }
 
-    pub(super) fn restore_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
+    pub(super) fn restore_path(&mut self, slot: u32, path: &[u32], target: ExprId) -> Result<()> {
+        let span = self.expr_span(target)?;
         let Some(status) = self.state.get(self.budget, slot)? else {
             return Ok(());
         };
@@ -457,7 +458,8 @@ impl<'budget> Walk<'budget> {
                         let residue = self.admit_drop(slot, status)?;
                         let mut drops = empty_drop_list(self.budget)?;
                         push_drop(self.budget, &mut drops, residue)?;
-                        self.drops.set(self.budget, (self.owner, span), drops)?;
+                        self.drops
+                            .set(self.budget, (self.owner, Site::Expr(target)), drops)?;
                     }
                     let status = self
                         .state

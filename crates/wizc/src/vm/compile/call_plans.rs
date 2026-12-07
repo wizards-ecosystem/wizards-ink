@@ -1,9 +1,8 @@
-use crate::ast::ExprId;
-use crate::span::Span;
+use crate::ast::{ExprId, Site};
 use crate::vm::code::{CleanupDrop, CleanupPlan, Op, Operand, Reg};
 use crate::vm::memory::register_holds_resource;
 
-use super::{Compiler, moved_or_copied};
+use super::{At, Compiler, moved_or_copied};
 
 impl Compiler<'_> {
     pub(super) fn pre_call_drops(&self, expr: ExprId) -> Vec<CleanupDrop> {
@@ -52,26 +51,29 @@ impl Compiler<'_> {
         index
     }
 
-    /// The checker's unwind plan at `span`, entry zero when it names none.
-    pub(super) fn scope_plan(&mut self, span: Span) -> u32 {
-        if let Some(plan) = self.frame_mut().span_plans.get(&span) {
+    /// The checker's unwind plan at `site`, entry zero when it names none.
+    pub(super) fn scope_plan(&mut self, site: Option<Site>) -> u32 {
+        let Some(site) = site else {
+            return 0;
+        };
+        if let Some(plan) = self.frame_mut().site_plans.get(&site) {
             return *plan;
         }
-        let plan = match self.frame_tables().unwind_drops(self.frame().body, span) {
+        let plan = match self.frame_tables().unwind_drops(self.frame().body, site) {
             Some(drops) => {
                 let entries = drops.iter().map(|drop| self.owner_drop(drop)).collect();
                 self.intern_plan(CleanupPlan::scope(entries))
             }
             None => 0,
         };
-        self.frame_mut().span_plans.insert(span, plan);
+        self.frame_mut().site_plans.insert(site, plan);
         plan
     }
 
-    pub(super) fn emit_pending(&mut self, op: Op, span: Span, pending: &[CleanupDrop]) -> usize {
-        let resume = self.scope_plan(span);
+    pub(super) fn emit_pending(&mut self, op: Op, at: At, pending: &[CleanupDrop]) -> usize {
+        let resume = self.scope_plan(at.site);
         let plan = self.intern_plan(CleanupPlan::pending_call(pending.to_vec(), resume));
-        self.emit_planned(op, span, plan)
+        self.emit_planned(op, at, plan)
     }
 
     pub(super) fn seat_call_arg(
@@ -80,14 +82,14 @@ impl Compiler<'_> {
         dst: Reg,
         src: Reg,
         move_value: bool,
-        span: Span,
+        at: At,
     ) {
         if dst == src {
             return;
         }
         let owned = pending.iter().any(|drop| drop.slot == src);
         let mode = moved_or_copied(owned || move_value);
-        self.emit_pending(Op::Assign(dst, Operand::local(src, mode)), span, pending);
+        self.emit_pending(Op::Assign(dst, Operand::local(src, mode)), at, pending);
         for drop in pending {
             if drop.slot == src {
                 drop.slot = dst;

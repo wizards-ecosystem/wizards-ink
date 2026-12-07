@@ -2,7 +2,7 @@ use std::collections::HashMap;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
-use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId, ShownSpans};
+use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::{Close, STD_MODULES};
 use crate::check::{MainAbi, MainEntry};
@@ -200,15 +200,7 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     if !components.is_empty() || !bindings.is_empty() {
         return reader.fail("a component or binding declaration needs a host that loads them");
     }
-    let locations = reader.seq(13, |reader| {
-        let path = reader.str()?;
-        let source = reader.str()?;
-        let text_start = reader.option(Reader::u32)?;
-        let blocks = reader.seq(9, |reader| {
-            Ok((reader.span()?, reader.option(Reader::span)?))
-        })?;
-        Ok((path, source, ShownSpans::new(text_start, blocks)))
-    })?;
+    let locations = reader.seq(8, |reader| Ok((reader.str()?, reader.str()?)))?;
     if reader.at != bytes.len() {
         return reader.fail("bytes follow the image");
     }

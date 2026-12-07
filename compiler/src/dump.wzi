@@ -98,10 +98,7 @@ pub fn outline(
     var lines = ["module {name} {quoted(path)}"]
     var next_import = 0
     let items = found.items
-    for at in 0..items.kinds.len() {
-        if items.regions[at] != 0 {
-            continue
-        }
+    for at in 0..items.nodes.len() {
         if items.kinds[at] == ImportDecl {
             let entry = found.imports[next_import]
             next_import += 1

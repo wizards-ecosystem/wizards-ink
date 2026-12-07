@@ -149,10 +149,11 @@ scalars!(
     ModuleId,
     ExprId,
     PatId,
+    crate::check::infer::Declared,
     Trait
 );
 
-keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8);
+keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8, crate::check::infer::Declared => 17);
 
 pub(in crate::check) fn charge_before_image(budget: &dyn Budget) -> Result<(), CompilerError> {
     budget.work(1)?;

@@ -15,8 +15,6 @@ fn spliced(source: &str, at: usize, end: usize, text: &str) -> String {
 /// already has: a `print` in a function with no `uses`, a task given the function's console, the first place of
 /// a two-place `inout` call passed for the second as well, and a resource's `close` repeated or made conditional.
 fn mutants(source: &str, module: &ast::Module) -> Vec<Mutant> {
-    let written =
-        |span: wizc::span::Span| !module.is_derived_span(span) && !module.is_wrapped_span(span);
     let mut mutants = Vec::new();
     for item in module.written_items() {
         let Item::Fn(function) = item else {
@@ -24,7 +22,7 @@ fn mutants(source: &str, module: &ast::Module) -> Vec<Mutant> {
         };
         let body = module.expr(function.body);
         if function.conformance.is_some()
-            || !written(body.span)
+            || module.is_generated_expr(function.body)
             || !source[body.span.start as usize..].starts_with('{')
         {
             continue;
@@ -61,7 +59,13 @@ fn mutants(source: &str, module: &ast::Module) -> Vec<Mutant> {
             });
         }
     }
-    for expr in module.exprs.iter().filter(|expr| written(expr.span)) {
+    for expr in module
+        .exprs
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| !module.is_generated_expr(ast::ExprId(*at as u32)))
+        .map(|(_, expr)| expr)
+    {
         let (ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. }) = &expr.kind else {
             continue;
         };

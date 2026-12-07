@@ -4,7 +4,8 @@
 - Date: 2026-11-09
 - Amended by: [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md),
   [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
-  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a library loads only for a binding the launch runs, and a symbol must be its own library's)
+  [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a library loads only for a binding the launch runs, and a symbol must be its own library's),
+  [ADR-0229](0229-generated-wrappers-are-trees-with-names-no-program-can-write.md) (the wrappers are tree nodes with names no program can write)
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the contract fields get written
   clauses and a runtime), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (byte views
   are call-bounded), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-call

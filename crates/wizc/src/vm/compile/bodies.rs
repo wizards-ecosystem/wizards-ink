@@ -9,7 +9,7 @@ use crate::vm::code::{
     ParamDecl, ParamMode, Reg, Root, ScalarType,
 };
 
-use super::{Compiler, FrameBuilder, ScalarState, is_scalar_ty, param_mode, scalar_type};
+use super::{At, Compiler, FrameBuilder, ScalarState, is_scalar_ty, param_mode, scalar_type};
 
 /// `info_key` is the checker's key for the frame layout: a closure's is its expression, not its block.
 struct BodyPlan {
@@ -312,12 +312,13 @@ impl Compiler<'_> {
     fn compile_body(&mut self, id: BodyId, plan: BodyPlan) {
         let frame = self.new_frame(id, &plan);
         self.frames.push(frame);
-        self.bind_parameters(&plan.patterns, &plan.params, plan.span);
-        self.move_entry_captures(plan.span);
+        let at = At::position(plan.span);
+        self.bind_parameters(&plan.patterns, &plan.params, at);
+        self.move_entry_captures(at);
         let result = self.temp();
         self.walk_expr(plan.body, result);
         self.abandon_unless_block(plan.body);
-        self.emit(Op::Return(result), plan.span);
+        self.emit(Op::Return(result), at);
         self.finish_body(id, plan);
     }
 
@@ -447,7 +448,7 @@ impl Compiler<'_> {
                 })
                 .unwrap_or_default(),
             unwind: Vec::new(),
-            span_plans: HashMap::new(),
+            site_plans: HashMap::new(),
             acquisitions: Vec::new(),
             result_contexts: HashMap::new(),
             held_results: HashMap::new(),
@@ -464,7 +465,7 @@ impl Compiler<'_> {
         }
     }
 
-    fn bind_parameters(&mut self, patterns: &[PatId], params: &[ParamDecl], span: Span) {
+    fn bind_parameters(&mut self, patterns: &[PatId], params: &[ParamDecl], at: At) {
         for (index, pattern) in patterns.iter().copied().enumerate() {
             // A `read` parameter is one plain name already in its register.
             if params
@@ -473,11 +474,11 @@ impl Compiler<'_> {
             {
                 continue;
             }
-            self.bind(pattern, index as Reg, span);
+            self.bind(pattern, index as Reg, at);
         }
     }
 
-    fn move_entry_captures(&mut self, span: Span) {
+    fn move_entry_captures(&mut self, at: At) {
         let mut moved_in = Vec::new();
         for (capture, slot) in self.frame_mut().entry_captures.clone() {
             let plan =
@@ -487,7 +488,7 @@ impl Compiler<'_> {
                     slot,
                     Operand::new(Root::Capture(capture), OperandMode::Move),
                 ),
-                span,
+                at,
                 plan,
             );
             moved_in.push(self.owner(slot));

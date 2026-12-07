@@ -10,15 +10,14 @@ use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{copy_text, reserve_set};
-use crate::span::Span;
 
-use super::CheckResult;
 use super::primitives::push_node;
+use super::{CheckResult, Declared};
 
 pub(super) struct Recovered {
     pub(super) missing: bool,
     pub(super) inputs: Vec<(ExprId, bool)>,
-    pub(super) uses: HashSet<Span>,
+    pub(super) uses: HashSet<Declared>,
 }
 
 pub(super) struct Recovery<'budget> {
@@ -83,7 +82,7 @@ impl<'budget> Recovery<'budget> {
         &mut self,
         expr: ExprId,
         bindings: &mut Bindings,
-        uses: &mut HashSet<Span>,
+        uses: &mut HashSet<Declared>,
         uses_capacity: &mut u64,
     ) -> CheckResult<bool> {
         let ast = self.ast;
@@ -283,7 +282,7 @@ impl<'budget> Recovery<'budget> {
             ast::StmtKind::RejectedFunction(function) => {
                 frontier.mark(budget, true)?;
                 let mut declarations = Vec::new();
-                push_node(budget, &mut declarations, &mut 0, function.name.span)?;
+                push_node(budget, &mut declarations, &mut 0, Declared::Marked)?;
                 bindings.bind(
                     budget,
                     copy_text(budget, &function.name.text)?,
@@ -333,7 +332,7 @@ impl<'budget> Recovery<'budget> {
         &self,
         expr: ExprId,
         bindings: &mut Bindings,
-        uses: &mut HashSet<Span>,
+        uses: &mut HashSet<Declared>,
         uses_capacity: &mut u64,
         frontier: &mut Frontier<'budget>,
     ) -> CheckResult<()> {
@@ -433,12 +432,7 @@ impl<'budget> Recovery<'budget> {
         let name = copy_text(budget, text)?;
         let mut declarations = Vec::new();
         let mut capacity = 0;
-        push_node(
-            budget,
-            &mut declarations,
-            &mut capacity,
-            self.ast.pat(pat).span,
-        )?;
+        push_node(budget, &mut declarations, &mut capacity, Declared::Pat(pat))?;
         if matches!(role, PatternRole::Match)
             && let Some(lookups) = self.lookups
         {
@@ -580,8 +574,8 @@ fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()
 
 fn record_recovery_uses(
     budget: &dyn Budget,
-    declarations: &[Span],
-    uses: &mut HashSet<Span>,
+    declarations: &[Declared],
+    uses: &mut HashSet<Declared>,
     uses_capacity: &mut u64,
 ) -> CheckResult<()> {
     for declaration in declarations {

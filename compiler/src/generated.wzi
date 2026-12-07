@@ -1,0 +1,586 @@
+// The items the compiler adds to a module (ADR-0229): the wrappers of its `component` and
+// `binding` declarations, as records placed at the word that caused each, and the types it
+// derives JSON codecs for.
+
+import foreign
+import foreign.Foreign
+import foreign.Member
+import outline
+import outline.ItemKind
+import outline.Items
+import report
+import report.Diagnostic
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+import view.Word
+import world.Passing
+
+/// A type a generated item writes: a written one copied, where a function type with no row reaches
+/// nothing when `closed`; one named in the module's scope; a callable of written parts and row; or
+/// one the member does not write.
+pub enum Shape {
+    Copied(node: NodeId, closed: Bool)
+    Named(String)
+    Callable(params: List<Shape>, result: Shape?, row: NodeId?)
+    Missing
+}
+
+pub struct Param {
+    label: String
+    passing: Passing
+    ty: Shape
+}
+
+pub enum Form {
+    Structure(fields: List<(String, Shape)>, linear: Bool)
+    Value
+    Function(params: List<Param>, result: Shape?, row: List<String>)
+}
+
+/// One generated item, at the span of the word that caused it.
+pub struct Item {
+    name: String
+    public: Bool
+    hidden: Bool
+    start: Int
+    end: Int
+    form: Form
+}
+
+pub struct Generated {
+    /// Every component's wrappers, then every binding's, each declaration in item order.
+    items: List<Item>
+    /// The types whose JSON codec is derived, by name in item order.
+    codecs: List<String>
+    diagnostics: List<Diagnostic>
+}
+
+/// What the compiler adds to the module whose written items are `items`; a declaration the checker
+/// refuses has no wrappers.
+pub fn build(s: Syntax, items: Items, json: Bool) -> Generated {
+    var out = Generated(items: [], codecs: [], diagnostics: [])
+    var declarations = List<Foreign>()
+    for index in 0..items.nodes.len() {
+        match items.kinds[index] {
+            BindingDecl | ComponentDecl =>
+                declarations.push(foreign.read(s, items.nodes[index]))
+            _ => {}
+        }
+    }
+    let resources = component_resources(declarations)
+    for def in declarations {
+        if def.isolated && foreign.wrappable(s, def.node) && readable_component(s, def) {
+            match misplaced_self(s, def) {
+                Some(finding) => out.diagnostics.push(finding)
+                None => component_wrappers(&out, s, def, resources)
+            }
+        }
+    }
+    for def in declarations {
+        if !def.isolated && readable_binding(s, def) {
+            binding_wrappers(&out, s, def)
+        }
+    }
+    if json {
+        out.codecs = codecs(s, items)
+    }
+    out
+}
+
+fn add(out: inout Generated, name: String, def: Foreign, at: (Int, Int), form: Form) {
+    let (start, end) = at
+    let hidden =
+        def.public
+            && match form {
+                Structure(fields: _, linear) => linear
+                _ => false
+            }
+    out.items.push(Item(name, public: def.public, hidden, start, end, form))
+}
+
+fn structure(
+    out: inout Generated,
+    name: String,
+    def: Foreign,
+    at: (Int, Int),
+    field: (String, Shape),
+    linear: Bool,
+) {
+    add(&out, name, def, at, Structure(fields: [field], linear))
+}
+
+/// `close(owner)`, or `close(instance)` for a component's instance.
+fn close(
+    out: inout Generated,
+    def: Foreign,
+    at: (Int, Int),
+    label: String,
+    owned: String,
+) {
+    let owner = Param(label, passing: ByValue, ty: Named(owned))
+    add(&out, "close", def, at, Function(params: [owner], result: None, row: []))
+}
+
+fn copied(ty: NodeId?, closed: Bool) -> Shape {
+    match ty {
+        Some(node) => Copied(node, closed)
+        None => Missing
+    }
+}
+
+fn named(word: outline.Name) -> (Int, Int) {
+    (word.start, word.end)
+}
+
+/// A member parameter's label: its written name, or `#argument` and the next ordinal of a
+/// function that binds nothing before its parameters.
+fn label_of(s: Syntax, param: NodeId, unnamed: inout Int) -> String {
+    match foreign.param_name(s, param) {
+        Some(name) => name
+        None => {
+            unnamed += 1
+            "#argument{unnamed}"
+        }
+    }
+}
+
+fn component_resources(declarations: List<Foreign>) -> List<String> {
+    var found = List<String>()
+    for def in declarations {
+        if def.isolated {
+            for member in def.members {
+                if member.kind == Resource {
+                    found.push(member.name.text)
+                }
+            }
+        }
+    }
+    found
+}
+
+/// A whole path type with no arguments: its last segment.
+fn bare_name(s: Syntax, ty: NodeId?) -> String? {
+    let node = match ty {
+        Some(node) => node
+        None => return None
+    }
+    if view.kind(s, node) != PathType || foreign.type_children(s, node).len() > 0 {
+        return None
+    }
+    foreign.words_of(s, node).last()
+}
+
+/// Whether every type of a component's members has a canonical ABI form, as the declaration
+/// the artifact is checked against reads it.
+fn readable_component(s: Syntax, def: Foreign) -> Bool {
+    let has_world = def
+        .clauses
+        .any(fn(clause) { clause.key.text == "world" && clause.words.len() > 0 })
+    if !has_world {
+        return false
+    }
+    var resources = List<String>()
+    for member in def.members {
+        if member.kind == Resource {
+            resources.push(member.name.text)
+        }
+    }
+    for member in def.members {
+        let functions = if member.kind == Resource { member.methods } else { [member] }
+        for function in functions {
+            for param in foreign.params(s, function.node) {
+                if !canonical(s, foreign.param_type(s, param), resources, true) {
+                    return false
+                }
+            }
+            if let Some(result) = foreign.result_type(s, function.node) {
+                if !canonical(s, Some(result), resources, true) {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+fn canonical(s: Syntax, ty: NodeId?, resources: List<String>, top: Bool) -> Bool {
+    let node = match ty {
+        Some(node) => node
+        None => return false
+    }
+    let args = foreign.type_children(s, node)
+    match view.kind(s, node) {
+        PathType => {
+            let name = foreign.words_of(s, node).last() ?? ""
+            let nested = args.all(fn(arg) { canonical(s, Some(arg), resources, false) })
+            match args.len() {
+                0 => foreign.is_canonical_scalar(name) || top && resources.contains(name)
+                1 => (name == "List" || name == "Option") && nested
+                2 => name == "Result" && nested
+                _ => false
+            }
+        }
+        TupleType => args.all(fn(arg) { canonical(s, Some(arg), resources, false) })
+        OptionalType => canonical(s, foreign.first_type(s, node), resources, false)
+        _ => false
+    }
+}
+
+/// A resource method's first parameter is the resource, `read`.
+fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
+    for owner in def.members {
+        if owner.kind != Resource {
+            continue
+        }
+        let name = owner.name.text
+        for method in owner.methods {
+            let first = foreign.params(s, method.node).get(0)
+            let borrowed = match first {
+                Some(param) => {
+                    foreign.is_read(s, param)
+                        && bare_name(s, foreign.param_type(s, param)) == Some(name)
+                }
+                None => false
+            }
+            if !borrowed {
+                let message =
+                    "`{name}.{method.name.text}` has a shape the boundary cannot reach (reason `shape`): a resource method takes the resource as `read {name}` first"
+                return Some(
+                    report.error(
+                        "unsupported-boundary",
+                        view.start(s, method.node),
+                        view.end(s, method.node),
+                        message,
+                    ),
+                )
+            }
+        }
+    }
+    None
+}
+
+fn component_wrappers(
+    out: inout Generated,
+    s: Syntax,
+    def: Foreign,
+    resources: List<String>,
+) {
+    let at = named(def.name)
+    let kind = foreign.camel(def.name.text)
+    let instance = "{kind}Instance"
+    structure(&out, kind, def, at, ("tag", Named("Int")), false)
+    add(&out, def.name.text, def, at, Value)
+    structure(&out, instance, def, at, ("id", Named("Int")), true)
+    var params = [Param(label: "_component", passing: ByValue, ty: Named(kind))]
+    for entry in def.members {
+        if entry.kind != Import {
+            continue
+        }
+        let callable = Callable(
+            params: foreign
+                .params(s, entry.node)
+                .map(fn(param) { copied(foreign.param_type(s, param), false) }),
+            result: match foreign.result_type(s, entry.node) {
+                Some(result) => Some(Copied(node: result, closed: false))
+                None => None
+            },
+            row: entry.effects,
+        )
+        let holder = "{kind}{foreign.camel(entry.name.text)}Import"
+        structure(&out, holder, def, named(entry.name), ("call", callable), false)
+        params.push(Param(label: entry.name.text, passing: ByValue, ty: callable))
+    }
+    let made = Function(params, result: Some(Named(instance)), row: [])
+    add(&out, "instantiate", def, at, made)
+    close(&out, def, at, "instance", instance)
+    for member in def.members {
+        match member.kind {
+            Resource => {
+                let place = named(member.name)
+                let name = member.name.text
+                structure(&out, name, def, place, ("handle", Named("Int")), true)
+                close(&out, def, place, "owner", name)
+                for method in member.methods {
+                    wrapped(&out, s, def, method, None)
+                }
+            }
+            Fn => wrapped(&out, s, def, member, Some(instance))
+            _ => {}
+        }
+    }
+}
+
+/// One component function, which takes the instance first unless it is a resource's method.
+fn wrapped(
+    out: inout Generated,
+    s: Syntax,
+    def: Foreign,
+    member: Member,
+    instance: String?,
+) {
+    var params = match instance {
+        Some(name) => [Param(label: "instance", passing: Read, ty: Named(name))]
+        None => []
+    }
+    var unnamed = 0
+    for param in foreign.params(s, member.node) {
+        let label = label_of(s, param, &unnamed)
+        let passing = if foreign.is_read(s, param) { Passing.Read } else { ByValue }
+        params.push(
+            Param(label, passing, ty: copied(foreign.param_type(s, param), false)),
+        )
+    }
+    let result = match foreign.result_type(s, member.node) {
+        Some(ty) => Some(Copied(node: ty, closed: false))
+        None => None
+    }
+    let made = Function(params, result, row: [])
+    add(&out, member.name.text, def, named(member.name), made)
+}
+
+/// Whether the runtime calls through a binding: its contract holds and every function returns in a
+/// way the boundary carries.
+fn readable_binding(s: Syntax, def: Foreign) -> Bool {
+    if !foreign.wrappable(s, def.node)
+        || def.members.any(fn(member) { member.kind != Fn }) {
+        return false
+    }
+    let resources = resource_clauses(def)
+    def.members.all(fn(member) { crosses(s, member, resources) })
+        && foreign.header_word(def, "affinity").is_some()
+        && foreign.header_word(def, "twin").is_some()
+}
+
+/// The resources a binding's header clauses declare, as their first words in clause order.
+fn resource_clauses(def: Foreign) -> List<foreign.Word> {
+    var found = List<foreign.Word>()
+    for clause in def.clauses {
+        if clause.key.text == "resource" {
+            if let Some(first) = clause.words.get(0) {
+                found.push(first)
+            }
+        }
+    }
+    found
+}
+
+/// Whether every part of one binding function crosses and its result maps.
+fn crosses(s: Syntax, member: Member, resources: List<foreign.Word>) -> Bool {
+    if first_word(member, "symbol").is_none() {
+        return false
+    }
+    let owned = resources.map(fn(word) { word.text })
+    let callback = match foreign.find_clause(member.clauses, "callbacks") {
+        Some(found) if found.words.len() == 5 && found.words[0].text != "none" =>
+            Some(found.words[0].text)
+        _ => None
+    }
+    for param in foreign.params(s, member.node) {
+        let ty = foreign.param_type(s, param)
+        let crosses = if callback.is_some() && foreign.param_name(s, param) == callback {
+            callback_crosses(s, ty)
+        } else {
+            scalar(s, ty) || ["Bytes", "String"].contains(bare_name(s, ty) ?? "")
+                || owned.contains(bare_name(s, ty) ?? "")
+        }
+        if !crosses {
+            return false
+        }
+    }
+    match first_word(member, "returns") {
+        Some("status") |
+            Some("size-or-error") |
+            Some("handle") |
+            Some("nullable-handle") => true
+        Some(_) => {
+            match foreign.result_type(s, member.node) {
+                Some(ty) => scalar(s, Some(ty))
+                None => true
+            }
+        }
+        None => false
+    }
+}
+
+fn scalar(s: Syntax, ty: NodeId?) -> Bool {
+    foreign.is_native_scalar(bare_name(s, ty) ?? "")
+}
+
+fn callback_crosses(s: Syntax, ty: NodeId?) -> Bool {
+    let node = match ty {
+        Some(node) if view.kind(s, node) == FnType => node
+        _ => return false
+    }
+    let (inputs, output) = foreign.fn_parts(s, node)
+    if !inputs.all(fn(input) { scalar(s, Some(input)) }) {
+        return false
+    }
+    match output {
+        Some(result) => is_unit(s, result) || scalar(s, Some(result))
+        None => true
+    }
+}
+
+fn is_unit(s: Syntax, node: NodeId) -> Bool {
+    view.kind(s, node) == TupleType && foreign.type_children(s, node).len() == 0
+}
+
+fn first_word(member: Member, key: String) -> String? {
+    match foreign.find_clause(member.clauses, key) {
+        Some(clause) => match clause.words.get(0) {
+            Some(first) => Some(first.text)
+            None => None
+        }
+        None => None
+    }
+}
+
+fn binding_wrappers(out: inout Generated, s: Syntax, def: Foreign) {
+    let at = named(def.name)
+    let kind = foreign.camel(def.name.text)
+    structure(&out, kind, def, at, ("tag", Named("Int")), false)
+    add(&out, def.name.text, def, at, Value)
+    for word in resource_clauses(def) {
+        let place = (word.start, word.end)
+        structure(&out, word.text, def, place, ("handle", Named("Int")), true)
+        close(&out, def, place, "owner", word.text)
+    }
+    for member in def.members {
+        native(&out, s, def, member, kind)
+    }
+}
+
+/// One binding function: the binding read first, then each parameter as written, with the row of
+/// the member and of each callback it takes; each callback's holder comes before it.
+fn native(out: inout Generated, s: Syntax, def: Foreign, member: Member, kind: String) {
+    let place = named(member.name)
+    var params = [Param(label: "_binding", passing: Read, ty: Named(kind))]
+    var rows = match member.effects {
+        Some(clause) => effect_paths(s, clause)
+        None => []
+    }
+    var unnamed = 0
+    for param in foreign.params(s, member.node) {
+        let label = label_of(s, param, &unnamed)
+        let ty = foreign.param_type(s, param)
+        if let Some(node) = ty {
+            if view.kind(s, node) == FnType {
+                if let Some(clause) = view.child(s, node, UsesClause) {
+                    rows.extend(effect_paths(s, clause))
+                }
+                let holder = "{kind}{foreign.camel(member.name.text)}Callback"
+                let call = ("call", Copied(node, closed: true))
+                structure(&out, holder, def, place, call, false)
+            }
+        }
+        let passing = if foreign.is_inout(s, param) {
+            Passing.Inout
+        } else if foreign.is_read(s, param) {
+            Read
+        } else {
+            ByValue
+        }
+        params.push(Param(label, passing, ty: copied(ty, true)))
+    }
+    var row = List<String>()
+    for path in rows.sorted() {
+        if row.last() != Some(path) {
+            row.push(path)
+        }
+    }
+    let result = match foreign.result_type(s, member.node) {
+        Some(ty) => Some(Copied(node: ty, closed: false))
+        None => None
+    }
+    add(&out, member.name.text, def, place, Function(params, result, row))
+}
+
+fn effect_paths(s: Syntax, clause: NodeId) -> List<String> {
+    view
+        .children_of(s, clause, EffectPath)
+        .map(fn(path) { view.words(s, path).map(fn(segment) { segment.text }).join(".") })
+}
+
+/// The structs and enums that derive a codec: not a resource or an opaque type, and not one the
+/// checker refuses for an empty or a repeated name.
+fn codecs(s: Syntax, items: Items) -> List<String> {
+    var found = List<String>()
+    for index in 0..items.nodes.len() {
+        let node = items.nodes[index]
+        let derives = match items.kinds[index] {
+            StructDecl => !items.hidden[index] && distinct(field_names(s, node))
+            EnumDecl => !items.hidden[index] && cases_distinct(s, node)
+            _ => false
+        }
+        if derives && items.names[index] != "" && distinct(generic_names(s, node)) {
+            found.push(items.names[index])
+        }
+    }
+    found
+}
+
+fn generic_names(s: Syntax, node: NodeId) -> List<String> {
+    let list = match view.child(s, node, GenericParamList) {
+        Some(list) => list
+        None => return []
+    }
+    view
+        .children_of(s, list, GenericParam)
+        .map(
+            fn(param) {
+                let skip = if view.has_token(s, param, Resource) { 1 } else { 0 }
+                first_text(view.words(s, param), skip)
+            },
+        )
+}
+
+fn field_names(s: Syntax, node: NodeId) -> List<String> {
+    view
+        .children_of(s, node, FieldDef)
+        .map(fn(field) { first_text(view.words(s, field), 0) })
+}
+
+/// Whether an enum's variant names are distinct, and so are the labels of each variant that
+/// takes only labeled payloads.
+fn cases_distinct(s: Syntax, node: NodeId) -> Bool {
+    let variants = view.children_of(s, node, VariantDef)
+    if !distinct(variants.map(fn(variant) { first_text(view.words(s, variant), 0) })) {
+        return false
+    }
+    variants.all(
+        fn(variant) {
+            let positional = view
+                .children(s, variant)
+                .any(
+                    fn(part) {
+                        match view.kind(s, part) {
+                            PathType | TupleType | FnType | OptionalType | ErrorTree =>
+                                true
+                            _ => false
+                        }
+                    },
+                )
+            positional || distinct(field_names(s, variant))
+        },
+    )
+}
+
+fn first_text(words: List<Word>, at: Int) -> String {
+    match words.get(at) {
+        Some(word) => word.text
+        None => ""
+    }
+}
+
+/// Whether no name is empty and none repeats another.
+fn distinct(names: List<String>) -> Bool {
+    for index in 0..names.len() {
+        if names[index] == "" || names[0..index].contains(names[index]) {
+            return false
+        }
+    }
+    true
+}

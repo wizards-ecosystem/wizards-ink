@@ -1,0 +1,35 @@
+import calc
+import faults
+import faults.MeterError
+
+binding meter from "libmeter" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin calc
+    error MeterError
+
+    fn add(calc: Int, from_code: Int) -> Int
+        symbol "meter_add"
+        returns value
+        callbacks none
+        reentrancy none
+
+    fn half(faults: Int) -> Result<Int, MeterError>
+        symbol "meter_half"
+        returns size-or-error
+        callbacks none
+        reentrancy none
+}
+
+fn main() uses io {
+    print("{meter.add(calc: 40, from_code: 2)}")
+    match meter.half(faults: 84) {
+        Ok(value) => print("{value}")
+        Err(_) => print("refused")
+    }
+}
+
+pub fn native_twin<T>(value: T) -> Bool {
+    false
+}

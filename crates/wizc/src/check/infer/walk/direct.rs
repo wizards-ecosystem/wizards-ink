@@ -65,7 +65,7 @@ impl<'input> Walk<'input> {
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
             {
                 if update {
-                    match checker.resolve_call_name(&name)? {
+                    match checker.resolve_call_name(callee, &name)? {
                         Resolved::StructType(id) => {
                             walk.struct_call(expr, id, args, span, expected)?;
                         }
@@ -82,7 +82,7 @@ impl<'input> Walk<'input> {
                     span,
                     expected,
                 };
-                let Some(call) = walk.named_call(checker, name, call)? else {
+                let Some(call) = walk.named_call(checker, callee, name, call)? else {
                     return Ok(());
                 };
                 call.args
@@ -162,6 +162,7 @@ impl<'input> Walk<'input> {
     fn named_call(
         &mut self,
         checker: &mut Checker<'input>,
+        callee: ExprId,
         name: String,
         call: DirectCall,
     ) -> CheckResult<Option<DirectCall>> {
@@ -170,18 +171,18 @@ impl<'input> Walk<'input> {
             args,
             span,
             expected,
-        }) = self.receiverless_requirement_call(checker, &name, call)?
+        }) = self.receiverless_requirement_call(checker, callee, &name, call)?
         else {
             return Ok(None);
         };
         if !checker.const_mode
             && checker.requirement_called(&name, &args)?
-            && !checker.binds_local(&name)?
+            && (checker.ast.is_scoped(callee) || !checker.binds_local(&name)?)
         {
             self.overload(expr, name, args, span, expected)?;
             return Ok(None);
         }
-        match checker.resolve_call_name(&name)? {
+        match checker.resolve_call_name(callee, &name)? {
             Resolved::Value(NameRes::Fn(id), _) => {
                 if checker.const_mode {
                     self.result(checker.const_call_error(span)?)?;
@@ -322,10 +323,11 @@ impl<'input> Walk<'input> {
     fn receiverless_requirement_call(
         &mut self,
         checker: &mut Checker<'input>,
+        callee: ExprId,
         name: &str,
         call: DirectCall,
     ) -> CheckResult<Option<DirectCall>> {
-        if checker.const_mode || checker.binds_local(name)? {
+        if checker.const_mode || (!checker.ast.is_scoped(callee) && checker.binds_local(name)?) {
             return Ok(Some(call));
         }
         let found = checker.receiverless_requirements(name)?;

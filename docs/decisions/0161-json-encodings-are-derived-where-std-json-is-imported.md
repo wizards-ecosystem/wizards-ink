@@ -5,6 +5,7 @@
 - Amends: [ADR-0027](0027-serialization.md), its rule that derivation is structural and
   automatic, and [ADR-0159](0159-json-preserves-optional-states.md), its private codec
   derivation
+- Amended by: [ADR-0229](0229-generated-wrappers-are-trees-with-names-no-program-can-write.md) (a codec is built as tree nodes, never as text)
 
 ## Problem
 

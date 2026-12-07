@@ -16,11 +16,15 @@ struct Names<'budget> {
 
 impl Names<'_> {
     fn module(&mut self, module: &ast::Module) -> Result<(), CompilerError> {
-        for item in module.written_items() {
+        for item in module.source_items() {
             self.budget.work(1)?;
             self.item(item)?;
         }
-        for pat in &module.pats {
+        // A generated binder is spelled so no program can write it, or copies a name checked where it is written.
+        let written = module
+            .generated
+            .map_or(module.pats.len(), |generated| generated.pats as usize);
+        for pat in module.pats.iter().take(written) {
             self.budget.work(1)?;
             self.binder(pat)?;
         }

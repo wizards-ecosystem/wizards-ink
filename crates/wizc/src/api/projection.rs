@@ -104,7 +104,11 @@ impl<'session, 'request> Projection<'session, 'request> {
                 .at(meter, offset)
                 .map(|item| item.map(ExprId));
         }
-        let item = narrowest_at(meter, module.exprs.iter().map(|expr| expr.span), offset)?;
+        let item = narrowest_at(
+            meter,
+            module.written_exprs().iter().map(|expr| expr.span),
+            offset,
+        )?;
         Ok(item.map(ExprId))
     }
 
@@ -140,7 +144,11 @@ impl<'session, 'request> Projection<'session, 'request> {
                 .at(meter, offset)
                 .map(|item| item.map(ast::PatId));
         }
-        let item = narrowest_at(meter, module.pats.iter().map(|pat| pat.span), offset)?;
+        let item = narrowest_at(
+            meter,
+            module.written_pats().iter().map(|pat| pat.span),
+            offset,
+        )?;
         Ok(item.map(ast::PatId))
     }
 
@@ -149,7 +157,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let module = &self.view.modules[index].lowered.module;
         let tables = &self.view.checked.module_tables[index];
         let mut best: Option<(ExprId, u32)> = None;
-        for (item, expr) in module.exprs.iter().enumerate() {
+        for (item, expr) in module.written_exprs().iter().enumerate() {
             meter.work(1)?;
             let named = match &expr.kind {
                 ast::ExprKind::Call { callee, .. } => module.expr(*callee).span,
@@ -187,7 +195,7 @@ impl<'session, 'request> Projection<'session, 'request> {
         let module = &self.view.modules[index].lowered.module;
         let tables = &self.view.checked.module_tables[index];
         let mut best: Option<(ExprId, ExprId, u32)> = None;
-        for (item, expr) in module.exprs.iter().enumerate() {
+        for (item, expr) in module.written_exprs().iter().enumerate() {
             meter.work(1)?;
             let ast::ExprKind::MethodCall { base, name, .. } = &expr.kind else {
                 continue;

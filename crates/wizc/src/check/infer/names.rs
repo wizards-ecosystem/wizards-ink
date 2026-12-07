@@ -14,8 +14,12 @@ pub(super) enum FirstLabel<'args> {
 }
 
 impl Checker<'_> {
-    pub(super) fn resolve_name(&mut self, name: &str) -> CheckResult<Resolved> {
-        if let Some(local) = self.resolve_local_name(name)? {
+    /// What the name expression `expr`, spelled `name`, stands for: a local first, unless the compiler wrote it to resolve in the module's scope.
+    pub(super) fn resolve_name(&mut self, expr: ast::ExprId, name: &str) -> CheckResult<Resolved> {
+        if self.ast.is_prelude(expr) {
+            return self.resolve_prelude_name(name);
+        }
+        if let Some(local) = self.resolve_local_at(expr, name)? {
             return Ok(local);
         }
         self.resolve_nonlocal_name(name)
@@ -23,10 +27,11 @@ impl Checker<'_> {
 
     pub(super) fn resolve_field_base_name(
         &mut self,
+        expr: ast::ExprId,
         name: &str,
         member: &str,
     ) -> CheckResult<Resolved> {
-        if let Some(local) = self.resolve_local_name(name)? {
+        if let Some(local) = self.resolve_local_at(expr, name)? {
             return Ok(local);
         }
         if let Some(lookups) = self.lookup_dependencies {
@@ -46,9 +51,13 @@ impl Checker<'_> {
         self.resolve_nonlocal_name(name)
     }
 
-    pub(super) fn resolve_call_name(&mut self, name: &str) -> CheckResult<Resolved> {
+    pub(super) fn resolve_call_name(
+        &mut self,
+        expr: ast::ExprId,
+        name: &str,
+    ) -> CheckResult<Resolved> {
         let bounds = self.obligations.len();
-        let resolved = self.resolve_name(name)?;
+        let resolved = self.resolve_name(expr, name)?;
         self.obligations
             .discard_lookup_bounds(bounds, self.budget)?;
         Ok(resolved)
@@ -203,7 +212,10 @@ impl Checker<'_> {
         })
     }
 
-    fn resolve_local_name(&mut self, name: &str) -> CheckResult<Option<Resolved>> {
+    fn resolve_local_at(&mut self, expr: ast::ExprId, name: &str) -> CheckResult<Option<Resolved>> {
+        if self.ast.is_scoped(expr) {
+            return Ok(None);
+        }
         if let Some(marked) = self.resolve_marked_local(name)? {
             return Ok(Some(marked));
         }
@@ -238,20 +250,8 @@ impl Checker<'_> {
                 _ => Resolved::BareVariants(variants),
             });
         }
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(def) = world.prelude_values.get(name) {
-            self.budget.lookup(name.len() as u64)?;
-            if world.prelude_fns.contains_key(name)
-                && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
-            {
-                return Ok(Resolved::Ambiguous);
-            }
-            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
-        }
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(set) = world.prelude_fns.get(name) {
-            let value = materialize::copy_function_value(self.budget, set)?;
-            return self.value_def_to_resolved(value);
+        if let Some(resolved) = self.prelude_value(name)? {
+            return Ok(resolved);
         }
         self.budget.lookup(name.len() as u64)?;
         if let Some(def) = module.types.get(name) {
@@ -264,6 +264,37 @@ impl Checker<'_> {
         Ok(world
             .prelude_enum(name)
             .map_or(Resolved::Unknown, Resolved::EnumType))
+    }
+
+    /// A name the compiler wrote to reach the prelude: a primitive or a prelude variant, never a module item.
+    fn resolve_prelude_name(&mut self, name: &str) -> CheckResult<Resolved> {
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(&ValueDef::Variant(enumeration, index)) = self.world.prelude_values.get(name) {
+            return Ok(Resolved::BareVariants(vec![(enumeration, index)]));
+        }
+        Ok(self.prelude_value(name)?.unwrap_or(Resolved::Unknown))
+    }
+
+    fn prelude_value(&mut self, name: &str) -> CheckResult<Option<Resolved>> {
+        let world = self.world;
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = world.prelude_values.get(name) {
+            self.budget.lookup(name.len() as u64)?;
+            if world.prelude_fns.contains_key(name)
+                && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
+            {
+                return Ok(Some(Resolved::Ambiguous));
+            }
+            return self
+                .value_def_to_resolved(materialize::copy_value_def(self.budget, def)?)
+                .map(Some);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(set) = world.prelude_fns.get(name) {
+            let value = materialize::copy_function_value(self.budget, set)?;
+            return self.value_def_to_resolved(value).map(Some);
+        }
+        Ok(None)
     }
 
     fn first_labels(&self, ids: Vec<FnId>, name: &str) -> CheckResult<Vec<&str>> {

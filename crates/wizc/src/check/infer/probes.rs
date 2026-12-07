@@ -15,6 +15,7 @@ use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
+use super::Declared;
 use super::obligations::{self, Obligations, Phase};
 use super::recovery::Recovered;
 
@@ -22,7 +23,7 @@ use super::recovery::Recovered;
 pub(super) struct Probes {
     candidate: Option<CandidateProbe>,
     recovered_inputs: Journal<HashMap<ExprId, bool>>,
-    recovered_binding_uses: Journal<HashSet<Span>>,
+    recovered_binding_uses: Journal<HashSet<Declared>>,
     observed_uses: Append<(usize, usize)>,
 }
 
@@ -180,7 +181,7 @@ impl Probes {
 
     pub(super) fn recovered_use(
         &self,
-        declaration: Span,
+        declaration: Declared,
         budget: &dyn Budget,
     ) -> Result<bool, CompilerError> {
         budget.lookup(0)?;

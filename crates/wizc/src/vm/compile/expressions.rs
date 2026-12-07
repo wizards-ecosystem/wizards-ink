@@ -1,15 +1,14 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, UnOp};
+use crate::ast::{self, BinOp, ExprId, ExprKind, Site, UnOp};
 use crate::check::types::{ModuleId, Ty};
 use crate::check::{CallTarget, CaptureSource, IndexKind};
 use crate::numeric::NumOp;
-use crate::span::Span;
 use crate::vm::code::{
     Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupDrop, CleanupPlan, FailureProbePhase,
     FailureSiteKind, Mode as OperandMode, Numeric, Op, Operand, OwnershipClass, Proj, Reg, Root,
 };
 
 use super::values::Chain;
-use super::{Compiler, moved_or_copied};
+use super::{At, Compiler, moved_or_copied};
 
 impl Compiler<'_> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
@@ -21,19 +20,19 @@ impl Compiler<'_> {
         if let Some(operands) = diverging {
             return self.diverging_operands(expr, operands, dst);
         }
-        let span = self.ast(module).expr(expr).span;
+        let at = self.at_expr(expr);
         let kind = self.ast(module).expr(expr).kind.clone();
         match kind {
             ExprKind::Missing(_) => unreachable!("missing expressions never survive checking"),
-            ExprKind::Int(value) => self.emit_int(dst, value, self.expr_ty(expr), span),
-            ExprKind::Float(value) => self.emit_float(dst, value, self.expr_ty(expr), span),
+            ExprKind::Int(value) => self.emit_int(dst, value, self.expr_ty(expr), at),
+            ExprKind::Float(value) => self.emit_float(dst, value, self.expr_ty(expr), at),
             ExprKind::Bool(value) => {
-                self.emit(Op::Bool(dst, value), span);
+                self.emit(Op::Bool(dst, value), at);
             }
-            ExprKind::Str(parts) => self.string(parts, dst, span),
-            ExprKind::Name(_) => self.resolved_name(expr, dst, span),
+            ExprKind::Str(parts) => self.string(parts, dst, at),
+            ExprKind::Name(_) => self.resolved_name(expr, dst, at),
             ExprKind::Field { base, optional, .. } => {
-                self.field_expr(expr, base, optional, dst, span);
+                self.field_expr(expr, base, optional, dst, at);
             }
             ExprKind::MethodCall {
                 base,
@@ -41,41 +40,41 @@ impl Compiler<'_> {
                 optional,
                 ..
             } => {
-                self.method_call_expr(expr, base, args, optional, dst, span);
+                self.method_call_expr(expr, base, args, optional, dst, at);
             }
-            ExprKind::Call { callee, args, .. } => self.call_expr(expr, callee, args, dst, span),
-            ExprKind::Index { base, index } => self.index_expr(expr, base, index, dst, span),
+            ExprKind::Call { callee, args, .. } => self.call_expr(expr, callee, args, dst, at),
+            ExprKind::Index { base, index } => self.index_expr(expr, base, index, dst, at),
             ExprKind::Range {
                 start,
                 end,
                 inclusive,
-            } => self.range_expr(start, end, inclusive, dst, span),
-            ExprKind::Unary { op, operand } => self.unary_expr(op, operand, dst, span),
-            ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, span),
-            ExprKind::Chain { operands, ops } => self.chain_expr(operands, ops, dst, span),
+            } => self.range_expr(start, end, inclusive, dst, at),
+            ExprKind::Unary { op, operand } => self.unary_expr(op, operand, dst, at),
+            ExprKind::Binary { op, lhs, rhs } => self.binary(op, lhs, rhs, dst, at),
+            ExprKind::Chain { operands, ops } => self.chain_expr(operands, ops, dst, at),
             ExprKind::If {
                 condition,
                 then_branch,
                 else_branch,
-            } => self.if_expr(condition, then_branch, else_branch, dst, span),
+            } => self.if_expr(condition, then_branch, else_branch, dst, at),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
                 let mark = self.mark();
                 self.after_temp(scrutinee, move |this, value| {
-                    this.match_arms(arms.into_iter(), value, dst, span, Vec::new(), mark);
+                    this.match_arms(arms.into_iter(), value, dst, at, Vec::new(), mark);
                 });
             }
-            ExprKind::Block(block) => self.block_expr(expr, block, dst, span),
-            ExprKind::Closure { .. } => self.closure_expr(expr, dst, span),
-            ExprKind::Hole => self.hole_expr(expr, span),
-            ExprKind::Spawn(thunk) => self.spawn_expr(thunk, dst, span),
+            ExprKind::Block(block) => self.block_expr(expr, block, dst, at),
+            ExprKind::Closure { .. } => self.closure_expr(expr, dst, at),
+            ExprKind::Hole => self.hole_expr(expr, at),
+            ExprKind::Spawn(thunk) => self.spawn_expr(thunk, dst, at),
             ExprKind::Supervise { policy, thunk } => {
-                self.supervise_expr(policy, thunk, dst, span);
+                self.supervise_expr(policy, thunk, dst, at);
             }
-            ExprKind::Scope { body, .. } => self.scope_expr(expr, body, dst, span),
+            ExprKind::Scope { body, .. } => self.scope_expr(expr, body, dst, at),
             ExprKind::Break => {
-                let jump = self.leave_loop_scopes(span);
+                let jump = self.leave_loop_scopes(Site::Expr(expr));
                 self.frame_mut()
                     .loops
                     .last_mut()
@@ -84,7 +83,7 @@ impl Compiler<'_> {
                     .push(jump);
             }
             ExprKind::Continue => {
-                let jump = self.leave_loop_scopes(span);
+                let jump = self.leave_loop_scopes(Site::Expr(expr));
                 self.frame_mut()
                     .loops
                     .last_mut()
@@ -92,21 +91,21 @@ impl Compiler<'_> {
                     .continues
                     .push(jump);
             }
-            ExprKind::Return(value) => self.return_expr(value, span),
-            ExprKind::Try(inner) => self.try_expr(expr, inner, dst, span),
+            ExprKind::Return(value) => self.return_expr(expr, value, at),
+            ExprKind::Try(inner) => self.try_expr(expr, inner, dst, at),
             ExprKind::Tuple(elements) if elements.is_empty() => {
-                self.emit(Op::Unit(dst), span);
+                self.emit(Op::Unit(dst), at);
             }
             ExprKind::List(elements) | ExprKind::Tuple(elements) => {
-                self.sequence_expr(expr, elements, dst, span);
+                self.sequence_expr(expr, elements, dst, at);
             }
-            ExprKind::MapLit(entries) => self.map_literal(expr, entries, dst, span),
+            ExprKind::MapLit(entries) => self.map_literal(expr, entries, dst, at),
         }
     }
 
     fn diverging_operands(&mut self, expr: ExprId, operands: Vec<ExprId>, dst: Reg) {
-        let span = self.expr_span(expr);
-        self.end_diverging(dst, span, true);
+        let at = self.at_expr(expr);
+        self.end_diverging(dst, at, true);
         for operand in operands.into_iter().rev() {
             let reg = self.frame_tables().linear_temp(operand).unwrap_or(dst);
             self.schedule_expr(operand, reg);
@@ -147,19 +146,19 @@ impl Compiler<'_> {
         }
     }
 
-    fn field_expr(&mut self, expr: ExprId, base: ExprId, optional: bool, dst: Reg, span: Span) {
+    fn field_expr(&mut self, expr: ExprId, base: ExprId, optional: bool, dst: Reg, at: At) {
         let module = self.module();
         if self.tables(module).name_resolutions.contains_key(&expr) {
-            return self.resolved_name(expr, dst, span);
+            return self.resolved_name(expr, dst, at);
         }
         if !optional && self.binding_place(expr) {
             let mode = self.source_mode(expr);
             self.place_of(
                 expr,
                 Box::new(move |this, (root, path)| {
-                    let load = this.emit(Op::Load(dst, Operand::at(root, path, mode)), span);
+                    let load = this.emit(Op::Load(dst, Operand::at(root, path, mode)), at);
                     this.note_expr_block_field(load, expr);
-                    this.complete_expr(expr, dst, span, false);
+                    this.complete_expr(expr, dst, Site::Expr(expr), false);
                 }),
             );
             return;
@@ -168,17 +167,17 @@ impl Compiler<'_> {
         self.after_read(base, move |this, base_reg| {
             let index = this.tables(module).field_resolutions[&expr];
             if !optional {
-                let load = this.emit_field(dst, base_reg, OperandMode::Copy, index, span);
+                let load = this.emit_field(dst, base_reg, OperandMode::Copy, index, at);
                 this.note_expr_block_field(load, expr);
-                this.complete_expr(expr, dst, span, false);
+                this.complete_expr(expr, dst, Site::Expr(expr), false);
                 this.release(mark);
                 return;
             }
-            let to_none = this.jump_unless_some(base_reg, span);
-            let payload = this.borrow_payload(base_reg, span);
-            this.emit_field(dst, payload, OperandMode::Copy, index, span);
-            this.join_optional(expr, dst, to_none, span);
-            this.complete_expr(expr, dst, span, false);
+            let to_none = this.jump_unless_some(base_reg, at);
+            let payload = this.borrow_payload(base_reg, at);
+            this.emit_field(dst, payload, OperandMode::Copy, index, at);
+            this.join_optional(expr, dst, to_none, at);
+            this.complete_expr(expr, dst, Site::Expr(expr), false);
             this.release(mark);
         });
     }
@@ -190,7 +189,7 @@ impl Compiler<'_> {
         args: Vec<ast::Arg>,
         optional: bool,
         dst: Reg,
-        span: Span,
+        at: At,
     ) {
         let module = self.module();
         let target = self
@@ -199,20 +198,13 @@ impl Compiler<'_> {
             .get(&expr)
             .map(|resolution| resolution.target);
         if matches!(target, Some(CallTarget::Value)) {
-            self.call_field_value(expr, base, args, optional, dst, span);
+            self.call_field_value(expr, base, args, optional, dst, at);
         } else {
-            self.call(expr, Some(base), args, optional, dst, span);
+            self.call(expr, Some(base), args, optional, dst, at);
         }
     }
 
-    fn call_expr(
-        &mut self,
-        expr: ExprId,
-        callee: ExprId,
-        args: Vec<ast::Arg>,
-        dst: Reg,
-        span: Span,
-    ) {
+    fn call_expr(&mut self, expr: ExprId, callee: ExprId, args: Vec<ast::Arg>, dst: Reg, at: At) {
         let module = self.module();
         let target = self
             .tables(module)
@@ -220,7 +212,7 @@ impl Compiler<'_> {
             .get(&expr)
             .map(|resolution| resolution.target);
         if let Some(CallTarget::Value) = target {
-            return self.call_value(expr, callee, args, dst, span);
+            return self.call_value(expr, callee, args, dst, at);
         }
         // `a.f(b)` parses as a call of a field expression; the checker says which is the receiver.
         let receiver = match &self.ast(module).expr(callee).kind {
@@ -231,10 +223,10 @@ impl Compiler<'_> {
             }
             _ => None,
         };
-        self.call(expr, receiver, args, false, dst, span);
+        self.call(expr, receiver, args, false, dst, at);
     }
 
-    fn index_expr(&mut self, expr: ExprId, base: ExprId, index: ExprId, dst: Reg, span: Span) {
+    fn index_expr(&mut self, expr: ExprId, base: ExprId, index: ExprId, dst: Reg, at: At) {
         let module = self.module();
         let mark = self.mark();
         let kind = self.tables(module).index_kind[&expr];
@@ -248,30 +240,30 @@ impl Compiler<'_> {
                 let path = this.intern_path(vec![projection]);
                 this.emit(
                     Op::ReadPath(dst, Operand::at(Root::Local(base), path, OperandMode::Copy)),
-                    span,
+                    at,
                 );
-                this.complete_expr(expr, dst, span, false);
+                this.complete_expr(expr, dst, Site::Expr(expr), false);
                 this.release(mark);
             });
         });
     }
 
-    fn range_expr(&mut self, start: ExprId, end: ExprId, inclusive: bool, dst: Reg, span: Span) {
+    fn range_expr(&mut self, start: ExprId, end: ExprId, inclusive: bool, dst: Reg, at: At) {
         let mark = self.mark();
         let fields = self.temps(3);
         self.after_expr(start, fields, move |this| {
             this.after_expr(end, fields + 1, move |this| {
-                this.emit(Op::Bool(fields + 2, inclusive), span);
+                this.emit(Op::Bool(fields + 2, inclusive), at);
                 this.emit(
                     Op::Call(dst, Callee::Struct(this.checked.world.range), fields, 3, 0),
-                    span,
+                    at,
                 );
                 this.release(mark);
             });
         });
     }
 
-    fn unary_expr(&mut self, op: UnOp, operand: ExprId, dst: Reg, span: Span) {
+    fn unary_expr(&mut self, op: UnOp, operand: ExprId, dst: Reg, at: At) {
         let mark = self.mark();
         self.after_temp(operand, move |this, src| {
             let numeric = match op {
@@ -292,12 +284,12 @@ impl Compiler<'_> {
                 (UnOp::Not, _) => Op::Not(dst, src),
                 (UnOp::BitNot, _) => unreachable!("`~` is a numeric operator"),
             };
-            this.emit(op, span);
+            this.emit(op, at);
             this.release(mark);
         });
     }
 
-    fn chain_expr(&mut self, operands: Vec<ExprId>, ops: Vec<BinOp>, dst: Reg, span: Span) {
+    fn chain_expr(&mut self, operands: Vec<ExprId>, ops: Vec<BinOp>, dst: Reg, at: At) {
         let mark = self.mark();
         let chain = Chain {
             operands,
@@ -305,7 +297,7 @@ impl Compiler<'_> {
             exits: Vec::new(),
             dst,
             mark,
-            span,
+            at,
         };
         self.chain(chain, None, 0);
     }
@@ -316,14 +308,14 @@ impl Compiler<'_> {
         then_branch: ExprId,
         else_branch: Option<ExprId>,
         dst: Reg,
-        span: Span,
+        at: At,
     ) {
         let mark = self.mark();
         self.after_temp(condition, move |this, condition_reg| {
             this.release(mark);
-            let jump_else = this.emit(Op::JumpIfFalse(condition_reg, 0), span);
+            let jump_else = this.emit(Op::JumpIfFalse(condition_reg, 0), at);
             this.after_expr(then_branch, dst, move |this| {
-                let jump_end = this.emit(Op::Jump(0), span);
+                let jump_end = this.emit(Op::Jump(0), at);
                 let else_at = this.here();
                 this.patch(jump_else, else_at);
                 this.defer(move |this| {
@@ -333,27 +325,28 @@ impl Compiler<'_> {
                 match else_branch {
                     Some(other) => this.schedule_expr(other, dst),
                     None => {
-                        this.emit(Op::Unit(dst), span);
+                        this.emit(Op::Unit(dst), at);
                     }
                 }
             });
         });
     }
 
-    fn block_expr(&mut self, expr: ExprId, block: ast::Block, dst: Reg, span: Span) {
-        self.defer(move |this| this.complete_expr(expr, dst, span, false));
+    fn block_expr(&mut self, expr: ExprId, block: ast::Block, dst: Reg, at: At) {
+        self.defer(move |this| this.complete_expr(expr, dst, Site::Expr(expr), false));
         match block.tail {
             Some(tail) => self.schedule_expr(tail, dst),
             None => self.defer(move |this| {
-                this.emit(Op::Unit(dst), span);
+                this.emit(Op::Unit(dst), at);
             }),
         }
-        for statement in block.statements.into_iter().rev() {
-            self.defer(move |this| this.statement(statement));
+        for (index, statement) in block.statements.into_iter().enumerate().rev() {
+            let site = Site::Stmt(expr, index as u32);
+            self.defer(move |this| this.statement(site, statement));
         }
     }
 
-    fn closure_expr(&mut self, expr: ExprId, dst: Reg, span: Span) {
+    fn closure_expr(&mut self, expr: ExprId, dst: Reg, at: At) {
         let module = self.module();
         let body = self.closure_body(module, expr);
         let info = self.tables(module).closures.get(&expr);
@@ -418,30 +411,30 @@ impl Compiler<'_> {
             })
             .collect();
         let captures = self.program.push_captures(sources);
-        self.emit(Op::Closure(dst, body, captures), span);
+        self.emit(Op::Closure(dst, body, captures), at);
     }
 
-    fn hole_expr(&mut self, expr: ExprId, span: Span) {
+    fn hole_expr(&mut self, expr: ExprId, at: At) {
         let module = self.module();
         let text = crate::interp::eval::hole_message(self.checked.tables(module), expr);
         let pool = self.program.intern_string(&text);
         let reg = self.temp();
-        self.emit(Op::Str(reg, pool), span);
-        self.emit(Op::Panic(reg), span);
+        self.emit(Op::Str(reg, pool), at);
+        self.emit(Op::Panic(reg), at);
     }
 
-    fn spawn_expr(&mut self, thunk: ExprId, dst: Reg, span: Span) {
+    fn spawn_expr(&mut self, thunk: ExprId, dst: Reg, at: At) {
         let mark = self.mark();
         self.after_temp(thunk, move |this, closure| {
-            this.emit_child(Op::Spawn(dst, closure), closure, span);
+            this.emit_child(Op::Spawn(dst, closure), closure, at);
             this.release(mark);
         });
     }
 
-    fn supervise_expr(&mut self, policy: Option<ExprId>, thunk: ExprId, dst: Reg, span: Span) {
+    fn supervise_expr(&mut self, policy: Option<ExprId>, thunk: ExprId, dst: Reg, at: At) {
         let mark = self.mark();
         let run = move |this: &mut Self, closure: Reg, policy: Option<Reg>| {
-            this.emit_child(Op::Supervise(dst, closure, policy), closure, span);
+            this.emit_child(Op::Supervise(dst, closure, policy), closure, at);
             this.release(mark);
         };
         match policy {
@@ -452,7 +445,7 @@ impl Compiler<'_> {
         }
     }
 
-    fn emit_child(&mut self, op: Op, closure: Reg, span: Span) {
+    fn emit_child(&mut self, op: Op, closure: Reg, at: At) {
         if self
             .frame_mut()
             .ownership
@@ -460,17 +453,17 @@ impl Compiler<'_> {
             .is_some_and(|class| class.is_some_and(OwnershipClass::is_linear))
         {
             // A refused child leaves what it took with the closure.
-            let resume = self.scope_plan(span);
+            let resume = self.scope_plan(at.site);
             let mut entries = vec![self.owner(closure)];
             entries.extend(self.program.cleanups[resume as usize].entries.clone());
             let plan = self.intern_plan(CleanupPlan::pending_call(entries, resume));
-            self.emit_planned(op, span, plan);
+            self.emit_planned(op, at, plan);
         } else {
-            self.emit(op, span);
+            self.emit(op, at);
         }
     }
 
-    fn scope_expr(&mut self, expr: ExprId, body: ExprId, dst: Reg, span: Span) {
+    fn scope_expr(&mut self, expr: ExprId, body: ExprId, dst: Reg, at: At) {
         let entry = self
             .frame_tables()
             .pre_call_drops(expr)
@@ -478,43 +471,44 @@ impl Compiler<'_> {
             .flatten()
             .map(|drop| self.owner_drop(drop).slot)
             .collect();
-        self.emit(Op::ScopeEnter, span);
+        self.emit(Op::ScopeEnter, at);
         self.frame_mut().scopes.push(entry);
         self.after_expr(body, dst, move |this| {
             this.frame_mut().scopes.pop();
-            this.emit(Op::ScopeExit, span);
+            this.emit(Op::ScopeExit, at);
         });
     }
 
-    fn leave_loop_scopes(&mut self, span: Span) -> usize {
+    fn leave_loop_scopes(&mut self, site: Site) -> usize {
         let depth = self.frame_mut().loops.last().expect("a loop").scopes;
-        self.leave_scopes(span, depth);
-        self.emit(Op::Jump(0), span)
+        self.leave_scopes(site, depth);
+        let at = self.at(site);
+        self.emit(Op::Jump(0), at)
     }
 
-    fn return_expr(&mut self, value: Option<ExprId>, span: Span) {
+    fn return_expr(&mut self, expr: ExprId, value: Option<ExprId>, at: At) {
         let finish = move |this: &mut Self, reg| {
-            this.leave_scopes(span, 0);
-            this.emit(Op::Return(reg), span);
+            this.leave_scopes(Site::Expr(expr), 0);
+            this.emit(Op::Return(reg), at);
         };
         if let Some(value) = value {
             self.after_temp(value, finish);
         } else {
             let reg = self.temp();
-            self.emit(Op::Unit(reg), span);
+            self.emit(Op::Unit(reg), at);
             finish(self, reg);
         }
     }
 
-    fn try_expr(&mut self, expr: ExprId, inner: ExprId, dst: Reg, span: Span) {
+    fn try_expr(&mut self, expr: ExprId, inner: ExprId, dst: Reg, at: At) {
         let module = self.module();
         let mark = self.mark();
         self.after_temp(inner, move |this, value| {
             let result = this.checked.world.result;
             let is_err = this.temp();
-            this.emit(Op::IsVariant(is_err, value, result, 1), span);
-            let skip = this.emit(Op::JumpIfFalse(is_err, 0), span);
-            let site = this.failure_site(FailureSiteKind::TryPropagation, span);
+            this.emit(Op::IsVariant(is_err, value, result, 1), at);
+            let skip = this.emit(Op::JumpIfFalse(is_err, 0), at);
+            let site = this.failure_site(FailureSiteKind::TryPropagation, at.span);
             this.failure_probe(
                 skip,
                 site,
@@ -523,30 +517,30 @@ impl Compiler<'_> {
                 },
             );
             let returned = if this.tables(module).call_resolutions.contains_key(&expr) {
-                this.convert_error(expr, inner, value, span)
+                this.convert_error(expr, inner, value, at)
             } else {
                 value
             };
-            this.leave_scopes(span, 0);
-            let signal = this.emit(Op::Return(returned), span);
+            this.leave_scopes(Site::Expr(expr), 0);
+            let signal = this.emit(Op::Return(returned), at);
             this.failure_probe(signal, site, FailureProbePhase::Signal);
             let ok_at = this.here();
             this.patch(skip, ok_at);
             let moved = this.frame_tables().linear_expr(expr);
-            this.emit_field(dst, value, moved_or_copied(moved), 0, span);
+            this.emit_field(dst, value, moved_or_copied(moved), 0, at);
             if this.frame_tables().linear_expr(inner) {
                 let plan = this.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                     moved: if moved { vec![vec![0]] } else { Vec::new() },
                     ..this.owner(value)
                 }]));
                 let scratch = this.temp();
-                this.emit(Op::Cleanup(scratch, plan), span);
+                this.emit(Op::Cleanup(scratch, plan), at);
             }
             this.release(mark);
         });
     }
 
-    fn sequence_expr(&mut self, expr: ExprId, elements: Vec<ExprId>, dst: Reg, span: Span) {
+    fn sequence_expr(&mut self, expr: ExprId, elements: Vec<ExprId>, dst: Reg, at: At) {
         let module = self.module();
         let mark = self.mark();
         let tuple = matches!(self.ast(module).expr(expr).kind, ExprKind::Tuple(_));
@@ -556,21 +550,21 @@ impl Compiler<'_> {
             Vec::new(),
             Box::new(move |this, values| {
                 let start = this.temps(count);
-                this.move_all_into(start, values, span);
+                this.move_all_into(start, values, at);
                 this.emit(
                     if tuple {
                         Op::Tuple(dst, start, count)
                     } else {
                         Op::List(dst, start, count)
                     },
-                    span,
+                    at,
                 );
                 this.release(mark);
             }),
         );
     }
 
-    fn map_literal(&mut self, expr: ExprId, entries: Vec<(ExprId, ExprId)>, dst: Reg, span: Span) {
+    fn map_literal(&mut self, expr: ExprId, entries: Vec<(ExprId, ExprId)>, dst: Reg, at: At) {
         let mark = self.mark();
         let count = entries.len() as u32;
         let expressions: Vec<_> = entries
@@ -582,9 +576,9 @@ impl Compiler<'_> {
             Vec::new(),
             Box::new(move |this, values| {
                 let start = this.temps(count * 2);
-                this.move_all_into(start, values, span);
+                this.move_all_into(start, values, at);
                 let cleanup_displaced = this.frame_tables().linear_expr(expr);
-                this.emit(Op::MapLit(dst, start, count, cleanup_displaced), span);
+                this.emit(Op::MapLit(dst, start, count, cleanup_displaced), at);
                 this.release(mark);
             }),
         );

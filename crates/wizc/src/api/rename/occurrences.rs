@@ -217,8 +217,8 @@ impl Session {
                 next_interface += 1;
                 continue;
             }
-            // A derived codec is generated from its declaration and has no reference of its own.
-            if module.is_derived_span(module.ty(ty).span) {
+            // A generated item is built from its declaration and has no reference of its own.
+            if module.is_generated_type(ty) {
                 continue;
             }
             self.collect_type(budget, index, ty, occurrences)?;
@@ -226,7 +226,7 @@ impl Session {
         for pat in 0..module.pats.len() {
             budget.work(1)?;
             let pat = PatId(u32::try_from(pat).map_err(|_| budget.overflow_error())?);
-            if module.is_derived_span(module.pat(pat).span) {
+            if module.is_generated_pat(pat) {
                 continue;
             }
             self.collect_pattern(budget, index, pat, occurrences)?;
@@ -234,7 +234,7 @@ impl Session {
         for expr in 0..module.exprs.len() {
             budget.work(1)?;
             let expr = ExprId(u32::try_from(expr).map_err(|_| budget.overflow_error())?);
-            if module.is_derived_span(module.expr(expr).span) {
+            if module.is_generated_expr(expr) {
                 continue;
             }
             self.collect_expr(budget, index, expr, occurrences)?;

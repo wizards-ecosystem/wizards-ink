@@ -1,6 +1,6 @@
 //! The walk over a checked body and the admission test that the plan passes share.
 
-use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, CompilerError>;
 pub(super) enum Node<'statement> {
     Expr(ExprId),
     Pat(ast::PatId),
-    Stmt(&'statement ast::Stmt),
+    Stmt(Site, &'statement ast::Stmt),
 }
 
 retire::scalars!(Node<'_>);
@@ -84,7 +84,9 @@ pub(super) fn walk<'ast>(
                 continue;
             }
             match node {
-                Node::Stmt(statement) => push_statement_children(budget, &mut pending, statement)?,
+                Node::Stmt(_, statement) => {
+                    push_statement_children(budget, &mut pending, statement)?;
+                }
                 Node::Pat(pat) => push_pat_children(budget, ast, &mut pending, pat)?,
                 Node::Expr(expr) => push_expr_children(budget, ast, &mut pending, expr)?,
             }
@@ -226,9 +228,9 @@ fn push_expr_children<'ast>(
     budget: &dyn Budget,
     ast: &'ast ast::Module,
     pending: &mut TransferredVec<Node<'ast>>,
-    expr: ExprId,
+    id: ExprId,
 ) -> Result<()> {
-    let Some(expr) = ast.exprs.get(expr.0 as usize) else {
+    let Some(expr) = ast.exprs.get(id.0 as usize) else {
         return Ok(());
     };
     match &expr.kind {
@@ -311,20 +313,33 @@ fn push_expr_children<'ast>(
         ExprKind::Match {
             scrutinee, arms, ..
         } => push_match_children(budget, pending, *scrutinee, arms)?,
-        ExprKind::Block(block) => {
-            if let Some(tail) = block.tail {
-                push(budget, pending, Node::Expr(tail))?;
-            }
-            for statement in block.statements.iter().rev() {
-                push(budget, pending, Node::Stmt(statement))?;
-            }
-        }
+        ExprKind::Block(block) => push_block_children(budget, pending, id, block)?,
         ExprKind::MapLit(items) => {
             for (key, value) in items.iter().rev() {
                 push(budget, pending, Node::Expr(*value))?;
                 push(budget, pending, Node::Expr(*key))?;
             }
         }
+    }
+    Ok(())
+}
+
+fn push_block_children<'ast>(
+    budget: &dyn Budget,
+    pending: &mut TransferredVec<Node<'ast>>,
+    id: ExprId,
+    block: &'ast ast::Block,
+) -> Result<()> {
+    if let Some(tail) = block.tail {
+        push(budget, pending, Node::Expr(tail))?;
+    }
+    for (index, statement) in block.statements.iter().enumerate().rev() {
+        let index = u32::try_from(index).map_err(|_| budget.overflow_error())?;
+        push(
+            budget,
+            pending,
+            Node::Stmt(Site::Stmt(id, index), statement),
+        )?;
     }
     Ok(())
 }

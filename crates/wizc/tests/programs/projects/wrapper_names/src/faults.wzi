@@ -1,0 +1,7 @@
+pub enum MeterError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> MeterError {
+    MeterError.Failed(code)
+}

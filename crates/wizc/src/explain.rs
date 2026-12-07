@@ -2734,20 +2734,12 @@ its `twin`. Each must be letters, digits and `_`, starting with a letter or
 type. The types are the declaration's own (`cells` gives `Cells`), a
 component's instance (`CellsInstance`), each resource, and one per member that
 takes or imports a function (`on_tick` gives `CellsOnTickCallback`, or
-`...Import` in a component); no two may be the same. Rename the word.
+`...Import` in a component); no two may be the same. A parameter may not be
+spelled like the receiver its wrapper takes first, since a call may label both:
+`_binding` in a binding function, `instance` in a component function, and an
+import may not be `_component`. Rename the word.
 
 See docs/decisions/0195-a-native-binding-is-a-contract-called-through-a-closed-shape-table.md.",
-    ),
-    (
-        "generated-source",
-        "\
-The source the compiler writes for this declaration did not read back, or could
-not be written with the declaration's names.
-
-This is a defect in the compiler, not in the program: every word the compiler
-splices into the source it writes is checked first. The declaration's wrappers
-or codecs are left out, so the program is refused. Please report it with the
-declaration.",
     ),
     (
         "reserved-word",

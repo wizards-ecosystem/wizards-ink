@@ -11,6 +11,9 @@
   [concurrency.md](../design/concurrency.md#preemption-fuel-not-signals)),
   [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
   (typed register verification is required before the Wizzy compiler is the compiler of record),
+  [ADR-0229](0229-generated-wrappers-are-trees-with-names-no-program-can-write.md) (format version 4,
+  one past the version it replaced: a module's location is its path and source, with no table
+  mapping generated text to a declaration),
   [ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) (the second Revisit-if is answered; an image never authorizes its own launch)
 - Amended 2026-11-30 (format version 3): each cleanup owner records whether its type can hold a
   resource, and the ownership class `resource` tells such a linear value from one whose type cannot

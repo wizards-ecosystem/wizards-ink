@@ -144,7 +144,7 @@ const DECLARATION: &str = r#"
 component formatter from "formatter.wasm" {
     world "wizzy:plugin/formatter"
     import log(line: String) uses io
-    fn echo(instance: String) -> String
+    fn echo(text: String) -> String
     fn echo_bytes(data: Bytes) -> Bytes
     fn sum(items: List<Uint32>) -> Uint64
     fn half(value: Option<Int32>) -> Option<Int32>

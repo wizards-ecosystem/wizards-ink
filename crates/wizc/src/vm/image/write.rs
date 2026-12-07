@@ -166,16 +166,9 @@ fn image_with(
     writer.foreign(program);
     writer.part = "locations";
     let locations: Vec<_> = program.locations.parts().collect();
-    writer.seq(&locations, |writer, (path, source, shown)| {
+    writer.seq(&locations, |writer, (path, source)| {
         writer.str(path);
         writer.str(source);
-        writer.option(shown.text_start().as_ref(), |writer, start| {
-            writer.u32(*start);
-        });
-        writer.seq(shown.blocks(), |writer, (block, named)| {
-            writer.span(*block);
-            writer.option(named.as_ref(), |writer, named| writer.span(*named));
-        });
     });
     if writer.bytes.len() > MAX_IMAGE_BYTES {
         return Err(ImageError::Unrepresentable(

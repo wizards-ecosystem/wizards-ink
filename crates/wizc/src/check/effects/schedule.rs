@@ -1,11 +1,10 @@
-use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{FnId, Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
-use crate::span::Span;
 
 use super::solver::retire_effects;
 use super::walker::{Position, Walk};
@@ -13,9 +12,9 @@ use super::{BehaviorFacet, FnEffects};
 
 enum Step<'statement> {
     Expr(ExprId, Position),
-    Stmt(&'statement ast::Stmt),
+    Stmt(Site, &'statement ast::Stmt),
     Pattern(ast::PatId),
-    Abandon(Span),
+    Abandon(Site),
     /// An assignment target and, when the source pairs them, the value that reaches it.
     Assign(ExprId, Option<ExprId>),
     Structural(ExprId, Position),
@@ -119,9 +118,11 @@ impl<'budget> Walk<'budget> {
             let Some(step) = step else { break };
             match step {
                 Step::Expr(expr, position) => self.schedule_expr(expr, position, &mut pending)?,
-                Step::Stmt(statement) => self.schedule_statement(statement, &mut pending)?,
+                Step::Stmt(site, statement) => {
+                    self.schedule_statement(site, statement, &mut pending)?;
+                }
                 Step::Pattern(pat) => self.schedule_pattern(pat, &mut pending)?,
-                Step::Abandon(span) => self.abandon(span)?,
+                Step::Abandon(site) => self.abandon(site)?,
                 Step::Assign(target, value) => self.schedule_assign(target, value, &mut pending)?,
                 Step::Structural(expr, position) => self.place_structural_fn(expr, position)?,
                 Step::Default(callee, default) => {
@@ -166,7 +167,7 @@ impl<'budget> Walk<'budget> {
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         let expression = self.ast.expr(expr);
-        pending.push(|| Step::Abandon(expression.span))?;
+        pending.push(|| Step::Abandon(Site::Expr(expr)))?;
         self.note_allocation(expr, &expression.kind)?;
         match &expression.kind {
             ExprKind::Closure { body, .. } => {
@@ -267,10 +268,11 @@ impl<'budget> Walk<'budget> {
 
     fn schedule_statement(
         &mut self,
+        site: Site,
         statement: &'budget ast::Stmt,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
-        pending.push(|| Step::Abandon(statement.span))?;
+        pending.push(|| Step::Abandon(site))?;
         match &statement.kind {
             StmtKind::RejectedFunction(_) => self.effects.unknown = true,
             StmtKind::Let { target, value, .. } => {
@@ -294,8 +296,7 @@ impl<'budget> Walk<'budget> {
                 } => {
                     pending.push(|| Step::Pattern(*pat))?;
                     pending.push_value(*body)?;
-                    let span = self.ast.pat(*pat).span;
-                    pending.push(|| Step::Abandon(span))?;
+                    pending.push(|| Step::Abandon(Site::Pat(*pat)))?;
                     self.schedule_iterable(*iterable, pending)?;
                 }
                 ast::LoopKind::While { condition, body } => {
@@ -329,7 +330,7 @@ impl<'budget> Walk<'budget> {
             return pending.push_value(iterable);
         };
         self.budget.work(1)?;
-        pending.push(|| Step::Abandon(expression.span))?;
+        pending.push(|| Step::Abandon(Site::Expr(iterable)))?;
         pending.push_value(*end)?;
         pending.push_value(*start)
     }
@@ -370,14 +371,14 @@ impl<'budget> Walk<'budget> {
                 if let Some(value) = value {
                     pending.push_value(value)?;
                 }
-                pending.push(|| Step::Abandon(expression.span))?;
+                pending.push(|| Step::Abandon(Site::Expr(target)))?;
                 pending.push_value(*base)?;
             }
             ExprKind::Index { base, index } => {
                 if let Some(value) = value {
                     pending.push_value(value)?;
                 }
-                pending.push(|| Step::Abandon(expression.span))?;
+                pending.push(|| Step::Abandon(Site::Expr(target)))?;
                 pending.push_value(*index)?;
                 pending.push_value(*base)?;
             }
@@ -388,10 +389,9 @@ impl<'budget> Walk<'budget> {
                     }
                     _ => None,
                 });
-                pending.push(|| Step::Abandon(expression.span))?;
+                pending.push(|| Step::Abandon(Site::Expr(target)))?;
                 if let Some((value, values)) = values {
-                    let span = self.ast.expr(value).span;
-                    pending.push(|| Step::Abandon(span))?;
+                    pending.push(|| Step::Abandon(Site::Expr(value)))?;
                     pending.extend(
                         targets
                             .iter()
@@ -569,8 +569,7 @@ impl<'budget> Walk<'budget> {
         if let ExprKind::Closure { params, .. } = &self.ast.expr(expr).kind {
             for param in params {
                 self.budget.work(1)?;
-                let span = self.ast.pat(param.pat).span;
-                pending.push(|| Step::Abandon(span))?;
+                pending.push(|| Step::Abandon(Site::Pat(param.pat)))?;
             }
         }
         Ok(())
@@ -704,8 +703,7 @@ impl<'budget> Walk<'budget> {
             self.budget.work(1)?;
             pending.push(|| Step::Pattern(arm.pat))?;
             pending.push(|| Step::Expr(arm.body, position))?;
-            let span = self.ast.pat(arm.pat).span;
-            pending.push(|| Step::Abandon(span))?;
+            pending.push(|| Step::Abandon(Site::Pat(arm.pat)))?;
             if let Some(guard) = arm.guard {
                 pending.push_value(guard)?;
             }
@@ -724,7 +722,11 @@ impl<'budget> Walk<'budget> {
             let position = self.branch_position(expr, position)?;
             pending.push(|| Step::Expr(tail, position))?;
         }
-        pending.extend(block.statements.iter().rev().map(Step::Stmt))
+        for (index, statement) in block.statements.iter().enumerate().rev() {
+            let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            pending.push(|| Step::Stmt(Site::Stmt(expr, index), statement))?;
+        }
+        Ok(())
     }
 
     fn schedule_unknown(

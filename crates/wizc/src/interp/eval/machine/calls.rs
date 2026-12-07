@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, PatId};
+use crate::ast::{self, ExprId, PatId, Site};
 use crate::check::types::{BuiltinId, ConformanceId, ModuleId};
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallTarget, InoutMode};
@@ -8,7 +8,6 @@ use crate::execution::{
 use crate::interp::eval::{Frame, Signal};
 use crate::interp::value::{ClosureValue, Value, cleanup_plan, cleanup_values};
 use crate::interp::{Panic, StackEntry};
-use crate::span::Span;
 
 use super::{
     Action, AfterCleanup, Bound, CallBoundary, Cleanup, Cont, Machine, NamedCall, OwnedDrop,
@@ -154,7 +153,7 @@ impl Machine<'_, '_> {
             .collect::<Vec<_>>();
         if !read_defaults.is_empty() {
             self.conts
-                .push(Cont::ReadDefaults(read_defaults, module, state.span));
+                .push(Cont::ReadDefaults(read_defaults, module, state.site));
         }
         match state.resolution.target {
             CallTarget::Fn(id) => {
@@ -168,7 +167,7 @@ impl Machine<'_, '_> {
                     writebacks: state.writebacks,
                     expr: Some(state.expr),
                     caller_module: module,
-                    span: state.span,
+                    site: state.site,
                     admission: CallAdmission::Guest,
                 })
             }
@@ -200,7 +199,7 @@ impl Machine<'_, '_> {
             .filter(|(_, source)| matches!(source, ArgSource::Default(_)))
             .map(|(value, _)| std::mem::replace(value, Value::unit()))
             .collect();
-        self.start_owned_values(defaults, module, state.span, AfterCleanup::Signal(signal))
+        self.start_owned_values(defaults, module, state.site, AfterCleanup::Signal(signal))
     }
 
     pub(super) fn next_value_arg(&mut self, mut state: ValueCall) -> Action {
@@ -211,7 +210,7 @@ impl Machine<'_, '_> {
             if let Some((module, expr)) = state.wrap {
                 self.conts.push(Cont::Wrap { module, expr });
             }
-            return self.enter_value(state.callee, state.values, state.module, state.span);
+            return self.enter_value(state.callee, state.values, state.module, state.site);
         }
         let expr = state.args[state.next].value;
         state.next += 1;
@@ -226,7 +225,7 @@ impl Machine<'_, '_> {
             writebacks,
             expr,
             caller_module,
-            span,
+            site,
             admission,
         } = call;
         let info = self.interp.world().fn_info(id);
@@ -251,7 +250,7 @@ impl Machine<'_, '_> {
         self.interp.stack.push(StackEntry {
             name: callee.name.as_str().into(),
             module: caller_module,
-            span,
+            span: self.interp.ast(caller_module).site_span(site),
         });
         let params = args.len();
         let mut frame = self.interp.new_frame(module, body);
@@ -287,11 +286,11 @@ impl Machine<'_, '_> {
             expr,
             writebacks,
             module: caller_module,
-            span,
+            site,
             ownership,
         }));
         if let Some(refusal) = refusal {
-            return self.refused_entry(refusal, callee, caller_module, span, module, body);
+            return self.refused_entry(refusal, callee, caller_module, site, body);
         }
         self.after_bindings(bound, Resume::Scoped(body))
     }
@@ -319,7 +318,7 @@ impl Machine<'_, '_> {
                     leaves: cleanup_values(owned, self.interp.run_world()),
                     tail: cleanup_plan(value, self.interp.run_world(), &[]),
                     retire: Some(call.ownership),
-                    ..Cleanup::new(call.module, call.span, AfterCleanup::Signal(*signal))
+                    ..Cleanup::new(call.module, call.site, AfterCleanup::Signal(*signal))
                 });
             }
         }
@@ -473,9 +472,10 @@ impl Machine<'_, '_> {
     fn call_builtin(&mut self, state: ResolvedCall, id: BuiltinId, module: ModuleId) -> Action {
         let kind = self.interp.world().builtin(id).kind;
         let retain = self.builtin_retain(id, state.expr);
+        let span = self.interp.ast(module).site_span(state.site);
         match self
             .interp
-            .run_builtin(kind, state.params, retain.as_slice(), module, state.span)
+            .run_builtin(kind, state.params, retain.as_slice(), module, span)
         {
             Ok(mut success) => {
                 if let Some(value) = success.writeback {
@@ -492,7 +492,7 @@ impl Machine<'_, '_> {
                             success.owned.into_iter().map(|owned| owned.value).collect(),
                             Some(success.value),
                             module,
-                            state.span,
+                            state.site,
                             *signal,
                         );
                     }
@@ -500,16 +500,19 @@ impl Machine<'_, '_> {
                 self.start_owned_values(
                     success.owned.into_iter().map(|owned| owned.value).collect(),
                     module,
-                    state.span,
+                    state.site,
                     AfterCleanup::Value(success.value),
                 )
             }
-            Err(failure) => self.start_owned_values(
-                failure.owned.into_iter().map(|owned| owned.value).collect(),
-                module,
-                state.span,
-                AfterCleanup::Signal(Signal::Panic(*failure.panic)),
-            ),
+            Err(mut failure) => {
+                failure.panic.unwind_site = Some(state.site);
+                self.start_owned_values(
+                    failure.owned.into_iter().map(|owned| owned.value).collect(),
+                    module,
+                    state.site,
+                    AfterCleanup::Signal(Signal::Panic(*failure.panic)),
+                )
+            }
         }
     }
 
@@ -540,7 +543,7 @@ impl Machine<'_, '_> {
             writebacks: state.writebacks,
             expr: Some(state.expr),
             caller_module: module,
-            span: state.span,
+            site: state.site,
             admission: CallAdmission::Guest,
         })
     }
@@ -550,10 +553,10 @@ impl Machine<'_, '_> {
         callee: Value,
         args: Vec<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Action {
         match callee {
-            Value::Closure(closure) => self.enter_closure(&closure, args, module, span),
+            Value::Closure(closure) => self.enter_closure(&closure, args, module, site),
             Value::Fn(value) => {
                 let id = self.interp.world().fn_id(value.module, value.site);
                 self.enter_named(NamedCall {
@@ -562,28 +565,32 @@ impl Machine<'_, '_> {
                     writebacks: Vec::new(),
                     expr: None,
                     caller_module: module,
-                    span,
+                    site,
                     admission: CallAdmission::Guest,
                 })
             }
             Value::Builtin(id) => {
                 let kind = self.interp.world().builtin(id).kind;
+                let span = self.interp.ast(module).site_span(site);
                 match self.interp.run_builtin(kind, args, &[], module, span) {
                     Ok(success) => {
                         debug_assert!(success.writeback.is_none(), "inout builtins are not values");
                         self.start_owned_values(
                             success.owned.into_iter().map(|owned| owned.value).collect(),
                             module,
-                            span,
+                            site,
                             AfterCleanup::Value(success.value),
                         )
                     }
-                    Err(failure) => self.start_owned_values(
-                        failure.owned.into_iter().map(|owned| owned.value).collect(),
-                        module,
-                        span,
-                        AfterCleanup::Signal(Signal::Panic(*failure.panic)),
-                    ),
+                    Err(mut failure) => {
+                        failure.panic.unwind_site = Some(site);
+                        self.start_owned_values(
+                            failure.owned.into_iter().map(|owned| owned.value).collect(),
+                            module,
+                            site,
+                            AfterCleanup::Signal(Signal::Panic(*failure.panic)),
+                        )
+                    }
                 }
             }
             Value::StructCtor(id) => Action::Value(Value::new_struct(id, args)),
@@ -601,8 +608,10 @@ impl Machine<'_, '_> {
         bound: &mut Vec<Bound>,
     ) {
         let value = frame.read_slot(index as u32);
-        let span = self.interp.ast(frame.module).pat(pattern).span;
-        bound.push((self.interp.pattern_leaves(frame, pattern, &value), span));
+        bound.push((
+            self.interp.pattern_leaves(frame, pattern, &value),
+            Site::Pat(pattern),
+        ));
         self.interp.bind_irrefutable(frame, pattern, value);
     }
 
@@ -611,10 +620,10 @@ impl Machine<'_, '_> {
         refusal: DepthRefusal,
         callee: CallableIdentity,
         caller_module: ModuleId,
-        span: Span,
-        module: ModuleId,
+        site: Site,
         body: ExprId,
     ) -> Action {
+        let span = self.interp.ast(caller_module).site_span(site);
         let mut panic = Panic::resource_limit(
             refusal.at(
                 TaskKey::ROOT,
@@ -628,8 +637,7 @@ impl Machine<'_, '_> {
             span,
             self.interp.stack.clone(),
         );
-        panic.unwind_module = module;
-        panic.unwind_span = self.interp.ast(module).expr(body).span;
+        panic.unwind_site = Some(Site::Expr(body));
         Action::Signal(Signal::Panic(panic))
     }
 
@@ -689,12 +697,12 @@ impl Machine<'_, '_> {
         closure: &ClosureValue,
         args: Vec<Value>,
         caller_module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Action {
         self.interp.stack.push(StackEntry {
             name: "fn(..)".into(),
             module: caller_module,
-            span,
+            span: self.interp.ast(caller_module).site_span(site),
         });
         let expr = self.interp.ast(closure.module).closure_expr(closure.site);
         let mut frame = Frame {
@@ -727,7 +735,7 @@ impl Machine<'_, '_> {
             expr: None,
             writebacks: Vec::new(),
             module: caller_module,
-            span,
+            site,
             ownership,
         }));
         if let Some(refusal) = refusal {
@@ -736,7 +744,7 @@ impl Machine<'_, '_> {
                 span: self.interp.ast(closure.module).expr(expr).span,
                 name: "fn(..)".to_string(),
             };
-            return self.refused_entry(refusal, callee, caller_module, span, closure.module, body);
+            return self.refused_entry(refusal, callee, caller_module, site, body);
         }
         self.after_bindings(bound, Resume::Scoped(body))
     }

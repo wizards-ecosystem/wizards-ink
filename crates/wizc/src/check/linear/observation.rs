@@ -59,7 +59,7 @@ impl Walk<'_> {
             let Some(status) = self.state.status_at(index) else {
                 continue;
             };
-            if self.is_temp(status.name)? {
+            if status.temp {
                 continue;
             }
             let ownership = match &status.ownership {
@@ -83,22 +83,6 @@ impl Walk<'_> {
         self.budget.poll()?;
         self.observed = Some(observed);
         Ok(())
-    }
-
-    /// Temporaries share each body's slot space with its bindings, and a temporary is declared at the expression whose value it owns.
-    fn is_temp(&self, declared: Span) -> Result<bool> {
-        for expr in self
-            .tables
-            .linear_temps
-            .keys()
-            .chain(self.temps.values.keys())
-        {
-            self.budget.work(1)?;
-            if self.expr_span(*expr)? == declared {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 }
 

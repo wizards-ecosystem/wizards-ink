@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 
-use crate::ast::{self, BinOp, ExprId, PatId};
+use crate::ast::{self, BinOp, ExprId, PatId, Site};
 use crate::check::types::{ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Close;
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
@@ -161,13 +161,13 @@ impl<'checked> Interp<'checked> {
                 let mut discards = false;
                 for (index, pattern) in patterns.iter().copied().enumerate() {
                     let value = frame.read_slot(index as u32);
-                    let span = self.ast(frame.module).pat(pattern).span;
+                    let site = Site::Pat(pattern);
                     let leaves = self.pattern_leaves(frame, pattern, &value);
                     discards |= !leaves.is_empty()
                         || frame.body.is_some_and(|body| {
-                            self.tables(frame.module).drops(body, span).is_some()
+                            self.tables(frame.module).drops(body, site).is_some()
                         });
-                    bound.push((leaves, span));
+                    bound.push((leaves, site));
                     self.bind_irrefutable(frame, pattern, value);
                 }
                 let result = if discards {
@@ -181,12 +181,13 @@ impl<'checked> Interp<'checked> {
                 frame.entry_drops = Some(machine::OwnedDrop::parameters(patterns.len() as u32));
                 frame.closing = false;
                 let body_span = self.ast(frame.module).expr(body).span;
-                let panic = Panic::resource_limit(
+                let mut panic = Panic::resource_limit(
                     refusal.at(TaskKey::ROOT, FailureSite::HostEntry, callee),
                     frame.module,
                     body_span,
                     self.stack.clone(),
                 );
+                panic.unwind_site = Some(Site::Expr(body));
                 (
                     CallOwnership::Refused,
                     machine::evaluate_refused(self, frame, panic),
@@ -394,14 +395,16 @@ impl<'checked> Interp<'checked> {
         self.tables(module).expr_tys.get(&expr)
     }
 
-    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Signal> {
-        Box::new(Signal::Panic(Panic::new(
+    fn panic_at(&self, module: ModuleId, site: Site, message: impl Into<String>) -> Box<Signal> {
+        let mut panic = Panic::new(
             message.into(),
             FailureCause::Panic,
             module,
-            span,
+            self.ast(module).site_span(site),
             self.stack.clone(),
-        )))
+        );
+        panic.unwind_site = Some(site);
+        Box::new(Signal::Panic(panic))
     }
 
     fn some_value(&self, inner: Value) -> Value {
@@ -414,7 +417,7 @@ impl<'checked> Interp<'checked> {
         l: &Value,
         r: &Value,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<Value> {
         use BinOp::{
             Add, BitAnd, BitOr, BitXor, Div, Eq, Ge, Gt, Le, Lt, Mul, Ne, Rem, Shl, Shr, Sub,
@@ -425,12 +428,12 @@ impl<'checked> Interp<'checked> {
             (BitAnd | BitOr | BitXor | Shl | Shr, ..)
             | (Add | Sub | Mul | Div | Rem, Value::Fixed(_) | Value::Raw(_), _) => {
                 let op = op.numeric().expect("an arithmetic or bit operator");
-                numeric_binary(op, l, r).map_err(|message| self.panic_at(module, span, message))?
+                numeric_binary(op, l, r).map_err(|message| self.panic_at(module, site, message))?
             }
-            (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, span)?,
+            (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, site)?,
             (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
                 let value = float_binary(op, *a, *b)
-                    .map_err(|message| self.panic_at(module, span, message))?;
+                    .map_err(|message| self.panic_at(module, site, message))?;
                 Value::Float(value)
             }
             // Comparison falls through to the derived numeric order.
@@ -448,33 +451,33 @@ impl<'checked> Interp<'checked> {
     }
 
     #[inline]
-    fn int_binary(&self, op: BinOp, a: i64, b: i64, module: ModuleId, span: Span) -> Flow<Value> {
+    fn int_binary(&self, op: BinOp, a: i64, b: i64, module: ModuleId, site: Site) -> Flow<Value> {
         use BinOp::{Add, Div, Ge, Gt, Le, Lt, Mul, Rem, Sub};
         Ok(match op {
             Add => Value::Int(
                 a.checked_add(b)
-                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `+`"))?,
+                    .ok_or_else(|| self.panic_at(module, site, "Int overflow in `+`"))?,
             ),
             Sub => Value::Int(
                 a.checked_sub(b)
-                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `-`"))?,
+                    .ok_or_else(|| self.panic_at(module, site, "Int overflow in `-`"))?,
             ),
             Mul => Value::Int(
                 a.checked_mul(b)
-                    .ok_or_else(|| self.panic_at(module, span, "Int overflow in `*`"))?,
+                    .ok_or_else(|| self.panic_at(module, site, "Int overflow in `*`"))?,
             ),
             Div => {
                 if b == 0 {
-                    return Err(self.panic_at(module, span, "division by zero"));
+                    return Err(self.panic_at(module, site, "division by zero"));
                 }
                 Value::Int(
                     a.checked_div(b)
-                        .ok_or_else(|| self.panic_at(module, span, "Int overflow in `/`"))?,
+                        .ok_or_else(|| self.panic_at(module, site, "Int overflow in `/`"))?,
                 )
             }
             Rem => {
                 if b == 0 {
-                    return Err(self.panic_at(module, span, "modulo by zero"));
+                    return Err(self.panic_at(module, site, "modulo by zero"));
                 }
                 // `MIN % -1` is 0, which fits
                 // ([ADR-0013]).
@@ -576,13 +579,18 @@ impl<'checked> Interp<'checked> {
                     &Place {
                         root: resolution,
                         projs: Vec::new(),
-                        span: self.ast(module).expr(expr).span,
+                        site: Site::Expr(expr),
                     },
                 )
             }
             NameRes::Local(slot) => Ok(frame.read_slot(slot)),
             NameRes::Capture(index) => Ok(frame.captures[index as usize].read()),
-            NameRes::Const(id) => self.const_value(id),
+            NameRes::Const(id) => self.const_value(id).map_err(|mut signal| {
+                if let Signal::Panic(panic) = signal.as_mut() {
+                    panic.unwind_site = Some(Site::Expr(expr));
+                }
+                signal
+            }),
             NameRes::Fn(id) => {
                 let info = self.world().fn_info(id);
                 Ok(Value::Fn(crate::interp::value::FnValue {
@@ -679,10 +687,10 @@ impl<'checked> Interp<'checked> {
         range: &Value,
         len: usize,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<(usize, usize)> {
         range_slice_bounds(range, self.world().range, len)
-            .map_err(|message| self.panic_at(module, span, message))
+            .map_err(|message| self.panic_at(module, site, message))
     }
 
     fn initialize_wildcards(&mut self, frame: &mut Frame, pat: PatId) {
@@ -743,7 +751,7 @@ impl<'checked> Interp<'checked> {
         use_value: impl FnOnce(PlaceValue<'_>) -> T,
     ) -> Flow<T> {
         let project = |root| {
-            self.project_place(root, &place.projs, frame.module, place.span)
+            self.project_place(root, &place.projs, frame.module, place.site)
                 .map(use_value)
         };
         match place.root {
@@ -765,7 +773,7 @@ impl<'checked> Interp<'checked> {
         root: &'root Value,
         projs: &[Proj],
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<PlaceValue<'root>> {
         let mut value = PlaceValue::Value(root);
         for proj in projs {
@@ -775,34 +783,34 @@ impl<'checked> Interp<'checked> {
                 }
                 (Proj::Key(key), PlaceValue::Value(Value::Map(map))) => PlaceValue::Value(
                     map.get(key)
-                        .ok_or_else(|| self.panic_at(module, span, "no value for this key"))?,
+                        .ok_or_else(|| self.panic_at(module, site, "no value for this key"))?,
                 ),
                 (Proj::ListIdx(index), PlaceValue::Value(Value::List(items))) => {
-                    self.project_list(items, 0, items.len(), *index, module, span)?
+                    self.project_list(items, 0, items.len(), *index, module, site)?
                 }
                 (Proj::ListIdx(index), PlaceValue::Window(items, start, end)) => {
-                    self.project_list(items, start, end, *index, module, span)?
+                    self.project_list(items, start, end, *index, module, site)?
                 }
                 (Proj::Slice(range), PlaceValue::Value(Value::List(items))) => {
-                    let (start, end) = self.slice_bounds(range, items.len(), module, span)?;
+                    let (start, end) = self.slice_bounds(range, items.len(), module, site)?;
                     PlaceValue::Window(items, start, end)
                 }
                 (Proj::Slice(range), PlaceValue::Window(items, start, end)) => {
-                    let (a, b) = self.slice_bounds(range, end - start, module, span)?;
+                    let (a, b) = self.slice_bounds(range, end - start, module, site)?;
                     PlaceValue::Window(items, start + a, start + b)
                 }
                 (Proj::ListIdx(index), PlaceValue::Value(Value::Bytes(bytes))) => {
-                    self.project_byte(bytes, 0, bytes.len(), *index, module, span)?
+                    self.project_byte(bytes, 0, bytes.len(), *index, module, site)?
                 }
                 (Proj::ListIdx(index), PlaceValue::Bytes(bytes, start, end)) => {
-                    self.project_byte(bytes, start, end, *index, module, span)?
+                    self.project_byte(bytes, start, end, *index, module, site)?
                 }
                 (Proj::Slice(range), PlaceValue::Value(Value::Bytes(bytes))) => {
-                    let (start, end) = self.slice_bounds(range, bytes.len(), module, span)?;
+                    let (start, end) = self.slice_bounds(range, bytes.len(), module, site)?;
                     PlaceValue::Bytes(bytes, start, end)
                 }
                 (Proj::Slice(range), PlaceValue::Bytes(bytes, start, end)) => {
-                    let (a, b) = self.slice_bounds(range, end - start, module, span)?;
+                    let (a, b) = self.slice_bounds(range, end - start, module, site)?;
                     PlaceValue::Bytes(bytes, start + a, start + b)
                 }
                 _ => unreachable!("place projection survived checking"),
@@ -812,14 +820,14 @@ impl<'checked> Interp<'checked> {
     }
 
     #[inline(always)]
-    fn checked_index(&self, index: i64, len: usize, module: ModuleId, span: Span) -> Flow<usize> {
+    fn checked_index(&self, index: i64, len: usize, module: ModuleId, site: Site) -> Flow<usize> {
         usize::try_from(index)
             .ok()
             .filter(|&at| at < len)
             .ok_or_else(|| {
                 self.panic_at(
                     module,
-                    span,
+                    site,
                     format!("index {index} is out of bounds (length {len})"),
                 )
             })
@@ -832,9 +840,9 @@ impl<'checked> Interp<'checked> {
         end: usize,
         index: i64,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<PlaceValue<'items>> {
-        let at = self.checked_index(index, end - start, module, span)?;
+        let at = self.checked_index(index, end - start, module, site)?;
         Ok(match items.get(start + at).expect("a checked index") {
             Cow::Borrowed(item) => PlaceValue::Value(item),
             Cow::Owned(item) => PlaceValue::Scalar(item),
@@ -848,9 +856,9 @@ impl<'checked> Interp<'checked> {
         end: usize,
         index: i64,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<PlaceValue<'place>> {
-        let at = self.checked_index(index, end - start, module, span)?;
+        let at = self.checked_index(index, end - start, module, site)?;
         Ok(PlaceValue::Byte(bytes.as_slice()[start + at]))
     }
 
@@ -863,7 +871,7 @@ impl<'checked> Interp<'checked> {
         let module = frame.module;
         let mut new = Some(new);
         match self.at_root(frame, place.root, |me, root| {
-            me.swap_projected(root, &place.projs, &mut new, module, place.span)
+            me.swap_projected(root, &place.projs, &mut new, module, place.site)
         }) {
             Ok(_) => Ok(()),
             Err(signal) => Err((signal, new.expect("a failed place write retains its value"))),
@@ -875,7 +883,7 @@ impl<'checked> Interp<'checked> {
         let module = frame.module;
         let mut new = None;
         let taken = self.at_root(frame, place.root, |me, root| {
-            me.swap_projected(root, &place.projs, &mut new, module, place.span)
+            me.swap_projected(root, &place.projs, &mut new, module, place.site)
         })?;
         Ok(taken.expect("a take moves a value out or panics"))
     }
@@ -926,7 +934,7 @@ impl<'checked> Interp<'checked> {
         projs: &[Proj],
         new: &mut Option<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<Option<Value>> {
         let Some((first, rest)) = projs.split_first() else {
             return Ok(Some(std::mem::replace(
@@ -940,11 +948,11 @@ impl<'checked> Interp<'checked> {
                 rest,
                 new,
                 module,
-                span,
+                site,
             ),
             (Proj::ListIdx(index), Value::List(items)) => {
-                let at = self.checked_index(*index, items.len(), module, span)?;
-                self.swap_element(items, at, rest, new, module, span)
+                let at = self.checked_index(*index, items.len(), module, site)?;
+                self.swap_element(items, at, rest, new, module, site)
             }
             (Proj::Key(key), Value::Map(map)) => {
                 let map = map.make_mut();
@@ -955,21 +963,21 @@ impl<'checked> Interp<'checked> {
                 }
                 let writing = new.is_some();
                 let Some((stored, slot)) = map.entry_mut(key) else {
-                    return Err(self.panic_at(module, span, "no value for this key"));
+                    return Err(self.panic_at(module, site, "no value for this key"));
                 };
-                let swapped = self.swap_projected(slot, rest, new, module, span)?;
+                let swapped = self.swap_projected(slot, rest, new, module, site)?;
                 if writing {
                     *stored = key.clone();
                 }
                 Ok(swapped)
             }
             (Proj::Slice(range), Value::List(items)) => {
-                let (start, end) = self.slice_bounds(range, items.len(), module, span)?;
-                self.edit_window(items, (start, end), rest, new, module, span)
+                let (start, end) = self.slice_bounds(range, items.len(), module, site)?;
+                self.edit_window(items, (start, end), rest, new, module, site)
             }
             (Proj::ListIdx(_) | Proj::Slice(_), Value::Bytes(bytes)) => {
                 let len = bytes.len();
-                self.edit_bytes(bytes, (0, len), projs, new, module, span)
+                self.edit_bytes(bytes, (0, len), projs, new, module, site)
             }
             _ => unreachable!("place projection survived checking"),
         }
@@ -983,7 +991,7 @@ impl<'checked> Interp<'checked> {
         projs: &[Proj],
         new: &mut Option<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<Option<Value>> {
         let (start, end) = window;
         match projs {
@@ -996,7 +1004,7 @@ impl<'checked> Interp<'checked> {
                 None => Ok(Some(Value::Bytes(bytes.slice(start, end)))),
             },
             [Proj::ListIdx(index)] => {
-                let at = self.checked_index(*index, end - start, module, span)?;
+                let at = self.checked_index(*index, end - start, module, site)?;
                 let old = bytes.as_slice()[start + at];
                 if let Some(value) = new.take() {
                     bytes.as_mut_slice()[start + at] = value.as_byte();
@@ -1004,8 +1012,8 @@ impl<'checked> Interp<'checked> {
                 Ok(Some(Value::byte(old)))
             }
             [Proj::Slice(range), rest @ ..] => {
-                let (a, b) = self.slice_bounds(range, end - start, module, span)?;
-                self.edit_bytes(bytes, (start + a, start + b), rest, new, module, span)
+                let (a, b) = self.slice_bounds(range, end - start, module, site)?;
+                self.edit_bytes(bytes, (start + a, start + b), rest, new, module, site)
             }
             _ => unreachable!("a byte has no place below it"),
         }
@@ -1019,10 +1027,10 @@ impl<'checked> Interp<'checked> {
         rest: &[Proj],
         new: &mut Option<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<Option<Value>> {
         if let Some(slot) = items.get_mut(at) {
-            return self.swap_projected(slot, rest, new, module, span);
+            return self.swap_projected(slot, rest, new, module, site);
         }
         debug_assert!(rest.is_empty(), "a scalar element ends its path");
         let old = items.take(at);
@@ -1039,7 +1047,7 @@ impl<'checked> Interp<'checked> {
         projs: &[Proj],
         new: &mut Option<Value>,
         module: ModuleId,
-        span: Span,
+        site: Site,
     ) -> Flow<Option<Value>> {
         let (start, end) = window;
         let Some((first, rest)) = projs.split_first() else {
@@ -1060,12 +1068,12 @@ impl<'checked> Interp<'checked> {
         };
         match first {
             Proj::ListIdx(index) => {
-                let at = self.checked_index(*index, end - start, module, span)?;
-                self.swap_element(items, start + at, rest, new, module, span)
+                let at = self.checked_index(*index, end - start, module, site)?;
+                self.swap_element(items, start + at, rest, new, module, site)
             }
             Proj::Slice(range) => {
-                let (a, b) = self.slice_bounds(range, end - start, module, span)?;
-                self.edit_window(items, (start + a, start + b), rest, new, module, span)
+                let (a, b) = self.slice_bounds(range, end - start, module, site)?;
+                self.edit_window(items, (start + a, start + b), rest, new, module, site)
             }
             _ => unreachable!("slice projection survived checking"),
         }
@@ -1230,7 +1238,7 @@ impl PlaceValue<'_> {
 struct Place {
     root: NameRes,
     projs: Vec<Proj>,
-    span: Span,
+    site: Site,
 }
 
 /// A seed nobody chose, reported when a program fails ([ADR-0030]).

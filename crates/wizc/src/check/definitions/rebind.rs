@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::hash::Hash;
 
-use crate::ast::{ExprId, PatId};
+use crate::ast::{ExprId, PatId, Site};
 use crate::check::infer::TableStorage;
 use crate::check::transaction::MapStorage;
 use crate::check::transaction::retire;
@@ -340,8 +340,16 @@ impl Rebinding<'_> {
         self.id(&module.exprs, id.0)
     }
 
-    fn planned(&self, (body, span): (ExprId, Span)) -> Result<(ExprId, Span), CompilerError> {
-        Ok((self.expr(body)?, self.span(span)?))
+    fn planned(&self, (body, site): (ExprId, Site)) -> Result<(ExprId, Site), CompilerError> {
+        Ok((self.expr(body)?, self.site(site)?))
+    }
+
+    pub(in crate::check) fn site(&self, site: Site) -> Result<Site, CompilerError> {
+        Ok(match site {
+            Site::Expr(expr) => Site::Expr(self.expr(expr)?),
+            Site::Pat(pat) => Site::Pat(self.pat(pat)?),
+            Site::Stmt(block, index) => Site::Stmt(self.expr(block)?, index),
+        })
     }
 
     pub(in crate::check) fn expr(&self, id: ExprId) -> Result<ExprId, CompilerError> {
