@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast;
 use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
 use crate::check::transaction::retire::{
@@ -13,7 +13,6 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::foreign::dirty;
 use crate::span::Span;
 
 use super::report::{join_names, retire_names, retire_text};
@@ -138,94 +137,48 @@ pub(super) fn ceilings(
     budget.poll()
 }
 
-/// A callable handed to a generated wrapper (a component's `instantiate`, a binding's callback) runs without a scheduler turn, so one that may park is refused where it is handed over ([ADR-0195], [ADR-0196]).
-pub(super) fn callbacks(
+/// The boundary primitives are what the wrappers of a `binding` or `component` call, and nothing written by hand may name them.
+pub(super) fn reserved_primitives(
     budget: &dyn Budget,
     world: &World,
     modules: &[(String, &ast::Module)],
-    analysis: &EffectAnalysis,
     tables: &mut [ModuleTables],
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     let mut refusals: Vec<(ModuleId, Diagnostic)> = Vec::new();
-    {
-        let module = |id: ModuleId| {
-            modules
-                .get((id.0 as usize).checked_sub(world::STD_MODULES)?)
-                .map(|(_, ast)| *ast)
-        };
-        let view = dirty::View {
-            world,
-            effects: analysis,
-            tables,
-            module: &module,
-        };
-        for (index, (_, ast)) in modules.iter().enumerate() {
+    for (index, (_, ast)) in modules.iter().enumerate() {
+        budget.work(1)?;
+        let id = ModuleId((index + world::STD_MODULES) as u32);
+        let names = tables[index]
+            .name_resolutions
+            .iter()
+            .filter_map(|(expr, resolution)| match resolution {
+                NameRes::Builtin(builtin) => Some((*expr, *builtin)),
+                _ => None,
+            });
+        let calls = tables[index]
+            .call_resolutions
+            .iter()
+            .filter_map(|(expr, call)| match call.target {
+                CallTarget::Builtin(builtin) => Some((*expr, builtin)),
+                _ => None,
+            });
+        for (expr, builtin) in names.chain(calls) {
             budget.work(1)?;
-            let id = ModuleId((index + world::STD_MODULES) as u32);
-            let mut names: Vec<_> = tables[index].name_resolutions.iter().collect();
-            names.sort_unstable_by_key(|(expr, _)| expr.0);
-            for (expr, resolution) in names {
-                budget.work(1)?;
-                let NameRes::Builtin(builtin) = resolution else {
-                    continue;
-                };
-                let sig = world.builtin(*builtin);
-                let span = ast.expr(*expr).span;
-                if sig.written.wrapper_only && !ast.is_wrapper_expr(*expr) {
-                    refusals.push((id, reserved(sig.written.kind, &sig.written.name, span)));
-                }
-            }
-            let mut calls: Vec<_> = tables[index].call_resolutions.iter().collect();
-            calls.sort_unstable_by_key(|(expr, _)| expr.0);
-            for (expr, call) in calls {
-                budget.work(1)?;
-                if let CallTarget::Builtin(builtin) = call.target {
-                    let sig = world.builtin(builtin);
-                    let span = ast.expr(*expr).span;
-                    if sig.written.wrapper_only
-                        && !ast.is_wrapper_expr(*expr)
-                        && !refusals.iter().any(|(_, seen)| seen.span == span)
-                    {
-                        refusals.push((id, reserved(sig.written.kind, &sig.written.name, span)));
-                    }
-                    continue;
-                }
-                let CallTarget::Fn(callee) = call.target else {
-                    continue;
-                };
-                let info = world.fn_info(callee);
-                let Some(callee_ast) = module(info.module) else {
-                    continue;
-                };
-                if !callee_ast.is_wrapper_expr(info.body) {
-                    continue;
-                }
-                let arguments: Vec<ExprId> = match &ast.expr(*expr).kind {
-                    ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => {
-                        args.iter().map(|arg| arg.value).collect()
-                    }
-                    _ => continue,
-                };
-                for argument in arguments {
-                    budget.work(1)?;
-                    let refused = match &ast.expr(argument).kind {
-                        ExprKind::Closure { body, .. } => {
-                            dirty::admit_closure(&view, id, *body).err()
-                        }
-                        ExprKind::Name(_) => match tables[index].name_resolutions.get(&argument) {
-                            Some(NameRes::Fn(named)) => dirty::admit_fn(&view, *named).err(),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    if let Some((at, diagnostic)) = refused {
-                        refusals.push((at, diagnostic));
-                    }
-                }
+            let sig = world.builtin(builtin);
+            if sig.written.wrapper_only && !ast.is_wrapper_expr(expr) {
+                refusals.push((
+                    id,
+                    reserved(sig.written.kind, &sig.written.name, ast.expr(expr).span),
+                ));
             }
         }
     }
+    let count = refusals.len() as u64;
+    budget.sort(count, count.saturating_mul(16))?;
+    refusals
+        .sort_by_key(|(module, diagnostic)| (module.0, diagnostic.span.start, diagnostic.span.end));
+    refusals.dedup_by_key(|(module, diagnostic)| (*module, diagnostic.span));
     for (at, diagnostic) in refusals {
         let table = at.0 as usize - world::STD_MODULES;
         let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;

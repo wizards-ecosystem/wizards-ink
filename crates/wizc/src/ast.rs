@@ -76,24 +76,25 @@ impl Module {
         }
     }
 
-    /// The items lowering read from the text and the wrappers built for its foreign declarations; the codecs follow.
+    /// The items lowering read from the text: every generated one follows them.
     pub fn written_items(&self) -> &[Item] {
-        match &self.generated {
-            Some(generated) => &self.items[..generated.codecs as usize],
-            None => &self.items,
-        }
-    }
-
-    /// The items lowering read from the text, without the wrappers built for its foreign declarations.
-    pub fn source_items(&self) -> &[Item] {
         match &self.generated {
             Some(generated) => &self.items[..generated.items as usize],
             None => &self.items,
         }
     }
 
+    /// The items registered by name: the written ones and the wrappers built for its foreign declarations.
+    pub fn registered_items(&self) -> &[Item] {
+        match &self.generated {
+            Some(generated) => &self.items[..generated.codecs as usize],
+            None => &self.items,
+        }
+    }
+
+    /// The codecs derived for its types, which follow every other item.
     pub fn derived_items(&self) -> &[Item] {
-        &self.items[self.written_items().len()..]
+        &self.items[self.registered_items().len()..]
     }
 
     /// Whether the item at `index` was built by the compiler: a wrapper or a codec.
@@ -148,6 +149,18 @@ impl Module {
         self.wrappers
             .iter()
             .any(|wrapper| wrapper.exprs.0 <= id.0 && id.0 < wrapper.exprs.1)
+    }
+
+    /// The foreign declaration whose wrappers hold the expression `id`.
+    pub fn wrapping(&self, id: ExprId) -> Option<&ForeignDef> {
+        let wrapper = self
+            .wrappers
+            .iter()
+            .find(|wrapper| wrapper.exprs.0 <= id.0 && id.0 < wrapper.exprs.1)?;
+        match self.items.get(wrapper.declaration as usize) {
+            Some(Item::Foreign(def)) => Some(def),
+            _ => None,
+        }
     }
 
     /// What the wrappers' primitive call `id` reaches.

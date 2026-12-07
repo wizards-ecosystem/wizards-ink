@@ -1199,11 +1199,13 @@ See docs/spec/15-foreign-boundaries.md.",
 A foreign call enters Wizzy without a scheduler turn, so the callable runs to completion:
 it never parks, and cancellation waits until the foreign call returns. A callable whose
 effects include `suspend`, such as one that joins a task, receives from a channel or
-spawns one, cannot be entered that way. The message names the call where it parks.
+spawns one, cannot be entered that way. It is refused where it is handed over, whether it
+is written there, named, or held in a local.
 
-    fn waits(task: Task<Int>) -> Int {
-        task.join()                   // callback-suspends: `join`
+    let log = fn(line: String) {
+        let _ = io.read_line()
     }
+    let plugin = formatter.instantiate(log: log)   // callback-suspends: `log`
 
 Hand foreign code a callable that only computes, and join or receive after the foreign
 call returns.

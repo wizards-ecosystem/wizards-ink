@@ -6,6 +6,7 @@ mod declarations;
 mod derived;
 mod effect_resolution;
 mod functions;
+mod holds;
 mod imports;
 mod language;
 mod materialize;
@@ -50,7 +51,7 @@ use crate::check::CallTarget;
 use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::retire;
-use crate::check::types::materialize::{Materializer, Producer};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{
     BuiltinId, ConformanceId, ConstId, EffectRow, EnumId, FnId, InterfaceId, ModuleId, PrepaidTy,
     Row, StructId, Ty, TypeNames, with_display_in,
@@ -130,6 +131,7 @@ pub struct World {
     capability_shapes: Shapes,
     function_shapes: Shapes,
     unbounded_shapes: UnboundedShapes,
+    holds: holds::Holds,
     trait_tables: traits::TableCache,
     storage: WorldStorage,
 }
@@ -177,6 +179,7 @@ impl World {
         self.capability_shapes.prepare_drop(meter)?;
         self.function_shapes.prepare_drop(meter)?;
         self.unbounded_shapes.prepare_drop(meter)?;
+        self.holds.prepare_drop(meter)?;
         self.trait_tables.prepare_drop(meter)?;
         WorldStorage::prepare_drop(meter)?;
         Ok(())
@@ -242,66 +245,15 @@ impl World {
 
     /// Whether a non-linear value of `ty` can reach a channel, so its release is observable ([ADR-0209]).
     pub fn cleanup_hold(&self, ty: &Ty) -> CleanupHold {
-        let mut seen = HashSet::new();
-        self.hold_in(ty, &mut seen)
+        ordinary(self.holds.of(&Ordinary, ty))
     }
 
-    fn hold_all<'ty>(
+    pub(in crate::check) fn cleanup_hold_in(
         &self,
-        parts: impl IntoIterator<Item = &'ty Ty>,
-        seen: &mut HashSet<(bool, u32)>,
-    ) -> CleanupHold {
-        parts.into_iter().fold(CleanupHold::None, |held, part| {
-            held.max(self.hold_in(part, seen))
-        })
-    }
-
-    fn hold_in(&self, ty: &Ty, seen: &mut HashSet<(bool, u32)>) -> CleanupHold {
-        match ty {
-            Ty::Chan(_) => CleanupHold::Lexical,
-            Ty::Fn(..) | Ty::Param(_) | Ty::Var(_) => CleanupHold::Tested,
-            Ty::Tuple(items) => self.hold_all(items, seen),
-            Ty::List(item) | Ty::Set(item) | Ty::Deque(item) | Ty::Heap(item) => {
-                self.hold_in(item, seen)
-            }
-            Ty::Map(key, value) => self.hold_in(key, seen).max(self.hold_in(value, seen)),
-            Ty::Struct(id, args) => {
-                let held = self.hold_all(args, seen);
-                if !seen.insert((true, id.0)) {
-                    return held;
-                }
-                let fields: Vec<Ty> = self
-                    .struct_info(*id)
-                    .fields
-                    .iter()
-                    .map(|(_, field)| field.instantiate(args))
-                    .collect();
-                held.max(self.hold_all(&fields, seen))
-            }
-            Ty::Enum(id, args) => {
-                let held = self.hold_all(args, seen);
-                if !seen.insert((false, id.0)) {
-                    return held;
-                }
-                let payloads: Vec<Ty> = self
-                    .enum_info(*id)
-                    .variants
-                    .iter()
-                    .flat_map(|(_, payload)| payload.iter().map(|part| part.instantiate(args)))
-                    .collect();
-                held.max(self.hold_all(&payloads, seen))
-            }
-            Ty::Task(_)
-            | Ty::Int
-            | Ty::Float
-            | Ty::Fixed(_)
-            | Ty::Raw(_)
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::Never
-            | Ty::Error => CleanupHold::None,
-        }
+        budget: &dyn Budget,
+        ty: &Ty,
+    ) -> Result<CleanupHold, CompilerError> {
+        self.holds.of(&Controlled(budget), ty)
     }
 
     pub(super) fn is_linear_in(
@@ -450,35 +402,58 @@ impl World {
     }
 
     pub fn bare_variants(&self, module: ModuleId, name: &str) -> Vec<(EnumId, u32)> {
+        ordinary(self.bare_variants_with(&Ordinary, module, name))
+    }
+
+    pub(in crate::check) fn bare_variants_in(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<Vec<(EnumId, u32)>, CompilerError> {
+        self.bare_variants_with(&Controlled(budget), module, name)
+    }
+
+    fn bare_variants_with<M: Materializer>(
+        &self,
+        meter: &M,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<Vec<(EnumId, u32)>, M::Error> {
+        meter.work(meter.add(1, name.len())?)?;
         if self.is_prelude_builtin(name) {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let mut found = self.modules[module.0 as usize]
-            .variants
-            .get(name)
-            .cloned()
-            .unwrap_or_default();
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        if let Some(local) = self.modules[module.0 as usize].variants.get(name) {
+            meter.grow(&mut found, &mut capacity, local.len())?;
+            found.extend_from_slice(local);
+        }
         // An enum imported by name is in scope the way a local one is ([ADR-0093]).
         for def in self.modules[module.0 as usize].types.values() {
+            meter.work(1)?;
             let TypeDef::Enum(id) = def else { continue };
             let info = self.enum_info(*id);
             if info.module == module || info.opaque {
                 continue;
             }
-            if let Some(index) = info
-                .variants
-                .iter()
-                .position(|(variant, _)| variant == name)
-            {
-                found.push((*id, index as u32));
+            for (index, (variant, _)) in info.variants.iter().enumerate() {
+                if meter.text_eq(variant, name)? {
+                    meter.grow(&mut found, &mut capacity, 1)?;
+                    found.push((*id, index as u32));
+                    break;
+                }
             }
         }
         if let Some(ValueDef::Variant(enumeration, variant)) = self.prelude_values.get(name) {
             let info = self.enum_info(*enumeration);
             if !info.opaque || info.module == module {
+                meter.grow(&mut found, &mut capacity, 1)?;
                 found.push((*enumeration, *variant));
             }
         }
+        meter.sort(found.len(), found.len().saturating_mul(16))?;
         found.sort_by(|(left_enum, left_variant), (right_enum, right_variant)| {
             self.enum_info(*left_enum)
                 .name
@@ -486,7 +461,8 @@ impl World {
                 .then_with(|| left_variant.cmp(right_variant))
         });
         found.dedup();
-        found
+        meter.poll()?;
+        Ok(found)
     }
 
     /// A built-in conversion or constructor such as `Int` or `List`, which no variant may take ([ADR-0221]).

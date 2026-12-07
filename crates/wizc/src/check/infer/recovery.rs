@@ -439,7 +439,10 @@ impl<'budget> Recovery<'budget> {
             lookups.pattern_name(budget, self.module_id, &name)?;
         }
         if matches!(role, PatternRole::Match)
-            && !self.world.bare_variants(self.module_id, &name).is_empty()
+            && !self
+                .world
+                .bare_variants_in(budget, self.module_id, &name)?
+                .is_empty()
             && let Some(outer) = bindings.resolve(budget, &name)?
         {
             for declaration in outer {

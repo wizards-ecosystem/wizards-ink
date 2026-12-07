@@ -274,9 +274,9 @@ impl WorldReuse<'_> {
         }
         let mut cursor = 0;
         for (before, after) in previous_ast
-            .written_items()
+            .registered_items()
             .iter()
-            .zip(current_ast.written_items())
+            .zip(current_ast.registered_items())
         {
             budget.work(1)?;
             let (Item::Fn(before_fn), Item::Fn(after_fn)) = (before, after) else {
@@ -822,7 +822,7 @@ impl super::Checked {
             let mut import_capacity = 0;
             for source in sources {
                 budget.work(1)?;
-                for item in source.ast.written_items() {
+                for item in source.ast.registered_items() {
                     budget.work(1)?;
                     let span = match item {
                         Item::Import(item) => item.span,

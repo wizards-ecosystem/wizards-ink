@@ -4,8 +4,8 @@ use crate::api::Session;
 use crate::api::member_access::innermost_binding;
 use crate::ast::{self, ExprId};
 use crate::check::effects::EffectId;
-use crate::check::types::{FnId, InterfaceId, ModuleId, StructId, Ty};
-use crate::check::world::TypeDef;
+use crate::check::types::{ConstId, FnId, InterfaceId, ModuleId, StructId, Ty};
+use crate::check::world::{TypeDef, ValueDef};
 use crate::check::{CallTarget, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -213,7 +213,7 @@ impl Session {
         let contains = |span: Span| span.start <= offset && offset <= span.end;
         // A conformance's parameters reach its functions, an interface's its requirements.
         let mut scopes: [Option<(Span, &[ast::GenericParam])>; 2] = [None, None];
-        for item in module.source_items() {
+        for item in module.written_items() {
             budget.work(1)?;
             let candidate = match item {
                 ast::Item::Struct(def) if contains(def.span) => Some((def.span, &def.generics[..])),
@@ -460,19 +460,165 @@ impl Session {
         let Some(param) = info.params.get(parameter) else {
             return Ok(None);
         };
-        let pat = param.pattern;
-        let ast::PatKind::Path {
-            segments,
-            args: None,
-        } = &self.modules[index].lowered.module.pat(pat).kind
-        else {
-            return Ok(None);
-        };
-        let [name] = segments.as_slice() else {
+        let module = &self.modules[index].lowered.module;
+        let Some(name) = plain_name(module, param.pattern) else {
             return Ok(None);
         };
         budget.poll()?;
-        Ok(Some(Identity::Binding(index, name.span)))
+        if !module.is_generated_pat(param.pattern) {
+            return Ok(Some(Identity::Binding(index, name.span)));
+        }
+        // A wrapper's labeled parameter is the one its member writes under that name.
+        let Some(def) = module.wrapping(info.body) else {
+            return Ok(None);
+        };
+        let Some(member) = origin_member(budget, module, def, info.body)? else {
+            return Ok(None);
+        };
+        for param in &member.params {
+            budget.work(1)?;
+            if let Some(written) = plain_name(module, param.pat)
+                && text_eq(budget, &written.text, &name.text)?
+            {
+                return Ok(Some(Identity::Binding(index, written.span)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The struct or enum a written declaration of module `index` registered.
+    pub(super) fn written_type(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        name: &str,
+        span: Span,
+    ) -> Result<Option<TypeDef>, CompilerError> {
+        let world = &self.checked.world;
+        let module = checked_module_id(budget, index)?;
+        let found = map_get(budget, &world.module(module).types, name)?.copied();
+        budget.work(1)?;
+        Ok(found.filter(|definition| match *definition {
+            TypeDef::Struct(id) => {
+                let info = world.struct_info(id);
+                info.module == module && info.span == span
+            }
+            TypeDef::Enum(id) => {
+                let info = world.enum_info(id);
+                info.module == module && info.span == span
+            }
+        }))
+    }
+
+    /// The constant module `index` registers under `name`.
+    pub(super) fn module_constant(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<ConstId>, CompilerError> {
+        let world = &self.checked.world;
+        let module = checked_module_id(budget, index)?;
+        Ok(match map_get(budget, &world.module(module).values, name)? {
+            Some(ValueDef::Const(id)) if world.const_info(*id).module == module => Some(*id),
+            _ => None,
+        })
+    }
+
+    /// Why a foreign declaration cannot be renamed alone: the program writes a type named after it.
+    pub(super) fn derived_name_written(
+        &self,
+        budget: &dyn Budget,
+        occurrences: &[Occurrence],
+        identity: Identity,
+    ) -> Result<Option<String>, CompilerError> {
+        let Identity::Constant(id) = identity else {
+            return Ok(None);
+        };
+        let world = &self.checked.world;
+        let info = world.const_info(id);
+        let Some(index) = module_index(budget, self, info.module)? else {
+            return Ok(None);
+        };
+        let module = &self.modules[index].lowered.module;
+        let Some(words) = module
+            .wrapping(info.value)
+            .and_then(|def| crate::foreign::contract::Spliced::read(def, module))
+        else {
+            return Ok(None);
+        };
+        for occurrence in occurrences {
+            budget.work(1)?;
+            let Identity::Struct(written) = occurrence.identity else {
+                continue;
+            };
+            let named = world.struct_info(written);
+            if occurrence.declaration || !named.generated || named.module != info.module {
+                continue;
+            }
+            if text_eq(budget, &named.name, words.kind.as_str())?
+                || text_eq(budget, &named.name, words.instance.as_str())?
+            {
+                return Ok(Some(format_prepaid_text(
+                    budget,
+                    format_args!(
+                        "the program names `{}`, which is named after `{}`: renaming the declaration alone would leave it naming nothing",
+                        named.name, info.name
+                    ),
+                )?));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Why a name the compiler built for a foreign declaration cannot be renamed where it stands.
+    pub(super) fn generated_name_refusal(
+        &self,
+        budget: &dyn Budget,
+        identity: Identity,
+    ) -> Result<Option<String>, CompilerError> {
+        let world = &self.checked.world;
+        budget.work(1)?;
+        let message = match identity {
+            Identity::Struct(id) | Identity::Field(id, _) if world.struct_info(id).generated => {
+                format_prepaid_text(
+                    budget,
+                    format_args!(
+                        "`{}` is named by the compiler after a foreign declaration: rename the declaration",
+                        world.struct_info(id).name
+                    ),
+                )?
+            }
+            Identity::Function(id) => {
+                let info = world.fn_info(id);
+                let Some(index) = module_index(budget, self, info.module)? else {
+                    return Ok(None);
+                };
+                let Some(def) = self.modules[index].lowered.module.wrapping(info.body) else {
+                    return Ok(None);
+                };
+                let module = &self.modules[index].lowered.module;
+                match (origin_member(budget, module, def, info.body)?, def.kind) {
+                    (Some(_), ast::ForeignKind::Binding) => return Ok(None),
+                    (Some(_), ast::ForeignKind::Component) => format_prepaid_text(
+                        budget,
+                        format_args!(
+                            "`{}` is a name the component's artifact exports, so its declaration keeps it",
+                            info.name
+                        ),
+                    )?,
+                    (None, _) => format_prepaid_text(
+                        budget,
+                        format_args!(
+                            "`{}` is built by the compiler for `{}`: rename the declaration",
+                            info.name, def.name.text
+                        ),
+                    )?,
+                }
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(message))
     }
 
     pub(super) fn receiver_struct(
@@ -578,6 +724,43 @@ impl Session {
         }
         budget.poll()?;
         Ok(None)
+    }
+}
+
+/// The member a wrapper function was built for, read from the mark on the primitive call its body makes.
+pub(super) fn origin_member<'module>(
+    budget: &dyn Budget,
+    module: &'module ast::Module,
+    def: &'module ast::ForeignDef,
+    body: ExprId,
+) -> Result<Option<&'module ast::ForeignMember>, CompilerError> {
+    let mut pending = vec![body];
+    while let Some(expr) = pending.pop() {
+        budget.work(1)?;
+        if let Some(call) = module.foreign_call(expr) {
+            let member = def.members.get(call.member as usize);
+            return Ok(match call.method {
+                Some(method) => member.and_then(|member| member.methods.get(method as usize)),
+                None => member.filter(|member| member.kind == ast::MemberKind::Fn),
+            });
+        }
+        pending.extend(module.expression_children_in(budget, expr)?);
+    }
+    Ok(None)
+}
+
+/// The name a parameter pattern binds when it is a plain name.
+pub(super) fn plain_name(module: &ast::Module, pat: ast::PatId) -> Option<&ast::Name> {
+    let ast::PatKind::Path {
+        segments,
+        args: None,
+    } = &module.pat(pat).kind
+    else {
+        return None;
+    };
+    match segments.as_slice() {
+        [name] => Some(name),
+        _ => None,
     }
 }
 

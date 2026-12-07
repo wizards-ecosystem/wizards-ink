@@ -1,0 +1,52 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+fn pair(name: String) -> Pair uses io {
+    Pair(a: Ledger(name: "{name} a"), b: Ledger(name: "{name} b"))
+}
+
+fn branches(p: Pair, first: Bool) uses io {
+    if first {
+        close(p.a)
+    } else {
+        close(p.a)
+    }
+    close(p.b)
+}
+
+fn arms(p: Pair, which: Int) uses io {
+    match which {
+        0 => close(p.a)
+        _ => close(p.a)
+    }
+    close(p.b)
+}
+
+fn main() uses io {
+    branches(pair("then"), true)
+    branches(pair("else"), false)
+    arms(pair("zero"), 0)
+    arms(pair("other"), 1)
+    for n in 0..2 {
+        let p = pair("loop {n}")
+        if n == 0 {
+            close(p.a)
+        } else {
+            close(p.a)
+        }
+        close(p.b)
+    }
+}

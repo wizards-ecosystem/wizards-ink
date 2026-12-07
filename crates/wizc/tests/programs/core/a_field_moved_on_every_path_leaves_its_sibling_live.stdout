@@ -1,0 +1,12 @@
+closed then a
+closed then b
+closed else a
+closed else b
+closed zero a
+closed zero b
+closed other a
+closed other b
+closed loop 0 a
+closed loop 0 b
+closed loop 1 a
+closed loop 1 b

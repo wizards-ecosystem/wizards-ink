@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use crate::api::Session;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::ast::{self, ExprId, PatId, TypeId};
-use crate::check::types::{ConstId, EnumId, InterfaceId, ModuleId, StructId};
+use crate::check::types::{EnumId, InterfaceId, ModuleId, StructId};
 use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
@@ -15,13 +15,13 @@ use crate::compiler_control::materialize::{
 use crate::span::Span;
 
 use super::identities::{
-    dotted_path, effect_lookup, identity_key, imported_effect, map_get, resolve_effect,
-    type_identity,
+    dotted_path, effect_lookup, identity_key, imported_effect, map_get, origin_member, plain_name,
+    resolve_effect, type_identity,
 };
 use super::retirement::{push_owned_node, push_slot, retire_role};
 use super::{
-    Bucket, DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES,
-    Occurrence, Occurrences, Role, SPAN_KEY_BYTES, module_index,
+    Bucket, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, Occurrence, Occurrences, Role,
+    SPAN_KEY_BYTES, module_index,
 };
 
 impl Session {
@@ -31,20 +31,13 @@ impl Session {
     ) -> Result<Occurrences, CompilerError> {
         budget.work(1)?;
         let mut occurrences = Occurrences::default();
-        let declarations = DeclarationIndex::new(budget, &self.checked.world)?;
-        let collected = (|| {
-            for index in 0..self.modules.len() {
-                budget.work(1)?;
-                if self.modules[index].is_standard() {
-                    continue;
-                }
-                self.collect_module_occurrences(budget, index, &declarations, &mut occurrences)?;
+        for index in 0..self.modules.len() {
+            budget.work(1)?;
+            if self.modules[index].is_standard() {
+                continue;
             }
-            Ok::<(), CompilerError>(())
-        })();
-        finish_owned(budget, declarations, collected, |budget, declarations| {
-            declarations.retire(budget)
-        })?;
+            self.collect_module_occurrences(budget, index, &mut occurrences)?;
+        }
         let mut key_bytes = 0u64;
         for occurrence in &occurrences.values {
             budget.work(1)?;
@@ -78,7 +71,6 @@ impl Session {
         &self,
         budget: &dyn Budget,
         index: usize,
-        declarations: &DeclarationIndex,
         occurrences: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
@@ -98,13 +90,12 @@ impl Session {
         // These name interfaces, never types, so the type walk leaves them to `collect_interface`.
         let mut interfaces = Bucket::default();
         let collected = (|| -> Result<(), CompilerError> {
-            for item in module.written_items() {
+            for (position, item) in module.written_items().iter().enumerate() {
                 budget.work(1)?;
                 self.collect_item(
                     budget,
-                    index,
+                    (index, position),
                     item,
-                    declarations,
                     occurrences,
                     &mut interfaces,
                 )?;
@@ -128,20 +119,27 @@ impl Session {
     fn collect_item(
         &self,
         budget: &dyn Budget,
-        index: usize,
+        (index, position): (usize, usize),
         item: &ast::Item,
-        declarations: &DeclarationIndex,
         occurrences: &mut Occurrences,
         interfaces: &mut Bucket<TypeId>,
     ) -> Result<(), CompilerError> {
         match item {
             ast::Item::Import(import) => self.collect_import(budget, index, import, occurrences),
             ast::Item::Struct(def) => {
-                collect_struct_declaration(budget, index, def, declarations, occurrences)?;
+                if let Some(TypeDef::Struct(id)) =
+                    self.written_type(budget, index, &def.name.text, def.span)?
+                {
+                    collect_struct_declaration(budget, index, def, id, occurrences)?;
+                }
                 self.collect_generics(budget, index, &def.generics, occurrences, interfaces)
             }
             ast::Item::Enum(def) => {
-                collect_enum_declaration(budget, index, def, declarations, occurrences)?;
+                if let Some(TypeDef::Enum(id)) =
+                    self.written_type(budget, index, &def.name.text, def.span)?
+                {
+                    collect_enum_declaration(budget, index, def, id, occurrences)?;
+                }
                 self.collect_generics(budget, index, &def.generics, occurrences, interfaces)
             }
             ast::Item::Fn(def) => {
@@ -164,16 +162,13 @@ impl Session {
                 Ok(())
             }
             ast::Item::Const(def) => {
-                if let Some(id) = declarations.get(
-                    budget,
-                    DeclarationKind::Constant,
-                    checked_module_id(budget, index)?,
-                    def.name.span,
-                )? {
+                if let Some(id) = self.module_constant(budget, index, &def.name.text)?
+                    && self.checked.world.const_info(id).span == def.span
+                {
                     push_declaration(
                         budget,
                         occurrences,
-                        Identity::Constant(ConstId(id)),
+                        Identity::Constant(id),
                         index,
                         def.name.span,
                     )?;
@@ -183,7 +178,10 @@ impl Session {
             ast::Item::Effect(def) => {
                 self.collect_effect_paths(budget, index, &def.path, true, occurrences)
             }
-            ast::Item::Test(_) | ast::Item::Foreign(_) => Ok(()),
+            ast::Item::Foreign(def) => {
+                self.collect_foreign(budget, (index, position), def, occurrences)
+            }
+            ast::Item::Test(_) => Ok(()),
             ast::Item::Interface(def) => {
                 self.collect_interface_declaration(budget, index, def, occurrences, interfaces)
             }
@@ -199,6 +197,70 @@ impl Session {
                 self.collect_interface(budget, index, def.interface, occurrences)
             }
         }
+    }
+
+    /// A foreign declaration's name is its constant's, a member's its wrapper's, a member parameter's its own.
+    fn collect_foreign(
+        &self,
+        budget: &dyn Budget,
+        (index, position): (usize, usize),
+        def: &ast::ForeignDef,
+        occurrences: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        budget.work(u64_len(budget, module.wrappers.len())?)?;
+        let Some(wrapper) = module
+            .wrappers
+            .iter()
+            .find(|wrapper| wrapper.declaration as usize == position)
+        else {
+            return Ok(());
+        };
+        if let Some(id) = self.module_constant(budget, index, &def.name.text)? {
+            push_declaration(
+                budget,
+                occurrences,
+                Identity::Constant(id),
+                index,
+                def.name.span,
+            )?;
+        }
+        let module_id = checked_module_id(budget, index)?;
+        let items = module
+            .items
+            .get(wrapper.items.0 as usize..wrapper.items.1 as usize)
+            .unwrap_or_default();
+        for item in items {
+            budget.work(1)?;
+            let ast::Item::Fn(function) = item else {
+                continue;
+            };
+            let Some(member) = origin_member(budget, module, def, function.body)? else {
+                continue;
+            };
+            budget.lookup(8)?;
+            let id = self.checked.world.fn_id(module_id, function.site);
+            push_declaration(
+                budget,
+                occurrences,
+                self.function_identity(budget, id)?,
+                index,
+                member.name.span,
+            )?;
+            for param in &member.params {
+                budget.work(1)?;
+                if let Some(name) = plain_name(module, param.pat) {
+                    push_declaration(
+                        budget,
+                        occurrences,
+                        Identity::Binding(index, name.span),
+                        index,
+                        name.span,
+                    )?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn collect_module_references(
@@ -1265,19 +1327,9 @@ fn collect_struct_declaration(
     budget: &dyn Budget,
     index: usize,
     def: &ast::StructDef,
-    declarations: &DeclarationIndex,
+    id: StructId,
     occurrences: &mut Occurrences,
 ) -> Result<(), CompilerError> {
-    let Some(id) = declarations.get(
-        budget,
-        DeclarationKind::Struct,
-        checked_module_id(budget, index)?,
-        def.name.span,
-    )?
-    else {
-        return Ok(());
-    };
-    let id = StructId(id);
     push_declaration(
         budget,
         occurrences,
@@ -1303,19 +1355,9 @@ fn collect_enum_declaration(
     budget: &dyn Budget,
     index: usize,
     def: &ast::EnumDef,
-    declarations: &DeclarationIndex,
+    id: EnumId,
     occurrences: &mut Occurrences,
 ) -> Result<(), CompilerError> {
-    let Some(id) = declarations.get(
-        budget,
-        DeclarationKind::Enum,
-        checked_module_id(budget, index)?,
-        def.name.span,
-    )?
-    else {
-        return Ok(());
-    };
-    let id = EnumId(id);
     push_declaration(
         budget,
         occurrences,

@@ -16,7 +16,7 @@ struct Names<'budget> {
 
 impl Names<'_> {
     fn module(&mut self, module: &ast::Module) -> Result<(), CompilerError> {
-        for item in module.source_items() {
+        for item in module.written_items() {
             self.budget.work(1)?;
             self.item(item)?;
         }

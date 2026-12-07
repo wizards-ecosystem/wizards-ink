@@ -20,6 +20,8 @@
 //! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
 //! project then run against the same expected output at its new level. A project that does not load is compared
 //! as a run whose stderr is the refusal and whose exit is 1.
+//! Every program and project checked here is checked again through an inference archive, as `wzi check` and the
+//! editor check it, and must find the same diagnostics.
 //! `WIZZY_BLESS=1` rewrites the expected output files.
 //! Every program reaches the VM through its WIR-M image. A sample of the run programs, and every one in the soak, must
 //! compile to the same image twice, a project's second time from another checkout. Likewise a sample's `main` must run
@@ -519,6 +521,33 @@ fn found_of(source: &str, diagnostics: &[Diagnostic]) -> Vec<Found> {
     found
 }
 
+/// `wzi check` and the editor check through an inference archive, which must find what a plain check finds.
+fn archive_disagreement(modules: &[ModuleData], entry: usize, checked: &Checked) -> Option<String> {
+    let session = match Session::from_modules(modules.to_vec(), entry) {
+        Ok(session) => session,
+        Err(error) => {
+            return Some(format!(
+                "does not check through an inference archive: {error}"
+            ));
+        }
+    };
+    for ((module, plain), archived) in modules
+        .iter()
+        .zip(checked.module_tables())
+        .zip(session.checked.module_tables())
+    {
+        let found = found_of(&module.source, &plain.diagnostics);
+        let through = found_of(&module.source, &archived.diagnostics);
+        if !module.is_standard() && found != through {
+            let shown = label_of(Path::new(&module.path));
+            return Some(format!(
+                "{shown}: through an inference archive found {through:?}, not {found:?}"
+            ));
+        }
+    }
+    None
+}
+
 fn analyzed_at(name: &str, file: &str, source: String, level: Level) -> ModuleData {
     let request = CompilerRequest::new(CompilerProfile::default());
     let module = project::analyze_source_with_request(
@@ -817,6 +846,11 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
     if case.mode == Mode::Fix {
         return check_fix(case, bless);
     }
+    if let Some(checked) = &analysis.checked
+        && let Some(failure) = archive_disagreement(&analysis.modules, 0, checked)
+    {
+        return (vec![failure], BTreeSet::new());
+    }
     let written = analysis
         .rules
         .iter()
@@ -1008,6 +1042,7 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
             failures.push(format!("{shown}: unexpected diagnostics {found:?}"));
         }
     }
+    failures.extend(archive_disagreement(&modules, entry, &checked));
     if !failures.is_empty() {
         return (failures, BTreeSet::new());
     }
@@ -1566,4 +1601,29 @@ fn a_fix_of_any_size_keeps_the_error_the_file_already_had() {
     assert!(
         fixed.contains("pub fn say0() uses io {") && fixed.contains("pub fn say299() uses io {")
     );
+}
+
+// Rename at a binding's name and at a member's label edits what the program wrote, not the wrappers.
+#[test]
+fn a_rename_over_a_binding_edits_what_was_written() {
+    let root = repo().join("crates/wizc/tests/programs/projects/wrapper_names");
+    let session = Session::open_project(&root).expect("the project opens");
+    let main = session
+        .modules
+        .iter()
+        .find(|module| module.path.ends_with("main.wzi"))
+        .expect("a main module");
+    for (at, new_name, count) in [("meter from", "gauge", 3), ("calc: 40", "amount", 2)] {
+        let offset = main.source.find(at).expect("the anchor") as u32;
+        let change = session
+            .rename(&main.path, offset, new_name)
+            .expect("the rename applies");
+        let edits: Vec<_> = change
+            .edits
+            .iter()
+            .flat_map(|file| &file.edits)
+            .map(|edit| edit.replacement.as_str())
+            .collect();
+        assert_eq!(edits, vec![new_name; count]);
+    }
 }

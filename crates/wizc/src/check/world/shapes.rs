@@ -2,8 +2,7 @@
 
 mod formula;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
 
 use crate::check::linear::written_empty;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
@@ -23,7 +22,8 @@ pub(in crate::check) enum Reach {
     /// A capability, or a function value that may exercise authority or whose signature names a capability, and so may hold one or hand one over.
     Function,
     /// Any number of values, as the module sees it: another module's opaque type shows no representation.
-    Unbounded(ModuleId),
+    /// `None` is a module that owns no opaque declaration, which sees every one that way.
+    Unbounded(Option<ModuleId>),
 }
 
 impl Reach {
@@ -34,14 +34,14 @@ impl Reach {
             Self::Resource => info.resource.then_some(true),
             Self::Capability | Self::Function if id == DELEGATED => Some(false),
             Self::Capability | Self::Function => holds_authority(id).then_some(true),
-            Self::Unbounded(from) => (info.opaque && info.module != from).then_some(false),
+            Self::Unbounded(from) => (info.opaque && Some(info.module) != from).then_some(false),
         }
     }
 
     fn enum_leaf(self, world: &World, id: EnumId) -> Option<bool> {
         let info = world.enum_info(id);
         match self {
-            Self::Unbounded(from) => (info.opaque && info.module != from).then_some(false),
+            Self::Unbounded(from) => (info.opaque && Some(info.module) != from).then_some(false),
             Self::Resource | Self::Capability | Self::Function => None,
         }
     }
@@ -136,19 +136,77 @@ impl Shapes {
         domain: &[Declaration],
         meter: &M,
     ) -> Result<(), M::Error> {
-        loop {
-            meter.work(1)?;
-            let mut changed = false;
-            for &(is_struct, index) in domain {
-                meter.work(1)?;
-                let next = self.declared(world, is_struct, index, meter)?;
-                changed |= settle(self.slot(is_struct, index), next, meter)?;
+        // A declaration is settled again only when one it names changed, so a chain settles in one pass.
+        let structs = world.structs.len();
+        let position = |is_struct: bool, index: u32| {
+            if is_struct {
+                index as usize
+            } else {
+                structs + index as usize
             }
-            meter.poll()?;
-            if !changed {
-                return Ok(());
+        };
+        let mut readers: Vec<Vec<usize>> = Vec::new();
+        meter.grow(&mut readers, &mut 0, domain.len())?;
+        for _ in domain {
+            meter.work(1)?;
+            meter.nodes(1)?;
+            meter.prepay_retirement(1)?;
+            readers.push(Vec::new());
+        }
+        for (at, &(is_struct, index)) in domain.iter().enumerate() {
+            meter.work(1)?;
+            let mut pending: Vec<&Ty> = if is_struct {
+                world.structs[index as usize]
+                    .fields
+                    .iter()
+                    .map(|(_, ty)| ty)
+                    .collect()
+            } else {
+                world.enums[index as usize]
+                    .variants
+                    .iter()
+                    .flat_map(|(_, payload)| payload)
+                    .collect()
+            };
+            while let Some(ty) = pending.pop() {
+                meter.work(1)?;
+                let named = match ty {
+                    Ty::Struct(id, _) => Some(position(true, id.0)),
+                    Ty::Enum(id, _) => Some(position(false, id.0)),
+                    _ => None,
+                };
+                if let Some(reader) = named.and_then(|named| readers.get_mut(named)) {
+                    meter.nodes(1)?;
+                    meter.prepay_retirement(1)?;
+                    reader.push(at);
+                }
+                pending.extend(ty.children());
             }
         }
+        let mut queued = Vec::new();
+        meter.grow(&mut queued, &mut 0, domain.len())?;
+        queued.resize(domain.len(), true);
+        let mut pending: Vec<usize> = Vec::new();
+        let mut capacity = 0;
+        meter.grow(&mut pending, &mut capacity, domain.len())?;
+        pending.extend((0..domain.len()).rev());
+        while let Some(at) = pending.pop() {
+            meter.work(1)?;
+            queued[at] = false;
+            let (is_struct, index) = domain[at];
+            let next = self.declared(world, is_struct, index, meter)?;
+            if settle(self.slot(is_struct, index), next, meter)? {
+                for &reader in &readers[at] {
+                    meter.work(1)?;
+                    if !queued[reader] {
+                        queued[reader] = true;
+                        meter.grow(&mut pending, &mut capacity, 1)?;
+                        pending.push(reader);
+                    }
+                }
+            }
+        }
+        meter.poll()
     }
 
     fn leaf(&self, world: &World, is_struct: bool, index: u32) -> Option<bool> {
@@ -451,26 +509,30 @@ impl World {
             Reach::Resource => &self.resource_shapes,
             Reach::Capability => &self.capability_shapes,
             Reach::Function => &self.function_shapes,
-            Reach::Unbounded(from) => {
-                let solved = self.unbounded_shapes.solved(self, from, meter)?;
-                return solved.of(self, ty, meter);
-            }
+            Reach::Unbounded(from) => self.unbounded_shapes.of(from),
         };
         solved.of(self, ty, meter)
     }
 }
 
-/// The unbounded reach as each module asks it, solved on its first question: it depends on the module only
+/// The unbounded reach as each module sees it, solved with the other reaches: it depends on the module only
 /// through the opaque declarations the module owns, so every module that owns none shares one.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct UnboundedShapes {
-    owners: HashSet<ModuleId>,
-    solved: Mutex<HashMap<Option<ModuleId>, Arc<Shapes>>>,
+    shared: Shapes,
+    owned: HashMap<ModuleId, Shapes>,
 }
 
 impl UnboundedShapes {
-    pub(super) fn new<M: Producer>(world: &World, meter: &M) -> Result<Self, M::Error> {
-        let mut owners = HashSet::new();
+    pub(super) fn empty<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        Ok(Self {
+            shared: Shapes::empty(Reach::Unbounded(None), meter)?,
+            owned: HashMap::new(),
+        })
+    }
+
+    pub(super) fn solve<M: Producer>(world: &World, meter: &M) -> Result<Self, M::Error> {
+        let mut owned = HashMap::new();
         let mut capacity = 0;
         let opaque = world
             .structs
@@ -479,53 +541,30 @@ impl UnboundedShapes {
             .chain(world.enums.iter().map(|info| (info.module, info.opaque)));
         for (module, opaque) in opaque {
             meter.work(1)?;
-            if opaque && !owners.contains(&module) {
-                meter.grow_set(&mut owners, &mut capacity, 1)?;
+            if opaque && !owned.contains_key(&module) {
+                let shapes = Shapes::solve(world, Reach::Unbounded(Some(module)), meter)?;
+                meter.grow_map(&mut owned, &mut capacity, 1)?;
                 meter.prepay_retirement(1)?;
-                owners.insert(module);
+                owned.insert(module, shapes);
             }
         }
+        let shared = Shapes::solve(world, Reach::Unbounded(None), meter)?;
         meter.poll()?;
-        Ok(Self {
-            owners,
-            solved: Mutex::default(),
-        })
+        Ok(Self { shared, owned })
     }
 
     pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(2)?;
-        meter.work(self.owners.len())?;
-        let solved: Vec<Arc<Shapes>> = self
-            .solved
-            .lock()
-            .expect("unbounded shapes")
-            .values()
-            .cloned()
-            .collect();
-        for shapes in &solved {
+        meter.work(self.owned.len())?;
+        self.shared.prepare_drop(meter)?;
+        for shapes in self.owned.values() {
             shapes.prepare_drop(meter)?;
         }
         meter.poll()
     }
 
-    // A miss solves outside the lock, so two threads may solve one key: the second keeps the first's table.
-    fn solved<M: Producer>(
-        &self,
-        world: &World,
-        from: ModuleId,
-        meter: &M,
-    ) -> Result<Arc<Shapes>, M::Error> {
-        meter.work(5)?;
-        let key = self.owners.contains(&from).then_some(from);
-        meter.work(5)?;
-        if let Some(shapes) = self.solved.lock().expect("unbounded shapes").get(&key) {
-            return Ok(Arc::clone(shapes));
-        }
-        let shapes = Arc::new(Shapes::solve(world, Reach::Unbounded(from), meter)?);
-        meter.nodes(2)?;
-        meter.prepay_retirement(2)?;
-        meter.work(5)?;
-        let mut solved = self.solved.lock().expect("unbounded shapes");
-        Ok(Arc::clone(solved.entry(key).or_insert(shapes)))
+    fn of(&self, from: Option<ModuleId>) -> &Shapes {
+        from.and_then(|module| self.owned.get(&module))
+            .unwrap_or(&self.shared)
     }
 }

@@ -242,7 +242,7 @@ impl Checker<'_> {
         if module.marked_imports.contains(name) {
             return Ok(Resolved::MarkedImport);
         }
-        let variants = world.bare_variants(self.module_id, name);
+        let variants = world.bare_variants_in(self.budget, self.module_id, name)?;
         if !variants.is_empty() {
             self.budget.lookup(name.len() as u64)?;
             return Ok(match module.types.get(name).copied() {

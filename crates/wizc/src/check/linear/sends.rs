@@ -52,7 +52,7 @@ impl<'budget> Walk<'budget> {
         };
         if !self
             .world
-            .reaches_in(self.budget, Reach::Unbounded(self.module), ty, |_| {
+            .reaches_in(self.budget, Reach::Unbounded(Some(self.module)), ty, |_| {
                 Ok(false)
             })?
         {
@@ -80,19 +80,17 @@ impl<'budget> Walk<'budget> {
         let Some(sent) = self.tables.storage_roots.get(&payload) else {
             return Ok(true);
         };
-        let after = self.expr_span(call)?.end;
-        for (index, expr) in self.ast.exprs.iter().enumerate() {
+        // Lowering numbers a body's expressions in reading order, each after its operands.
+        let mut pending = vec![self.owner];
+        while let Some(expr) = pending.pop() {
             self.budget.work(1)?;
-            if expr.span.start >= after
-                && expr.span.end <= self.body.end
-                && matches!(&expr.kind, ExprKind::Name(_))
-            {
-                let id = ExprId(u32::try_from(index).map_err(|_| self.budget.overflow_error())?);
+            if expr.0 > call.0 && matches!(self.expr_kind(expr)?, ExprKind::Name(_)) {
                 self.budget.lookup(4)?;
-                if self.tables.storage_roots.get(&id) == Some(sent) {
+                if self.tables.storage_roots.get(&expr) == Some(sent) {
                     return Ok(true);
                 }
             }
+            pending.extend(self.ast.expression_children_in(self.budget, expr)?);
         }
         Ok(false)
     }

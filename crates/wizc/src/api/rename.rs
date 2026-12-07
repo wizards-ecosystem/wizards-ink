@@ -17,9 +17,9 @@ use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    copy_prepaid_text, finish_owned, format_prepaid_text, next_len, reserve_map,
-    retire_aggregate_owner, retire_collection, retire_owned_text, retire_text, text_eq, u64_len,
+    COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, copy_prepaid_text, finish_owned,
+    format_prepaid_text, retire_aggregate_owner, retire_collection, retire_owned_text, retire_text,
+    text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole};
@@ -173,96 +173,6 @@ struct Occurrence {
 struct Occurrences {
     values: Vec<Occurrence>,
     capacity: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum DeclarationKind {
-    Struct,
-    Enum,
-    Constant,
-}
-
-struct DeclarationIndex {
-    values: HashMap<(DeclarationKind, ModuleId, Span), u32>,
-    capacity: u64,
-}
-
-impl DeclarationIndex {
-    fn new(budget: &dyn Budget, world: &crate::check::world::World) -> Result<Self, CompilerError> {
-        admit_aggregate_owner(budget)?;
-        let mut index = Self {
-            values: HashMap::new(),
-            capacity: 0,
-        };
-        let declarations =
-            world
-                .structs
-                .iter()
-                .enumerate()
-                .map(|(id, info)| (DeclarationKind::Struct, id, info.module, info.name_span))
-                .chain(
-                    world
-                        .enums
-                        .iter()
-                        .enumerate()
-                        .map(|(id, info)| (DeclarationKind::Enum, id, info.module, info.name_span)),
-                )
-                .chain(world.consts.iter().enumerate().map(|(id, info)| {
-                    (DeclarationKind::Constant, id, info.module, info.name_span)
-                }));
-        for (kind, id, module, span) in declarations {
-            let id = u32::try_from(id).map_err(|_| budget.overflow_error())?;
-            index.insert(budget, (kind, module, span), id)?;
-        }
-        budget.poll()?;
-        Ok(index)
-    }
-
-    fn insert(
-        &mut self,
-        budget: &dyn Budget,
-        key: (DeclarationKind, ModuleId, Span),
-        id: u32,
-    ) -> Result<(), CompilerError> {
-        const KEY_BYTES: u64 = 1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES;
-        budget.lookup(KEY_BYTES)?;
-        if self.values.contains_key(&key) {
-            return budget.poll();
-        }
-        let required = next_len(budget, self.values.len())?;
-        admit_collection_growth(budget, self.capacity, required)?;
-        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-        if u64_len(budget, required)? > self.capacity {
-            budget.work(
-                u64_len(budget, self.values.len())?
-                    .checked_mul(KEY_BYTES)
-                    .ok_or_else(|| budget.overflow_error())?,
-            )?;
-        }
-        reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
-        budget.nodes(1)?;
-        budget.lookup(KEY_BYTES)?;
-        self.values.insert(key, id);
-        budget.poll()
-    }
-
-    fn get(
-        &self,
-        budget: &dyn Budget,
-        kind: DeclarationKind,
-        module: ModuleId,
-        span: Span,
-    ) -> Result<Option<u32>, CompilerError> {
-        budget.lookup(1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES)?;
-        let id = self.values.get(&(kind, module, span)).copied();
-        budget.poll()?;
-        Ok(id)
-    }
-
-    fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        retire_aggregate_owner(budget)?;
-        charge_collection_retirement_walk(budget, self.capacity, self.values.len())
-    }
 }
 
 struct Bucket<T> {
@@ -502,7 +412,7 @@ impl Session {
                 &mut ordered_changes,
                 &mut ordered_changes_capacity,
             )?;
-            self.require_valid_new_names(meter, &ordered_changes)?;
+            self.require_valid_new_names(meter, occurrences, &ordered_changes)?;
             self.prepare_change(request, role, occurrences, &changes, &ordered_changes)
         })();
         let built = finish_owned(meter, ordered_changes, built, |budget, ordered_changes| {
@@ -586,6 +496,7 @@ impl Session {
     fn require_valid_new_names(
         &self,
         budget: &dyn Budget,
+        occurrences: &[Occurrence],
         ordered_changes: &[(&Identity, &String)],
     ) -> Result<(), RenameError> {
         for &(identity, new_name) in ordered_changes {
@@ -597,6 +508,12 @@ impl Session {
                     "the selected name has no writable declaration",
                 )
             })?;
+            if let Some(message) = self.generated_name_refusal(budget, *identity)? {
+                return Err(failure_owned(budget, "not-renamable", message));
+            }
+            if let Some(message) = self.derived_name_written(budget, occurrences, *identity)? {
+                return Err(failure_owned(budget, "not-renamable", message));
+            }
             let canonical = is_canonical_in(budget, new_name, class)?;
             budget.work(
                 u64_len(budget, new_name.len())?

@@ -290,7 +290,9 @@ impl<'budget> Walk<'budget> {
         } else {
             self.budget.lookup(4)?;
             match self.tables.expr_tys.get(&iterable) {
-                Some(ty) if self.world.cleanup_hold(ty) != CleanupHold::None => (ty, false),
+                Some(ty) if self.world.cleanup_hold_in(self.budget, ty)? != CleanupHold::None => {
+                    (ty, false)
+                }
                 _ => return Ok(None),
             }
         };
@@ -340,19 +342,29 @@ impl<'budget> Walk<'budget> {
                 Ownership::Live {
                     moved: before_moved,
                 } => {
-                    let Some(moved) =
-                        self.moved_in_loop(index, status.name, before_moved, ends, continues)?
+                    let Some((moved, restored)) =
+                        self.moved_in_loop(index, before_moved, ends, continues)?
                     else {
                         continue;
                     };
                     let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
                     push_scalar(self.budget, flagged, flagged_capacity, || (slot, moved))?;
-                    self.report_fixit(
-                        "resource-moved-in-loop",
-                        moved,
-                        "this linear value is moved inside a loop, so the next turn would move it again",
-                        "move it after the loop, or create it inside the loop",
-                    )?;
+                    if restored {
+                        let at = self.take_restore(restores, slot)?.unwrap_or(moved);
+                        self.report_fixit(
+                            "resource-overwritten",
+                            at,
+                            "this gives a value back to a place moved before the loop, so the next turn would overwrite it",
+                            "give the value back after the loop, or move it out again before the turn ends",
+                        )?;
+                    } else {
+                        self.report_fixit(
+                            "resource-moved-in-loop",
+                            moved,
+                            "this linear value is moved inside a loop, so the next turn would move it again",
+                            "move it after the loop, or create it inside the loop",
+                        )?;
+                    }
                 }
                 Ownership::Moved { .. } => {
                     self.check_given_back_in_loop(index, ends, continues, restores)?;
@@ -366,11 +378,10 @@ impl<'budget> Walk<'budget> {
     fn moved_in_loop(
         &self,
         index: usize,
-        name: Span,
         before_moved: &MovedPaths,
         ends: bool,
         continues: &StateList<'budget>,
-    ) -> Result<Option<Span>> {
+    ) -> Result<Option<(Span, bool)>> {
         let budget = self.budget;
         let passes = ends
             .then_some(&self.state)
@@ -380,8 +391,8 @@ impl<'budget> Walk<'budget> {
         for pass in passes {
             budget.work(1)?;
             moved = match pass.status_at(index).map(|status| &status.ownership) {
-                Some(Ownership::Moved { at } | Ownership::Maybe { at }) => Some(*at),
-                Some(Ownership::Live { moved }) => moved.change_from(budget, before_moved, name)?,
+                Some(Ownership::Moved { at } | Ownership::Maybe { at }) => Some((*at, false)),
+                Some(Ownership::Live { moved }) => moved.first_difference(budget, before_moved)?,
                 _ => None,
             };
             if moved.is_some() {

@@ -7,7 +7,8 @@ use crate::check::types::EffectRow;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    PrepaidTextBuffer, copy_prepaid_text, format_prepaid_text, format_text, retire_collection,
+    PrepaidTextBuffer, copy_prepaid_text, copy_text, format_prepaid_text, format_text,
+    retire_collection,
 };
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
@@ -16,6 +17,25 @@ use super::walker::Walk;
 use super::{EffectSet, FnEffects};
 
 impl Walk<'_> {
+    pub(super) fn report_parking_callback(&mut self, expr: ExprId) -> Result<(), CompilerError> {
+        self.emit_at(expr, "callback-suspends", || {
+            let what = match &self.ast.expr(expr).kind {
+                ExprKind::Name(name) => format_text(self.budget, format_args!("`{name}`"))?,
+                ExprKind::Closure { .. } => copy_text(self.budget, "this closure")?,
+                _ => copy_text(self.budget, "this callable")?,
+            };
+            let message = format_text(
+                self.budget,
+                format_args!(
+                    "{what} may suspend, and a foreign call enters Wizzy without a scheduler \
+                     turn: a callback never parks"
+                ),
+            )?;
+            retire_text(self.budget, what)?;
+            Ok(message)
+        })
+    }
+
     pub(super) fn report_polymorphic(
         &mut self,
         expr: ExprId,

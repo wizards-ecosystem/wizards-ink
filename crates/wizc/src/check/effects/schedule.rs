@@ -624,6 +624,14 @@ impl<'budget> Walk<'budget> {
                 }
             }
         }
+        if self.report
+            && let Some(CallTarget::Fn(callee)) = resolved.map(|resolution| resolution.target)
+            && self.wraps_foreign(callee)?
+        {
+            for arg in args {
+                self.hand_over(arg.value)?;
+            }
+        }
         let poly_args = poly_args(self.budget, resolved, poly)?;
         for (index, arg) in args.iter().enumerate().rev() {
             self.budget.work(1)?;

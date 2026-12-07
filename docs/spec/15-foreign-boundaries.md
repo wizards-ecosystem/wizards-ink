@@ -133,8 +133,8 @@ inside a callback of another. `affinity loader` refuses a call from an OS thread
 that linked the library for this launch. A C error code is not a violation: it is an `Err`.
 
 **Callbacks.** A callback parameter is held to its own row (`fn(Int) -> Int uses io`, authority-free
-when none is written), the wrapper declares the union of those rows, and a closure or named
-function that may suspend is `error[callback-suspends]` where it is passed. `callbacks <p> via <n>
+when none is written), the wrapper declares the union of those rows, and a callable that may
+suspend is `error[callback-suspends]` where it is passed. `callbacks <p> via <n>
 abort <a>` fixes the C layout: the callback is the pair of adjacent arguments, the thunk at
 `n - 1` and its context at `n`. The thunk's own C parameters are the context first, then the
 callback's parameters, as in `sqlite3_exec`'s `int (*)(void *, int, char **, char **)`. The thunk
@@ -264,7 +264,7 @@ component also declares them `opaque`, so no other module can build one. A later
 **Authority.** Calling into a component can run any callable it was handed, so every wrapper
 exercises the union of the declared imports' rows: a function that calls `session.feed` needs the
 `uses` that `log` declares. A callable handed to `instantiate` is held to its import's row (an import that writes no `uses` has an empty ceiling, so only an authority-free callable fits), and a
-closure or named function that may suspend is `error[callback-suspends]` where it is handed over
+callable that may suspend is `error[callback-suspends]` where it is handed over
 ([the dirty entry](#the-dirty-entry-and-the-failure-cause)). The class is `component-enforced`:
 every wrapper that runs guest code carries that evidence, and it joins into its callers. A call of an
 export or a method names it (`component formatter.open`, `component formatter.Session.feed`), closing a
@@ -391,12 +391,12 @@ no grant confines native code of either class.
 
 Foreign code reaches a Wizzy callable only through the dirty entry, `[R-DIRTY]`: the callable
 runs to completion on the current task with no scheduler turn, no cancellation delivery and no
-park. It is lawful only for a callable whose summary has no `suspend` fact, and a named
-function that parks is `error[callback-suspends]`, naming the call it parks at
-([ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)). A closure has no
-summary of its own: one handed to a component's `instantiate` is checked
-where it is handed over, by the calls it makes, and any other that tries to park fails the entry
-with the same name. A deadlock
+park. It is lawful only for a callable whose summary has no `suspend` fact, and one handed to a
+wrapper whose summary may suspend is `error[callback-suspends]` where it is handed over
+([ADR-0078](../decisions/0078-contracts-use-clauses-not-closed-syntax.md)). The summary follows
+the value: a closure by what it calls, a named function by its own, a local by what was bound to
+it. A parameter's type says nothing of suspension, so a callable forwarded from a parameter is
+checked at the entry: if it tries to park, the entry fails with the same name. A deadlock
 or a failed scope of the outer task waits for its next checkpoint, and the entry's teardown
 leaves the deferred drops of the program to the machine. A panic or a
 resource limit inside the entry is returned to the foreign call site, which re-raises it there

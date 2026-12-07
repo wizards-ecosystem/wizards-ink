@@ -347,7 +347,8 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         resource_shapes: Shapes::empty(Reach::Resource, meter)?,
         capability_shapes: Shapes::empty(Reach::Capability, meter)?,
         function_shapes: Shapes::empty(Reach::Function, meter)?,
-        unbounded_shapes: UnboundedShapes::default(),
+        unbounded_shapes: UnboundedShapes::empty(meter)?,
+        holds: super::holds::Holds::default(),
         trait_tables: traits::TableCache::unsettled(meter)?,
         storage,
     };

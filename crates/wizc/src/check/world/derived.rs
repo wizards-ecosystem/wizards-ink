@@ -151,7 +151,7 @@ impl World {
             if !self.declared_by_program(module) || Some(module) == self.json_module {
                 continue;
             }
-            let start = ast.written_items().len();
+            let start = ast.registered_items().len();
             for (offset, item) in ast.derived_items().iter().enumerate() {
                 meter.work(1)?;
                 let ast::Item::Conform(def) = item else {

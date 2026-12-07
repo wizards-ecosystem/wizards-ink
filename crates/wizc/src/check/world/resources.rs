@@ -31,7 +31,8 @@ impl World {
         let resources = Shapes::solve(self, Reach::Resource, meter)?;
         let capabilities = Shapes::solve(self, Reach::Capability, meter)?;
         let functions = Shapes::solve(self, Reach::Function, meter)?;
-        let unbounded = UnboundedShapes::new(self, meter)?;
+        let unbounded = UnboundedShapes::solve(self, meter)?;
+        let holds = super::holds::Holds::solve(self, meter)?;
         let mut owners = traits::OpaqueOwners::new(meter)?;
         for (module, opaque) in self
             .structs
@@ -49,12 +50,14 @@ impl World {
         self.capability_shapes.prepare_drop(meter)?;
         self.function_shapes.prepare_drop(meter)?;
         self.unbounded_shapes.prepare_drop(meter)?;
+        self.holds.prepare_drop(meter)?;
         self.trait_tables.prepare_drop(meter)?;
         meter.poll()?;
         self.resource_shapes = resources;
         self.capability_shapes = capabilities;
         self.function_shapes = functions;
         self.unbounded_shapes = unbounded;
+        self.holds = holds;
         std::mem::swap(&mut self.trait_tables, &mut trait_tables);
         Ok(())
     }

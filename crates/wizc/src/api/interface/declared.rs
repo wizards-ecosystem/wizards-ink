@@ -798,18 +798,23 @@ impl Reader<'_> {
     ) -> Result<HashMap<u32, Vec<Nominal>>, CompilerError> {
         let ast = self.session.modules[module.0 as usize - STD_MODULES].ast();
         let tables = self.session.checked.tables(module);
+        let meter = self.request.control();
         let mut owners: HashMap<ast::ExprId, u32> = HashMap::new();
         for &position in functions {
             let info = &self.world.fns[position as usize];
-            let roots = info.params.iter().filter_map(|param| param.default);
-            for expr in ast.expressions_under(roots.chain([info.body])) {
+            let mut pending: Vec<ast::ExprId> = info
+                .params
+                .iter()
+                .filter_map(|param| param.default)
+                .chain([info.body])
+                .collect();
+            while let Some(expr) = pending.pop() {
+                meter.work(1)?;
                 owners.insert(expr, position);
+                pending.extend(ast.expression_children_in(meter, expr)?);
             }
         }
-        self.request.control().work(
-            (owners.len() + tables.call_resolutions.len() + tables.name_resolutions.len()) as u64
-                + 1,
-        )?;
+        meter.work((tables.call_resolutions.len() + tables.name_resolutions.len()) as u64 + 1)?;
         let owner = |expr: ast::ExprId| owners.get(&expr).copied();
         let mut found: HashMap<u32, BTreeSet<Nominal>> = HashMap::new();
         let mut note = |expr: ast::ExprId, target: Option<Nominal>| {

@@ -162,7 +162,7 @@ impl World {
         meter.work(1)?;
         let module_id = ModuleId(meter.index(self.modules.len())?);
         let mut staged = StagedModule::new(meter, name)?;
-        for (index, item) in module.written_items().iter().enumerate() {
+        for (index, item) in module.registered_items().iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {

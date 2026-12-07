@@ -1,11 +1,12 @@
 use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
-use crate::ast::{Item, ItemId};
 use crate::check::transaction::retire::{self, Retirement};
+use crate::check::types::Ty;
+use crate::check::world::World;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
-    RetirementPermit, copy_text, hash_text, reserve_vec, text_eq,
+    RetirementPermit, append_text, copy_text, hash_text, reserve_vec, text_eq,
 };
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
@@ -205,22 +206,9 @@ impl<'names> KeyNames<'names> {
         let world = self.world;
         let info = &world.fns[index];
         let source = self.source(info.module)?;
-        let definition = match info.site {
-            ItemId::Main => None,
-            ItemId::Item(index) => {
-                budget.lookup(1)?;
-                match source.ast.items.get(index as usize) {
-                    Some(Item::Fn(definition)) => Some(definition),
-                    _ => None,
-                }
-            }
-        };
-        // A derived codec's or a wrapper's signature is not program text: its block and name identify it.
-        let dispatch = match definition.and_then(|definition| definition.params.first()) {
-            Some(_) if world.is_derived(crate::check::types::FnId(index as u32)) => "",
-            Some(param) if source.ast.is_generated_type(param.ty) => "",
-            Some(param) => source_slice(budget, source.text, source.ast.ty(param.ty).span)?,
-            None => "",
+        let dispatch = match info.params.first() {
+            Some(param) => type_key(budget, world, &param.ty)?,
+            None => String::new(),
         };
         let owner = match info.conformance {
             Some(id) => {
@@ -235,9 +223,79 @@ impl<'names> KeyNames<'names> {
             self.module_name(info.module)?,
             &info.name,
             owner,
-            dispatch,
+            &dispatch,
         )
     }
+}
+
+/// A checked type spelled with each nominal's module, so overloads of one name key apart and a key never
+/// depends on where its declaration sits in the text.
+fn type_key(budget: &dyn Budget, world: &World, ty: &Ty) -> Result<String, CompilerError> {
+    enum Part<'ty> {
+        Ty(&'ty Ty),
+        Text(&'static str),
+    }
+    let mut output = String::new();
+    let mut capacity = 0;
+    let mut pending = vec![Part::Ty(ty)];
+    while let Some(part) = pending.pop() {
+        budget.work(1)?;
+        let ty = match part {
+            Part::Text(text) => {
+                append_text(budget, &mut output, &mut capacity, text)?;
+                continue;
+            }
+            Part::Ty(ty) => ty,
+        };
+        let (head, children): (String, Vec<&Ty>) = match ty {
+            Ty::Struct(id, args) => {
+                let info = world.struct_info(*id);
+                (
+                    format!("{}.{}", world.module(info.module).name, info.name),
+                    args.iter().collect(),
+                )
+            }
+            Ty::Enum(id, args) => {
+                let info = world.enum_info(*id);
+                (
+                    format!("{}.{}", world.module(info.module).name, info.name),
+                    args.iter().collect(),
+                )
+            }
+            Ty::Param(index) => (format!("#{index}"), Vec::new()),
+            Ty::Fn(params, result, _) => {
+                ("fn".to_string(), params.iter().chain([&**result]).collect())
+            }
+            Ty::Tuple(_) => ("Tuple".to_string(), ty.children().collect()),
+            Ty::List(_) => ("List".to_string(), ty.children().collect()),
+            Ty::Map(..) => ("Map".to_string(), ty.children().collect()),
+            Ty::Set(_) => ("Set".to_string(), ty.children().collect()),
+            Ty::Deque(_) => ("Deque".to_string(), ty.children().collect()),
+            Ty::Heap(_) => ("Heap".to_string(), ty.children().collect()),
+            Ty::Task(_) => ("Task".to_string(), ty.children().collect()),
+            Ty::Chan(_) => ("Chan".to_string(), ty.children().collect()),
+            Ty::Int
+            | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Never
+            | Ty::Error
+            | Ty::Var(_) => (format!("{ty:?}"), Vec::new()),
+        };
+        append_text(budget, &mut output, &mut capacity, &head)?;
+        if children.is_empty() {
+            continue;
+        }
+        pending.push(Part::Text(">"));
+        for (at, child) in children.into_iter().enumerate().rev() {
+            pending.push(Part::Ty(child));
+            pending.push(Part::Text(if at == 0 { "<" } else { "," }));
+        }
+    }
+    Ok(output)
 }
 
 pub(in crate::check) struct DefinitionKeys {

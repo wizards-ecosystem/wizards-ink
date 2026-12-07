@@ -305,7 +305,7 @@ pub(in crate::check) fn check(
     )?;
     verify::ceilings(budget, world, &analysis, tables, storage)?;
     ambient::crossings(budget, world, &analysis, tables, storage)?;
-    verify::callbacks(budget, world, modules, &analysis, tables, storage)?;
+    verify::reserved_primitives(budget, world, modules, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
     budget.poll()?;
     Ok(analysis)

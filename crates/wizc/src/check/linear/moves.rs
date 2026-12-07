@@ -274,7 +274,7 @@ impl<'budget> Walk<'budget> {
         if !matches!(self.ast.pat(pat).kind, ast::PatKind::Wildcard(_))
             && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&pat)
             && let Some(ty) = self.tables.pat_tys.get(&pat)
-            && self.world.cleanup_hold(ty) != CleanupHold::None
+            && self.world.cleanup_hold_in(self.budget, ty)? != CleanupHold::None
         {
             self.declare_held(*slot, self.ast.pat(pat).span, ty)?;
         }
@@ -468,7 +468,16 @@ impl<'budget> Walk<'budget> {
                     let Ownership::Live { moved } = &mut status.ownership else {
                         return Err(self.budget.stop_error(CompilerError::Invalidated));
                     };
-                    return moved.remove_below(self.budget, path);
+                    moved.remove_below(self.budget, path)?;
+                    if self.open_loops == 0 {
+                        return Ok(());
+                    }
+                    return push_scalar(
+                        self.budget,
+                        &mut self.restores,
+                        &mut self.restore_capacity,
+                        || (slot, span),
+                    );
                 }
                 let removed = {
                     let status = self
@@ -682,8 +691,8 @@ fn merge_replacement(
     match (&left.ownership, &right.ownership) {
         (Ownership::Live { moved: left_paths }, Ownership::Live { moved: right_paths }) => {
             left_paths
-                .first_difference(budget, right_paths, left.name)?
-                .map(|at| Ownership::maybe(budget, at))
+                .first_difference(budget, right_paths)?
+                .map(|(at, _)| Ownership::maybe(budget, at))
                 .transpose()
         }
         (Ownership::Held, _)

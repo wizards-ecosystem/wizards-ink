@@ -38,7 +38,6 @@ pub(super) struct ClosureState<'state> {
     pub(super) restore_capacity: u64,
     pub(super) closing: Option<StructId>,
     pub(super) spawned: Option<(ExprId, u32)>,
-    pub(super) body: Span,
     pub(super) owner: ExprId,
 }
 
@@ -591,7 +590,8 @@ impl<'budget> Walk<'budget> {
     fn finish_let(&mut self, target: ast::PatId, value: ExprId, site: Site) -> Result<()> {
         self.bind_pattern(target)?;
         self.consume_result(value)?;
-        self.discard_pattern(target, site)
+        self.discard_pattern(target, site)?;
+        self.record_unwind(site)
     }
 
     fn finish_assignment(

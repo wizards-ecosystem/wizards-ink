@@ -1,0 +1,17 @@
+// check-fail
+import std.io
+
+component formatter from "formatter.wasm" {
+    world "wizzy:plugin/formatter"
+    import log(line: String) uses io
+    fn echo(text: String) -> String
+}
+
+fn main() uses io {
+    let log = fn(line: String) {
+        print(line)
+        let _ = io.read_line()
+    }
+    let plugin = formatter.instantiate(log: log) //~ ERROR callback-suspends
+    print(plugin.echo("x"))
+}

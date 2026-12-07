@@ -270,6 +270,16 @@ impl<T: Copy + Ord, const N: usize> From<[T; N]> for OrderedSet<T> {
 
 controlled!(u32, scalar_compare);
 
+impl OrderedSet<u32> {
+    pub(in crate::check) fn contains_in(
+        &self,
+        budget: &dyn Budget,
+        value: u32,
+    ) -> Result<bool, CompilerError> {
+        self.contains_with(&Controlled(budget), &value, scalar_compare)
+    }
+}
+
 controlled!(FnId, scalar_compare);
 
 controlled!(CaptureOrigin, origin_compare);

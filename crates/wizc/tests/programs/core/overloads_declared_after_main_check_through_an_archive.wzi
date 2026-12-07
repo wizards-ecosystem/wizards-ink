@@ -1,0 +1,14 @@
+// check
+fn main() {}
+
+pub fn show(x: Int) -> String {
+    "{x}"
+}
+
+pub struct Note {
+    text: String
+}
+
+pub fn show(x: Note) -> String {
+    x.text
+}

@@ -124,8 +124,6 @@ struct Walk<'budget> {
     observed: Option<Vec<ObservedBinding>>,
     /// The spawned closure whose body is being walked, and its slot count before linear patches.
     spawned: Option<(ExprId, u32)>,
-    /// The body being walked, which bounds where a binding can be used again.
-    body: Span,
     /// The body whose plans the walk records: a function's, a test's or a default's body, or a closure.
     owner: ExprId,
     /// The walked function's own type parameter bounds.
@@ -184,7 +182,6 @@ impl<'budget> Walk<'budget> {
             observe: None,
             observed: None,
             spawned: None,
-            body: Span::new(0, 0),
             owner,
             bounds: &[],
         })
@@ -559,7 +556,6 @@ fn analyze_body(
         module_plan,
         body,
     )?;
-    walk.body = walk.expr_span(body)?;
     walk.observe = observe;
     if let Some(function) = function {
         walk.bounds = &context.world.fn_info(function).bounds;

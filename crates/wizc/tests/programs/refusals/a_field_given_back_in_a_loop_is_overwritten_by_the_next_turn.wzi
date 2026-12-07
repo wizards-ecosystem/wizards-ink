@@ -1,0 +1,27 @@
+// check-fail
+pub resource Ledger {
+    n: Int
+}
+
+pub fn close(l: Ledger) {
+    match l {
+        Ledger(n: _) => {}
+    }
+}
+
+pub struct Pair {
+    a: Ledger
+    b: Ledger
+}
+
+pub fn refill(p: Pair) {
+    var q = p
+    close(q.a)
+    for n in 0..2 {
+        q.a = Ledger(n: n) //~ ERROR resource-overwritten
+    }
+    close(q.a) //~ ERROR use-after-move
+    close(q.b) //~ ERROR use-after-move
+}
+
+fn main() {}

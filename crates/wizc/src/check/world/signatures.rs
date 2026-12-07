@@ -221,7 +221,7 @@ impl World {
             },
             arity_code: "type-arity",
         };
-        for (index, item) in module.written_items().iter().enumerate() {
+        for (index, item) in module.registered_items().iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {

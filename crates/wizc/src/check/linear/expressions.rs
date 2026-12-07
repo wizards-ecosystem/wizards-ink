@@ -330,7 +330,7 @@ impl<'budget> Walk<'budget> {
         if spawned {
             self.refuse_bare_capabilities(expr, self.supervised == Some(expr))?;
         }
-        let outer = self.enter_closure_state(expr, base, body, spawned)?;
+        let outer = self.enter_closure_state(expr, base, spawned)?;
         self.open_block()?;
         for param in params {
             self.budget.work(1)?;
@@ -464,7 +464,6 @@ impl<'budget> Walk<'budget> {
         &mut self,
         expr: ExprId,
         base: u32,
-        body: ExprId,
         spawned: bool,
     ) -> Result<ClosureState<'budget>> {
         let state = State::new(self.budget)?;
@@ -491,7 +490,6 @@ impl<'budget> Walk<'budget> {
             restore_capacity: std::mem::replace(&mut self.restore_capacity, 0),
             closing: self.closing.take(),
             spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
-            body: std::mem::replace(&mut self.body, self.ast.expr(body).span),
             owner: std::mem::replace(&mut self.owner, expr),
         })
     }

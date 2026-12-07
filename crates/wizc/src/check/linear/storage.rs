@@ -112,68 +112,32 @@ impl MovedPaths {
         Ok(None)
     }
 
+    /// Where two moved sets first differ by path, and whether that path is moved only in `other`; a path
+    /// moved in both agrees whichever move each recorded.
     pub(super) fn first_difference(
         &self,
         budget: &dyn Budget,
         other: &Self,
-        fallback: Span,
-    ) -> Result<Option<Span>> {
+    ) -> Result<Option<(Span, bool)>> {
         let mut left = 0;
         let mut right = 0;
-        let mut value_difference = false;
         loop {
             budget.work(1)?;
             match (self.entries.get(left), other.entries.get(right)) {
                 (Some((left_path, left_at)), Some((right_path, right_at))) => {
                     match compare_path(budget, left_path, right_path)? {
-                        Ordering::Less => return Ok(Some(*left_at)),
-                        Ordering::Greater => return Ok(Some(*right_at)),
+                        Ordering::Less => return Ok(Some((*left_at, false))),
+                        Ordering::Greater => return Ok(Some((*right_at, true))),
                         Ordering::Equal => {
-                            value_difference |= left_at != right_at;
                             left += 1;
                             right += 1;
                         }
                     }
                 }
-                (Some((_, at)), None) | (None, Some((_, at))) => return Ok(Some(*at)),
-                (None, None) => {
-                    return Ok(value_difference.then_some(fallback));
-                }
+                (Some((_, at)), None) => return Ok(Some((*at, false))),
+                (None, Some((_, at))) => return Ok(Some((*at, true))),
+                (None, None) => return Ok(None),
             }
-        }
-    }
-
-    pub(super) fn change_from(
-        &self,
-        budget: &dyn Budget,
-        before: &Self,
-        fallback: Span,
-    ) -> Result<Option<Span>> {
-        let mut before_index = 0;
-        for (path, at) in &self.entries {
-            budget.work(1)?;
-            let mut found = false;
-            while let Some((before_path, before_at)) = before.entries.get(before_index) {
-                budget.work(1)?;
-                match compare_path(budget, before_path, path)? {
-                    Ordering::Less => before_index += 1,
-                    Ordering::Equal => {
-                        found = before_at == at;
-                        before_index += 1;
-                        break;
-                    }
-                    Ordering::Greater => break,
-                }
-            }
-            if !found {
-                return Ok(Some(*at));
-            }
-        }
-        budget.work(1)?;
-        if self.entries.len() == before.entries.len() {
-            Ok(None)
-        } else {
-            Ok(Some(before.entries.first().map_or(fallback, |(_, at)| *at)))
         }
     }
 

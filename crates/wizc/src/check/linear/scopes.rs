@@ -158,7 +158,6 @@ impl<'budget> Walk<'budget> {
         self.restore_capacity = outer.restore_capacity;
         self.closing = outer.closing;
         self.spawned = outer.spawned;
-        self.body = outer.body;
         self.owner = outer.owner;
         Ok(())
     }

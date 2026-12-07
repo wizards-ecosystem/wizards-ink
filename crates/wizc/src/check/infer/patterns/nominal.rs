@@ -204,9 +204,11 @@ impl Patterns<'_, '_> {
             lookups.pattern_name(self.checker.budget, self.checker.module_id, &name.text)?;
         }
         let variants = if uppercase {
-            self.checker
-                .world
-                .bare_variants(self.checker.module_id, &name.text)
+            self.checker.world.bare_variants_in(
+                self.checker.budget,
+                self.checker.module_id,
+                &name.text,
+            )?
         } else {
             Vec::new()
         };

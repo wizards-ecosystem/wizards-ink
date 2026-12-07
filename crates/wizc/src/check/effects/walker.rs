@@ -80,6 +80,8 @@ pub(super) struct Walk<'budget> {
     pub(super) calls: OrderedSet<FnId>,
     pub(super) diagnostics: TransferredVec<Diagnostic>,
     erased: bool,
+    /// What a call of a foreign declaration's wrapper is handed: each argument, or each branch that gives its value.
+    callbacks: OrderedSet<u32>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
 }
@@ -106,6 +108,7 @@ impl<'budget> Walk<'budget> {
         let effects = FnEffects::new_in(budget)?;
         let calls = OrderedSet::new_in(budget)?;
         let diagnostics = TransferredVec::new(budget)?;
+        let callbacks = OrderedSet::new_in(budget)?;
         budget.poll()?;
         Ok(Self {
             budget,
@@ -125,6 +128,7 @@ impl<'budget> Walk<'budget> {
             calls,
             diagnostics,
             erased: false,
+            callbacks,
             root: None,
         })
     }
@@ -212,6 +216,8 @@ impl<'budget> Walk<'budget> {
         Controlled(self.budget).prepay_retirement(1)?;
         self.retire_sequence(self.scopes.len())?;
         self.budget.work(1)?;
+        self.budget
+            .work(self.callbacks.retirement_work_in(self.budget)?)?;
         self.budget.poll()?;
         let Self {
             effects,
@@ -221,9 +227,11 @@ impl<'budget> Walk<'budget> {
             diagnostics,
             erased,
             scopes,
+            callbacks,
             ..
         } = self;
         drop(scopes);
+        drop(callbacks);
         Ok(Outcome {
             effects,
             slots,
@@ -724,12 +732,56 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    /// Whether `callee` is a wrapper of a foreign declaration, whose callables run without a scheduler turn.
+    pub(super) fn wraps_foreign(&self, callee: FnId) -> Result<bool, CompilerError> {
+        self.budget.work(1)?;
+        let info = self.world.fn_info(callee);
+        let Some((_, ast)) = (info.module.0 as usize)
+            .checked_sub(world::STD_MODULES)
+            .and_then(|index| self.modules.get(index))
+        else {
+            return Ok(false);
+        };
+        self.budget.work(1 + ast.wrappers.len() as u64)?;
+        Ok(ast.is_wrapper_expr(info.body))
+    }
+
+    /// Notes the expressions whose value `argument` hands to a wrapper: itself, or each branch that gives it.
+    pub(super) fn hand_over(&mut self, argument: ExprId) -> Result<(), CompilerError> {
+        let mut pending = vec![argument];
+        while let Some(expr) = pending.pop() {
+            self.budget.work(1)?;
+            match &self.ast.expr(expr).kind {
+                ast::ExprKind::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => pending.extend([Some(*then_branch), *else_branch].into_iter().flatten()),
+                ast::ExprKind::Match { arms, .. } => {
+                    pending.extend(arms.iter().map(|arm| arm.body));
+                }
+                ast::ExprKind::Block(block) => pending.extend(block.tail),
+                _ => {
+                    self.callbacks.insert_in(self.budget, expr.0)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn place_fn_value(
         &mut self,
         expr: ExprId,
         position: Position,
         found: FnEffects,
     ) -> Result<(), CompilerError> {
+        if self.report
+            && found.facets.contains(BehaviorFacet::Suspend)
+            && self.callbacks.contains_in(self.budget, expr.0)?
+            && !self.names_parameter(expr)?
+        {
+            self.report_parking_callback(expr)?;
+        }
         if !found.is_empty_in(self.budget)? || self.public_ceiling(expr)?.is_some() {
             self.flow_fn_value(expr, position, &found)?;
         }
@@ -804,6 +856,21 @@ impl<'budget> Walk<'budget> {
             Some(Ty::Fn(_, _, row)) => self.row_summary(row),
             _ => FnEffects::new_in(self.budget),
         }
+    }
+
+    /// Whether `expr` names a parameter: its row says nothing of suspension, so the entry checks it at run time.
+    fn names_parameter(&self, expr: ExprId) -> Result<bool, CompilerError> {
+        self.budget.lookup(4)?;
+        let slot = match self.tables.name_resolutions.get(&expr).copied() {
+            Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, slot)),
+            Some(NameRes::Capture(index)) => self.resolve_capture(self.scopes.len() - 1, index)?,
+            _ => None,
+        };
+        let Some((scope, slot)) = slot else {
+            return Ok(false);
+        };
+        let key = (self.scopes[scope].body, slot);
+        Ok(self.slots.effects_in(self.budget, &key)?.is_none())
     }
 
     fn slot_effects(
