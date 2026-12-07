@@ -58,19 +58,6 @@ fn every_param(count: Int) -> Formula {
     Formula(never: false, params)
 }
 
-fn both(left: Formula, right: Formula) -> Formula {
-    if left.never || right.never {
-        return fails()
-    }
-    var params = left.params
-    for param in right.params {
-        if !params.contains(param) {
-            params.push(param)
-        }
-    }
-    Formula(never: false, params: params.sorted())
-}
-
 /// Each trait's greatest fixed point, found by a worklist that revisits a definition only when
 /// one it reads changed; a module that seals a type re-solves only what reaches that type.
 pub fn solve(found: World) -> Solved {
@@ -240,44 +227,52 @@ fn definition(found: World, table: Table, index: Int) -> Formula {
 }
 
 fn of(found: World, table: Table, ty: TypeId) -> Formula {
-    let wanted = world.bit(table.wanted)
-    match found.types.kind(ty) {
-        Scalar(name) =>
-            if world.scalar_lacks(name) & wanted != 0 { fails() } else { holds_always() }
-        Generic(index) => Formula(never: false, params: [index])
-        Tuple(parts) => all_of(found, table, found.types.items(parts))
-        Callable(_, _, _) => if table.wanted == Copy { holds_always() } else { fails() }
-        Container(name, parts) => {
-            match world.container(name) {
-                Some(facts) if facts.lacks & wanted != 0 => fails()
-                Some(facts) if facts.keeps & wanted != 0 => holds_always()
-                _ => all_of(found, table, found.types.items(parts))
-            }
-        }
-        Nominal(def, parts) => {
-            let held = formula(table, def)
-            if held.never {
-                return fails()
-            }
-            let args = found.types.items(parts)
-            var next = holds_always()
-            for param in held.params {
-                if let Some(arg) = args.get(param) {
-                    next = both(next, of(found, table, arg))
-                }
-            }
-            next
-        }
-        _ => holds_always()
-    }
+    all_of(found, table, [ty])
 }
 
-fn all_of(found: World, table: Table, items: List<TypeId>) -> Formula {
-    var next = holds_always()
-    for item in items {
-        next = both(next, of(found, table, item))
+/// What the types have the trait on: never when one part lacks it, else the parameters their
+/// parts wait on, found on an explicit stack since a type may nest as deep as a program makes it.
+fn all_of(found: World, table: Table, roots: List<TypeId>) -> Formula {
+    let wanted = world.bit(table.wanted)
+    var params = Set<Int>()
+    var pending = roots
+    while let Some(ty) = pending.pop() {
+        match found.types.kind(ty) {
+            Scalar(name) => {
+                if world.scalar_lacks(name) & wanted != 0 {
+                    return fails()
+                }
+            }
+            Generic(index) => params.add(index)
+            Tuple(parts) => pending.extend(found.types.items(parts))
+            Callable(_, _, _) => {
+                if table.wanted != Copy {
+                    return fails()
+                }
+            }
+            Container(name, parts) => {
+                match world.container(name) {
+                    Some(facts) if facts.lacks & wanted != 0 => return fails()
+                    Some(facts) if facts.keeps & wanted != 0 => {}
+                    _ => pending.extend(found.types.items(parts))
+                }
+            }
+            Nominal(def, parts) => {
+                let held = formula(table, def)
+                if held.never {
+                    return fails()
+                }
+                let args = found.types.items(parts)
+                for param in held.params {
+                    if let Some(arg) = args.get(param) {
+                        pending.push(arg)
+                    }
+                }
+            }
+            _ => {}
+        }
     }
-    next
+    Formula(never: false, params: params.to_list().sorted())
 }
 
 /// Whether `ty` has the table's trait where the type parameters have `bounds`.

@@ -6,10 +6,10 @@ import names.NameClass
 import outline
 import outline.Import
 import outline.ItemKind
-import outline.Name
 import outline.Outline
 import report
 import report.Diagnostic
+import view.Word
 import world
 
 /// A module by its package's label and its name there; the root package's label is empty and the
@@ -87,14 +87,14 @@ pub fn resolve(program: Program, module: ModuleKey) -> Resolution {
     found
 }
 
-fn bound_name(entry: Import) -> Name? {
+fn bound_name(entry: Import) -> Word? {
     match entry.binding {
         Some(binding) => Some(binding)
         None => entry.path.last()
     }
 }
 
-fn bind(found: inout Resolution, alias: Name, target: Bound, program: Program) {
+fn bind(found: inout Resolution, alias: Word, target: Bound, program: Program) {
     let names_type = match target {
         Item(_, _) | HostType(_, _) => true
         _ => false

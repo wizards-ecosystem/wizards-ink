@@ -154,7 +154,13 @@ fn is_lower(byte: Uint8) -> Bool {
     0x61 <= byte <= 0x7a
 }
 
-fn is_upper(byte: Uint8) -> Bool {
+/// Whether a name starts with a capital letter, as a type's and a variant's do.
+pub fn is_capitalised(name: String) -> Bool {
+    let bytes = name.encode_utf8()
+    bytes.len() > 0 && is_upper(bytes[0])
+}
+
+pub fn is_upper(byte: Uint8) -> Bool {
     0x41 <= byte <= 0x5a
 }
 

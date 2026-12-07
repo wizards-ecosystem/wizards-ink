@@ -130,7 +130,7 @@ fn copied(ty: NodeId?, closed: Bool) -> Shape {
     }
 }
 
-fn named(word: outline.Name) -> (Int, Int) {
+fn named(word: view.Word) -> (Int, Int) {
     (word.start, word.end)
 }
 

@@ -2,36 +2,30 @@
 // but mean nothing, and literals no type can hold.
 
 import outline
-import parser
 import report
 import report.Diagnostic
 import token.TokenKind
-import token.Tokens
-import tree
 import tree.NodeId
 import tree.NodeKind
-import tree.Spans
-import tree.Tree
+import view
+import view.Syntax
 
 struct Lowering {
-    source: Bytes
-    tokens: Tokens
-    tree: Tree
-    spans: Spans
+    s: Syntax
     found: List<Diagnostic>
 }
 
 /// Every lowering complaint about a tree with no syntax diagnostics, in tree order.
-pub fn diagnostics(source: Bytes, tokens: Tokens, syntax: Tree) -> List<Diagnostic> {
-    var l = Lowering(source, tokens, tree: syntax, spans: syntax.spans(tokens), found: [])
-    for index in 0..l.tree.kinds.len() {
+pub fn diagnostics(s: Syntax) -> List<Diagnostic> {
+    var l = Lowering(s, found: [])
+    for index in 0..l.s.tree.kinds.len() {
         node(&l, NodeId(index))
     }
     l.found
 }
 
 fn node(l: inout Lowering, at: NodeId) {
-    match l.tree.kind(at) {
+    match view.kind(l.s, at) {
         TupleExpr => {
             if expressions(l, at).len() == 1 {
                 complain(
@@ -60,7 +54,7 @@ fn node(l: inout Lowering, at: NodeId) {
         ArgList => update_base(&l, at)
         PathPat => wildcard(&l, at)
         TestItem => test_item(&l, at)
-        StructItem => external_names(&l, nodes_of(l, at, FieldDef))
+        StructItem => external_names(&l, view.children_of(l.s, at, FieldDef))
         VariantDef => variant(&l, at)
         ForeignItem => foreign(&l, at)
         _ => {}
@@ -68,7 +62,7 @@ fn node(l: inout Lowering, at: NodeId) {
 }
 
 fn one_tuple(l: inout Lowering, at: NodeId, count: Int, written: String) {
-    if count == 1 && has_token(l, at, Rparen) {
+    if count == 1 && view.has_token(l.s, at, Rparen) {
         let message =
             "a one-element tuple does not exist: write the {written} without parentheses"
         complain(&l, "one-tuple", at, message)
@@ -83,16 +77,17 @@ fn assignment(l: inout Lowering, at: NodeId) {
         return
     }
     let compound =
-        has_token(l, at, PlusEq) || has_token(l, at, MinusEq) || has_token(l, at, StarEq)
-            || has_token(l, at, SlashEq)
-            || has_token(l, at, PercentEq)
+        view.has_token(l.s, at, PlusEq) || view.has_token(l.s, at, MinusEq)
+            || view.has_token(l.s, at, StarEq)
+            || view.has_token(l.s, at, SlashEq)
+            || view.has_token(l.s, at, PercentEq)
     var pending = [parts[0]]
     var tuple_allowed = !compound
     while let Some(next) = pending.pop() {
         let target = transparent(l, next)
-        match l.tree.kind(target) {
+        match view.kind(l.s, target) {
             NameExpr | ErrorTree => {}
-            FieldExpr if !has_token(l, target, QuestionDot) => {
+            FieldExpr if !view.has_token(l.s, target, QuestionDot) => {
                 if let Some(base) = expressions(l, target).get(0) {
                     pending.push(base)
                 }
@@ -123,7 +118,7 @@ fn assignment(l: inout Lowering, at: NodeId) {
 fn transparent(l: Lowering, at: NodeId) -> NodeId {
     var node = at
     loop {
-        let kind = l.tree.kind(node)
+        let kind = view.kind(l.s, node)
         let inner = expressions(l, node)
         if (kind == ParenExpr || kind == TupleExpr) && inner.len() == 1 {
             node = inner[0]
@@ -135,10 +130,13 @@ fn transparent(l: Lowering, at: NodeId) -> NodeId {
 
 /// Whether a literal stands for a value: a malformed or oversized number stands for nothing.
 fn literal_lowers(l: Lowering, at: NodeId) -> Bool {
-    for token in token_children(l, at) {
-        let kind = l.tokens.kinds[token]
+    for token in view.tokens_of(l.s, at) {
+        let kind = l.s.tokens.kinds[token]
         if kind == IntLiteral {
-            return int_magnitude(text_of(l, token)) == Fits
+            return match int_literal(text_of(l, token)) {
+                Value(_) => true
+                _ => false
+            }
         }
         if kind == FloatLiteral {
             return float_holds(text_of(l, token))
@@ -149,8 +147,8 @@ fn literal_lowers(l: Lowering, at: NodeId) -> Bool {
 }
 
 fn literal(l: inout Lowering, at: NodeId) {
-    for token in token_children(l, at) {
-        let kind = l.tokens.kinds[token]
+    for token in view.tokens_of(l.s, at) {
+        let kind = l.s.tokens.kinds[token]
         if kind == IntLiteral {
             int_range(&l, token)
         } else if kind == FloatLiteral && !float_holds(text_of(l, token)) {
@@ -162,22 +160,22 @@ fn literal(l: inout Lowering, at: NodeId) {
 }
 
 fn int_range(l: inout Lowering, token: Int) {
-    if int_magnitude(text_of(l, token)) == TooLarge {
+    if int_literal(text_of(l, token)) == TooLarge {
         let message =
             "this integer literal is larger than every integer type: the widest, Uint128, holds at most 340282366920938463463374607431768211455"
         complain_at(&l, "int-literal-range", token, message)
     }
 }
 
-enum Magnitude {
-    Fits
+/// What an integer literal's text holds, measured against Uint128, the widest integer type.
+pub enum IntLiteral {
+    Value(Uint128)
     TooLarge
     Malformed
 }
 
-/// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators, measured
-/// against Uint128.
-fn int_magnitude(text: String) -> Magnitude {
+/// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators.
+pub fn int_literal(text: String) -> IntLiteral {
     let bytes = text.encode_utf8()
     let (radix, from) = if bytes.len() >= 2 && bytes[0] == 0x30 && bytes[1] == 0x78 {
         (16, 2)
@@ -186,54 +184,29 @@ fn int_magnitude(text: String) -> Magnitude {
     } else {
         (10, 0)
     }
-    var digits = Bytes()
+    var value: Uint128 = 0
+    var digits = 0
+    var too_large = false
     for byte in bytes[from..bytes.len()] {
         if byte == 0x5f {
             continue
         }
-        if !is_digit_in(byte, radix) {
+        let digit = outline.hex_digit(byte) ?? return Malformed
+        if digit >= radix {
             return Malformed
         }
-        if digits.len() > 0 || byte != 0x30 {
-            digits.push(to_lower(byte))
+        digits += 1
+        let next = value.checked_mul(Uint128(radix))?.checked_add(Uint128(digit))
+        match next {
+            Some(grown) => {
+                value = grown
+            }
+            None => {
+                too_large = true
+            }
         }
     }
-    if from == 2 && digits.len() == 0 && !has_zero(bytes, from) {
-        return Malformed
-    }
-    if from == 0 && bytes.len() == 0 {
-        return Malformed
-    }
-    let fits = match radix {
-        16 => digits.len() <= 32
-        2 => digits.len() <= 128
-        _ => {
-            let limit = "340282366920938463463374607431768211455".encode_utf8()
-            digits.len() < limit.len() || digits.len() == limit.len() && digits <= limit
-        }
-    }
-    if fits { Fits } else { TooLarge }
-}
-
-fn has_zero(bytes: Bytes, from: Int) -> Bool {
-    for byte in bytes[from..bytes.len()] {
-        if byte == 0x30 {
-            return true
-        }
-    }
-    false
-}
-
-fn is_digit_in(byte: Uint8, radix: Int) -> Bool {
-    match radix {
-        2 => byte == 0x30 || byte == 0x31
-        16 => 0x30 <= byte <= 0x39 || 0x61 <= byte <= 0x66 || 0x41 <= byte <= 0x46
-        _ => 0x30 <= byte <= 0x39
-    }
-}
-
-fn to_lower(byte: Uint8) -> Uint8 {
-    if 0x41 <= byte <= 0x5a { byte + 0x20 } else { byte }
+    if digits == 0 { Malformed } else if too_large { TooLarge } else { Value(value) }
 }
 
 /// Whether a float literal names a finite double that is zero only when it is written as zero.
@@ -294,7 +267,7 @@ fn float_holds(text: String) -> Bool {
 
 /// A format after `:` in a hole: [align][+][0][width][,][.precision][type].
 fn format_spec(l: inout Lowering, at: NodeId) {
-    let token = match token_of(l, at, FormatSpec) {
+    let token = match view.token_of(l.s, at, FormatSpec) {
         Some(token) => token
         None => return
     }
@@ -396,9 +369,9 @@ fn is_decimal(text: String) -> Bool {
 
 /// A struct update's base comes first: `Type(..base, field: value)`.
 fn update_base(l: inout Lowering, at: NodeId) {
-    let args = nodes_of(l, at, Arg)
+    let args = view.children_of(l.s, at, Arg)
     for index in 1..args.len() {
-        if has_token(l, args[index], DotDot) {
+        if view.has_token(l.s, args[index], DotDot) {
             if let Some(value) = expressions(l, args[index]).get(0) {
                 let message =
                     "the base of a struct update comes first, once: `Type(..base, field: value)`"
@@ -409,17 +382,15 @@ fn update_base(l: inout Lowering, at: NodeId) {
 }
 
 fn wildcard(l: inout Lowering, at: NodeId) {
-    let words = token_children(l, at).filter(
-        fn(token) { parser.is_word(l.tokens.kinds[token]) },
-    )
-    if words.len() == 1 && text_of(l, words[0]) == "_"
-        && node_of(l, at, PatArgList).is_some() {
+    let words = view.words(l.s, at)
+    if words.len() == 1 && words[0].text == "_"
+        && view.child(l.s, at, PatArgList).is_some() {
         complain(&l, "wildcard-args", at, "`_` takes no arguments")
     }
 }
 
 fn test_item(l: inout Lowering, at: NodeId) {
-    if let Some(string) = node_of(l, at, StringExpr) {
+    if let Some(string) = view.child(l.s, at, StringExpr) {
         holes(
             &l,
             string,
@@ -427,8 +398,8 @@ fn test_item(l: inout Lowering, at: NodeId) {
             "test names are plain strings: no `{{}}` holes",
         )
     }
-    let params = match node_of(l, at, ParamList) {
-        Some(list) => nodes_of(l, list, Param)
+    let params = match view.child(l.s, at, ParamList) {
+        Some(list) => view.children_of(l.s, list, Param)
         None => []
     }
     let refused = params.len() > 1 || params.any(fn(param) { !plain_caps(l, param) })
@@ -439,24 +410,22 @@ fn test_item(l: inout Lowering, at: NodeId) {
 
 /// A parameter written `name: Caps`, with no mode and no default.
 fn plain_caps(l: Lowering, param: NodeId) -> Bool {
-    if has_token(l, param, Inout) || has_token(l, param, Ident)
+    if view.has_token(l.s, param, Inout) || view.has_token(l.s, param, Ident)
         || expressions(l, param).len() > 0 {
         return false
     }
     let written = types(l, param)
-    if written.len() != 1 || l.tree.kind(written[0]) != PathType
-        || node_of(l, written[0], TypeArgList).is_some() {
+    if written.len() != 1 || view.kind(l.s, written[0]) != PathType
+        || view.child(l.s, written[0], TypeArgList).is_some() {
         return false
     }
-    let words = token_children(l, written[0]).filter(
-        fn(token) { parser.is_word(l.tokens.kinds[token]) },
-    )
-    words.len() == 1 && text_of(l, words[0]) == "Caps"
+    let words = view.words(l.s, written[0])
+    words.len() == 1 && words[0].text == "Caps"
 }
 
 /// One complaint for each hole of a string that must be plain.
 fn holes(l: inout Lowering, string: NodeId, code: String, message: String) {
-    for _ in nodes_of(l, string, StringHole) {
+    for _ in view.children_of(l.s, string, StringHole) {
         complain(&l, code, string, message)
     }
 }
@@ -464,19 +433,19 @@ fn holes(l: inout Lowering, string: NodeId, code: String, message: String) {
 fn variant(l: inout Lowering, at: NodeId) {
     var labeled = List<NodeId>()
     var positional = false
-    for child in l.tree.children(at) {
-        let kind = l.tree.kind(child)
+    for child in view.children(l.s, at) {
+        let kind = view.kind(l.s, child)
         if kind == FieldDef {
-            if first_word(l, child).is_some() {
+            if view.first_word(l.s, child).is_some() {
                 labeled.push(child)
             }
-        } else if is_type(kind) {
+        } else if view.is_type(kind) {
             positional = true
         }
     }
     if positional && labeled.len() > 0 {
-        let name = match first_word(l, at) {
-            Some(token) => text_of(l, token)
+        let name = match view.first_word(l.s, at) {
+            Some(word) => word.text
             None => ""
         }
         let message =
@@ -494,17 +463,13 @@ fn variant(l: inout Lowering, at: NodeId) {
 fn external_names(l: inout Lowering, fields: List<NodeId>) {
     var written = List<(String, String, Int, Int, Bool)>()
     for field in fields {
-        let name = match first_word(l, field) {
-            Some(token) => token
+        let name = match view.first_word(l.s, field) {
+            Some(word) => word
             None => continue
         }
-        let text = text_of(l, name)
         match external_name(&l, field) {
-            Some((key, start, end)) => written.push((text, key, start, end, true))
-            None =>
-                written.push(
-                    (text, text, l.tokens.starts[name], l.tokens.starts[name + 1], false),
-                )
+            Some((key, start, end)) => written.push((name.text, key, start, end, true))
+            None => written.push((name.text, name.text, name.start, name.end, false))
         }
     }
     var first = Map<String, Int>()
@@ -529,11 +494,11 @@ fn external_names(l: inout Lowering, fields: List<NodeId>) {
 
 /// A field's `as "key"`, when it is a plain string that is not empty.
 fn external_name(l: inout Lowering, field: NodeId) -> (String, Int, Int)? {
-    let string = match node_of(l, field, StringExpr) {
+    let string = match view.child(l.s, field, StringExpr) {
         Some(string) => string
         None => return None
     }
-    if nodes_of(l, string, StringHole).len() > 0 {
+    if view.children_of(l.s, string, StringHole).len() > 0 {
         complain(
             &l,
             "external-name",
@@ -542,12 +507,12 @@ fn external_name(l: inout Lowering, field: NodeId) -> (String, Int, Int)? {
         )
         return None
     }
-    let text = outline.plain_text(l.source, l.tokens, l.tree, string)
+    let text = outline.plain_text(l.s.source, l.s.tokens, l.s.tree, string)
     if text == "" {
         complain(&l, "external-name", string, "an external name is not empty")
         return None
     }
-    Some((text, l.spans.starts[string.index], l.spans.ends[string.index]))
+    Some((text, l.s.spans.starts[string.index], l.s.spans.ends[string.index]))
 }
 
 fn foreign(l: inout Lowering, at: NodeId) {
@@ -556,11 +521,11 @@ fn foreign(l: inout Lowering, at: NodeId) {
     }
     var member = false
     var member_uses = false
-    for child in l.tree.children(at) {
-        match l.tree.kind(child) {
+    for child in view.children(l.s, at) {
+        match view.kind(l.s, child) {
             ForeignMember => {
                 member = true
-                member_uses = node_of(l, child, UsesClause).is_some()
+                member_uses = view.child(l.s, child, UsesClause).is_some()
                 foreign_member(&l, child)
             }
             UsesClause => {
@@ -578,14 +543,14 @@ fn foreign(l: inout Lowering, at: NodeId) {
 }
 
 fn foreign_member(l: inout Lowering, at: NodeId) {
-    for child in nodes_of(l, at, ForeignMember) {
+    for child in view.children_of(l.s, at, ForeignMember) {
         foreign_member(&l, child)
     }
 }
 
 fn clause(l: inout Lowering, at: NodeId) {
-    for child in l.tree.children(at) {
-        if l.tree.kind(child) == StringExpr {
+    for child in view.children(l.s, at) {
+        if view.kind(l.s, child) == StringExpr {
             foreign_string(&l, child)
         }
     }
@@ -604,7 +569,12 @@ fn complain(l: inout Lowering, code: String, at: NodeId, message: String) {
     l
         .found
         .push(
-            report.error(code, l.spans.starts[at.index], l.spans.ends[at.index], message),
+            report.error(
+                code,
+                l.s.spans.starts[at.index],
+                l.s.spans.ends[at.index],
+                message,
+            ),
         )
 }
 
@@ -614,75 +584,28 @@ fn complain_at(l: inout Lowering, code: String, token: Int, message: String) {
         .push(
             report.error(
                 code,
-                l.tokens.starts[token],
-                l.tokens.starts[token + 1],
+                l.s.tokens.starts[token],
+                l.s.tokens.starts[token + 1],
                 message,
             ),
         )
 }
 
-fn is_expression(kind: NodeKind) -> Bool {
-    match kind {
-        NameExpr |
-            LiteralExpr |
-            HoleExpr |
-            StringExpr |
-            RejectedStringExpr |
-            ParenExpr |
-            TupleExpr |
-            ListExpr |
-            MapExpr |
-            UnaryExpr |
-            BinaryExpr |
-            CallExpr |
-            FieldExpr |
-            IndexExpr |
-            RangeExpr |
-            IfExpr |
-            MatchExpr |
-            ClosureExpr |
-            TryExpr |
-            SpawnExpr |
-            ScopeExpr |
-            SuperviseExpr |
-            Block |
-            BreakStmt |
-            ContinueStmt |
-            ReturnStmt |
-            ErrorTree => true
-        _ => false
-    }
-}
-
-fn is_type(kind: NodeKind) -> Bool {
-    match kind {
-        PathType | TupleType | FnType | OptionalType | ErrorTree => true
-        _ => false
-    }
-}
-
-fn is_pattern(kind: NodeKind) -> Bool {
-    match kind {
-        PathPat | TuplePat | LiteralPat | RangePat | OrPat | ErrorTree => true
-        _ => false
-    }
-}
-
 fn expressions(l: Lowering, at: NodeId) -> List<NodeId> {
-    l.tree.children(at).filter(fn(child) { is_expression(l.tree.kind(child)) })
+    view.children(l.s, at).filter(fn(child) { view.is_expression(view.kind(l.s, child)) })
 }
 
 fn types(l: Lowering, at: NodeId) -> List<NodeId> {
-    l.tree.children(at).filter(fn(child) { is_type(l.tree.kind(child)) })
+    view.children(l.s, at).filter(fn(child) { view.is_type(view.kind(l.s, child)) })
 }
 
 fn patterns(l: Lowering, at: NodeId) -> List<NodeId> {
-    l.tree.children(at).filter(fn(child) { is_pattern(l.tree.kind(child)) })
+    view.children(l.s, at).filter(fn(child) { view.is_pattern(view.kind(l.s, child)) })
 }
 
 fn string_child(l: Lowering, at: NodeId) -> NodeId? {
-    for child in l.tree.children(at) {
-        let kind = l.tree.kind(child)
+    for child in view.children(l.s, at) {
+        let kind = view.kind(l.s, child)
         if kind == StringExpr || kind == RejectedStringExpr {
             return Some(child)
         }
@@ -690,48 +613,6 @@ fn string_child(l: Lowering, at: NodeId) -> NodeId? {
     None
 }
 
-fn node_of(l: Lowering, at: NodeId, kind: NodeKind) -> NodeId? {
-    for child in l.tree.children(at) {
-        if l.tree.kind(child) == kind {
-            return Some(child)
-        }
-    }
-    None
-}
-
-fn nodes_of(l: Lowering, at: NodeId, kind: NodeKind) -> List<NodeId> {
-    l.tree.children(at).filter(fn(child) { l.tree.kind(child) == kind })
-}
-
-fn token_children(l: Lowering, at: NodeId) -> List<Int> {
-    tree.token_children(l.tree, l.tokens, at)
-}
-
-fn token_of(l: Lowering, at: NodeId, kind: TokenKind) -> Int? {
-    for token in token_children(l, at) {
-        if l.tokens.kinds[token] == kind {
-            return Some(token)
-        }
-    }
-    None
-}
-
-fn has_token(l: Lowering, at: NodeId, kind: TokenKind) -> Bool {
-    token_of(l, at, kind).is_some()
-}
-
-fn first_word(l: Lowering, at: NodeId) -> Int? {
-    for token in token_children(l, at) {
-        if parser.is_word(l.tokens.kinds[token]) {
-            return Some(token)
-        }
-    }
-    None
-}
-
 fn text_of(l: Lowering, token: Int) -> String {
-    match l.source[l.tokens.starts[token]..l.tokens.starts[token + 1]].decode_utf8() {
-        Ok(text) => text
-        Err(_) => ""
-    }
+    view.word_at(l.s, token).text
 }

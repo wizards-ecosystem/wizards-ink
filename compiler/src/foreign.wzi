@@ -29,7 +29,7 @@ pub struct Word {
 }
 
 pub struct Clause {
-    key: outline.Name
+    key: view.Word
     words: List<Word>
     start: Int
     end: Int
@@ -39,7 +39,7 @@ pub struct Clause {
 /// written below it.
 pub struct Member {
     kind: TokenKind
-    name: outline.Name
+    name: view.Word
     node: NodeId
     clauses: List<Clause>
     methods: List<Member>
@@ -48,7 +48,7 @@ pub struct Member {
 
 /// A `binding` or `component` declaration as written.
 pub struct Foreign {
-    name: outline.Name
+    name: view.Word
     node: NodeId
     isolated: Bool
     public: Bool
@@ -419,7 +419,7 @@ let floats = ["Float", "Float32", "Float64"]
 
 fn binding(
     c: inout Contract,
-    name: outline.Name,
+    name: view.Word,
     clauses: List<Clause>,
     members: List<Member>,
 ) {
@@ -901,7 +901,7 @@ fn native_return(
 
 fn component_contract(
     c: inout Contract,
-    name: outline.Name,
+    name: view.Word,
     clauses: List<Clause>,
     members: List<Member>,
 ) {
@@ -1219,24 +1219,20 @@ pub fn type_children(s: Syntax, node: NodeId) -> List<NodeId> {
     } else {
         node
     }
-    let found = s.tree.children(parent).filter(fn(child) { is_type(s.tree.kind(child)) })
+    let found = s
+        .tree
+        .children(parent)
+        .filter(fn(child) { view.is_type(s.tree.kind(child)) })
     if s.tree.kind(node) == OptionalType && found.len() > 1 { [found[0]] } else { found }
 }
 
 pub fn first_type(s: Syntax, node: NodeId) -> NodeId? {
     for child in s.tree.children(node) {
-        if is_type(s.tree.kind(child)) {
+        if view.is_type(s.tree.kind(child)) {
             return Some(child)
         }
     }
     None
-}
-
-fn is_type(kind: NodeKind) -> Bool {
-    match kind {
-        PathType | TupleType | FnType | OptionalType | ErrorTree => true
-        _ => false
-    }
 }
 
 pub fn params(s: Syntax, node: NodeId) -> List<NodeId> {
@@ -1259,7 +1255,7 @@ pub fn param_name(s: Syntax, param: NodeId) -> String? {
     }
 }
 
-fn param_word(s: Syntax, param: NodeId) -> outline.Name? {
+fn param_word(s: Syntax, param: NodeId) -> view.Word? {
     for child in s.tree.children(param) {
         if s.tree.kind(child) == PathPat {
             let words = tree
@@ -1282,7 +1278,7 @@ fn clause_of(s: Syntax, node: NodeId) -> Clause {
     let key = match first_word(s, node) {
         Some(token) => name_at(s, token)
         None =>
-            outline.Name(
+            view.Word(
                 text: "",
                 start: s.spans.starts[node.index],
                 end: s.spans.starts[node.index],
@@ -1332,7 +1328,7 @@ fn member_kind(s: Syntax, node: NodeId) -> TokenKind {
 
 /// The name after the declaring word of a foreign declaration or member, as stage 0's `item_name`
 /// reads it.
-fn word_name(s: Syntax, node: NodeId) -> outline.Name {
+fn word_name(s: Syntax, node: NodeId) -> view.Word {
     let foreign = s.tree.kind(node) == ForeignItem
     var declared = false
     for token in tree.token_children(s.tree, s.tokens, node) {
@@ -1346,7 +1342,7 @@ fn word_name(s: Syntax, node: NodeId) -> outline.Name {
         }
     }
     let start = s.spans.starts[node.index]
-    outline.Name(text: "", start, end: start)
+    view.Word(text: "", start, end: start)
 }
 
 pub fn words_of(s: Syntax, node: NodeId) -> List<String> {
@@ -1368,10 +1364,10 @@ fn first_word(s: Syntax, node: NodeId) -> Int? {
     None
 }
 
-fn name_at(s: Syntax, token: Int) -> outline.Name {
+fn name_at(s: Syntax, token: Int) -> view.Word {
     let start = s.tokens.starts[token]
     let end = s.tokens.starts[token + 1]
-    outline.Name(text: bytes_text(s.source[start..end]), start, end)
+    view.Word(text: bytes_text(s.source[start..end]), start, end)
 }
 
 fn bytes_text(bytes: Bytes) -> String {

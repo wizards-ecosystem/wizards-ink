@@ -44,7 +44,7 @@ pub fn outlined(text: String, names: world.Names) -> Outlined {
     let found = outline.outline(own, names)
     var shown = syntax.diagnostics(lexed, parsed)
     if shown.len() == 0 {
-        shown = lowering.diagnostics(source, lexed.tokens, parsed.tree)
+        shown = lowering.diagnostics(own)
         shown.extend(found.generated.diagnostics)
     }
     Outlined(text, syntax: own, outline: found, shown)

@@ -68,12 +68,7 @@ pub fn reads(s: Syntax, param: NodeId) -> Bool {
 }
 
 pub fn has_token(s: Syntax, node: NodeId, kind: TokenKind) -> Bool {
-    for at in tokens_of(s, node) {
-        if s.tokens.kinds[at] == kind {
-            return true
-        }
-    }
-    false
+    token_of(s, node, kind).is_some()
 }
 
 pub fn word_at(s: Syntax, at: Int) -> Word {
@@ -102,5 +97,74 @@ pub fn text(s: Syntax, node: NodeId) -> String {
     match s.source[start(s, node)..end(s, node)].decode_utf8() {
         Ok(text) => text
         Err(_) => panic("source text split inside a UTF-8 character")
+    }
+}
+
+pub fn token_of(s: Syntax, node: NodeId, kind: TokenKind) -> Int? {
+    for at in tokens_of(s, node) {
+        if s.tokens.kinds[at] == kind {
+            return Some(at)
+        }
+    }
+    None
+}
+
+/// The first word a node holds itself.
+pub fn first_word(s: Syntax, node: NodeId) -> Word? {
+    for at in tokens_of(s, node) {
+        if parser.is_word(s.tokens.kinds[at]) {
+            return Some(word_at(s, at))
+        }
+    }
+    None
+}
+
+/// Whether a node is an expression; a tree the parser could not read stands in for one.
+pub fn is_expression(kind: NodeKind) -> Bool {
+    match kind {
+        NameExpr |
+            LiteralExpr |
+            HoleExpr |
+            StringExpr |
+            RejectedStringExpr |
+            ParenExpr |
+            TupleExpr |
+            ListExpr |
+            MapExpr |
+            UnaryExpr |
+            BinaryExpr |
+            CallExpr |
+            FieldExpr |
+            IndexExpr |
+            RangeExpr |
+            IfExpr |
+            MatchExpr |
+            ClosureExpr |
+            TryExpr |
+            SpawnExpr |
+            ScopeExpr |
+            SuperviseExpr |
+            Block |
+            BreakStmt |
+            ContinueStmt |
+            ReturnStmt |
+            ErrorTree => true
+        _ => false
+    }
+}
+
+/// Whether a node is a type; a tree the parser could not read stands in for one.
+pub fn is_type(kind: NodeKind) -> Bool {
+    match kind {
+        PathType | TupleType | FnType | OptionalType | ErrorTree => true
+        _ => false
+    }
+}
+
+/// Whether a node is a pattern; a tree the parser could not read stands in for one.
+pub fn is_pattern(kind: NodeKind) -> Bool {
+    match kind {
+        PathPat | TuplePat | LiteralPat | RangePat | OrPat | ErrorTree => true
+        _ => false
     }
 }

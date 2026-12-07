@@ -17,13 +17,8 @@ import tree.NodeKind
 import tree.Tree
 import view
 import view.Syntax
+import view.Word
 import world
-
-pub struct Name {
-    text: String
-    start: Int
-    end: Int
-}
 
 pub enum ItemKind {
     ImportDecl
@@ -54,8 +49,8 @@ pub struct Items {
 }
 
 pub struct Import {
-    path: List<Name>
-    binding: Name?
+    path: List<Word>
+    binding: Word?
     start: Int
     end: Int
 }
@@ -151,7 +146,7 @@ fn imports_json(imports: List<Import>) -> Bool {
 
 /// A generated item named and registered as a written one of its kind is.
 fn generated_item(o: inout Outliner, built: generated.Item) {
-    let name = Name(text: built.name, start: built.start, end: built.end)
+    let name = Word(text: built.name, start: built.start, end: built.end)
     let index = o.items.kinds.len()
     let kind = match built.form {
         generated.Form.Structure(fields, linear) => {
@@ -159,7 +154,7 @@ fn generated_item(o: inout Outliner, built: generated.Item) {
             for (field, _) in fields {
                 check(
                     &o,
-                    Name(text: field, start: built.start, end: built.end),
+                    Word(text: field, start: built.start, end: built.end),
                     Snake,
                     "field",
                 )
@@ -222,15 +217,15 @@ fn push_item(
 }
 
 fn import_item(o: inout Outliner, node: NodeId) {
-    let declaration_end = match token_of(o, node, Import) {
+    let declaration_end = match view.token_of(o.s, node, Import) {
         Some(at) => end_of(o, at)
         None => o.s.spans.starts[node.index]
     }
-    var path = List<Name>()
-    for at in token_children(o, node) {
+    var path = List<Word>()
+    for at in view.tokens_of(o.s, node) {
         if parser.is_word(o.s.tokens.kinds[at])
             && o.s.tokens.starts[at] >= declaration_end {
-            path.push(name_of(o, at))
+            path.push(view.word_at(o.s, at))
         }
     }
     let binding = import_binding(o, node)
@@ -248,14 +243,14 @@ fn import_item(o: inout Outliner, node: NodeId) {
         )
 }
 
-fn import_binding(o: Outliner, node: NodeId) -> Name? {
-    if let Some(binding) = node_of(o, node, ImportBinding) {
-        if let Some(marker) = token_of(o, binding, As) {
+fn import_binding(o: Outliner, node: NodeId) -> Word? {
+    if let Some(binding) = view.child(o.s, node, ImportBinding) {
+        if let Some(marker) = view.token_of(o.s, binding, As) {
             let after = end_of(o, marker)
-            for at in token_children(o, binding) {
+            for at in view.tokens_of(o.s, binding) {
                 if o.s.tokens.starts[at] >= after
                     && parser.is_word(o.s.tokens.kinds[at]) {
-                    return Some(name_of(o, at))
+                    return Some(view.word_at(o.s, at))
                 }
             }
         }
@@ -267,8 +262,8 @@ fn struct_item(o: inout Outliner, node: NodeId) {
     let name = item_name(o, node)
     check(&o, name, UpperCamel, "type")
     generics(&o, node)
-    for field in nodes_of(o, node, FieldDef) {
-        if let Some(label) = first_ident(o, field) {
+    for field in view.children_of(o.s, node, FieldDef) {
+        if let Some(label) = view.first_word(o.s, field) {
             check(&o, label, Snake, "field")
         }
     }
@@ -292,8 +287,8 @@ fn enum_item(o: inout Outliner, node: NodeId) {
     let name = item_name(o, node)
     check(&o, name, UpperCamel, "type")
     generics(&o, node)
-    for variant in nodes_of(o, node, VariantDef) {
-        if let Some(variant_name) = first_ident(o, variant) {
+    for variant in view.children_of(o.s, node, VariantDef) {
+        if let Some(variant_name) = view.first_word(o.s, variant) {
             check(&o, variant_name, UpperCamel, "enum variant")
             for label in variant_labels(o, variant) {
                 check(&o, label, Snake, "field")
@@ -313,16 +308,16 @@ fn enum_item(o: inout Outliner, node: NodeId) {
 }
 
 /// A variant's labels; a variant that mixes labels with positional payloads keeps none.
-fn variant_labels(o: Outliner, variant: NodeId) -> List<Name> {
-    var labels = List<Name>()
+fn variant_labels(o: Outliner, variant: NodeId) -> List<Word> {
+    var labels = List<Word>()
     var positional = false
     for child in o.s.tree.children(variant) {
         let kind = o.s.tree.kind(child)
         if kind == FieldDef {
-            if let Some(label) = first_ident(o, child) {
+            if let Some(label) = view.first_word(o.s, child) {
                 labels.push(label)
             }
-        } else if is_type(kind) {
+        } else if view.is_type(kind) {
             positional = true
         }
     }
@@ -344,7 +339,7 @@ fn fn_item(o: inout Outliner, node: NodeId, member: Bool) {
     function_name(&o, name)
 }
 
-fn function_name(o: inout Outliner, name: Name) {
+fn function_name(o: inout Outliner, name: Word) {
     if o.declared.values[name.text] == Some(false) {
         let message =
             "`{name.text}` is already defined in this module, and not as a function"
@@ -361,7 +356,7 @@ fn const_item(o: inout Outliner, node: NodeId) {
     value_name(&o, name)
 }
 
-fn value_name(o: inout Outliner, name: Name) {
+fn value_name(o: inout Outliner, name: Word) {
     if o.declared.values.contains_key(name.text) {
         let message = "`{name.text}` is already defined in this module"
         o.registering.push(report.error("duplicate-name", name.start, name.end, message))
@@ -371,7 +366,7 @@ fn value_name(o: inout Outliner, name: Name) {
 }
 
 fn test_item(o: inout Outliner, node: NodeId) {
-    let text = match node_of(o, node, StringExpr) {
+    let text = match view.child(o.s, node, StringExpr) {
         Some(string) => plain_text(o.s.source, o.s.tokens, o.s.tree, string)
         None => ""
     }
@@ -379,11 +374,11 @@ fn test_item(o: inout Outliner, node: NodeId) {
 }
 
 fn effect_item(o: inout Outliner, node: NodeId) {
-    let path = match node_of(o, node, EffectPath) {
+    let path = match view.child(o.s, node, EffectPath) {
         Some(path) => path
         None => return
     }
-    let segments = idents(o, path)
+    let segments = view.words(o.s, path)
     for segment in segments {
         check(&o, segment, Snake, "effect")
     }
@@ -423,7 +418,7 @@ fn interface_item(o: inout Outliner, node: NodeId) {
     let name = item_name(o, node)
     check(&o, name, UpperCamel, "interface")
     generics(&o, node)
-    let requirements = nodes_of(o, node, RequirementItem)
+    let requirements = view.children_of(o.s, node, RequirementItem)
     for requirement in requirements {
         check(&o, item_name(o, requirement), Snake, "requirement")
         generics(&o, requirement)
@@ -468,15 +463,15 @@ fn interface_item(o: inout Outliner, node: NodeId) {
 }
 
 fn conform_item(o: inout Outliner, node: NodeId) {
-    let target = match node_of(o, node, ConformTarget) {
+    let target = match view.child(o.s, node, ConformTarget) {
         Some(target) => {
             generics(&o, target)
-            idents(o, target).map(fn(name) { name.text }).join(".")
+            view.words(o.s, target).map(fn(name) { name.text }).join(".")
         }
         None => ""
     }
     push_item(&o, ConformDecl, target, false, false, node)
-    for function in nodes_of(o, node, FnItem) {
+    for function in view.children_of(o.s, node, FnItem) {
         fn_item(&o, function, true)
     }
 }
@@ -495,7 +490,7 @@ fn foreign_item(o: inout Outliner, node: NodeId) {
 }
 
 fn members(o: inout Outliner, node: NodeId) {
-    for member in nodes_of(o, node, ForeignMember) {
+    for member in view.children_of(o.s, node, ForeignMember) {
         let linear = match item_declaration(o, member) {
             Some(at) => o.s.tokens.kinds[at] == Resource
             None => false
@@ -512,13 +507,13 @@ fn members(o: inout Outliner, node: NodeId) {
 
 /// A struct's, enum's or interface's name, unless it is a built-in type's or this module has a
 /// type or interface by that name.
-fn register_type(o: inout Outliner, name: Name, index: Int) {
+fn register_type(o: inout Outliner, name: Word, index: Int) {
     if type_name_free(&o, name) {
         o.declared.types[name.text] = index
     }
 }
 
-fn type_name_free(o: inout Outliner, name: Name) -> Bool {
+fn type_name_free(o: inout Outliner, name: Word) -> Bool {
     if world.is_reserved_type_name(o.names, name.text) {
         let message = "`{name.text}` is a built-in type name"
         o
@@ -540,19 +535,19 @@ fn type_name_free(o: inout Outliner, name: Name) -> Bool {
 }
 
 fn generics(o: inout Outliner, node: NodeId) {
-    let list = match node_of(o, node, GenericParamList) {
+    let list = match view.child(o.s, node, GenericParamList) {
         Some(list) => list
         None => return
     }
-    for param in nodes_of(o, list, GenericParam) {
-        let skip = if has_token(o, param, Resource) { 1 } else { 0 }
-        if let Some(name) = idents(o, param).get(skip) {
+    for param in view.children_of(o.s, list, GenericParam) {
+        let skip = if view.has_token(o.s, param, Resource) { 1 } else { 0 }
+        if let Some(name) = view.words(o.s, param).get(skip) {
             check(&o, name, UpperCamel, "generic parameter")
         }
     }
 }
 
-fn check_import_names(o: inout Outliner, path: List<Name>, binding: Name?) {
+fn check_import_names(o: inout Outliner, path: List<Word>, binding: Word?) {
     if path.len() == 0 {
         return
     }
@@ -588,22 +583,21 @@ fn check_import_names(o: inout Outliner, path: List<Name>, binding: Name?) {
 fn binders(o: inout Outliner) {
     for index in 0..o.s.tree.kinds.len() {
         let node = NodeId(index)
-        if o.s.tree.kind(node) != PathPat || node_of(o, node, PatArgList).is_some() {
+        if o.s.tree.kind(node) != PathPat || view.child(o.s, node, PatArgList).is_some() {
             continue
         }
-        let segments = idents(o, node)
+        let segments = view.words(o.s, node)
         if segments.len() != 1 || segments[0].text == "_" {
             continue
         }
-        let first = segments[0].text.encode_utf8()
-        if first.len() > 0 && 0x41 <= first[0] <= 0x5a {
+        if names.is_capitalised(segments[0].text) {
             continue
         }
         check(&o, segments[0], Binder, "binding")
     }
 }
 
-fn check(o: inout Outliner, name: Name, class: NameClass, role: String) {
+fn check(o: inout Outliner, name: Word, class: NameClass, role: String) {
     if name.text == "" || names.is_canonical(name.text, class) {
         return
     }
@@ -680,7 +674,7 @@ fn unescape(text: Bytes, out: inout Bytes) {
     }
 }
 
-fn hex_digit(byte: Uint8) -> Int? {
+pub fn hex_digit(byte: Uint8) -> Int? {
     if 0x30 <= byte <= 0x39 {
         Some(Int(byte) - 0x30)
     } else if 0x41 <= byte <= 0x46 {
@@ -710,76 +704,14 @@ fn encode(code: Int, out: inout Bytes) {
     }
 }
 
-fn is_type(kind: NodeKind) -> Bool {
-    match kind {
-        PathType | TupleType | FnType | OptionalType | ErrorTree => true
-        _ => false
-    }
-}
-
-fn token_children(o: Outliner, node: NodeId) -> List<Int> {
-    tree.token_children(o.s.tree, o.s.tokens, node)
-}
-
-fn token_of(o: Outliner, node: NodeId, kind: TokenKind) -> Int? {
-    for at in token_children(o, node) {
-        if o.s.tokens.kinds[at] == kind {
-            return Some(at)
-        }
-    }
-    None
-}
-
-fn has_token(o: Outliner, node: NodeId, kind: TokenKind) -> Bool {
-    token_of(o, node, kind).is_some()
-}
-
-fn node_of(o: Outliner, node: NodeId, kind: NodeKind) -> NodeId? {
-    for child in o.s.tree.children(node) {
-        if o.s.tree.kind(child) == kind {
-            return Some(child)
-        }
-    }
-    None
-}
-
-fn nodes_of(o: Outliner, node: NodeId, kind: NodeKind) -> List<NodeId> {
-    o.s.tree.children(node).filter(fn(child) { o.s.tree.kind(child) == kind })
-}
-
 fn end_of(o: Outliner, at: Int) -> Int {
     o.s.tokens.starts[at + 1]
-}
-
-fn text_of(o: Outliner, at: Int) -> String {
-    match o.s.source[o.s.tokens.starts[at]..o.s.tokens.starts[at + 1]].decode_utf8() {
-        Ok(text) => text
-        Err(_) => ""
-    }
-}
-
-fn name_of(o: Outliner, at: Int) -> Name {
-    Name(text: text_of(o, at), start: o.s.tokens.starts[at], end: end_of(o, at))
-}
-
-fn idents(o: Outliner, node: NodeId) -> List<Name> {
-    var found = List<Name>()
-    for at in token_children(o, node) {
-        if parser.is_word(o.s.tokens.kinds[at]) {
-            found.push(name_of(o, at))
-        }
-    }
-    found
-}
-
-fn first_ident(o: Outliner, node: NodeId) -> Name? {
-    idents(o, node).get(0)
 }
 
 /// The keyword that declares an item, or for a foreign declaration the word that names its kind.
 fn item_declaration(o: Outliner, node: NodeId) -> Int? {
     let kind = o.s.tree.kind(node)
-    for at in token_children(o, node) {
+    for at in view.tokens_of(o.s, node) {
         let declares = match (kind, o.s.tokens.kinds[at]) {
             (StructItem, Struct) | (StructItem, Resource) => true
             (EnumItem, Enum) => true
@@ -801,17 +733,17 @@ fn item_declaration(o: Outliner, node: NodeId) -> Int? {
 }
 
 /// The first word after the declaring keyword; a missing name is empty where the item starts.
-fn item_name(o: Outliner, node: NodeId) -> Name {
+fn item_name(o: Outliner, node: NodeId) -> Word {
     if let Some(declaration) = item_declaration(o, node) {
         let after = end_of(o, declaration)
-        for at in token_children(o, node) {
+        for at in view.tokens_of(o.s, node) {
             if o.s.tokens.starts[at] >= after && parser.is_word(o.s.tokens.kinds[at]) {
-                return name_of(o, at)
+                return view.word_at(o.s, at)
             }
         }
     }
     let start = o.s.spans.starts[node.index]
-    Name(text: "", start, end: start)
+    Word(text: "", start, end: start)
 }
 
 fn has_prefix(o: Outliner, node: NodeId, kind: TokenKind) -> Bool {
@@ -820,7 +752,7 @@ fn has_prefix(o: Outliner, node: NodeId, kind: TokenKind) -> Bool {
         None => return false
     }
     let before = o.s.tokens.starts[declaration]
-    for at in token_children(o, node) {
+    for at in view.tokens_of(o.s, node) {
         if end_of(o, at) <= before && o.s.tokens.kinds[at] == kind {
             return true
         }

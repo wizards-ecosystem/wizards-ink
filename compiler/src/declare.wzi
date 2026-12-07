@@ -468,25 +468,11 @@ fn item_name(s: Syntax, node: NodeId) -> Word {
 /// The type after `to` in a conformance.
 fn interface_type(s: Syntax, node: NodeId) -> NodeId? {
     for child in view.children(s, node) {
-        if is_type(view.kind(s, child)) {
+        if view.is_type(view.kind(s, child)) {
             return Some(child)
         }
     }
     None
-}
-
-fn is_pattern(kind: NodeKind) -> Bool {
-    match kind {
-        PathPat | TuplePat | LiteralPat | RangePat | OrPat => true
-        _ => false
-    }
-}
-
-fn is_type(kind: NodeKind) -> Bool {
-    match kind {
-        PathType | TupleType | FnType | OptionalType | ErrorTree => true
-        _ => false
-    }
 }
 
 fn bind_imports(d: inout Declarer) {
@@ -714,7 +700,7 @@ fn foreign_uses(d: inout Declarer, s: Syntax, node: NodeId, module: Int) {
 /// The first type a node holds directly.
 fn type_child(s: Syntax, node: NodeId) -> NodeId? {
     for child in view.children(s, node) {
-        if is_type(view.kind(s, child)) {
+        if view.is_type(view.kind(s, child)) {
             return Some(child)
         }
     }
@@ -780,7 +766,7 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
                     if let Some(ty) = type_child(s, part) {
                         payload.push(lower_type(&d, s, ty, reading))
                     }
-                } else if is_type(view.kind(s, part)) {
+                } else if view.is_type(view.kind(s, part)) {
                     positional = true
                     payload.push(lower_type(&d, s, part, reading))
                 }
@@ -937,9 +923,10 @@ fn lower_param(
     var end = start
     for part in view.children(s, param) {
         let kind = view.kind(s, part)
-        if written.is_none() && is_type(kind) && kind != ErrorTree {
+        if written.is_none() && view.is_type(kind) && kind != ErrorTree {
             written = Some(part)
-        } else if written.is_none() && is_pattern(kind) && label.is_none() {
+        } else if written.is_none() && view.is_pattern(kind) && kind != ErrorTree
+            && label.is_none() {
             start = view.start(s, part)
             end = view.end(s, part)
             let words = view.words(s, part)
@@ -1259,7 +1246,7 @@ fn interface_bounds(
         let param = params[index]
         spelling(&d, s, param, allowed)
         for bound in view.children(s, param) {
-            if !is_type(view.kind(s, bound)) {
+            if !view.is_type(view.kind(s, bound)) {
                 continue
             }
             if let Some((contract, args)) = written_bound(
@@ -1304,7 +1291,7 @@ fn spelling(d: inout Declarer, s: Syntax, param: NodeId, allowed: Bool) {
     }
     let bounds = view
         .children(s, param)
-        .filter(fn(bound) { is_type(view.kind(s, bound)) })
+        .filter(fn(bound) { view.is_type(view.kind(s, bound)) })
     let linear = view.has_token(s, param, Resource)
     for index in 0..bounds.len() {
         let bound = bounds[index]
@@ -1515,7 +1502,7 @@ fn interface_arguments(
     var args = List<TypeId>()
     if let Some(list) = view.child(s, written, TypeArgList) {
         for arg in view.children(s, list) {
-            if is_type(view.kind(s, arg)) {
+            if view.is_type(view.kind(s, arg)) {
                 args.push(lower_type(&d, s, arg, reading))
             }
         }
@@ -1684,7 +1671,7 @@ fn lower_function_type(
     var params = List<TypeId>()
     var result: TypeId? = None
     for part in view.children(s, node) {
-        if !is_type(view.kind(s, part)) {
+        if !view.is_type(view.kind(s, part)) {
             continue
         }
         let ty = lower_type(&d, s, part, reading)

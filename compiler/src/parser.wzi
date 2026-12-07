@@ -3,6 +3,7 @@
 // second pass: a node that wraps earlier ones, such as an operator around its left operand,
 // closes over a mark taken before them.
 
+import names
 import parse_items
 import parse_types
 import report
@@ -674,8 +675,7 @@ pub fn annotated_name(p: inout Parser) -> Bool {
         return false
     }
     let (start, _) = current_span(p)
-    let first = Int(p.bytes[start])
-    if first >= 0x41 && first <= 0x5a {
+    if names.is_upper(p.bytes[start]) {
         return false
     }
     let name = mark(p)
