@@ -6,6 +6,7 @@ import parse_types
 import parser
 import parser.Mark
 import parser.Parser
+import parser.Records
 import report
 import report.Edit
 import token.TokenKind
@@ -679,7 +680,7 @@ fn hole(p: inout Parser) -> Bool {
     p.advance()
     let saved = p.set_newlines(false)
     p.skip_newlines()
-    let kept = p.diagnostics.len()
+    let records = p.records()
     let reading = p.mark()
     expression(&p, 0)
     let formatted = p.eat(FormatSpec)
@@ -687,7 +688,7 @@ fn hole(p: inout Parser) -> Bool {
     if rejected && !(formatted && p.at(HoleRejected)) {
         // The reading goes with the hole, so nothing of it is checked; the skip passes tokens alone.
         p.close(reading, ErrorTree)
-        unparsed_hole(&p, brace, brace_end, kept)
+        unparsed_hole(&p, brace, brace_end, records)
     }
     if rejected && p.at(HoleRejected) {
         p.advance()
@@ -700,8 +701,8 @@ fn hole(p: inout Parser) -> Bool {
 }
 
 /// Refuses a hole whose reading was not an expression, in place of whatever the reading complained of.
-fn unparsed_hole(p: inout Parser, brace: Int, brace_end: Int, kept: Int) {
-    p.diagnostics.truncate(kept)
+fn unparsed_hole(p: inout Parser, brace: Int, brace_end: Int, records: Records) {
+    p.forget(records)
     var depth = 0
     while !p.at_eof() {
         match p.nth(0) {

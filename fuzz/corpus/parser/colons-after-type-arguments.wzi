@@ -1,0 +1,7 @@
+struct C { d: Int }
+
+fn f(a: Bool, d: Int) -> Int { d }
+
+fn g(a: Int, b: Int, c: C) -> Int {
+    f(a < b, c::d)
+}

@@ -227,14 +227,6 @@ fn copy(tokens: Tokens, source: Bytes, first: Int, end: Int, out: inout Bytes) {
     out.extend(source[tokens.starts[first]..tokens.starts[end]])
 }
 
-/// Forgets every node from `count` on, as a parse that tried a reading and gave it up does.
-pub fn shorten(tree: inout Tree, count: Int) {
-    tree.kinds.truncate(count)
-    tree.first_token.truncate(count)
-    tree.token_end.truncate(count)
-    tree.size.truncate(count)
-}
-
 /// The significant tokens a node holds itself, in order: those of its range that no child holds.
 pub fn token_children(tree: Tree, tokens: Tokens, node: NodeId) -> List<Int> {
     var found = List<Int>()

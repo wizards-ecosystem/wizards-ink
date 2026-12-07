@@ -244,8 +244,6 @@ fn nested_if(p: inout Parser) {
 /// The rest of an `else if` chain past the nesting limit, read flat as one error.
 fn refused_if(p: inout Parser) {
     let start = p.mark()
-    let depth = p.depth
-    p.depth = 0
     loop {
         p.expect(If)
         condition(&p)
@@ -261,7 +259,6 @@ fn refused_if(p: inout Parser) {
             break
         }
     }
-    p.depth = depth
     p.close(start, ErrorTree)
 }
 

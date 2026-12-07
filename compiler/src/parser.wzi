@@ -299,33 +299,41 @@ pub fn enter(p: inout Parser, angles: Bool) -> Bool {
     false
 }
 
-/// Whether `<` starts the type arguments of a call: the type parser reads them on trial, and
-/// everything it changed is put back, except a `::` it refused, which stays refused.
-pub fn type_application_ahead(p: inout Parser) -> Bool {
+/// Whether `<` starts the type arguments of a call: the type parser reads them on a copy of the
+/// parser, which is dropped, so the reading changes nothing.
+pub fn type_application_ahead(p: Parser) -> Bool {
     if !at(p, Lt) {
         return false
     }
-    let position = p.position
-    let next_raw = p.next_raw
-    let nodes = p.tree.kinds.len()
-    let diagnostics = p.diagnostics.len()
-    let newlines = p.newlines
-    let depth = p.depth
-    let refusals = p.depth_refusals
-    let reported = p.reported_too_deep
-    parse_types.type_arguments(&p)
-    let valid =
-        p.diagnostics.len() == diagnostics && p.depth_refusals == refusals
-            && at(p, Lparen)
-    p.position = position
-    p.next_raw = next_raw
-    tree.shorten(&p.tree, nodes)
-    p.diagnostics.truncate(diagnostics)
-    p.newlines = newlines
-    p.depth = depth
-    p.depth_refusals = refusals
-    p.reported_too_deep = reported
-    valid
+    var trial = p
+    // Lists of its own, so the copy's first node or complaint does not copy the parse's.
+    trial.tree = Tree(kinds: [], first_token: [], token_end: [], size: [])
+    trial.diagnostics = []
+    parse_types.type_arguments(&trial)
+    trial.diagnostics.len() == 0 && trial.depth_refusals == p.depth_refusals
+        && at(trial, Lparen)
+}
+
+/// What the parse has recorded beyond the tree: a reading given up keeps none of its diagnostics
+/// or retractions.
+pub struct Records {
+    diagnostics: Int
+    unparsed_holes: Int
+    reread_colons: Int
+}
+
+pub fn records(p: Parser) -> Records {
+    Records(
+        diagnostics: p.diagnostics.len(),
+        unparsed_holes: p.unparsed_holes.len(),
+        reread_colons: p.reread_colons.len(),
+    )
+}
+
+pub fn forget(p: inout Parser, records: Records) {
+    p.diagnostics.truncate(records.diagnostics)
+    p.unparsed_holes.truncate(records.unparsed_holes)
+    p.reread_colons.truncate(records.reread_colons)
 }
 
 pub fn error_at(p: inout Parser, code: String, start: Int, end: Int, message: String) {

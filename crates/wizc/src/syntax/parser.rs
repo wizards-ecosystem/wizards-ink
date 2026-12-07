@@ -141,6 +141,27 @@ struct MarkClosed {
     index: usize,
 }
 
+/// What a reading has recorded beyond the tree: a reading given up keeps none of its diagnostics or retractions.
+#[derive(Clone, Copy)]
+struct Records {
+    diagnostics: usize,
+    unparsed_holes: usize,
+    reread_colons: usize,
+}
+
+/// Everything a speculative reading can change, so restoring it gives the parser back as it was.
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    records: Records,
+    position: usize,
+    events: usize,
+    uncertain_colons: Option<usize>,
+    newlines_significant: bool,
+    depth: u32,
+    depth_refusals: u32,
+    reported_too_deep: bool,
+}
+
 struct Parser<'source, 'meter, M> {
     meter: &'meter M,
     source: &'source str,
@@ -745,15 +766,92 @@ impl<'source, M: Budget> Parser<'source, '_, M> {
         Ok(())
     }
 
-    fn discard_diagnostics(&mut self, keep: usize) -> Result<(), CompilerError> {
-        self.meter.work((self.diagnostics.len() - keep) as u64)?;
-        for diagnostic in &self.diagnostics[keep..] {
+    fn records(&self) -> Records {
+        Records {
+            diagnostics: self.diagnostics.len(),
+            unparsed_holes: self.unparsed_holes.len(),
+            reread_colons: self.reread_colons.len(),
+        }
+    }
+
+    fn forget(&mut self, records: Records) -> Result<(), CompilerError> {
+        let Records {
+            diagnostics,
+            unparsed_holes,
+            reread_colons,
+        } = records;
+        self.meter
+            .work((self.diagnostics.len() - diagnostics) as u64)?;
+        for diagnostic in &self.diagnostics[diagnostics..] {
             self.meter.work(diagnostic.fixits.len() as u64)?;
             for fixit in &diagnostic.fixits {
                 self.meter.work(fixit.edits.len() as u64)?;
             }
         }
-        self.diagnostics.truncate(keep);
+        self.diagnostics.truncate(diagnostics);
+        self.meter
+            .work((self.unparsed_holes.len() - unparsed_holes) as u64)?;
+        self.unparsed_holes.truncate(unparsed_holes);
+        self.meter
+            .work((self.reread_colons.len() - reread_colons) as u64)?;
+        self.reread_colons.truncate(reread_colons);
+        Ok(())
+    }
+
+    // Destructured whole, so a field added to the parser cannot compile until it is placed here.
+    fn checkpoint(&self) -> Checkpoint {
+        let Self {
+            meter: _,
+            source: _,
+            lexed: _,
+            significant: _,
+            position,
+            events,
+            event_capacity: _,
+            diagnostics: _,
+            diagnostic_capacity: _,
+            unparsed_holes: _,
+            hole_capacity: _,
+            reread_colons: _,
+            colon_capacity: _,
+            uncertain_colons,
+            newlines_significant,
+            depth,
+            depth_refusals,
+            reported_too_deep,
+        } = self;
+        Checkpoint {
+            records: self.records(),
+            position: *position,
+            events: events.len(),
+            uncertain_colons: *uncertain_colons,
+            newlines_significant: *newlines_significant,
+            depth: *depth,
+            depth_refusals: *depth_refusals,
+            reported_too_deep: *reported_too_deep,
+        }
+    }
+
+    fn restore(&mut self, checkpoint: Checkpoint) -> Result<(), CompilerError> {
+        let Checkpoint {
+            records,
+            position,
+            events,
+            uncertain_colons,
+            newlines_significant,
+            depth,
+            depth_refusals,
+            reported_too_deep,
+        } = checkpoint;
+        self.meter.work((self.events.len() - events) as u64)?;
+        self.events.truncate(events);
+        self.forget(records)?;
+        self.position = position;
+        self.uncertain_colons = uncertain_colons;
+        self.newlines_significant = newlines_significant;
+        self.depth = depth;
+        self.depth_refusals = depth_refusals;
+        self.reported_too_deep = reported_too_deep;
         Ok(())
     }
 

@@ -8,7 +8,9 @@ use crate::syntax::kind::NodeKind::{
 };
 
 use super::driver::{Rule, Step, Work};
-use super::{Delimited, Event, MarkClosed, MarkOpened, POSTFIX_POWER, Parser, T, next_len};
+use super::{
+    Delimited, Event, MarkClosed, MarkOpened, POSTFIX_POWER, Parser, Records, T, next_len,
+};
 
 pub(super) enum Frame {
     Parenthesized,
@@ -37,7 +39,7 @@ pub(super) enum Frame {
         mark: MarkOpened,
         brace: Span,
         saved_newlines: bool,
-        diagnostics_kept: usize,
+        records: Records,
     },
 }
 
@@ -95,8 +97,8 @@ impl<M: Budget> Parser<'_, '_, M> {
                 mark,
                 brace,
                 saved_newlines,
-                diagnostics_kept,
-            } => self.hole_end(mark, brace, saved_newlines, diagnostics_kept, work)?,
+                records,
+            } => self.hole_end(mark, brace, saved_newlines, records, work)?,
         }
         Ok(())
     }
@@ -315,7 +317,7 @@ impl<M: Budget> Parser<'_, '_, M> {
                 self.advance()?;
                 let saved_newlines = self.set_newlines(false)?;
                 self.skip_newlines()?;
-                let diagnostics_kept = self.diagnostics.len();
+                let records = self.records();
                 self.meter.enter_speculation();
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
@@ -323,7 +325,7 @@ impl<M: Budget> Parser<'_, '_, M> {
                         mark: hole,
                         brace,
                         saved_newlines,
-                        diagnostics_kept,
+                        records,
                     }),
                     Step::Literal(Frame::StringAfterHole { mark, rejected }),
                 ])?;
@@ -372,7 +374,7 @@ impl<M: Budget> Parser<'_, '_, M> {
         mark: MarkOpened,
         brace: Span,
         saved_newlines: bool,
-        diagnostics_kept: usize,
+        records: Records,
         work: &mut Work<'_, M>,
     ) -> Result<(), CompilerError> {
         let formatted = self.at(T::FormatSpec)?;
@@ -387,9 +389,9 @@ impl<M: Budget> Parser<'_, '_, M> {
             // passes over is tokens alone.
             let reading = self.open_before(work.closed()?)?;
             self.close(reading, ErrorTree)?;
-            self.unparsed_hole(brace, diagnostics_kept)?;
+            self.unparsed_hole(brace, records)?;
         } else {
-            self.charge_kept_diagnostics(diagnostics_kept)?;
+            self.charge_kept_diagnostics(records.diagnostics)?;
         }
         if rejected && self.at(T::HoleRejected)? {
             self.advance()?;
@@ -448,8 +450,8 @@ impl<M: Budget> Parser<'_, '_, M> {
         self.end_delimited(delimited, T::RBracket, ErrorTree, work)
     }
 
-    fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {
-        self.discard_diagnostics(diagnostics_kept)?;
+    fn unparsed_hole(&mut self, brace: Span, records: Records) -> Result<(), CompilerError> {
+        self.forget(records)?;
         let mut depth = 0u32;
         while !self.at_eof()? {
             match self.nth(0)? {

@@ -66,10 +66,8 @@ impl<M: Budget> Parser<'_, '_, M> {
             }
             Frame::RefuseIf => {
                 let mark = self.open()?;
-                let depth = std::mem::replace(&mut self.depth, 0);
                 work.schedule([
                     Step::Control(Frame::RefuseNext),
-                    Step::RestoreDepth(depth),
                     Step::Close(mark, ErrorTree),
                 ])?;
             }

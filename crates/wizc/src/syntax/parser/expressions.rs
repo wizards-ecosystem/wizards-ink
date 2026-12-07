@@ -73,30 +73,15 @@ impl<M: Budget> Parser<'_, '_, M> {
             return Ok(false);
         }
         self.meter.nodes(1)?;
-        let position = self.position;
-        let events = self.events.len();
-        let diagnostics = self.diagnostics.len();
-        let newlines_significant = self.newlines_significant;
-        let depth = self.depth;
-        let depth_refusals = self.depth_refusals;
-        let reported_too_deep = self.reported_too_deep;
-
+        let checkpoint = self.checkpoint();
         self.meter.enter_speculation();
         let parsed = self.parse_rule(Rule::TypeArguments);
         self.meter.leave_speculation();
         parsed?;
-        let valid = self.diagnostics.len() == diagnostics
-            && self.depth_refusals == depth_refusals
+        let valid = self.diagnostics.len() == checkpoint.records.diagnostics
+            && self.depth_refusals == checkpoint.depth_refusals
             && self.at(T::LParen)?;
-
-        self.position = position;
-        self.meter.work((self.events.len() - events) as u64)?;
-        self.events.truncate(events);
-        self.discard_diagnostics(diagnostics)?;
-        self.newlines_significant = newlines_significant;
-        self.depth = depth;
-        self.depth_refusals = depth_refusals;
-        self.reported_too_deep = reported_too_deep;
+        self.restore(checkpoint)?;
         Ok(valid)
     }
 
