@@ -1713,7 +1713,6 @@ name = "wizc"
 version = "0.3.0"
 dependencies = [
  "cap-std",
- "cranelift",
  "ct-codecs",
  "ed25519-compact",
  "libc",
@@ -1729,6 +1728,7 @@ dependencies = [
  "wit-parser",
  "wizcore",
  "wizexec",
+ "wizgen",
  "wizir",
  "wizrt",
 ]
@@ -1748,6 +1748,15 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+ "wizir",
+]
+
+[[package]]
+name = "wizgen"
+version = "0.3.0"
+dependencies = [
+ "cranelift",
+ "wizexec",
  "wizir",
 ]
 

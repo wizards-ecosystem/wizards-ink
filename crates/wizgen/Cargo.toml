@@ -1,0 +1,21 @@
+[package]
+name = "wizgen"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Wizzy's code generator: WIR-M lowered through Cranelift onto the wizexec runtime"
+readme = "README.md"
+keywords = ["wizzy", "compiler", "codegen", "cranelift"]
+categories = ["compilers"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wizexec.workspace = true
+wizir.workspace = true
+cranelift.workspace = true

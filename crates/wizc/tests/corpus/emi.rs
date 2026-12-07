@@ -90,7 +90,7 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
                 "deleting the unreached `{deleted}` at byte {start} changed the VM's run\n  recorded: {recorded:?}\n  variant:  {vm:?}"
             ));
         }
-        match NativeProgram::compile(&variant.program) {
+        match wizc::native::compile(&variant.program) {
             Ok(native) => {
                 let native = observe(&variant, case, Engine::Native(&variant.program, &native));
                 if native != recorded {

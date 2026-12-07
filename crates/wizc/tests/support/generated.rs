@@ -1410,7 +1410,7 @@ fn native_runs(
     units: &[ModuleUnit<'_>],
 ) -> Result<(NativeRan, Admission), String> {
     let program = vm::compile(checked, units).map_err(|error| error.to_string())?;
-    let native = wizc::native::NativeProgram::compile(&program)?;
+    let native = wizc::native::compile(&program)?;
     // The scalar helper is in the image only when `main` reaches it.
     let twice = program
         .bodies()
@@ -1510,11 +1510,11 @@ type Party = fn(&Front<'_>) -> Result<Option<Seen>, String>;
 pub(super) const PARTIES: &[(&str, Party)] = &[
     ("the VM", |front| Ok(Some(seen_on(front, None)))),
     ("native code", |front| {
-        let native = wizc::native::NativeProgram::compile(front.program)?;
+        let native = wizc::native::compile(front.program)?;
         Ok(Some(seen_on(front, Some(&native))))
     }),
     ("unoptimized native code", |front| {
-        let native = wizc::native::NativeProgram::compile_unoptimized(front.program)?;
+        let native = wizc::native::compile_unoptimized(front.program)?;
         Ok(Some(seen_on(front, Some(&native))))
     }),
     ("the reference oracle", |front| Ok(oracle_seen(front))),

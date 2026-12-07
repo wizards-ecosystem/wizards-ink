@@ -44,8 +44,8 @@ wit-parser.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
-cranelift.workspace = true
 wasmtime.workspace = true
+wizgen.workspace = true
 wasmparser.workspace = true
 
 [target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]

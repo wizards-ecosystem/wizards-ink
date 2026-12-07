@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
     }
     let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|module| module.unit()).collect();
     let program = wizc::vm::compile(&session.checked, &units).map_err(|error| error.to_string())?;
-    let native = wizc::native::NativeProgram::compile(&program)?;
+    let native = wizc::native::compile(&program)?;
     if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
         dump_bodies(&program, &native);
     }
@@ -50,8 +50,7 @@ fn main() -> Result<(), String> {
     let main_body = program
         .fn_body(main)
         .ok_or_else(|| "benchmark main has no compiled body".to_string())?;
-    native
-        .require_native_hot_paths(&program, main_body)
+    wizc::native::require_native_hot_paths(&native, &program, main_body)
         .map_err(|error| format!("benchmark hot path is not fully native: {error}"))?;
 
     run(&program, &native, &session, main)?;

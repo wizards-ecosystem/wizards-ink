@@ -39,8 +39,10 @@ leaves that representation for the VM, the portable image, or Cranelift. WIR-M (
 the program and its tables, the memory passes, the verifier, the image codec, `RunWorld` and
 `Locations`) is the crate `crates/wizir`, which depends on nothing, so an image is decoded and
 verified without the compiler. The runtime the engines share (values, the heap, the builtins,
-the host drivers, launch data and its audit, native libraries) is `crates/wizexec`, which depends
-on `wizir` and the host crates, and serializes only under its optional `serde` feature. This page says
+the host drivers, launch data and its audit, native libraries, and the state and helpers native code
+runs on) is `crates/wizexec`, which depends on `wizir` and the host crates, and serializes only under
+its optional `serde` feature. The Cranelift lowering is `crates/wizgen`, which depends on `wizir`,
+`wizexec` and Cranelift; the compiled program it returns owns its code. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
 and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).

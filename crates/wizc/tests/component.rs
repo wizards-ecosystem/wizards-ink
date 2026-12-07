@@ -11,7 +11,6 @@ use wizc::authority::Launch;
 use wizc::execution::{Budget, ExecutionProfile, FailureCause};
 use wizc::foreign::sources::{LockedComponent, Sources};
 use wizc::interp::RunOutcome;
-use wizc::native::NativeProgram;
 use wizc::project;
 use wizc::runtime::ProductionDriver;
 use wizc::vm::{self, NativeTier};
@@ -134,7 +133,7 @@ fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
         let tier = native.then(|| {
             let program = vm::compile(&checked, &units).unwrap();
-            let native = NativeProgram::compile(&program).unwrap();
+            let native = wizc::native::compile(&program).unwrap();
             (program, native)
         });
         let outcome = vm::run_main_on(

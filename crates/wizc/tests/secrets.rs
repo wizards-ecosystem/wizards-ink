@@ -74,7 +74,7 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
         runs.push(finished("VM", &bytecode, outcome));
         let program = vm::compile(&checked, &units).expect("an executable program");
-        let native = wizc::native::NativeProgram::compile(&program).expect("a native program");
+        let native = wizc::native::compile(&program).expect("a native program");
         let mut machine = SimulationDriver::new(seed);
         let outcome = vm::run_main_on(
             &checked,

@@ -119,7 +119,7 @@ mod native {
         let sources = sources(&options.libraries)?;
         let compiled = if native {
             let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
-            let lowered = wizc::native::NativeProgram::compile(&program)?;
+            let lowered = wizc::native::compile(&program)?;
             Some((program, lowered))
         } else {
             None

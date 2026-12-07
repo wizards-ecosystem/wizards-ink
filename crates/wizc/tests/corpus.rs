@@ -1000,7 +1000,7 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     if oracle_sampled(case) {
         failures.extend(oracle_check(case, built, &vm, driver.host_occurrences()));
     }
-    match NativeProgram::compile(&built.program) {
+    match wizc::native::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
             let native = observe(built, case, Engine::Native(&built.program, &native));

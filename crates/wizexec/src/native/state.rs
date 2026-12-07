@@ -1,0 +1,676 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ptr::NonNull;
+use std::rc::Rc;
+
+use crate::execution::{CallOwnership, ExecutionProfile};
+use crate::interp::value::{BLOCK_ENUM, Block, Scalar, Value as GuestValue};
+use crate::native::SlotTag;
+use wizir::code::{BodyId, Reg};
+use wizir::ids::EnumId;
+
+use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};
+use super::tasks::{NativeTaskArena, ScalarClosurePlan};
+use super::{
+    NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
+    SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
+    SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
+};
+
+pub const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
+
+pub const VIEW_LEN: i32 = std::mem::offset_of!(NativeView, len) as i32;
+
+pub const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
+
+pub const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
+
+pub const STATE_RETAINS: i32 = std::mem::offset_of!(NativeState, retains) as i32;
+
+pub const STATE_RELEASES: i32 = std::mem::offset_of!(NativeState, releases) as i32;
+
+pub const STATE_CALL_ALLOWANCE: i32 = std::mem::offset_of!(NativeState, call_allowance) as i32;
+
+pub const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stack_floor) as i32;
+
+pub const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NativeView {
+    pub(super) data: *mut i64,
+    pub(super) len: u64,
+    pub(super) capacity: u64,
+    pub(super) dirty: u64,
+    pub(super) handle: u64,
+    pub(super) root: u64,
+}
+
+impl Default for NativeView {
+    fn default() -> Self {
+        Self {
+            data: std::ptr::null_mut(),
+            len: 0,
+            capacity: 0,
+            dirty: 0,
+            handle: 0,
+            root: 0,
+        }
+    }
+}
+
+/// Each object's view at an address that stays fixed while the state lives.
+///
+/// Compiled code and `object_handle` reach a view through the integer `address` hands out, so
+/// every slot is one allocation owned through the raw pointer `Box::into_raw` returned, every
+/// access here goes through that pointer, and no reference to a view outlives its expression.
+#[derive(Default, Debug)]
+pub(super) struct NativeViews(Vec<NonNull<NativeView>>);
+
+impl NativeViews {
+    pub(super) fn get(&self, handle: usize) -> Option<NativeView> {
+        let slot = self.0.get(handle)?;
+        // SAFETY: a slot is a live allocation this type owns; nothing holds a reference to it.
+        Some(unsafe { slot.as_ptr().read() })
+    }
+
+    pub(super) fn set(&mut self, handle: usize, view: NativeView) {
+        if let Some(slot) = self.0.get(handle) {
+            // SAFETY: a slot is a live allocation this type owns; nothing holds a reference to it.
+            unsafe { slot.as_ptr().write(view) };
+        } else {
+            assert_eq!(handle, self.0.len(), "views grow with objects");
+            let slot = Box::into_raw(Box::new(view));
+            self.0
+                .push(NonNull::new(slot).expect("a box is never null"));
+        }
+    }
+
+    pub(super) fn take(&mut self, handle: usize) -> Option<NativeView> {
+        let view = self.get(handle)?;
+        self.set(handle, NativeView::default());
+        Some(view)
+    }
+
+    /// The address compiled code and `object_handle` read the view at.
+    pub(super) fn address(&self, handle: usize) -> i64 {
+        self.0[handle].as_ptr().expose_provenance() as i64
+    }
+
+    pub(super) fn clear(&mut self) {
+        for slot in self.0.drain(..) {
+            // SAFETY: each slot came from `Box::into_raw` and is freed only here, once.
+            drop(unsafe { Box::from_raw(slot.as_ptr()) });
+        }
+    }
+}
+
+impl Drop for NativeViews {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub struct NativeState {
+    pub(super) root_body: BodyId,
+    pub(super) body: BodyId,
+    pub(super) closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
+    pub(super) call_frames: Vec<NativeCallFrame>,
+    pub(super) ownership: Option<CallOwnership>,
+    pub(super) summary: Option<(i64, i64)>,
+    pub(super) register_pool: Vec<Vec<i64>>,
+    pub(super) task_arena: Option<Rc<RefCell<NativeTaskArena>>>,
+    /// Count operations compiled code made inline since the state last reported them.
+    pub(super) retains: u64,
+    pub(super) releases: u64,
+    pub(super) registers: Vec<i64>,
+    pub(super) objects: Vec<Option<NativeObject>>,
+    /// Stable addresses for list pointers held by generated code.
+    pub(super) views: NativeViews,
+    pub(super) free_objects: Vec<usize>,
+    pub(super) pc: u32,
+    /// Direct calls compiled code may still admit in this entry.
+    pub(super) call_allowance: u32,
+    /// The lowest stack pointer at which compiled code makes a direct call.
+    pub(super) stack_floor: usize,
+    /// The register windows of direct calls in this entry, `machine_stride` slots each.
+    pub(super) machine_base: *mut i64,
+    pub(super) machine_end: *mut i64,
+    pub(super) machine_stride: usize,
+    /// A direct call chain leaving compiled code, innermost caller first.
+    pub(super) staged: Vec<NativeCallFrame>,
+    pub(super) staged_active: Option<(BodyId, Vec<i64>)>,
+    /// Staged frames whose admissions compiled code counted inline.
+    pub(super) inline_calls: u32,
+    pub(super) staging_failed: bool,
+    /// The profile each task this entry starts receives.
+    pub(super) task_profile: ExecutionProfile,
+    pub(super) started: Vec<NativeStartedTask>,
+}
+
+impl NativeState {
+    pub(super) fn new(
+        body: BodyId,
+        registers: u32,
+        closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
+    ) -> Self {
+        Self {
+            root_body: body,
+            body,
+            closure_plans,
+            call_frames: Vec::new(),
+            ownership: None,
+            summary: None,
+            register_pool: Vec::new(),
+            task_arena: None,
+            retains: 0,
+            releases: 0,
+            registers: vec![
+                0_i64;
+                (registers as usize)
+                    .checked_mul(2)
+                    .expect("native register storage fits the host")
+            ],
+            objects: Vec::new(),
+            views: NativeViews::default(),
+            free_objects: Vec::new(),
+            pc: 0,
+            call_allowance: 0,
+            stack_floor: usize::MAX,
+            machine_base: std::ptr::null_mut(),
+            machine_end: std::ptr::null_mut(),
+            machine_stride: 0,
+            staged: Vec::new(),
+            staged_active: None,
+            inline_calls: 0,
+            staging_failed: false,
+            task_profile: ExecutionProfile::default(),
+            started: Vec::new(),
+        }
+    }
+
+    /// Hands the count operations compiled code made inline to the runtime counters.
+    pub(super) fn flush_counts(&mut self) {
+        if self.retains != 0 || self.releases != 0 {
+            crate::interp::heap::record_inline_counts(self.retains, self.releases);
+            self.retains = 0;
+            self.releases = 0;
+        }
+    }
+
+    pub(super) fn task_arena(&mut self) -> Rc<RefCell<NativeTaskArena>> {
+        Rc::clone(
+            self.task_arena
+                .get_or_insert_with(|| Rc::new(RefCell::new(NativeTaskArena::default()))),
+        )
+    }
+
+    pub(super) fn restart(&mut self) {
+        debug_assert!(self.owns_nothing() && self.started.is_empty());
+        self.body = self.root_body;
+        self.registers.fill(0);
+        self.objects.clear();
+        self.views.clear();
+        self.free_objects.clear();
+        self.ownership = None;
+        self.summary = None;
+        self.pc = 0;
+    }
+
+    /// Whether a finished state holds nothing its frame must take back.
+    pub fn owns_nothing(&self) -> bool {
+        self.call_frames.is_empty()
+            && self.objects.iter().all(Option::is_none)
+            && !holds_block(&self.registers)
+    }
+
+    /// The innermost frame's body and program point.
+    pub fn current(&self) -> (BodyId, u32) {
+        (self.body, self.pc)
+    }
+
+    pub fn root_pc(&self) -> u32 {
+        self.call_frames
+            .first()
+            .map_or(self.pc, |frame| frame.call_pc)
+    }
+
+    pub fn set_pc(&mut self, pc: usize) {
+        debug_assert!(self.call_frames.is_empty());
+        self.pc = pc as u32;
+    }
+
+    pub fn write(&mut self, reg: Reg, value: NativeValue) {
+        self.discard_object(reg);
+        let at = reg as usize * 2;
+        self.registers[at] = value.bits();
+        self.registers[at + 1] = value.kind().tag();
+    }
+
+    pub(super) fn scalar_slot(&self, reg: Reg) -> Option<[i64; 2]> {
+        let at = reg as usize * 2;
+        ScalarType::from_tag(self.registers[at + 1])?;
+        Some([self.registers[at], self.registers[at + 1]])
+    }
+
+    pub(super) fn write_slot(&mut self, reg: Reg, slot: [i64; 2]) {
+        self.discard_object(reg);
+        let at = reg as usize * 2;
+        self.registers[at..at + 2].copy_from_slice(&slot);
+    }
+
+    pub fn read(&self, reg: Reg) -> Option<NativeValue> {
+        let at = reg as usize * 2;
+        ScalarType::from_tag(self.registers[at + 1]).map(|kind| kind.decode(self.registers[at]))
+    }
+
+    /// Native code reads an aggregate's block in place whatever its fields hold.
+    pub fn can_own(value: &GuestValue) -> bool {
+        match value {
+            GuestValue::List(values) => values.is_empty() || values.flat() == Some(Scalar::Int),
+            GuestValue::Struct(_) | GuestValue::Enum(_) => true,
+            _ => false,
+        }
+    }
+
+    pub fn owned(&self, reg: Reg) -> bool {
+        is_owned_tag(self.registers[reg as usize * 2 + 1])
+    }
+
+    pub fn borrowed(&self, reg: Reg) -> bool {
+        is_borrowed_tag(self.registers[reg as usize * 2 + 1])
+    }
+
+    pub fn mark_opaque(&mut self, reg: Reg) {
+        self.discard_object(reg);
+        self.registers[reg as usize * 2 + 1] = SLOT_OPAQUE;
+    }
+
+    pub fn write_owned_aggregate(&mut self, reg: Reg, value: GuestValue) {
+        self.write_object(reg, NativeObject::from_value(value));
+    }
+
+    pub fn write_borrowed(&mut self, reg: Reg, owner: Reg) -> bool {
+        if !self.owned(owner) {
+            return false;
+        }
+        let handle = self.registers[owner as usize * 2];
+        let owner_tag = self.registers[owner as usize * 2 + 1];
+        let at = reg as usize * 2;
+        self.registers[at] = handle;
+        self.registers[at + 1] = match owner_tag {
+            SLOT_INT_LIST_OBJECT => SLOT_INT_LIST_BORROWED,
+            SLOT_SHARED_INT_LIST_OBJECT => SLOT_SHARED_INT_LIST_BORROWED,
+            SLOT_INT_MAP_OBJECT => SLOT_INT_MAP_BORROWED,
+            SLOT_SHARED_INT_MAP_OBJECT => SLOT_SHARED_INT_MAP_BORROWED,
+            SLOT_BLOCK_OBJECT => SLOT_BLOCK_BORROWED,
+            _ => SLOT_BORROWED,
+        };
+        true
+    }
+
+    pub(super) fn take_owned(&mut self, reg: Reg) -> Option<GuestValue> {
+        self.take_native_object(reg).map(NativeObject::into_value)
+    }
+
+    pub(super) fn take_native_object(&mut self, reg: Reg) -> Option<NativeObject> {
+        if self.registers[reg as usize * 2 + 1] == SLOT_BLOCK_OBJECT {
+            self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+            // SAFETY: an owned block register holds the count of a live block.
+            let block = unsafe { Block::from_raw(self.registers[reg as usize * 2]) };
+            return Some(NativeObject::Block(block));
+        }
+        let (mut object, view) = self.take_object(reg)?;
+        object.sync(view);
+        Some(object)
+    }
+
+    pub(super) fn object_handle(&self, reg: Reg) -> Option<usize> {
+        if !self.owned(reg) && !self.borrowed(reg) {
+            return None;
+        }
+        let at = reg as usize * 2;
+        if is_block_tag(self.registers[at + 1]) {
+            return None;
+        }
+        if matches!(
+            self.registers[at + 1],
+            SLOT_INT_LIST_OBJECT
+                | SLOT_INT_LIST_BORROWED
+                | SLOT_SHARED_INT_LIST_OBJECT
+                | SLOT_SHARED_INT_LIST_BORROWED
+                | SLOT_INT_MAP_OBJECT
+                | SLOT_SHARED_INT_MAP_OBJECT
+                | SLOT_INT_MAP_BORROWED
+                | SLOT_SHARED_INT_MAP_BORROWED
+        ) {
+            let view = std::ptr::with_exposed_provenance::<NativeView>(self.registers[at] as usize);
+            // SAFETY: specialized tags are installed only beside an address `NativeViews`
+            // handed out, whose allocation lives as long as this state.
+            let view = unsafe { view.as_ref() }?;
+            usize::try_from(view.handle).ok()
+        } else {
+            usize::try_from(self.registers[at]).ok()
+        }
+    }
+
+    pub(super) fn write_guest(&mut self, reg: Reg, value: GuestValue) {
+        self.write_object(reg, NativeObject::from_value(value));
+    }
+
+    pub fn write_object(&mut self, reg: Reg, object: NativeObject) {
+        self.discard_object(reg);
+        let (value, tag) = self.insert_native_object(object);
+        let at = reg as usize * 2;
+        self.registers[at] = value;
+        self.registers[at + 1] = tag;
+    }
+
+    pub(super) fn insert_native_object(&mut self, object: NativeObject) -> (i64, i64) {
+        let object = match object {
+            NativeObject::Block(block) => return (block.into_raw(), SLOT_BLOCK_OBJECT),
+            object => object,
+        };
+        let tag = object.slot_tag();
+        let handle = if let Some(handle) = self.free_objects.pop() {
+            self.objects[handle] = Some(object);
+            handle
+        } else {
+            let handle = self.objects.len();
+            self.objects.push(Some(object));
+            handle
+        };
+        let mut view = self.objects[handle]
+            .as_mut()
+            .map(NativeObject::view)
+            .unwrap_or_default();
+        view.handle = handle as u64;
+        self.views.set(handle, view);
+        let value = if is_view_tag(tag) {
+            self.views.address(handle)
+        } else {
+            handle as i64
+        };
+        (value, tag)
+    }
+
+    pub(super) fn discard_object(&mut self, reg: Reg) {
+        if self.registers[reg as usize * 2 + 1] == SLOT_BLOCK_OBJECT {
+            drop(self.take_native_object(reg));
+            return;
+        }
+        if self.owned(reg) {
+            drop(self.take_object(reg));
+        }
+    }
+
+    pub(super) fn clear_scalar(&mut self, reg: Reg) {
+        debug_assert!(self.read(reg).is_some());
+        self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+    }
+
+    pub(super) fn clear_register(&mut self, reg: Reg) {
+        self.discard_object(reg);
+        self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+    }
+
+    pub(super) fn register_count(&self) -> usize {
+        self.registers.len() / 2
+    }
+
+    pub(super) fn move_owned(&mut self, dst: Reg, src: Reg) -> bool {
+        if dst == src {
+            return self.owned(src);
+        }
+        if !self.owned(src) {
+            return false;
+        }
+        self.discard_object(dst);
+        let src_at = src as usize * 2;
+        let dst_at = dst as usize * 2;
+        self.registers[dst_at] = self.registers[src_at];
+        self.registers[dst_at + 1] = self.registers[src_at + 1];
+        self.registers[src_at + 1] = SLOT_UNINIT;
+        true
+    }
+
+    pub(super) fn refresh_view(&mut self, handle: usize) {
+        let mut view = self.objects[handle]
+            .as_mut()
+            .map(NativeObject::view)
+            .unwrap_or_default();
+        view.handle = handle as u64;
+        self.views.set(handle, view);
+    }
+
+    pub(super) fn sync_object(&mut self, handle: usize) -> bool {
+        let Some(object) = self.objects.get_mut(handle).and_then(Option::as_mut) else {
+            return false;
+        };
+        let Some(view) = self.views.get(handle) else {
+            return false;
+        };
+        object.sync(view);
+        self.refresh_view(handle);
+        true
+    }
+
+    pub(super) fn retag_int_list(&mut self, handle: usize) {
+        let Some(object) = self.objects[handle].as_ref() else {
+            return;
+        };
+        let Some(list) = object.int_list() else {
+            return;
+        };
+        self.retag_specialized(
+            handle,
+            list.is_unique(),
+            [SLOT_INT_LIST_OBJECT, SLOT_SHARED_INT_LIST_OBJECT],
+            [SLOT_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_BORROWED],
+        );
+    }
+
+    pub(super) fn retag_int_map(&mut self, handle: usize) {
+        let Some(object) = self.objects[handle].as_ref() else {
+            return;
+        };
+        let Some(map) = object.int_map() else {
+            return;
+        };
+        self.retag_specialized(
+            handle,
+            map.is_unique(),
+            [SLOT_INT_MAP_OBJECT, SLOT_SHARED_INT_MAP_OBJECT],
+            [SLOT_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_BORROWED],
+        );
+    }
+
+    pub(super) fn clone_object(&mut self, dst: Reg, src: Reg) -> bool {
+        if let Some(value) = self.read(src) {
+            self.write(dst, value);
+            return true;
+        }
+        if is_block_tag(self.registers[src as usize * 2 + 1]) {
+            // SAFETY: a block register points at a live block.
+            let block = unsafe { Block::retained(self.registers[src as usize * 2]) };
+            self.write_object(dst, NativeObject::Block(block));
+            return true;
+        }
+        let Some(handle) = self.object_handle(src) else {
+            return false;
+        };
+        let Some(view) = self.views.get(handle) else {
+            return false;
+        };
+        let Some(object) = self.objects[handle].as_mut() else {
+            return false;
+        };
+        object.sync(view);
+        let cloned = object.clone();
+        self.refresh_view(handle);
+        self.write_object(dst, cloned);
+        if self.objects.get(handle).is_some_and(Option::is_some) {
+            self.refresh_view(handle);
+            self.retag_int_list(handle);
+            self.retag_int_map(handle);
+        }
+        true
+    }
+
+    /// The fields at `path` of the block in `src`, taken out of a block nothing else holds when
+    /// `transfer`, as the VM selects them; `None` when `src` holds no block.
+    pub(super) fn select_block_fields(
+        &mut self,
+        src: Reg,
+        path: &[u32],
+        transfer: bool,
+    ) -> Option<NativeOwned> {
+        let at = src as usize * 2;
+        let raw = self.registers[at];
+        if !is_block_tag(self.registers[at + 1]) {
+            return None;
+        }
+        if !transfer || self.registers[at + 1] != SLOT_BLOCK_OBJECT {
+            // SAFETY: a block register points at a live block; this view is never dropped, so
+            // the block keeps the count its holder owns.
+            let value =
+                std::mem::ManuallyDrop::new(GuestValue::of_block(unsafe { Block::from_raw(raw) }));
+            return value.copy_fields(path).map(NativeOwned::from_value);
+        }
+        // SAFETY: an owned block register holds the count of a live block, put back below.
+        let mut value = GuestValue::of_block(unsafe { Block::from_raw(raw) });
+        let selected = value.take_fields(path);
+        let (GuestValue::Struct(block) | GuestValue::Enum(block) | GuestValue::Tuple(block)) =
+            value
+        else {
+            unreachable!("a block stays a block")
+        };
+        self.registers[at] = block.into_raw();
+        selected.map(NativeOwned::from_value)
+    }
+
+    /// The enum and variant of the block in `reg`; `None` when `reg` holds no enum block.
+    pub(super) fn block_enum_tag(&self, reg: Reg) -> Option<(EnumId, u32)> {
+        let at = reg as usize * 2;
+        if !is_block_tag(self.registers[at + 1]) {
+            return None;
+        }
+        // SAFETY: a block register points at a live block; this view is never dropped.
+        let block = std::mem::ManuallyDrop::new(unsafe { Block::from_raw(self.registers[at]) });
+        (block.kind() == BLOCK_ENUM).then(|| (EnumId(block.id()), block.variant()))
+    }
+
+    fn take_object(&mut self, reg: Reg) -> Option<(NativeObject, NativeView)> {
+        if !self.owned(reg) {
+            return None;
+        }
+        let at = reg as usize * 2;
+        let handle = self.object_handle(reg)?;
+        let object = self.objects.get_mut(handle)?.take()?;
+        let view = self.views.take(handle)?;
+        self.free_objects.push(handle);
+        self.registers[at + 1] = SLOT_UNINIT;
+        Some((object, view))
+    }
+
+    fn retag_specialized(
+        &mut self,
+        handle: usize,
+        unique: bool,
+        owned: [i64; 2],
+        borrowed: [i64; 2],
+    ) {
+        let owned_tag = owned[usize::from(!unique)];
+        let borrowed_tag = borrowed[usize::from(!unique)];
+        let view = self.views.address(handle);
+        let retag = |registers: &mut [i64]| {
+            for slot in registers.as_chunks_mut::<2>().0 {
+                if slot[0] != view {
+                    continue;
+                }
+                slot[1] = if owned.contains(&slot[1]) {
+                    owned_tag
+                } else if borrowed.contains(&slot[1]) {
+                    borrowed_tag
+                } else {
+                    slot[1]
+                };
+            }
+        };
+        retag(&mut self.registers);
+        for frame in &mut self.call_frames {
+            retag(&mut frame.registers);
+        }
+    }
+}
+
+impl Drop for NativeState {
+    fn drop(&mut self) {
+        release_blocks(&mut self.registers);
+        for frame in self.call_frames.iter_mut().chain(&mut self.staged) {
+            release_blocks(&mut frame.registers);
+        }
+        if let Some((_, registers)) = &mut self.staged_active {
+            release_blocks(registers);
+        }
+        if let Some((value, SLOT_BLOCK_OBJECT)) = self.summary.take() {
+            // SAFETY: an owned block result holds the count of a live block.
+            drop(unsafe { Block::from_raw(value) });
+        }
+    }
+}
+
+fn holds_block(registers: &[i64]) -> bool {
+    registers
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .any(|slot| slot[1] == SLOT_BLOCK_OBJECT)
+}
+
+/// The counts that owned block registers still hold, given back.
+fn release_blocks(registers: &mut [i64]) {
+    for slot in registers.as_chunks_mut::<2>().0 {
+        if slot[1] == SLOT_BLOCK_OBJECT {
+            slot[1] = SLOT_UNINIT;
+            // SAFETY: an owned block register holds the count of a live block.
+            drop(unsafe { Block::from_raw(slot[0]) });
+        }
+    }
+}
+
+pub(super) fn is_owned_tag(tag: i64) -> bool {
+    OWNED_TAGS.contains(&tag)
+}
+
+pub(super) fn is_borrowed_tag(tag: i64) -> bool {
+    matches!(
+        tag,
+        SLOT_BORROWED
+            | SLOT_INT_LIST_BORROWED
+            | SLOT_SHARED_INT_LIST_BORROWED
+            | SLOT_INT_MAP_BORROWED
+            | SLOT_SHARED_INT_MAP_BORROWED
+            | SLOT_BLOCK_BORROWED
+    )
+}
+
+pub(super) fn is_block_tag(tag: i64) -> bool {
+    matches!(tag, SLOT_BLOCK_OBJECT | SLOT_BLOCK_BORROWED)
+}
+
+pub(super) fn is_view_tag(tag: i64) -> bool {
+    matches!(
+        tag,
+        SLOT_INT_LIST_OBJECT
+            | SLOT_SHARED_INT_LIST_OBJECT
+            | SLOT_INT_MAP_OBJECT
+            | SLOT_SHARED_INT_MAP_OBJECT
+    )
+}
+
+#[cfg(test)]
+mod tests;
