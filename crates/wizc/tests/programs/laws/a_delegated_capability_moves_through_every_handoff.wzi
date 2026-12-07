@@ -1,0 +1,63 @@
+// run
+// rules: P-CAP, R-SEND, R-JOIN
+import std.io
+
+fn speak(handed: Delegated<io.Console>, line: String) uses io {
+    io.print(receive(handed), line)
+}
+
+fn relay(mail: Channel<Delegated<io.Console>>) -> Delegated<io.Console> uses io {
+    match mail.receive() {
+        Some(handed) => {
+            let console = receive(handed)
+            io.print(console, "the relay speaks with what it received")
+            delegate(console)
+        }
+        None => panic("no console arrived")
+    }
+}
+
+fn hold(mail: Channel<Delegated<io.Console>>, gate: Channel<Int>) uses io {
+    match mail.receive() {
+        Some(handed) => {
+            gate.send(1)
+            let never: Channel<Int> = channel(0)
+            let _: Int? = never.receive()
+            speak(handed, "never printed")
+        }
+        None => print("nothing to hold")
+    }
+}
+
+fn boom(gate: Channel<Int>) -> Int {
+    let _: Int? = gate.receive()
+    panic("a sibling fails while a console is held")
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    let mail: Channel<Delegated<io.Console>> = channel(1)
+    mail.send(delegate(console))
+    scope {
+        let relay = spawn relay(mail)
+        let back = relay.join()
+        speak(back, "main speaks with the console the relay returned")
+    }
+    let outcome = supervise {
+        let held: Channel<Delegated<io.Console>> = channel(1)
+        held.send(delegate(console))
+        let gate: Channel<Int> = channel(0)
+        scope {
+            let _ = spawn hold(held, gate)
+            let _ = spawn boom(gate)
+        }
+        0
+    }
+    match outcome {
+        Ok(_) => print("no fault")
+        Err(fault) => print("fault: {fault.message()}")
+    }
+    let left: Channel<Delegated<io.Console>> = channel(1)
+    left.send(delegate(console))
+    print("a delegated console left in a queue has nothing to close")
+}

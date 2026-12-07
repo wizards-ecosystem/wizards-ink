@@ -1,0 +1,4 @@
+the relay speaks with what it received
+main speaks with the console the relay returned
+fault: a sibling fails while a console is held
+a delegated console left in a queue has nothing to close

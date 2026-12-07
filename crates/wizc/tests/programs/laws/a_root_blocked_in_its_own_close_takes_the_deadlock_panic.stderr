@@ -1,0 +1,5 @@
+panic: every task is blocked: the program cannot make progress
+  --> a_root_blocked_in_its_own_close_takes_the_deadlock_panic.wzi:9:19
+  in close at a_root_blocked_in_its_own_close_takes_the_deadlock_panic.wzi:15:19
+  in main at a_root_blocked_in_its_own_close_takes_the_deadlock_panic.wzi:15:1
+

@@ -286,10 +286,12 @@ impl Machine<'_> {
             return self.deadlock();
         }
         self.fire(Rule::RSchedule);
+        self.offered.push(self.ready.iter().copied().collect());
         let input = self.input;
         let at = match &input.schedule {
             Schedule::Fifo => 0,
-            Schedule::Replay(wanted) => {
+            Schedule::Explore(prefix) if self.decisions.len() >= prefix.len() => 0,
+            Schedule::Replay(wanted) | Schedule::Explore(wanted) => {
                 let decision = self.decisions.len();
                 let wanted = wanted.get(decision).copied();
                 let Some(at) =

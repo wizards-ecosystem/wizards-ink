@@ -1,0 +1,30 @@
+// run
+// rules: R-TERMINATE, R-DOMAIN-FAIL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn quit(code: Int) -> Int uses proc {
+    exit(code)
+}
+
+fn main() uses io, proc {
+    let older = Ledger(name: "held by main")
+    let outcome = supervise {
+        let held = Ledger(name: "held by the body")
+        let code = quit(4)
+        let _ = held
+        code
+    }
+    match outcome {
+        Ok(value) => print("value {value}")
+        Err(fault) => print("converted {fault.summary()}")
+    }
+    let _ = older
+}

@@ -1,0 +1,6 @@
+[package]
+name = "ambient_in_a_returned_closure"
+version = "0.1.0"
+
+[dependencies]
+voice = { path = "vendor/voice" }

@@ -365,8 +365,8 @@ stated once, in the Proofs row of [STATUS.md](STATUS.md), and nothing is `mechan
 - **Then, in track order, gating nothing**: proofs of T1 type soundness, T2
   authority/capture soundness, T3/T4 value semantics and exclusivity, T5 race freedom,
   T6 production preemption, and T7 scope/termination quiescence, beside T8 capability
-  safety, T9 manifest soundness, and T10/T11 transfer and cleanup, with the evidence class
-  STATUS.md's Proofs row gives each. G-121 fixes the order in
+  safety, T9 manifest soundness, T10/T11 transfer and cleanup, T12 fault containment and T13
+  simulation adequacy, with the evidence class STATUS.md's Proofs row gives each. G-121 fixes the order in
   which they rise, and a retained `argued` case is a page in `docs/formal/` beside the relation
   ([ADR-0204](docs/decisions/0204-the-core-gate-is-an-exhaustive-match-and-corpus-coverage.md))
 - **Every guarantee names its evidence class where it is claimed**: `implemented`,

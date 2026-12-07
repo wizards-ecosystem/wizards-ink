@@ -1,0 +1,19 @@
+// run
+// rules: R-DEADLOCK, R-UNWIND
+resource Stuck {
+    gate: Channel<Int>
+}
+
+fn close(s: Stuck) uses io {
+    print("closing stuck")
+    let _: Int? = s.gate.receive()
+    match s {
+        Stuck(gate: _) => print("never reached")
+    }
+}
+
+fn main() uses io {
+    let never: Channel<Int> = channel(0)
+    let held = Stuck(gate: never)
+    print("main ends")
+}

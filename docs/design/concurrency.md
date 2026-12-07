@@ -112,7 +112,7 @@ fn dashboard(id: Int) -> Page uses fs.read {
   scope, normally or by early return or an abnormal signal, first guarantees every child
   task has completed, failed, or been cancelled; a child that still cannot run when its
   owner has finished unwinding under deadlock passes to the scope above
-  ([spec 11](../spec/11-concurrency.md)). This is `specified` as T7 and `implemented` on the VM.
+  ([spec 11](../spec/11-concurrency.md)). This is `argued` as T7 in [the argued cases](../formal/arguments.md#law-4-supervision-and-quiescence) and `implemented` on the VM.
 - A task's result belongs to its scope, so no handle outlives it either: the scope closes
   every result no join took as it leaves, and a handle the checker sees leave the scope
   is `task-escapes-scope`.

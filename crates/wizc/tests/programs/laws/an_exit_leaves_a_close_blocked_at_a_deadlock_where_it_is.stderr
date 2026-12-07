@@ -1,0 +1,3 @@
+suppressed panic: every task is blocked: the program cannot make progress
+  --> an_exit_leaves_a_close_blocked_at_a_deadlock_where_it_is.wzi:21:5
+

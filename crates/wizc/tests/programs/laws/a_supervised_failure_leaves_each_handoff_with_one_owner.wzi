@@ -1,0 +1,61 @@
+// run
+// rules: R-SEND, R-RECEIVE, R-DOMAIN-FAIL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom(gate: Channel<Int>) -> Int {
+    let _: Int? = gate.receive()
+    panic("the domain fails")
+}
+
+fn body(full: Channel<Ledger>, mail: Channel<Ledger>, kept: Channel<Ledger>) -> Int
+    uses io
+{
+    match mail.receive() {
+        Some(first) => print("the body received {first.name}")
+        None => print("no mail")
+    }
+    kept.send(Ledger(name: "queued by the body"))
+    let gate: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn {
+            full.send(Ledger(name: "blocked in a send"))
+        }
+        let _ = spawn {
+            let _: Ledger? = mail.receive()
+        }
+        let _ = spawn boom(gate)
+        gate.send(1)
+    }
+    0
+}
+
+fn main() uses io {
+    let full: Channel<Ledger> = channel(1)
+    full.send(Ledger(name: "filling the slot"))
+    let mail: Channel<Ledger> = channel(0)
+    let kept: Channel<Ledger> = channel(4)
+    scope {
+        let _ = spawn mail.send(Ledger(name: "mailed first"))
+        let outcome = supervise {
+            body(full, mail, kept)
+        }
+        match outcome {
+            Ok(value) => print("value {value}")
+            Err(fault) => print("fault: {fault.message()}")
+        }
+    }
+    kept.close()
+    while let Some(ledger) = kept.receive() {
+        print("main took {ledger.name}")
+        let _ = ledger
+    }
+    print("main ends")
+}

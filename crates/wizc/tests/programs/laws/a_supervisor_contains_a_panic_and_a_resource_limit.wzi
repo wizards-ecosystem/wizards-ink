@@ -1,0 +1,54 @@
+// run
+// rules: R-SUPERVISE, R-DOMAIN-FAIL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn deeper(n: Int) -> Int {
+    deeper(n + 1) + 1
+}
+
+fn kind_of(fault: Fault) -> String {
+    match fault.kind() {
+        FaultKind.Panic => "panic"
+        FaultKind.ResourceLimit => "resource limit"
+        FaultKind.ComponentTrap => "component trap"
+    }
+}
+
+fn main() uses io {
+    let first = supervise {
+        let held = Ledger(name: "held by the panicking body")
+        let _ = [1, 2][5]
+        let _ = held
+        0
+    }
+    match first {
+        Ok(value) => print("value {value}")
+        Err(fault) => print("{kind_of(fault)}: {fault.message()}")
+    }
+    let second = supervise {
+        let held = Ledger(name: "held by the recursing body")
+        let depth = deeper(0)
+        let _ = held
+        depth
+    }
+    match second {
+        Ok(value) => print("value {value}")
+        Err(fault) => print("{kind_of(fault)}")
+    }
+    let third = supervise {
+        Ledger(name: "returned by the body")
+    }
+    match third {
+        Ok(ledger) => print("the supervisor owns {ledger.name}")
+        Err(fault) => print("{kind_of(fault)}")
+    }
+    print("main ends")
+}

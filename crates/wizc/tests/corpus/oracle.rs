@@ -17,6 +17,18 @@ const LAWS: &str = "crates/wizc/tests/programs/laws/";
 // The run programs the full sweep judges, at least: raised when coverage grows, so it never erodes unnoticed.
 const JUDGED: usize = 375;
 
+// The soak counts the oracle's owners every this many steps.
+const SOAK_WATCH: u64 = 64;
+
+// The handoff sweep's budget: a concurrent law program is explored when its FIFO run takes at most
+// `SCHEDULE_STEPS` steps and its schedules number at most `SCHEDULES_EXPLORED`, so it runs at most that many
+// schedules of that many steps, each counting owners at every step; a deep recursion is named, not explored.
+const SCHEDULES_EXPLORED: usize = 256;
+const SCHEDULE_STEPS: u64 = 100_000;
+
+// The concurrent law programs whose every schedule the handoff sweep explores, at least.
+const EXHAUSTED: usize = 19;
+
 struct OracleTally {
     agreed: usize,
     failed: usize,
@@ -220,7 +232,7 @@ fn judge(
     let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
     let budget = wizcore::Budget {
         steps: ORACLE_STEPS,
-        watch,
+        watch: if watch { SOAK_WATCH } else { 0 },
     };
     match wizcore::run(&elaborated.program, &input, &mut world, budget) {
         Ok(run) => {
@@ -233,7 +245,8 @@ fn judge(
             if let Some(difference) = first_difference(vm, &oracle) {
                 let alike = match &input.schedule {
                     wizcore::Schedule::Fifo => String::new(),
-                    wizcore::Schedule::Replay(decisions) => {
+                    wizcore::Schedule::Replay(decisions)
+                    | wizcore::Schedule::Explore(decisions) => {
                         format!(
                             "
   with all {} decisions taken alike",
@@ -445,5 +458,166 @@ fn every_covered_program_agrees_with_the_oracle() {
         cases.len(),
         started.elapsed().as_secs_f64()
     );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every schedule of one concurrent law program on the oracle, its owners counted at every step: each run
+/// replays a prefix and continues FIFO, and each later decision's other offered tasks start a new prefix.
+fn every_schedule(case: &Case) -> Result<usize, Explored> {
+    let built = built_of(case, case.project.as_deref()).map_err(Explored::Fails)?;
+    if built.checked.main_entry().is_none() {
+        return Err(Explored::Skipped("it has no main".to_string()));
+    }
+    let elaborated = match elaborate::elaborate(&built.checked, &built.modules) {
+        Ok(elaborated) => elaborated,
+        Err(elaborate::Refusal::Outside(why)) => {
+            return Err(Explored::Skipped(format!("outside the oracle: {why}")));
+        }
+        Err(elaborate::Refusal::Stuck(why)) => {
+            return Err(Explored::Fails(format!(
+                "the oracle's elaboration is stuck: {why}"
+            )));
+        }
+    };
+    let limit = ExecutionProfile::default().max_call_depth();
+    let fifo = wizcore::Input {
+        limit,
+        schedule: wizcore::Schedule::Fifo,
+    };
+    let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
+    let unwatched = wizcore::Budget {
+        steps: SCHEDULE_STEPS,
+        watch: 0,
+    };
+    match wizcore::run(&elaborated.program, &fifo, &mut world, unwatched) {
+        Ok(run) if run.offered.iter().all(|offered| offered.len() < 2) => {
+            return Err(Explored::Skipped("it has one schedule".to_string()));
+        }
+        Ok(_) | Err(wizcore::Stop::Stuck(_)) => {}
+        Err(wizcore::Stop::Budget { .. }) => {
+            return Err(Explored::Skipped(format!(
+                "its FIFO run takes more than {SCHEDULE_STEPS} steps"
+            )));
+        }
+        Err(stop) => return Err(Explored::Fails(format!("its FIFO run: {stop:?}"))),
+    }
+    let budget = wizcore::Budget {
+        steps: SCHEDULE_STEPS,
+        watch: 1,
+    };
+    let mut pending = vec![Vec::new()];
+    let mut schedules = 0;
+    while let Some(prefix) = pending.pop() {
+        if schedules == SCHEDULES_EXPLORED {
+            return Err(Explored::Skipped(format!(
+                "more than {SCHEDULES_EXPLORED} schedules"
+            )));
+        }
+        let input = wizcore::Input {
+            limit,
+            schedule: wizcore::Schedule::Explore(prefix.clone()),
+        };
+        let mut world = world::World(host(case, scheduled_by(ScheduleStrategy::Fifo)));
+        let run = match wizcore::run(&elaborated.program, &input, &mut world, budget) {
+            Ok(run) => run,
+            Err(wizcore::Stop::Stuck(stuck)) => {
+                return Err(Explored::Fails(format!(
+                    "the schedule {prefix:?} then FIFO: {:?} at {}: {}",
+                    stuck.monitor, stuck.rule, stuck.redex
+                )));
+            }
+            Err(wizcore::Stop::Budget { .. }) => {
+                return Err(Explored::Skipped(format!(
+                    "the schedule {prefix:?} then FIFO takes more than {SCHEDULE_STEPS} steps"
+                )));
+            }
+            Err(stop) => {
+                return Err(Explored::Fails(format!(
+                    "the schedule {prefix:?} then FIFO: {stop:?}"
+                )));
+            }
+        };
+        schedules += 1;
+        let choices = run.offered.iter().zip(&run.decisions).enumerate();
+        for (at, (offered, chosen)) in choices.skip(prefix.len()) {
+            for other in offered.iter().filter(|task| *task != chosen) {
+                let mut next = run.decisions[..at].to_vec();
+                next.push(*other);
+                pending.push(next);
+            }
+        }
+    }
+    Ok(schedules)
+}
+
+enum Explored {
+    Skipped(String),
+    Fails(String),
+}
+
+#[test]
+#[ignore = "every schedule of the concurrent law programs on the oracle, up to a bound; run by the nightly soak"]
+fn every_schedule_of_a_law_program_keeps_one_owner_and_one_close() {
+    let cases: Vec<Case> = cases()
+        .into_iter()
+        .filter(|case| case.label.starts_with(LAWS) && runs(case))
+        .collect();
+    let next = AtomicUsize::new(0);
+    let outcomes = Mutex::new(BTreeMap::new());
+    let workers = std::thread::available_parallelism().map_or(4, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
+                .spawn_scoped(scope, || {
+                    while let Some(case) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let explored = catch_unwind(AssertUnwindSafe(|| every_schedule(case)))
+                            .unwrap_or_else(|_| {
+                                Err(Explored::Fails(
+                                    "the compiler or the oracle panicked".to_string(),
+                                ))
+                            });
+                        match &explored {
+                            Ok(schedules) => {
+                                eprintln!("  every schedule: {}: {schedules}", case.label);
+                            }
+                            Err(Explored::Skipped(why)) => {
+                                eprintln!("  not explored: {}: {why}", case.label);
+                            }
+                            Err(Explored::Fails(failure)) => {
+                                eprintln!("  fails: {}: {failure}", case.label);
+                            }
+                        }
+                        outcomes
+                            .lock()
+                            .unwrap()
+                            .insert(case.label.clone(), explored);
+                    }
+                })
+                .expect("handoff worker");
+        }
+    });
+    let outcomes = outcomes.into_inner().unwrap();
+    let mut failures = Vec::new();
+    let mut exhausted = 0;
+    for (label, outcome) in &outcomes {
+        match outcome {
+            Ok(_) => exhausted += 1,
+            Err(Explored::Skipped(_)) => {}
+            Err(Explored::Fails(failure)) => failures.push(format!("{label}:\n  {failure}")),
+        }
+    }
+    println!(
+        "handoffs: {exhausted} concurrent law programs explored in every schedule, {} in all",
+        outcomes
+            .values()
+            .filter_map(|outcome| outcome.as_ref().ok())
+            .sum::<usize>()
+    );
+    if exhausted < EXHAUSTED {
+        failures.push(format!(
+            "every schedule of {exhausted} law programs was explored, fewer than the {EXHAUSTED} before"
+        ));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

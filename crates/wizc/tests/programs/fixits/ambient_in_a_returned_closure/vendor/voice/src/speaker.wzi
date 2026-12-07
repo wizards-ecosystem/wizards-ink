@@ -1,0 +1,4 @@
+pub fn speaker() -> fn(String) uses io {
+    //~^ ERROR ambient-across-boundary
+    fn(text: String) { print(text) }
+}

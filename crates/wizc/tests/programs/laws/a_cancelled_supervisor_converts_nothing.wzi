@@ -1,0 +1,45 @@
+// run
+// rules: R-CANCEL, R-DOMAIN-FAIL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom(go: Channel<Int>) -> Int {
+    let _: Int? = go.receive()
+    panic("a sibling of the supervisor fails")
+}
+
+fn watched(go: Channel<Int>, never: Channel<Int>) -> Int uses io {
+    let outcome = supervise {
+        let held = Ledger(name: "held by the body")
+        go.send(1)
+        let _: Int? = never.receive()
+        let _ = held
+        1
+    }
+    match outcome {
+        Ok(value) => value
+        Err(fault) => {
+            print("converted {fault.summary()}")
+            -1
+        }
+    }
+}
+
+fn main() uses io {
+    let go: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    let older = Ledger(name: "older than the scope")
+    scope {
+        let watcher = spawn watched(go, never)
+        let _ = spawn boom(go)
+        print("{watcher.join()}")
+    }
+    let _ = older
+}

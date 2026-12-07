@@ -1578,7 +1578,7 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let mut world = world::World(simulated);
     let budget = wizcore::Budget {
         steps: 5_000_000,
-        watch: false,
+        watch: 0,
     };
     match wizcore::run(&elaborated.program, &input, &mut world, budget) {
         Ok(run) => Some((run.stdout, run.stderr, run.exit)),

@@ -67,19 +67,21 @@ pub enum HostErrorKind {
     Other,
 }
 
-/// `[R-SCHEDULE]`'s `D.choose`: production FIFO, or a recorded sequence of chosen task ids replayed.
+/// `[R-SCHEDULE]`'s `D.choose`: production FIFO, a recorded sequence of chosen task ids replayed, or a prefix
+/// replayed and FIFO after it, which an exploration of every schedule extends one decision at a time.
 #[derive(Clone, Debug)]
 pub enum Schedule {
     Fifo,
     Replay(Vec<u32>),
+    Explore(Vec<u32>),
 }
 
-/// How far a run may go, and whether the owners are counted every 64th step (the soak) or only at the end; a
-/// leaf retired twice is caught at the step either way.
+/// How far a run may go, and every how many steps the owners are counted, at the end only when `watch` is zero;
+/// a leaf retired twice is caught at the step either way.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     pub steps: u64,
-    pub watch: bool,
+    pub watch: u64,
 }
 
 #[derive(Debug)]
@@ -91,6 +93,8 @@ pub struct Run {
     pub fired: Vec<Rule>,
     /// The task each scheduling decision chose, in order.
     pub decisions: Vec<u32>,
+    /// The tasks each scheduling decision could have chosen, in `ready` order.
+    pub offered: Vec<Vec<u32>>,
 }
 
 #[derive(Debug)]
@@ -149,7 +153,7 @@ pub fn run(
             });
         }
         machine.step().map_err(Stop::from)?;
-        if budget.watch && machine.steps.is_multiple_of(64) {
+        if budget.watch > 0 && machine.steps.is_multiple_of(budget.watch) {
             machine.count_owners().map_err(Stop::from)?;
         }
     }
@@ -158,7 +162,7 @@ pub fn run(
     }
     machine.count_owners().map_err(Stop::from)?;
     machine.quiescent().map_err(Stop::from)?;
-    if let Schedule::Replay(wanted) = &input.schedule
+    if let Schedule::Replay(wanted) | Schedule::Explore(wanted) = &input.schedule
         && machine.decisions.len() < wanted.len()
     {
         return Err(Stop::Diverged {
@@ -197,6 +201,7 @@ pub fn run(
             .filter(|rule| machine.fired[*rule as usize] > 0)
             .collect(),
         decisions: std::mem::take(&mut machine.decisions),
+        offered: std::mem::take(&mut machine.offered),
     })
 }
 
@@ -513,6 +518,7 @@ struct Machine<'program> {
     current: Option<u32>,
     ready: VecDeque<u32>,
     decisions: Vec<u32>,
+    offered: Vec<Vec<u32>>,
     scopes: Vec<Option<ScopeState>>,
     handles: Vec<Handle>,
     chans: Vec<Option<Chan>>,
@@ -556,6 +562,7 @@ impl<'program> Machine<'program> {
             current: Some(0),
             ready: VecDeque::new(),
             decisions: Vec::new(),
+            offered: Vec::new(),
             scopes: Vec::new(),
             handles: Vec::new(),
             chans: Vec::new(),

@@ -1,0 +1,30 @@
+// check-fail
+// rules: S-COMPONENT, S-SPAWN
+component counter from "counter.wasm" {
+    world "wizzy:example/counter"
+    resource Session {
+        fn bump(s: read Session) -> Int32
+    }
+    fn open() -> Session
+}
+
+fn keep(s: Session) -> Int32 {
+    s.bump()
+}
+
+fn main() uses io {
+    let instance = counter.instantiate()
+    let session = instance.open()
+    let other = instance.open()
+    scope {
+        let _ = spawn {
+            //~^ ERROR resource-captured
+            let _ = instance
+        }
+        let _ = spawn keep(session) //~ ERROR resource-captured
+        let _ = spawn {
+            //~^ ERROR resource-captured
+            print("{other.bump()}")
+        }
+    }
+}

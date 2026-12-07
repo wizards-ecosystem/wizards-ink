@@ -1,0 +1,13 @@
+lock = "wizzy.lock-v1"
+toolchain = { version = "0.3.0" }
+root = { name = "ambient_in_a_returned_closure" }
+
+[[package]]
+name = "voice"
+version = "0.1.0"
+source = "path:vendor/voice"
+tree = "48142ccb42348b23d1c35ace73dff4c9da3e184e5a1e8be7334f5e4af4b8ebdc"
+dependencies = []
+authority = { declared = [], inferred = [] }
+native = []
+plugins = []

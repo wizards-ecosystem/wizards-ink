@@ -1,0 +1,54 @@
+// run
+// rules: R-SUPERVISE, R-DOMAIN-FAIL, R-RESTART, R-CHILD-FAIL
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn boom() -> Int {
+    panic("a child of the body fails")
+}
+
+fn body(round: Int, out: Channel<Ledger>) -> Int uses io {
+    print("incarnation {round} starts")
+    let mine = Ledger(name: "body {round}")
+    out.send(Ledger(name: "handed off by {round}"))
+    scope {
+        let _ = spawn {
+            let held = Ledger(name: "child of {round}")
+            let never: Channel<Int> = channel(0)
+            let _: Int? = never.receive()
+            let _ = held
+        }
+        let _ = spawn boom()
+    }
+    let _ = mine
+    0
+}
+
+fn main() uses io {
+    let out: Channel<Ledger> = channel(8)
+    let rounds: Channel<Int> = channel(2)
+    rounds.send(1)
+    rounds.send(2)
+    let outcome = supervise restart(limit: 1) {
+        match rounds.receive() {
+            Some(round) => body(round, out)
+            None => 0
+        }
+    }
+    match outcome {
+        Ok(value) => print("value {value}")
+        Err(fault) => print("fault after {fault.restarts()} restart: {fault.message()}")
+    }
+    out.close()
+    while let Some(ledger) = out.receive() {
+        print("received {ledger.name}")
+        let _ = ledger
+    }
+}

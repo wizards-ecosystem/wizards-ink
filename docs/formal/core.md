@@ -12,11 +12,11 @@ chapters remain normative for syntax and primitive data operations. The generate
 [prelude inventory](../spec/prelude-inventory.md) is the closed primitive signature and
 behavior table used here.
 
-**Evidence status.** The relation and propositions T1-T11 are `specified`: every domain,
-judgment, transition, and elaboration they quantify over is defined below. T2, T3, T4 and T8
-to T11 are `argued` in [arguments.md](arguments.md) under the premises stated there; no other
-proposition is `argued`, and none is `mechanized`. This document
-states propositions and does not hold their proofs.
+**Evidence status.** The relation and propositions T1-T13 are `specified`: every domain,
+judgment, transition, and elaboration they quantify over is defined below. T1, T2, T3, T4, T7
+and T8 to T13 are `argued` in [arguments.md](arguments.md) under the premises stated there; no
+other proposition is `argued`, and none is `mechanized`. This document states propositions and
+does not hold their proofs.
 
 [ADR-0137](../decisions/0137-call-depth-is-a-declared-execution-budget.md) extends this
 relation with declared guest-call depth and resource-limit propagation. That extension is
@@ -374,7 +374,8 @@ Delta; Gamma; L; depth |- e : tau ; L' ! S
 ```
 
 `Gamma` maps locals to `(tau, immutable | mutable | read | inout)`. `L` maps every structural
-linear leaf place to `live`, `moved`, or `partially-moved(children)`. `depth` is the
+leaf place whose type is not `Copy`, each linear leaf and each `Delegated<C>` among them, to
+`live`, `moved`, or `partially-moved(children)`. `depth` is the
 lexically enclosing scope count in the current function/closure body. The judgment gives
 the resulting ownership map and full summary.
 
@@ -440,7 +441,8 @@ a spawn thunk and a `supervise` body included, is escaping. A nonescaping closur
 ordinary captured cells in the current task, so it may write a captured `var`. An escaping
 closure requires every capture to satisfy `Copy`; capture copies its value at creation, and
 writing a captured `var` is rejected (`escaping-capture`). No closure other than a spawn
-thunk or a `supervise` body captures a live linear value (`resource-captured`); those two
+thunk or a `supervise` body captures a live value whose type is not `Copy`, a linear value or
+a `Delegated<C>` (`resource-captured`); those two
 capture by `[S-SPAWN]`. Concrete closures retain exact `S`. A function value flowing into a position
 of type `Fn(...! row(A))` requires `U` false, no forwarded position in `P`, and the
 authority projection of its summary contained in `A`; a public function's declared
@@ -824,7 +826,8 @@ virtual time to the first one due.
 
 `D --request/reply--> D'` is a transition of the chosen driver mode. Production permits
 the host reply of the declared type. Simulation is a total function of its initial world,
-seed, schedule strategy, and scripted faults. Every request and reply appends one indexed
+seed, schedule strategy, and scripted faults, and each reply it gives, a scripted fault's
+included, is a reply of the declared type. Every request and reply appends one indexed
 trace event; the event for every write (`fs-write-file`, `fs-write`, and the ambient text and
 byte writes) records the octet count and never the octets, so a trace holds nothing a private file was given; the event for `secret-bytes` records the count and the mark `<redacted>`, never the octets. Replay requires byte-equal events and the recorded chosen task; the first
 difference is the replay divergence. Finishing before or after the recording is also a
@@ -1252,7 +1255,11 @@ ordinary linear owners even though source code did not bind them; transferring a
 clears its place before establishing the parent owner.
 
 `[R-LOCAL]` Replacing `E[e]` by `E[e']` performs the unique local reduction. Constructors
-become values when all children are values. `read(p)` copies its semantic value;
+become values when all children are values. `closure(f, captures)` becomes
+`closure(f, env, S)`, whose `env` holds, in capture order, a copy of each captured value or,
+for a nonescaping closure, the cell of a captured `var` (`[S-CLOSURE]`), and whose `S` is the
+summary the checker recorded; a spawn thunk and a `supervise` body are not reduced here but
+by `[R-SPAWN]` and `[R-SUPERVISE]`. `read(p)` copies its semantic value;
 `move(p)` takes it and writes the internal hole marker. Field/index/range and pure
 primitive results follow `[P-PURE]`. A primitive panic becomes `deliver(panic)`.
 
@@ -1523,10 +1530,10 @@ its children, only when nothing can run at all and no delivered result is left t
 A lexical task cannot outlive either transition, and no result is closed by any task but
 its scope's owner.
 
-`[R-CHILD-FAIL]` The first child panic or resource-limit is stored as the scope failure,
-siblings and their descendant scopes are cancelled in spawn order, and the owner becomes waiting:
-it leaves any wait or `ready` and becomes runnable again when the scope's last child retires, after
-that child's joiners.
+`[R-CHILD-FAIL]` The first child panic, resource-limit or component trap is stored as the
+scope failure, siblings and their descendant scopes are cancelled in spawn order, and the owner
+becomes waiting: it leaves any wait or `ready` and becomes runnable again when the scope's last
+child retires, after that child's joiners.
 Because the machine takes one task step at a time and cancellation is level-triggered,
 later sibling failures arise only from shielded cleanup and are suppressed on the first.
 After every child retires, the owner unwinds with the stored failure, unless the scope is a
@@ -1561,8 +1568,9 @@ under `[R-DOMAIN-FAIL]` or `[R-SCOPE]`. A child that returns `v` gives the value
 the scope is left under `[R-SCOPE]`.
 
 `[R-DOMAIN-FAIL]` The failure `[R-CHILD-FAIL]` stores in a domain scope is not raised at
-the owner. Once the child has retired, with the shielded unwind of `[R-UNWIND]` complete
-and every scope the child opened retired, the owner inspects the stored primary. A panic,
+the owner. Once every task of the domain has retired, the child with the shielded unwind of
+`[R-UNWIND]` complete and every scope it opened retired, and any task `[R-SCOPE]` passed to the
+domain, the owner inspects the stored primary. A panic,
 a resource-limit or a component trap applies `[R-RESTART]`; when no restart remains, the
 owner leaves the domain under `[R-SCOPE]` and the expression has the value `Err(fault)`.
 The fault holds the primary's kind (`Panic`, `ResourceLimit` or `ComponentTrap`), message,
@@ -1576,8 +1584,9 @@ cancellation delivered to the owner follows `[R-CANCEL]`: it cancels the body, t
 retires under `[R-UNWIND]`, and the expression has no value.
 
 `[R-RESTART]` With limit `n` and a fault whose restart count is below `n`, the owner
-increments the count, starts the thunk again as a fresh child of the same domain scope
-with the incarnation number advanced and its captures replaced by fresh copies of the ones
+increments the count, starts the thunk again as a fresh child of the same domain scope as
+`[R-SUPERVISE]` starts the first, a refused root admission included, with the incarnation
+number advanced and its captures replaced by fresh copies of the ones
 the first incarnation received (`[S-SUPERVISE]` guarantees they are not linear), and waits
 again. The scope is quiescent when the next child starts, so incarnations never overlap,
 and nothing the previous incarnation performed is replayed. With the count equal to `n`,
@@ -1649,7 +1658,9 @@ reports only after that unwind reaches quiescence.
 marked globally cancelled, including the root, except that the initiating task continues
 its active unwind. Open scopes cancel and wait; all tasks run shielded structural cleanup.
 Later termination requests and cleanup panics or resource-limit causes are suppressed on
-`primary`, retaining each typed cause. Only when all tasks/scopes retire does the machine finish.
+`primary`, retaining each typed cause. The machine finishes only when every task and scope has
+retired, except a task `[R-SCOPE]` leaves blocked inside a shielded cleanup plan once nothing can
+run, as it does after `[R-DEADLOCK]` in any run; that deadlock's panic is suppressed on `primary`.
 
 `[R-MAIN]` Root `()` or `Ok(())` finishes with code 0. Root `Err(e)` finishes with code 1
 and `entry-error = Show(e)` after ordinary root cleanup; it emits no driver stderr or exit
@@ -1674,8 +1685,8 @@ the proposition, and M6's design decides what replaces it.
 
 ## 8. Stated propositions
 
-Each statement is `specified` by the cited closed rules. T2, T3, T4 and T8 to T11 also have a
-paper proof in [arguments.md](arguments.md), so they are `argued` under its premises; the
+Each statement is `specified` by the cited closed rules. T1, T2, T3, T4, T7 and T8 to T13 also
+have a paper proof in [arguments.md](arguments.md), so they are `argued` under its premises; the
 others have no proof, and none has a proof artifact.
 
 - **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
@@ -1702,7 +1713,9 @@ others have no proof, and none has a proof artifact.
   liveness promise.
 - **T7 Scope/termination quiescence.** A scope result, propagated failure, cancellation,
   or process result is produced only after every structural child and cleanup plan it
-  owns has retired.
+  owns has retired. The exception is a task blocked inside a shielded cleanup plan once
+  nothing can run: `[R-SCOPE]` passes it, unretired, to the enclosing scope, and the root
+  leaves it where it is, which is T11's exception.
 - **T8 Capability safety.** (1) *Unforgeability*: every capability or handle in a
   configuration is the root `[E-ROOT]` made, the result of a minting step of `[P-CAP]`,
   `[P-NET]` or `[P-PROCESS]`, or a copy or move of one present. (2) *Monotone attenuation*: a
@@ -1736,6 +1749,30 @@ others have no proof, and none has a proof artifact.
   task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or queued
   in a channel only such a task reaches: cancellation cannot reach that task, `[R-SCOPE]`
   leaves it where it is, and the leaf is never retired.
+- **T12 Fault containment.** Let `supervise(p?, e)` with restart limit `n` run in task `t`.
+  (1) Its value is produced only when its domain scope is quiescent as T7 says, and an
+  incarnation starts only when the domain holds no task. (2) A value it produces is
+  `Err(fault)` exactly when the last incarnation's stored primary is a panic, a resource limit
+  or a component trap after `n` restarts, and otherwise `Ok(v)` for the `v` that incarnation
+  returned; any other primary, a refused admission of an incarnation's root and a
+  cancellation of `t` are raised at `t` and give no value.
+  (3) `[R-DOMAIN-FAIL]` is the only transition that turns a failure signal into a guest value.
+  (4) Every incarnation is a fresh task whose guest-call count starts at zero and whose
+  captures are copies of those the first received; at most `n` restarts happen, and a
+  restart issues no driver request. (5) When `Err(fault)` is delivered, every linear leaf an
+  incarnation owned has been retired or is owned outside the domain, in a channel queue or by
+  a task the domain did not start, and `fault` holds none.
+- **T13 Simulation adequacy.** The production and simulation drivers are two modes of the
+  one driver relation of `[P-DRIVER]` over the same machine. (1) A run of a checked program
+  from an entry under a limit `L` is determined by its inputs: the driver's replies, `choose`
+  included, and what native libraries and component guests return. Two runs given the same
+  inputs make the same transitions and the same observation, whichever mode gave them.
+  (2) The simulation driver gives only replies of the declared types, which are the replies
+  production permits, so a simulated run is a run of this relation, and a proposition that
+  holds for every sequence of such replies holds of production and simulated runs alike.
+  (3) A replay of a simulated run's recording under the same `L` makes the same transitions,
+  or reports the first divergence. The target driver is not a mode of the relation, and T13
+  says nothing of it.
 
 Tests are conformance evidence, not proofs of these propositions.
 

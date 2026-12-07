@@ -1,0 +1,7 @@
+closed held by the panicking body
+panic: index 5 is out of bounds (length 2)
+closed held by the recursing body
+resource limit
+the supervisor owns returned by the body
+closed returned by the body
+main ends

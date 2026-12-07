@@ -1,0 +1,8 @@
+// fix
+// rules: S-AMBIENT
+import voice.speaker as speaker //~ WARNING redundant-import-alias
+
+fn main() uses io {
+    let say = speaker.speaker()
+    say("hello")
+}

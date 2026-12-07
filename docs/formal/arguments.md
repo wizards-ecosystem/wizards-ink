@@ -13,7 +13,7 @@ of `core.md`, each with its own evidence class; an `assumed` premise is named as
 **argument** is an invariant over machine configurations and its preservation by every
 transition that can affect it, case by case, citing rule ids. **What it does not cover**
 bounds the claim. The **matrix** names the corpus programs under
-`crates/wizc/tests/programs/` (laws 2 and 3 keep theirs in `laws/`) and the Rust tests that
+`crates/wizc/tests/programs/` (laws 2 to 4 keep theirs in `laws/`) and the Rust tests that
 pressure the argument; a `run` program's `main` runs on the bytecode VM and the native tier, and
 the corpus runner compares both with the recorded output. A
 passing matrix is `tested` evidence about the implementation; it is not part of the proof,
@@ -554,14 +554,16 @@ Each row is one clause and one channel. "Corpus" programs are under
 | T8.4 | a supervised body naming a capability | corpus `core/a_capability_crosses_into_a_task_only_inside_delegated.wzi`; `capability_threats.rs` `a_supervised_body_follows_the_crossing_rule` |
 | T8.4 | a runner terminating another runner's child | `host_process.rs` `a_runner_probes_and_terminates_only_children_it_started` |
 | T9 | a public function of a path dependency reaching ambient authority | corpus project `fixits/ambient_in_a_dependency/` (`ambient-across-boundary` in the dependency, the fix withheld from the importer); `package_interop.rs` `run_and_test_load_the_locked_libraries_and_the_locked_plugin`, whose `--deny-all` launch is refused for a dependency's `uses ambient` |
-| T9 | ambient authority held by a function value a dependency returns | none: the M3 audit's probe (a dependency's `speaker()` returning a closure that prints) is refused by the checker, and no corpus program pins it |
+| T9 | ambient authority held by a function value a dependency returns | corpus project `fixits/ambient_in_a_returned_closure/` (`speaker()` returns a closure that prints; `ambient-across-boundary` in the dependency, the fix withheld from the importer) |
 | T9 | a component or native reach is stopped by the class its evidence names | `package_interop.rs` `each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins` |
 
-Three rows have no evidence: the runner's executable bound, which needs a bounded launch; the
-returned closure of the `ambient` row; and a driver operation parked across a revoke, which
-clause 3 says completes or is abandoned (`a_revocation_reaches_a_task_parked_before_it.wzi`
-parks on a channel, not on the driver). None is a gap in the argument; each is a gap in the
-evidence that the implementation follows it.
+Two rows have no evidence: the runner's executable bound, which needs a bounded launch, and a
+driver operation parked across a revoke, which clause 3 says completes or is abandoned
+(`a_revocation_reaches_a_task_parked_before_it.wzi` parks on a channel, not on the driver) and
+which needs a simulated peer to park on. A corpus program launches unflagged in a world of files
+and standard input only, so neither can be one until the corpus runner carries a program's grants
+and simulated world into every launch it makes. Neither is a gap in the argument; each is a gap
+in the evidence that the implementation follows it.
 
 ### 1.9 What this does not cover
 
@@ -597,7 +599,7 @@ writes, and the writer copies first.
 | Premise | Class |
 | --- | --- |
 | (V1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
-| (V2) Ownership soundness: in a reachable configuration, a place the ownership map of `[S-JUDGMENT]` calls `live` holds a value and one it calls `moved` holds the hole marker | `specified` (it is part of T1, which is not argued) |
+| (V2) Ownership soundness: in a reachable configuration, a place the ownership map of `[S-JUDGMENT]` calls `live` holds a value and one it calls `moved` holds the hole marker | `argued` as W2 of [T1](#t1-type-soundness) |
 | (V3) Cell confinement: a closure holds a cell (a captured `var` it may write) only when it is written directly as the argument for a parameter the callee only calls, by name, in its own synchronous body; any other use of that parameter, including passing it on, makes it escaping, and an escaping closure captures copies. No closure captures a linear value | `specified` by `[S-CLOSURE]`, which states both, and `implemented` in `crates/wizc/src/check/escape.rs` and the linear checker (`resource-captured`) |
 | (V4) The memory engines of the bytecode VM and the native tier are instances of the sharing machine defined below | `assumed`; the corpus agreement of the two engines and the matrix are `tested` evidence for it, not proof. Where a release is observable, because the value reaches a channel, the engines release it at the lexical point `[R-CLEAN]` names; elsewhere they release at last use, which no observation sees ([ADR-0209](../decisions/0209-observable-cleanup-is-lexical.md)) |
 
@@ -831,7 +833,8 @@ hole. ∎
   receives canonical-ABI copies (`[P-NATIVE]`, `[P-COMPONENT]`), so neither can write a
   shared node, but the argument does not verify the foreign code.
 - Cost. How much a slice retains and what a separating write copies are outside the relation.
-- T1: premise V2 is part of type soundness, which remains `specified`.
+- Premise V2 rests on T1's argument, whose own premises (the honest driver, the inventory's
+  families and foreign code returning) it inherits.
 
 ### Matrix
 
@@ -888,7 +891,7 @@ belongs to its task and then its scope.
 | Premise | Class |
 | --- | --- |
 | (O1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
-| (O2) Ownership soundness, premise V2 of law 2 | `specified` (part of T1) |
+| (O2) Ownership soundness, premise V2 of law 2 | `argued` as W2 of [T1](#t1-type-soundness) |
 | (O3) Waiter withdrawal: the step that delivers `cancel` to a task blocked in a send, a receive or a join, or that wakes the root under `[R-DEADLOCK]`, makes the task runnable and removes it from that channel's or task's waiter list in the same step, so no later step delivers a payload to it as a waiter | `implemented` (`crates/wizc/src/vm/exec/channels.rs`: a parked operation that fails removes its entry, and each queue skips a task no longer waiting) and `tested` by the matrix; `specified` by `[R-CANCEL]` |
 | (O4) The VM and the native tier implement these rules | `assumed`; the matrix is `tested` evidence for the cases it reaches |
 
@@ -1104,9 +1107,14 @@ of that `close`, are never retired. That is the exception T11 states. ∎
 Every handoff here is one whole machine transition in Core, so the schedules that matter
 are the orders of those transitions between the parties. Each program forces one order with
 spawn order, a rendezvous or a gate under the production FIFO strategy the corpus runner
-uses. No row needs a seeded schedule, and the deleted exhaustive interleaving explorer was not
-restored: it explored an abstract model of these transitions, not the engines, and each order
-it distinguished is a row here.
+uses. The other orders are explored on the oracle itself: the ignored sweep
+`every_schedule_of_a_law_program_keeps_one_owner_and_one_close` in `crates/wizc/tests/corpus/oracle.rs`
+runs every schedule of each concurrent program below on `crates/wizcore`, within a stated budget of
+256 schedules of 100,000 steps a program (a larger one is named, not explored), counting
+the owners at every step (T10) and checking at the end that every leaf retired once (T11). The
+deleted interleaving explorer modelled these transitions abstractly; this sweep runs Core's own
+rules on the programs themselves. It checks the oracle against the law, not the engines, which
+the rows check under FIFO and the PCT sweep under seeded schedules.
 
 | Row | Program | What Core predicts |
 | --- | --- | --- |
@@ -1135,3 +1143,517 @@ it distinguished is a row here.
 | Map literal collision | `a_map_literal_closes_the_value_a_repeated_key_displaces` | the displaced value is closed before the map is delivered, the kept values as the loop consumes them |
 | Join after the scope exits | `a_join_after_its_scope_exits_closes_nothing` (`check-fail`) | for a linear result the path is unreachable: the callback that would keep the handle captures a linear value (`resource-captured`) |
 | A `transfer yes` binding handle | `a_binding_handle_crosses_tasks_only_with_transfer_yes` (`check-fail`) | a handle whose clause ends `transfer yes` moves into a task and through a channel; a task-bound handle is refused (`resource-captured`). The corpus loads no native library, so this row is the static half; the run half is not covered |
+| A component's instance and resources | `a_component_instance_or_resource_never_crosses_a_task` (`check-fail`) | an instance, a resource passed to a spawned call and a resource captured by a spawn are each refused (`resource-captured`): they stay on the task that made them, so no handoff exists to be atomic. The corpus instantiates no component, so this row is static |
+| Delegated capabilities | `a_delegated_capability_moves_through_every_handoff` | a `Delegated<io.Console>` moves through a channel, out of a task as its result and into a task blocked when a sibling fails; each is used only by the side that holds it, and one left in a queue has nothing to close |
+| Supervisor failure | `a_supervised_failure_leaves_each_handoff_with_one_owner` | when a supervised domain fails, a value the body received closes once in the body, a task of the body blocked in a send closes its value, a value the body queued stays with the channel and the supervisor's task takes it, and a value queued before the domain closes at its binding's end |
+| A native resource moving between tasks | none: the corpus loads no library, and no program in the tree gives a handle-returning binding function a twin, so no run moves a native handle | `[R-SEND]` and `[R-SPAWN]` move it as any resource |
+
+## Law 4: supervision and quiescence
+
+### Proposition
+
+The two propositions of [core.md section 8](core.md#8-stated-propositions) this case argues:
+
+- **T7 Scope/termination quiescence.** A scope result, propagated failure, cancellation,
+  or process result is produced only after every structural child and cleanup plan it
+  owns has retired. The exception is a task blocked inside a shielded cleanup plan once
+  nothing can run: `[R-SCOPE]` passes it, unretired, to the enclosing scope, and the root
+  leaves it where it is, which is T11's exception.
+- **T12 Fault containment.** Let `supervise(p?, e)` with restart limit `n` run in task `t`.
+  (1) Its value is produced only when its domain scope is quiescent as T7 says, and an
+  incarnation starts only when the domain holds no task. (2) A value it produces is
+  `Err(fault)` exactly when the last incarnation's stored primary is a panic, a resource limit
+  or a component trap after `n` restarts, and otherwise `Ok(v)` for the `v` that incarnation
+  returned; any other primary, a refused admission of an incarnation's root and a
+  cancellation of `t` are raised at `t` and give no value. (3) `[R-DOMAIN-FAIL]` is the only
+  transition that turns a failure signal into a guest value. (4) Every incarnation is a fresh
+  task whose guest-call count starts at zero and whose captures are copies of those the first
+  received; at most `n` restarts happen, and a restart issues no driver request. (5) When
+  `Err(fault)` is delivered, every linear leaf an incarnation owned has been retired or is
+  owned outside the domain, in a channel queue or by a task the domain did not start, and
+  `fault` holds none.
+
+T12 is what [ADR-0130](../decisions/0130-a-bug-kills-a-fault-domain-and-a-supervisor-reports-it.md)
+and [ADR-0198](../decisions/0198-a-supervised-body-is-a-task-and-its-fault-is-a-value.md) promise of
+`supervise`, stated over Core: the domain dies whole, ordinary code catches nothing, nothing the
+domain owned survives except what it handed off, and a restart neither overlaps nor replays.
+
+This page adds one definition. The *delivery* of a scope `s` is the transition that frees `s`:
+under `[R-SCOPE]` the body's value continues or the signal that left the scope resumes, and for
+a domain `[R-DOMAIN-FAIL]` produces the value. A cancellation is produced at the delivery of the
+scope that requested it, which swallows it (`[R-CANCEL]`); the process result is `[R-MAIN]`'s.
+
+### Premises
+
+| Premise | Class |
+| --- | --- |
+| (Q1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
+| (Q2) T10 and the first half of T11 (law 3); T12(5) alone uses them | `argued` |
+| (Q3) One step at a time: a transition is one task step (`[R-SCHEDULE]`), as P5 of law 1 | `specified` |
+| (Q4) The VM and the native tier implement these rules | `assumed`; the matrix is `tested` evidence for the rows it reaches |
+
+### Definitions
+
+The *children* of a scope `s` are the tasks `[R-SPAWN]` or `[R-SUPERVISE]` records in `s`, with
+any task `[R-SCOPE]` passes to `s`; `D(s)` is the children of `s` and, for each child `c`, `D(s')`
+for every scope `s'` that `c` opens. A task is *retired* once its control is `retired(r)`. A task
+id `[R-SPAWN]` allocates again names a new task with fresh state, so a retired task stays retired.
+A task is *stranded* when it is blocked with `cleanup-shield > 0`, no task is runnable or
+current, and no driver reply is pending.
+
+**Lemma Q1 (a task spawns only into its own open scope).** Every task recorded in a scope `s` by
+`[R-SPAWN]` or `[R-SUPERVISE]` is started by `s`'s owner while `s` is open.
+
+*Proof.* `[R-SPAWN]` records the child "in an open lexical scope", the innermost scope lexically
+enclosing the `spawn` term. `[S-SPAWN]` requires `depth > 0`, and `depth` counts the scopes
+lexically enclosing the term in the current function or closure body (`[S-JUDGMENT]`); a closure,
+a spawn thunk and a `supervise` body start at depth zero (`[S-SPAWN]` checks the thunk "as if
+inside a fresh closure", and `[S-SUPERVISE]` checks its body the same way). So the enclosing
+`scope` term is in the same body as the `spawn`, and its frame is below the `spawn` on the same
+task's stack: the task that evaluates the `spawn` opened `s` and has not left it. `[R-SUPERVISE]`
+and `[R-RESTART]` record only in the domain the owner just opened. ∎
+
+**Lemma Q2 (a task retires with no scope open).** When a task retires, every scope it opened has
+been delivered.
+
+*Proof.* A `scope` or `supervise` term pushes its scope when entered, and only its own frame
+frees it (`[R-SCOPE]`, and `[R-DOMAIN-FAIL]` through `[R-SCOPE]`). Frames leave a task's stack
+innermost first: a value returns through the contexts of `[R-CONTEXT]`, and a signal propagates
+frame by frame, `[R-UNWIND]` building plans inner to outer and each scope frame retiring its
+scope before the signal passes it ("every other exit retires the scope between its body's owners
+and the owners older than it"). A task retires when its root frame leaves, so every scope frame
+above the root, and its scope, has gone first. ∎
+
+**Lemma S (only a stranded task is passed).** A task that `[R-SCOPE]` passes to an enclosing
+scope, or that the root leaves in its scope, is stranded at that step.
+
+*Proof.* `[R-SCOPE]` passes children only on an abrupt exit, "when nothing can run at all", which
+is `[R-DEADLOCK]`'s condition: no task runnable or current and no driver reply pending. The
+abrupt exit's `[R-UNWIND]` first cancelled every open child scope, and `[R-CANCEL]` marks each
+live child and the children of its scopes. A marked task parked in any wait is removed from it
+and appended to `ready` in the same step, and when chosen it receives `cancel` at the operation
+unless `cleanup-shield > 0`, when it performs the operation again and may block again. So a
+marked task blocked at that step has `cleanup-shield > 0`: it is inside a cleanup plan. A
+task passed from an inner scope to `s` was stranded when it was passed and, by the same
+condition, still is. ∎
+
+### The argument for T7
+
+**Claim A.** At the delivery of a scope `s`, every task of `D(s)` has retired except stranded
+children of `s`, which the delivery passes to the scope whose child `s`'s owner is (at the root,
+leaves where they are), and every cleanup plan `s`'s exit runs has finished.
+
+*Proof*, by strong induction on the position of the delivery in the execution.
+
+- *Children.* `[R-SCOPE]` delivers only after every child retires, on both of its exits:
+  "Ordinary body completion waits for every still-live child", and every other exit "waits for
+  every child to retire". The one departure is the pass, whose tasks are stranded by Lemma S.
+  `[R-DOMAIN-FAIL]` inspects the primary only "once every task of the domain has retired", and
+  `[R-SUPERVISE]`'s `Ok` leaves under `[R-SCOPE]`.
+- *Deeper tasks.* Let `c` be a retired child of `s` and `s'` a scope `c` opened. By Lemma Q2, `s'`
+  was delivered before `c` retired, so before `s`. By the induction hypothesis every task of
+  `D(s')` had then retired, except stranded children of `s'` passed to the scope whose child `c`
+  is, which is `s`: they are children of `s` and the first case covers them. Retired tasks stay
+  retired, and by Lemma Q1 no task joins `D(s')` after its delivery, since only `c` records in
+  `s'`, and only while `s'` is open.
+- *Plans.* The plans `s`'s exit runs are its body's owners on an abrupt exit, cleaned first, and
+  the abandonment of the results no join took in spawn order, which `[R-SCOPE]` runs before it
+  delivers the body value or lets the signal resume. A retired task ran its plans to the end,
+  since a frame leaves only after its plan empties (`[R-CLEAN]`: "the original value continues
+  after the plan empties"; `[R-UNWIND]`: the primary resumes "when the last affected frame/scope
+  is quiescent"). ∎
+
+T7 follows. A scope result is a delivery. A propagated failure is the stored one, raised "after
+every child retires" (`[R-CHILD-FAIL]`), or an abrupt signal resuming past the scope, both
+deliveries. A cancellation is produced at the delivery of the scope that requested it. The
+process result is produced after the root's body has finished, so by Lemma Q2 every scope the
+root opened was delivered; every other task belongs to `D(s)` for one of them, by Lemma Q1 and
+induction on the order tasks were started. Under termination, `[R-TERMINATE]` finishes only when
+every task has retired or is stranded, and under a deadlock `[R-DEADLOCK]` reports "only after
+that unwind reaches quiescence". The stranded tasks are T7's exception. ∎
+
+### The argument for T12
+
+Let `d` be the domain `supervise(p?, e)` opens in task `t`.
+
+**(1)** The value is produced at `d`'s delivery, so Claim A applies. An incarnation starts at
+`[R-SUPERVISE]`, when `d` is new and empty, or at `[R-RESTART]`, which `[R-DOMAIN-FAIL]` applies
+only once every task of `d` has retired. By Lemma Q1 no code of an incarnation records a task in
+`d`, so every task `d` ever holds is an incarnation or one passed to it, and none is left.
+
+**(2)** By the cases of `[R-DOMAIN-FAIL]` once `d` holds no task. An incarnation is cancelled
+only when `t` is or at termination, both below, since `d` has no other child whose failure could
+cancel it and `[R-DEADLOCK]` wakes only owners and the root. So with no stored failure the
+incarnation returned `v`, and `[R-SUPERVISE]` gives `Ok(v)`. A stored panic, resource limit or
+component trap (`[R-CHILD-FAIL]` stores exactly these) restarts while the count is below `n`,
+and at `n` gives `Err(fault)`. A stored primary of any other kind is raised at `t`. A refused
+root admission, for the first incarnation or a restart (`[R-RESTART]` starts it as
+`[R-SUPERVISE]` does), is `t`'s own resource-limit failure. A cancellation delivered to `t`
+cancels the body and retires `d` under `[R-UNWIND]` with no value, and a termination cancels
+`t` with every other task (`[R-TERMINATE]`).
+
+**(3)** A failure signal of `[G-SIGNAL]` becomes a guest value only where a rule makes it one.
+`[R-DOMAIN-FAIL]` builds `Fault`. Every other rule that receives a signal propagates it or
+stores it: `[R-CALL]` step 6 and `[R-UNWIND]` propagate after cleanup, `[R-CHILD-FAIL]` stores
+the first failure for the owner to raise, `[R-JOIN]` returns only a successful task's result and
+gives a cancelled handle no result, `[R-CONST]` caches a panic and raises it again, `[R-DIRTY]`
+hands it to the foreign call, which raises it at its own site on return, `[P-COMPONENT]` turns an
+entry's failure into a trap that raises at the call, and `[R-MAIN]` renders it into `result`,
+which no guest reads. A `Result.Err` a primitive or a function returns is an ordinary value, not
+a signal (`[R-CALL]`).
+
+**(4)** `[R-SUPERVISE]` starts each incarnation "under `[R-SPAWN]`", which allocates a task "with
+its own count zero", and "the child has a fresh guest-call count". `[R-RESTART]` replaces the
+captures by "fresh copies of the ones the first incarnation received", which `[S-SUPERVISE]`
+requires to be `Copy` when a policy is written (`restart-needs-copy-captures`); without one,
+`n = 0` and no restart happens. The count starts at `0`, `[R-RESTART]` increments it only while
+it is below `n`, and neither `[R-SUPERVISE]`, `[R-RESTART]` nor `[R-SPAWN]` issues a driver
+request: a restarted body issues only the requests its own new steps make.
+
+**(5)** At `Err`'s delivery every task of `d` has retired and every plan it ran has finished,
+by (1) and Claim A. Take a linear leaf an incarnation owned. By T10 it has exactly one owner or
+is retired. Its owner is not a frame, a context owner or a waiting-sender record of a task of
+`D(d)`, since a retired task has no frames and leaves every waiter list (`[R-CANCEL]`; law 3's
+O3); not a task result slot of `D(d)`, since a failed incarnation publishes no result and every
+inner scope's delivery abandoned the results no join took; not a plan entry, since every plan
+finished. What remains on T10's list is a channel queue slot and the roots of tasks outside
+`D(d)`. `Fault` is `Data`, so `Copy`, so not `Linear` (`[S-TRAITS]`), and holds no leaf. ∎
+
+### What the argument does not cover
+
+- Liveness. A body that never finishes, or a close that blocks forever, leaves `supervise`
+  without a value; T6, which is `specified`, bounds only scheduling under FIFO. Core has no
+  restart window or backoff.
+- A native crash, which ends the process outside the relation (P2 of law 1); `supervise`
+  contains a component trap, which `[P-COMPONENT]` makes a Core signal, but no corpus program
+  instantiates a component under `supervise`.
+- What a `Fault` renders: that `report` reads as the root's rendering of the same failure is
+  spec/07's, and its redaction is `[P-SECRET]`'s; neither is argued here.
+- Which enclosing scope receives a stranded task matters to T11's exception, not to T7.
+- Multicore execution (Q3), and that the engines follow the rules (Q4).
+
+### Matrix
+
+Each row is a corpus program under `crates/wizc/tests/programs/` (in `laws/` unless a directory is
+named) or a Rust test named by file and function.
+
+| Row | Evidence | What Core predicts |
+| --- | --- | --- |
+| A scope's normal exit waits for a live child | `core/an_unjoined_result_closes_when_its_scope_exits` | the body ends, the child finishes after it, its unjoined result closes, and only then does the code after the scope run |
+| A failing scope | `a_failing_scope_closes_its_unjoined_results_after_its_body` | the body's owners close, then the unjoined results in spawn order, then the owners older than the scope |
+| A deadlock with a blocked child | `a_deadlock_cancels_blocked_children_before_closing_results` | the blocked child is cancelled and closes what it holds before the scope's delivered result closes |
+| A task stranded at a deadlock | `a_close_blocked_at_a_deadlock_never_finishes` | the scope is left with the task blocked inside its close, and the older owner closes after it |
+| Termination | `an_exit_closes_every_task_and_buffer` | every task unwinds before the process result, with the requested code |
+| Termination with a stranded task | `an_exit_leaves_a_close_blocked_at_a_deadlock_where_it_is` | the close blocked on a channel nobody serves stays blocked, the deadlock panic is suppressed on the termination, and the code is the requested one |
+| Quiescence before the outcome, restarts that never overlap | `a_supervised_domain_is_quiescent_before_its_outcome` | each incarnation's blocked child and own owner close before the next incarnation starts and before the fault is delivered; values sent before each failure survive with the receiver and close once |
+| A panic and a resource limit contained, a returned resource | `a_supervisor_contains_a_panic_and_a_resource_limit` | the body's resource closes before `Err` arrives with kind `Panic`, then `ResourceLimit`; a resource the body returns is owned by the supervisor |
+| One request's bug | `supervise/one_requests_bug_ends_that_request_only` | the failing requests are `Err`, the others `Ok` |
+| Restart limit | `supervise/restart_runs_the_body_again_and_gives_up_after_its_limit` | the body runs `n + 1` times and the fault reports `n` restarts |
+| Nested supervisors | `supervise/nested_supervisors_report_to_the_outer` | the inner domain gives up, `propagate` raises its primary, and the outer domain contains it with no restart |
+| A restart over a moved capture | `refusals/a_restarted_body_captures_no_resource` (`check-fail`) | refused (`restart-needs-copy-captures`) |
+| A deadlock is no fault | `core/a_deadlock_is_not_a_fault` | the deadlock panic is raised at the owner, not converted |
+| A cancelled supervisor | `a_cancelled_supervisor_converts_nothing`; `supervise.rs` `cancellation_reaches_a_supervised_body_and_is_not_converted` | the body closes what it holds, the supervisor's arms never run, and the sibling's panic is the primary |
+| Termination inside a body | `an_exit_inside_a_supervised_body_is_not_a_fault` | the body's and then `main`'s owners close, and the process ends with the requested code |
+| No catch outside `supervise` | `supervise.rs` `a_plugin_that_panics_is_contained`, `a_supervised_body_closes_the_resource_it_took` | each program's twin without `supervise` ends with code 1 at the first failure |
+| A capability in a supervised body | `capability_threats.rs` `a_supervised_body_follows_the_crossing_rule` | the crossing rule of T8 holds for the body |
+| A component trap under `supervise` | none: no corpus program instantiates a component, and `component.rs` traps only unsupervised | `Err` with kind `ComponentTrap` |
+
+## T1: type soundness
+
+### Proposition
+
+From [core.md section 8](core.md#8-stated-propositions):
+
+- **T1 Type soundness.** A closed well-typed Core machine either steps, finishes, or
+  produces a defined panic/resource-limit/cancellation/termination; it does not require an
+  undefined rule.
+
+This page reads it as follows, and the reading is its own. Let `P` be a program every `[S-*]`
+judgment accepts, elaborated by section 4, and `M_0` the configuration `[E-ROOT]` and `[R-CALL]`
+make for an entry. For every configuration `M` reachable from `M_0`:
+
+- *Progress.* `M` has a `result`, or a rule of sections 5 and 6 applies to `M`, or the next
+  transition is a driver exchange of `[P-DRIVER]` (`choose`, a request the current step issues,
+  or `complete`). A failure is such a step: it delivers a signal of `[G-SIGNAL]`.
+- *Preservation.* Every transition from a well-formed configuration (W, below) gives a
+  well-formed one.
+
+W includes law 2's premise V2, ownership agreement, which law 3 also uses as O2; this case is the
+argument both premises cite.
+
+### Premises
+
+| Premise | Class |
+| --- | --- |
+| (T-1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
+| (T-2) P1 of law 1, the honest driver: every reply has its declared type and `choose` names a listed id. A replay whose recording names another id ends at `[P-DRIVER]`'s divergence, outside the guest | `assumed` |
+| (T-3) Each primitive's `delta` is defined, as a value or a panic, on every argument value of its inventory signature (`[P-PURE]`: "closed by the generated inventory and these family definitions") | `specified`; this page checks the families, not each inventory row |
+| (T-4) Foreign code returns to its boundary: a native symbol returns, after which `[P-NATIVE]` checks its result against the contract and panics otherwise, and a guest returns or traps (`[P-COMPONENT]`); neither touches Core state but through those returns (P2 of law 1) | `assumed` |
+
+### Definitions
+
+**Value typing** `⊢ v : τ` follows `[G-VALUE]` and `[G-TYPE]` by structure: each scalar form has
+its domain's type (`fixed(k, n)` has `Fixed(k)`, `raw(w, bits)` has `Raw(w)`), `bytes` has
+`Bytes`, `tuple`, `ctor`, `list`, `map`, `set`, `deque` and `heap` have the type their parts give
+under `Delta`'s field types, `closure(f, env, S)` has a function type whose parameter and result
+types are `f`'s with `env` typed as its captures and whose row contains the projection of `S`
+(`[S-CLOSURE]`), `builtin(b)` has its inventory signature, `task(i)` has `Task(τ)` for the result
+type of task `i`'s thunk, and `channel(i)` has `Channel(τ)` for the type channel `i` was allocated
+at. No value has type `Never`. The hole has no type.
+
+**Well-formed configuration** W:
+
+- (W1) In every task, the residual term of each frame, with the values its context owners hold,
+  is typed by `[S-JUDGMENT]` under the frame's `Gamma`, at the type the frame beneath it expects:
+  a callee's result type, a loop body's `Unit`, a thunk's result type at a task's root.
+- (W2) Ownership agreement: at the program point of a frame's residual, a place the map `L` of
+  `[S-JUDGMENT]` calls `live` holds a value of its type, and one it calls `moved` holds the hole;
+  a place an open `inout` window took holds the hole (`[R-CALL]` step 1).
+- (W3) Every channel queue slot, waiting sender's record and delivered value holds a value of
+  its channel's element type, every result slot a value of its task's result type, and every id
+  a value holds names an allocated task, channel or scope.
+- (W4) No summary has `U` true: a checked program holds no mark (`[S-MARK]`, `[E-EXPR]`).
+- (W5) Every plan entry is `Close[d](v)` with `⊢ v : d`, or the release of a channel handle.
+
+**Lemma T-A (canonical forms).** If `⊢ v : τ`, then `v` has the form of `τ`: `true` or `false`
+for `Bool`, `ctor(d, c, v*)` for one of `d`'s constructors `c` at `DataType(d, ...)` (`Option`
+and `Result` included), `closure` or `builtin` at `Fn`, `task(i)` at `Task`, `channel(i)` at
+`Channel`, and the sequence forms at the collection types.
+
+*Proof.* Each form of value typing gives one type constructor, so the form of `τ` fixes the form
+of `v`. ∎
+
+**Lemma T-B (unique decomposition).** A term that is not a value is `E[r]` for exactly one
+context `E` of `[R-CONTEXT]`, with statements of a block taken in order and a guard after its
+pattern succeeds, and a redex `r` whose subterms in evaluation position are values.
+
+*Proof*, by induction on the term. Every compound form of `[G-TERM]` either evaluates its
+children through the contexts `[R-CONTEXT]` lists (constructors, collections, `unary`, `binary`,
+`field`, `index`, `range`, `if` and `match` scrutinees, `call` and `primitive` arguments,
+`return`, loop iterables and conditions), where "only the next unevaluated argument in written
+order selects a context" makes the hole the leftmost child that is not a value; or it is a redex
+as it stands (`read`, `move`, `closure`, `block`, `loop`, `spawn`, `scope`, `supervise`, `break`,
+`continue`). `mark` is excluded by W4. ∎
+
+### Progress
+
+Take `M` well formed with no `result`.
+
+- *No task is current.* If `ready` is nonempty, `[R-SCHEDULE]` sends `choose`, and T-2 gives a
+  listed id. If `ready` is empty and an operation is outstanding, the scheduler calls
+  `complete(true)` (`[P-DRIVER]`). If neither, and a nonretired task is blocked, `[R-DEADLOCK]`
+  applies. If none is blocked either, every task has retired; the root's retirement was its
+  last frame leaving, which is `[R-MAIN]`'s step, so `result` is present, a contradiction.
+- *The current task's fuel is zero.* `[R-SCHEDULE]` deschedules it, except inside a constant's
+  root frame or a dirty entry, which continue below.
+- *Control `eval(e)`, `e` not a value.* By T-B, `e = E[r]`, and by W1 `r` is typed. By cases on
+  `r`, with T-A for the form of each value:
+  - `read(p)`, `move(p)`: `[S-VALUE]` requires `p` live, so by W2 it holds a value; an index
+    step reads a collection or `Bytes` at an index value, which `[P-PURE]` and `[P-BYTES]`
+    define, a panic out of range. `[R-LOCAL]` applies.
+  - A constructor, collection, `unary`, `binary`, `field`, `index` or `range` whose operands are
+    values: `[R-LOCAL]` and `[R-MAP]`, and T-3 for the operators.
+  - `closure(f, captures)`: `[R-LOCAL]` builds the value.
+  - `if(v, ...)`: `v` is `true` or `false`, `[R-CONTROL]`. `match(v, arms)`: exhaustiveness is
+    a static requirement, "so a checked match always selects an arm" (`[G-PATTERN]`), and a
+    guard is a `Bool` term (`[S-CONTROL]`) evaluated after its pattern. `[R-CONTROL]` applies.
+  - `block`, `loop`: `[R-CONTROL]`, with the iterable a value of one of `[S-CONTROL]`'s kinds.
+    `return`, `break`, `continue` become signals.
+  - A statement: `bind` matches its irrefutable pattern (`[S-BIND]`); `assign(p, v)` writes a
+    place whose root `[S-BIND]` requires mutable, an index out of range panicking; `assert` is an
+    `if`.
+  - `call(k, v*; ...; p*)`: by T-A `k` is a declaration, a closure or a builtin, and `[R-CALL]`
+    applies: a place check panics, admission is granted or refused with a resource limit, and
+    a builtin is a primitive.
+  - `primitive(b, ...)`: a pure family by T-3; a driver family issues its one request, whose
+    reply T-2 types, or answers `Denied` without one (`[P-CAP]`, `[P-NET]`, `[P-PROCESS]`); a
+    parking family submits and blocks; a foreign family by T-4; the channel, task and scope
+    primitives by their rules of section 6 (`channel(n)` panics for `n < 0`; a send to a
+    closed channel panics; a join after its scope panics).
+  - `spawn(thunk)`: `[S-SPAWN]` requires `depth > 0`, so by Lemma Q1 of law 4 an open scope of
+    the current task encloses the term; `[R-SPAWN]` admits or refuses.
+  - `scope(e)`: `[R-SCOPE]`. `supervise(p?, e)`: `p` is a `Restart` value by `[S-SUPERVISE]`
+    and `[R-SUPERVISE]` applies, a negative limit panicking.
+  - A constant: `[R-CONST]`; a recursive force is impossible in a checked program.
+- *Control `eval(v)` or `deliver(r)`.* The innermost frame decides, for every kind of signal:
+  a context frame takes a value into its hole and passes any signal outward (`[R-CONTEXT]`,
+  `[R-CONTROL]`); a loop frame takes `break` and `continue`; a call frame takes a value or
+  `return` by `[R-CALL]` step 4, a `break` or `continue` by step 5, which panics, and a failure
+  by step 6; a scope frame by `[R-SCOPE]`; a running plan by `[R-CLEAN]` and `[R-UNWIND]`; a
+  spawned task's root retires it, storing a failure by `[R-CHILD-FAIL]` or a value in its
+  result slot; the root's root is `[R-MAIN]`.
+- *Control `unwind(r, plan)`.* A nonempty plan's next entry is a `Close[d](v)` call, under the
+  exempt admission (`[R-CALL]`), or a channel release (`[R-CHANNEL]`); an empty plan resumes `r`.
+- *Control `blocked(reason)`.* The task is not current; the first case applies.
+
+### Preservation
+
+By the transition taken.
+
+- `[R-LOCAL]`, `[R-CONTROL]`, `[R-MAP]`: a redex is replaced by a value or a subterm of the type
+  `[S-JUDGMENT]` gave it, so W1 holds by the usual replacement lemma: a context typed with a
+  hole of type `τ` stays typed when the hole is filled with a term of type `τ`. Pattern bindings
+  have the types `[G-PATTERN]`'s match gives the parts. For W2, the static map changes exactly
+  as the store does: `move(p)` writes the hole at the leaves `[S-VALUE]` marks `moved`; a
+  `Copy` read changes neither; a `bind` adds live leaves holding values; an assignment writes a
+  target whose leaves of a type that is not `Copy` `[S-BIND]` requires moved, or discards
+  leaves whose type has an empty plan, and marks it live; a reconstructed partial aggregate is
+  live again. Branches join only when their shapes agree and a loop's back-edge requires each
+  outer place's entry state (`[S-BIND]`, `[S-CONTROL]`), so whichever branch or iteration ran,
+  the store agrees with the one map the program point has.
+- `[R-CALL]`: the frame's parameters receive values of their declared types (`[S-CALL]`), and
+  W2 holds in the callee because its parameters are live. A taken `inout` place holds the hole
+  through the window (W2's last clause) and receives a value of its type at step 4; at step 6
+  the caller only unwinds, and a hole's plan is empty (`[S-CLEANUP-PLAN]`). A refused admission
+  and a place check deliver signals.
+- `[R-CLEAN]`, `[R-UNWIND]`, `[R-DROP]`: plans are computed from values by `[S-CLEANUP-PLAN]`,
+  which gives `Close[d](v)` exactly at a value of resource type `d`, so W5 holds; taking a plan
+  writes holes at the leaves it took, and the owner leaves the map with its frame. A failing
+  close binds its retiring argument to its constructor (`[R-UNWIND]`), whose field plans are
+  typed the same way.
+- Section 6: `[R-SPAWN]` copies `Copy` captures and moves linear ones, and the parent's place
+  becomes `moved` (`[S-SPAWN]`); the handle has type `Task(τ)`. `[R-SEND]`, `[R-RECEIVE]` and
+  `[R-CLOSE-CHANNEL]` move values of the element type between the sender, the queue and the
+  receiver, and `receive` delivers `Some` of one or `None`. `[R-JOIN]` delivers a value of the
+  result type. `[R-SUPERVISE]` and `[R-DOMAIN-FAIL]` deliver `Ok(v)` with `⊢ v : τ` or
+  `Err(fault)` at `Result(τ, Fault)`. Every id allocated is fresh and names its new entry (W3).
+- A primitive step delivers a value of its signature's result type (T-3) or a reply `[P-HOST]`
+  maps to one (T-2, T-4), or a signal.
+- Scheduling, blocking, waking, cancellation and termination change which task runs and which
+  signal it holds, never a value's type.
+
+By induction on the length of an execution, every reachable configuration is well formed and,
+by Progress, has a next step or a `result`. ∎
+
+### What the argument does not cover
+
+- The inventory row by row (T-3): the argument relies on `[P-PURE]`'s statement that each
+  family defines its exceptional cases, and checks the families' shapes, not the 450 rows.
+- What the host and foreign code do (T-2, T-4), and the target driver, which has no reply type in
+  Core (`[P-DRIVER]`).
+- Termination: T1 promises a next step, not that a run ends. T6 is `specified`.
+- That elaboration is total and that the checker implements the `[S-*]` judgments: section 4
+  states the first and the exhaustive match in `crates/wizc/tests/corpus.rs` tests it; the oracle,
+  whose `NoRule` monitor stops at any configuration where no rule applies, is `tested` evidence
+  for the rest within its coverage.
+- `Shared`, actors and the other constructs `core.md` section 9 places outside the relation.
+
+### Matrix
+
+T1's evidence is the oracle's: `crates/wizcore` applies one rule per step and stops with
+`Monitor::NoRule` when none applies, and the corpus runner runs every program that claims a rule
+and a third of the rest on it in the commit tier, every `run` program in
+`every_covered_program_agrees_with_the_oracle`, and every distinct PCT schedule of the concurrent
+programs in `every_concurrent_program_holds_under_pct_schedules`. A program outside the oracle's
+coverage is named with the construct that puts it there. The rows that press on the cases above:
+
+| Case | Program |
+| --- | --- |
+| `break` or `continue` escaping a frame panics | refused statically; no program reaches step 5 |
+| A place check panics before any place is taken | `laws/a_map_value_is_a_place_of_its_own` |
+| A refused admission is a resource limit | `laws/a_refused_call_closes_the_argument_it_was_given`, `laws/a_supervisor_contains_a_panic_and_a_resource_limit` |
+| A root blocked inside its own close at a deadlock | `laws/a_root_blocked_in_its_own_close_takes_the_deadlock_panic`: the root takes the deadlock panic at the receive inside the close, the close fails, and the run finishes with code 1 |
+| A stranded task at termination | `laws/an_exit_leaves_a_close_blocked_at_a_deadlock_where_it_is`: the machine finishes with the task blocked |
+| A join after its scope exits | `core/a_join_after_its_scope_exits_panics` |
+
+## Law 6: simulation adequacy
+
+### Proposition
+
+From [core.md section 8](core.md#8-stated-propositions):
+
+- **T13 Simulation adequacy.** The production and simulation drivers are two modes of the
+  one driver relation of `[P-DRIVER]` over the same machine. (1) A run of a checked program
+  from an entry under a limit `L` is determined by its inputs: the driver's replies, `choose`
+  included, and what native libraries and component guests return. Two runs given the same
+  inputs make the same transitions and the same observation, whichever mode gave them.
+  (2) The simulation driver gives only replies of the declared types, which are the replies
+  production permits, so a simulated run is a run of this relation, and a proposition that
+  holds for every sequence of such replies holds of production and simulated runs alike.
+  (3) A replay of a simulated run's recording under the same `L` makes the same transitions,
+  or reports the first divergence. The target driver is not a mode of the relation, and T13
+  says nothing of it.
+
+What a simulated run says about production, read off T13: the laws argued on this page hold
+in both modes, since each quantifies over every reply of the declared types; a simulated run's
+observation is the observation of every production run given the same inputs; and a simulated
+counterexample to a law is a run of the relation, which a production run reaches exactly when
+the host gives those replies. The observation is law 2's: the labelled driver exchanges and
+the final `result`.
+
+### Premises
+
+| Premise | Class |
+| --- | --- |
+| (D1) The rules of `core.md` sections 1 to 6, applied to a program every `[S-*]` judgment accepts | `specified` |
+| (D2) T1, so every reachable configuration has a defined next step or a `result` | `argued` (above) |
+| (D3) The engines implement the relation in both modes | `assumed`; the matrix is `tested` evidence |
+
+### Argument
+
+**Lemma D (one next configuration).** For a configuration `M` and, when the step asks the
+driver, the reply it receives, the next configuration is unique.
+
+*Proof.* By T-B of T1 the redex of the current task is unique, and `[R-LOCAL]` performs "the
+unique local reduction". Every other source of choice in the relation is one of these, and each
+is fixed by the configuration or by a reply:
+
+- *Identities.* Tasks, channels and scopes take "the least unused natural number"
+  (`[G-MACHINE]`); directory, file, host, socket, listener, runner and revoker numbers come from
+  per-run counters (`[P-CAP]`, `[P-NET]`, `[P-PROCESS]`).
+- *Order of data.* Maps and sets iterate in insertion order and a heap in its canonical order
+  (`[G-VALUE]`); hashing and equality are structural; an arithmetic NaN is canonical (`[P-PURE]`).
+- *Scheduling.* Fuel is counted per back-edge and admitted entry (`[R-SCHEDULE]`), so when a task
+  is descheduled depends on the configuration; which task runs next is the `choose` reply; a
+  parked operation's completion is a `complete` reply and a host signal a `signal` reply.
+- *Host values.* Time, entropy, secret octets, arguments, the environment, files, pipes,
+  sockets and child processes reach the machine only as replies of `[P-DRIVER]`, mapped by
+  `[P-HOST]`, which is a function of the reply.
+- *Foreign code.* `[P-NATIVE]`'s first step is a request whose reply, `library` or `twin`, picks
+  the path; on `library` the symbol's return is an input of T13, which the contract checks then
+  read as a function of it. A component call's result, or its trap, is an input the same way.
+
+Whether an operation is outstanding, and so whether `[R-DEADLOCK]` or `complete(true)` comes
+next, is machine state: an operation is outstanding from its `submit` until its completion or
+`abandon`. ∎
+
+**(1)** Two runs from the same `M_0` given the same inputs agree on their first configuration.
+If they agree on the `k`th, then by D2 both take a next step, or both have a `result`, since
+whether a `result` is present is part of the configuration; the step asks the driver the same
+request, since the request is part of the step; and it receives the same reply, by hypothesis.
+By Lemma D the `(k+1)`th configurations agree. So the runs agree on every configuration, every
+request and every reply, which is the observation.
+
+**(2)** `[P-DRIVER]` states that each reply the simulation gives, a scripted fault's included,
+has the declared type, and production permits every reply of the declared type. So every
+simulated run is a run of the relation from the same `M_0`. Each law argued on this page is
+stated for every execution, with the driver's replies constrained only by their declared types
+(P1 of law 1, T-2 of T1); it therefore holds of simulated runs and production runs alike.
+
+**(3)** `[P-DRIVER]`'s replay answers each request and `choose` from the recording and requires
+byte-equal events and the recorded chosen task; the first difference, and finishing before or
+after the recording, is a divergence, and a replay configured with a different `L` is refused
+before execution. Until a divergence the replay gives the recorded run's inputs, so by (1) it
+makes the same transitions. ∎
+
+### What the argument does not cover
+
+- Whether a host can give a reply sequence a simulation scripts, or a simulation can script
+  every sequence a host gives. A world, a seed and the scripted faults choose among the replies
+  of the declared types; a native `library` reply is never given under simulation, which runs the
+  twin, and the twin's agreement with the library is the binding's own claim.
+- The target driver (`[P-DRIVER]`): it has no reply type in Core, no trace and no replay.
+- Timing. Wall-clock time is a reply, and how long a step takes is no part of the relation.
+- That the engines implement the relation in both modes (D3), and what the host does beneath a
+  reply (P2 of law 1).
+
+### Matrix
+
+| Row | Evidence | What T13 predicts |
+| --- | --- | --- |
+| A seed is the whole input of a simulated run | `determinism.rs` `a_seed_is_the_whole_of_a_run` | the same seed gives the same run five times; another seed gives another |
+| Replay of a concurrent run | `determinism.rs` `a_recorded_concurrent_run_replays_decisions_and_effects` | the replay reproduces stdout with no divergence |
+| Seeded PCT schedules replay exactly, and the oracle given the same inputs observes the same | `corpus/schedules.rs` `a_sample_of_concurrent_programs_holds_under_pct_schedules`, `every_concurrent_program_holds_under_pct_schedules` (ignored) | every PCT run of a concurrent program replays from its recording, and the oracle, given its decisions and the same simulated world, observes its output, stderr, exit and host requests |
+| The two drivers on the host fixtures | `host_matrix.rs` `the_cell_decides_what_the_two_drivers_must_show` | a `defined` cell shows the same output under the production and the simulation driver; a `host-reported` cell differs only in the host's report |
+| Every host occurrence faulted | `backend_artifact_store.rs` `a_fault_injected_in_a_supervised_request_ends_that_request_only` | each injected fault's run replays to the same facts, and only the faulted request fails |
+| A replay under a different `L` | none: no test replays a recording under another limit | refused before execution |

@@ -1,0 +1,5 @@
+panic: a sibling of the supervisor fails
+  --> a_cancelled_supervisor_converts_nothing.wzi:15:5
+  in boom at a_cancelled_supervisor_converts_nothing.wzi:41:23
+  in main at a_cancelled_supervisor_converts_nothing.wzi:35:1
+

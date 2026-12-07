@@ -1,0 +1,11 @@
+incarnation 1 starts
+closed child of 1
+closed body 1
+incarnation 2 starts
+closed child of 2
+closed body 2
+fault after 1 restart: a child of the body fails
+received handed off by 1
+closed handed off by 1
+received handed off by 2
+closed handed off by 2
