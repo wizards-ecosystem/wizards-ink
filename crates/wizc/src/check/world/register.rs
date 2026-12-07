@@ -271,6 +271,7 @@ impl World {
             return Ok(());
         }
         let id = StructId(meter.index(meter.add(self.structs.len(), staged.structs.len())?)?);
+        let transfers = module.transfers(index, &def.name.text);
         let value = record(meter, || {
             Ok(StructInfo {
                 module: module_id,
@@ -284,10 +285,12 @@ impl World {
                 public: def.public,
                 opaque: def.opaque,
                 resource: def.resource,
-                task_bound: module.wrapped_by(index).is_some()
-                    && !module.transfers(index, &def.name.text),
+                task_bound: module.wrapped_by(index).is_some() && !transfers,
                 generated: module.is_generated_item(index),
-                sealed: super::Sealed::NONE,
+                sealed: super::Sealed {
+                    transfer: transfers,
+                    ..super::Sealed::NONE
+                },
                 close: None,
                 span: def.span,
             })

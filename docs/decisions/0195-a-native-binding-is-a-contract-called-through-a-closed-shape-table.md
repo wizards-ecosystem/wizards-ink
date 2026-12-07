@@ -5,7 +5,8 @@
 - Amended by: [ADR-0200](0200-the-integrator-declares-m2-on-what-a-tier-runs.md),
   [ADR-0203](0203-eight-corrections-close-the-m2-audit.md),
   [ADR-0223](0223-eight-corrections-close-the-security-audit.md) (a library loads only for a binding the launch runs, and a symbol must be its own library's),
-  [ADR-0229](0229-generated-wrappers-are-trees-with-names-no-program-can-write.md) (the wrappers are tree nodes with names no program can write)
+  [ADR-0229](0229-generated-wrappers-are-trees-with-names-no-program-can-write.md) (the wrappers are tree nodes with names no program can write),
+  2026-12-07 below (a twin answers a handle with the raw handle)
 - Extends: [ADR-0128](0128-there-are-two-foreign-boundaries.md) (the contract fields get written
   clauses and a runtime), [ADR-0134](0134-systems-numerics-and-bytes-are-ordinary-types.md) (byte views
   are call-bounded), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (guest-call
@@ -247,3 +248,9 @@ executable that C can link against, which replaces the callback reading of "C ca
 or a target ABI outside the three named appears, which needs its own premise.
 
 **Amended 2026-11-21.** A launch opens the library of a binding only when the entry reaches it and, when restricted, a `native:` grant names it, since a library's initializers are native code; a digest or symbol refusal comes before `main`, and a missing symbol is found only after its own library's initializers ran, so "a refusal before any native code runs" holds only for the bindings a launch does not run. A symbol must resolve inside the verified library itself, checked by object, or it is `native-symbol-missing` ([ADR-0223](0223-eight-corrections-close-the-security-audit.md)).
+
+**Amended 2026-12-07.** A twin answers as the library does at the handle: its function for a `handle` or
+`nullable-handle` member returns the raw handle as an `Int` (`0` for null), each `read R` parameter reaches
+it as its handle `Int`, and the wrapper builds the resource from the result as it builds it from the
+library's. A twin in another module cannot construct the binding's resource, which is sealed to the
+binding's module, so without this no simulated run could make a native handle.

@@ -1,0 +1,7 @@
+pub fn open(n: Int) -> Int {
+    n
+}
+
+pub fn value(cell: Int) -> Int {
+    cell * 10
+}

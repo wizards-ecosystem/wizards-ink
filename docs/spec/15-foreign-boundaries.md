@@ -184,7 +184,10 @@ records the driver request `native(binding.fn, args-digest)` (a resource's clean
 `binding.Resource.close`), honours a `ScriptedFault` on `native:<binding>.<fn>` as a panic, and
 answers from the binding's `twin`: a module whose public
 functions have the binding's names and signatures, imported by the binding's module and sharing
-its error enum through a third module. A twin is held to the same argument checks and the same entry
+its error enum through a third module. A twin answers as the library does at the handle: a
+`handle` or `nullable-handle` function's twin returns the raw handle as an `Int` (`0` for null), a
+`read R` parameter reaches the twin as its handle `Int`, and the wrapper builds the resource from the
+result as from the library's. A twin is held to the same argument checks and the same entry
 nesting check as the library, and its call is traced as a native `foreignBegin` and `foreignEnd`.
 A twin whose signatures differ is an ordinary type error at the declaration, and `twin none` is `error[native-twin-none]` when a simulated run first calls the
 binding.

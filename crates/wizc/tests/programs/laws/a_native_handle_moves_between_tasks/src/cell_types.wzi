@@ -1,0 +1,7 @@
+pub enum CellError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> CellError {
+    CellError.Failed(code)
+}

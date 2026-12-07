@@ -201,11 +201,23 @@ fn function(
                 let value = tree.local(argument)?;
                 passed.push(if param.inout {
                     Tree::lent(value)
+                } else if call.is_handle(tree.module(), param) {
+                    Tree::arg(tree.field(value, "handle")?)
                 } else {
                     Tree::arg(value)
                 });
             }
             let simulated = tree.call_path(&[twin.as_str(), spliced.name.as_str()], passed)?;
+            let simulated = if matches!(contract.returns, Returns::Handle | Returns::NullableHandle)
+            {
+                let target = tree.binder(&raw)?;
+                let int = tree.path_type(&["Int"], Vec::new())?;
+                let bound = tree.let_(target, Some(int), simulated);
+                let made = result(tree, (words, member, failure), &contract.returns, &raw)?;
+                tree.block(vec![bound], Some(made))?
+            } else {
+                simulated
+            };
             let real = tree.block(real, Some(mapped))?;
             let guarded = tree.choose(twin_check, simulated, real)?;
             tree.block(Vec::new(), Some(guarded))?

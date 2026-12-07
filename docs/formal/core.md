@@ -907,7 +907,8 @@ does not serve is refused by name, never answered with a default.
 `native("b.f", d)`, where `d` is the digest of the argument values: the reply is `library` under
 production and `twin` under simulation, a `ScriptedFault` on `native:b.f` panics, and `twin` for a
 binding with `twin none` panics with `native-twin-none`. On `twin` the wrapper's result is the
-twin function's. On `library` the second step checks the arguments against the contract (each
+twin function's, except that a `handle` or `nullable-handle` function's twin returns the raw handle,
+which the wrapper maps as it maps the library's, and a resource argument reaches the twin as its handle. On `library` the second step checks the arguments against the contract (each
 integer of its declared width, a `String` without NUL, a handle open and non-null, no binding call
 already running, the loading thread when `affinity loader`), lends each `read Bytes` and `inout
 Bytes` as a copy with its length, calls the symbol through the shape table with the callback as a

@@ -1,0 +1,24 @@
+import cell_twin
+import cell_types
+import cell_types.CellError
+
+pub binding cells from "cellx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin cell_twin
+    error CellError
+    resource Cell cleanup "cell_close" transfer yes
+
+    fn open(n: Int) -> Cell
+        symbol "cell_open"
+        returns handle
+        callbacks none
+        reentrancy none
+
+    fn value(cell: read Cell) -> Int
+        symbol "cell_value"
+        returns value
+        callbacks none
+        reentrancy none
+}

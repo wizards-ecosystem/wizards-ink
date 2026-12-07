@@ -1,0 +1,18 @@
+import cells
+import cells.Cell
+
+fn report(cell: Cell) uses io {
+    print("a task holds the handle worth {cells.cells.value(cell)}")
+}
+
+fn main() uses io {
+    let queue: Channel<Cell> = channel(1)
+    scope {
+        let _ = spawn report(cells.cells.open(7))
+        let _ = spawn {
+            queue.send(cells.cells.open(8))
+        }
+    }
+    let received = queue.receive().unwrap()
+    print("the receiver holds the handle worth {cells.cells.value(received)}")
+}

@@ -2,7 +2,7 @@
 //! [ADR-0030].
 
 use wizc::authority::Launch;
-use wizc::execution::ExecutionProfile;
+use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
@@ -83,6 +83,29 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     assert_eq!(replayed.code, 0);
     assert_eq!(seeded.stdout, replay.stdout);
     assert_eq!(replay.divergence(), None);
+
+    let shallower = ExecutionOptions {
+        max_call_depth: ExecutionProfile::default().max_call_depth() - 1,
+    }
+    .validate()
+    .unwrap();
+    let mut elsewhere = SimulationDriver::replay(seeded.recording());
+    let refused = wizc::vm::run_main_with_profile(
+        &checked,
+        &units,
+        &Launch::unflagged(&checked),
+        &mut elsewhere,
+        shallower,
+    );
+    assert!(
+        matches!(
+            refused.configuration_error,
+            Some(ConfigurationError::ReplayCallDepth { .. })
+        ),
+        "{:?}",
+        refused.failure
+    );
+    assert!(elsewhere.stdout.is_empty() && elsewhere.recording().decisions.is_empty());
 
     let mut fifo = SimulationDriver::new(0);
     fifo.strategy = ScheduleStrategy::Fifo;
