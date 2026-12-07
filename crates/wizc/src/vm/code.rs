@@ -333,6 +333,10 @@ impl Program {
         &self.bodies
     }
 
+    pub fn main_fn(&self) -> Option<FnId> {
+        self.main.map(|entry| entry.function)
+    }
+
     pub fn fn_body(&self, id: FnId) -> Option<BodyId> {
         self.fns.get(id.0 as usize).copied()
     }

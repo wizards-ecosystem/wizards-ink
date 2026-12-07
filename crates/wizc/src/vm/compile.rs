@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 use crate::ast::{self, ExprId, ExprKind, PatId, Site};
 use crate::check::traits::TraitSet;
-use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
+use crate::check::types::{BuiltinId, ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Close;
 use crate::check::{Checked, ModuleTables, NameRes};
 use crate::interp::{ExecutionError, ModuleUnit};
@@ -142,6 +142,9 @@ struct Compiler<'checked> {
     closures: HashMap<(u32, u32), BodyId>,
     defaults: HashMap<(u32, u32), BodyId>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
+    /// Each checked function and constant something reached, to its id in the program.
+    functions: HashMap<FnId, FnId>,
+    constants: HashMap<ConstId, ConstId>,
     /// Each world builtin the program uses, to its entry in `program.world.builtins`.
     builtins: HashMap<BuiltinId, BuiltinId>,
 }
@@ -257,8 +260,8 @@ impl<'checked> Compiler<'checked> {
         let op = match resolution {
             NameRes::Local(slot) => Op::Load(dst, Operand::new(Root::Local(slot), mode)),
             NameRes::Capture(index) => Op::Load(dst, Operand::new(self.capture_root(index), mode)),
-            NameRes::Const(id) => Op::ConstRef(dst, id),
-            NameRes::Fn(id) => Op::FnRef(dst, id),
+            NameRes::Const(id) => Op::ConstRef(dst, self.constant(id)),
+            NameRes::Fn(id) => Op::FnRef(dst, self.function(id)),
             NameRes::Builtin(id) => Op::BuiltinRef(dst, self.builtin(id)),
             NameRes::Variant(enumeration, index) => Op::VariantRef(dst, enumeration, index),
             NameRes::StructCtor(id) => Op::StructCtorRef(dst, id),
@@ -471,11 +474,21 @@ pub fn compile_unpropagated(
     compile_validated(checked, units, Build::Unpropagated)
 }
 
+/// Every function lowered, reached or not, for a report on each one's decisions.
+pub(crate) fn compile_every(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    compile_validated(checked, units, Build::Every)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Build {
     Run,
     Session,
     Unpropagated,
+    Every,
 }
 
 fn is_scalar_ty(ty: &Ty) -> bool {
@@ -495,12 +508,12 @@ fn compile_validated(
     units: &[ModuleUnit<'_>],
     build: Build,
 ) -> Result<Program, ExecutionError> {
-    let mut program = lower(checked, units)?;
+    let mut program = lower(checked, units, build == Build::Every)?;
     if build == Build::Session
-        && let Some(main) = checked.main_fn()
+        && let (Some(main), Some(entry)) = (checked.main_fn(), program.main)
     {
         let info = checked.world.fn_info(main);
-        let body = program.fns[main.0 as usize];
+        let body = program.fns[entry.function.0 as usize];
         program.bodies[body.0 as usize].persistent =
             checked.tables(info.module).bodies[&info.body].slots;
     }
@@ -533,7 +546,11 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
     }
 }
 
-fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
+fn lower(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    every: bool,
+) -> Result<Program, ExecutionError> {
     // The checker adds the prelude whether or not a caller did, so its module needs a unit too.
     assert_eq!(
         units.len(),
@@ -541,9 +558,13 @@ fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, Executi
         "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
     );
     let mut compiler = new_compiler(checked, units)?;
-    compiler.reserve_checked_bodies();
+    compiler.reserve_roots(every);
     compiler.compile_pending_bodies();
     compiler.bind_builtins();
+    assert!(
+        compiler.program.world.index_sites(),
+        "the checker gives every function its own site"
+    );
     crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
     compiler.program.complete_failure_metadata();
     Ok(compiler.program)
@@ -601,8 +622,7 @@ fn new_compiler<'checked>(
             paths: vec![Vec::new()],
             enum_variant_arities: enum_variant_arities(checked)?,
             checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
-            world: crate::interp::RunWorld::with_builtins(&checked.world, Vec::new()),
-            main: checked.main_entry(),
+            world: crate::interp::RunWorld::compiled(&checked.world, Vec::new(), Vec::new()),
             entry_effects: crate::authority::granted(checked),
             #[cfg(not(target_family = "wasm"))]
             components: component_sites(units),
@@ -623,6 +643,8 @@ fn new_compiler<'checked>(
         closures: HashMap::new(),
         defaults: HashMap::new(),
         lexical_fns: HashMap::new(),
+        functions: HashMap::new(),
+        constants: HashMap::new(),
         builtins: HashMap::new(),
     })
 }

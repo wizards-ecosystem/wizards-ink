@@ -311,8 +311,9 @@ impl<'checked> Compiler<'checked> {
                     Some(steps) => self.pass_dictionaries(window + 1, &steps, at, &[]),
                     None => 0,
                 };
+                let function = self.function(id);
                 self.emit_pending(
-                    Op::Call(converted, Callee::Fn(id), window, 1 + passed, 0),
+                    Op::Call(converted, Callee::Fn(function), window, 1 + passed, 0),
                     at,
                     &[],
                 );
@@ -576,8 +577,9 @@ impl<'checked> Compiler<'checked> {
             .iter()
             .map(|arm| {
                 let declaration = self.program.dictionary_calls.len() as u32;
+                let function = self.function(arm.implementation);
                 self.program.dictionary_calls.push(DictionaryCallDecl {
-                    function: arm.implementation,
+                    function,
                     params: erased
                         .params
                         .iter()
@@ -957,7 +959,7 @@ impl<'checked> Compiler<'checked> {
         let resolution = &state.resolution;
         let count = resolution.args.len() as u32;
         let callee = match resolution.target {
-            CallTarget::Fn(id) => Some(Callee::Fn(id)),
+            CallTarget::Fn(id) => Some(Callee::Fn(self.function(id))),
             CallTarget::Builtin(id) => Some(Callee::Builtin(self.builtin(id))),
             CallTarget::StructCtor(id) => Some(Callee::Struct(id)),
             CallTarget::StructUpdate(_) => unreachable!("an update writes into its base"),

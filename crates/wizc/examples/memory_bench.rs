@@ -44,8 +44,7 @@ fn main() -> Result<(), String> {
     if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
         dump_bodies(&program, &native);
     }
-    let main = session
-        .checked
+    let main = program
         .main_fn()
         .ok_or_else(|| "benchmark has no main".to_string())?;
     let main_body = program

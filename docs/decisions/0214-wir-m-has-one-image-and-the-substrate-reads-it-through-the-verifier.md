@@ -23,6 +23,8 @@
 - Amended 2026-12-06 (format version 6): the image names the prelude's `Arena` and `Graph` struct
   types after the fault kind, which the verifier checks are in the type table, so the runtime shows
   a domain and counts its retirement ([ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md))
+- Amended 2026-12-07 (format version 7): the image holds only the bodies `main`, the tests and the
+  resource closes reach, and its function and constant tables are those bodies' alone ([ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) item 3)
 
 ## Problem
 

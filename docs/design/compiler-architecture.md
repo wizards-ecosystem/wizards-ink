@@ -309,7 +309,10 @@ A compiled program has one serialized form, the WIR-M image
 ([ADR-0214](../decisions/0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)).
 `wizc::vm::image::encode` writes it from a `Program`, and `wizc::vm::image::decode` reads it
 back and runs the WIR-M verifier before returning, so no caller holds an unverified decoded
-program. `vm::compile` lowers a checked program, encodes it and decodes it, so every program
+program. `vm::compile` lowers a checked program from what the host enters by id (`main`, every
+test and every resource's `close`) over a worklist of what those reach, so an image holds only
+reached bodies and its function and constant ids number them alone; test coverage and the memory
+explanation, which report on every function, root every function. It encodes the program and decodes it, so every program
 the VM runs, in `wzi run`, `wzi test` and the corpus, is a decoded image. The VM reads nothing
 of the checker. What a run needs of the checked world is part of the program: names and shapes,
 the prelude's own types, the entry and the effects it needs as `RunWorld` and the program's

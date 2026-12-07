@@ -4,7 +4,7 @@ use std::fmt;
 use wizrt::{Body, Builtin, Callee, EncodeError, Image, Instruction, ValidationError, ValueType};
 
 use crate::check::types::Ty;
-use crate::check::world::Builtin as CompilerBuiltin;
+use crate::check::world::{Builtin as CompilerBuiltin, FnInfo};
 use crate::check::{Checked, MainAbi};
 use crate::interp::{ExecutionError, ModuleUnit};
 use crate::vm::Program;
@@ -248,10 +248,10 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     if entry_fn.abi == MainAbi::RootCaps {
         return Err(BuildError::UnsupportedEntryCapability);
     }
-    let main = entry_fn.function;
     let program = crate::vm::compile(checked, units).map_err(BuildError::Preparation)?;
     let entry = program
-        .fn_body(main)
+        .main_fn()
+        .and_then(|main| program.fn_body(main))
         .ok_or(BuildError::InvalidCompilerProgram(
             "main has no bytecode body",
         ))?;
@@ -479,11 +479,7 @@ fn refuse_domains(
         if !reachable.contains(&(body.0 as usize)) {
             continue;
         }
-        let Some(info) = checked.world().fns.get(function) else {
-            return Err(BuildError::InvalidCompilerProgram(
-                "function signature is out of bounds",
-            ));
-        };
+        let info = checked_function(checked, program, function)?;
         let Some(unit) = (info.module.0 as usize)
             .checked_sub(crate::check::world::STD_MODULES)
             .and_then(|index| units.get(index))
@@ -530,7 +526,8 @@ fn portable_signatures(
         let Some(function) = functions[*body] else {
             return unsupported_signature(source);
         };
-        signatures[*body] = Some(portable_signature(checked, source, function)?);
+        let info = checked_function(checked, program, function)?;
+        signatures[*body] = Some(portable_signature(info, source)?);
     }
     Ok(signatures)
 }
@@ -644,18 +641,27 @@ fn unsupported_signature<T>(source: &CompilerBody) -> Result<T, BuildError> {
     })
 }
 
-fn portable_signature(
-    checked: &Checked,
-    source: &CompilerBody,
+/// The checked function a program's function was lowered from.
+fn checked_function<'checked>(
+    checked: &'checked Checked,
+    program: &Program,
     function: usize,
-) -> Result<PortableSignature, BuildError> {
-    let info = checked
-        .world()
+) -> Result<&'checked FnInfo, BuildError> {
+    let lowered = program
+        .world
         .fns
         .get(function)
         .ok_or(BuildError::InvalidCompilerProgram(
             "function signature is out of bounds",
         ))?;
+    let world = checked.world();
+    Ok(world.fn_info(world.fn_id(lowered.module, lowered.site)))
+}
+
+fn portable_signature(
+    info: &FnInfo,
+    source: &CompilerBody,
+) -> Result<PortableSignature, BuildError> {
     let mut parameters = reserved(info.params.len())?;
     for parameter in &info.params {
         let Some(parameter) = portable_value_type(&parameter.ty) else {

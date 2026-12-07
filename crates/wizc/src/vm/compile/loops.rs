@@ -322,6 +322,7 @@ impl Compiler<'_> {
             ..
         } = for_loop;
         let at = self.at(site);
+        let entries = self.function(entries);
         self.after_temp(iterable, move |this, domain| {
             this.emit_pending(
                 Op::Call(collection, Callee::Fn(entries), domain, 1, 0),

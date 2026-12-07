@@ -1420,7 +1420,7 @@ fn native_runs(
     if !native.supports(twice) {
         return Err("generated scalar helper has no complete native lowering".to_string());
     }
-    let main = checked
+    let main = program
         .main_fn()
         .ok_or_else(|| "generated program has no main".to_string())?;
     let entered = program
@@ -1448,7 +1448,7 @@ fn run_engine(
     units: &[ModuleUnit<'_>],
     native: Option<&wizc::native::NativeProgram>,
 ) -> Result<NativeObserved, String> {
-    let main = checked
+    let main = program
         .main_fn()
         .ok_or_else(|| "generated program has no main".to_string())?;
     let mut stdout = Vec::new();

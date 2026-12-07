@@ -73,6 +73,17 @@ pub struct RunFn {
     pub span: Span,
 }
 
+impl RunFn {
+    pub(crate) fn of(info: &crate::check::world::FnInfo) -> Self {
+        Self {
+            name: info.name.clone(),
+            module: info.module,
+            site: info.site,
+            span: info.span,
+        }
+    }
+}
+
 impl Default for RunWorld {
     fn default() -> Self {
         Self {
@@ -99,7 +110,7 @@ impl Default for RunWorld {
 impl RunWorld {
     /// The world for code whose builtin ids are the world's.
     pub fn of(world: &World) -> Self {
-        Self::with_builtins(
+        Self::compiled(
             world,
             (0..world.builtins.len() as u32)
                 .map(|index| BuiltinDeclaration {
@@ -107,10 +118,16 @@ impl RunWorld {
                     row: world.builtin(BuiltinId(index)).written,
                 })
                 .collect(),
+            world.fns.iter().map(RunFn::of).collect(),
         )
     }
 
-    pub(crate) fn with_builtins(world: &World, builtins: Vec<BuiltinDeclaration>) -> Self {
+    /// The world of a compiled program: its builtins and its functions, each a checked function.
+    pub(crate) fn compiled(
+        world: &World,
+        builtins: Vec<BuiltinDeclaration>,
+        fns: Vec<RunFn>,
+    ) -> Self {
         let mut run = Self {
             modules: world
                 .modules
@@ -135,16 +152,7 @@ impl RunWorld {
                     labels: info.labels.clone(),
                 })
                 .collect(),
-            fns: world
-                .fns
-                .iter()
-                .map(|info| RunFn {
-                    name: info.name.clone(),
-                    module: info.module,
-                    site: info.site,
-                    span: info.span,
-                })
-                .collect(),
+            fns,
             builtins,
             range: world.range,
             caps: world.caps,

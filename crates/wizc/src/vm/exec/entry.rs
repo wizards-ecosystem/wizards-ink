@@ -205,14 +205,16 @@ impl<'program> Vm<'program> {
     pub(crate) fn resume_main(
         &mut self,
         checked: &Checked,
-        id: FnId,
         from: usize,
         state: &MainState,
     ) -> Trap<MainState> {
-        let name = self.fn_name(id);
-        let info = checked.world.fn_info(id);
+        let (Some(main), Some(lowered)) = (checked.main_fn(), self.program.main_fn()) else {
+            unreachable!("a session compiles a `main`")
+        };
+        let name = self.fn_name(lowered);
+        let info = checked.world.fn_info(main);
         let (module, span) = (info.module, info.span);
-        let body = self.program.fns[id.0 as usize];
+        let body = self.program.fns[lowered.0 as usize];
         let registers = self.program.body(body).registers as usize;
         let slots = checked.tables(module).bodies[&info.body].slots as usize;
         assert!(

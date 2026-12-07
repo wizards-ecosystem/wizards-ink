@@ -295,11 +295,7 @@ impl Repl {
                 Err(error) => return finish_repl_modules(request, modules, Err(error)),
             }
         };
-        let CompiledMain {
-            program,
-            main,
-            spans,
-        } = match compile_main(request, &modules, &checked) {
+        let CompiledMain { program, spans } = match compile_main(request, &modules, &checked) {
             Ok(compiled) => compiled,
             Err(error) => return finish_repl_modules(request, modules, Err(error)),
         };
@@ -308,7 +304,6 @@ impl Repl {
             modules,
             checked,
             program,
-            main,
             spans,
             clause,
             renamed: None,
@@ -361,7 +356,6 @@ impl Repl {
             modules,
             checked,
             program,
-            main,
             spans,
             clause,
             renamed,
@@ -396,8 +390,7 @@ impl Repl {
                 log.grown(&launch, checked.entry);
             }
         }
-        let resumed =
-            self.resume_session(&program, &checked, main, from, &transcript, audit.as_mut());
+        let resumed = self.resume_session(&program, &checked, from, &transcript, audit.as_mut());
         self.audit = audit;
         let outcome = match resumed {
             Ok(outcome) => outcome,
@@ -581,7 +574,6 @@ impl Repl {
         &self,
         program: &Program,
         checked: &Checked,
-        main: FnId,
         from: usize,
         transcript: &Transcript,
         audit: Option<&mut AuditLog>,
@@ -603,7 +595,7 @@ impl Repl {
             None => &mut driver,
         };
         let outcome = match vm::Vm::new_with_profile(program, checked, observed, self.profile) {
-            Ok(mut machine) => Ok(machine.resume_main(checked, main, from, &self.state)),
+            Ok(mut machine) => Ok(machine.resume_main(checked, from, &self.state)),
             Err(error) => Err(error),
         };
         // The transcript is in memory, whose flush cannot fail.
@@ -992,7 +984,6 @@ struct Built {
     modules: PreparedReplModules,
     checked: PreparedTemporaryChecked,
     program: Program,
-    main: FnId,
     /// One span per instruction, so the next entry can find where it begins.
     spans: Vec<Span>,
     clause: String,
@@ -1008,7 +999,6 @@ impl Built {
 
 struct CompiledMain {
     program: Program,
-    main: FnId,
     spans: Vec<Span>,
 }
 
@@ -1273,13 +1263,12 @@ fn compile_main(
             return Err(Rejection::bare(text).into());
         }
     };
-    let main = session_main(checked)?;
-    let spans = program.body(program.fns[main.0 as usize]).spans.clone();
-    Ok(CompiledMain {
-        program,
-        main,
-        spans,
-    })
+    let spans = program
+        .main_fn()
+        .and_then(|lowered| program.fn_body(lowered))
+        .map(|body| program.body(body).spans.clone())
+        .ok_or(CompilerError::Invalidated)?;
+    Ok(CompiledMain { program, spans })
 }
 
 fn refused_entry(error: CompileError) -> Result<EntryAnswer, CompilerError> {

@@ -111,7 +111,8 @@ pub fn run_tests_observed_launched(
         options.validate()?;
         world.validate_borrowed()?;
     }
-    let program = compile(checked, units).map_err(|error| error.to_string())?;
+    // Coverage counts every function, so what no test reaches still shows as unexercised.
+    let program = super::compile_every(checked, units).map_err(|error| error.to_string())?;
     let selected = crate::interp::selected(checked, filter);
     let mut coverage = super::coverage::Collector::new(&program).report(&program, units);
     let mut tests = Vec::new();

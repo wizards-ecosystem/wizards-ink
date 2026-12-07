@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
 use crate::ast::{self, ExprId, ExprKind, PatId};
-use crate::check::types::{FnId, ModuleId};
-use crate::check::world::CleanupHold;
+use crate::check::MainEntry;
+use crate::check::types::{ConstId, FnId, ModuleId};
+use crate::check::world::{CleanupHold, Close};
+use crate::interp::RunFn;
 use crate::span::Span;
 use crate::vm::code::{
     Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
@@ -50,17 +52,23 @@ pub(super) enum Pending {
 }
 
 impl Compiler<'_> {
-    pub(super) fn reserve_checked_bodies(&mut self) {
+    /// What the host enters by id: `main`, every test and every resource's `close`; with `every`,
+    /// every function too.
+    pub(super) fn reserve_roots(&mut self, every: bool) {
         let checked = self.checked;
-        for index in 0..checked.world.fns.len() {
-            let info = &checked.world.fns[index];
+        for (index, info) in checked.world.fns.iter().enumerate() {
             self.lexical_fns
                 .insert((info.module, info.body), FnId(index as u32));
-            let id = self.reserve(info.name.clone(), info.module, info.span);
-            self.program.fns.push(id);
-            self.pending.push(Pending::Fn {
-                id,
-                fn_id: FnId(index as u32),
+        }
+        if every {
+            for index in 0..checked.world.fns.len() {
+                self.function(FnId(index as u32));
+            }
+        }
+        if let Some(main) = checked.main_entry() {
+            self.program.main = Some(MainEntry {
+                function: self.function(main.function),
+                ..main
             });
         }
         for index in 0..checked.world.tests.len() {
@@ -75,18 +83,51 @@ impl Compiler<'_> {
                 lexical_fn: None,
             });
         }
-        for index in 0..checked.world.consts.len() {
-            let info = &checked.world.consts[index];
-            let id = self.reserve(info.name.clone(), info.module, info.span);
-            self.program.consts.push(id);
-            self.pending.push(Pending::Body {
-                id,
-                module: info.module,
-                body: info.value,
-                bounds_key: info.value,
-                lexical_fn: None,
-            });
+        let mut structs = std::mem::take(&mut self.program.world.structs);
+        for info in &mut structs {
+            if let Some(Close::Fn(id)) = &mut info.close {
+                *id = self.function(*id);
+            }
         }
+        self.program.world.structs = structs;
+    }
+
+    /// The program's id for a checked function, whose body is lowered once something reaches it.
+    pub(super) fn function(&mut self, checked: FnId) -> FnId {
+        if let Some(&id) = self.functions.get(&checked) {
+            return id;
+        }
+        let id = FnId(self.program.fns.len() as u32);
+        self.functions.insert(checked, id);
+        let info = self.checked.world.fn_info(checked);
+        let body = self.reserve(info.name.clone(), info.module, info.span);
+        self.program.fns.push(body);
+        self.program.world.fns.push(RunFn::of(info));
+        self.pending.push(Pending::Fn {
+            id: body,
+            fn_id: checked,
+        });
+        id
+    }
+
+    /// The program's id for a checked constant, likewise.
+    pub(super) fn constant(&mut self, checked: ConstId) -> ConstId {
+        if let Some(&id) = self.constants.get(&checked) {
+            return id;
+        }
+        let id = ConstId(self.program.consts.len() as u32);
+        self.constants.insert(checked, id);
+        let info = &self.checked.world.consts[checked.0 as usize];
+        let body = self.reserve(info.name.clone(), info.module, info.span);
+        self.program.consts.push(body);
+        self.pending.push(Pending::Body {
+            id: body,
+            module: info.module,
+            body: info.value,
+            bounds_key: info.value,
+            lexical_fn: None,
+        });
+        id
     }
 
     pub(super) fn compile_pending_bodies(&mut self) {

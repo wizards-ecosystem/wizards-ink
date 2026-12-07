@@ -8,7 +8,6 @@ use std::fmt::{self, Write as _};
 use crate::api::{Location, Session};
 use crate::ast::{ExprId, ExprKind};
 use crate::check::NameRes;
-use crate::check::types::FnId;
 use crate::check::world::Builtin;
 use crate::compiler_control::CompilerError;
 use crate::interp::{ExecutionError, ModuleUnit};
@@ -277,7 +276,7 @@ pub fn stop_runtime_counters() {
 /// The engine's decisions, read back out of the compiled program.
 pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|module| module.unit()).collect();
-    let program = crate::vm::compile(&session.checked, &units)?;
+    let program = crate::vm::compile_every(&session.checked, &units)?;
 
     let world = &session.checked.world;
     let derived = derived_bodies(session, &program);
@@ -476,9 +475,9 @@ fn derived_bodies(session: &Session, program: &Program) -> Vec<usize> {
     program
         .fns
         .iter()
-        .enumerate()
-        .filter(|(id, _)| world.is_derived(FnId(*id as u32)))
-        .map(|(_, body)| body.0 as usize)
+        .zip(&program.world.fns)
+        .filter(|(_, lowered)| world.is_derived(world.fn_id(lowered.module, lowered.site)))
+        .map(|(body, _)| body.0 as usize)
         .collect()
 }
 

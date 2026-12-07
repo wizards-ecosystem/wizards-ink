@@ -206,11 +206,11 @@ impl<'checked> Compiler<'checked> {
             self.declare_value(window + 3, module, &Ty::Str);
             let place = self.program.intern_string(&guard.place);
             self.emit(Op::Str(window + 3, place), at);
-            let locate = if guard.link {
+            let locate = self.function(if guard.link {
                 domains.link_slot_of
             } else {
                 domains.slot_of
-            };
+            });
             self.emit_pending(
                 Op::Call(guard.slot, Callee::Fn(locate), window, 4, 0),
                 at,
