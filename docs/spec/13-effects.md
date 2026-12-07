@@ -491,7 +491,7 @@ checked whole and in pieces.
 
   **It needs no new rule, only the primitives.** A `pub` signature may reserve the effect
   today under [ADR-0034](../decisions/0034-effect-versioning.md)'s headroom, and a
-  capability value *is* a thing that performs an effect, so v0.3, or a component boundary
+  capability value *is* a thing that performs an effect, so a primitive, or a component boundary
   ([ADR-0026](../decisions/0026-interop-components.md)) that provides one, needs no
   further rule for it. The same wait blocks `examples/future/ai.wzi`, which declares
   `effect ai` and hands a capability to a client.
