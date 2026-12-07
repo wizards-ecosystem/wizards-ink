@@ -38,6 +38,11 @@ pub struct Language {
     names: world.Names
 }
 
+let effect_keys = ["target", "full-authority"]
+
+/// The forms a grant's target takes; the Wizzy compiler reads them and gives them no meaning.
+let targets = ["none", "path", "executable", "host", "host-and-port", "variables"]
+
 let type_keys = ["module", "declaration", "keeps", "affine", "prelude", "docs"]
 
 let function_keys =
@@ -67,7 +72,18 @@ pub fn source(written: String) -> Result<Language, String> {
     var found = world.new()
     var prelude = Set<String>()
     var declarations = List<(Int, Int, Syntax)>()
+    var standard = List<String>()
     for section in doc.sections {
+        if section.name == "effects" && !section.repeated {
+            for entry in section.entries {
+                if let Err(why) = standard_effect(entry, standard) {
+                    return Err("{entry.at.line}: {why}")
+                }
+                standard.push(entry.key)
+                let _ = world.declare_effect(&found, entry.key, -1, true)
+            }
+            continue
+        }
         let keys = match section.name {
             "type" if section.repeated => type_keys
             "function" if section.repeated => function_keys
@@ -115,8 +131,36 @@ pub fn source(written: String) -> Result<Language, String> {
         let types = found.modules[module].types
         hosts[found.modules[module].name] = types.keys().to_set()
     }
-    let names = world.Names(owned: found.owned.keys().to_set(), hosts)
+    let names = world.Names(owned: found.owned.keys().to_set(), hosts, effects: standard)
     Ok(Language(doc, world: found, prelude, names))
+}
+
+/// Whether an `[effects]` entry reads: an effect not written before, and an inline table of its
+/// grant's target form and whether it is full authority.
+fn standard_effect(entry: Entry, standard: List<String>) -> Result<(), String> {
+    if standard.contains(entry.key) {
+        return Err("`{entry.key}` is written twice")
+    }
+    let facts = match entry.value {
+        Table(facts) => facts
+        _ => return Err("`{entry.key}` is an inline table")
+    }
+    var seen = Set<String>()
+    for fact in facts {
+        if !effect_keys.contains(fact.key) {
+            return Err("an effect has no `{fact.key}`")
+        }
+        if seen.contains(fact.key) {
+            return Err("`{fact.key}` is written twice")
+        }
+        seen.add(fact.key)
+    }
+    let target = try text(facts, "target")
+    if !targets.contains(target) {
+        return Err("`{target}` is no grant target")
+    }
+    let _ = try flag(facts, "full-authority")
+    Ok(())
 }
 
 /// Every `[[function]]` row added to the world's built-ins, or why a row does not read.

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use crate::builtin::{Builtin, implementation};
 use crate::prelude::STD_MODULE_NAMES;
-use crate::toml::{EntryLine, Line, Syntax, read_line};
+use crate::toml::{EntryLine, Line, Syntax, Value, read_line};
 
 pub const PATH: &str = "crates/wizir/src/language.toml";
 const SOURCE: &str = include_str!("language.toml");
@@ -13,21 +13,35 @@ const SOURCE: &str = include_str!("language.toml");
 /// The effect of reaching the host without a capability.
 pub const AMBIENT: &str = "ambient";
 
-/// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
-pub const STD_EFFECTS: &[&str] = &[
-    AMBIENT,
-    "env",
-    "fs.read",
-    "fs.write",
-    "io",
-    "net.connect",
-    "net.listen",
-    "proc",
-    "process",
-    "random",
-    "secrets",
-    "time",
-];
+/// What a scoped grant of an effect narrows it to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    None,
+    Path,
+    Executable,
+    /// A host and an optional port.
+    Host,
+    HostAndPort,
+    /// Variable names separated by commas.
+    Variables,
+}
+
+keyed!(Target, formatter {
+    None = "none",
+    Path = "path",
+    Executable = "executable",
+    Host = "host",
+    HostAndPort = "host-and-port",
+    Variables = "variables",
+});
+
+/// A standard effect: its dotted path, what a grant of it takes, and whether holding it is holding every authority.
+#[derive(Debug)]
+pub struct Effect {
+    pub path: &'static str,
+    pub target: Target,
+    pub full_authority: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct BuiltinBehavior {
@@ -158,6 +172,7 @@ fn is_word(text: &str) -> bool {
 }
 
 struct Table {
+    effects: Vec<Effect>,
     functions: Vec<Function>,
     types: Vec<Type>,
     carriable: Vec<&'static str>,
@@ -166,6 +181,11 @@ struct Table {
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(read_table)
+}
+
+/// The standard effect forest, in the order of the embedded source, which is the order a world declares them in.
+pub fn effects() -> &'static [Effect] {
+    &table().effects
 }
 
 /// Every built-in function, in the order of the embedded source, which is the order of their ids.
@@ -290,16 +310,18 @@ keyed!(Key, formatter {
     Implementation = "implementation",
 });
 
-/// The row being read.
+/// The table or row being read.
 enum Open {
+    Effects,
     Function(Written),
     Type(WrittenType),
 }
 
 fn read_table() -> Table {
+    let mut effects: Vec<Effect> = Vec::new();
+    let mut effects_read = false;
     let mut functions = Vec::new();
     let mut types = Vec::new();
-    let mut carriable: Vec<&'static str> = Vec::with_capacity(STD_EFFECTS.len());
     let mut open: Option<Open> = None;
     for (offset, raw) in SOURCE.split('\n').enumerate() {
         let number = u32::try_from(offset + 1).unwrap_or(u32::MAX);
@@ -310,18 +332,26 @@ fn read_table() -> Table {
             } => {
                 read(rest);
                 let next = match (array, &*name) {
+                    (false, "effects") if !effects_read => {
+                        effects_read = true;
+                        Open::Effects
+                    }
                     (true, "function") => Open::Function(Written::new(number)),
                     (true, "type") => Open::Type(WrittenType::new(number)),
+                    (false, "effects") => {
+                        defect(number, format_args!("`effects` is written twice"))
+                    }
                     _ => defect(number, format_args!("`{name}` is no table of the language")),
                 };
                 match open.replace(next) {
                     Some(Open::Function(row)) => functions.push(row.finish()),
                     Some(Open::Type(row)) => types.push(row.finish()),
-                    None => {}
+                    Some(Open::Effects) | None => {}
                 }
             }
             Line::Entry(entry) => match open.as_mut() {
-                Some(Open::Function(row)) => row.entry(number, entry),
+                Some(Open::Effects) => effects.push(standard_effect(number, entry, &effects)),
+                Some(Open::Function(row)) => row.entry(number, entry, &effects),
                 Some(Open::Type(row)) => row.entry(number, entry),
                 None => defect(number, format_args!("`{}` is outside a table", entry.key)),
             },
@@ -330,8 +360,9 @@ fn read_table() -> Table {
     match open {
         Some(Open::Function(row)) => functions.push(row.finish()),
         Some(Open::Type(row)) => types.push(row.finish()),
-        None => {}
+        Some(Open::Effects) | None => {}
     }
+    let mut carriable: Vec<&'static str> = Vec::with_capacity(effects.len());
     for function in &functions {
         for &effect in &function.effects {
             if let Err(at) = carriable.binary_search(&effect) {
@@ -340,11 +371,69 @@ fn read_table() -> Table {
         }
     }
     Table {
+        effects,
         functions,
         types,
         carriable,
     }
 }
+
+/// An `[effects]` entry: the effect's dotted path as its key, and an inline table of its facts.
+fn standard_effect(number: u32, entry: EntryLine<'static>, read_so_far: &[Effect]) -> Effect {
+    let path = match entry.key {
+        Cow::Borrowed(path) => path,
+        Cow::Owned(_) => defect(
+            number,
+            format_args!("an effect path is written without escapes"),
+        ),
+    };
+    if read_so_far.iter().any(|known| known.path == path) {
+        defect(number, format_args!("`{path}` is written twice"));
+    }
+    let Value::Inline(facts) = read(entry.value()).value else {
+        defect(number, format_args!("`{path}` is an inline table"));
+    };
+    let mut seen = Vec::new();
+    let mut target = None;
+    let mut full_authority = false;
+    for fact in facts {
+        let key = EffectKey::keyed(&[fact.key.as_str()])
+            .unwrap_or_else(|| defect(number, format_args!("an effect has no `{}`", fact.key)));
+        if seen.contains(&key) {
+            defect(number, format_args!("`{key}` is written twice"));
+        }
+        seen.push(key);
+        match (key, fact.value) {
+            (EffectKey::Target, Value::Str(word)) => {
+                target = Some(Target::keyed(&[word.as_str()]).unwrap_or_else(|| {
+                    defect(number, format_args!("`{word}` is no grant target"))
+                }));
+            }
+            (EffectKey::FullAuthority, Value::Bool(set)) => full_authority = set,
+            (EffectKey::Target, _) => defect(number, format_args!("`target` is a string")),
+            (EffectKey::FullAuthority, _) => {
+                defect(number, format_args!("`full-authority` is a boolean"))
+            }
+        }
+    }
+    let target = target.unwrap_or_else(|| defect(number, format_args!("`{path}` needs `target`")));
+    Effect {
+        path,
+        target,
+        full_authority,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EffectKey {
+    Target,
+    FullAuthority,
+}
+
+keyed!(EffectKey, formatter {
+    Target = "target",
+    FullAuthority = "full-authority",
+});
 
 #[derive(Default)]
 struct WrittenType {
@@ -441,7 +530,7 @@ impl Written {
         }
     }
 
-    fn entry(&mut self, number: u32, entry: EntryLine<'static>) {
+    fn entry(&mut self, number: u32, entry: EntryLine<'static>, effects: &[Effect]) {
         let key = Key::keyed(&[&*entry.key])
             .unwrap_or_else(|| defect(number, format_args!("a function has no `{}`", entry.key)));
         if self.seen.contains(&key) {
@@ -455,15 +544,11 @@ impl Written {
             Key::Params => self.params = strings(entry),
             Key::Result => self.result = Some(read(entry.string())),
             Key::Uses => read(entry.strings(|_, path| {
-                self.effects.push(
-                    STD_EFFECTS
-                        .iter()
-                        .copied()
-                        .find(|known| *known == path)
-                        .unwrap_or_else(|| {
-                            defect(number, format_args!("`{path}` is no standard effect"))
-                        }),
-                );
+                self.effects
+                    .push(effects.iter().find(|known| known.path == path).map_or_else(
+                        || defect(number, format_args!("`{path}` is no standard effect")),
+                        |known| known.path,
+                    ));
             })),
             Key::Behavior => read(entry.strings(|_, facet| {
                 let slot = match &*facet {

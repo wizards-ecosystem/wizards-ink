@@ -12,7 +12,6 @@ use crate::check::types::{BuiltinId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
-use super::STD_EFFECTS;
 use super::builtins::PRELUDE_ENUMS;
 use super::functions::FunctionSet;
 use super::language::{self, FunctionEntry, functions};
@@ -275,10 +274,10 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     let modules = modules(meter, builtins, &mut storage.modules)?;
     assert_eq!(enums.len(), PRELUDE_ENUMS);
     let mut effects = Effects::new_with(meter)?;
-    for path in STD_EFFECTS {
+    for effect in wizir::language::effects() {
         meter.work(1)?;
         effects
-            .declare_with(meter, path, None)?
+            .declare_with(meter, effect.path, None)?
             .expect("a standard effect");
     }
     meter.prepay_retirement(1)?;

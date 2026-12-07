@@ -191,10 +191,11 @@ pub enum Trait {
 }
 
 /// What the language source names before any module is read: the types every module names bare,
-/// and each host module's types.
+/// each host module's types, and the standard effects.
 pub struct Names {
     owned: Set<String>
     hosts: Map<String, Set<String>>
+    effects: List<String>
 }
 
 /// The modules the host provides under `std`, in the order `std has ...` lists them.
@@ -276,8 +277,8 @@ pub fn no_generics() -> Generics {
     Generics(names: [], bounds: [], witnesses: [])
 }
 
-/// The world before any program module: `std`, the host modules, and the standard effect forest;
-/// the language source adds the compiler-owned and host types.
+/// The world before any program module: `std` and the host modules; the language source adds the
+/// standard effect forest and the compiler-owned and host types.
 pub fn new() -> World {
     var world = World(
         types: types.new(),
@@ -300,34 +301,12 @@ pub fn new() -> World {
         world.modules.push(scope_named(module))
     }
     world.hosts = world.modules.len()
-    for path in standard_effects() {
-        let _ = declare_effect(&world, path, -1, true)
-    }
     world
 }
 
-/// Every effect the standard library declares, so a program that imports nothing sees the whole
-/// forest.
-pub fn standard_effects() -> List<String> {
-    [
-        "ambient",
-        "env",
-        "fs.read",
-        "fs.write",
-        "io",
-        "net.connect",
-        "net.listen",
-        "proc",
-        "process",
-        "random",
-        "secrets",
-        "time",
-    ]
-}
-
 /// Whether the standard library declares `path`, as an effect or a namespace above one.
-pub fn is_standard_effect(path: String) -> Bool {
-    standard_effects().any(fn(known) { known == path || known.starts_with("{path}.") })
+pub fn is_standard_effect(names: Names, path: String) -> Bool {
+    names.effects.any(fn(known) { known == path || known.starts_with("{path}.") })
 }
 
 /// The type a scalar name means, by the name it is shown by: `Int64` is `Int`, `Byte` is `Uint8`.

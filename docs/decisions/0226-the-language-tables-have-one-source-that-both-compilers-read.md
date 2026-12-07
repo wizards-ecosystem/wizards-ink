@@ -9,7 +9,7 @@
   dependencies, so every crate that needs a fact can embed it
 - Amended 2026-12-07: the toolchain release and the levels it reads reach the Wizzy compiler from
   the toolchain that launches it (decision 6), and `[toolchain]` is not a table; a `[[type]]` row
-  may say `prelude`; the other data tables of decision 3 are deferred
+  may say `prelude`; the other data tables of decision 3 are deferred, and `[effects]` then lands
 
 ## Problem
 
@@ -183,4 +183,13 @@ foreign contract checker, the lexer's level switches), so landing one means movi
 the rows, which is audit units U6 and U7, not a change to the Wizzy compiler alone; reading only part
 of a table would leave its other half restated. Until then a disagreement in those tables shows up
 only through the dump comparison.
+
+**Amended 2026-12-07 (decision 3).** `[effects]` lands in both compilers: one key per standard
+effect, its dotted path quoted where it has a dot, in the order a world declares them, and as its
+value an inline table. `target` is the form a grant's target takes: `none`, `path`, `executable`,
+`host` (a host and an optional port), `host-and-port` or `variables` (names separated by commas).
+`full-authority = true` says holding the effect is holding every authority (`process`), so a manifest
+says so instead of listing it as a peer. A grant on a namespace (`fs:`, `net:`) takes a target that
+some effect beneath it takes. Stage 0's forest, the built-ins' `uses`, the authority checker's target
+forms and its full-authority test read it; the Wizzy compiler builds its forest from it.
 

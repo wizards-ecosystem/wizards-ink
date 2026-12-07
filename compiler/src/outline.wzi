@@ -392,7 +392,7 @@ fn effect_item(o: inout Outliner, node: NodeId) {
 /// An effect and every namespace above it; one already declared, here or by the standard
 /// library, is a duplicate.
 fn declare_effect(o: inout Outliner, path: String, node: NodeId) {
-    if world.is_standard_effect(path) || o.effects.contains(path) {
+    if world.is_standard_effect(o.names, path) || o.effects.contains(path) {
         let message = "effect `{path}` is already declared"
         let start = o.s.spans.starts[node.index]
         o

@@ -1,5 +1,19 @@
 # The facts that define the language, read by both compilers (ADR-0226).
 
+[effects]
+ambient = { target = "none" }
+env = { target = "variables" }
+"fs.read" = { target = "path" }
+"fs.write" = { target = "path" }
+io = { target = "none" }
+"net.connect" = { target = "host" }
+"net.listen" = { target = "host-and-port" }
+proc = { target = "none" }
+process = { target = "executable", full-authority = true }
+random = { target = "none" }
+secrets = { target = "none" }
+time = { target = "none" }
+
 [[type]]
 declaration = "struct Range { start: Int, end: Int, inclusive: Bool }"
 docs = "An Int range produced by `a..b` or `a..=b`."

@@ -3,6 +3,8 @@
 
 use std::collections::BTreeSet;
 
+use wizir::language::{self, Target};
+
 use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::{EffectSet, FnEffects};
@@ -14,9 +16,6 @@ use crate::project::ModuleData;
 
 pub mod audit;
 pub use audit::{AuditDriver, AuditLog, AuditReport, Enforcer};
-
-/// Effects equivalent to holding every authority, so a manifest says so instead of listing them as peers.
-const FULL_AUTHORITY: &[&str] = &["process"];
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Requirement {
@@ -65,8 +64,6 @@ pub struct Allowance {
     components: Option<crate::foreign::sources::Sources>,
 }
 
-const NO_TARGET: &[&str] = &["io", "time", "random", "proc", "secrets"];
-
 /// The grant form of a native binding, which is no effect: no grant confines native code ([ADR-0208], [ADR-0212]).
 const NATIVE: &str = "native";
 
@@ -104,19 +101,24 @@ impl Allowance {
                 continue;
             };
             if effect == NATIVE {
-                check_target(grant, effect, target)?;
+                native_target(grant, target)?;
                 if !natives.iter().any(|held| held == target) {
                     natives.push(target.to_string());
                 }
                 continue;
             }
-            if NO_TARGET.contains(&effect) {
+            let forms: Vec<Target> = language::effects()
+                .iter()
+                .filter(|standard| within(standard.path, effect))
+                .map(|standard| standard.target)
+                .collect();
+            if !forms.is_empty() && forms.iter().all(|form| *form == Target::None) {
                 return Err(AllowanceError::NoTarget(effect.to_string()));
             }
             if world.effects.lookup(effect).is_none() {
                 return Err(AllowanceError::Unknown(effect.to_string()));
             }
-            check_target(grant, effect, target)?;
+            check_target(grant, effect, &forms, target)?;
             let entry = (effect.to_string(), target.to_string());
             if !scoped.contains(&entry) {
                 scoped.push(entry);
@@ -442,40 +444,69 @@ impl NativeReach {
     }
 }
 
-fn check_target(grant: &str, effect: &str, target: &str) -> Result<(), AllowanceError> {
-    let refuse = |reason: &str| AllowanceError::Target {
+/// A target fits a grant when it fits the form of some standard effect the grant covers; a refusal gives the first form's reason.
+fn check_target(
+    grant: &str,
+    effect: &str,
+    forms: &[Target],
+    target: &str,
+) -> Result<(), AllowanceError> {
+    let refuse = |reason: String| AllowanceError::Target {
         grant: grant.to_string(),
-        reason: reason.to_string(),
+        reason,
     };
     if target.is_empty() {
-        return Err(refuse("the target is empty"));
+        return Err(refuse("the target is empty".to_string()));
     }
-    match effect {
-        "process" if target.contains('\0') => Err(refuse("an executable cannot contain NUL")),
-        "fs" | "fs.read" | "fs.write" | "process" => Ok(()),
-        "net" | "net.connect" | "net.listen" => match net_target(target) {
-            None => Err(refuse(
-                "`net` takes a host, `host:port` or `[address]:port`",
-            )),
-            Some((_, None)) if effect == "net.listen" => {
-                Err(refuse("`net.listen` takes a host and a port"))
+    let mut first = None;
+    for form in forms {
+        match fits(*form, effect, target) {
+            Ok(()) => return Ok(()),
+            Err(reason) => {
+                first.get_or_insert(reason);
             }
+        }
+    }
+    let reason = first.unwrap_or_else(|| "this effect has no target form yet".to_string());
+    Err(refuse(reason))
+}
+
+fn fits(form: Target, effect: &str, target: &str) -> Result<(), String> {
+    match form {
+        Target::None => Err(format!("`{effect}` takes no target")),
+        Target::Executable if target.contains('\0') => {
+            Err("an executable cannot contain NUL".to_string())
+        }
+        Target::Path | Target::Executable => Ok(()),
+        Target::Host => match net_target(target) {
+            None => Err(format!(
+                "`{effect}` takes a host, `host:port` or `[address]:port`"
+            )),
             Some(_) => Ok(()),
         },
-        "env" => {
-            if !target.split(',').all(identifier) {
-                return Err(refuse("`env` takes variable names separated by commas"));
-            }
-            Ok(())
-        }
-        NATIVE => {
-            if !target.contains('.') || !target.split('.').all(identifier) {
-                return Err(refuse("`native` takes a binding as `<module>.<binding>`"));
-            }
-            Ok(())
-        }
-        _ => Err(refuse("this effect has no target form yet")),
+        Target::HostAndPort => match net_target(target) {
+            Some((_, Some(_))) => Ok(()),
+            _ => Err(format!("`{effect}` takes a host and a port")),
+        },
+        Target::Variables if target.split(',').all(identifier) => Ok(()),
+        Target::Variables => Err(format!(
+            "`{effect}` takes variable names separated by commas"
+        )),
     }
+}
+
+fn native_target(grant: &str, target: &str) -> Result<(), AllowanceError> {
+    let reason = if target.is_empty() {
+        "the target is empty"
+    } else if target.contains('.') && target.split('.').all(identifier) {
+        return Ok(());
+    } else {
+        "`native` takes a binding as `<module>.<binding>`"
+    };
+    Err(AllowanceError::Target {
+        grant: grant.to_string(),
+        reason: reason.to_string(),
+    })
 }
 
 fn identifier(name: &str) -> bool {
@@ -677,12 +708,10 @@ impl Launch {
 
     /// Whether the root holds `effect` or one nested under it.
     pub fn grants(&self, effect: &str) -> bool {
-        self.root.effects.iter().any(|granted| {
-            granted == effect
-                || granted
-                    .strip_prefix(effect)
-                    .is_some_and(|rest| rest.starts_with('.'))
-        })
+        self.root
+            .effects
+            .iter()
+            .any(|granted| within(granted, effect))
     }
 }
 
@@ -714,13 +743,19 @@ pub(super) fn is_ambient(path: &str) -> bool {
     path == crate::check::world::AMBIENT
 }
 
+/// Whether holding `path` is holding every authority, so a manifest says so instead of listing it as a peer.
 pub(super) fn is_full_authority(path: &str) -> bool {
-    FULL_AUTHORITY.iter().any(|top| {
-        path == *top
-            || path
-                .strip_prefix(top)
-                .is_some_and(|tail| tail.starts_with('.'))
-    })
+    language::effects()
+        .iter()
+        .any(|effect| effect.full_authority && within(path, effect.path))
+}
+
+/// Whether `path` is the effect `outer` or one nested under it.
+fn within(path: &str, outer: &str) -> bool {
+    path == outer
+        || path
+            .strip_prefix(outer)
+            .is_some_and(|tail| tail.starts_with('.'))
 }
 
 /// The effects the entry needs, canonical and sorted: what an unflagged launch grants.
