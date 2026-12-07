@@ -280,7 +280,7 @@ impl<'budget> Walk<'budget> {
                 if self.report {
                     self.budget.work(1)?;
                     if !found.cleanup_params.is_empty() {
-                        self.report_polymorphic(expr, self.world.builtin(id).name, true)?;
+                        self.report_polymorphic(expr, &self.world.builtin(id).written.name, true)?;
                     }
                 }
                 Ok(found)
@@ -609,11 +609,11 @@ impl<'budget> Walk<'budget> {
     ) -> Result<FnEffects, CompilerError> {
         let mut found = FnEffects::new_in(self.budget)?;
         self.budget.work(1)?;
-        for path in &builtin.effects {
+        for path in &builtin.written.effects {
             self.budget.work(1)?;
             if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
-                if !matches!(builtin.kind, world::Builtin::Cap(op) if !op.is_ambient()) {
+                if !matches!(builtin.written.kind, world::Builtin::Cap(op) if !op.is_ambient()) {
                     found.ambient.insert_in(self.budget, effect)?;
                 }
                 found.origins.insert_in(
@@ -626,7 +626,7 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
-        let behavior = builtin.behavior;
+        let behavior = builtin.written.behavior;
         for (enabled, facet) in [
             (behavior.state, BehaviorFacet::State),
             (behavior.suspend, BehaviorFacet::Suspend),
@@ -640,7 +640,7 @@ impl<'budget> Walk<'budget> {
             }
         }
         self.budget.work(1)?;
-        if builtin.allocates {
+        if builtin.written.allocates {
             found
                 .facets
                 .insert_in(self.budget, BehaviorFacet::Allocate)?;

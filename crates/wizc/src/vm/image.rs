@@ -7,13 +7,12 @@ mod write;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::check::types::BuiltinId;
-use crate::check::world::{FunctionEntry, World};
+use crate::check::world::compiler_owned;
 use crate::interp::ExecutionError;
 use crate::vm::code::Program;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 /// The language level the image's sources were checked at; empty is the first level.
 pub const FIRST_LEVEL: &str = "";
 
@@ -105,10 +104,8 @@ pub fn decode(bytes: &[u8]) -> Result<Program, ImageError> {
     Ok(program)
 }
 
-/// What the substrate provides that an image names rather than carries: its builtins, and the
-/// nominal types its runtime knows by position.
+/// The nominal types the substrate's runtime knows by position, which an image's type tables begin with.
 struct Catalogue {
-    world: World,
     structs: Vec<String>,
     enums: Vec<(String, Vec<String>)>,
 }
@@ -116,10 +113,10 @@ struct Catalogue {
 fn catalogue() -> &'static Catalogue {
     static CATALOGUE: OnceLock<Catalogue> = OnceLock::new();
     CATALOGUE.get_or_init(|| {
-        let world = World::new();
+        let owned = compiler_owned();
         Catalogue {
-            structs: world.structs.iter().map(|info| info.name.clone()).collect(),
-            enums: world
+            structs: owned.structs.iter().map(|info| info.name.clone()).collect(),
+            enums: owned
                 .enums
                 .iter()
                 .map(|info| {
@@ -129,71 +126,6 @@ fn catalogue() -> &'static Catalogue {
                     )
                 })
                 .collect(),
-            world,
         }
     })
-}
-
-impl Catalogue {
-    fn signature(&self, id: BuiltinId) -> Option<String> {
-        let entry = self.world.builtins.get(id.0 as usize)?;
-        self.signatures(|other| other.module == entry.module && other.name == entry.name)
-            .find(|(other, _)| *other == id)
-            .map(|(_, signature)| signature)
-    }
-
-    fn builtin(&self, signature: &str) -> Option<BuiltinId> {
-        self.signatures(|entry| {
-            entry
-                .module
-                .map_or(Some(signature), |module| {
-                    signature.strip_prefix(module)?.strip_prefix('.')
-                })
-                .and_then(|rest| rest.strip_prefix(&*entry.name))
-                .is_some_and(|rest| rest.starts_with('('))
-        })
-        .find(|(_, other)| other == signature)
-        .map(|(id, _)| id)
-    }
-
-    /// A builtin's identity across toolchains: the standard module that publishes it, its name, and its
-    /// checked signature as the checker shows types, with overloads that show alike numbered in source order.
-    fn signatures(
-        &self,
-        published: impl Fn(&FunctionEntry) -> bool,
-    ) -> impl Iterator<Item = (BuiltinId, String)> {
-        let mut shown: Vec<String> = Vec::new();
-        self.world
-            .builtins
-            .iter()
-            .enumerate()
-            .filter(move |(_, entry)| published(entry))
-            .map(move |(index, entry)| {
-                let row = entry.row();
-                let params: Vec<String> = row
-                    .params
-                    .iter()
-                    .map(|ty| crate::check::types::display(ty, &self.world))
-                    .collect();
-                let signature = format!(
-                    "{}{}{}({}) -> {}",
-                    entry.module.unwrap_or_default(),
-                    if entry.module.is_some() { "." } else { "" },
-                    entry.name,
-                    params.join(", "),
-                    crate::check::types::display(&row.return_type, &self.world)
-                );
-                let alike = shown
-                    .iter()
-                    .filter(|earlier| **earlier == signature)
-                    .count();
-                shown.push(signature.clone());
-                let signature = if alike == 0 {
-                    signature
-                } else {
-                    format!("{signature} #{}", alike + 1)
-                };
-                (BuiltinId(index as u32), signature)
-            })
-    }
 }

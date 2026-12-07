@@ -9,6 +9,7 @@ mod walk;
 pub(super) use materialize::PrepaidText;
 pub(super) use unifier::UnifierStorage;
 pub(super) use walk::PrepaidTy;
+pub use wizir::ids::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 
 use std::fmt;
 
@@ -22,24 +23,6 @@ use materialize::{Controlled, Ordinary, Producer, ordinary};
 
 /// How many nodes an inferred type may have ([ADR-0121]).
 pub const MAX_TYPE_NODES: usize = 512;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct StructId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct EnumId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct FnId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ConstId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct BuiltinId(pub u32);
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ModuleId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct InterfaceId(pub u32);

@@ -1,35 +1,10 @@
-use super::TypeDef;
-use super::bootstrap::{
-    CAPS, DESC, FAULT, FAULT_KIND, OPTION, PARSE_ERROR, RANGE, RESULT, UTF8_ERROR,
+use wizir::prelude::{
+    CAPS, CLOCK, CONSOLE, DELEGATED, DENIAL, DESC, DIR, ENFORCER, FAULT, FAULT_KIND, HOST, OPTION,
+    PARSE_ERROR, RANGE, RESULT, REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOURCE, UTF8_ERROR, VARS,
 };
-use crate::check::types::{EnumId, StructId};
 
-pub const DIR: StructId = StructId(4);
-pub const FILE: StructId = StructId(5);
-pub const METADATA: StructId = StructId(6);
-pub const VARS: StructId = StructId(7);
-pub const CLOCK: StructId = StructId(8);
-pub const SOURCE: StructId = StructId(9);
-pub const CONSOLE: StructId = StructId(10);
-pub const DENIAL: StructId = StructId(11);
-pub const DELEGATED: StructId = StructId(12);
-pub const REVOKER: StructId = StructId(13);
-pub const RUNNER: StructId = StructId(14);
-pub const COMMAND: StructId = StructId(15);
-pub const CHILD: StructId = StructId(16);
-pub const PIPE: StructId = StructId(17);
-pub const IDENTITY: StructId = StructId(18);
-pub const SECRETS_SOURCE: StructId = StructId(19);
-pub const SECRET: StructId = StructId(20);
-pub const HOST: StructId = StructId(21);
-pub const LISTENER: StructId = StructId(22);
-pub const SOCKET: StructId = StructId(23);
-pub const ENFORCER: EnumId = EnumId(6);
-pub const STDIO: EnumId = EnumId(7);
-pub const STATUS: EnumId = EnumId(8);
-pub const LIVENESS: EnumId = EnumId(9);
-pub const PROCESS_ERROR: EnumId = EnumId(10);
-pub const NET_ERROR: EnumId = EnumId(11);
+use super::TypeDef;
+use crate::check::types::StructId;
 
 /// A type that is authority to hold: the name it is written with and the effect namespace it grants, empty for the root, which grants what its launch did.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -141,100 +116,4 @@ pub(super) fn standard_nominal(name: &str) -> Option<TypeDef> {
         .iter()
         .find(|(known, _)| *known == name)
         .map(|&(_, def)| def)
-}
-
-/// One capability operation: an attenuator, a primitive over a capability value, or the delegation and revocation of one.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CapOp {
-    OpenDir { write: bool },
-    ReadText,
-    WriteText,
-    ReadBytes,
-    WriteBytes,
-    Exists,
-    ListDir,
-    Stat,
-    MkdirAll,
-    RemoveFile,
-    RemoveDirAll,
-    RenameReplace,
-    OpenRead,
-    OpenWrite,
-    OpenAppend,
-    CreateNew,
-    CreatePrivate,
-    FileRead,
-    FileWrite,
-    FileSync,
-    TryLock,
-    FileRelease,
-    EnvVars,
-    EnvOnly,
-    EnvGet,
-    EnvNames,
-    TimeClock,
-    TimeNow,
-    TimeMonotonic,
-    TimeSleep,
-    RandomSource,
-    RandomInt,
-    RandomFloat,
-    IoConsole,
-    IoPrint,
-    IoEprint,
-    IoReadLine,
-    IoWrite,
-    IoWriteBytes,
-    IoFlush,
-    IoReadBytes,
-    SecretsSource,
-    SecretToken { source: bool },
-    SecretBytes { source: bool },
-    SecretInt { source: bool },
-    SecretWrap,
-    SecretWrapBytes,
-    SecretEqual,
-    SecretExpose,
-    SecretExposeBytes,
-    Delegate,
-    Receive,
-    Revocable,
-    Revoke,
-    TestRoot,
-    ProcRunner,
-    ProcSpawn,
-    ProcTakeStdin,
-    ProcTakeStdout,
-    ProcTakeStderr,
-    ProcRead,
-    ProcWrite,
-    ProcWait,
-    ProcIdentity,
-    ProcLiveness,
-    ProcTerminate,
-    PipeRelease,
-    ChildRelease,
-    NetHost,
-    NetName,
-    NetConnect,
-    NetListen,
-    NetAccept,
-    NetRead,
-    NetWrite,
-    NetShutdown,
-    NetLocalPort,
-    ListenerRelease,
-    SocketRelease,
-}
-
-impl CapOp {
-    /// Whether the call reaches the host with no capability argument: the `secrets` draws that take no `Source`.
-    pub fn is_ambient(self) -> bool {
-        matches!(
-            self,
-            Self::SecretToken { source: false }
-                | Self::SecretBytes { source: false }
-                | Self::SecretInt { source: false }
-        )
-    }
 }

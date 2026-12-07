@@ -9,7 +9,6 @@ pub mod api;
 pub mod artifact;
 pub mod ast;
 pub mod authority;
-pub mod bytes;
 pub mod check;
 pub mod compiler_control;
 mod db;
@@ -28,7 +27,6 @@ pub mod merge;
 pub mod naming;
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
-pub mod numeric;
 pub mod package;
 pub mod project;
 pub mod repl;
@@ -40,5 +38,7 @@ pub mod span;
 mod standard;
 pub mod syntax;
 pub mod vm;
+
+pub use wizir::{bytes, numeric};
 
 pub use db::{QueryCounts, RootDatabase, SemanticQueryCounts};

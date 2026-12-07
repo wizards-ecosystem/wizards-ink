@@ -536,13 +536,18 @@ impl<'input> Walk<'input> {
     ) -> CheckResult<()> {
         let signature = checker.world.builtin(id);
         let bounds = checker.builtin_bounds(id)?;
-        let generic_args =
-            checker.instantiate_for_call(call.expr, &bounds, signature.name, None, call.span)?;
+        let generic_args = checker.instantiate_for_call(
+            call.expr,
+            &bounds,
+            &signature.written.name,
+            None,
+            call.span,
+        )?;
         let params =
             materialize::instantiate_tys(checker.budget, &signature.params, &generic_args)?;
         let return_type = checker.instantiate_ty(&signature.return_type, &generic_args)?;
         let hints = checker.literal_var_hints(&return_type, expected)?;
-        if signature.first_inout {
+        if signature.written.first_inout {
             if let Some(arg) = call.args.first()
                 && !arg.by_ref
             {
@@ -580,7 +585,7 @@ impl<'input> Walk<'input> {
         let args = call.copy_in(checker.budget)?.args;
         self.next(move |checker, walk| {
             checker.check_exclusivity(&call.args, None, call.span)?;
-            if checker.world.builtin(id).first_inout
+            if checker.world.builtin(id).written.first_inout
                 && let Some(arg) = call.args.first().filter(|arg| arg.by_ref)
             {
                 let ty = checker.place_type_only(arg.value)?;

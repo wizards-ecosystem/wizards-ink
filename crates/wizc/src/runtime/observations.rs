@@ -33,6 +33,7 @@ pub struct Task {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct SourceSite {
     pub module: u32,
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
     pub body: Option<u32>,
     pub pc: Option<u32>,

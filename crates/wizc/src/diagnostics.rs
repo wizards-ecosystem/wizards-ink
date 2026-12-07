@@ -100,6 +100,7 @@ pub enum Applicability {
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct TextEdit {
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
     pub replacement: String,
 }
@@ -155,6 +156,7 @@ pub struct FixIt {
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Label {
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
     pub message: String,
 }
@@ -163,6 +165,7 @@ pub struct Label {
 pub struct Diagnostic {
     pub code: &'static str,
     pub severity: Severity,
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
     pub message: String,
     pub labels: Vec<Label>,

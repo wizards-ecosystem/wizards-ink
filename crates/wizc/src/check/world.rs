@@ -20,26 +20,27 @@ mod storage;
 mod type_lowering;
 mod visibility;
 
-pub use builtins::{
-    AMBIENT, Builtin, BuiltinBehavior, PRELUDE_ENUMS, PRELUDE_TYPE_NAMES, RESERVED_TYPE_NAMES,
-    STD_EFFECTS, STD_MODULE_NAMES, STD_MODULES,
-};
-pub use capabilities::{
-    CAPABILITIES, CHILD, CLOCK, COMMAND, CONSOLE, CapOp, Capability, DELEGATED, DENIAL, DIR,
-    ENFORCER, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR,
-    REVOKER, RUNNER, SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, Sealed, VARS,
-    capability, holds_authority,
-};
+pub use builtins::{PRELUDE_ENUMS, PRELUDE_TYPE_NAMES, RESERVED_TYPE_NAMES};
+pub use capabilities::{CAPABILITIES, Capability, Sealed, capability, holds_authority};
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
     BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
 };
 pub use declarations::key_of;
 pub use functions::FunctionSet;
-pub use language::{FunctionEntry, FunctionRow, carriable_effects, functions};
+pub(crate) use language::compiler_owned;
+pub use language::{FunctionEntry, FunctionRow, functions};
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
 pub(super) use shapes::Reach;
 pub(super) use type_lowering::TypeLoweringScope;
+pub use wizir::builtin::{Builtin, CapOp};
+pub use wizir::ids::Close;
+pub use wizir::language::{AMBIENT, BuiltinBehavior, STD_EFFECTS, carriable_effects};
+pub use wizir::prelude::{
+    CHILD, CLOCK, COMMAND, CONSOLE, DELEGATED, DENIAL, DIR, ENFORCER, FILE, HOST, IDENTITY,
+    LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR, REVOKER, RUNNER, SECRET,
+    SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STD_MODULE_NAMES, STD_MODULES, STDIO, VARS,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -187,7 +188,7 @@ impl World {
                 .params
                 .get(param)
                 .is_some_and(|param| param.read),
-            CallTarget::Builtin(id) => param == 0 && self.builtin(*id).first_read,
+            CallTarget::Builtin(id) => param == 0 && self.builtin(*id).written.first_read,
             CallTarget::Requirement {
                 interface,
                 requirement,
@@ -535,7 +536,7 @@ impl World {
         builtin: &FunctionRow,
     ) -> Result<EffectRow, CompilerError> {
         let mut set = EffectSet::new_in(budget)?;
-        for path in &builtin.effects {
+        for path in &builtin.written.effects {
             budget.work(1)?;
             if let Some(effect) = self.effects.lookup_in(budget, path)? {
                 set.insert_in(budget, effect)?;
@@ -763,13 +764,6 @@ pub struct StructInfo {
     /// The `close` a resource is abandoned to when a path leaves without consuming it.
     pub close: Option<Close>,
     pub span: Span,
-}
-
-/// A resource's `close`: a function a program declares, or the release builtin the bootstrap registers for a built-in resource.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum Close {
-    Fn(FnId),
-    Builtin(BuiltinId),
 }
 
 impl StructInfo {

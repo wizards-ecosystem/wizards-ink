@@ -689,7 +689,7 @@ impl World {
         }
         for builtins in [&mut found.builtins, &mut found.rejected_builtins] {
             retain_candidates(budget, builtins, |id| {
-                receiver_use.accepts(self.builtin(*id).first_inout)
+                receiver_use.accepts(self.builtin(*id).written.first_inout)
             })?;
         }
         Ok(())

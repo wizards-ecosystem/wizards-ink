@@ -658,7 +658,7 @@ impl<'input> Checker<'input> {
                 Some(ReceiverParam {
                     ty: self.instantiate_ty(first, &args)?,
                     nonescaping: false,
-                    inout: signature.first_inout,
+                    inout: signature.written.first_inout,
                 })
             }
             CallTarget::Requirement {
@@ -710,7 +710,7 @@ impl<'input> Checker<'input> {
                 .params
                 .first()
                 .is_some_and(|param| param.inout),
-            CallTarget::Builtin(id) => self.world.builtin(id).first_inout,
+            CallTarget::Builtin(id) => self.world.builtin(id).written.first_inout,
             CallTarget::Requirement {
                 interface,
                 requirement,

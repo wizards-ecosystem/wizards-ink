@@ -29,6 +29,7 @@ enum Problem {
         labels: Vec<Label>,
         message: String,
         severity: Severity,
+        #[serde(with = "wizc::span::SpanFields")]
         span: wizc::span::Span,
     },
 }

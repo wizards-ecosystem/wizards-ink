@@ -22,7 +22,7 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         };
         self.budget.lookup(4)?;
-        if self.world.builtin(id).kind != Builtin::ChanSend {
+        if self.world.builtin(id).written.kind != Builtin::ChanSend {
             return Ok(());
         }
         let payload = match (self.expr_kind(call)?, resolution.args.get(1)) {

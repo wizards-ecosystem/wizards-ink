@@ -524,6 +524,7 @@ jobs:
           }
 
           publish_once wizrt
+          publish_once wizir
           publish_once wizc
           publish_once wizrun
           cargo package -p wzi --locked

@@ -595,7 +595,7 @@ pub(crate) fn check(
         if !arena.expr_in_bounds(expr)?
             || !matches!(module.exprs[expr.0 as usize].kind, ExprKind::Closure { .. })
             || module.closure_exprs.get(&id) != Some(&expr)
-            || matches!(id.owner, ItemId::Item(index) if index as usize >= module.items.len())
+            || matches!(id.owner(), ItemId::Item(index) if index as usize >= module.items.len())
         {
             return Ok(false);
         }

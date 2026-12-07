@@ -15,6 +15,7 @@ pub enum Child {
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Node {
     pub kind: NodeKind,
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
     pub children: Vec<Child>,
 }

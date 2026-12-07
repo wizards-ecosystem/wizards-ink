@@ -1,0 +1,18 @@
+[package]
+name = "wizir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "The WIR-M vocabulary Wizzy's compiler and runtimes share"
+readme = "README.md"
+keywords = ["wizzy", "compiler", "runtime", "ir"]
+categories = ["compilers"]
+
+[lints]
+workspace = true
+
+[dependencies]

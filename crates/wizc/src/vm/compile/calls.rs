@@ -381,7 +381,7 @@ impl<'checked> Compiler<'checked> {
                 .params
                 .first()
                 .is_some_and(|param| param.inout),
-            CallTarget::Builtin(id) => self.checked.world.builtin(id).first_inout,
+            CallTarget::Builtin(id) => self.checked.world.builtin(id).written.first_inout,
             CallTarget::Requirement {
                 interface,
                 requirement,

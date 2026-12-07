@@ -1,31 +1,26 @@
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
-pub struct Span {
+use serde::Serialize;
+
+pub use wizir::span::{At, Span};
+
+#[derive(Serialize, Debug)]
+#[serde(remote = "Span")]
+pub struct SpanFields {
     pub start: u32,
     pub end: u32,
 }
 
-impl Span {
-    pub const fn new(start: u32, end: u32) -> Self {
-        Self { start, end }
-    }
-
-    /// The byte length, `0` for a span whose end precedes its start.
-    pub fn len(&self) -> u32 {
-        self.end.saturating_sub(self.start)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.start == self.end
-    }
-
-    pub fn text<'source>(&self, source: &'source str) -> &'source str {
-        &source[self.start as usize..self.end as usize]
-    }
-}
-
-/// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
-pub struct At {
+#[derive(Serialize, Debug)]
+#[serde(remote = "At")]
+pub struct AtFields {
     pub line: u32,
     pub column: u32,
+}
+
+pub fn optional<S: serde::Serializer>(
+    span: &Option<Span>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Shown(#[serde(with = "SpanFields")] Span);
+    span.map(Shown).serialize(serializer)
 }

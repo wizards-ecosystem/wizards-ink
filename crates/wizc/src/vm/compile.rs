@@ -150,7 +150,7 @@ impl<'checked> Compiler<'checked> {
         *self.builtins.entry(id).or_insert_with(|| {
             self.program.world.builtins.push(BuiltinDeclaration {
                 id,
-                row: self.checked.world.builtin(id),
+                row: self.checked.world.builtin(id).written,
             });
             next
         })

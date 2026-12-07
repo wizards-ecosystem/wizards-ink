@@ -27,6 +27,7 @@ name = "host_matrix"
 harness = false
 
 [dependencies]
+wizir.workspace = true
 wizrt.workspace = true
 serde.workspace = true
 serde_json.workspace = true

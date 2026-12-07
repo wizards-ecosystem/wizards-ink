@@ -70,6 +70,7 @@ pub struct InstructionSite {
     pub body: u32,
     pub pc: u32,
     pub module: u32,
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
     pub branch: bool,
     pub counts: Counts,
@@ -127,6 +128,7 @@ pub struct SemanticSite {
     pub site: u32,
     pub kind: String,
     pub module: Option<u32>,
+    #[serde(serialize_with = "crate::span::optional")]
     pub span: Option<Span>,
     pub bindings: Vec<Option<u32>>,
     pub counts: SemanticCounts,

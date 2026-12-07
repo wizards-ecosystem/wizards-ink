@@ -438,7 +438,7 @@ impl<'budget> Walk<'budget> {
             Some(CallTarget::Builtin(id)) => {
                 self.budget.work(1)?;
                 let builtin = self.world.builtin(id);
-                let kind = builtin.kind;
+                let kind = builtin.written.kind;
                 let mut found = self.primitive_summary(builtin)?;
                 self.component_summary(expr, kind, &mut found)?;
                 self.native_summary(expr, kind, &mut found)?;

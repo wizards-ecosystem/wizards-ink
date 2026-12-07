@@ -93,7 +93,7 @@ impl Checker<'_> {
                 if set.len() == 1 {
                     let signature = world.builtin(set[0]);
                     let bounds = self.builtin_bounds(set[0])?;
-                    let args = self.instantiate(&bounds, signature.name, None)?;
+                    let args = self.instantiate(&bounds, &signature.written.name, None)?;
                     let params = materialize::sequence(self.budget, &signature.params, |param| {
                         self.instantiate_ty(param, &args)
                     })?;

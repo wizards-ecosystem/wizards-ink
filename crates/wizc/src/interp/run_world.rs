@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
+use wizir::language::Function;
+
 use crate::ast::ItemId;
 use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId};
-use crate::check::world::{Close, FunctionRow, World};
+use crate::check::world::{Close, World};
 use crate::span::Span;
 
 /// What a running program reads of the checked world: names, shapes and the prelude's own types.
@@ -30,7 +32,7 @@ pub struct RunWorld {
 pub(crate) struct BuiltinDeclaration {
     /// Its place in the world's builtins.
     pub id: BuiltinId,
-    pub row: &'static FunctionRow,
+    pub row: &'static Function,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -93,7 +95,7 @@ impl RunWorld {
             (0..world.builtins.len() as u32)
                 .map(|index| BuiltinDeclaration {
                     id: BuiltinId(index),
-                    row: world.builtin(BuiltinId(index)),
+                    row: world.builtin(BuiltinId(index)).written,
                 })
                 .collect(),
         )
@@ -189,7 +191,8 @@ impl RunWorld {
     }
 
     pub fn builtin(&self, id: BuiltinId) -> &'static str {
-        self.builtins[id.0 as usize].row.name
+        let row = self.builtins[id.0 as usize].row;
+        &row.name
     }
 
     pub fn module(&self, id: ModuleId) -> &str {

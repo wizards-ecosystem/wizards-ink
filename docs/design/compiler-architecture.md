@@ -35,7 +35,10 @@ The three names are semantic levels, not three separate framework implementation
 the tree, WIR-H is the checked arena AST with its type, capture-summary and ownership
 side tables; WIR-M is the register `Program`/`Op` representation of
 `crates/wizc/src/vm/code.rs` after the ownership pass in `vm/memory.rs`; WIR-L is what
-leaves that representation for the VM, the portable image, or Cranelift. This page says
+leaves that representation for the VM, the portable image, or Cranelift. WIR-M's vocabulary
+(spans, numbers, ids, operators and format specs, the builtin dispatch tags, the language table's
+untyped rows, the prelude's fixed ids, and the instruction table with its operands and register
+effects) is the crate `crates/wizir`, which depends on nothing. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
 and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).
@@ -370,7 +373,7 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 3 |
+| Format version | `u32`, exactly 5 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
@@ -478,11 +481,12 @@ An instruction is its `u8` opcode, then its operands. A register is a `u32`.
 
 #### What the decoder checks
 
-A builtin is named by its signature: each standard module that publishes it, in byte order and
-each followed by a dot, then `name(parameter types) -> result type` with the types as the checker
-shows them. A builtin no standard module publishes, such as a method the prelude resolves by
-receiver, has no module prefix. When several builtins of the catalogue share that text, the
-second and later in catalogue order carry ` #2`, ` #3` and so on. The signature resolves against the substrate's own catalogue. A signature the
+A builtin is named by its signature as its row of the language table writes it: the standard
+module that publishes it and a dot, then `name(parameters) -> result` with each parameter and the
+result exactly as the row writes them, passing included. A builtin no standard module publishes,
+such as a method the prelude resolves by receiver, has no module prefix. When several rows share
+that text, the second and later in table order carry ` #2`, ` #3` and so on. `wizir` reads the
+signatures from the table without the checker, and the signature resolves against them. A signature the
 substrate lacks is refused as `UnknownBuiltin`. The struct and enum tables must begin with the
 substrate's built-in types, name for name and variant for variant, because the runtime knows
 those by position. A version or level the decoder does not know is refused by name.

@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use wizir::language;
+
 use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId};
 use crate::check::MainAbi;
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, StructId};
@@ -112,7 +114,7 @@ fn image_with(
     writer.u32(FORMAT_VERSION);
     writer.str(FIRST_LEVEL);
     writer.part = "builtins";
-    writer.builtin_table(program, catalogue)?;
+    writer.builtin_table(program)?;
     writer.part = "world";
     writer.world(program, catalogue)?;
     writer.part = "bodies";
@@ -327,18 +329,14 @@ impl Writer {
         self.u32(index);
     }
 
-    fn builtin_table(
-        &mut self,
-        program: &Program,
-        catalogue: &Catalogue,
-    ) -> Result<(), ImageError> {
+    fn builtin_table(&mut self, program: &Program) -> Result<(), ImageError> {
         let mut table = Vec::new();
         for id in used_builtins(program) {
             let signature = program
                 .world
                 .builtins
                 .get(id as usize)
-                .and_then(|declared| catalogue.signature(declared.id))
+                .and_then(|declared| language::signature(declared.id.0 as usize))
                 .ok_or(ImageError::Unrepresentable(
                     "a builtin outside the program's table or this toolchain's catalogue",
                 ))?;
@@ -347,7 +345,7 @@ impl Writer {
         table.sort_unstable();
         self.len(table.len());
         for (index, (signature, id)) in table.into_iter().enumerate() {
-            self.str(&signature);
+            self.str(signature);
             self.builtins.insert(id, index as u32);
         }
         Ok(())

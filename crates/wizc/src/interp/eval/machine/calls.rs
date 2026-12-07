@@ -32,7 +32,7 @@ impl Machine<'_, '_> {
                 .params
                 .first()
                 .is_some_and(|param| param.inout),
-            CallTarget::Builtin(id) => self.interp.world().builtin(id).first_inout,
+            CallTarget::Builtin(id) => self.interp.world().builtin(id).written.first_inout,
             CallTarget::Requirement {
                 interface,
                 requirement,
@@ -470,7 +470,7 @@ impl Machine<'_, '_> {
     }
 
     fn call_builtin(&mut self, state: ResolvedCall, id: BuiltinId, module: ModuleId) -> Action {
-        let kind = self.interp.world().builtin(id).kind;
+        let kind = self.interp.world().builtin(id).written.kind;
         let retain = self.builtin_retain(id, state.expr);
         let span = self.interp.ast(module).site_span(state.site);
         match self
@@ -570,7 +570,7 @@ impl Machine<'_, '_> {
                 })
             }
             Value::Builtin(id) => {
-                let kind = self.interp.world().builtin(id).kind;
+                let kind = self.interp.world().builtin(id).written.kind;
                 let span = self.interp.ast(module).site_span(site);
                 match self.interp.run_builtin(kind, args, &[], module, span) {
                     Ok(success) => {
@@ -681,8 +681,8 @@ impl Machine<'_, '_> {
             .unwrap_or_default();
         let mut retain = crate::interp::builtins::RetainMask::default();
         for (index, ty) in sig.params.iter().enumerate() {
-            let kept = (index == 0 && sig.first_inout)
-                || !(index == 0 && sig.first_read)
+            let kept = (index == 0 && sig.written.first_inout)
+                || !(index == 0 && sig.written.first_read)
                     && self
                         .interp
                         .world()

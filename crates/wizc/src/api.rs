@@ -658,15 +658,20 @@ pub struct RetainedInputUsage {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Location {
     pub file: String,
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
+    #[serde(with = "crate::span::AtFields")]
     pub start: At,
+    #[serde(with = "crate::span::AtFields")]
     pub end: At,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct FileDiagnostic {
     pub file: String,
+    #[serde(with = "crate::span::AtFields")]
     pub start: At,
+    #[serde(with = "crate::span::AtFields")]
     pub end: At,
     #[serde(flatten)]
     pub diagnostic: Diagnostic,

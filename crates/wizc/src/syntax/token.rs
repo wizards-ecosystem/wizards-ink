@@ -4,6 +4,7 @@ use crate::span::Span;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Token {
     pub kind: TokenKind,
+    #[serde(with = "crate::span::SpanFields")]
     pub span: Span,
 }
 

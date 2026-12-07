@@ -137,7 +137,7 @@ impl Walk<'_> {
             }
             CallTarget::Builtin(id) => {
                 self.budget.lookup(4)?;
-                self.world.builtin(*id).first_inout
+                self.world.builtin(*id).written.first_inout
             }
             CallTarget::Requirement {
                 interface,

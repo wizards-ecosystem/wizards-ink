@@ -126,7 +126,7 @@ impl BodyScan<'_> {
             }
             match op {
                 Op::Call(_, Callee::Builtin(id), start, 2, _)
-                    if world.builtin(*id).kind == Builtin::ChanSend =>
+                    if world.builtin(*id).written.kind == Builtin::ChanSend =>
                 {
                     self.push_sent(pc, start + 1, &mut decisions)?;
                 }
@@ -217,7 +217,7 @@ impl BodyScan<'_> {
                     .name
                     .clone(),
             ),
-            Callee::Builtin(id) => Some(world.builtin(*id).name.to_string()),
+            Callee::Builtin(id) => Some(world.builtin(*id).written.name.to_string()),
             _ => None,
         };
         for writeback in &self.program.writebacks[writebacks] {

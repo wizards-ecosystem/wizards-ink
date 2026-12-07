@@ -172,8 +172,8 @@ pub(super) fn callbacks(
                 };
                 let sig = world.builtin(*builtin);
                 let span = ast.expr(*expr).span;
-                if sig.wrapper_only && !ast.is_wrapper_expr(*expr) {
-                    refusals.push((id, reserved(sig.kind, sig.name, span)));
+                if sig.written.wrapper_only && !ast.is_wrapper_expr(*expr) {
+                    refusals.push((id, reserved(sig.written.kind, &sig.written.name, span)));
                 }
             }
             let mut calls: Vec<_> = tables[index].call_resolutions.iter().collect();
@@ -183,11 +183,11 @@ pub(super) fn callbacks(
                 if let CallTarget::Builtin(builtin) = call.target {
                     let sig = world.builtin(builtin);
                     let span = ast.expr(*expr).span;
-                    if sig.wrapper_only
+                    if sig.written.wrapper_only
                         && !ast.is_wrapper_expr(*expr)
                         && !refusals.iter().any(|(_, seen)| seen.span == span)
                     {
-                        refusals.push((id, reserved(sig.kind, sig.name, span)));
+                        refusals.push((id, reserved(sig.written.kind, &sig.written.name, span)));
                     }
                     continue;
                 }

@@ -656,7 +656,7 @@ impl Checker<'_> {
             // A module member named as a value is its ambient form, not one of the capability overloads.
             let mut ambient = set.iter().copied().filter(|id| {
                 !matches!(
-                    world.builtin(*id).kind,
+                    world.builtin(*id).written.kind,
                     crate::check::world::Builtin::Cap(_)
                 )
             });

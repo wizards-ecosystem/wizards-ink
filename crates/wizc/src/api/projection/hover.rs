@@ -283,7 +283,7 @@ impl Projection<'_, '_> {
             Some(NameRes::Builtin(id)) => (
                 format_prepaid_text(
                     meter,
-                    format_args!("fn {}", self.view.checked.world.builtin(*id).name),
+                    format_args!("fn {}", self.view.checked.world.builtin(*id).written.name),
                 )?,
                 Some(self.builtin_facts(*id)?),
                 String::new(),

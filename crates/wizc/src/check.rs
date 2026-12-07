@@ -33,6 +33,7 @@ pub(super) use definitions::{
 pub(super) use output::{
     FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
 };
+pub use wizir::ids::{MainAbi, MainEntry};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -55,19 +56,6 @@ use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use world::World;
 
 static BYTE: Ty = Ty::Fixed(crate::numeric::IntKind::U8);
-
-/// What a launch hands `main`. The checker decides it; everyone else reads it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum MainAbi {
-    Ambient,
-    RootCaps,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct MainEntry {
-    pub function: FnId,
-    pub abi: MainAbi,
-}
 
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]

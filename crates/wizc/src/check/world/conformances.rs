@@ -20,7 +20,7 @@ use crate::diagnostics::Diagnostic;
 use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
-use super::builtins::STD_MODULES;
+use super::STD_MODULES;
 use super::materialize;
 use super::overlap::overlaps_with;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};

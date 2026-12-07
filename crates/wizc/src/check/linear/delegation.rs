@@ -345,7 +345,10 @@ impl Crossing<'_> {
         };
         Ok(match resolution.target {
             CallTarget::Builtin(id) => {
-                matches!(self.world.builtin(id).kind, Builtin::Cap(CapOp::Delegate))
+                matches!(
+                    self.world.builtin(id).written.kind,
+                    Builtin::Cap(CapOp::Delegate)
+                )
             }
             _ => false,
         })

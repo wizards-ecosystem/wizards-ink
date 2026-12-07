@@ -31,14 +31,20 @@ pub(super) use nominals::nominals;
 
 use std::collections::HashMap;
 
+use wizir::prelude::{
+    CAPS, DESC, FAULT, FAULT_KIND, FS_ERROR, OPTION, PARSE_ERROR, RANGE, RESULT, STD_MODULE_NAMES,
+    UTF8_ERROR,
+};
+
 use crate::check::effects::Effects;
 use crate::check::traits;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
-use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
+use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
-use super::builtins::{PRELUDE_ENUMS, STD_EFFECTS, STD_MODULE_NAMES};
+use super::STD_EFFECTS;
+use super::builtins::PRELUDE_ENUMS;
 use super::functions::FunctionSet;
 use super::language::{FunctionEntry, functions};
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
@@ -49,17 +55,6 @@ use super::{
     NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
 use super::{Close, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
-
-pub(super) const RANGE: StructId = StructId(0);
-pub(super) const CAPS: StructId = StructId(1);
-pub(super) const UTF8_ERROR: StructId = StructId(2);
-pub(super) const FAULT: StructId = StructId(3);
-pub(super) const FAULT_KIND: EnumId = EnumId(5);
-pub(super) const OPTION: EnumId = EnumId(0);
-pub(super) const RESULT: EnumId = EnumId(1);
-pub(super) const PARSE_ERROR: EnumId = EnumId(2);
-const FS_ERROR: EnumId = EnumId(3);
-pub(super) const DESC: EnumId = EnumId(4);
 
 impl World {
     pub fn new() -> Self {
@@ -180,12 +175,12 @@ pub(super) fn module<M: Producer>(
     }
     for (index, builtin) in builtins.iter().enumerate() {
         meter.work(1)?;
-        if builtin.module == Some(name) {
+        if builtin.written.module == Some(name) {
             publish(
                 meter,
                 &mut info.storage.values,
                 &mut info.values,
-                &builtin.name,
+                &builtin.written.name,
                 index,
             )?;
         }
@@ -287,7 +282,7 @@ fn register_closes<M: Producer>(
 ) -> Result<(), M::Error> {
     for (index, builtin) in builtins.iter().enumerate() {
         meter.work(1)?;
-        if builtin.name != "close" {
+        if builtin.written.name != "close" {
             continue;
         }
         let [Ty::Struct(id, _)] = builtin.row().params.as_slice() else {
@@ -309,12 +304,12 @@ fn prelude_values<M: Producer>(
     let mut values = dictionary(meter)?;
     for (index, builtin) in builtins.iter().enumerate() {
         meter.work(1)?;
-        if builtin.module.is_none() {
+        if builtin.written.module.is_none() {
             publish(
                 meter,
                 &mut storage.prelude_values,
                 &mut values,
-                &builtin.name,
+                &builtin.written.name,
                 index,
             )?;
         }

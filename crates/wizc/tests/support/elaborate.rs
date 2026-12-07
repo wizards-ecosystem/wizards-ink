@@ -2170,8 +2170,8 @@ impl<'checked> Elaborator<'checked> {
                 let signature = self.world.builtin(*builtin);
                 (0..signature.params.len())
                     .map(|param| match param {
-                        0 if signature.first_inout => Mode::Inout,
-                        0 if signature.first_read => Mode::Read,
+                        0 if signature.written.first_inout => Mode::Inout,
+                        0 if signature.written.first_read => Mode::Read,
                         _ => Mode::Value,
                     })
                     .collect()
@@ -2316,7 +2316,7 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Call(Callee::Fn(code), elaborated, site))
             }
             CallTarget::Builtin(builtin) => {
-                let kind = self.world.builtin(*builtin).kind;
+                let kind = self.world.builtin(*builtin).written.kind;
                 let mut prim = match kind {
                     Builtin::Cap(CapOp::Delegate) => Prim::Delegate(self.data_struct(DELEGATED)?),
                     _ => primitive(kind)?,

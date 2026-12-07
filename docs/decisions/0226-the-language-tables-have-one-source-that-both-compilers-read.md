@@ -5,6 +5,8 @@
 - Amends: [ADR-0220](0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md) in where
   the Wizzy compiler takes the built-in declarations from; [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
   in what the two-frontend differential compares (the readings of one source, not two copies of it)
+- Amended 2026-12-06: the data file is `crates/wizir/src/language.toml`, in the crate with no
+  dependencies, so every crate that needs a fact can embed it
 
 ## Problem
 

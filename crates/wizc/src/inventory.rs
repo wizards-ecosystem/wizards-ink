@@ -437,10 +437,10 @@ fn push_builtin_entries(
         admit_inventory_entry(budget)?;
         let entry = InventoryEntry {
             scope,
-            name: copy_prepaid_text(budget, builtin.name)?,
+            name: copy_prepaid_text(budget, &builtin.written.name)?,
             signature: builtin_signature(budget, world, builtin)?,
             implementation: "primitive",
-            authority: list_or_none(budget, builtin.effects.iter().copied())?,
+            authority: list_or_none(budget, builtin.written.effects.iter().copied())?,
             behavior: builtin_behavior_description(budget, builtin)?,
         };
         rows.push(budget, entry)?;
@@ -657,15 +657,15 @@ fn builtin_signature(
     };
     let signature = function_signature(
         budget,
-        builtin.name,
+        &builtin.written.name,
         &names.values,
         &bounds.values,
         builtin.params.iter().enumerate().map(|(index, ty)| {
             let first = index == 0;
             (
                 crate::check::world::mode_prefix(
-                    first && builtin.first_inout,
-                    first && builtin.first_read,
+                    first && builtin.written.first_inout,
+                    first && builtin.written.first_read,
                 ),
                 ty,
             )
@@ -703,7 +703,7 @@ fn builtin_behavior_description(
     budget: &dyn Budget,
     row: &world::FunctionRow,
 ) -> Result<String, CompilerError> {
-    let facts = row.behavior;
+    let facts = row.written.behavior;
     let mut output = PrepaidTextBuffer::default();
     let mut any = false;
     for (present, name) in [

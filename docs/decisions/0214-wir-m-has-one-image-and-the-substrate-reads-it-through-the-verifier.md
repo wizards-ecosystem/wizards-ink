@@ -18,6 +18,8 @@
 - Amended 2026-11-30 (format version 3): each cleanup owner records whether its type can hold a
   resource, and the ownership class `resource` tells such a linear value from one whose type cannot
   hold one, so the verifier refuses an owner released unsearched that may hold one
+- Amended 2026-12-06 (format version 5): a builtin is named by the signature its row of the language
+  table writes, which the decoder reads without the checker
 
 ## Problem
 

@@ -9,6 +9,7 @@ HOST_TOOLING = {"cap-std", "libc", "rustix", "windows-sys", "wasmtime"}
 HOST_BUDGET = {
     "wizc": HOST_TOOLING
     | {
+        "wizir",
         "wizrt",
         "serde",
         "serde_json",
@@ -22,11 +23,13 @@ HOST_BUDGET = {
     "wzi": HOST_TOOLING | {"wizc", "wizrt", "clap", "serde", "serde_json", "getrandom", "same-file"},
 }
 SEAM_DEPENDENCIES = {
+    "wizir": set(),
     "wizrt": set(),
     "wizrun": {("wizrt", None)},
     "wizrt-target-witness": {("wizrt", None), ("wizc", "dev")},
 }
 LIBRARY_ROOTS = {
+    "wizir": "crates/wizir/src/lib.rs",
     "wizrt": "crates/wizrt/src/lib.rs",
     "wizrt-target-witness": "crates/wizrt-target-witness/src/lib.rs",
 }

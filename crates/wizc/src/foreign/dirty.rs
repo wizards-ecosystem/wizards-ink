@@ -145,10 +145,10 @@ fn scan(
                 match call.target {
                     CallTarget::Builtin(builtin) => {
                         let sig = world.builtin(builtin);
-                        if !sig.behavior.suspend {
+                        if !sig.written.behavior.suspend {
                             continue;
                         }
-                        vec![sig.name.to_string()]
+                        vec![sig.written.name.to_string()]
                     }
                     CallTarget::Fn(callee) => {
                         let summary = &view.effects.fns[callee.0 as usize];

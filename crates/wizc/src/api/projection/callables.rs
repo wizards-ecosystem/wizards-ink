@@ -135,8 +135,8 @@ impl Projection<'_, '_> {
         meter.work(1)?;
         let row = world.builtin(id);
         let mut facts = self.empty_callable(false, None)?;
-        facts.inferred = copy_sorted_texts(meter, row.effects.iter().copied())?;
-        let behavior = row.behavior;
+        facts.inferred = copy_sorted_texts(meter, row.written.effects.iter().copied())?;
+        let behavior = row.written.behavior;
         facts.behavior = copy_sorted_texts(
             meter,
             [

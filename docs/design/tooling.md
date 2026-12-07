@@ -299,7 +299,7 @@ allocation-free subset of what ADR-0032 describes. The checker has no earlier me
 memory engine of [memory.md](memory.md) decides copies and reuse in the emitted code of a backend. The effects
 walker therefore counts a constructor, a closure, a range, an interpolation, a map index, a `for` over a map (a
 tuple per entry), a default argument that builds a value (at each call that omits it), and any builtin that builds a
-value or grows storage: the built-in rows in `crates/wizc/src/language.toml` that say `allocates`. `wzi effects` and `wzi doc` show the
+value or grows storage: the built-in rows in `crates/wizir/src/language.toml` that say `allocates`. `wzi effects` and `wzi doc` show the
 clause beside the `uses` clause.
 
 `wzi publish` is built on another branch and will call `versionCheck` on the registry's previous release; until

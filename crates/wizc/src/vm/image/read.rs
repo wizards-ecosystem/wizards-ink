@@ -2,6 +2,8 @@ use std::collections::HashMap;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
+use wizir::language;
+
 use crate::ast::{Align, ClosureId, FmtKind, FormatSpec, ItemId};
 use crate::check::types::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 use crate::check::world::{Close, STD_MODULES};
@@ -114,7 +116,7 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     if level != FIRST_LEVEL {
         return Err(ImageError::UnknownLevel(level));
     }
-    reader.builtin_table(catalogue)?;
+    reader.builtin_table()?;
     let (mut world, enum_variant_arities) = reader.world(catalogue)?;
     let bodies = reader.seq(1, Reader::body)?;
     let (fns, run_fns) = reader
@@ -485,7 +487,7 @@ impl Reader<'_> {
         Ok(Span::new(self.u32()?, self.u32()?))
     }
 
-    fn builtin_table(&mut self, catalogue: &Catalogue) -> Read<()> {
+    fn builtin_table(&mut self) -> Read<()> {
         let count = self.count(4)?;
         let mut previous: Option<String> = None;
         for _ in 0..count {
@@ -496,10 +498,10 @@ impl Reader<'_> {
             {
                 return self.fail("the builtin table is in ascending signature order");
             }
-            let Some(id) = catalogue.builtin(&signature) else {
+            let Some((index, row)) = language::by_signature(&signature) else {
                 return Err(ImageError::UnknownBuiltin(signature));
             };
-            let row = catalogue.world.builtin(id);
+            let id = BuiltinId(index as u32);
             self.builtins.push((BuiltinDeclaration { id, row }, false));
             previous = Some(signature);
         }

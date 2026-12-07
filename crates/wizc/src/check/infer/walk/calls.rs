@@ -426,7 +426,7 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<()> {
         let level = self.ast.level;
-        if self.world.builtin(id).kind == Builtin::StrByteCount
+        if self.world.builtin(id).written.kind == Builtin::StrByteCount
             && level.switches().byte_count_is_targeted
             && !self.derived_body
         {
@@ -450,8 +450,9 @@ impl Checker<'_> {
         self.refuse_builtin_at_level(id, span)?;
         let signature = self.world.builtin(id);
         let bounds = self.builtin_bounds(id)?;
-        let generic_args = self.instantiate_for_call(expr, &bounds, signature.name, None, span)?;
-        match signature.kind {
+        let generic_args =
+            self.instantiate_for_call(expr, &bounds, &signature.written.name, None, span)?;
+        match signature.written.kind {
             Builtin::MapNew => {
                 self.push_map_key_obligation(self.copy_ty(&generic_args[0])?, span)?;
             }
@@ -467,7 +468,7 @@ impl Checker<'_> {
             self.budget.nodes(1)?;
             params.push(ParamView {
                 name: None,
-                inout: index == 0 && signature.first_inout,
+                inout: index == 0 && signature.written.first_inout,
                 ty: self.instantiate_ty(ty, &generic_args)?,
                 default: None,
                 // No builtin takes a closure.

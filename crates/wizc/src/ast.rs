@@ -4,8 +4,11 @@ mod walk;
 
 use std::collections::HashMap;
 
-use crate::numeric::{Exact, NumOp};
+use crate::numeric::Exact;
 use crate::span::Span;
+
+pub use wizir::expr::{Align, BinOp, FmtKind, FormatSpec};
+pub use wizir::ids::{ClosureId, ItemId};
 
 pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
@@ -24,33 +27,6 @@ pub enum Site {
     Expr(ExprId),
     Pat(PatId),
     Stmt(ExprId, u32),
-}
-
-/// A closure's identity in one module, stable while an item or `main` grows by appended source.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct ClosureId {
-    owner: ItemId,
-    ordinal: u32,
-}
-
-impl ClosureId {
-    pub(crate) fn new(owner: ItemId, ordinal: u32) -> Self {
-        Self { owner, ordinal }
-    }
-
-    pub(crate) fn owner(self) -> ItemId {
-        self.owner
-    }
-
-    pub(crate) fn ordinal(self) -> u32 {
-        self.ordinal
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub enum ItemId {
-    Main,
-    Item(u32),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -748,80 +724,6 @@ pub enum UnOp {
     BitNot,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum BinOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
-    BitAnd,
-    BitOr,
-    BitXor,
-    Shl,
-    Shr,
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-    And,
-    Or,
-    OrElse,
-}
-
-impl BinOp {
-    /// How it is written, for a message that shows an expression back.
-    pub fn spelling(self) -> &'static str {
-        match self {
-            Self::Add => "+",
-            Self::Sub => "-",
-            Self::Mul => "*",
-            Self::Div => "/",
-            Self::Rem => "%",
-            Self::BitAnd => "&",
-            Self::BitOr => "|",
-            Self::BitXor => "^",
-            Self::Shl => "<<",
-            Self::Shr => ">>",
-            Self::Eq => "==",
-            Self::Ne => "!=",
-            Self::Lt => "<",
-            Self::Le => "<=",
-            Self::Gt => ">",
-            Self::Ge => ">=",
-            Self::And => "&&",
-            Self::Or => "||",
-            Self::OrElse => "??",
-        }
-    }
-
-    pub fn numeric(self) -> Option<NumOp> {
-        Some(match self {
-            Self::Add => NumOp::Add,
-            Self::Sub => NumOp::Sub,
-            Self::Mul => NumOp::Mul,
-            Self::Div => NumOp::Div,
-            Self::Rem => NumOp::Rem,
-            Self::BitAnd => NumOp::BitAnd,
-            Self::BitOr => NumOp::BitOr,
-            Self::BitXor => NumOp::BitXor,
-            Self::Shl => NumOp::Shl,
-            Self::Shr => NumOp::Shr,
-            _ => return None,
-        })
-    }
-
-    /// Whether it compares two values, and so has two sides worth showing when an `assert` on it fails.
-    pub fn is_comparison(self) -> bool {
-        matches!(
-            self,
-            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
-        )
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Stmt {
     pub kind: StmtKind,
@@ -926,31 +828,4 @@ pub enum TypeRefKind {
         /// A written effect row: bare in parameter position means effect-polymorphic, anywhere else authority-free.
         uses: Option<UsesClause>,
     },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub struct FormatSpec {
-    pub align: Option<Align>,
-    pub plus: bool,
-    pub zero: bool,
-    pub width: Option<u32>,
-    pub comma: bool,
-    pub precision: Option<u32>,
-    pub kind: Option<FmtKind>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Align {
-    Left,
-    Right,
-    Center,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FmtKind {
-    HexLower,
-    HexUpper,
-    Binary,
-    Scientific,
-    Percent,
 }
