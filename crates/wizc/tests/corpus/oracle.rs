@@ -216,7 +216,8 @@ fn judge(
     decisions: Option<&[usize]>,
     watch: bool,
 ) -> Judgement {
-    let elaborated = match elaborate::elaborate(&built.checked, &built.modules) {
+    let elaborated = match elaborate::elaborate(&built.checked, &built.modules, built.launch.root())
+    {
         Ok(elaborated) => elaborated,
         Err(elaborate::Refusal::Outside(why)) => {
             return Judgement::NotJudged(format!("outside its coverage: {why}"));
@@ -468,7 +469,8 @@ fn every_schedule(case: &Case) -> Result<usize, Explored> {
     if built.checked.main_entry().is_none() {
         return Err(Explored::Skipped("it has no main".to_string()));
     }
-    let elaborated = match elaborate::elaborate(&built.checked, &built.modules) {
+    let elaborated = match elaborate::elaborate(&built.checked, &built.modules, built.launch.root())
+    {
         Ok(elaborated) => elaborated,
         Err(elaborate::Refusal::Outside(why)) => {
             return Err(Explored::Skipped(format!("outside the oracle: {why}")));

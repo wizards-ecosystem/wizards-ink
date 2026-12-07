@@ -13,8 +13,9 @@
 //! clean, and its dependencies may show only the diagnostics whose fixes were withheld.
 //! The comment lines that open a program may seed its run, `// file: <path> <contents>`,
 //! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
-//! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. Standard output is compared
-//! as bytes.
+//! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
+//! narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
+//! the `processes` and `network` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
 //! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level
 //! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
@@ -50,7 +51,7 @@ use wizc::ast::{
     self, Align, BinOp, ExprKind, FmtKind, ForeignDef, Item, LoopKind, MatchSource, MemberKind,
     PatKind, StmtKind, StrPart, TypeRefKind, UnOp,
 };
-use wizc::authority::Launch;
+use wizc::authority::{Allowance, Launch};
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
@@ -61,6 +62,7 @@ use wizc::native::NativeProgram;
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
+use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::vm::{self, NativeTier, Program, image};
 use wizcore::{IMPLEMENTED, Rule};
 
@@ -112,6 +114,8 @@ struct Case {
     /// What the program reads from standard input, from its `// stdin:` lines.
     stdin: Vec<u8>,
     claims: Vec<String>,
+    allow: Vec<String>,
+    world: SimulationWorld,
     project: Option<PathBuf>,
     level: Level,
     to: Option<Level>,
@@ -133,6 +137,7 @@ struct Built {
     modules: Vec<ModuleData>,
     checked: Checked,
     program: Program,
+    launch: Launch,
 }
 
 #[derive(PartialEq, Eq, Debug)]
@@ -220,7 +225,26 @@ struct Header {
     directories: BTreeSet<String>,
     stdin: Vec<u8>,
     claims: Vec<String>,
+    allow: Vec<String>,
+    world: SimulationWorld,
     to: Option<Level>,
+}
+
+/// A `// world:` line: a simulation world that holds nothing the other header lines and the case's arguments hold.
+fn simulated(json: &str) -> SimulationWorld {
+    let world =
+        SimulationWorld::from_json(json).unwrap_or_else(|error| panic!("`// world:` {error}"));
+    let rest = SimulationWorld {
+        processes: Vec::new(),
+        network: wizc::runtime::ScriptedNetwork::default(),
+        ..world.clone()
+    };
+    assert_eq!(
+        rest,
+        SimulationWorld::default(),
+        "`// world:` holds `processes` and `network` only"
+    );
+    world
 }
 
 /// A `// stdin:` line's bytes: the text after one space, with `\n`, `\r`, `\t`, `\\` and `\xNN` escapes.
@@ -265,6 +289,15 @@ fn header(source: &str) -> Header {
         let comment = comment.trim();
         if let Some(rules) = comment.strip_prefix("rules:") {
             header.claims.extend(listed(rules));
+        } else if let Some(grants) = comment.strip_prefix("allow:") {
+            header.allow.extend(listed(grants));
+        } else if let Some(world) = comment.strip_prefix("world:") {
+            assert_eq!(
+                header.world,
+                SimulationWorld::default(),
+                "one `// world:` line"
+            );
+            header.world = simulated(world.trim());
         } else if let Some(level) = comment.strip_prefix("to:") {
             header.to = Some(
                 Level::parse(level.trim())
@@ -303,6 +336,8 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         directories,
         stdin,
         claims,
+        allow,
+        world,
         to,
     } = header(&source);
     Case {
@@ -322,6 +357,8 @@ fn program_case(path: &Path, mode: Option<Mode>, golden: Golden, args: Vec<Strin
         directories,
         stdin,
         claims,
+        allow,
+        world,
         project: None,
         level: Level::CURRENT,
         to,
@@ -360,6 +397,8 @@ fn cases_of_projects(roots: Vec<PathBuf>) -> Vec<Case> {
                 directories,
                 stdin,
                 claims,
+                allow,
+                world,
                 to,
             } = header(&main);
             Case {
@@ -374,6 +413,8 @@ fn cases_of_projects(roots: Vec<PathBuf>) -> Vec<Case> {
                 directories,
                 stdin,
                 claims,
+                allow,
+                world,
                 project: Some(root),
                 level: Level::CURRENT,
                 to,
@@ -721,7 +762,9 @@ fn clones_recorded(base: &Path, clones: u64, bless: bool) -> Option<String> {
     ))
 }
 
-fn build(analysis: Analysis) -> Result<Built, String> {
+/// The program compiled, with the launch every run of it makes: what `wzi run` would authorize under the case's
+/// `// allow:` grants, open when it has none.
+fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
     let checked = analysis.checked.expect("a program that checks");
     let units: Vec<_> = analysis
         .modules
@@ -730,10 +773,19 @@ fn build(analysis: Analysis) -> Result<Built, String> {
         .collect();
     let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
     drop(units);
+    let allowance = Allowance::parse(checked.world(), &case.allow, false)
+        .map_err(|error| format!("`// allow:` {error}"))?;
+    let launch = Launch::authorize(&checked, &analysis.modules, &allowance).map_err(|refusal| {
+        format!(
+            "the launch is refused: {}",
+            refusal.withheld.explain("this program", "uses")
+        )
+    })?;
     Ok(Built {
         modules: analysis.modules,
         checked,
         program,
+        launch,
     })
 }
 
@@ -745,13 +797,15 @@ enum Engine<'program> {
     Native(&'program Program, &'program NativeProgram),
 }
 
-/// A simulated host with the case's arguments, files and input.
+/// A simulated host with the case's arguments, files, input, processes and network.
 fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
     driver.roots.insert("/".to_string());
     driver.args.clone_from(&case.args);
     driver.files.clone_from(&case.files);
     driver.directories.clone_from(&case.directories);
     driver.stdin = case.stdin.iter().copied().collect();
+    driver.scripts.clone_from(&case.world.processes);
+    driver.network.clone_from(&case.world.network);
     driver
 }
 
@@ -772,16 +826,16 @@ fn observe(built: &Built, case: &Case, engine: Engine<'_>) -> Observed {
 
 fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> Observed {
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged_for(&built.program);
+    let launch = &built.launch;
     let profile = ExecutionProfile::default();
     wizc::memory::reset_runtime_counters();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
-        Engine::Vm => vm::run_main_on(&built.checked, &units, &launch, driver, profile, None),
-        Engine::Compiled(program) => vm::run_compiled_main(program, &launch, driver, profile),
+        Engine::Vm => vm::run_main_on(&built.checked, &units, launch, driver, profile, None),
+        Engine::Compiled(program) => vm::run_compiled_main(program, launch, driver, profile),
         Engine::Native(program, native) => vm::run_main_on(
             &built.checked,
             &units,
-            &launch,
+            launch,
             driver,
             profile,
             Some(NativeTier { program, native }),
@@ -884,7 +938,7 @@ fn check_case(case: &Case, bless: bool) -> Outcome {
         return (Vec::new(), written);
     }
     let declared = tests_declared(&analysis.modules);
-    let failures = match build(analysis) {
+    let failures = match build(case, analysis) {
         Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
     };
@@ -1063,7 +1117,7 @@ fn check_project(case: &Case, root: &Path, bless: bool) -> Outcome {
         rules: BTreeSet::new(),
     };
     let declared = project_tests_declared(root, level);
-    let failures = match build(analysis) {
+    let failures = match build(case, analysis) {
         Ok(built) => execute(case, &built, declared, bless),
         Err(error) => vec![format!("does not compile: {error}")],
     };
@@ -1128,6 +1182,8 @@ fn check_fix(case: &Case, bless: bool) -> Outcome {
             directories: BTreeSet::new(),
             stdin: Vec::new(),
             claims: Vec::new(),
+            allow: Vec::new(),
+            world: SimulationWorld::default(),
             project: None,
             level: case.level,
             to: None,
@@ -1339,6 +1395,8 @@ fn check_project_migration(case: &Case, root: &Path, to: Level, bless: bool) -> 
         directories: case.directories.clone(),
         stdin: case.stdin.clone(),
         claims: Vec::new(),
+        allow: case.allow.clone(),
+        world: case.world.clone(),
         project: Some(copy.clone()),
         level: to,
         to: None,
@@ -1491,13 +1549,16 @@ fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
         )
     };
     let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
-    build(Analysis {
-        lossless: true,
-        modules,
-        checked: Some(checked),
-        found: Vec::new(),
-        rules: BTreeSet::new(),
-    })
+    build(
+        case,
+        Analysis {
+            lossless: true,
+            modules,
+            checked: Some(checked),
+            found: Vec::new(),
+            rules: BTreeSet::new(),
+        },
+    )
 }
 
 /// Every `sample`th run program and project, and `check` of each across the worker threads.

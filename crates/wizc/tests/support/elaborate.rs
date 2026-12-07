@@ -8,6 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprId, ExprKind, PatId, PatKind, StmtKind, StrPart};
+use wizc::authority::RootGrant;
 use wizc::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
 use wizc::check::world::{
     BoundWitness, Builtin, CapOp, Close, ConformanceInfo, DELEGATED, ParamSig, STD_MODULES, World,
@@ -144,10 +145,18 @@ struct Elaborator<'checked> {
     fired: BTreeSet<Rule>,
 }
 
-pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elaborated> {
+/// The program under a launch whose root is `root`; the oracle's root holds effects and no bound (`[E-ROOT]` of an open launch).
+pub(super) fn elaborate(
+    checked: &Checked,
+    modules: &[ModuleData],
+    root: &RootGrant,
+) -> Done<Elaborated> {
     let Some(main) = checked.main_entry() else {
         return outside("no main");
     };
+    if !root.bounds().is_empty() {
+        return outside("a root a scoped grant bounds");
+    }
     let world = checked.world();
     let mut elaborator = Elaborator {
         checked,
@@ -230,21 +239,10 @@ pub(super) fn elaborate(checked: &Checked, modules: &[ModuleData]) -> Done<Elabo
             parse_error,
             fs_error,
             utf8_error,
-            root: ground_effects(checked, main.function),
+            root: root.effects().iter().cloned().collect(),
         },
         fired,
     })
-}
-
-/// `[E-ROOT]`'s root of an open launch: the entry's ground effects from its static summary, as a sorted set.
-fn ground_effects(checked: &Checked, entry: FnId) -> Rc<[String]> {
-    let world = checked.world();
-    let effects: BTreeSet<String> = checked.effects().fns[entry.0 as usize]
-        .ground
-        .iter()
-        .map(|id| world.effects.path(id).to_string())
-        .collect();
-    effects.into_iter().collect()
 }
 
 /// Each module shown by a path that does not depend on the checkout, as the engines show it.

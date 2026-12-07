@@ -398,6 +398,7 @@ impl<'program> Vm<'program> {
                 cancelling: false,
                 global_cancel: false,
                 deadlocked: false,
+                stalled: false,
             })],
             task_generations: vec![0],
             free_tasks: BTreeSet::new(),

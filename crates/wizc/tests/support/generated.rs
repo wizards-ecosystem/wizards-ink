@@ -1560,7 +1560,11 @@ fn seen_on(front: &Front<'_>, native: Option<&wizc::native::NativeProgram>) -> S
 #[cfg(not(target_family = "wasm"))]
 fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let failed = |why: String| Some((Vec::new(), why, u8::MAX));
-    let elaborated = match elaborate::elaborate(front.checked, front.modules) {
+    let elaborated = match elaborate::elaborate(
+        front.checked,
+        front.modules,
+        wizc::authority::Launch::unflagged_for(front.program).root(),
+    ) {
         Ok(elaborated) => elaborated,
         Err(elaborate::Refusal::Outside(_)) => return None,
         Err(elaborate::Refusal::Stuck(why)) => {

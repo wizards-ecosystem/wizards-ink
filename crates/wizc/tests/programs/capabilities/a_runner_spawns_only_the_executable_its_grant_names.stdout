@@ -1,0 +1,2 @@
+./emit: Exited(0)
+./other refused: Denied(the capability you hold does not include process:./other; it holds process:./emit)

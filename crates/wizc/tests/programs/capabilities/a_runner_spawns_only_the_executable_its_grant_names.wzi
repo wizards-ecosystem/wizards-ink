@@ -1,0 +1,30 @@
+// run
+// rules: P-PROCESS
+// allow: io, process:./emit
+// world: {"processes": [{"exe": "./emit", "stdout": ["emitted"], "code": 0}]}
+import std.process
+
+fn command(exe: String) -> process.Command {
+    process.Command(
+        exe: exe,
+        argv: [exe],
+        cwd: ".",
+        env: [],
+        stdin: process.Stdio.Null,
+        stdout: process.Stdio.Null,
+        stderr: process.Stdio.Null,
+    )
+}
+
+fn start(runner: process.Runner, exe: String) uses io, process {
+    match process.spawn(runner, command(exe)) {
+        Ok(child) => print("{exe}: {process.wait(child).unwrap()}")
+        Err(error) => print("{exe} refused: {error}")
+    }
+}
+
+fn main(caps: Caps) uses io, process {
+    let runner = process.runner(caps)
+    start(runner, "./emit")
+    start(runner, "./other")
+}

@@ -505,12 +505,7 @@ impl Vm<'_> {
     /// older owners. `false` means the task parked.
     fn retire_unwound_scope(&mut self, scope: usize, site: Site) -> bool {
         if self.scope(scope).live > 0 {
-            let parked = if self.nothing_can_run(Some(self.current_key())) {
-                Err(self.deadlock(site))
-            } else {
-                self.park(Some(WaitReason::Scope(scope)), site)
-            };
-            match parked {
+            match self.park(Some(WaitReason::Scope(scope)), site) {
                 Ok(()) => return false,
                 // Every task is blocked, so no child retires.
                 Err(failure) => {

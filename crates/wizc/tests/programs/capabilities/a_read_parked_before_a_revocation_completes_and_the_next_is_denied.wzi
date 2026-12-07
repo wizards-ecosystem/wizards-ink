@@ -1,0 +1,31 @@
+// run
+// rules: P-NET
+// world: {"network": {"servers": [{"address": "10.0.0.5", "port": 80, "response": ["reply"], "delayMs": 50}]}}
+import std.net
+import std.time
+
+fn read_twice(socket: net.Socket) uses io {
+    var held = socket
+    match net.read(&held, 16) {
+        Ok(bytes) => print("the parked read completed with {bytes.len()} bytes")
+        Err(error) => print("the parked read failed: {error}")
+    }
+    match net.read(&held, 16) {
+        Err(net.Error.Denied(denial)) =>
+            print("the next read is denied: {denial.granted}")
+        _ => print("the next read was admitted")
+    }
+    close(held)
+}
+
+fn main(caps: Caps) uses io, net.connect, time {
+    let host = net.host(caps, "10.0.0.5").unwrap()
+    let (view, revoker) = revocable(host)
+    let socket = net.connect(view, 80).unwrap()
+    scope {
+        let _ = spawn read_twice(socket)
+        time.sleep_ms(10)
+        close(revoker)
+        print("revoked")
+    }
+}

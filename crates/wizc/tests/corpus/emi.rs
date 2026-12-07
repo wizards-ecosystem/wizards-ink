@@ -12,13 +12,16 @@ fn built_from(case: &Case, source: String) -> Result<Built, String> {
     {
         return Err("does not check".to_string());
     }
-    build(Analysis {
-        lossless: true,
-        modules,
-        checked: Some(checked),
-        found: Vec::new(),
-        rules: BTreeSet::new(),
-    })
+    build(
+        case,
+        Analysis {
+            lossless: true,
+            modules,
+            checked: Some(checked),
+            found: Vec::new(),
+            rules: BTreeSet::new(),
+        },
+    )
 }
 
 /// The statements a single-file program writes, by span, outermost first.

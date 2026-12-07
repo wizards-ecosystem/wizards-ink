@@ -10,9 +10,10 @@ use wizc::authority::Launch;
 use wizc::execution::{Budget, ExecutionProfile, FailureCause};
 use wizc::foreign::sources::{LockedComponent, Sources};
 use wizc::interp::RunOutcome;
+use wizc::native::NativeProgram;
 use wizc::project;
 use wizc::runtime::ProductionDriver;
-use wizc::vm;
+use wizc::vm::{self, NativeTier};
 
 const FORMATTER_WIT: &str = include_str!("fixtures/component/formatter.wit");
 const FORMATTER_WAT: &str = include_str!("fixtures/component/formatter.wat");
@@ -91,10 +92,11 @@ fn artifacts(files: &[(&str, &[u8])]) -> Artifacts {
 }
 
 fn run(source: &str, artifacts: &Artifacts) -> Ran {
-    run_with(source, artifacts, ExecutionProfile::default())
+    run_on(source, artifacts, false)
 }
 
-fn run_with(source: &str, artifacts: &Artifacts, profile: ExecutionProfile) -> Ran {
+/// The program on the VM, or on native code with the VM running what native code does not.
+fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
     let source = source.to_string();
     let sources = Sources {
         root: artifacts.root.clone(),
@@ -129,7 +131,20 @@ fn run_with(source: &str, artifacts: &Artifacts, profile: ExecutionProfile) -> R
         let mut printed = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
-        let outcome = vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile);
+        let tier = native.then(|| {
+            let program = vm::compile(&checked, &units).unwrap();
+            let native = NativeProgram::compile(&program).unwrap();
+            (program, native)
+        });
+        let outcome = vm::run_main_on(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            ExecutionProfile::default(),
+            tier.as_ref()
+                .map(|(program, native)| NativeTier { program, native }),
+        );
         drop(driver);
         Ran {
             stdout: String::from_utf8(printed).unwrap(),
@@ -246,6 +261,45 @@ fn main() uses io {{
             other => panic!("{call}: {other:?}"),
         }
         assert!(ran.failure().contains(shown), "{}", ran.failure());
+    }
+}
+
+#[test]
+fn a_supervised_trap_is_a_component_trap_fault_and_the_program_goes_on() {
+    let source = program(
+        r#"
+fn kind_of(fault: Fault) -> String {
+    match fault.kind() {
+        FaultKind.Panic => "panic"
+        FaultKind.ResourceLimit => "resource limit"
+        FaultKind.ComponentTrap => "component trap"
+    }
+}
+
+fn main() uses io {
+    let outcome = supervise {
+        let plugin = formatter.instantiate(log: say)
+        print(plugin.echo("inside the body"))
+        plugin.explode()
+        0
+    }
+    match outcome {
+        Ok(_) => print("no fault")
+        Err(fault) => print(kind_of(fault))
+    }
+    let plugin = formatter.instantiate(log: say)
+    print(plugin.echo("after the fault"))
+}
+"#,
+    );
+    for native in [false, true] {
+        let ran = run_on(&source, &formatter_files(), native);
+        assert_eq!(ran.outcome.failure, None, "native {native}");
+        assert_eq!(
+            ran.lines(),
+            ["inside the body", "component trap", "after the fault"],
+            "native {native}"
+        );
     }
 }
 

@@ -293,8 +293,8 @@ impl Vm<'_> {
         if !self.dirty.is_empty() {
             return Err(self.raise_boxed(site.module, site.span, CALLBACK_PARKED.to_string()));
         }
-        // A non-root task leaves the deadlock to the root's wake in `schedule`.
-        if reason.is_some() && self.current == 0 && self.nothing_can_run(None) {
+        let stalled = std::mem::take(&mut self.task_mut(self.current).stalled);
+        if reason.is_some() && stalled {
             return Err(self.deadlock(site));
         }
         let kind = match &reason {
@@ -451,7 +451,7 @@ impl Vm<'_> {
         // Nothing can run, so a wait that may end by deadlock runs again: an
         // unwinding owner's wait for its scope first, then the root's wait.
         if let Some(owner) = self.stuck_owner(None) {
-            self.abandon_wait(owner);
+            self.stall(owner);
             return self.schedule(site);
         }
         // Host operations are outstanding and none can complete: the machine is stuck.
@@ -466,8 +466,13 @@ impl Vm<'_> {
             if stuck {
                 root.deadlocked = true;
             }
-            let root = root.key;
-            if self.abandon_wait(root) {
+            let (root, deadlocked) = (root.key, root.deadlocked);
+            let woken = if deadlocked {
+                self.abandon_wait(root)
+            } else {
+                self.stall(root)
+            };
+            if woken {
                 return self.schedule(site);
             }
         }
@@ -621,6 +626,17 @@ impl Vm<'_> {
             module: body.module,
             span: body.spans.get(pc).copied().unwrap_or(body.span),
         }
+    }
+
+    /// Wakes a parked task to wait again: `[R-SCHEDULE]` chooses it, and its next `park` is the deadlock.
+    fn stall(&mut self, key: TaskKey) -> bool {
+        let woken = self.abandon_wait(key);
+        if woken {
+            self.task_by_key_mut(key)
+                .expect("the task stays live")
+                .stalled = true;
+        }
+        woken
     }
 
     fn runnable(&self) -> bool {

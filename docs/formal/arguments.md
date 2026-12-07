@@ -536,10 +536,11 @@ Each row is one clause and one channel. "Corpus" programs are under
 | T8.2 | a scoped grant bounds what the root can narrow | `capability_threats.rs` `a_scoped_grant_bounds_what_the_root_can_narrow` |
 | T8.2 | a path that leaves the directory, through `..` or a link | `capability_threats.rs` `a_path_leaving_the_root_is_denied_before_any_forbidden_read`; `host_files.rs` `files_open_read_write_lock_move_and_close_on_the_real_host` |
 | T8.2 | a host name that resolves to loopback, a literal endpoint | `host_net.rs` `a_name_that_resolves_to_loopback_is_denied_naming_the_address_and_the_literal_is_admitted`, `a_scoped_grant_admits_the_literal_endpoint_and_refuses_every_other_port_and_name` |
-| T8.2 | a runner's executable bound | none: a corpus launch carries no bound, and no host test passes `--allow process:<executable>` |
+| T8.2 | a runner's executable bound | corpus `capabilities/a_runner_spawns_only_the_executable_its_grant_names.wzi`, launched under `--allow io, process:./emit` in a world scripting `./emit`: the named executable runs and `./other` is `Denied` naming the bound |
 | T8.3 | every alias and stored callback after a revoke, none before | `capability_threats.rs` `revocation_denies_every_alias_and_stored_callback_after_it_and_not_before` |
 | T8.3 | a view of a view and a directory opened beneath it | corpus `capabilities/attenuation_only_narrows_and_revocation_reaches_every_derived_value.wzi` |
 | T8.3 | a task parked before the revoke acts after it | corpus `capabilities/a_revocation_reaches_a_task_parked_before_it.wzi` |
+| T8.3 | a driver operation parked across the revoke | corpus `capabilities/a_read_parked_before_a_revocation_completes_and_the_next_is_denied.wzi`, against a simulated peer that answers 50 ms late: the read submitted before the revoke completes with its bytes, and the next read is `Denied` |
 | T8.3 | a socket from a revoked host | `host_net.rs` `a_socket_from_a_revoked_host_refuses_every_later_operation` |
 | T8.3 | a revoker in a cancelled task closes once | `capability_threats.rs` `a_revoker_closes_once_when_its_task_is_cancelled` |
 | T8.4 | a bare capability, one in a field, one in an `Option`, a closure in a field | corpus `capabilities/a_capability_never_crosses_bare_through_a_task_or_a_channel.wzi`, `core/a_capability_crosses_into_a_task_only_inside_delegated.wzi` |
@@ -557,13 +558,10 @@ Each row is one clause and one channel. "Corpus" programs are under
 | T9 | ambient authority held by a function value a dependency returns | corpus project `fixits/ambient_in_a_returned_closure/` (`speaker()` returns a closure that prints; `ambient-across-boundary` in the dependency, the fix withheld from the importer) |
 | T9 | a component or native reach is stopped by the class its evidence names | `package_interop.rs` `each_misbehaving_request_is_stopped_by_the_class_that_owns_it_under_the_twins` |
 
-Two rows have no evidence: the runner's executable bound, which needs a bounded launch, and a
-driver operation parked across a revoke, which clause 3 says completes or is abandoned
-(`a_revocation_reaches_a_task_parked_before_it.wzi` parks on a channel, not on the driver) and
-which needs a simulated peer to park on. A corpus program launches unflagged in a world of files
-and standard input only, so neither can be one until the corpus runner carries a program's grants
-and simulated world into every launch it makes. Neither is a gap in the argument; each is a gap
-in the evidence that the implementation follows it.
+A corpus program carries its launch grants (`// allow:`) and a simulated world of processes and
+a network (`// world:`) into every launch the corpus runner makes, which is how the bounded
+runner and the parked read are rows. The oracle runs neither: it has no process or network
+primitive, and its root holds no bound.
 
 ### 1.9 What this does not cover
 
@@ -1143,10 +1141,10 @@ the rows check under FIFO and the PCT sweep under seeded schedules.
 | Map literal collision | `a_map_literal_closes_the_value_a_repeated_key_displaces` | the displaced value is closed before the map is delivered, the kept values as the loop consumes them |
 | Join after the scope exits | `a_join_after_its_scope_exits_closes_nothing` (`check-fail`) | for a linear result the path is unreachable: the callback that would keep the handle captures a linear value (`resource-captured`) |
 | A `transfer yes` binding handle | `a_binding_handle_crosses_tasks_only_with_transfer_yes` (`check-fail`) | a handle whose clause ends `transfer yes` moves into a task and through a channel; a task-bound handle is refused (`resource-captured`). The corpus loads no native library, so this row is the static half; the run half is not covered |
-| A component's instance and resources | `a_component_instance_or_resource_never_crosses_a_task` (`check-fail`) | an instance, a resource passed to a spawned call and a resource captured by a spawn are each refused (`resource-captured`): they stay on the task that made them, so no handoff exists to be atomic. The corpus instantiates no component, so this row is static |
+| A component's instance and resources | `a_component_instance_or_resource_never_crosses_a_task` (`check-fail`) | an instance, a resource passed to a spawned call and a resource captured by a spawn are each refused (`resource-captured`): they stay on the task that made them, so no handoff exists to be atomic and no run can move one. `component.rs` `a_supervised_trap_is_a_component_trap_fault_and_the_program_goes_on` runs an instance made inside a supervised body, a task, where it is used and ends |
 | Delegated capabilities | `a_delegated_capability_moves_through_every_handoff` | a `Delegated<io.Console>` moves through a channel, out of a task as its result and into a task blocked when a sibling fails; each is used only by the side that holds it, and one left in a queue has nothing to close |
 | Supervisor failure | `a_supervised_failure_leaves_each_handoff_with_one_owner` | when a supervised domain fails, a value the body received closes once in the body, a task of the body blocked in a send closes its value, a value the body queued stays with the channel and the supervisor's task takes it, and a value queued before the domain closes at its binding's end |
-| A native resource moving between tasks | none: the corpus loads no library, and no program in the tree gives a handle-returning binding function a twin, so no run moves a native handle | `[R-SEND]` and `[R-SPAWN]` move it as any resource |
+| A native resource moving between tasks | none. The corpus loads no library, and a twin cannot answer a handle-returning function: a twin's function must return the binding's resource type, which only the binding's module may construct (`sealed-representation` for a `pub binding`, a private type otherwise). A run needs the twin rule to change so that a handle-returning twin function returns the raw handle, as the library does, and the wrapper makes the resource from it | `[R-SEND]` and `[R-SPAWN]` move it as any resource |
 
 ## Law 4: supervision and quiescence
 
@@ -1324,9 +1322,7 @@ finished. What remains on T10's list is a channel queue slot and the roots of ta
 - Liveness. A body that never finishes, or a close that blocks forever, leaves `supervise`
   without a value; T6, which is `specified`, bounds only scheduling under FIFO. Core has no
   restart window or backoff.
-- A native crash, which ends the process outside the relation (P2 of law 1); `supervise`
-  contains a component trap, which `[P-COMPONENT]` makes a Core signal, but no corpus program
-  instantiates a component under `supervise`.
+- A native crash, which ends the process outside the relation (P2 of law 1).
 - What a `Fault` renders: that `report` reads as the root's rendering of the same failure is
   spec/07's, and its redaction is `[P-SECRET]`'s; neither is argued here.
 - Which enclosing scope receives a stranded task matters to T11's exception, not to T7.
@@ -1356,7 +1352,7 @@ named) or a Rust test named by file and function.
 | Termination inside a body | `an_exit_inside_a_supervised_body_is_not_a_fault` | the body's and then `main`'s owners close, and the process ends with the requested code |
 | No catch outside `supervise` | `supervise.rs` `a_plugin_that_panics_is_contained`, `a_supervised_body_closes_the_resource_it_took` | each program's twin without `supervise` ends with code 1 at the first failure |
 | A capability in a supervised body | `capability_threats.rs` `a_supervised_body_follows_the_crossing_rule` | the crossing rule of T8 holds for the body |
-| A component trap under `supervise` | none: no corpus program instantiates a component, and `component.rs` traps only unsupervised | `Err` with kind `ComponentTrap` |
+| A component trap under `supervise` | `component.rs` `a_supervised_trap_is_a_component_trap_fault_and_the_program_goes_on`, on the VM and on native code | `Err` with kind `ComponentTrap`, and the program goes on to a fresh instance |
 
 ## T1: type soundness
 

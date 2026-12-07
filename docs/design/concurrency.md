@@ -316,8 +316,10 @@ only at actor-state and expert-cell construction and never by ordinary values, m
 resources or messages; sharing, that the expert module's cells define atomic update,
 rollback or poison with no partial mutation exposed; and memory order, that the park,
 steal and resume handoff carries the happens-before edge the non-atomic counts rely on
-and the allocator's cross-thread free is delayed accordingly. T5 is then re-argued on that
-premise ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)),
+and the allocator's cross-thread free is delayed accordingly. The argued case for T5 also
+needs three runtime rules stated: the memory model of a count update and of the handoff
+step, naming each atomic and fence; a migrating task's roots move with it whole; and no task
+runs on two threads at once. T5 is then re-argued on that premise ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)),
 with DRF-à-la-Mode as a template whose own premises are recorded beside it
 ([formal.md](formal.md)); until then T5 stays `specified`. These stay distinct throughout:
 the single-threaded production scheduler, the schedule determinism it happens to give,

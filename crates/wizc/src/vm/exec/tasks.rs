@@ -157,6 +157,8 @@ pub(super) struct Task {
     pub(super) global_cancel: bool,
     /// A deadlock woke it from a scope-failure wait; it takes the deadlock on resuming.
     pub(super) deadlocked: bool,
+    /// Nothing could run, so `schedule` woke it to wait again, which `[R-DEADLOCK]` ends at `park`.
+    pub(super) stalled: bool,
 }
 
 pub(super) struct PreparedTask {
@@ -449,6 +451,7 @@ impl Vm<'_> {
             cancelling: false,
             global_cancel: false,
             deadlocked: false,
+            stalled: false,
         });
         let entry = self.scope_mut(scope);
         entry.keep_result(ScopeResult { handle, linear });

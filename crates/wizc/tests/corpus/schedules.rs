@@ -27,13 +27,12 @@ struct Run {
 
 fn scheduled(built: &Built, case: &Case, driver: SimulationDriver) -> Run {
     let mut driver = host(case, driver);
-    let launch = Launch::unflagged_for(&built.program);
     wizc::memory::reset_runtime_counters();
     let before = wizc::memory::runtime_counters().live;
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         vm::run_compiled_main(
             &built.program,
-            &launch,
+            &built.launch,
             &mut driver,
             ExecutionProfile::default(),
         )

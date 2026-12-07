@@ -1,0 +1,3 @@
+revoked
+the parked read completed with 5 bytes
+the next read is denied: nothing: it was revoked
