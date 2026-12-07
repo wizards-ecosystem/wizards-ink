@@ -3,4 +3,4 @@ channel = "1.97.1"
 profile = "minimal"
 # Clippy's thread-local lint on windows-gnu fires only when it can read the standard library source.
 components = ["rustfmt", "clippy", "rust-src"]
-targets = ["x86_64-unknown-none", "wasm32-unknown-unknown"]
+targets = ["x86_64-unknown-none", "wasm32-unknown-unknown", "x86_64-pc-windows-msvc"]

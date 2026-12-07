@@ -1,6 +1,7 @@
 // A commit never moves or removes an original before its replacement is durably in place: an edited file is replaced
 // by one atomic rename of a synced staged copy, its original kept under a second hard link until every file is in,
-// and a renamed file is never open, because WSL's drvfs cannot reopen an open file under its new name.
+// a name is reused only while it still names the file claimed under it, and a renamed file is never open, because
+// WSL's drvfs cannot reopen an open file under its new name.
 use std::path::{Path, PathBuf};
 
 use wizc::diagnostics::io_reason;
@@ -123,8 +124,7 @@ pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<(), Failure> {
     let staged = stage(path, contents, None).map_err(|error| write_failure(path, &error, &[]))?;
     let installed = parent
         .verify()
-        .and_then(|()| std::fs::hard_link(&staged, path))
-        .and_then(|()| require_file(path, contents, "published file"));
+        .and_then(|()| std::fs::hard_link(&staged, path));
     let mut leftovers = Vec::new();
     remove_transaction_file(&staged, &mut leftovers);
     if let Err(error) = installed {
@@ -183,6 +183,9 @@ pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
         let item = prepare(change, &mut staged)?;
         staged.push(item);
     }
+    for index in 0..staged.len() {
+        link_backup(&mut staged, index)?;
+    }
     let parents = parent_directories(changes);
     if let Err(error) = sync_all_parents(&parents) {
         let path = &changes[0].new_path;
@@ -190,7 +193,12 @@ pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     }
     for index in 0..staged.len() {
         let path = &staged[index].change.new_path;
-        if let Err(error) = fault(index).and_then(|()| install(&mut staged[index])) {
+        match still_claimed(index, &staged[index]) {
+            Ok(true) => {}
+            Ok(false) => return Err(stale(&mut staged, path)),
+            Err(error) => return Err(roll_back_commit(&mut staged, path, &error)),
+        }
+        if let Err(error) = install(&mut staged[index]) {
             return Err(roll_back_commit(&mut staged, path, &error));
         }
     }
@@ -243,8 +251,7 @@ fn validate_destinations(changes: &[CommitChange]) -> Result<(), (PathBuf, std::
     Ok(())
 }
 
-// Claims the source, writes and syncs the new bytes beside the destination, and links a second name to whatever the
-// destination holds now; nothing the user sees has changed yet.
+// Claims the source and writes and syncs the new bytes beside the destination; nothing the user sees has changed yet.
 fn prepare<'change>(
     change: &'change CommitChange,
     staged: &mut [StagedChange<'change>],
@@ -257,18 +264,11 @@ fn prepare<'change>(
         backup: None,
         installed: false,
     };
-    let prepared = stage(&change.new_path, &change.source, Some(permissions))
-        .and_then(|staged_path| {
+    match stage(&change.new_path, &change.source, Some(permissions)) {
+        Ok(staged_path) => {
             item.staged = Some(staged_path);
-            match std::fs::symlink_metadata(&change.new_path) {
-                Ok(_) => link_sibling(&change.new_path, "rollback").map(Some),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error),
-            }
-        })
-        .map(|backup| item.backup = backup);
-    match prepared {
-        Ok(()) => Ok(item),
+            Ok(item)
+        }
         Err(error) => {
             let mut rollback = rollback_changes(staged);
             rollback.extend(discard(&mut item));
@@ -277,14 +277,49 @@ fn prepare<'change>(
     }
 }
 
+// A destination that an edit's source occupies gets a second name, which must hold the file claimed there.
+fn link_backup(staged: &mut [StagedChange<'_>], index: usize) -> Result<(), Failure> {
+    let change = staged[index].change;
+    let path = &change.new_path;
+    let Some(occupant) = staged
+        .iter()
+        .position(|item| same_file_path(&item.change.old_path, path))
+    else {
+        return Ok(());
+    };
+    let backup = match link_sibling(path, "rollback") {
+        Ok(backup) => backup,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(stale(staged, path));
+        }
+        Err(error) => return Err(roll_back_commit(staged, path, &error)),
+    };
+    let held = names(&backup, &staged[occupant].source);
+    staged[index].backup = Some(backup);
+    match held {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(stale(staged, path)),
+        Err(error) => Err(roll_back_commit(staged, path, &error)),
+    }
+}
+
+// The source still holds the planned bytes, and the destination still names the file its backup holds.
+fn still_claimed(index: usize, item: &StagedChange<'_>) -> std::io::Result<bool> {
+    before_install(index, &item.change.new_path)?;
+    if !exact_contents(item.source.as_file(), &item.change.original)? {
+        return Ok(false);
+    }
+    match &item.backup {
+        Some(backup) => names(
+            &item.change.new_path,
+            &same_file::Handle::from_path(backup)?,
+        ),
+        None => Ok(true),
+    }
+}
+
 // The destination becomes the staged file in one step: a rename over an existing file, a link to a new one.
 fn install(item: &mut StagedChange<'_>) -> std::io::Result<()> {
-    if !exact_contents(item.source.as_file(), &item.change.original)? {
-        return Err(wizc::diagnostics::raised(
-            std::io::ErrorKind::InvalidData,
-            "the source changed while edits were being prepared",
-        ));
-    }
     let staged = item
         .staged
         .clone()
@@ -299,17 +334,30 @@ fn install(item: &mut StagedChange<'_>) -> std::io::Result<()> {
     }
     item.staged = None;
     item.installed = true;
-    require_file(new_path, &item.change.source, "installed file")
+    Ok(())
 }
 
-// Every file is in and synced: a moved file's old name goes, then the transaction's second names.
+// Every file is in and synced: a moved file's old name goes once each still names its claimed file, then the
+// transaction's second names.
 fn finish(staged: &mut [StagedChange<'_>], parents: &[PathBuf]) -> Result<(), Failure> {
+    for index in 0..staged.len() {
+        let change = staged[index].change;
+        if !retires(staged, change) {
+            continue;
+        }
+        match names(&change.old_path, &staged[index].source) {
+            Ok(true) => {}
+            Ok(false) => return Err(stale(staged, &change.old_path)),
+            Err(error) => return Err(roll_back_commit(staged, &change.old_path, &error)),
+        }
+    }
     let mut leftovers = Vec::new();
-    for change in staged.iter().map(|item| item.change) {
-        let replaced = staged
-            .iter()
-            .any(|other| same_file_path(&other.change.new_path, &change.old_path));
-        if !replaced && let Err(error) = std::fs::remove_file(&change.old_path) {
+    let retired = staged
+        .iter()
+        .map(|item| item.change)
+        .filter(|change| retires(staged, change));
+    for change in retired {
+        if let Err(error) = std::fs::remove_file(&change.old_path) {
             leftovers.push(format!(
                 "retain {}: {}",
                 change.old_path.display(),
@@ -349,28 +397,24 @@ fn rollback_changes(staged: &mut [StagedChange<'_>]) -> Vec<String> {
 
 fn discard(item: &mut StagedChange<'_>) -> Vec<String> {
     let mut failures = Vec::new();
-    let new_path = &item.change.new_path;
-    if item.installed {
-        match &item.backup {
-            Some(backup) => match std::fs::rename(backup, new_path) {
-                Ok(()) => item.backup = None,
-                Err(error) => failures.push(format!(
-                    "restore {}: {}; the original is retained at {}",
-                    new_path.display(),
-                    io_reason(&error),
-                    backup.display()
-                )),
-            },
-            None => match std::fs::remove_file(new_path) {
-                Ok(()) => {}
-                Err(error) => failures.push(format!(
-                    "withdraw {}: {}",
-                    new_path.display(),
-                    io_reason(&error)
-                )),
-            },
+    let change = item.change;
+    let new_path = &change.new_path;
+    if std::mem::take(&mut item.installed) {
+        let restored = withdraw(change, item.backup.as_deref());
+        match (restored, item.backup.take()) {
+            (Ok(()), _) => {}
+            (Err(error), Some(backup)) => failures.push(format!(
+                "restore {}: {}; the original is retained at {}",
+                new_path.display(),
+                io_reason(&error),
+                backup.display()
+            )),
+            (Err(error), None) => failures.push(format!(
+                "withdraw {}: {}",
+                new_path.display(),
+                io_reason(&error)
+            )),
         }
-        item.installed = false;
     }
     if let Some(staged) = item.staged.take() {
         remove_transaction_file(&staged, &mut failures);
@@ -379,6 +423,15 @@ fn discard(item: &mut StagedChange<'_>) -> Vec<String> {
         remove_transaction_file(&backup, &mut failures);
     }
     failures
+}
+
+// Only what this commit installed is put back: a destination someone has since replaced is left as it is.
+fn withdraw(change: &CommitChange, backup: Option<&Path>) -> std::io::Result<()> {
+    require_file(&change.new_path, &change.source, "installed file")?;
+    match backup {
+        Some(backup) => std::fs::rename(backup, &change.new_path),
+        None => std::fs::remove_file(&change.new_path),
+    }
 }
 
 fn roll_back_commit(
@@ -417,6 +470,15 @@ fn roll_back_refused(
             rollback_summary(&rollback)
         ),
     }
+}
+
+fn stale(staged: &mut [StagedChange<'_>], path: &Path) -> Failure {
+    roll_back_refused(
+        staged,
+        "stale-source",
+        path,
+        "changed while edits were being prepared",
+    )
 }
 
 fn rollback_summary(failures: &[String]) -> String {
@@ -489,14 +551,25 @@ fn claim_source(
     }
     match exact_contents(source.as_file(), &change.original) {
         Ok(true) => Ok((source, permissions)),
-        Ok(false) => Err(roll_back_refused(
-            staged,
-            "stale-source",
-            path,
-            "changed while edits were being prepared",
-        )),
+        Ok(false) => Err(stale(staged, path)),
         Err(error) => Err(roll_back_commit(staged, path, &error)),
     }
+}
+
+// Whether `path` names the file `held` is open on; a missing path names nothing.
+fn names(path: &Path, held: &same_file::Handle) -> std::io::Result<bool> {
+    match same_file::Handle::from_path(path) {
+        Ok(current) => Ok(current == *held),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+// A moved file's old name goes at the end, unless another edit's destination took it.
+fn retires(staged: &[StagedChange<'_>], change: &CommitChange) -> bool {
+    !staged
+        .iter()
+        .any(|other| same_file_path(&other.change.new_path, &change.old_path))
 }
 
 // The staged file is written, synced and closed before anything renames or links it.
@@ -518,10 +591,18 @@ fn stage(
     drop(file);
     match written.and_then(|()| require_file(&staged, bytes, "staged file")) {
         Ok(()) => Ok(staged),
-        Err(error) => {
-            let _ = std::fs::remove_file(&staged);
-            Err(error)
-        }
+        Err(error) => match std::fs::remove_file(&staged) {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(wizc::diagnostics::raised(
+                error.kind(),
+                format!(
+                    "{}; cleanup retained {}: {}",
+                    io_reason(&error),
+                    staged.display(),
+                    io_reason(&cleanup)
+                ),
+            )),
+        },
     }
 }
 
@@ -664,21 +745,18 @@ pub(super) fn exact_contents(file: &std::fs::File, expected: &[u8]) -> std::io::
 #[cfg(not(test))]
 #[expect(
     clippy::unnecessary_wraps,
-    reason = "the test build injects a fault here"
+    reason = "the test build acts on the destination here"
 )]
-fn fault(_index: usize) -> std::io::Result<()> {
+fn before_install(_index: usize, _path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
 #[cfg(test)]
-fn fault(index: usize) -> std::io::Result<()> {
-    if tests::FAIL_INSTALL.get() == Some(index) {
-        return Err(wizc::diagnostics::raised(
-            std::io::ErrorKind::Other,
-            "a fault injected before this file was installed",
-        ));
+fn before_install(index: usize, path: &Path) -> std::io::Result<()> {
+    match tests::BEFORE_INSTALL.get() {
+        Some((at, act)) if at == index => act(path),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -688,8 +766,24 @@ mod tests {
 
     use super::{CommitChange, Failure, commit_changes};
 
+    type Act = fn(&Path) -> std::io::Result<()>;
+
     thread_local! {
-        pub(super) static FAIL_INSTALL: Cell<Option<usize>> = const { Cell::new(None) };
+        pub(super) static BEFORE_INSTALL: Cell<Option<(usize, Act)>> = const { Cell::new(None) };
+    }
+
+    fn fail(_: &Path) -> std::io::Result<()> {
+        Err(wizc::diagnostics::raised(
+            std::io::ErrorKind::Other,
+            "a fault injected before this file was installed",
+        ))
+    }
+
+    // An editor's save: a new file renamed over the old one.
+    fn save_by_rename(path: &Path) -> std::io::Result<()> {
+        let saved = path.with_extension("saved");
+        std::fs::write(&saved, b"saved by an editor\n")?;
+        std::fs::rename(&saved, path)
     }
 
     fn listing(dir: &Path) -> Vec<std::ffi::OsString> {
@@ -730,9 +824,9 @@ mod tests {
             .collect();
 
         for failing in 0..changes.len() {
-            FAIL_INSTALL.set(Some(failing));
+            BEFORE_INSTALL.set(Some((failing, fail)));
             let failed = commit_changes(&changes);
-            FAIL_INSTALL.set(None);
+            BEFORE_INSTALL.set(None);
             let Err(Failure::Message { code, message }) = failed else {
                 panic!("the injected fault did not fail the commit");
             };
@@ -746,6 +840,23 @@ mod tests {
             }
             assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
         }
+
+        BEFORE_INSTALL.set(Some((1, save_by_rename)));
+        let refused = commit_changes(&changes);
+        BEFORE_INSTALL.set(None);
+        let Err(Failure::Message { code, message }) = refused else {
+            panic!("the commit overwrote a save renamed over its source");
+        };
+        assert_eq!(code, "stale-source");
+        assert!(
+            message.contains("original files were restored"),
+            "{message}"
+        );
+        assert_eq!(std::fs::read(&files[0]).unwrap(), originals[0]);
+        assert_eq!(std::fs::read(&files[1]).unwrap(), b"saved by an editor\n");
+        assert_eq!([listing(&dirs[0]), listing(&dirs[1])], listed);
+        std::fs::write(&files[1], &originals[1]).unwrap();
+
         assert!(commit_changes(&changes).is_ok());
         for (file, change) in files.iter().zip(&changes) {
             assert_eq!(std::fs::read(file).unwrap(), change.source);

@@ -186,6 +186,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
     ),
     "portable-runtime": (
         ("cargo", "check", "-p", "wizrt", "-p", "wizrt-target-witness", "--target", "x86_64-unknown-none", "--locked"),
+        ("cargo", "check", "--workspace", "--target", "x86_64-pc-windows-msvc", "--locked"),
     ),
     "seam": ((sys.executable, "scripts/os_handoff_gate.py"),),
     "corpus": (RELEASE_WZI, examples_check, reproducible_artifact),

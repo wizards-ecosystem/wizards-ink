@@ -109,12 +109,17 @@ mod os {
 
 #[cfg(windows)]
 mod os {
-    use std::ffi::{CStr, c_void};
-    use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::ffi::{CStr, OsString, c_void};
+    use std::fs::File;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::os::windows::io::AsRawHandle;
+    use std::path::{Path, PathBuf};
     use std::ptr;
 
     use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_NAME_NORMALIZED, GetFinalPathNameByHandleW,
+    };
     use windows_sys::Win32::System::LibraryLoader::{
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
@@ -160,11 +165,65 @@ mod os {
         let found = unsafe { GetModuleHandleExW(flags, address.cast(), &raw mut holder) };
         found != 0 && holder == handle
     }
+
+    /// The name the file system holds for an open file, every junction and symbolic link on the way resolved.
+    pub(super) fn real_path(file: &File) -> std::io::Result<PathBuf> {
+        let mut units = vec![0; 512];
+        loop {
+            let capacity = u32::try_from(units.len()).unwrap_or(u32::MAX);
+            // SAFETY: host-loader: the handle is open and `units` has at least `capacity` writable units.
+            let count = unsafe {
+                GetFinalPathNameByHandleW(
+                    file.as_raw_handle(),
+                    units.as_mut_ptr(),
+                    capacity,
+                    FILE_NAME_NORMALIZED,
+                )
+            } as usize;
+            if count == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if count < units.len() {
+                units.truncate(count);
+                return Ok(PathBuf::from(OsString::from_wide(&units)));
+            }
+            units.resize(count + 1, 0);
+        }
+    }
+}
+
+/// Where the file system holds `file`, opened at `relative` under `root`, unless it holds it at exactly that
+/// spelling: any other path may pass through a junction or symbolic link, which could be retargeted before Windows
+/// loads the library by its path. The comparison is exact because a directory can be case-sensitive, where a
+/// differently cased name is another entry. The place is given under the root when it lies there.
+#[cfg(windows)]
+pub fn redirected(
+    root: &Path,
+    relative: &Path,
+    file: &File,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+    let root = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(root)?;
+    let root = os::real_path(&root)?;
+    let real = os::real_path(file)?;
+    let mut expected = root.clone();
+    expected.extend(relative.components());
+    if real == expected {
+        return Ok(None);
+    }
+    Ok(Some(match real.strip_prefix(&root) {
+        Ok(inside) => inside.to_path_buf(),
+        Err(_) => real,
+    }))
 }
 
 /// Loads `bytes`, the verified contents of the library `file` is open on at `path`.
 /// On Unix the loader maps a private copy of exactly those bytes, sealed on Linux; Windows loads
-/// the path while `file` denies writers and deleters.
+/// the path, which `redirected` found reaches `file` directly, while `file` denies writers and deleters.
 pub fn open_verified(bytes: &[u8], file: File, path: &Path) -> Result<Library, String> {
     #[cfg(target_os = "linux")]
     {

@@ -241,9 +241,13 @@ plugins, and `supervise`.
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
   `noexec` temporary directory refuses the load. Windows loads the verified path while the open file
-  denies writers and deleters; it has no load from a handle, so a swap of a parent directory between
-  the check and the load is excluded only by NTFS refusing to rename a directory that holds an open
-  file, which no test exercises.
+  denies writers and deleters; it has no load from a handle, so it refuses a library whose real path,
+  as the open file reports it, is not the locked path under the project's real root, spelled exactly,
+  which rules out a junction or symbolic link inside the project. A lock path that differs from the
+  disk's spelling only in letter case or by a short 8.3 name is refused too, and the refusal names the
+  disk's spelling. A swap of a real parent directory between the check
+  and the load is then excluded only by NTFS refusing to rename a directory that holds an open file
+  (`assumed`; no test exercises it). A junction above the project root is outside the check.
 - The Wizzy compiler in `compiler/` does not yet refuse a symlink inside a path dependency, as stage 0
   does with `symlink-in-package`: `std.fs` cannot see an entry's own kind, since `fs.stat` follows a link,
   so a link in a dependency's tree is read and hashed as its target.

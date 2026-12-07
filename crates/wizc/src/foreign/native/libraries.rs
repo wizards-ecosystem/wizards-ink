@@ -106,6 +106,8 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
         )
     };
     let mut file = open_exclusive(&path).map_err(unreadable)?;
+    #[cfg(windows)]
+    reached_directly(sources, locked, &file, &triple, &unreadable)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(unreadable)?;
     let found = crate::sha256::sha256(&bytes);
@@ -162,6 +164,28 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
         functions,
         cleanups,
     })
+}
+
+#[cfg(windows)]
+fn reached_directly(
+    sources: &Sources,
+    locked: &LockedLibrary,
+    file: &File,
+    triple: &str,
+    unreadable: impl Fn(std::io::Error) -> Refusal,
+) -> Result<(), Refusal> {
+    match load::redirected(&sources.root, &locked.path, file).map_err(unreadable)? {
+        None => Ok(()),
+        Some(real) => Err(Refusal {
+            code: "native-library-invalid",
+            message: format!(
+                "`{}` ({triple}) is locked at `{}`, but the file system holds that file at `{}`: Windows loads a library by its path, so the lock spells the path as the file system does, through no junction or symbolic link",
+                locked.library,
+                locked.path.display(),
+                real.display()
+            ),
+        }),
+    }
 }
 
 /// The file, held open; only Windows also denies writers and deleters while it is held.
