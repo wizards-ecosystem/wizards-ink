@@ -3,15 +3,17 @@ use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::check::types::EnumId;
 use crate::interp::heap::{
-    BLOCK_COUNT_MASK, BLOCK_FIELDS, BLOCK_ID, BLOCK_IMMORTAL, BLOCK_LEN, BLOCK_VARIANT, BLOCK_WORD,
+    BLOCK_COUNT_MASK, BLOCK_FIELDS, BLOCK_ID, BLOCK_IMMORTAL, BLOCK_LEN, BLOCK_REACH_MASK,
+    BLOCK_VARIANT, BLOCK_WORD,
 };
 use crate::interp::value::{Block, VALUE_PAYLOAD, VALUE_SIZE, value_kind};
 use crate::native::aggregates::Shape;
+use crate::native::calls::emit_tag_in;
 use crate::native::dataflow::unique_reaching_assignment;
 use crate::native::guarded_returns::DirectPredicate;
 use crate::native::preparation::scalar_kind_at;
 use crate::native::state::{STATE_RELEASES, STATE_RETAINS};
-use crate::native::{SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, ScalarType};
+use crate::native::{OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, ScalarType};
 use crate::vm::code::{Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::{
@@ -125,7 +127,7 @@ pub(super) fn emit_block_field_load(
         };
         (value, scalar)
     });
-    emit_release_held_block(builder, context, dst);
+    emit_release_held(builder, context, pc, dst);
     match (scalar, field_block) {
         (Some((value, scalar)), _) => store_reg(builder, regs, dst, value, scalar),
         (None, Some(field_block)) => {
@@ -138,25 +140,41 @@ pub(super) fn emit_block_field_load(
     emit_field_slow_path(builder, context, (pc, dst, src, path, mode), slow, joined);
 }
 
-/// The count a register's owned block holds, given back before the register is overwritten,
-/// as the VM drops a slot's old value.
-pub(super) fn emit_release_held_block(
+/// What a register owns, given back before the register is overwritten, as the VM drops a
+/// slot's old value.
+pub(super) fn emit_release_held(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
+    pc: usize,
     reg: Reg,
 ) {
     let regs = context.regs;
     let tag = regs.tag(builder, reg);
-    let owned = builder
+    let owned_block = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_OBJECT);
-    let release = builder.create_block();
+    let owned = emit_tag_in(builder, tag, &OWNED_TAGS);
+    let block = builder.create_block();
+    let other = builder.create_block();
+    let object = builder.create_block();
     let released = builder.create_block();
-    builder.ins().brif(owned, release, &[], released, &[]);
-    builder.switch_to_block(release);
-    let block = regs.value(builder, reg);
-    emit_block_release(builder, context, block);
+    builder.ins().brif(owned_block, block, &[], other, &[]);
+    builder.switch_to_block(block);
+    let pointer = regs.value(builder, reg);
+    emit_block_release(builder, context, pointer);
     regs.clear(builder, reg);
+    builder.ins().jump(released, &[]);
+    builder.switch_to_block(other);
+    builder.ins().brif(owned, object, &[], released, &[]);
+    builder.switch_to_block(object);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[reg],
+        context.helpers.release,
+        &[i64::from(reg)],
+    );
     builder.ins().jump(released, &[]);
     builder.switch_to_block(released);
 }
@@ -190,7 +208,8 @@ fn emit_expected_kind(builder: &mut FunctionBuilder<'_>, kind: Value, scalar: Op
     builder.ins().bor(structure, enumeration)
 }
 
-/// A move out of a block nothing else holds leaves `Unit` in the field; a shared one is copied.
+/// A move out of a block nothing else holds leaves `Unit` in the field and forgets the block's
+/// cached reach, as `make_mut` does; a shared one is copied.
 fn emit_block_take(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -213,6 +232,10 @@ fn emit_block_take(
     builder
         .ins()
         .store(MemFlagsData::trusted(), unit, block, at);
+    let forgotten = builder.ins().band_imm_u(word, !BLOCK_REACH_MASK);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), forgotten, block, BLOCK_WORD);
     builder.ins().jump(taken, &[]);
 
     builder.switch_to_block(share);

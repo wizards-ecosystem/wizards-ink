@@ -453,9 +453,11 @@ impl Reader<'_> {
         Ok(count)
     }
 
+    /// Reserves no more memory than the bytes that remain; a count that overstates them grows as it decodes.
     fn seq<T>(&mut self, least: usize, mut each: impl FnMut(&mut Self) -> Read<T>) -> Read<Vec<T>> {
         let count = self.count(least)?;
-        let mut items = Vec::with_capacity(count);
+        let remaining = self.bytes.len() - self.at;
+        let mut items = Vec::with_capacity(count.min(remaining / size_of::<T>().max(1)));
         for _ in 0..count {
             items.push(each(self)?);
         }

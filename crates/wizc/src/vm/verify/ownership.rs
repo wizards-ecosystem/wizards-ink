@@ -23,6 +23,7 @@ const HELD: &str = "every exit releases each copyable binding held to its block'
 const ORDER: &str = "every exit releases its block's owners in the one declared order";
 const LEAVES: &str = "a held binding leaves its register only by its cleanup or its release";
 const SEARCH: &str = "a cleanup searches every owner whose type can hold a resource";
+const LOOK: &str = "a cleanup searches no owner whose type cannot hold a resource";
 
 #[derive(Clone, PartialEq, Eq)]
 struct Hole {
@@ -515,6 +516,10 @@ impl State {
             site.require(
                 drop.holds_resource || payload.is_some_and(|value| value.class != Class::Resource),
                 SEARCH,
+            )?;
+            site.require(
+                !drop.holds_resource || payload.is_some_and(|value| value.class == Class::Resource),
+                LOOK,
             )?;
             let fields = moved_fields(payload.expect("checked claimed owner"));
             let mut claimed = drop.moved.clone();

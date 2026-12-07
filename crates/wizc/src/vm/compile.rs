@@ -55,8 +55,6 @@ struct FrameBuilder {
     /// Linear captures of a spawned body and the slots they move into first.
     entry_captures: Vec<(u32, u32)>,
     slot_ownership: Vec<OwnershipClass>,
-    /// Per slot, whether its type can hold a resource.
-    slot_resources: Vec<bool>,
     /// A function's first dictionary register; a closure carries its dictionaries as first captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,

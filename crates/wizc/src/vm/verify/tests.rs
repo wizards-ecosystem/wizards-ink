@@ -297,7 +297,7 @@ type Change = fn(&mut Program);
 fn malformed_images() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
     const DICTIONARY: Option<&str> = Some("invalid WIR dictionary for a bound call");
     const SUPERVISE: Option<&str> = Some("invalid WIR operand for `supervise`");
-    let changes: [(&str, &str, Change, Option<&str>); 10] = [
+    let changes: [(&str, &str, Change, Option<&str>); 12] = [
         (
             "bound_conformance_negative",
             BOUND,
@@ -343,6 +343,13 @@ fn malformed_images() -> Vec<(&'static str, Vec<u8>, Option<&'static str>)> {
         ),
         ("supervise_closure_int", SUPERVISED, closure_int, None),
         ("cleanup_skips_a_resource", RESOURCE, skip_resources, None),
+        (
+            "main_passes_caps_to_no_parameter",
+            RESOURCE,
+            |program| program.main.as_mut().unwrap().abi = MainAbi::RootCaps,
+            None,
+        ),
+        ("close_takes_no_parameter", RESOURCE, close_main, None),
     ];
     changes
         .into_iter()
@@ -497,6 +504,15 @@ fn skip_resources(program: &mut Program) {
         .flat_map(|plan| &mut plan.entries)
     {
         drop.holds_resource = false;
+    }
+}
+
+fn close_main(program: &mut Program) {
+    let main = program.main.unwrap().function;
+    for info in &mut program.world.structs {
+        if let Some(Close::Fn(_)) = info.close {
+            info.close = Some(Close::Fn(main));
+        }
     }
 }
 

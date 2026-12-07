@@ -25,6 +25,7 @@ ENV = {
     "CARGO_INCREMENTAL": "0",
     "CARGO_NET_OFFLINE": "true",
     "CARGO_TARGET_DIR": str(BUILD),
+    "RUSTC_WRAPPER": str(ROOT / "scripts" / "fuzz_rustc.py"),
 }
 
 
@@ -86,7 +87,7 @@ def fuzz_target(target, seconds):
     staged = root / "input"
     afl_out = root / "afl-output"
     staged.mkdir(parents=True)
-    binary = BUILD / "debug" / target
+    binary = BUILD / "fuzz" / target
     for name, path in seeds(target):
         shutil.copyfile(path, staged / name)
     if not any(staged.iterdir()):
@@ -150,7 +151,7 @@ def main():
         "tools": {"cargo_afl": version("cargo", "afl", "--version"), "rustc": version("rustc", "--version")},
         "targets": {},
     }
-    build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked"]
+    build = ["cargo", "afl", "build", "--manifest-path", str(MANIFEST), "--locked", "--profile", "fuzz"]
     for target in chosen:
         build += ["--bin", target]
     reason = run(build, OUT / "build.log", BUILD_SECONDS)

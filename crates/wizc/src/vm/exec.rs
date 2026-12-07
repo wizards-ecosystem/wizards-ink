@@ -38,7 +38,8 @@ use crate::interp::{Panic, StackEntry};
 use crate::runtime::RuntimeDriver;
 use crate::span::Span;
 use crate::vm::code::{
-    BodyId, Callee, CleanupDrop, Op, PlanKind, Program, Proj, Reg, Root, Writeback,
+    BodyId, Callee, CleanupDrop, Op, OwnershipClass, ParamDecl, PlanKind, Program, Proj, Reg, Root,
+    Writeback,
 };
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 use crate::vm::coverage::{Outcome, Phase};
@@ -157,7 +158,7 @@ struct Frame {
     /// The abnormal-exit plan this frame runs now ([ADR-0147]).
     plan: u32,
     /// Argument owners the current call has taken so far, oldest first.
-    taken: Vec<Reg>,
+    taken: Vec<CleanupDrop>,
     call_site: Site,
     #[cfg(not(target_family = "wasm"))]
     native: Option<Box<crate::native::NativeState>>,
@@ -1139,7 +1140,10 @@ impl Vm<'_> {
                     };
                     self.set_reg(base, start + param, taken?);
                     if pending {
-                        self.frames[index].taken.push(start + param);
+                        self.frames[index].taken.push(CleanupDrop::intact(
+                            start + param,
+                            writeback.ownership == OwnershipClass::Resource,
+                        ));
                     }
                 }
                 self.resume_plan(index);
@@ -1763,11 +1767,14 @@ fn count_dispatch(dispatched: &mut heap::Instructions, op: Op) {
     *class += 1;
 }
 
-fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
+fn parameter_drops(args: &[Slot], params: &[ParamDecl]) -> Vec<CleanupDrop> {
     args.iter()
+        .zip(params)
         .enumerate()
         .rev()
-        .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
-        .map(|(slot, _)| CleanupDrop::intact(slot as u32, true))
+        .filter(|(_, (slot, _))| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
+        .map(|(slot, (_, param))| {
+            CleanupDrop::intact(slot as u32, param.ownership == OwnershipClass::Resource)
+        })
         .collect()
 }

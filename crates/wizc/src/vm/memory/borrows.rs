@@ -1,11 +1,11 @@
 use crate::vm::code::{
-    Body, BodyId, Callee, DictionaryCallDecl, Mode as OperandMode, Op, Operand, OwnershipClass,
-    Reg, Tables, Writeback, local_operand, resume_plan,
+    Body, BodyId, Callee, DictionaryCallDecl, Effects, Mode as OperandMode, Op, Operand,
+    OwnershipClass, Reg, Tables, Writeback, local_operand,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
 
-use super::liveness::{Flow, body_flows, push_path, push_root};
+use super::liveness::{Flow, body_flows};
 use super::releases::in_range;
 
 pub(super) struct CallBorrows<'pass> {
@@ -128,13 +128,6 @@ impl CallBorrows<'_> {
 
 /// A trapping instruction hands these to its plan, however dead normal flow makes them look.
 pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> {
-    let Tables {
-        paths,
-        cleanups,
-        writebacks,
-        ..
-    } = tables;
-    let resumes = body.unwind.iter().map(|&plan| resume_plan(cleanups, plan));
     let returns = body
         .code
         .iter()
@@ -143,7 +136,7 @@ pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> 
             _ => None,
         })
         .flat_map(|index| {
-            writebacks[index as usize]
+            tables.writebacks[index as usize]
                 .iter()
                 .map(|entry| entry.return_plan)
         });
@@ -151,18 +144,8 @@ pub(super) fn plan_owned_registers(tables: Tables<'_>, body: &Body) -> Vec<Reg> 
         .unwind
         .iter()
         .copied()
-        .chain(resumes)
         .chain(returns)
-        .flat_map(|plan| {
-            let plan = &cleanups[plan as usize];
-            let mut regs: Vec<_> = plan.entries.iter().map(|drop| drop.slot).collect();
-            regs.extend(plan.retiring);
-            for vacancy in &plan.vacancies {
-                push_root(&mut regs, vacancy.root);
-                push_path(&mut regs, &paths[vacancy.path as usize]);
-            }
-            regs
-        })
+        .flat_map(|plan| Effects::of_plan(tables, plan).uses().collect::<Vec<_>>())
         .collect();
     owned.sort_unstable();
     owned.dedup();

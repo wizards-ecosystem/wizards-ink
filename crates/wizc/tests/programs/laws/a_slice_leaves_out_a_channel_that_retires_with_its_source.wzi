@@ -1,0 +1,24 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn first(name: String) -> List<Channel<Ledger>> uses io {
+    let kept: Channel<Ledger> = channel(1)
+    let dropped: Channel<Ledger> = channel(1)
+    dropped.send(Ledger(name: name))
+    let both = [kept, dropped]
+    both[0..1]
+}
+
+fn main() uses io {
+    let window = first("beyond the window")
+    print("the source is gone")
+    print("{window.len()}")
+}

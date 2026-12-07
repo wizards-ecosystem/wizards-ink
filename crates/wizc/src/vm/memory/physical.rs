@@ -57,10 +57,11 @@ impl PhysicalState {
         Some(self.owners.remove(index))
     }
 
-    fn acquire(&mut self, input: &PhysicalInput<'_>, reg: Reg, acquired: usize) {
+    /// An owner of a result whose class the instruction declares, so its flag is that class's.
+    fn acquire(&mut self, reg: Reg, class: OwnershipClass, acquired: usize) {
         self.take(reg);
         self.owners.push(PhysicalOwner {
-            drop: CleanupDrop::intact(reg, input.resources[reg as usize]),
+            drop: CleanupDrop::intact(reg, class == OwnershipClass::Resource),
             acquired,
         });
         self.sort();
@@ -271,11 +272,11 @@ impl PhysicalState {
                 } else if result_class.is_linear() && source.mode != OperandMode::Borrow {
                     if let Some(mut owner) = owner {
                         owner.drop.slot = dst;
-                        owner.drop.holds_resource &= input.resources[dst as usize];
+                        owner.drop.holds_resource &= result_class == OwnershipClass::Resource;
                         self.owners.push(owner);
                         self.sort();
                     } else {
-                        self.acquire(input, dst, acquired);
+                        self.acquire(dst, result_class, acquired);
                         if let Some(owner) =
                             self.owners.iter_mut().find(|owner| owner.drop.slot == dst)
                         {
@@ -305,14 +306,14 @@ impl PhysicalState {
             Op::IterElem(dst, _, _) => {
                 self.take(dst);
                 if result_class.is_linear() {
-                    self.acquire(input, dst, acquired);
+                    self.acquire(dst, result_class, acquired);
                 }
             }
             Op::Call(dst, _, start, count, _) => {
                 self.owners
                     .retain(|owner| !in_range(owner.drop.slot, start, count));
                 if result_class.is_linear() {
-                    self.acquire(input, dst, acquired);
+                    self.acquire(dst, result_class, acquired);
                 }
             }
             _ => {
@@ -321,7 +322,7 @@ impl PhysicalState {
                 if let Some(dst) = op.assigned_reg() {
                     self.take(dst);
                     if result_class.is_linear() {
-                        self.acquire(input, dst, acquired);
+                        self.acquire(dst, result_class, acquired);
                     }
                 }
             }
@@ -599,7 +600,7 @@ pub(in crate::vm) fn annotate_disposition(
     id: BodyId,
     events: &[Acquisition],
     temps: &[(usize, Reg)],
-    (slot_ownership, slot_resources): (&[OwnershipClass], &[bool]),
+    slot_ownership: &[OwnershipClass],
     plans: &mut HashMap<CleanupPlan, u32>,
 ) {
     let (acquisitions, bindings) = acquisition_tables(program.body(id), events);
@@ -607,7 +608,7 @@ pub(in crate::vm) fn annotate_disposition(
     let held = held_registers(program, id, slot_ownership);
     let held = held.as_slice();
     let resources: Vec<bool> = (0..held.len())
-        .map(|reg| !held[reg] && register_holds_resource(slot_resources, reg as Reg))
+        .map(|reg| !held[reg] && register_holds_resource(slot_ownership, reg as Reg))
         .collect();
     let mut held_temps = HashMap::<usize, Vec<Reg>>::new();
     for &(pc, reg) in temps {
@@ -672,8 +673,10 @@ pub(in crate::vm) fn annotate_vacancies(
 }
 
 /// A register past the checker's slots is a temporary whose value type is not recorded.
-pub(in crate::vm) fn register_holds_resource(slot_resources: &[bool], reg: Reg) -> bool {
-    slot_resources.get(reg as usize).copied().unwrap_or(true)
+pub(in crate::vm) fn register_holds_resource(slot_ownership: &[OwnershipClass], reg: Reg) -> bool {
+    slot_ownership
+        .get(reg as usize)
+        .is_none_or(|class| *class == OwnershipClass::Resource)
 }
 
 /// The copyable owners the checker's plans name: a binding's own register or its shadow.

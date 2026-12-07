@@ -2,7 +2,7 @@
 //! nothing, so a copy through a temporary, its release, or a constant operand is a wasted dispatch.
 
 use crate::vm::code::{
-    Body, FailureMetadata, FailureSiteId, Mode as OperandMode, Op, Operand, PlanKind, Reg, Root,
+    Body, Effects, FailureMetadata, FailureSiteId, Mode as OperandMode, Op, Operand, Reg,
     ScalarType, Tables,
 };
 use crate::vm::code::{binary, constant, local_operand, local_place, unary};
@@ -417,14 +417,9 @@ fn simple(op: Op) -> bool {
 }
 
 fn mentions(tables: Tables<'_>, plan: u32, reg: Reg) -> bool {
-    let plan = &tables.cleanups[plan as usize];
-    plan.entries.iter().any(|entry| entry.slot == reg)
-        || plan.retiring == Some(reg)
-        || plan
-            .vacancies
-            .iter()
-            .any(|vacancy| vacancy.root == Root::Local(reg))
-        || matches!(plan.kind, PlanKind::PendingCall { resume } if mentions(tables, resume, reg))
+    Effects::of_plan(tables, plan)
+        .uses()
+        .any(|named| named == reg)
 }
 
 fn with_dst(op: Op, from: Reg, to: Reg) -> Option<Op> {

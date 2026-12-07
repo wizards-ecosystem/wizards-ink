@@ -14,7 +14,7 @@ use crate::vm::code::{
 
 use super::blocks::{
     direct_scalar_kind_at, emit_block_field_load, emit_block_retain, emit_field_path_helper,
-    emit_is_block, emit_release_held_block,
+    emit_is_block, emit_release_held,
 };
 use super::collections::{
     emit_borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read,
@@ -128,7 +128,7 @@ fn copy_reg(
             regs.clear(builder, src);
         }
         if releases_dst {
-            emit_release_held_block(builder, context, dst);
+            emit_release_held(builder, context, pc, dst);
         }
         store_reg(builder, regs, dst, value, kind);
         return;
@@ -157,7 +157,7 @@ fn copy_reg(
     let value = regs.value(builder, src);
     regs.clear(builder, src);
     if releases_dst {
-        emit_release_held_block(builder, context, dst);
+        emit_release_held(builder, context, pc, dst);
     }
     regs.set(builder, dst, value, tag);
 }
@@ -319,7 +319,7 @@ fn emit_cloning_copy(
     builder.switch_to_block(copied_block);
     emit_block_retain(builder, context.state, value);
     if releases_dst {
-        emit_release_held_block(builder, context, dst);
+        emit_release_held(builder, context, pc, dst);
     }
     let owned_block = builder
         .ins()
@@ -328,7 +328,7 @@ fn emit_cloning_copy(
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(copied_scalar);
     if releases_dst {
-        emit_release_held_block(builder, context, dst);
+        emit_release_held(builder, context, pc, dst);
     }
     regs.set(builder, dst, value, tag);
     builder.ins().jump(joined, &[]);

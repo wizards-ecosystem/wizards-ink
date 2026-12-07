@@ -37,7 +37,7 @@ impl Compiler<'_> {
     pub(super) fn owner(&self, reg: Reg) -> CleanupDrop {
         CleanupDrop::intact(
             reg,
-            register_holds_resource(&self.frame().slot_resources, reg),
+            register_holds_resource(&self.frame().slot_ownership, reg),
         )
     }
 

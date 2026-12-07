@@ -965,6 +965,8 @@ pub(crate) const BLOCK_FIELDS: i32 = std::mem::size_of::<BlockHeader>() as i32;
 pub(crate) const BLOCK_COUNT_MASK: i64 = COUNT_MASK as i64;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) const BLOCK_IMMORTAL: i64 = IMMORTAL as i64;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const BLOCK_REACH_MASK: i64 = REACH_MASK as i64;
 
 /// A field-less block's kind, identity and variant.
 type FieldlessKey = (u8, u32, u32);

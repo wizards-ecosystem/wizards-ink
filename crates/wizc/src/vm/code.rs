@@ -9,7 +9,7 @@ pub use failures::{
 pub(super) use failures::{
     can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
 };
-pub(crate) use wizir::code::{Access, Effects, Need, Tables, call_window};
+pub(crate) use wizir::code::{Access, Effects, Need, Tables, call_window, resume_plan};
 pub use wizir::code::{
     BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode,
     Numeric, Op, Operand, OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Proj, Reg, Root,
@@ -432,13 +432,5 @@ impl Default for Program {
             #[cfg(not(target_family = "wasm"))]
             identity: Arc::new(()),
         }
-    }
-}
-
-/// A scope plan is its own resume plan.
-pub(super) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
-    match cleanups[plan as usize].kind {
-        PlanKind::Scope => plan,
-        PlanKind::PendingCall { resume } => resume,
     }
 }

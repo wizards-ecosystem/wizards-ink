@@ -8,7 +8,9 @@ mod representations;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::check::types::ModuleId;
+use crate::check::MainAbi;
+use crate::check::types::{FnId, ModuleId};
+use crate::check::world::Close;
 use crate::execution::FailureSite;
 use crate::interp::ExecutionError;
 use crate::vm::code::{
@@ -912,7 +914,7 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     dictionary_declarations(program)?;
     bound_declarations(program)?;
     body_maps(program)?;
-    argumentless_bodies(program)?;
+    entry_arities(program)?;
     closure_maps(program)?;
     instructions(program)?;
     initialization::verify(program)?;
@@ -1187,14 +1189,55 @@ fn body_maps(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-fn argumentless_bodies(program: &Program) -> Result<(), ExecutionError> {
+/// The bodies the host enters by index take exactly the arguments the host passes.
+fn entry_arities(program: &Program) -> Result<(), ExecutionError> {
     for body in program.tests.iter().chain(&program.consts) {
         CodeLocation::in_body(body.0 as usize).require(
             program.bodies[body.0 as usize].params.is_empty(),
             "a constant or test body takes no arguments",
         )?;
     }
+    if let Some(main) = program.main {
+        let count = match main.abi {
+            MainAbi::Ambient => 0,
+            MainAbi::RootCaps => 1,
+        };
+        takes_by_value(
+            program,
+            main.function,
+            count,
+            "the entry takes what its calling form passes",
+        )?;
+    }
+    for info in &program.world.structs {
+        if let Some(Close::Fn(close)) = info.close {
+            takes_by_value(
+                program,
+                close,
+                1,
+                "a resource's close takes the resource by value",
+            )?;
+        }
+    }
     Ok(())
+}
+
+fn takes_by_value(
+    program: &Program,
+    function: FnId,
+    count: usize,
+    invariant: &'static str,
+) -> Result<(), ExecutionError> {
+    let &body = CodeLocation::default().get(
+        &program.fns,
+        function.0,
+        "an entry names an existing function",
+    )?;
+    let params = &program.bodies[body.0 as usize].params;
+    CodeLocation::in_body(body.0 as usize).require(
+        params.len() == count && params.iter().all(|param| param.mode == ParamMode::ByValue),
+        invariant,
+    )
 }
 
 fn closure_maps(program: &Program) -> Result<(), ExecutionError> {

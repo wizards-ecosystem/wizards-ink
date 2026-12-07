@@ -19,8 +19,8 @@ use std::ops::Range;
 use crate::vm::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
 
 use super::code::{
-    Body, BodyId, CleanupPlan, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj,
-    Reg, Root, Tables, shadow_in,
+    Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg, Root,
+    Tables, shadow_in,
 };
 use super::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
@@ -187,33 +187,20 @@ struct RetainedRegisters<'body> {
 }
 
 impl RetainedRegisters<'_> {
-    fn load_moves(&self, source: Operand, live: &[bool]) -> bool {
+    /// The register a dead copy may move out of instead: one nothing reads again, not even a plan.
+    fn dead_copy(&self, source: Operand, live: &[bool]) -> Option<Reg> {
         let local_operand!(src, path, OperandMode::Copy) = source else {
-            return false;
+            return None;
         };
-        !live[src as usize]
-            && !self.shadowed(src)
+        (!live[src as usize]
+            && shadow_in(self.shadows, src).is_none()
             && src >= self.params
             && (path == 0 || !self.borrowed_values[src as usize])
             && !self.cells.contains(&src)
             && !self.cleanup_slots.contains(&src)
             && !self.unwound.contains(&src)
-            && !self.borrowed_roots.contains(&src)
-    }
-
-    fn shadowed(&self, reg: Reg) -> bool {
-        shadow_in(self.shadows, reg).is_some()
-    }
-
-    fn dead_copy(&self, source: Operand, live: &[bool]) -> Option<Reg> {
-        match source {
-            local_operand!(src, OperandMode::Copy)
-                if !live[src as usize] && !self.shadowed(src) =>
-            {
-                Some(src)
-            }
-            _ => None,
-        }
+            && !self.borrowed_roots.contains(&src))
+        .then_some(src)
     }
 }
 
@@ -408,16 +395,7 @@ fn borrowable_params(program: &Program) -> Vec<Vec<bool>> {
         .bodies
         .iter()
         .map(|body| {
-            let cleaned: Vec<Reg> = body
-                .code
-                .iter()
-                .filter_map(|op| match op {
-                    Op::Cleanup(_, plan) => Some(&program.cleanups[*plan as usize].entries),
-                    _ => None,
-                })
-                .flatten()
-                .map(|drop| drop.slot)
-                .collect();
+            let cleaned = cleaned_slots(body, program.tables());
             body.params
                 .iter()
                 .enumerate()
@@ -466,7 +444,7 @@ fn optimize_body(
             owned: &unwound,
         },
     );
-    strengthen_copies(body, tables.cleanups, &unwound, &live_out);
+    strengthen_copies(body, tables, &unwound, &live_out);
     // The rewrites preserve liveness: a moving load's added definition is also a use.
     borrow_projection_bases(body, tables, &live_out, &unwound);
     insert_releases(body, tables, &unwound);
@@ -497,26 +475,21 @@ pub(super) fn propagate(program: &mut Program) {
     }
 }
 
-fn strengthen_copies(
-    body: &mut Body,
-    cleanups: &[CleanupPlan],
-    unwound: &[Reg],
-    live_out: &[Vec<bool>],
-) {
+/// The registers a block-end `Cleanup` instruction ends.
+fn cleaned_slots(body: &Body, tables: Tables<'_>) -> Vec<Reg> {
+    body.code
+        .iter()
+        .filter(|op| matches!(op, Op::Cleanup(..)))
+        .flat_map(|op| op.effects(tables).uses().collect::<Vec<_>>())
+        .collect()
+}
+
+fn strengthen_copies(body: &mut Body, tables: Tables<'_>, unwound: &[Reg], live_out: &[Vec<bool>]) {
     let retained = RetainedRegisters {
         params: body.param_count(),
         cells: &body.cells,
         shadows: &body.shadows,
-        cleanup_slots: body
-            .code
-            .iter()
-            .filter_map(|op| match op {
-                Op::Cleanup(_, cleanup) => Some(&cleanups[*cleanup as usize].entries),
-                _ => None,
-            })
-            .flatten()
-            .map(|drop| drop.slot)
-            .collect(),
+        cleanup_slots: cleaned_slots(body, tables),
         unwound,
         // A callee's borrowed parameter reads the root while the borrow is live.
         borrowed_roots: borrowed_roots(&body.code).collect(),
@@ -534,27 +507,27 @@ fn strengthen_copies(
     }
 }
 
+/// Only a `Load` may move a part out and leave its root holed, as `is_safe_rewrite` allows.
 fn strengthen_copy(op: Op, live: &[bool], retained: &RetainedRegisters<'_>) -> Op {
+    let whole = |source: Operand| {
+        retained
+            .dead_copy(source, live)
+            .filter(|_| source.place.path == 0)
+    };
     match op {
-        Op::Assign(dst, source) if retained.dead_copy(source, live).is_some() => {
-            Op::Assign(dst, as_move(source))
-        }
-        Op::Load(dst, source) if retained.load_moves(source, live) => {
+        Op::Assign(dst, source) if whole(source).is_some() => Op::Assign(dst, as_move(source)),
+        Op::Load(dst, source) if retained.dead_copy(source, live).is_some() => {
             Op::Load(dst, as_move(source))
         }
         Op::Store(target @ Place { path: 0, .. }, source)
-            if retained
-                .dead_copy(source, live)
-                .is_some_and(|src| root_local(target.root) != Some(src)) =>
+            if whole(source).is_some_and(|src| root_local(target.root) != Some(src)) =>
         {
             Op::Store(target, as_move(source))
         }
-        Op::WritePath(target, source) if retained.dead_copy(source, live).is_some() => {
+        Op::WritePath(target, source) if whole(source).is_some() => {
             Op::WritePath(target, as_move(source))
         }
-        Op::Some(dst, source) if retained.dead_copy(source, live).is_some() => {
-            Op::Some(dst, as_move(source))
-        }
+        Op::Some(dst, source) if whole(source).is_some() => Op::Some(dst, as_move(source)),
         other => other,
     }
 }

@@ -110,3 +110,9 @@ opt-level = 3
 
 [profile.dev.package.wasmtime-internal-cranelift]
 opt-level = 3
+
+# The fuzz campaigns: optimized, with every assertion and overflow check a test build has.
+[profile.fuzz]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true

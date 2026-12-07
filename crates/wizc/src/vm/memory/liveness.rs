@@ -1,6 +1,6 @@
+use crate::vm::code::{Body, Op, Reg, Root, Tables};
 #[cfg(not(target_family = "wasm"))]
-use crate::vm::code::Program;
-use crate::vm::code::{Body, Op, Proj, Reg, Root, Tables};
+use crate::vm::code::{Effects, Program};
 use crate::vm::verify;
 
 /// The registers an instruction reads, and those whose value it may change.
@@ -11,21 +11,6 @@ pub(super) struct Flow {
 
 pub(super) fn body_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
     body.code.iter().map(|&op| flow(op, tables)).collect()
-}
-
-pub(super) fn push_path(registers: &mut Vec<Reg>, path: &[Proj]) {
-    for proj in path {
-        match proj {
-            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => push_once(registers, *reg),
-            Proj::Field(_) => {}
-        }
-    }
-}
-
-pub(super) fn push_root(registers: &mut Vec<Reg>, root: Root) {
-    if let Some(reg) = root_local(root) {
-        push_once(registers, reg);
-    }
 }
 
 pub(super) fn root_local(root: Root) -> Option<Reg> {
@@ -44,12 +29,10 @@ pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
         .enumerate()
         .map(|(pc, &op)| {
             let mut flow = flow(op, tables);
-            for drop in &program.cleanups[body.unwind[pc] as usize].entries {
-                push_once(&mut flow.uses, drop.slot);
-            }
-            for vacancy in &program.cleanups[body.unwind[pc] as usize].vacancies {
-                push_root(&mut flow.uses, vacancy.root);
-                push_path(&mut flow.uses, &program.paths[vacancy.path as usize]);
+            for reg in Effects::of_plan(tables, body.unwind[pc]).uses() {
+                if !flow.uses.contains(&reg) {
+                    flow.uses.push(reg);
+                }
             }
             flow
         })
@@ -95,12 +78,6 @@ pub(super) fn solve_liveness(
         if !changed {
             return (live_in, live_out);
         }
-    }
-}
-
-fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
-    if !registers.contains(&reg) {
-        registers.push(reg);
     }
 }
 

@@ -392,18 +392,6 @@ impl Compiler<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let slot_resources = info
-            .map(|info| {
-                info.slot_tys
-                    .iter()
-                    .map(|ty| {
-                        self.checked
-                            .world
-                            .holds_resource_with_bounds(ty, &param_bounds)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         FrameBuilder {
             failure_metadata: FailureMetadata::default(),
             captures: self.program.bodies[id.0 as usize].captures.clone(),
@@ -411,7 +399,6 @@ impl Compiler<'_> {
                 .map(|info| info.entry_captures.clone())
                 .unwrap_or_default(),
             slot_ownership,
-            slot_resources,
             module,
             body: info_key,
             code: Vec::new(),
@@ -568,7 +555,7 @@ impl Compiler<'_> {
             id,
             &frame.acquisitions,
             &frame.held_temps,
-            (&frame.slot_ownership, &frame.slot_resources),
+            &frame.slot_ownership,
             &mut self.plans,
         );
         let body = &self.program.bodies[id.0 as usize];

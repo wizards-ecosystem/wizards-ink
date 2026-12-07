@@ -1,7 +1,7 @@
 use crate::span::Span;
 use crate::vm::code::{
     Access, Body, Effects, FailureProbe, Mode as OperandMode, Op, OwnershipClass, Place, Reg, Root,
-    Tables, local_operand, resume_plan,
+    Tables, local_operand,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
@@ -98,18 +98,16 @@ fn use_planned_temporaries(body: &Body, tables: Tables<'_>, flows: &mut [Flow]) 
     let mut linear = vec![false; body.registers as usize];
     let mut named = vec![Vec::new(); body.code.len()];
     OwnershipFlow::of_tables(tables, body).walk_in(tables, body, |pc, classes| {
-        let plan = body.unwind[pc];
-        for plan in [plan, resume_plan(tables.cleanups, plan)] {
-            for drop in &tables.cleanups[plan as usize].entries {
-                if drop.slot < body.shadow_end {
-                    continue;
-                }
-                if classes[drop.slot as usize].is_linear() {
-                    linear[drop.slot as usize] = true;
-                } else {
-                    temporaries[drop.slot as usize] = true;
-                    named[pc].push(drop.slot);
-                }
+        let plan = Effects::of_plan(tables, body.unwind[pc]);
+        for reg in plan.uses() {
+            if reg < body.shadow_end || !plan.empties(reg) {
+                continue;
+            }
+            if classes[reg as usize].is_linear() {
+                linear[reg as usize] = true;
+            } else {
+                temporaries[reg as usize] = true;
+                named[pc].push(reg);
             }
         }
     });

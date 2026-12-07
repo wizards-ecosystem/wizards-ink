@@ -218,6 +218,14 @@ pub struct CleanupPlan {
     pub retiring: Option<Reg>,
 }
 
+/// A scope plan is its own resume plan.
+pub fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
+    match cleanups[plan as usize].kind {
+        PlanKind::Scope => plan,
+        PlanKind::PendingCall { resume } => resume,
+    }
+}
+
 impl CleanupPlan {
     /// `Program.cleanups[0]`.
     pub const EMPTY_SCOPE: Self = Self {
@@ -519,6 +527,26 @@ impl Effects {
         }
     }
 
+    /// What an instruction's abnormal-exit plan, and the plan a pending call resumes, do to
+    /// registers if they run: end their owners and retiring argument and read their vacancies.
+    pub fn of_plan(tables: Tables<'_>, plan: u32) -> Self {
+        let mut effects = Self::default();
+        for plan in [plan, resume_plan(tables.cleanups, plan)] {
+            let plan = &tables.cleanups[plan as usize];
+            for drop in &plan.entries {
+                effects.add(drop.slot, Access::Drop);
+            }
+            if let Some(reg) = plan.retiring {
+                effects.add(reg, Access::Drop);
+            }
+            for vacancy in &plan.vacancies {
+                effects.root(vacancy.root, Access::Read(Need::Any));
+                effects.selectors(&tables.paths[vacancy.path as usize]);
+            }
+        }
+        effects
+    }
+
     fn window(&mut self, start: Reg, count: u32, access: Access) {
         for reg in start..start + count {
             self.add(reg, access);
@@ -552,7 +580,8 @@ impl Effects {
 }
 
 impl Op {
-    /// The one definition of what the instruction does to registers, which every pass reads.
+    /// The one definition of what the instruction does to registers, which every pass reads; its
+    /// plan's are [`Effects::of_plan`].
     #[expect(clippy::too_many_lines, reason = "one arm per bytecode instruction")]
     #[expect(
         clippy::unnested_or_patterns,
@@ -867,7 +896,7 @@ impl Op {
 pub enum OwnershipClass {
     None,
     Counted,
-    /// A linear value whose type holds no resource, such as a closure: released, never searched.
+    /// A linear value whose type holds no resource: released, never searched.
     Linear,
     /// A linear value whose type can hold a resource: its cleanup searches it for one to close.
     Resource,

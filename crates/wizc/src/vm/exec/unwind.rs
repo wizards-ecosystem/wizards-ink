@@ -7,7 +7,7 @@ use crate::interp::value::{
     Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred, owned_plan,
 };
 use crate::interp::{Panic, heap};
-use crate::vm::code::{Callee, CleanupDrop, Place, Reg, Root, resume_plan};
+use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
 use crate::vm::coverage::{Outcome, Phase};
 
 use super::supervise::is_contained;
@@ -396,11 +396,12 @@ impl Vm<'_> {
 
     /// An unstarted frame owns its parameters and its linear captures.
     fn entry_unwind_cursor(&mut self, site: Site) -> FrameUnwind {
-        let Some((base, count)) = self
-            .frames
-            .last_mut()
-            .and_then(|frame| frame.entry_params.take().map(|count| (frame.base, count)))
-        else {
+        let Some((base, count, body)) = self.frames.last_mut().and_then(|frame| {
+            frame
+                .entry_params
+                .take()
+                .map(|count| (frame.base, count, frame.body))
+        }) else {
             return self.unwind_cursor(site);
         };
         let leaves = self.entry_capture_leaves();
@@ -421,7 +422,10 @@ impl Vm<'_> {
             anchor,
             observations,
             vacancies: Vec::new(),
-            drops: parameter_drops(&self.regs[base..base + count]),
+            drops: parameter_drops(
+                &self.regs[base..base + count],
+                &self.program.body(body).params,
+            ),
             next: 0,
             retiring: None,
             leaves,
@@ -819,7 +823,6 @@ impl Vm<'_> {
         let drops = std::mem::take(&mut frame.taken)
             .into_iter()
             .rev()
-            .map(|slot| CleanupDrop::intact(slot, true))
             .chain(
                 self.program.cleanups[frame.plan as usize]
                     .entries
@@ -853,7 +856,12 @@ impl Vm<'_> {
         let mut leaves = VecDeque::new();
         for (capture, declaration) in frame.captures.iter_mut().zip(declared).rev() {
             if declaration.ownership.is_linear() {
-                leaves.extend(cleanup_plan(capture.take(), &self.program.world, &[]));
+                leaves.extend(owned_plan(
+                    capture.take(),
+                    &self.program.world,
+                    &[],
+                    declaration.ownership == OwnershipClass::Resource,
+                ));
             }
         }
         leaves

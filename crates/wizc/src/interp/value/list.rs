@@ -513,14 +513,23 @@ impl WzList {
         self.storage.make_mut().take(start + at)
     }
 
+    /// A window shares its source's storage unless that storage holds a channel the window
+    /// leaves out, which must retire with the last list that shows it ([ADR-0209]).
     #[must_use]
     pub(crate) fn slice(&self, start: usize, end: usize) -> Self {
         debug_assert!(start <= end && end <= self.len);
-        Self {
+        let mut window = Self {
             storage: self.storage.clone(),
             start: self.start + start,
             len: end - start,
+        };
+        if window.len < self.storage.len()
+            && super::channels_live()
+            && Value::List(self.clone()).reaches_channel()
+        {
+            window.detach_visible_if_shared();
         }
+        window
     }
 
     pub(crate) fn push(&mut self, value: Value) {
