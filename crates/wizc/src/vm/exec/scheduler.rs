@@ -341,6 +341,10 @@ impl Vm<'_> {
         else {
             return;
         };
+        // A signal makes cancelled tasks runnable, so a stall verdict taken before it no longer holds.
+        for task in self.tasks.iter_mut().flatten() {
+            task.stalled = false;
+        }
         if signal == HostSignal::Interrupt && self.interrupted.is_none() {
             self.driver.request_exit(signals::INTERRUPT_EXIT);
             self.interrupted = Some(signals::INTERRUPT_EXIT);
