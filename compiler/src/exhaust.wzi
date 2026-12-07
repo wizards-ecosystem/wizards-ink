@@ -5,6 +5,7 @@
 // arms are added, so an arm's query walks cached matrices instead of rebuilding them.
 // An integer is a sortable pair: `v >= 0` is `(true, v)`, a negative `v` is `(false, 2^128 + v)`.
 
+import outline
 import report
 import report.Diagnostic
 import token.TokenKind
@@ -19,10 +20,12 @@ import world.DefKind
 import world.World
 
 /// What a pattern resolved to while its body was typed: a variant or a struct, each with the
-/// slot every written sub-pattern fills.
+/// slot every written sub-pattern fills, a name it binds, or a tuple pattern refused.
 pub enum Case {
     VariantCase(Int, Int, List<(Int, NodeId)>)
     StructCase(Int, List<(Int, NodeId)>)
+    Bound
+    Refused
 }
 
 /// What a match was written as: a `match`, an `if let` or a `while let`, whose second arm is the
@@ -50,6 +53,7 @@ enum Ctor {
     VariantCtor(Int)
     Truth(Bool)
     Span((Bool, Uint128), (Bool, Uint128))
+    Str(String)
     Product
 }
 
@@ -91,7 +95,6 @@ struct Node {
 /// One match's search: its normalized patterns (0 is the wildcard), the arms covered so far,
 /// and the current query's result with its witness, the front last.
 struct Search {
-    world: World
     module: Int
     s: Syntax
     cases: Map<Int, Case>
@@ -106,7 +109,7 @@ struct Search {
 
 /// The diagnostics of one match whose scrutinee has the resolved type `scrutinee`.
 pub fn check(
-    found: World,
+    found: inout World,
     module: Int,
     s: Syntax,
     cases: Map<Int, Case>,
@@ -117,7 +120,6 @@ pub fn check(
 ) -> List<Diagnostic> {
     var out = List<Diagnostic>()
     var search = Search(
-        world: found,
         module,
         s,
         cases,
@@ -146,10 +148,10 @@ pub fn check(
     for index in 0..arms.len() {
         let arm = arms[index]
         let normalized = match arm.pattern {
-            Some(pattern) => normalize(&search, pattern)
+            Some(pattern) => normalize(&search, found, pattern)
             None => 0
         }
-        ask(&search, normalized, scrutinee)
+        ask(&search, &found, normalized, scrutinee)
         if search.undecided {
             return out
         }
@@ -185,7 +187,7 @@ pub fn check(
             cover(&search, 0, [normalized])
         }
     }
-    ask(&search, 0, scrutinee)
+    ask(&search, &found, 0, scrutinee)
     if search.useful && search.witness.len() > 0 {
         let (start, end) = span
         let missing = search.witness[search.witness.len() - 1]
@@ -201,13 +203,15 @@ pub fn check(
     out
 }
 
-/// Whether a pattern holds something the check cannot read: a literal no domain has, or a
-/// pattern that is no pattern.
+/// Whether a pattern holds something the check cannot read, as stage 0 marks it: a literal no
+/// domain has, a path or a tuple pattern its body's typing refused, or a pattern that is no
+/// pattern.
 fn marked(search: inout Search, pattern: NodeId) -> Bool {
     let s = search.s
     var pending = [pattern]
     while let Some(node) = pending.pop() {
         match view.kind(s, node) {
+            TuplePat if search.cases[node.index] == Some(Refused) => return true
             TuplePat | OrPat => pending.extend(view.children(s, node))
             LiteralPat => {
                 if literal(s, node).is_none() {
@@ -220,7 +224,7 @@ fn marked(search: inout Search, pattern: NodeId) -> Bool {
                 }
             }
             PathPat => {
-                if !search.cases.contains_key(node.index) && !is_binding(s, node) {
+                if !search.cases.contains_key(node.index) {
                     return true
                 }
                 if let Some(list) = view.child(s, node, PatArgList) {
@@ -235,17 +239,13 @@ fn marked(search: inout Search, pattern: NodeId) -> Bool {
     false
 }
 
-/// Whether a path pattern is one lowercase name, which binds where no variant was found.
-fn is_binding(s: Syntax, node: NodeId) -> Bool {
-    let words = view.words(s, node)
-    if words.len() != 1 || view.child(s, node, PatArgList).is_some() {
-        return false
-    }
-    let initial = words[0].text.encode_utf8()[0]
-    !(initial >= 0x41 && initial <= 0x5a)
-}
-
 fn literal(s: Syntax, node: NodeId) -> Ctor? {
+    if let Some(string) = view.children(s, node).get(0) {
+        if view.kind(s, string) != StringExpr {
+            return None
+        }
+        return Some(Str(outline.plain_text(s.source, s.tokens, s.tree, string)))
+    }
     let first = view.tokens_of(s, node).get(0) ?? return None
     match s.tokens.kinds[first] {
         IntLiteral | Minus => {
@@ -342,7 +342,7 @@ fn shown(value: (Bool, Uint128)) -> String {
 }
 
 /// A pattern as constructors over wildcards; a binding is the wildcard.
-fn normalize(search: inout Search, pattern: NodeId) -> Int {
+fn normalize(search: inout Search, world: World, pattern: NodeId) -> Int {
     let s = search.s
     var pending = [(pattern, false)]
     var values = List<Int>()
@@ -396,13 +396,13 @@ fn normalize(search: inout Search, pattern: NodeId) -> Int {
             OrPat => (None, 0, view.children(s, node).map(fn(part) { (0, part) }))
             _ => match search.cases[node.index] {
                 Some(VariantCase(def, variant, slots)) => {
-                    let arity = search.world.defs[def].variants[variant].payload.len()
+                    let arity = world.defs[def].variants[variant].payload.len()
                     (Some(VariantCtor(variant)), arity, slots)
                 }
                 Some(StructCase(def, slots)) => {
-                    (Some(Product), search.world.defs[def].fields.len(), slots)
+                    (Some(Product), world.defs[def].fields.len(), slots)
                 }
-                None => {
+                Some(Bound) | Some(Refused) | None => {
                     values.push(0)
                     continue
                 }
@@ -447,18 +447,18 @@ fn range(search: inout Search, node: NodeId) -> Ctor {
 }
 
 /// Whether `pattern` is useful against the covered arms at type `ty`, with a witness when it is.
-fn ask(search: inout Search, pattern: Int, ty: TypeId) {
+fn ask(search: inout Search, world: inout World, pattern: Int, ty: TypeId) {
     search.useful = false
     search.witness = []
     search.steps = [Eval(0, [pattern], [ty])]
     while let Some(step) = search.steps.pop() {
-        run(&search, step)
+        run(&search, &world, step)
     }
 }
 
-fn run(search: inout Search, step: Step) {
+fn run(search: inout Search, world: inout World, step: Step) {
     match step {
-        Eval(rows, patterns, types) => eval(&search, rows, patterns, types)
+        Eval(rows, patterns, types) => eval(&search, &world, rows, patterns, types)
         Prefix(text) => {
             if search.useful {
                 search.witness.push(text)
@@ -469,12 +469,12 @@ fn run(search: inout Search, step: Step) {
                 for _ in 0..arity {
                     search.witness.push("_")
                 }
-                wrap(&search, ty, ctor, arity)
+                wrap(&search, world, ty, ctor, arity)
             }
         }
         Wrap(ty, ctor, arity) => {
             if search.useful {
-                wrap(&search, ty, ctor, arity)
+                wrap(&search, world, ty, ctor, arity)
             }
         }
         TryOr(node, patterns, types, alternatives, next) => {
@@ -491,7 +491,7 @@ fn run(search: inout Search, step: Step) {
                 return
             }
             let ctor = if truth { Truth(next != 0) } else { VariantCtor(next) }
-            let fields = field_types(&search, ty, ctor)
+            let fields = field_types(&world, ty, ctor)
             let specialized = child(&search, node, Some(ctor), fields.len())
             search
                 .steps
@@ -520,7 +520,13 @@ fn run(search: inout Search, step: Step) {
     }
 }
 
-fn eval(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId>) {
+fn eval(
+    search: inout Search,
+    world: inout World,
+    node: Int,
+    patterns: List<Int>,
+    types: List<TypeId>,
+) {
     search.useful = false
     let head =
         patterns.get(0)
@@ -533,7 +539,7 @@ fn eval(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId
             }
     let ty = types.get(0) ?? return
     match search.patterns[head] {
-        Built(_, _) if is_undecidable(&search, ty) => {
+        Built(_, _) if is_undecidable(world, ty) => {
             search.undecided = true
         }
         Alternatives(alternatives) => {
@@ -544,25 +550,31 @@ fn eval(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId
             search.steps.push(TryRanges(node, tail(patterns), tail(types), atoms, 0))
         }
         Built(ctor, args) => {
-            let fields = field_types(&search, ty, ctor)
+            let fields = field_types(&world, ty, ctor)
             let specialized = child(&search, node, Some(ctor), fields.len())
             var next = args
             next.extend(tail(patterns))
             search.steps.push(Wrap(ty, ctor, fields.len()))
             search.steps.push(Eval(specialized, next, joined(fields, tail(types))))
         }
-        Wild => wild(&search, node, patterns, types)
+        Wild => wild(&search, &world, node, patterns, types)
     }
 }
 
-fn wild(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId>) {
+fn wild(
+    search: inout Search,
+    world: inout World,
+    node: Int,
+    patterns: List<Int>,
+    types: List<TypeId>,
+) {
     let ty = types[0]
-    match domain(&search, ty) {
+    match domain(search, world, ty) {
         Finite(count, truth) => {
             for index in 0..count {
                 let ctor = if truth { Truth(index != 0) } else { VariantCtor(index) }
                 if !heads_with(&search, node, ctor) {
-                    let arity = field_types(&search, ty, ctor).len()
+                    let arity = field_types(&world, ty, ctor).len()
                     let rest = child(&search, node, None, 0)
                     search.steps.push(Missing(ty, ctor, arity))
                     search.steps.push(Eval(rest, tail(patterns), tail(types)))
@@ -586,7 +598,7 @@ fn wild(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId
             }
         }
         Single => {
-            let fields = field_types(&search, ty, Product)
+            let fields = field_types(&world, ty, Product)
             let specialized = child(&search, node, Some(Product), fields.len())
             search.steps.push(Wrap(ty, Product, fields.len()))
             search
@@ -720,8 +732,8 @@ fn joined(first: List<TypeId>, rest: List<TypeId>) -> List<TypeId> {
     found
 }
 
-fn is_undecidable(search: inout Search, ty: TypeId) -> Bool {
-    match search.world.types.kind(ty) {
+fn is_undecidable(world: World, ty: TypeId) -> Bool {
+    match world.types.kind(ty) {
         Failed | Never => true
         _ => false
     }
@@ -837,8 +849,8 @@ fn first_gap(
     if less(max, next) { None } else { Some(next) }
 }
 
-fn domain(search: inout Search, ty: TypeId) -> Domain {
-    match search.world.types.kind(ty) {
+fn domain(search: Search, world: World, ty: TypeId) -> Domain {
+    match world.types.kind(ty) {
         Scalar("Bool") => Finite(2, true)
         Scalar(name) => match bounds(name) {
             Some((min, max)) => Integers(min, max)
@@ -846,7 +858,7 @@ fn domain(search: inout Search, ty: TypeId) -> Domain {
         }
         Tuple(_) => Single
         Nominal(def, _) => {
-            let info = search.world.defs[def]
+            let info = world.defs[def]
             let hidden = info.sealed && info.module != search.module
             if info.kind == DefKind.EnumDef {
                 if info.variants.len() == 0 || hidden {
@@ -893,31 +905,26 @@ fn bounds(name: String) -> ((Bool, Uint128), (Bool, Uint128))? {
     Some((negated(half), (true, half - 1)))
 }
 
-fn field_types(search: inout Search, ty: TypeId, ctor: Ctor) -> List<TypeId> {
-    match (search.world.types.kind(ty), ctor) {
+fn field_types(world: inout World, ty: TypeId, ctor: Ctor) -> List<TypeId> {
+    match (world.types.kind(ty), ctor) {
         (Nominal(def, run), VariantCtor(index)) => {
-            let args = search.world.types.items(run)
+            let args = world.types.items(run)
             let payload =
-                search
-                    .world
-                    .defs[def]
-                    .variants
-                    .get(index)
-                    .map(fn(variant) { variant.payload })
+                world.defs[def].variants.get(index).map(fn(variant) { variant.payload })
                     ?? []
             var found = List<TypeId>()
             for part in payload {
-                found.push(search.world.types.instantiate(part, args))
+                found.push(world.types.instantiate(part, args))
             }
             found
         }
-        (Tuple(run), Product) => search.world.types.items(run)
+        (Tuple(run), Product) => world.types.items(run)
         (Nominal(def, run), Product) => {
-            let args = search.world.types.items(run)
-            let fields = search.world.defs[def].fields
+            let args = world.types.items(run)
+            let fields = world.defs[def].fields
             var found = List<TypeId>()
             for field in fields {
-                found.push(search.world.types.instantiate(field.ty, args))
+                found.push(world.types.instantiate(field.ty, args))
             }
             found
         }
@@ -926,27 +933,23 @@ fn field_types(search: inout Search, ty: TypeId, ctor: Ctor) -> List<TypeId> {
 }
 
 /// The front `arity` parts of the witness rendered as `ctor` over `ty`, put back as one.
-fn wrap(search: inout Search, ty: TypeId, ctor: Ctor, arity: Int) {
+fn wrap(search: inout Search, world: World, ty: TypeId, ctor: Ctor, arity: Int) {
     var fields = List<String>()
     while fields.len() < arity {
         fields.push(search.witness.pop() ?? break)
     }
-    search.witness.push(rendered(&search, ty, ctor, fields))
+    search.witness.push(rendered(world, ty, ctor, fields))
 }
 
-fn rendered(
-    search: inout Search,
-    ty: TypeId,
-    ctor: Ctor,
-    fields: List<String>,
-) -> String {
+fn rendered(world: World, ty: TypeId, ctor: Ctor, fields: List<String>) -> String {
     let every_wild = fields.all(fn(field) { field == "_" })
     match ctor {
         Truth(value) => if value { "true" } else { "false" }
         Span(lo, _) => shown(lo)
+        Str(text) => quoted(text)
         VariantCtor(index) => {
-            let (name, labels) = match search.world.types.kind(ty) {
-                Nominal(def, _) => match search.world.defs[def].variants.get(index) {
+            let (name, labels) = match world.types.kind(ty) {
+                Nominal(def, _) => match world.defs[def].variants.get(index) {
                     Some(variant) => (variant.name, variant.labels)
                     None => ("_", [])
                 }
@@ -960,9 +963,9 @@ fn rendered(
             }
             "{name}({labelled(fields, labels)})"
         }
-        Product => match search.world.types.kind(ty) {
-            Nominal(def, _) if every_wild => "{search.world.defs[def].name}(..)"
-            Nominal(def, _) => "{search.world.defs[def].name}({labelled(fields, [])})"
+        Product => match world.types.kind(ty) {
+            Nominal(def, _) if every_wild => "{world.defs[def].name}(..)"
+            Nominal(def, _) => "{world.defs[def].name}({labelled(fields, [])})"
             _ => "({labelled(fields, [])})"
         }
     }
@@ -979,4 +982,25 @@ fn labelled(fields: List<String>, labels: List<String>) -> String {
         )
     }
     parts.join(", ")
+}
+
+/// A string as stage 0 writes one in a witness: quoted, its quote, backslash and control
+/// characters escaped.
+fn quoted(text: String) -> String {
+    var parts = ["\""]
+    for character in text.chars() {
+        parts.push(
+            match character {
+                "\"" => "\\\""
+                "\\" => "\\\\"
+                "\n" => "\\n"
+                "\t" => "\\t"
+                "\r" => "\\r"
+                "\0" => "\\0"
+                _ => character
+            },
+        )
+    }
+    parts.push("\"")
+    parts.join("")
 }

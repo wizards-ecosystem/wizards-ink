@@ -1,0 +1,33 @@
+// check-fail
+struct Pair {
+    a: Int
+    b: Int
+}
+
+fn literals(s: String, n: Int) -> Int {
+    let a = match s {
+        1 => 1 //~ ERROR type-mismatch
+        0..=4 => 2 //~ ERROR type-mismatch
+        _ => 3
+    }
+    let b = match n {
+        "one" => 1 //~ ERROR type-mismatch
+        true => 2 //~ ERROR type-mismatch
+        _ => 4
+    }
+    a + b
+}
+
+fn shapes(n: Int, t: (Int, Int)) -> Int {
+    let (a, b, c) = t //~ ERROR pattern-arity
+    let (d, e) = n //~ ERROR pattern-type
+    let Pair(a: f, b: g) = n //~ ERROR pattern-type
+    let h = match n {
+        Some(i) => i //~ ERROR pattern-type
+        _ => 0
+    }
+    a + b + c + d + e + f + g + h
+}
+
+fn main() {
+}

@@ -425,16 +425,10 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
         Ok(owned) => owned
         Err(why) => return ["defect {why}"]
     }
-    let consts = bodies.constants(&found, owned, d.units)
+    let program = bodies.check_program(found, owned, d.units, shown)
     var lines = List<String>()
     for index in 0..shown {
-        let checked = bodies.check(
-            &found,
-            owned,
-            d.units[index],
-            found.hosts + index,
-            consts,
-        )
+        let checked = program[index]
         if let Some(what) = checked.not_yet {
             return ["not-yet {what}"]
         }

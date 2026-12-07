@@ -192,57 +192,73 @@ pub struct Names {
     effects: List<String>
 }
 
-/// A type as diagnostics write it, built in one pass so a deep type costs its length.
+/// What is left to write of a type's text: a piece of text, or a type.
+enum Piece {
+    Text(String)
+    Shown(TypeId)
+}
+
+/// A type as diagnostics write it, built in one pass over a stack of what is left to write, so
+/// a deep type costs its length.
 pub fn display(types: Types, names: Names, ty: TypeId) -> String {
     var out = List<String>()
-    written(types, names, ty, &out)
+    var pending = [Shown(ty)]
+    while let Some(piece) = pending.pop() {
+        let next = match piece {
+            Text(text) => {
+                out.push(text)
+                continue
+            }
+            Shown(next) => next
+        }
+        match types.kind(next) {
+            Scalar(name) => out.push(name)
+            Never => out.push("Never")
+            Failed => out.push("{{error}}")
+            Generic(index) => out.push(names.params.get(index) ?? anonymous(index))
+            Unsolved(_) => out.push("_")
+            Tuple(parts) => {
+                out.push("(")
+                pending.push(Text(")"))
+                listed(types, parts, &pending)
+            }
+            Container(name, parts) => {
+                out.push("{name}<")
+                pending.push(Text(">"))
+                listed(types, parts, &pending)
+            }
+            Nominal(def, parts) => {
+                out.push(names.defs[def])
+                if parts.count > 0 {
+                    out.push("<")
+                    pending.push(Text(">"))
+                    listed(types, parts, &pending)
+                }
+            }
+            Callable(parts, result, row) => {
+                out.push("fn(")
+                pending.push(Text(row_text(names, row)))
+                if !types.is_unit(result) {
+                    pending.push(Shown(result))
+                    pending.push(Text(" -> "))
+                }
+                pending.push(Text(")"))
+                listed(types, parts, &pending)
+            }
+        }
+    }
     out.join("")
 }
 
-fn written(types: Types, names: Names, ty: TypeId, out: inout List<String>) {
-    match types.kind(ty) {
-        Scalar(name) => out.push(name)
-        Never => out.push("Never")
-        Failed => out.push("{{error}}")
-        Generic(index) => out.push(names.params.get(index) ?? anonymous(index))
-        Unsolved(_) => out.push("_")
-        Tuple(parts) => {
-            out.push("(")
-            listed(types, names, parts, &out)
-            out.push(")")
-        }
-        Container(name, parts) => {
-            out.push("{name}<")
-            listed(types, names, parts, &out)
-            out.push(">")
-        }
-        Nominal(def, parts) => {
-            out.push(names.defs[def])
-            if parts.count > 0 {
-                out.push("<")
-                listed(types, names, parts, &out)
-                out.push(">")
-            }
-        }
-        Callable(parts, result, row) => {
-            out.push("fn(")
-            listed(types, names, parts, &out)
-            out.push(")")
-            if !types.is_unit(result) {
-                out.push(" -> ")
-                written(types, names, result, &out)
-            }
-            out.push(row_text(names, row))
-        }
-    }
-}
-
-fn listed(types: Types, names: Names, parts: Run, out: inout List<String>) {
-    for at in parts.start..parts.start + parts.count {
+/// A run's types with commas between, pushed so the first is written first.
+fn listed(types: Types, parts: Run, pending: inout List<Piece>) {
+    var at = parts.start + parts.count - 1
+    while at >= parts.start {
+        pending.push(Shown(types.parts[at]))
         if at > parts.start {
-            out.push(", ")
+            pending.push(Text(", "))
         }
-        written(types, names, types.parts[at], &out)
+        at -= 1
     }
 }
 

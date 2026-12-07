@@ -1,0 +1,47 @@
+// check-fail
+fn branches(c: Bool) -> Int {
+    if c { 1 } else { "a" } //~ ERROR type-mismatch
+}
+
+fn conditions(n: Int, s: String) {
+    if n { //~ ERROR type-mismatch
+    }
+    while s { //~ ERROR type-mismatch
+    }
+    assert n //~ ERROR type-mismatch
+    let _ = !n //~ ERROR type-mismatch
+    let _ = n && true //~ ERROR type-mismatch
+    let _ = false || s //~ ERROR type-mismatch
+    let _ = n ?? 0 //~ ERROR type-mismatch
+    for _ in 0..s { //~ ERROR type-mismatch
+    }
+}
+
+fn arms(n: Int, s: String) -> Int {
+    match n {
+        0 if s => 1 //~ ERROR type-mismatch
+        1 => 2
+        _ => "two" //~ ERROR type-mismatch
+    }
+}
+
+fn early(n: Int) -> Int {
+    if n > 0 {
+        return //~ ERROR type-mismatch
+    }
+    n
+}
+
+fn bump(x: inout Int) {
+    x += 1
+}
+
+fn places() {
+    var s = "a"
+    bump(&s) //~ ERROR type-mismatch
+    let f = fn(x: Int) -> String { x } //~ ERROR type-mismatch
+    let _ = f(s.len())
+}
+
+fn main() {
+}

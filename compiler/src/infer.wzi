@@ -1,10 +1,9 @@
 // One body's inference: its unknown types as a union-find over numbers, each class bound to a
-// type once one is found. A copy of the value is a snapshot, so a speculative reading is undone
-// by putting the copy back.
+// type once one is found. Every change is logged, so a speculative reading is undone to a mark
+// in the time it took, never by copying the whole state.
 
 import types
 import types.Row
-import types.Run
 import types.Type
 import types.TypeId
 import types.Types
@@ -17,10 +16,62 @@ pub struct Infer {
     bound: List<TypeId?>
     rows: List<Row?>
     nested: List<(Int, Row)>
+    trail: List<Change>
+}
+
+/// One logged change to a class that existed before it: a root joined under another, a root's
+/// rank raised, a class bound, an unknown row bound.
+pub enum Change {
+    Joined(Int)
+    Raised(Int)
+    Bound(Int)
+    RowBound(Int)
+}
+
+/// How far the inference had come: undoing to it forgets everything found and made since.
+pub struct Mark {
+    trail: Int
+    unknowns: Int
+    rows: Int
+    nested: Int
 }
 
 pub fn new() -> Infer {
-    Infer(parents: [], ranks: [], bound: [], rows: [], nested: [])
+    Infer(parents: [], ranks: [], bound: [], rows: [], nested: [], trail: [])
+}
+
+pub fn mark(infer: Infer) -> Mark {
+    Mark(
+        trail: infer.trail.len(),
+        unknowns: infer.parents.len(),
+        rows: infer.rows.len(),
+        nested: infer.nested.len(),
+    )
+}
+
+pub fn undo(infer: inout Infer, to: Mark) {
+    while infer.trail.len() > to.trail {
+        let change = infer.trail.pop() ?? break
+        match change {
+            Joined(child) => {
+                infer.parents[child] = child
+            }
+            Raised(root) => {
+                infer.ranks[root] -= 1
+            }
+            Bound(index) => {
+                infer.bound[index] = None
+            }
+            RowBound(index) => {
+                infer.rows[index] = None
+            }
+        }
+    }
+    infer.parents.truncate(to.unknowns)
+    infer.ranks.truncate(to.unknowns)
+    infer.bound.truncate(to.unknowns)
+    infer.rows.truncate(to.rows)
+    infer.nested.truncate(to.nested)
 }
 
 pub fn fresh_row(infer: inout Infer) -> Row {
@@ -45,14 +96,15 @@ pub fn row(infer: Infer, written: Row) -> Row {
 fn unify_rows(infer: inout Infer, left: Row, right: Row) {
     match (row(infer, left), row(infer, right)) {
         (Open(one), Open(other)) if one == other => {}
-        (Open(one), other) => {
-            infer.rows[one] = Some(other)
-        }
-        (other, Open(one)) => {
-            infer.rows[one] = Some(other)
-        }
+        (Open(one), other) => bind_row(&infer, one, other)
+        (other, Open(one)) => bind_row(&infer, one, other)
         _ => {}
     }
+}
+
+fn bind_row(infer: inout Infer, index: Int, found: Row) {
+    infer.rows[index] = Some(found)
+    infer.trail.push(RowBound(index))
 }
 
 /// A function value's type as it flows into a typed position: every row in it a fresh unknown,
@@ -62,7 +114,7 @@ pub fn flowing(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
 }
 
 fn copy_rows(infer: inout Infer, types: inout Types, ty: TypeId, top: Bool) -> TypeId {
-    let found = shallow(&infer, &types, ty)
+    let found = shallow(infer, &types, ty)
     match types.kind(found) {
         Callable(parts, result, own) => {
             var params = List<TypeId>()
@@ -98,46 +150,39 @@ pub fn fresh(infer: inout Infer, types: inout Types) -> TypeId {
     types.intern(Unsolved(index))
 }
 
-fn root(infer: inout Infer, index: Int) -> Int {
+fn root(infer: Infer, index: Int) -> Int {
     var at = index
     while infer.parents[at] != at {
-        let grandparent = infer.parents[infer.parents[at]]
-        infer.parents[at] = grandparent
-        at = grandparent
+        at = infer.parents[at]
     }
     at
 }
 
 /// The type an unknown stands for so far, one level deep: a bound class gives its type, an
 /// unbound one its representative.
-pub fn shallow(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
-    match types.kind(ty) {
-        Unsolved(index) => {
-            let found = root(&infer, index)
-            match infer.bound[found] {
-                Some(bound) => shallow(&infer, &types, bound)
-                None => types.intern(Unsolved(found))
+pub fn shallow(infer: Infer, types: inout Types, ty: TypeId) -> TypeId {
+    var found = ty
+    while let Unsolved(index) = types.kind(found) {
+        let at = root(infer, index)
+        match infer.bound[at] {
+            Some(bound) => {
+                found = bound
             }
+            None => return types.intern(Unsolved(at))
         }
-        _ => ty
     }
+    found
 }
 
 /// Whether an unknown is left anywhere inside the type.
-pub fn unsolved(infer: inout Infer, types: inout Types, ty: TypeId) -> Bool {
+pub fn unsolved(infer: Infer, types: inout Types, ty: TypeId) -> Bool {
     var pending = [ty]
     while let Some(next) = pending.pop() {
-        let found = shallow(&infer, &types, next)
+        let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
                 Unsolved(_) => return true
-                Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
-                    pending.extend(types.items(parts))
-                Callable(parts, result, _) => {
-                    pending.extend(types.items(parts))
-                    pending.push(result)
-                }
-                _ => {}
+                _ => push_parts(types, found, &pending)
             }
         }
     }
@@ -149,161 +194,220 @@ pub fn fail_unsolved(infer: inout Infer, types: inout Types, ty: TypeId) {
     let failed = types.failed()
     var pending = [ty]
     while let Some(next) = pending.pop() {
-        let found = shallow(&infer, &types, next)
+        let found = shallow(infer, &types, next)
         if !types.settled[found.index] {
             match types.kind(found) {
-                Unsolved(index) => {
-                    infer.bound[index] = Some(failed)
-                }
-                Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
-                    pending.extend(types.items(parts))
-                Callable(parts, result, _) => {
-                    pending.extend(types.items(parts))
-                    pending.push(result)
-                }
-                _ => {}
+                Unsolved(index) => bind(&infer, index, failed)
+                _ => push_parts(types, found, &pending)
             }
         }
     }
 }
 
-/// The type with every unknown it holds replaced by what is known of it.
-pub fn resolved(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
-    let found = shallow(&infer, &types, ty)
-    if types.settled[found.index] {
-        return found
-    }
-    match types.kind(found) {
-        Tuple(parts) => {
-            let items = resolved_all(&infer, &types, parts)
-            types.tuple(items)
+fn push_parts(types: Types, ty: TypeId, pending: inout List<TypeId>) {
+    match types.kind(ty) {
+        Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+            pending.extend(types.items(parts))
+        Callable(parts, result, _) => {
+            pending.extend(types.items(parts))
+            pending.push(result)
         }
-        Container(name, parts) => {
-            let items = resolved_all(&infer, &types, parts)
-            types.container(name, items)
-        }
-        Nominal(def, parts) => {
-            let items = resolved_all(&infer, &types, parts)
-            types.nominal(def, items)
-        }
-        Callable(parts, result, written) => {
-            let params = resolved_all(&infer, &types, parts)
-            let returned = resolved(&infer, &types, result)
-            types.function(params, returned, row(infer, written))
-        }
-        _ => found
+        _ => {}
     }
 }
 
-fn resolved_all(infer: inout Infer, types: inout Types, parts: Run) -> List<TypeId> {
-    var found = List<TypeId>()
-    for item in types.items(parts) {
-        found.push(resolved(&infer, &types, item))
+/// The type with every unknown it holds replaced by what is known of it.
+pub fn resolved(infer: Infer, types: inout Types, ty: TypeId) -> TypeId {
+    var memo = Map<Int, TypeId>()
+    resolved_in(infer, &types, &memo, ty)
+}
+
+/// `resolved`, reusing and extending `memo`, which holds what each type resolved to while the
+/// inference has not changed since it was filled.
+pub fn resolved_in(
+    infer: Infer,
+    types: inout Types,
+    memo: inout Map<Int, TypeId>,
+    ty: TypeId,
+) -> TypeId {
+    var pending = [(ty, false)]
+    var values = List<TypeId>()
+    while let Some((next, built)) = pending.pop() {
+        let found = shallow(infer, &types, next)
+        if !built {
+            if types.settled[found.index] {
+                values.push(found)
+            } else if let Some(known) = memo[found.index] {
+                values.push(known)
+            } else {
+                match types.kind(found) {
+                    Tuple(parts) | Container(_, parts) | Nominal(_, parts) => {
+                        pending.push((found, true))
+                        for item in types.items(parts).reversed() {
+                            pending.push((item, false))
+                        }
+                    }
+                    Callable(parts, result, _) => {
+                        pending.push((found, true))
+                        pending.push((result, false))
+                        for item in types.items(parts).reversed() {
+                            pending.push((item, false))
+                        }
+                    }
+                    _ => values.push(found)
+                }
+            }
+            continue
+        }
+        let made = match types.kind(found) {
+            Tuple(parts) => {
+                let items = popped(&values, parts.count)
+                types.tuple(items)
+            }
+            Container(name, parts) => {
+                let items = popped(&values, parts.count)
+                types.container(name, items)
+            }
+            Nominal(def, parts) => {
+                let items = popped(&values, parts.count)
+                types.nominal(def, items)
+            }
+            Callable(parts, _, written) => {
+                let returned = values.pop() ?? found
+                let params = popped(&values, parts.count)
+                types.function(params, returned, row(infer, written))
+            }
+            _ => found
+        }
+        memo[found.index] = made
+        values.push(made)
     }
+    values.get(0) ?? ty
+}
+
+/// The last `count` values, in order, taken off the list.
+fn popped(values: inout List<TypeId>, count: Int) -> List<TypeId> {
+    let start = values.len() - count
+    var found = List<TypeId>()
+    for at in start..values.len() {
+        found.push(values[at])
+    }
+    values.truncate(start)
     found
 }
 
-/// Whether the two types can be one, making them one where they can; `Never` and a failed type
-/// agree with anything and bind nothing.
+/// Whether the two types can be one, making them one part by part, first parts first, until a
+/// part disagrees; `Never` and a failed type agree with anything and bind nothing.
 pub fn unify(
     infer: inout Infer,
     types: inout Types,
     left: TypeId,
     right: TypeId,
 ) -> Bool {
-    let a = shallow(&infer, &types, left)
-    let b = shallow(&infer, &types, right)
-    if a == b {
-        return true
-    }
-    match (types.kind(a), types.kind(b)) {
-        // An unknown met by a failed type is failed too, so it is never reported as unsolved.
-        (Unsolved(one), Failed) => bind(&infer, &types, one, b)
-        (Failed, Unsolved(other)) => bind(&infer, &types, other, a)
-        (Never, _) | (_, Never) | (Failed, _) | (_, Failed) => true
-        (Unsolved(one), Unsolved(other)) => {
-            join(&infer, one, other)
-            true
+    var pending = [(left, right)]
+    while let Some((one, other)) = pending.pop() {
+        let a = shallow(infer, &types, one)
+        let b = shallow(infer, &types, other)
+        if a == b {
+            continue
         }
-        (Unsolved(one), _) => bind(&infer, &types, one, b)
-        (_, Unsolved(other)) => bind(&infer, &types, other, a)
-        (Tuple(one), Tuple(other)) => unify_runs(&infer, &types, one, other)
-        (Container(one_name, one), Container(other_name, other)) =>
-            one_name == other_name && unify_runs(&infer, &types, one, other)
-        (Nominal(one_def, one), Nominal(other_def, other)) =>
-            one_def == other_def && unify_runs(&infer, &types, one, other)
-        (
-            Callable(one, one_result, one_row),
-            Callable(other, other_result, other_row),
-        ) => {
-            unify_rows(&infer, one_row, other_row)
-            unify_runs(&infer, &types, one, other)
-                && unify(&infer, &types, one_result, other_result)
+        match (types.kind(a), types.kind(b)) {
+            // An unknown met by a failed type is failed too, so it is never reported as unsolved.
+            (Unsolved(index), Failed) => bind(&infer, index, b)
+            (Failed, Unsolved(index)) => bind(&infer, index, a)
+            (Never, _) | (_, Never) | (Failed, _) | (_, Failed) => {}
+            (Unsolved(one_index), Unsolved(other_index)) =>
+                join(&infer, one_index, other_index)
+            (Unsolved(index), _) => {
+                if occurs(infer, &types, index, b) {
+                    return false
+                }
+                bind(&infer, index, b)
+            }
+            (_, Unsolved(index)) => {
+                if occurs(infer, &types, index, a) {
+                    return false
+                }
+                bind(&infer, index, a)
+            }
+            (Tuple(one_parts), Tuple(other_parts)) if one_parts.count
+                == other_parts.count =>
+                push_pairs(types, one_parts, other_parts, &pending)
+            (
+                Container(one_name, one_parts),
+                Container(other_name, other_parts),
+            ) if one_name == other_name && one_parts.count == other_parts.count =>
+                push_pairs(types, one_parts, other_parts, &pending)
+            (Nominal(one_def, one_parts), Nominal(other_def, other_parts)) if one_def
+                == other_def
+                && one_parts.count == other_parts.count =>
+                push_pairs(types, one_parts, other_parts, &pending)
+            (
+                Callable(one_parts, one_result, one_row),
+                Callable(other_parts, other_result, other_row),
+            ) if one_parts.count == other_parts.count => {
+                unify_rows(&infer, one_row, other_row)
+                pending.push((one_result, other_result))
+                push_pairs(types, one_parts, other_parts, &pending)
+            }
+            _ => return false
         }
-        _ => false
     }
-}
-
-fn unify_runs(infer: inout Infer, types: inout Types, one: Run, other: Run) -> Bool {
-    if one.count != other.count {
-        return false
-    }
-    var agree = true
-    for at in 0..one.count {
-        let left = types.parts[one.start + at]
-        let right = types.parts[other.start + at]
-        if !unify(&infer, &types, left, right) {
-            agree = false
-        }
-    }
-    agree
-}
-
-fn bind(infer: inout Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
-    if occurs(&infer, &types, index, ty) {
-        return false
-    }
-    infer.bound[index] = Some(ty)
     true
 }
 
-fn occurs(infer: inout Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
-    let found = shallow(&infer, &types, ty)
-    if types.settled[found.index] {
-        return false
-    }
-    match types.kind(found) {
-        Unsolved(other) => other == index
-        Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
-            occurs_in(&infer, &types, index, parts)
-        Callable(parts, result, _) =>
-            occurs(&infer, &types, index, result)
-                || occurs_in(&infer, &types, index, parts)
-        _ => false
+/// The parts of two runs as pairs to unify, the first pair on top.
+fn push_pairs(
+    types: Types,
+    one: types.Run,
+    other: types.Run,
+    pending: inout List<(TypeId, TypeId)>,
+) {
+    var at = one.count - 1
+    while at >= 0 {
+        pending.push((types.parts[one.start + at], types.parts[other.start + at]))
+        at -= 1
     }
 }
 
-fn occurs_in(infer: inout Infer, types: inout Types, index: Int, parts: Run) -> Bool {
-    for part in types.items(parts) {
-        if occurs(&infer, &types, index, part) {
-            return true
+fn bind(infer: inout Infer, index: Int, ty: TypeId) {
+    infer.bound[index] = Some(ty)
+    infer.trail.push(Bound(index))
+}
+
+fn occurs(infer: Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
+    var pending = [ty]
+    while let Some(next) = pending.pop() {
+        let found = shallow(infer, &types, next)
+        if !types.settled[found.index] {
+            match types.kind(found) {
+                Unsolved(other) => {
+                    if other == index {
+                        return true
+                    }
+                }
+                _ => push_parts(types, found, &pending)
+            }
         }
     }
     false
 }
 
 fn join(infer: inout Infer, one: Int, other: Int) {
-    let a = root(&infer, one)
-    let b = root(&infer, other)
+    let a = root(infer, one)
+    let b = root(infer, other)
     if a == b {
         return
     }
     if infer.ranks[a] < infer.ranks[b] {
         infer.parents[a] = b
+        infer.trail.push(Joined(a))
     } else {
         infer.parents[b] = a
+        infer.trail.push(Joined(b))
         if infer.ranks[a] == infer.ranks[b] {
             infer.ranks[a] += 1
+            infer.trail.push(Raised(a))
         }
     }
 }
