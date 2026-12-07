@@ -1204,11 +1204,10 @@ impl<'program> Machine<'program> {
                 self.control = Control::Signal(Signal::Return(value));
             }
             Frame::IterStart(term) => {
-                let iter = match &value {
-                    Value::List(items) | Value::Set(items) | Value::Deque(items) => Iter::List {
-                        items: Rc::clone(items),
-                        next: 0,
-                    },
+                let iter = match value {
+                    Value::List(items) | Value::Set(items) | Value::Deque(items) => {
+                        Iter::List { items, next: 0 }
+                    }
                     Value::Bytes(octets) => Iter::List {
                         items: Rc::new(
                             octets
@@ -1220,7 +1219,7 @@ impl<'program> Machine<'program> {
                     },
                     Value::Map(entries) => Iter::List {
                         items: Rc::new(
-                            Rc::unwrap_or_clone(Rc::clone(entries))
+                            Rc::unwrap_or_clone(entries)
                                 .into_iter()
                                 .map(|(key, item)| Value::Tuple(Rc::new(vec![key, item])))
                                 .collect(),
