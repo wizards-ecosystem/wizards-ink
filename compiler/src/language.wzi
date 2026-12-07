@@ -238,6 +238,7 @@ fn shell(entries: List<Entry>, found: inout World) -> Result<(Int, Syntax), Stri
             name_end: 0,
             start: 0,
             end: 0,
+            close: None,
         ),
     )
     let prelude = try flag(entries, "prelude")

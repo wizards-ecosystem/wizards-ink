@@ -5,6 +5,7 @@
 // arms are added, so an arm's query walks cached matrices instead of rebuilding them.
 // An integer is a sortable pair: `v >= 0` is `(true, v)`, a negative `v` is `(false, 2^128 + v)`.
 
+import lowering
 import outline
 import report
 import report.Diagnostic
@@ -269,7 +270,10 @@ fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
                 negative = true
             }
             IntLiteral => {
-                let magnitude = parse(view.word_at(s, at).text) ?? return None
+                let magnitude = match lowering.int_literal(view.word_at(s, at).text) {
+                    lowering.IntLiteral.Value(value) => value
+                    _ => return None
+                }
                 found.push(if negative { negated(magnitude) } else { (true, magnitude) })
                 negative = false
             }
@@ -277,31 +281,6 @@ fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
         }
     }
     Some(found)
-}
-
-/// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators.
-fn parse(text: String) -> Uint128? {
-    let (radix, digits) = if text.starts_with("0x") {
-        (16, text.slice(2..text.len()))
-    } else if text.starts_with("0b") {
-        (2, text.slice(2..text.len()))
-    } else {
-        (10, text)
-    }
-    let known = "0123456789abcdef".chars()
-    var value: Uint128 = 0
-    for character in digits.chars() {
-        if character == "_" {
-            continue
-        }
-        let digit = known.index_of(character.to_lower()) ?? return None
-        if digit >= radix {
-            return None
-        }
-        let shifted = value.checked_mul(Uint128(radix)) ?? return None
-        value = shifted.checked_add(Uint128(digit)) ?? return None
-    }
-    Some(value)
 }
 
 fn negated(magnitude: Uint128) -> (Bool, Uint128) {

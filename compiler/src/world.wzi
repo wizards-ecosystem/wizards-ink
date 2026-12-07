@@ -1,6 +1,7 @@
 // The program's declarations once their signatures are resolved: one table per kind of item, each
 // row typed by the index it is reached by, beside the types they share and the effect forest.
 
+import tree.NodeId
 import types
 import types.TypeId
 import types.Types
@@ -54,6 +55,14 @@ pub struct Def {
     name_end: Int
     start: Int
     end: Int
+    /// A resource's `close`, once its module's declarations are checked.
+    close: Closer?
+}
+
+/// What closes a resource: a function of its module, or a host built-in.
+pub enum Closer {
+    ClosedBy(Int)
+    ClosedByBuiltin(Int)
 }
 
 pub enum Passing {
@@ -88,6 +97,29 @@ pub struct Function {
     generics: Generics
     signature: Signature
     public: Bool
+    /// The body's block, for a function written with one.
+    body: NodeId?
+    /// Each parameter's default value, by parameter.
+    defaults: List<NodeId?>
+}
+
+/// A test block: its name, module, node, and whether it takes the root capability.
+pub struct Test {
+    name: String
+    module: Int
+    node: NodeId
+    takes_caps: Bool
+}
+
+/// What a launch hands `main`: nothing, or the root capability.
+pub enum MainAbi {
+    Ambient
+    RootCaps
+}
+
+pub struct MainEntry {
+    function: Int
+    abi: MainAbi
 }
 
 pub struct Constant {
@@ -123,6 +155,8 @@ pub struct Conformance {
     conformed: Int?
     args: List<TypeId>
     implementations: List<Int?>
+    /// The conformance's place among its interface's conformances, in declaration order.
+    slot: Int?
 }
 
 /// An effect by its dotted path; the standard library's have owner -1 and are public.
@@ -155,6 +189,7 @@ pub struct World {
     types: Types
     defs: List<Def>
     fns: List<Function>
+    tests: List<Test>
     builtins: List<Builtin>
     consts: List<Constant>
     interfaces: List<Interface>
@@ -171,6 +206,8 @@ pub struct World {
     /// The compiler-owned types every module names bare, by name.
     owned: Map<String, Int>
     lang: Lang
+    /// The program's entry, once the entry pass finds it.
+    main: MainEntry?
 }
 
 /// The items of the prelude and `std.json` the compiler gives a meaning to, once they are declared.
@@ -284,6 +321,7 @@ pub fn new() -> World {
         types: types.new(),
         defs: [],
         fns: [],
+        tests: [],
         builtins: [],
         consts: [],
         interfaces: [],
@@ -296,6 +334,7 @@ pub fn new() -> World {
         prelude: -1,
         owned: Map<String, Int>(),
         lang: Lang(stride: None, restart: None, json: None),
+        main: None,
     )
     for module in host_modules {
         world.modules.push(scope_named(module))

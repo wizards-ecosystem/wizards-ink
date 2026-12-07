@@ -1,0 +1,191 @@
+// A typed body: what the body pass found about one definition, kept for the passes after typing
+// and for lowering. Each fact is a column over the definition's nodes: the tree numbers nodes in
+// postorder, so a definition's nodes are the run `first..=root`, and node `n` is row
+// `n.index - first`. Types are interned ids with generic parameters left in, so a consumer reads
+// them under any substitution.
+
+import tree.NodeId
+import types.TypeId
+import world.Witness
+
+/// What a typed body belongs to: a function, a test or a constant, by index in the world's
+/// list of each.
+pub enum Owner {
+    OfFunction(Int)
+    OfTest(Int)
+    OfConstant(Int)
+}
+
+/// What a name read as a value means: a slot of the body's frame, a capture of the enclosing
+/// closure, a constant, a function, a built-in, a payload-free variant, or a struct's constructor,
+/// each by index.
+pub enum Resolution {
+    LocalSlot(Int)
+    CaptureIndex(Int)
+    ConstantRef(Int)
+    FunctionRef(Int)
+    BuiltinRef(Int)
+    VariantRef(Int, Int)
+    ConstructorRef(Int)
+}
+
+/// What a call reaches: a function, a built-in, a struct's constructor or update, an enum's
+/// variant, a function value, or a requirement of an interface the enclosing function's bound
+/// `bound` supplies.
+pub enum Callee {
+    CallsFunction(Int)
+    CallsBuiltin(Int)
+    Constructs(Int)
+    Updates(Int)
+    CallsVariant(Int, Int)
+    CallsValue
+    CallsRequirement(Int, Int, Int)
+}
+
+/// Where a parameter's value comes from: the receiver of a dot call, the written argument at an
+/// index, or the parameter's default (the callee's default node, `world.Function.defaults`).
+pub enum Source {
+    FromReceiver
+    Given(Int)
+    Defaulted
+}
+
+/// How an `inout` argument's value travels back: copied, or moved because its type lacks `Copy`.
+pub enum Passed {
+    CopiedBack
+    MovedBack
+}
+
+pub struct Inout {
+    param: Int
+    passed: Passed
+    ty: TypeId
+}
+
+/// How a call's types meet one of the callee's interface bounds: through a bound of the calling
+/// function, by its index among that function's witnesses, or through a conformance.
+pub enum Evidence {
+    ByBound(Int)
+    ByConformance(Int)
+}
+
+pub struct Call {
+    callee: Callee
+    /// One per callee parameter, in parameter order.
+    sources: List<Source>
+    inouts: List<Inout>
+    /// The callee's type arguments, in its generic parameters' order.
+    type_args: List<TypeId>
+    /// One per interface bound of the callee, in its witnesses' order.
+    evidence: List<Evidence>
+}
+
+/// What an index expression reads: a list or `Bytes` position or range, a map entry, an arena
+/// slot, a graph node, a graph link's payload.
+pub enum IndexKind {
+    ListIndex
+    ListSlice
+    MapKey
+    ArenaSlot
+    GraphNode
+    GraphLink
+}
+
+/// What a pattern resolved to: a binding into a frame slot, a variant or a struct, each with the
+/// payload or field index every written sub-pattern matches.
+pub enum Matched {
+    BindsSlot(Int)
+    MatchesVariant(Int, Int, List<(Int, NodeId)>)
+    MatchesStruct(Int, List<(Int, NodeId)>)
+}
+
+/// Where a closure's capture comes from: a slot of the enclosing frame or a capture of the
+/// enclosing closure.
+pub enum Capture {
+    CapturesSlot(Int)
+    CapturesCapture(Int)
+}
+
+pub struct Closure {
+    escaping: Bool
+    captures: List<Capture>
+    /// The captures shared through reference cells.
+    cells: List<Int>
+}
+
+/// One definition's typed body.
+pub struct Body {
+    owner: Owner
+    module: Int
+    root: NodeId
+    first: Int
+    /// Each expression's and pattern's type; None for any other node.
+    types: List<TypeId?>
+    /// Whether an expression's or pattern's type lacks `Copy`.
+    linear: List<Bool>
+    /// Whether an expression has type `Float`, which picks the arithmetic opcodes.
+    floats: List<Bool>
+    /// Whether a `?.` member already gives an `Option`, so the chain is not wrapped again.
+    flattened: List<Bool>
+    /// Whether an expression is `Never` only because a hole's type settled it.
+    owed: List<Bool>
+    /// What each name read as a value resolved to.
+    names: List<Resolution?>
+    calls: List<Call?>
+    /// Each field read's index among its struct's fields.
+    fields: List<Int?>
+    indexes: List<IndexKind?>
+    /// Each `for` statement's iteration slot.
+    iterations: List<Int?>
+    matched: List<Matched?>
+    closures: List<Closure?>
+    /// The frame's slots and their types: parameters first, then each binding in order.
+    slots: List<TypeId>
+    /// The interface bounds of the definition's type parameters, inherited by its closures.
+    bounds: List<Witness>
+    /// The slots shared with non-escaping closures, held in reference cells.
+    cells: List<Int>
+    /// A spawned body's linear captures and the slots they move into when its task starts.
+    entry_captures: List<(Int, Int)>
+}
+
+/// A body over the run `first..=root` with every column empty.
+pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
+    let count = root.index - first + 1
+    var nothing = List<TypeId?>()
+    var no = List<Bool>()
+    for _ in 0..count {
+        nothing.push(None)
+        no.push(false)
+    }
+    Body(
+        owner,
+        module,
+        root,
+        first,
+        types: nothing,
+        linear: no,
+        floats: no,
+        flattened: no,
+        owed: no,
+        names: nothing.map(fn(_) { None }),
+        calls: nothing.map(fn(_) { None }),
+        fields: nothing.map(fn(_) { None }),
+        indexes: nothing.map(fn(_) { None }),
+        iterations: nothing.map(fn(_) { None }),
+        matched: nothing.map(fn(_) { None }),
+        closures: nothing.map(fn(_) { None }),
+        slots: [],
+        bounds: [],
+        cells: [],
+        entry_captures: [],
+    )
+}
+
+/// The row of `node` in a body's columns, if the node is the body's.
+pub fn row(body: Body, node: NodeId) -> Int? {
+    if node.index < body.first || node.index > body.root.index {
+        return None
+    }
+    Some(node.index - body.first)
+}

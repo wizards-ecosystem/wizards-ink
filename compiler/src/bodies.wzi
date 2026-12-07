@@ -8,6 +8,7 @@ import exhaust.Case
 import format
 import infer
 import infer.Infer
+import names
 import outline.ItemKind
 import report
 import report.Diagnostic
@@ -15,6 +16,7 @@ import token
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
+import typed
 import types
 import types.Row
 import types.Type
@@ -32,6 +34,8 @@ pub struct Typed {
     end: Int
     pattern: Bool
     ty: TypeId
+    /// The node typed; None for what stage 0 writes down over a span of its own.
+    node: NodeId?
 }
 
 /// A module's typed nodes as the dump writes them and its bodies' diagnostics, or the first
@@ -40,6 +44,7 @@ pub struct Checked {
     lines: List<String>
     diagnostics: List<Diagnostic>
     not_yet: String?
+    bodies: List<typed.Body>
 }
 
 /// What a call reaches: a declared function, a built-in, a struct's constructor, an enum's
@@ -118,6 +123,16 @@ struct Checker {
     bound: Set<String>
     /// The enum variants a bare name in the module may mean, by name, each once.
     variants: Map<String, List<(Int, Int)>>
+    /// The definition being typed.
+    current: Current?
+    /// The module's typed bodies so far.
+    bodies: List<typed.Body>
+}
+
+/// The definition a body belongs to, and its node.
+struct Current {
+    owner: typed.Owner
+    root: NodeId
 }
 
 /// The locals in scope: every name bound, in order, and the types each name was bound to, the
@@ -136,9 +151,17 @@ pub fn check_program(
     shown: Int,
 ) -> List<Checked> {
     let catalog = catalog(found)
-    var declared = Map<(Int, Int), Int>()
+    var declared = Definitions(
+        functions: Map<(Int, Int), Int>(),
+        tests: Map<(Int, Int), Int>(),
+    )
     for at in 0..found.fns.len() {
-        declared[(found.fns[at].module, found.fns[at].start)] = at
+        if let Some(body) = found.fns[at].body {
+            declared.functions[(found.fns[at].module, body.index)] = at
+        }
+    }
+    for at in 0..found.tests.len() {
+        declared.tests[(found.tests[at].module, found.tests[at].node.index)] = at
     }
     let hosts = found.hosts
     let first = units.get(0) ?? return []
@@ -164,6 +187,8 @@ pub fn check_program(
         diagnostics: [],
         bound: Set<String>(),
         variants: Map<String, List<(Int, Int)>>(),
+        current: None,
+        bodies: [],
     )
     for index in 0..units.len() {
         enter(&c, units[index], hosts + index)
@@ -186,6 +211,7 @@ fn enter(c: inout Checker, unit: Unit, module: Int) {
         c.bound.add(name)
     }
     c.cases = Map<Int, Case>()
+    c.bodies = []
     c.lines = []
     c.diagnostics = []
     c.not_yet = None
@@ -217,19 +243,30 @@ fn typed_constants(c: inout Checker, unit: Unit) {
     }
 }
 
+/// The functions written with a body, by module and body node, and the tests, by module and node.
+struct Definitions {
+    functions: Map<(Int, Int), Int>
+    tests: Map<(Int, Int), Int>
+}
+
 /// Every body of the module `c` has entered.
-fn check_module(c: inout Checker, unit: Unit, declared: Map<(Int, Int), Int>) -> Checked {
+fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked {
     let items = unit.outline.items
     typed_constants(&c, unit)
     for index in 0..items.nodes.len() {
         let node = items.nodes[index]
         match items.kinds[index] {
             FnDecl | MemberDecl => {
-                if let Some(id) = declared[(c.module, items.starts[index])] {
+                let body = view.child(c.s, node, Block) ?? continue
+                if let Some(id) = declared.functions[(c.module, body.index)] {
                     function(&c, node, id)
                 }
             }
-            TestDecl => test_body(&c, node)
+            TestDecl => {
+                if let Some(id) = declared.tests[(c.module, node.index)] {
+                    test_body(&c, node, id)
+                }
+            }
             InterfaceDecl => {
                 for requirement in view.children_of(c.s, node, RequirementItem) {
                     if view.child(c.s, requirement, Block).is_some() {
@@ -250,7 +287,7 @@ fn check_module(c: inout Checker, unit: Unit, declared: Map<(Int, Int), Int>) ->
         }
         last = line
     }
-    Checked(lines, diagnostics: c.diagnostics, not_yet: c.not_yet)
+    Checked(lines, diagnostics: c.diagnostics, not_yet: c.not_yet, bodies: c.bodies)
 }
 
 fn catalog(found: World) -> Catalog {
@@ -282,7 +319,14 @@ fn not_yet(c: inout Checker, what: String) {
 }
 
 /// Starts a body: a fresh inference, no locals, and the type parameter names its types show by.
-fn begin(c: inout Checker, generics: List<String>, returns: TypeId) {
+fn begin(
+    c: inout Checker,
+    owner: typed.Owner,
+    root: NodeId,
+    generics: List<String>,
+    returns: TypeId,
+) {
+    c.current = Some(Current(owner, root))
     c.witnesses = []
     c.infer = infer.new()
     c.locals = Locals(names: [], types: Map<String, List<TypeId>>())
@@ -296,14 +340,25 @@ fn finish(c: inout Checker) {
     infer.settle_rows(&c.infer)
     uninferred(&c)
     let names = types.Names(..c.world.labels, params: c.generics)
+    let current = c.current ?? return
+    let root = current.root
+    let first = root.index - c.s.tree.size[root.index] + 1
+    var body = typed.empty(current.owner, c.module, first, root)
+    body.bounds = c.witnesses
     var memo = Map<Int, TypeId>()
-    for typed in c.typed {
-        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, typed.ty)
-        let kind = if typed.pattern { "pat" } else { "expr" }
+    for entry in c.typed {
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, entry.ty)
+        let kind = if entry.pattern { "pat" } else { "expr" }
         c
             .lines
-            .push((typed.start, typed.end, kind, types.display(c.world.types, names, ty)))
+            .push((entry.start, entry.end, kind, types.display(c.world.types, names, ty)))
+        if let Some(node) = entry.node {
+            if let Some(at) = typed.row(body, node) {
+                body.types[at] = Some(ty)
+            }
+        }
     }
+    c.bodies.push(body)
 }
 
 /// `cannot-infer` for each expression whose type is still unknown at the body's end, in the order
@@ -343,16 +398,18 @@ fn uninferred(c: inout Checker) {
 }
 
 fn record(c: inout Checker, node: NodeId, pattern: Bool, ty: TypeId) {
-    record_at(&c, view.start(c.s, node), view.end(c.s, node), pattern, ty)
+    let start = view.start(c.s, node)
+    let end = view.end(c.s, node)
+    c.typed.push(Typed(start, end, pattern, ty, node: Some(node)))
 }
 
 fn record_at(c: inout Checker, start: Int, end: Int, pattern: Bool, ty: TypeId) {
-    c.typed.push(Typed(start, end, pattern, ty))
+    c.typed.push(Typed(start, end, pattern, ty, node: None))
 }
 
 fn constant(c: inout Checker, node: NodeId, name: String) {
     let id = c.catalog.consts[(c.module, name)] ?? return
-    begin(&c, [], c.world.types.unit())
+    begin(&c, typed.Owner.OfConstant(id), node, [], c.world.types.unit())
     let annotation = c.world.consts[id].annotation
     let ty = match value_of(c, node) {
         Some(value) => infer_expr(&c, value, annotation)
@@ -368,7 +425,8 @@ fn constant(c: inout Checker, node: NodeId, name: String) {
 
 fn function(c: inout Checker, node: NodeId, id: Int) {
     let declared = c.world.fns[id]
-    begin(&c, declared.generics.names, declared.signature.result)
+    let owner = typed.Owner.OfFunction(id)
+    begin(&c, owner, node, declared.generics.names, declared.signature.result)
     c.witnesses = declared.generics.witnesses
     let body = view.child(c.s, node, Block) ?? return
     if let Some(list) = view.child(c.s, node, ParamList) {
@@ -380,7 +438,7 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
                     bind_pattern(&c, pattern, param.ty)
                 }
                 for side in 1..sides.len() {
-                    if is_expression(view.kind(c.s, sides[side])) {
+                    if view.is_expression(view.kind(c.s, sides[side])) {
                         let _ = infer_expr(&c, sides[side], Some(param.ty))
                         break
                     }
@@ -404,9 +462,9 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
 
 /// A test's body, and for a test that takes the root capability, the binding stage 0 writes
 /// around it: `let caps: Caps = <root>()` over the test's whole span.
-fn test_body(c: inout Checker, node: NodeId) {
+fn test_body(c: inout Checker, node: NodeId, id: Int) {
     let unit = c.world.types.unit()
-    begin(&c, [], unit)
+    begin(&c, typed.Owner.OfTest(id), node, [], unit)
     let body = view.child(c.s, node, Block) ?? return
     if let Some(list) = view.child(c.s, node, ParamList) {
         let caps = c.world.types.nominal(c.owned.caps, [])
@@ -429,44 +487,12 @@ fn value_of(c: Checker, node: NodeId) -> NodeId? {
         tokens.filter(fn(token) { c.s.tokens.kinds[token] == Eq }).get(0) ?? return None
     let after = c.s.tokens.starts[eq + 1]
     for child in view.children(c.s, node) {
-        if view.start(c.s, child) >= after && is_expression(view.kind(c.s, child)) {
+        let kind = view.kind(c.s, child)
+        if view.start(c.s, child) >= after && view.is_expression(kind) {
             return Some(child)
         }
     }
     None
-}
-
-fn is_expression(kind: NodeKind) -> Bool {
-    match kind {
-        NameExpr |
-            LiteralExpr |
-            StringExpr |
-            ParenExpr |
-            TupleExpr |
-            ListExpr |
-            MapExpr |
-            UnaryExpr |
-            BinaryExpr |
-            CallExpr |
-            FieldExpr |
-            IndexExpr |
-            RangeExpr |
-            IfExpr |
-            MatchExpr |
-            ClosureExpr |
-            TryExpr |
-            SpawnExpr |
-            ScopeExpr |
-            SuperviseExpr |
-            Block |
-            ReturnStmt |
-            BreakStmt |
-            ContinueStmt |
-            HoleExpr |
-            RejectedStringExpr |
-            ErrorTree => true
-        _ => false
-    }
 }
 
 fn fresh(c: inout Checker) -> TypeId {
@@ -710,7 +736,7 @@ fn type_holes(c: inout Checker, node: NodeId) {
     for hole in holes(c, node) {
         let inner = view
             .children(c.s, hole)
-            .filter(fn(part) { is_expression(view.kind(c.s, part)) })
+            .filter(fn(part) { view.is_expression(view.kind(c.s, part)) })
         match inner.get(0) {
             Some(expr) => {
                 let _ = infer_expr(&c, expr, None)
@@ -3213,7 +3239,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     return
                 }
                 // Over a failed value stage 0 binds only a lowercase name; a capital one names nothing.
-                if is_failed(&c, ty) && starts_upper(written) {
+                if is_failed(&c, ty) && names.is_capitalised(written) {
                     return
                 }
                 bind_local(&c.locals, written, ty)
@@ -3403,7 +3429,7 @@ fn mark_names(c: inout Checker, node: NodeId) {
                     None => {
                         if words.len() == 1 {
                             let written = words[0].text
-                            if written != "_" && !starts_upper(written) {
+                            if written != "_" && !names.is_capitalised(written) {
                                 bind_local(&c.locals, written, c.world.types.failed())
                                 c.cases[part.index] = Case.Bound
                             }
@@ -3428,15 +3454,7 @@ fn pattern_variant(c: inout Checker, written: String, ty: TypeId) -> (Int, Int)?
         }
         _ => {}
     }
-    if starts_upper(written) { bare_variant(c, written) } else { None }
-}
-
-/// Whether a name starts with an ASCII capital, as a type or variant does.
-fn starts_upper(written: String) -> Bool {
-    match written.encode_utf8().get(0) {
-        Some(initial) => initial >= 0x41 && initial <= 0x5a
-        None => false
-    }
+    if names.is_capitalised(written) { bare_variant(c, written) } else { None }
 }
 
 fn qualified_variant(c: inout Checker, path: List<String>) -> (Int, Int)? {

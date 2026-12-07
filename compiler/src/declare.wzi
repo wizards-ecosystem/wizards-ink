@@ -170,10 +170,23 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
     if json >= 0 {
         derive_codecs(&d, json, solved)
     }
+    number_conformances(&d.world)
     for (module, diagnostic) in inhabited.check(d.world) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
     Declared(world: d.world, diagnostics: d.diagnostics)
+}
+
+/// Each conformance's place among its interface's, in declaration order.
+fn number_conformances(found: inout World) {
+    var next = Map<Int, Int>()
+    for at in 0..found.conformances.len() {
+        if let Some(contract) = found.conformances[at].conformed {
+            let slot = next[contract] ?? 0
+            found.conformances[at].slot = Some(slot)
+            next[contract] = slot + 1
+        }
+    }
 }
 
 /// A public type a module declares, by the name the compiler gives a meaning to.
@@ -238,6 +251,7 @@ fn register(d: inout Declarer) {
                         name_end: word.end,
                         start: items.starts[index],
                         end: items.ends[index],
+                        close: None,
                     )
                     let id = world.add_def(&d.world, def)
                     rows.defs[index] = id
@@ -298,6 +312,7 @@ fn register(d: inout Declarer) {
                             conformed: None,
                             args: [],
                             implementations: [],
+                            slot: None,
                         ),
                     )
             }
@@ -335,8 +350,15 @@ fn register(d: inout Declarer) {
                                 effects: [],
                             ),
                             public: items.public[index],
+                            body: None,
+                            defaults: [],
                         ),
                     )
+            }
+            TestDecl => {
+                let node = items.nodes[index]
+                let takes_caps = view.child(found.syntax, node, ParamList).is_some()
+                d.world.tests.push(world.Test(name, module, node, takes_caps))
             }
             ValueDecl => {
                 if seen_values.contains_key(name) {
@@ -819,7 +841,10 @@ fn lower_function(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
     witnesses.extend(own)
     reading.generics.witnesses = witnesses
     d.world.fns[id].generics.witnesses = witnesses
-    d.world.fns[id].signature = lower_signature(&d, s, node, reading, false)
+    var defaults = List<NodeId?>()
+    d.world.fns[id].signature = lower_signature(&d, s, node, reading, false, &defaults)
+    d.world.fns[id].defaults = defaults
+    d.world.fns[id].body = view.child(s, node, Block)
 }
 
 fn own_generic_count(s: Syntax, node: NodeId) -> Int {
@@ -868,11 +893,12 @@ fn lower_signature(
     node: NodeId,
     reading: Reading,
     requirement: Bool,
+    defaults: inout List<NodeId?>,
 ) -> Signature {
     var params = List<Param>()
     if let Some(list) = view.child(s, node, ParamList) {
         for param in view.children_of(s, list, NodeKind.Param) {
-            params.push(lower_param(&d, s, param, reading, requirement))
+            params.push(lower_param(&d, s, param, reading, requirement, &defaults))
         }
     }
     if requirement && !d.json {
@@ -915,6 +941,7 @@ fn lower_param(
     param: NodeId,
     reading: Reading,
     requirement: Bool,
+    defaults: inout List<NodeId?>,
 ) -> Param {
     var label: String? = None
     var written: NodeId? = None
@@ -962,6 +989,7 @@ fn lower_param(
             )
         }
     }
+    defaults.push(if requirement { None } else { default })
     Param(label, passing, ty, default: default.is_some() && !requirement, start, end)
 }
 
@@ -1018,10 +1046,11 @@ fn lower_interface(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
                 widened.generics.bounds.push(0)
             }
         }
+        var refused = List<NodeId?>()
         requirements.push(
             Requirement(
                 name,
-                signature: lower_signature(&d, s, written, widened, true),
+                signature: lower_signature(&d, s, written, widened, true, &refused),
                 start: view.start(s, written),
                 end: view.end(s, written),
             ),
@@ -2071,6 +2100,7 @@ fn derive_codecs(d: inout Declarer, json: Int, solved: traits.Solved) {
                     conformed: Some(contract),
                     args: [],
                     implementations,
+                    slot: None,
                 ),
             )
     }
@@ -2182,6 +2212,8 @@ fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: I
                     generics: info.generics,
                     signature: Signature(params, result, effects: []),
                     public: false,
+                    body: None,
+                    defaults: [],
                 ),
             )
     }
