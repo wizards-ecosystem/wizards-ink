@@ -3,11 +3,13 @@
 import std.env
 import std.fs
 import std.io
+import bodies
 import declare
 import declare.Unit
 import dump
 import format
 import format_check
+import language
 import lexer
 import loader
 import loader.Module
@@ -62,6 +64,12 @@ fn main(caps: Caps) uses env, fs.read, io {
         }
         Ok(_) if args.len() == 3 && mode == "project-signatures" => {
             write_lines(signatures_project(caps, args[1], args[2]), "the workspace")
+        }
+        Ok(text) if args.len() == 2 && mode == "bodies" => {
+            write_lines(bodies_source(caps, args[1], text), "the standard sources")
+        }
+        Ok(_) if args.len() == 3 && mode == "project-bodies" => {
+            write_lines(bodies_project(caps, args[1], args[2]), "the workspace")
         }
         Ok(text) => {
             let lexed = lexer.lex(text)
@@ -190,15 +198,14 @@ fn outline_project(
     }
 }
 
-/// The resolved signatures of one source read as module `main` of a program of its own.
-fn signatures_source(
-    caps: Caps,
-    standard: String,
+/// One source read as module `main` of a program of its own, with the prelude and the standard
+/// modules it imports after it.
+fn source_program(
+    sources: fs.Dir,
     text: String,
-) -> Result<List<String>, fs.Error>
+) -> Result<(List<Module>, Program), fs.Error>
     uses fs.read
 {
-    let sources = try fs.read_only(caps, standard)
     let key = ModuleKey(package: "", name: "main")
     let main = loader.outlined(text)
     var program = Program(
@@ -211,7 +218,23 @@ fn signatures_source(
     var modules = [Module(key, path: "main.wzi", outlined: main)]
     modules.push(prelude)
     modules.extend(added)
-    Ok(signature_lines(modules, 1, program))
+    Ok((modules, program))
+}
+
+/// The resolved signatures of one source read as module `main` of a program of its own.
+fn signatures_source(
+    caps: Caps,
+    standard: String,
+    text: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let (modules, program) = try source_program(sources, text)
+    match language.source(try fs.read_text(sources, "language.toml")) {
+        Ok(found) => Ok(signature_lines(declared_units(modules, program, found), 1))
+        Err(why) => Ok(["language.toml:{why}"])
+    }
 }
 
 /// The resolved signatures of every program module of the project at `root`.
@@ -226,20 +249,48 @@ fn signatures_project(
     let sources = try fs.read_only(caps, standard)
     match loader.load_project(workspace, root, sources) {
         Ok(loaded) => {
-            var program = loaded.program
-            let prelude = try loader.add_prelude(sources, &program)
-            var modules = loaded.modules
-            let count = modules.len()
-            modules.push(prelude)
-            modules.extend(loaded.standard)
-            Ok(signature_lines(modules, count, program))
+            let (modules, program, count) = try project_program(sources, loaded)
+            match language.source(try fs.read_text(sources, "language.toml")) {
+                Ok(found) => {
+                    Ok(signature_lines(declared_units(modules, program, found), count))
+                }
+                Err(why) => Ok(["language.toml:{why}"])
+            }
         }
         Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
     }
 }
 
-/// The signature dump of the first `shown` of `modules`, declared together.
-fn signature_lines(modules: List<Module>, shown: Int, program: Program) -> List<String> {
+/// A loaded project's modules with the prelude and the standard modules after its own, and how
+/// many are its own.
+fn project_program(
+    sources: fs.Dir,
+    loaded: loader.Loaded,
+) -> Result<(List<Module>, Program, Int), fs.Error>
+    uses fs.read
+{
+    var program = loaded.program
+    let prelude = try loader.add_prelude(sources, &program)
+    var modules = loaded.modules
+    let count = modules.len()
+    modules.push(prelude)
+    modules.extend(loaded.standard)
+    Ok((modules, program, count))
+}
+
+/// Modules declared together: each one's unit, resolution and declaration diagnostics.
+struct Declaration {
+    modules: List<Module>
+    units: List<Unit>
+    resolutions: List<resolve.Resolution>
+    declared: declare.Declared
+}
+
+fn declared_units(
+    modules: List<Module>,
+    program: Program,
+    source: language.Language,
+) -> Declaration {
     var units = List<Unit>()
     var resolutions = List<resolve.Resolution>()
     for module in modules {
@@ -255,22 +306,101 @@ fn signature_lines(modules: List<Module>, shown: Int, program: Program) -> List<
             ),
         )
     }
-    let declared = declare.declare(units)
+    let declared = declare.declare(units, source.world, source.prelude)
+    Declaration(modules, units, resolutions, declared)
+}
+
+/// The signature dump of the first `shown` modules.
+fn signature_lines(d: Declaration, shown: Int) -> List<String> {
     var lines = List<String>()
     for index in 0..shown {
-        let diagnostics = shown_diagnostics(
-            modules[index].outlined,
-            resolutions[index],
-            declared.diagnostics[index],
-        )
         lines.extend(
             dump.signatures(
-                units[index].name,
-                declared.world.hosts + index,
-                declared.world,
-                diagnostics,
+                d.units[index].name,
+                d.declared.world.hosts + index,
+                d.declared.world,
+                declaration_diagnostics(d, index),
             ),
         )
+    }
+    lines
+}
+
+fn declaration_diagnostics(d: Declaration, index: Int) -> List<report.Diagnostic> {
+    shown_diagnostics(
+        d.modules[index].outlined,
+        d.resolutions[index],
+        d.declared.diagnostics[index],
+    )
+}
+
+/// The typed bodies of one source read as module `main` of a program of its own.
+fn bodies_source(
+    caps: Caps,
+    standard: String,
+    text: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let (modules, program) = try source_program(sources, text)
+    match language.source(try fs.read_text(sources, "language.toml")) {
+        Ok(found) => Ok(body_lines(declared_units(modules, program, found), 1, found))
+        Err(why) => Ok(["language.toml:{why}"])
+    }
+}
+
+/// The typed bodies of every program module of the project at `root`.
+fn bodies_project(
+    caps: Caps,
+    root: String,
+    standard: String,
+) -> Result<List<String>, fs.Error>
+    uses fs.read
+{
+    let workspace = try fs.read_only(caps, "/")
+    let sources = try fs.read_only(caps, standard)
+    match loader.load_project(workspace, root, sources) {
+        Ok(loaded) => {
+            let (modules, program, count) = try project_program(sources, loaded)
+            match language.source(try fs.read_text(sources, "language.toml")) {
+                Ok(found) => {
+                    Ok(body_lines(declared_units(modules, program, found), count, found))
+                }
+                Err(why) => Ok(["language.toml:{why}"])
+            }
+        }
+        Err(error) => Ok([dump.load_error(error.code, error.path, error.message)])
+    }
+}
+
+/// The body dump of the first `shown` modules, with the built-ins read from the language source;
+/// a construct the body pass does not type yet is named alone.
+fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
+    var found = d.declared.world
+    if let Err(why) = language.read(source, &found) {
+        return ["language.toml:{why}"]
+    }
+    let owned = match bodies.owned(found) {
+        Ok(owned) => owned
+        Err(why) => return ["defect {why}"]
+    }
+    let consts = bodies.constants(&found, owned, d.units)
+    var lines = List<String>()
+    for index in 0..shown {
+        let checked = bodies.check(
+            &found,
+            owned,
+            d.units[index],
+            found.hosts + index,
+            consts,
+        )
+        if let Some(what) = checked.not_yet {
+            return ["not-yet {what}"]
+        }
+        var diagnostics = declaration_diagnostics(d, index)
+        diagnostics.extend(checked.diagnostics)
+        lines.extend(dump.bodies(d.units[index].name, checked.lines, diagnostics))
     }
     lines
 }

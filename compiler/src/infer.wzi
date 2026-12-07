@@ -1,0 +1,309 @@
+// One body's inference: its unknown types as a union-find over numbers, each class bound to a
+// type once one is found. A copy of the value is a snapshot, so a speculative reading is undone
+// by putting the copy back.
+
+import types
+import types.Row
+import types.Run
+import types.Type
+import types.TypeId
+import types.Types
+
+/// The unknown types as a union-find, and the unknown rows of function types, each bound once
+/// found; `nested` pairs a row copied into a function type's parts with the row it copied.
+pub struct Infer {
+    parents: List<Int>
+    ranks: List<Int>
+    bound: List<TypeId?>
+    rows: List<Row?>
+    nested: List<(Int, Row)>
+}
+
+pub fn new() -> Infer {
+    Infer(parents: [], ranks: [], bound: [], rows: [], nested: [])
+}
+
+pub fn fresh_row(infer: inout Infer) -> Row {
+    infer.rows.push(None)
+    Open(infer.rows.len() - 1)
+}
+
+/// A row as far as it is known.
+pub fn row(infer: Infer, written: Row) -> Row {
+    var found = written
+    while let Open(index) = found {
+        match infer.rows[index] {
+            Some(bound) => {
+                found = bound
+            }
+            None => return found
+        }
+    }
+    found
+}
+
+fn unify_rows(infer: inout Infer, left: Row, right: Row) {
+    match (row(infer, left), row(infer, right)) {
+        (Open(one), Open(other)) if one == other => {}
+        (Open(one), other) => {
+            infer.rows[one] = Some(other)
+        }
+        (other, Open(one)) => {
+            infer.rows[one] = Some(other)
+        }
+        _ => {}
+    }
+}
+
+/// A function value's type as it flows into a typed position: every row in it a fresh unknown,
+/// so the position decides it; a row of its parts that nothing decides is the one copied.
+pub fn flowing(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
+    copy_rows(&infer, &types, ty, true)
+}
+
+fn copy_rows(infer: inout Infer, types: inout Types, ty: TypeId, top: Bool) -> TypeId {
+    let found = shallow(&infer, &types, ty)
+    match types.kind(found) {
+        Callable(parts, result, own) => {
+            var params = List<TypeId>()
+            for part in types.items(parts) {
+                params.push(copy_rows(&infer, &types, part, false))
+            }
+            let returned = copy_rows(&infer, &types, result, false)
+            let copied = fresh_row(&infer)
+            if !top {
+                if let Open(index) = copied {
+                    infer.nested.push((index, own))
+                }
+            }
+            types.function(params, returned, copied)
+        }
+        _ => found
+    }
+}
+
+/// Settles the rows copied into function types' parts that nothing decided: each is the row it
+/// copied.
+pub fn settle_rows(infer: inout Infer) {
+    for (index, own) in infer.nested {
+        unify_rows(&infer, Open(index), own)
+    }
+}
+
+pub fn fresh(infer: inout Infer, types: inout Types) -> TypeId {
+    let index = infer.parents.len()
+    infer.parents.push(index)
+    infer.ranks.push(0)
+    infer.bound.push(None)
+    types.intern(Unsolved(index))
+}
+
+fn root(infer: inout Infer, index: Int) -> Int {
+    var at = index
+    while infer.parents[at] != at {
+        let grandparent = infer.parents[infer.parents[at]]
+        infer.parents[at] = grandparent
+        at = grandparent
+    }
+    at
+}
+
+/// The type an unknown stands for so far, one level deep: a bound class gives its type, an
+/// unbound one its representative.
+pub fn shallow(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
+    match types.kind(ty) {
+        Unsolved(index) => {
+            let found = root(&infer, index)
+            match infer.bound[found] {
+                Some(bound) => shallow(&infer, &types, bound)
+                None => types.intern(Unsolved(found))
+            }
+        }
+        _ => ty
+    }
+}
+
+/// Whether an unknown is left anywhere inside the type.
+pub fn unsolved(infer: inout Infer, types: inout Types, ty: TypeId) -> Bool {
+    var pending = [ty]
+    while let Some(next) = pending.pop() {
+        let found = shallow(&infer, &types, next)
+        if !types.settled[found.index] {
+            match types.kind(found) {
+                Unsolved(_) => return true
+                Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+                    pending.extend(types.items(parts))
+                Callable(parts, result, _) => {
+                    pending.extend(types.items(parts))
+                    pending.push(result)
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// Every unknown left inside the type bound to the failed type, once it has been reported.
+pub fn fail_unsolved(infer: inout Infer, types: inout Types, ty: TypeId) {
+    let failed = types.failed()
+    var pending = [ty]
+    while let Some(next) = pending.pop() {
+        let found = shallow(&infer, &types, next)
+        if !types.settled[found.index] {
+            match types.kind(found) {
+                Unsolved(index) => {
+                    infer.bound[index] = Some(failed)
+                }
+                Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+                    pending.extend(types.items(parts))
+                Callable(parts, result, _) => {
+                    pending.extend(types.items(parts))
+                    pending.push(result)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The type with every unknown it holds replaced by what is known of it.
+pub fn resolved(infer: inout Infer, types: inout Types, ty: TypeId) -> TypeId {
+    let found = shallow(&infer, &types, ty)
+    if types.settled[found.index] {
+        return found
+    }
+    match types.kind(found) {
+        Tuple(parts) => {
+            let items = resolved_all(&infer, &types, parts)
+            types.tuple(items)
+        }
+        Container(name, parts) => {
+            let items = resolved_all(&infer, &types, parts)
+            types.container(name, items)
+        }
+        Nominal(def, parts) => {
+            let items = resolved_all(&infer, &types, parts)
+            types.nominal(def, items)
+        }
+        Callable(parts, result, written) => {
+            let params = resolved_all(&infer, &types, parts)
+            let returned = resolved(&infer, &types, result)
+            types.function(params, returned, row(infer, written))
+        }
+        _ => found
+    }
+}
+
+fn resolved_all(infer: inout Infer, types: inout Types, parts: Run) -> List<TypeId> {
+    var found = List<TypeId>()
+    for item in types.items(parts) {
+        found.push(resolved(&infer, &types, item))
+    }
+    found
+}
+
+/// Whether the two types can be one, making them one where they can; `Never` and a failed type
+/// agree with anything and bind nothing.
+pub fn unify(
+    infer: inout Infer,
+    types: inout Types,
+    left: TypeId,
+    right: TypeId,
+) -> Bool {
+    let a = shallow(&infer, &types, left)
+    let b = shallow(&infer, &types, right)
+    if a == b {
+        return true
+    }
+    match (types.kind(a), types.kind(b)) {
+        // An unknown met by a failed type is failed too, so it is never reported as unsolved.
+        (Unsolved(one), Failed) => bind(&infer, &types, one, b)
+        (Failed, Unsolved(other)) => bind(&infer, &types, other, a)
+        (Never, _) | (_, Never) | (Failed, _) | (_, Failed) => true
+        (Unsolved(one), Unsolved(other)) => {
+            join(&infer, one, other)
+            true
+        }
+        (Unsolved(one), _) => bind(&infer, &types, one, b)
+        (_, Unsolved(other)) => bind(&infer, &types, other, a)
+        (Tuple(one), Tuple(other)) => unify_runs(&infer, &types, one, other)
+        (Container(one_name, one), Container(other_name, other)) =>
+            one_name == other_name && unify_runs(&infer, &types, one, other)
+        (Nominal(one_def, one), Nominal(other_def, other)) =>
+            one_def == other_def && unify_runs(&infer, &types, one, other)
+        (
+            Callable(one, one_result, one_row),
+            Callable(other, other_result, other_row),
+        ) => {
+            unify_rows(&infer, one_row, other_row)
+            unify_runs(&infer, &types, one, other)
+                && unify(&infer, &types, one_result, other_result)
+        }
+        _ => false
+    }
+}
+
+fn unify_runs(infer: inout Infer, types: inout Types, one: Run, other: Run) -> Bool {
+    if one.count != other.count {
+        return false
+    }
+    var agree = true
+    for at in 0..one.count {
+        let left = types.parts[one.start + at]
+        let right = types.parts[other.start + at]
+        if !unify(&infer, &types, left, right) {
+            agree = false
+        }
+    }
+    agree
+}
+
+fn bind(infer: inout Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
+    if occurs(&infer, &types, index, ty) {
+        return false
+    }
+    infer.bound[index] = Some(ty)
+    true
+}
+
+fn occurs(infer: inout Infer, types: inout Types, index: Int, ty: TypeId) -> Bool {
+    let found = shallow(&infer, &types, ty)
+    if types.settled[found.index] {
+        return false
+    }
+    match types.kind(found) {
+        Unsolved(other) => other == index
+        Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+            occurs_in(&infer, &types, index, parts)
+        Callable(parts, result, _) =>
+            occurs(&infer, &types, index, result)
+                || occurs_in(&infer, &types, index, parts)
+        _ => false
+    }
+}
+
+fn occurs_in(infer: inout Infer, types: inout Types, index: Int, parts: Run) -> Bool {
+    for part in types.items(parts) {
+        if occurs(&infer, &types, index, part) {
+            return true
+        }
+    }
+    false
+}
+
+fn join(infer: inout Infer, one: Int, other: Int) {
+    let a = root(&infer, one)
+    let b = root(&infer, other)
+    if a == b {
+        return
+    }
+    if infer.ranks[a] < infer.ranks[b] {
+        infer.parents[a] = b
+    } else {
+        infer.parents[b] = a
+        if infer.ranks[a] == infer.ranks[b] {
+            infer.ranks[a] += 1
+        }
+    }
+}

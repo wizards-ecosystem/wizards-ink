@@ -61,6 +61,47 @@ pub struct Mark {
 }
 
 pub fn parse(bytes: Bytes, tokens: Tokens) -> Parsed {
+    var p = start(bytes, tokens)
+    parse_items.module(&p)
+    finish(p)
+}
+
+/// What a fragment of type text is read as: a type parameter with its bounds, a parameter's
+/// passing and type with no name, or a type.
+pub enum Fragment {
+    GenericText
+    ParameterText
+    TypeText
+}
+
+/// One fragment under a `Module` root, by the rules a function's signature reads it with;
+/// anything after it is a complaint.
+pub fn parse_fragment(bytes: Bytes, tokens: Tokens, fragment: Fragment) -> Parsed {
+    var p = start(bytes, tokens)
+    let root = mark(p)
+    match fragment {
+        GenericText => parse_items.generic_param(&p)
+        ParameterText => {
+            let parameter = mark(p)
+            parse_items.passing(&p)
+            parse_types.type_ref(&p)
+            close(&p, parameter, Param)
+        }
+        TypeText => parse_types.type_ref(&p)
+    }
+    if !at_eof(p) {
+        error_here(&p, "expected", "expected the end of the text")
+        let rest = mark(p)
+        while !at_eof(p) {
+            advance(&p)
+        }
+        close(&p, rest, ErrorTree)
+    }
+    close(&p, root, Module)
+    finish(p)
+}
+
+fn start(bytes: Bytes, tokens: Tokens) -> Parser {
     var kinds = List<TokenKind>()
     var raw = List<Int>()
     for index in 0..tokens.kinds.len() {
@@ -70,7 +111,7 @@ pub fn parse(bytes: Bytes, tokens: Tokens) -> Parsed {
             raw.push(index)
         }
     }
-    var p = Parser(
+    Parser(
         bytes,
         tokens,
         kinds,
@@ -88,7 +129,9 @@ pub fn parse(bytes: Bytes, tokens: Tokens) -> Parsed {
         depth_refusals: 0,
         reported_too_deep: false,
     )
-    parse_items.module(&p)
+}
+
+fn finish(p: Parser) -> Parsed {
     Parsed(
         tree: p.tree,
         diagnostics: p.diagnostics,

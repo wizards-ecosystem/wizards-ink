@@ -91,6 +91,8 @@ struct Declarer {
     /// Whether the module being declared is `std.json`, whose conformances are compiler-written.
     json: Bool
     tables: Map<(Int, Int), traits.Table>
+    /// The prelude's built-in function names, which no variant may take.
+    builtins: Set<String>
     /// Where the generated item being read is, which every diagnostic about it is shown at.
     origin: (Int, Int)?
 }
@@ -101,9 +103,9 @@ pub struct Declared {
     diagnostics: List<List<Diagnostic>>
 }
 
-pub fn declare(units: List<Unit>) -> Declared {
+pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declared {
     var d = Declarer(
-        world: world.new(),
+        world: base,
         units,
         rows: [],
         diagnostics: [],
@@ -112,6 +114,7 @@ pub fn declare(units: List<Unit>) -> Declared {
         arity_code: "type-arity",
         json: false,
         tables: Map<(Int, Int), traits.Table>(),
+        builtins,
         origin: None,
     )
     for index in 0..d.units.len() {
@@ -739,7 +742,7 @@ fn lower_def(d: inout Declarer, s: Syntax, node: NodeId, id: Int) {
                 )
                 continue
             }
-            if builtin_value(name.text) {
+            if d.builtins.contains(name.text) {
                 complain(
                     &d,
                     "reserved-variant-name",
@@ -2187,29 +2190,4 @@ fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: I
                 ),
             )
     }
-}
-
-/// Whether the prelude has a built-in function by this name that a variant could take.
-fn builtin_value(name: String) -> Bool {
-    [
-        "List",
-        "Map",
-        "Set",
-        "Deque",
-        "Heap",
-        "Float",
-        "Int",
-        "Int8",
-        "Int16",
-        "Int32",
-        "Int128",
-        "Uint8",
-        "Uint16",
-        "Uint32",
-        "Uint64",
-        "Uint128",
-        "Float32",
-        "Float64",
-        "Bytes",
-    ].contains(name)
 }

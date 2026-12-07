@@ -440,9 +440,7 @@ pub fn parameters(p: inout Parser) {
             parse_types.pattern(&p)
         }
         p.expect_annotation_colon()
-        if !p.eat(Inout) && at_read_mode(p) {
-            p.advance()
-        }
+        passing(&p)
         parse_types.type_ref(&p)
         if p.eat(Eq) {
             p.skip_newlines()
@@ -455,6 +453,13 @@ pub fn parameters(p: inout Parser) {
         }
     }
     p.end_delimited(start, saved, Rparen, ParamList)
+}
+
+/// `inout` or `read` before a parameter's type, when written.
+pub fn passing(p: inout Parser) {
+    if !p.eat(Inout) && at_read_mode(p) {
+        p.advance()
+    }
 }
 
 fn at_read_mode(p: Parser) -> Bool {
@@ -475,16 +480,7 @@ fn optional_generic_params(p: inout Parser) {
     let saved = p.set_newlines(false)
     loop {
         p.skip_newlines()
-        let parameter = p.mark()
-        p.optional(Resource)
-        p.expect(Ident)
-        if p.annotation_colon() {
-            bound(&p)
-            while p.eat(Plus) {
-                bound(&p)
-            }
-        }
-        p.close(parameter, GenericParam)
+        generic_param(&p)
         if !p.eat(Comma) {
             break
         }
@@ -495,6 +491,20 @@ fn optional_generic_params(p: inout Parser) {
     }
     p.skip_newlines()
     p.end_delimited(start, saved, Gt, GenericParamList)
+}
+
+/// A type parameter: `resource` when it admits resources, its name, and its bounds.
+pub fn generic_param(p: inout Parser) {
+    let parameter = p.mark()
+    p.optional(Resource)
+    p.expect(Ident)
+    if p.annotation_colon() {
+        bound(&p)
+        while p.eat(Plus) {
+            bound(&p)
+        }
+    }
+    p.close(parameter, GenericParam)
 }
 
 /// A bound, written as a type; a missing one is reported without taking the `>` or `+` after it.

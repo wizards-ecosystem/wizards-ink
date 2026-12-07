@@ -149,6 +149,19 @@ fn shown_lines(lines: inout List<String>, diagnostics: List<Diagnostic>) {
     }
 }
 
+/// A module's typed bodies: each expression and pattern by span with its type, sorted, then the
+/// diagnostics a check shows for it.
+pub fn bodies(
+    name: String,
+    typed: List<String>,
+    diagnostics: List<Diagnostic>,
+) -> List<String> {
+    var lines = ["module {name}"]
+    lines.extend(typed)
+    shown_lines(&lines, diagnostics)
+    lines
+}
+
 /// A module's resolved signatures, table by table in declaration order, each type as diagnostics
 /// write it, then the diagnostics a check shows for it once its signatures are resolved.
 pub fn signatures(

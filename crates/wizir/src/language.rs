@@ -62,8 +62,25 @@ pub struct Function {
     pub kind: Builtin,
 }
 
+/// A compiler-owned or host type as the language table writes it: a Wizzy declaration each compiler reads
+/// with its own module parser, and the facts it cannot say. Its place among the rows is its position.
+#[derive(Debug)]
+pub struct Type {
+    /// The standard module that declares it; `None` for a compiler-owned type.
+    pub module: Option<&'static str>,
+    /// The line its row starts at.
+    pub line: u32,
+    pub declaration: Cow<'static, str>,
+    /// The traits it keeps outside its module, by name.
+    pub keeps: Vec<Cow<'static, str>>,
+    /// Whether it moves though it is no resource.
+    pub affine: bool,
+    pub docs: Cow<'static, str>,
+}
+
 struct Table {
     functions: Vec<Function>,
+    types: Vec<Type>,
     carriable: Vec<&'static str>,
 }
 
@@ -75,6 +92,11 @@ fn table() -> &'static Table {
 /// Every built-in function, in the order of the embedded source, which is the order of their ids.
 pub fn functions() -> &'static [Function] {
     &table().functions
+}
+
+/// Every compiler-owned and host type, in the order of the embedded source.
+pub fn types() -> &'static [Type] {
+    &table().types
 }
 
 /// The standard effects some built-in performs, sorted.
@@ -140,6 +162,23 @@ fn read<T>(result: Result<T, Syntax>) -> T {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum TypeKey {
+    Module,
+    Declaration,
+    Keeps,
+    Affine,
+    Docs,
+}
+
+keyed!(TypeKey, formatter {
+    Module = "module",
+    Declaration = "declaration",
+    Keeps = "keeps",
+    Affine = "affine",
+    Docs = "docs",
+});
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Key {
     Name,
     Module,
@@ -170,10 +209,17 @@ keyed!(Key, formatter {
     Implementation = "implementation",
 });
 
+/// The row being read.
+enum Open {
+    Function(Written),
+    Type(WrittenType),
+}
+
 fn read_table() -> Table {
     let mut functions = Vec::new();
+    let mut types = Vec::new();
     let mut carriable: Vec<&'static str> = Vec::with_capacity(STD_EFFECTS.len());
-    let mut open: Option<Written> = None;
+    let mut open: Option<Open> = None;
     for (offset, raw) in SOURCE.split('\n').enumerate() {
         let number = u32::try_from(offset + 1).unwrap_or(u32::MAX);
         match read(read_line(raw, number)) {
@@ -182,23 +228,29 @@ fn read_table() -> Table {
                 name, array, rest, ..
             } => {
                 read(rest);
-                if !array || name != "function" {
-                    defect(number, format_args!("`{name}` is no table of the language"));
-                }
-                if let Some(row) = open.take() {
-                    functions.push(row.finish());
-                }
-                open = Some(Written::new(number));
-            }
-            Line::Entry(entry) => {
-                let Some(row) = open.as_mut() else {
-                    defect(number, format_args!("`{}` is outside a table", entry.key));
+                let next = match (array, &*name) {
+                    (true, "function") => Open::Function(Written::new(number)),
+                    (true, "type") => Open::Type(WrittenType::new(number)),
+                    _ => defect(number, format_args!("`{name}` is no table of the language")),
                 };
-                row.entry(number, entry);
+                match open.replace(next) {
+                    Some(Open::Function(row)) => functions.push(row.finish()),
+                    Some(Open::Type(row)) => types.push(row.finish()),
+                    None => {}
+                }
             }
+            Line::Entry(entry) => match open.as_mut() {
+                Some(Open::Function(row)) => row.entry(number, entry),
+                Some(Open::Type(row)) => row.entry(number, entry),
+                None => defect(number, format_args!("`{}` is outside a table", entry.key)),
+            },
         }
     }
-    functions.extend(open.map(Written::finish));
+    match open {
+        Some(Open::Function(row)) => functions.push(row.finish()),
+        Some(Open::Type(row)) => types.push(row.finish()),
+        None => {}
+    }
     for function in &functions {
         for &effect in &function.effects {
             if let Err(at) = carriable.binary_search(&effect) {
@@ -208,8 +260,69 @@ fn read_table() -> Table {
     }
     Table {
         functions,
+        types,
         carriable,
     }
+}
+
+#[derive(Default)]
+struct WrittenType {
+    line: u32,
+    seen: Vec<TypeKey>,
+    module: Option<&'static str>,
+    declaration: Option<Cow<'static, str>>,
+    keeps: Vec<Cow<'static, str>>,
+    affine: bool,
+    docs: Option<Cow<'static, str>>,
+}
+
+impl WrittenType {
+    fn new(line: u32) -> Self {
+        Self {
+            line,
+            ..Self::default()
+        }
+    }
+
+    fn entry(&mut self, number: u32, entry: EntryLine<'static>) {
+        let key = TypeKey::keyed(&[&*entry.key])
+            .unwrap_or_else(|| defect(number, format_args!("a type has no `{}`", entry.key)));
+        if self.seen.contains(&key) {
+            defect(number, format_args!("`{key}` is written twice"));
+        }
+        self.seen.push(key);
+        match key {
+            TypeKey::Module => self.module = Some(standard_module(number, &read(entry.string()))),
+            TypeKey::Declaration => self.declaration = Some(read(entry.string())),
+            TypeKey::Keeps => self.keeps = strings(entry),
+            TypeKey::Affine => self.affine = read(entry.boolean()),
+            TypeKey::Docs => self.docs = Some(read(entry.string())),
+        }
+    }
+
+    fn finish(self) -> Type {
+        let line = self.line;
+        Type {
+            module: self.module,
+            line,
+            declaration: self
+                .declaration
+                .unwrap_or_else(|| defect(line, format_args!("a type needs `declaration`"))),
+            keeps: self.keeps,
+            affine: self.affine,
+            docs: self
+                .docs
+                .unwrap_or_else(|| defect(line, format_args!("a type needs `docs`"))),
+        }
+    }
+}
+
+fn standard_module(line: u32, name: &str) -> &'static str {
+    STD_MODULE_NAMES
+        .iter()
+        .copied()
+        .find(|known| *known == name)
+        .unwrap_or_else(|| defect(line, format_args!("`{name}` is no standard module")))
 }
 
 #[derive(Default)]
@@ -253,18 +366,7 @@ impl Written {
         self.seen.push(key);
         match key {
             Key::Name => self.name = Some(read(entry.string())),
-            Key::Module => {
-                let name = read(entry.string());
-                self.module = Some(
-                    STD_MODULE_NAMES
-                        .iter()
-                        .copied()
-                        .find(|known| *known == name)
-                        .unwrap_or_else(|| {
-                            defect(number, format_args!("`{name}` is no standard module"))
-                        }),
-                );
-            }
+            Key::Module => self.module = Some(standard_module(number, &read(entry.string()))),
             Key::Generics => self.generics = strings(entry),
             Key::Params => self.params = strings(entry),
             Key::Result => self.result = Some(read(entry.string())),

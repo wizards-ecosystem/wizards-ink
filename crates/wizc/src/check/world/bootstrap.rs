@@ -1,34 +1,3 @@
-macro_rules! sequence {
-    ($meter:expr; $($value:expr),* $(,)?) => {
-        sequence![$meter, &mut 0; $($value),*]
-    };
-    ($meter:expr, $capacity:expr;) => {
-        $crate::check::world::materialize::vector($meter)?
-    };
-    ($meter:expr, $capacity:expr; $($value:expr),+ $(,)?) => {{
-        let mut values = $crate::check::world::materialize::vector($meter)?;
-        append_sequence![$meter, &mut values, $capacity; $($value),+];
-        values
-    }};
-}
-
-macro_rules! append_sequence {
-    ($meter:expr, $values:expr, $capacity:expr; $($value:expr),+ $(,)?) => {{
-        let values = $values;
-        let capacity = $capacity;
-        $(
-            $meter.work(1)?;
-            $meter.grow(values, capacity, 1)?;
-            values.push($value);
-        )+
-    }};
-}
-
-mod capabilities;
-mod nominals;
-
-pub(super) use nominals::nominals;
-
 use std::collections::HashMap;
 
 use wizir::prelude::{
@@ -37,7 +6,7 @@ use wizir::prelude::{
 };
 
 use crate::check::effects::Effects;
-use crate::check::traits;
+use crate::check::traits::{self, TraitSet};
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
 use crate::check::types::{BuiltinId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
@@ -46,7 +15,7 @@ use crate::compiler_control::budget::Budget;
 use super::STD_EFFECTS;
 use super::builtins::PRELUDE_ENUMS;
 use super::functions::FunctionSet;
-use super::language::{FunctionEntry, functions};
+use super::language::{self, FunctionEntry, functions};
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::shapes::{Reach, Shapes, UnboundedShapes};
 use super::storage::{MapStorage, ModuleStorage, WorldStorage};
@@ -54,7 +23,7 @@ use super::{
     CHILD, CLOCK, COMMAND, CONSOLE, DIR, FILE, HOST, IDENTITY, LISTENER, LIVENESS, METADATA,
     NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
-use super::{Close, Domains, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
+use super::{Close, Domains, EnumInfo, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 
 impl World {
     pub fn new() -> Self {
@@ -298,7 +267,7 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     meter.work(1)?;
     meter.nodes(1)?;
     let mut storage = record(meter, || Ok(WorldStorage::default()))?;
-    let (mut structs, enums) = nominals::nominals(meter, &mut storage)?;
+    let (mut structs, enums) = nominals(meter, &mut storage)?;
     let builtins = functions();
     register_closes(meter, builtins, &mut structs)?;
     let prelude_values = prelude_values(meter, builtins, &mut storage)?;
@@ -355,6 +324,107 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
     world.refresh_shapes_and_trait_tables_with(meter)?;
     meter.poll()?;
     Ok(world)
+}
+
+/// The compiler-owned and host types of the language source, copied into the world.
+fn nominals<M: WorldProducer>(
+    meter: &M,
+    storage: &mut WorldStorage,
+) -> Result<(Vec<StructInfo>, Vec<EnumInfo>), M::Error> {
+    let declared = language::compiler_owned();
+    let mut structs = vector(meter)?;
+    for info in &declared.structs {
+        meter.work(1)?;
+        meter.grow(&mut structs, &mut storage.structs, 1)?;
+        let copied = record(meter, || {
+            Ok(StructInfo {
+                module: info.module,
+                name: text(meter, &info.name)?,
+                name_span: info.name_span,
+                docs: text(meter, &info.docs)?,
+                generics: info.generics,
+                generic_names: texts(meter, &info.generic_names)?,
+                bounds: unbounded(meter, info.generic_names.len())?,
+                fields: members(meter, &info.fields, |ty| ty.copy_with(meter))?,
+                public: info.public,
+                opaque: info.opaque,
+                resource: info.resource,
+                task_bound: info.task_bound,
+                generated: info.generated,
+                sealed: info.sealed,
+                close: None,
+                span: info.span,
+            })
+        })?;
+        structs.push(copied);
+    }
+    let mut enums = vector(meter)?;
+    for info in &declared.enums {
+        meter.work(1)?;
+        meter.grow(&mut enums, &mut storage.enums, 1)?;
+        let copied = record(meter, || {
+            Ok(EnumInfo {
+                module: info.module,
+                name: text(meter, &info.name)?,
+                name_span: info.name_span,
+                docs: text(meter, &info.docs)?,
+                generics: info.generics,
+                generic_names: texts(meter, &info.generic_names)?,
+                bounds: unbounded(meter, info.generic_names.len())?,
+                span: info.span,
+                variants: members(meter, &info.variants, |payload| {
+                    let mut tys = vector(meter)?;
+                    for ty in payload {
+                        meter.work(1)?;
+                        meter.grow(&mut tys, &mut 0, 1)?;
+                        tys.push(ty.copy_with(meter)?);
+                    }
+                    Ok(tys)
+                })?,
+                labels: vector(meter)?,
+                public: info.public,
+                opaque: info.opaque,
+            })
+        })?;
+        enums.push(copied);
+    }
+    meter.poll()?;
+    Ok((structs, enums))
+}
+
+fn texts<M: Producer>(meter: &M, values: &[String]) -> Result<Vec<String>, M::Error> {
+    let mut copied = vector(meter)?;
+    for value in values {
+        meter.work(1)?;
+        meter.grow(&mut copied, &mut 0, 1)?;
+        copied.push(text(meter, value)?);
+    }
+    Ok(copied)
+}
+
+fn unbounded<M: Producer>(meter: &M, count: usize) -> Result<Vec<TraitSet>, M::Error> {
+    let mut bounds = vector(meter)?;
+    for _ in 0..count {
+        meter.work(1)?;
+        meter.grow(&mut bounds, &mut 0, 1)?;
+        bounds.push(record(meter, || Ok(TraitSet::new()))?);
+    }
+    Ok(bounds)
+}
+
+fn members<M: Producer, T>(
+    meter: &M,
+    values: &[(String, T)],
+    copy: impl Fn(&T) -> Result<T, M::Error>,
+) -> Result<Vec<(String, T)>, M::Error> {
+    let mut copied = vector(meter)?;
+    for (name, value) in values {
+        meter.work(1)?;
+        meter.grow(&mut copied, &mut 0, 1)?;
+        let member = record(meter, || Ok((text(meter, name)?, copy(value)?)))?;
+        copied.push(member);
+    }
+    Ok(copied)
 }
 
 fn register_closes<M: Producer>(

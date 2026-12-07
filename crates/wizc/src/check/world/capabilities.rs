@@ -93,10 +93,6 @@ impl Sealed {
         structural: false,
         domain: false,
     };
-    pub(super) const TRANSFER: Self = Self {
-        transfer: true,
-        ..Self::NONE
-    };
 }
 
 /// The compiler-owned nominal types a bare name means in every module.

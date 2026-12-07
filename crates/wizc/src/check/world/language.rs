@@ -4,21 +4,19 @@ use std::sync::OnceLock;
 use wizir::language::{Function, defect};
 use wizir::prelude::{OPTION, STD_MODULE_NAMES};
 
-use crate::check::traits::Trait;
-use crate::check::types::materialize::{Ordinary, ordinary};
+use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile};
 use crate::level::Level;
+use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::{Lexed, lex_with};
-use crate::syntax::parser::{Fragment, Parsed, parse_fragment};
+use crate::syntax::parser::{Fragment, Parsed, parse_fragment, parse_with};
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
 
-use super::bootstrap::nominals;
-use super::storage::WorldStorage;
 use super::type_lowering::scalar_type;
-use super::{EnumInfo, StructInfo};
+use super::{EnumInfo, Sealed, StructInfo};
 
 /// A built-in function of the language table, its types read on first use.
 #[derive(Debug)]
@@ -108,25 +106,40 @@ impl<'text> Text<'text> {
     }
 }
 
+/// Reads one row's type texts: a function's, or a type's declaration.
 struct Reader<'row> {
-    function: &'row Function,
+    line: u32,
+    name: &'row str,
     names: Vec<&'row str>,
-    nominals: &'static Nominals,
+    nominals: &'row Nominals,
 }
 
 impl Reader<'_> {
     fn refuse(&self, message: fmt::Arguments<'_>) -> ! {
-        defect(
-            self.function.line,
-            format_args!("`{}`: {message}", self.function.name),
-        )
+        defect(self.line, format_args!("`{}`: {message}", self.name))
     }
 
     fn text<'text>(&self, source: &'text str, fragment: Fragment) -> Text<'text> {
         let meter = reader();
-        let line = self.function.line;
-        let lexed = charged(line, lex_with(source, Level::CURRENT, meter));
-        let parsed = charged(line, parse_fragment(source, &lexed, meter, fragment));
+        let lexed = charged(self.line, lex_with(source, Level::CURRENT, meter));
+        let parsed = charged(self.line, parse_fragment(source, &lexed, meter, fragment));
+        self.parsed(source, lexed, parsed)
+    }
+
+    /// A type's declaration, read as a module that declares it alone.
+    fn declaration<'text>(&self, source: &'text str) -> Text<'text> {
+        let meter = reader();
+        let lexed = charged(self.line, lex_with(source, Level::CURRENT, meter));
+        let parsed = charged(self.line, parse_with(source, &lexed, meter));
+        let text = self.parsed(source, lexed, parsed);
+        let tree = &text.parsed.tree;
+        if tree.child_nodes(tree.root).count() != 1 {
+            self.refuse(format_args!("`{source}` declares one type"));
+        }
+        text
+    }
+
+    fn parsed<'text>(&self, source: &'text str, lexed: Lexed, parsed: Parsed) -> Text<'text> {
         if let Some(diagnostic) = lexed.diagnostics.iter().chain(&parsed.diagnostics).next() {
             self.refuse(format_args!("`{source}`: {}", diagnostic.message));
         }
@@ -265,7 +278,7 @@ impl Reader<'_> {
     }
 }
 
-/// The compiler-owned types a row's type text may name, built once.
+/// The compiler-owned and host types, each kind in the order of its rows.
 pub(crate) struct Nominals {
     pub(crate) structs: Vec<StructInfo>,
     pub(crate) enums: Vec<EnumInfo>,
@@ -273,10 +286,110 @@ pub(crate) struct Nominals {
 
 pub(crate) fn compiler_owned() -> &'static Nominals {
     static NOMINALS: OnceLock<Nominals> = OnceLock::new();
-    NOMINALS.get_or_init(|| {
-        let (structs, enums) = ordinary(nominals(&Ordinary, &mut WorldStorage::default()));
-        Nominals { structs, enums }
-    })
+    NOMINALS.get_or_init(read_nominals)
+}
+
+struct TypeRow {
+    line: u32,
+    module: ModuleId,
+    declaration: &'static str,
+    sealed: Sealed,
+    docs: &'static str,
+}
+
+/// A `[[type]]` row with its module as an id and its kept traits as the facts a world holds.
+fn typed_row(row: &'static wizir::language::Type) -> TypeRow {
+    let mut sealed = Sealed::NONE;
+    for kept in &row.keeps {
+        match &**kept {
+            "Show" => sealed.show = true,
+            "Transfer" => sealed.transfer = true,
+            other => defect(row.line, format_args!("a type keeps no `{other}`")),
+        }
+    }
+    sealed.affine = row.affine;
+    let module = row.module.map_or(0, |name| {
+        STD_MODULE_NAMES
+            .iter()
+            .position(|known| *known == name)
+            .unwrap_or_else(|| defect(row.line, format_args!("`{name}` is no standard module")))
+    });
+    TypeRow {
+        line: row.line,
+        module: ModuleId(module as u32),
+        declaration: &row.declaration,
+        sealed,
+        docs: &row.docs,
+    }
+}
+
+/// Every type row: first each declaration's name and parameters, so a field or payload may name
+/// any type of the rows, then the fields and payloads.
+fn read_nominals() -> Nominals {
+    let rows: Vec<TypeRow> = wizir::language::types().iter().map(typed_row).collect();
+    let mut shells = Nominals {
+        structs: Vec::new(),
+        enums: Vec::new(),
+    };
+    let mut declared = Vec::with_capacity(rows.len());
+    for row in &rows {
+        declared.push(shell(row, &mut shells));
+    }
+    let mut fields = Vec::new();
+    let mut variants = Vec::new();
+    for (row, (text, enumeration, index)) in rows.iter().zip(&declared) {
+        let generic_names = if *enumeration {
+            &shells.enums[*index].generic_names
+        } else {
+            &shells.structs[*index].generic_names
+        };
+        let reader = Reader {
+            line: row.line,
+            name: row.declaration,
+            names: generic_names.iter().map(String::as_str).collect(),
+            nominals: &shells,
+        };
+        let tree = &text.parsed.tree;
+        let item = text.root();
+        let named = |node: NodeId| {
+            text.word(node, TokenKind::Ident)
+                .unwrap_or_else(|| reader.refuse(format_args!("a member has a name")))
+                .to_string()
+        };
+        if *enumeration {
+            let read: Vec<(String, Vec<Ty>)> =
+                tree.nodes_of(item, NodeKind::VariantDef)
+                    .map(|variant| {
+                        let payload =
+                            tree.child_nodes(variant)
+                                .map(|part| match tree.kind(part) {
+                                    NodeKind::FieldDef => reader
+                                        .refuse(format_args!("a built-in variant is unlabeled")),
+                                    _ => reader.ty(text, part),
+                                })
+                                .collect();
+                        (named(variant), payload)
+                    })
+                    .collect();
+            variants.push((*index, read));
+        } else {
+            let read: Vec<(String, Ty)> = tree
+                .nodes_of(item, NodeKind::FieldDef)
+                .map(|field| match tree.child_nodes(field).next() {
+                    Some(ty) => (named(field), reader.ty(text, ty)),
+                    None => reader.refuse(format_args!("a field has a type")),
+                })
+                .collect();
+            fields.push((*index, read));
+        }
+    }
+    for (index, read) in fields {
+        shells.structs[index].fields = read;
+    }
+    for (index, read) in variants {
+        shells.enums[index].variants = read;
+    }
+    shells
 }
 
 /// Each type parameter's bounds, `Copy` unless it is a `resource`, and the resources without `Copy`.
@@ -311,9 +424,90 @@ fn bounds<'row>(
     (bounds, resources)
 }
 
+/// A row's type with its name and parameters and no members yet, added to `shells`; the
+/// declaration's syntax, whether it is an enum, and its place among its kind.
+fn shell<'row>(row: &'row TypeRow, shells: &mut Nominals) -> (Text<'row>, bool, usize) {
+    let reader = Reader {
+        line: row.line,
+        name: row.declaration,
+        names: Vec::new(),
+        nominals: shells,
+    };
+    let text = reader.declaration(row.declaration);
+    let tree = &text.parsed.tree;
+    let item = text.root();
+    let Some(name) = text.word(item, TokenKind::Ident) else {
+        reader.refuse(format_args!("a type has a name"));
+    };
+    let mut generic_names = Vec::new();
+    for parameter in tree
+        .node_of(item, NodeKind::GenericParamList)
+        .into_iter()
+        .flat_map(|list| tree.child_nodes(list))
+    {
+        match text.word(parameter, TokenKind::Ident) {
+            Some(generic) if tree.child_nodes(parameter).next().is_none() => {
+                generic_names.push(generic.to_string());
+            }
+            _ => reader.refuse(format_args!("`{name}` takes plain type parameters")),
+        }
+    }
+    let opaque = text.word(item, TokenKind::Opaque).is_some();
+    if !opaque && row.sealed != Sealed::NONE {
+        reader.refuse(format_args!(
+            "only an opaque type keeps traits outside its module"
+        ));
+    }
+    let bounds = generic_names.iter().map(|_| TraitSet::new()).collect();
+    let enumeration = match tree.kind(item) {
+        NodeKind::StructItem => false,
+        NodeKind::EnumItem => true,
+        _ => reader.refuse(format_args!("`{}` declares no type", row.declaration)),
+    };
+    let index = if enumeration {
+        shells.enums.push(EnumInfo {
+            module: row.module,
+            name: name.to_string(),
+            name_span: Span::new(0, 0),
+            docs: row.docs.to_string(),
+            generics: generic_names.len() as u32,
+            generic_names,
+            bounds,
+            span: Span::new(0, 0),
+            variants: Vec::new(),
+            labels: Vec::new(),
+            public: true,
+            opaque,
+        });
+        shells.enums.len() - 1
+    } else {
+        shells.structs.push(StructInfo {
+            module: row.module,
+            name: name.to_string(),
+            name_span: Span::new(0, 0),
+            docs: row.docs.to_string(),
+            generics: generic_names.len() as u32,
+            generic_names,
+            bounds,
+            fields: Vec::new(),
+            public: true,
+            opaque,
+            resource: text.word(item, TokenKind::Resource).is_some(),
+            task_bound: false,
+            generated: false,
+            sealed: row.sealed,
+            close: None,
+            span: Span::new(0, 0),
+        });
+        shells.structs.len() - 1
+    };
+    (text, enumeration, index)
+}
+
 fn read_row(function: &'static Function) -> FunctionRow {
     let mut reader = Reader {
-        function,
+        line: function.line,
+        name: &function.name,
         names: Vec::new(),
         nominals: compiler_owned(),
     };

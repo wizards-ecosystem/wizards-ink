@@ -1,0 +1,982 @@
+// Match usefulness after Maranget ("Warnings for pattern matching", 2007): each arm is checked
+// for being useful against the arms above it, and a wildcard against all of them gives a missing
+// case. The search runs on a stack of tasks, so no pattern is deep enough to exhaust a call stack.
+// The covered arms' matrix is specialized along each constructor path once and kept current as
+// arms are added, so an arm's query walks cached matrices instead of rebuilding them.
+// An integer is a sortable pair: `v >= 0` is `(true, v)`, a negative `v` is `(false, 2^128 + v)`.
+
+import report
+import report.Diagnostic
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import types
+import types.Type
+import types.TypeId
+import view
+import view.Syntax
+import world.DefKind
+import world.World
+
+/// What a pattern resolved to while its body was typed: a variant or a struct, each with the
+/// slot every written sub-pattern fills.
+pub enum Case {
+    VariantCase(Int, Int, List<(Int, NodeId)>)
+    StructCase(Int, List<(Int, NodeId)>)
+}
+
+/// What a match was written as: a `match`, an `if let` or a `while let`, whose second arm is the
+/// `_` the condition leaves.
+pub enum Source {
+    Written
+    IfLet
+    WhileLet
+}
+
+/// An arm's pattern, None for the `_` an `if let` or `while let` leaves, and whether a guard
+/// keeps it from counting.
+pub struct Arm {
+    pattern: NodeId?
+    guarded: Bool
+}
+
+let top: Uint128 = 340282366920938463463374607431768211455
+
+let zero: Uint128 = 0
+
+let one: Uint128 = 1
+
+enum Ctor {
+    VariantCtor(Int)
+    Truth(Bool)
+    Span((Bool, Uint128), (Bool, Uint128))
+    Product
+}
+
+enum Pattern {
+    Wild
+    Built(Ctor, List<Int>)
+    Alternatives(List<Int>)
+}
+
+enum Domain {
+    Finite(Int, Bool)
+    Integers((Bool, Uint128), (Bool, Uint128))
+    Single
+    Opaque
+}
+
+/// A step of the search over a matrix node; pattern and type columns are passed whole.
+enum Step {
+    Eval(Int, List<Int>, List<TypeId>)
+    Prefix(String)
+    Missing(TypeId, Ctor, Int)
+    Wrap(TypeId, Ctor, Int)
+    TryOr(Int, List<Int>, List<TypeId>, List<Int>, Int)
+    TryFinite(Int, List<Int>, List<TypeId>, TypeId, Int, Bool, Int)
+    TryRanges(Int, List<Int>, List<TypeId>, List<((Bool, Uint128), (Bool, Uint128))>, Int)
+}
+
+/// The covered arms specialized along one constructor path, or-patterns at the head expanded;
+/// a child is made the first time a query needs it and receives every arm covered after.
+struct Node {
+    rows: List<List<Int>>
+    /// The constructor this node specializes its parent by, None for the default matrix.
+    ctor: Ctor?
+    arity: Int
+    children: Map<Ctor, Int>
+    default: Int?
+}
+
+/// One match's search: its normalized patterns (0 is the wildcard), the arms covered so far,
+/// and the current query's result with its witness, the front last.
+struct Search {
+    world: World
+    module: Int
+    s: Syntax
+    cases: Map<Int, Case>
+    patterns: List<Pattern>
+    /// Node 0 holds the covered arms as written.
+    nodes: List<Node>
+    steps: List<Step>
+    useful: Bool
+    witness: List<String>
+    undecided: Bool
+}
+
+/// The diagnostics of one match whose scrutinee has the resolved type `scrutinee`.
+pub fn check(
+    found: World,
+    module: Int,
+    s: Syntax,
+    cases: Map<Int, Case>,
+    scrutinee: TypeId,
+    arms: List<Arm>,
+    span: (Int, Int),
+    source: Source,
+) -> List<Diagnostic> {
+    var out = List<Diagnostic>()
+    var search = Search(
+        world: found,
+        module,
+        s,
+        cases,
+        patterns: [Wild],
+        nodes: [
+            Node(
+                rows: [],
+                ctor: None,
+                arity: 0,
+                children: Map<Ctor, Int>(),
+                default: None,
+            ),
+        ],
+        steps: [],
+        useful: false,
+        witness: [],
+        undecided: false,
+    )
+    for arm in arms {
+        if let Some(pattern) = arm.pattern {
+            if marked(&search, pattern) {
+                return out
+            }
+        }
+    }
+    for index in 0..arms.len() {
+        let arm = arms[index]
+        let normalized = match arm.pattern {
+            Some(pattern) => normalize(&search, pattern)
+            None => 0
+        }
+        ask(&search, normalized, scrutinee)
+        if search.undecided {
+            return out
+        }
+        if !search.useful {
+            if source == Written || index == 0 {
+                if let Some(pattern) = arm.pattern {
+                    out.push(
+                        report.error(
+                            "unreachable-arm",
+                            view.start(s, pattern),
+                            view.end(s, pattern),
+                            "this arm can never match: everything it covers is already handled above",
+                        ),
+                    )
+                }
+            } else if let Some(first) = arms[0].pattern {
+                let message = if source == WhileLet {
+                    "this pattern matches every value, so `while let` never stops on it: bind it with a plain `let` inside `loop`"
+                } else {
+                    "this pattern matches every value, so `if let` tests nothing: bind it with a plain `let`"
+                }
+                out.push(
+                    report.error(
+                        "irrefutable-let-pattern",
+                        view.start(s, first),
+                        view.end(s, first),
+                        message,
+                    ),
+                )
+            }
+        }
+        if !arm.guarded {
+            cover(&search, 0, [normalized])
+        }
+    }
+    ask(&search, 0, scrutinee)
+    if search.useful && search.witness.len() > 0 {
+        let (start, end) = span
+        let missing = search.witness[search.witness.len() - 1]
+        out.push(
+            report.error(
+                "non-exhaustive",
+                start,
+                end,
+                "this match is missing cases, for example: {missing}",
+            ),
+        )
+    }
+    out
+}
+
+/// Whether a pattern holds something the check cannot read: a literal no domain has, or a
+/// pattern that is no pattern.
+fn marked(search: inout Search, pattern: NodeId) -> Bool {
+    let s = search.s
+    var pending = [pattern]
+    while let Some(node) = pending.pop() {
+        match view.kind(s, node) {
+            TuplePat | OrPat => pending.extend(view.children(s, node))
+            LiteralPat => {
+                if literal(s, node).is_none() {
+                    return true
+                }
+            }
+            RangePat => {
+                if integers(s, node).is_none() {
+                    return true
+                }
+            }
+            PathPat => {
+                if !search.cases.contains_key(node.index) && !is_binding(s, node) {
+                    return true
+                }
+                if let Some(list) = view.child(s, node, PatArgList) {
+                    for argument in view.children(s, list) {
+                        pending.extend(view.children(s, argument))
+                    }
+                }
+            }
+            _ => return true
+        }
+    }
+    false
+}
+
+/// Whether a path pattern is one lowercase name, which binds where no variant was found.
+fn is_binding(s: Syntax, node: NodeId) -> Bool {
+    let words = view.words(s, node)
+    if words.len() != 1 || view.child(s, node, PatArgList).is_some() {
+        return false
+    }
+    let initial = words[0].text.encode_utf8()[0]
+    !(initial >= 0x41 && initial <= 0x5a)
+}
+
+fn literal(s: Syntax, node: NodeId) -> Ctor? {
+    let first = view.tokens_of(s, node).get(0) ?? return None
+    match s.tokens.kinds[first] {
+        IntLiteral | Minus => {
+            let found = integers(s, node) ?? return None
+            if found.len() == 1 { Some(Span(found[0], found[0])) } else { None }
+        }
+        True => Some(Truth(true))
+        False => Some(Truth(false))
+        _ => None
+    }
+}
+
+/// Every integer a literal or range pattern writes, each sign applied, or None when one does
+/// not read.
+fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
+    var found = List<(Bool, Uint128)>()
+    var negative = false
+    for at in view.tokens_of(s, node) {
+        match s.tokens.kinds[at] {
+            Minus => {
+                negative = true
+            }
+            IntLiteral => {
+                let magnitude = parse(view.word_at(s, at).text) ?? return None
+                found.push(if negative { negated(magnitude) } else { (true, magnitude) })
+                negative = false
+            }
+            _ => {}
+        }
+    }
+    Some(found)
+}
+
+/// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators.
+fn parse(text: String) -> Uint128? {
+    let (radix, digits) = if text.starts_with("0x") {
+        (16, text.slice(2..text.len()))
+    } else if text.starts_with("0b") {
+        (2, text.slice(2..text.len()))
+    } else {
+        (10, text)
+    }
+    let known = "0123456789abcdef".chars()
+    var value: Uint128 = 0
+    for character in digits.chars() {
+        if character == "_" {
+            continue
+        }
+        let digit = known.index_of(character.to_lower()) ?? return None
+        if digit >= radix {
+            return None
+        }
+        let shifted = value.checked_mul(Uint128(radix)) ?? return None
+        value = shifted.checked_add(Uint128(digit)) ?? return None
+    }
+    Some(value)
+}
+
+fn negated(magnitude: Uint128) -> (Bool, Uint128) {
+    if magnitude == 0 { (true, zero) } else { (false, top - magnitude + 1) }
+}
+
+fn less(left: (Bool, Uint128), right: (Bool, Uint128)) -> Bool {
+    let (left_positive, left_key) = left
+    let (right_positive, right_key) = right
+    if left_positive != right_positive { right_positive } else { left_key < right_key }
+}
+
+fn succ(value: (Bool, Uint128)) -> (Bool, Uint128)? {
+    let (positive, key) = value
+    if key != top {
+        Some((positive, key + 1))
+    } else if positive {
+        None
+    } else {
+        Some((true, zero))
+    }
+}
+
+fn pred(value: (Bool, Uint128)) -> (Bool, Uint128)? {
+    let (positive, key) = value
+    if positive && key == zero {
+        Some((false, top))
+    } else if !positive && key == one {
+        None
+    } else {
+        Some((positive, key - 1))
+    }
+}
+
+fn shown(value: (Bool, Uint128)) -> String {
+    let (positive, key) = value
+    if positive { "{key}" } else { "-{top - key + 1}" }
+}
+
+/// A pattern as constructors over wildcards; a binding is the wildcard.
+fn normalize(search: inout Search, pattern: NodeId) -> Int {
+    let s = search.s
+    var pending = [(pattern, false)]
+    var values = List<Int>()
+    var frames = List<(Ctor?, Int, Int, List<Int>)>()
+    while let Some((node, done)) = pending.pop() {
+        if done {
+            let (ctor, start, arity, slots) = frames.pop() ?? continue
+            var written = List<Int>()
+            for at in start..values.len() {
+                written.push(values[at])
+            }
+            values.truncate(start)
+            let made = match ctor {
+                Some(built) => {
+                    var fields = List<Int>()
+                    for _ in 0..arity {
+                        fields.push(0)
+                    }
+                    for at in 0..written.len() {
+                        if slots[at] < arity {
+                            fields[slots[at]] = written[at]
+                        }
+                    }
+                    Built(built, fields)
+                }
+                None => Alternatives(written)
+            }
+            search.patterns.push(made)
+            values.push(search.patterns.len() - 1)
+            continue
+        }
+        let leaf = match view.kind(s, node) {
+            LiteralPat => literal(s, node)
+            RangePat => Some(range(&search, node))
+            _ => None
+        }
+        if let Some(ctor) = leaf {
+            search.patterns.push(Built(ctor, []))
+            values.push(search.patterns.len() - 1)
+            continue
+        }
+        let (ctor, arity, written) = match view.kind(s, node) {
+            TuplePat => {
+                let parts = view.children(s, node)
+                var slots = List<(Int, NodeId)>()
+                for at in 0..parts.len() {
+                    slots.push((at, parts[at]))
+                }
+                (Some(Product), parts.len(), slots)
+            }
+            OrPat => (None, 0, view.children(s, node).map(fn(part) { (0, part) }))
+            _ => match search.cases[node.index] {
+                Some(VariantCase(def, variant, slots)) => {
+                    let arity = search.world.defs[def].variants[variant].payload.len()
+                    (Some(VariantCtor(variant)), arity, slots)
+                }
+                Some(StructCase(def, slots)) => {
+                    (Some(Product), search.world.defs[def].fields.len(), slots)
+                }
+                None => {
+                    values.push(0)
+                    continue
+                }
+            }
+        }
+        frames.push(
+            (
+                ctor,
+                values.len(),
+                arity,
+                written.map(
+                    fn(slot) {
+                        let (at, _) = slot
+                        at
+                    },
+                ),
+            ),
+        )
+        pending.push((node, true))
+        for (_, child) in written.reversed() {
+            pending.push((child, false))
+        }
+    }
+    values.get(0) ?? 0
+}
+
+fn range(search: inout Search, node: NodeId) -> Ctor {
+    let s = search.s
+    let found = integers(s, node) ?? []
+    let lo = found.get(0) ?? (true, zero)
+    let hi = found.get(1) ?? lo
+    let last = if view.has_token(s, node, DotDotEq) { Some(hi) } else { pred(hi) }
+    match last {
+        Some(end) => {
+            if less(end, lo) {
+                search.undecided = true
+            }
+            Span(lo, end)
+        }
+        None => Span((true, one), (true, zero))
+    }
+}
+
+/// Whether `pattern` is useful against the covered arms at type `ty`, with a witness when it is.
+fn ask(search: inout Search, pattern: Int, ty: TypeId) {
+    search.useful = false
+    search.witness = []
+    search.steps = [Eval(0, [pattern], [ty])]
+    while let Some(step) = search.steps.pop() {
+        run(&search, step)
+    }
+}
+
+fn run(search: inout Search, step: Step) {
+    match step {
+        Eval(rows, patterns, types) => eval(&search, rows, patterns, types)
+        Prefix(text) => {
+            if search.useful {
+                search.witness.push(text)
+            }
+        }
+        Missing(ty, ctor, arity) => {
+            if search.useful {
+                for _ in 0..arity {
+                    search.witness.push("_")
+                }
+                wrap(&search, ty, ctor, arity)
+            }
+        }
+        Wrap(ty, ctor, arity) => {
+            if search.useful {
+                wrap(&search, ty, ctor, arity)
+            }
+        }
+        TryOr(node, patterns, types, alternatives, next) => {
+            if search.useful || next == alternatives.len() {
+                return
+            }
+            search.steps.push(TryOr(node, patterns, types, alternatives, next + 1))
+            var tried = [alternatives[next]]
+            tried.extend(tail(patterns))
+            search.steps.push(Eval(node, tried, types))
+        }
+        TryFinite(node, patterns, types, ty, count, truth, next) => {
+            if search.useful || next == count {
+                return
+            }
+            let ctor = if truth { Truth(next != 0) } else { VariantCtor(next) }
+            let fields = field_types(&search, ty, ctor)
+            let specialized = child(&search, node, Some(ctor), fields.len())
+            search
+                .steps
+                .push(TryFinite(node, patterns, types, ty, count, truth, next + 1))
+            search.steps.push(Wrap(ty, ctor, fields.len()))
+            search
+                .steps
+                .push(
+                    Eval(
+                        specialized,
+                        wilds(fields.len(), patterns),
+                        joined(fields, types),
+                    ),
+                )
+        }
+        TryRanges(node, patterns, types, atoms, next) => {
+            if search.useful || next == atoms.len() {
+                return
+            }
+            let (lo, hi) = atoms[next]
+            let specialized = child(&search, node, Some(Span(lo, hi)), 0)
+            search.steps.push(TryRanges(node, patterns, types, atoms, next + 1))
+            search.steps.push(Prefix(shown(lo)))
+            search.steps.push(Eval(specialized, patterns, types))
+        }
+    }
+}
+
+fn eval(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId>) {
+    search.useful = false
+    let head =
+        patterns.get(0)
+            ?? {
+                if search.nodes[node].rows.len() == 0 {
+                    search.useful = true
+                    search.witness = []
+                }
+                return
+            }
+    let ty = types.get(0) ?? return
+    match search.patterns[head] {
+        Built(_, _) if is_undecidable(&search, ty) => {
+            search.undecided = true
+        }
+        Alternatives(alternatives) => {
+            search.steps.push(TryOr(node, patterns, types, alternatives, 0))
+        }
+        Built(Span(lo, hi), _) => {
+            let atoms = atoms_of(heads_ranges(&search, node), (lo, hi))
+            search.steps.push(TryRanges(node, tail(patterns), tail(types), atoms, 0))
+        }
+        Built(ctor, args) => {
+            let fields = field_types(&search, ty, ctor)
+            let specialized = child(&search, node, Some(ctor), fields.len())
+            var next = args
+            next.extend(tail(patterns))
+            search.steps.push(Wrap(ty, ctor, fields.len()))
+            search.steps.push(Eval(specialized, next, joined(fields, tail(types))))
+        }
+        Wild => wild(&search, node, patterns, types)
+    }
+}
+
+fn wild(search: inout Search, node: Int, patterns: List<Int>, types: List<TypeId>) {
+    let ty = types[0]
+    match domain(&search, ty) {
+        Finite(count, truth) => {
+            for index in 0..count {
+                let ctor = if truth { Truth(index != 0) } else { VariantCtor(index) }
+                if !heads_with(&search, node, ctor) {
+                    let arity = field_types(&search, ty, ctor).len()
+                    let rest = child(&search, node, None, 0)
+                    search.steps.push(Missing(ty, ctor, arity))
+                    search.steps.push(Eval(rest, tail(patterns), tail(types)))
+                    return
+                }
+            }
+            search
+                .steps
+                .push(TryFinite(node, tail(patterns), tail(types), ty, count, truth, 0))
+        }
+        Integers(min, max) => {
+            let ranges = heads_ranges(&search, node)
+            match first_gap(ranges, (min, max)) {
+                Some(gap) => uncovered(&search, node, patterns, types, shown(gap))
+                None => {
+                    let atoms = atoms_of(ranges, (min, max))
+                    search
+                        .steps
+                        .push(TryRanges(node, tail(patterns), tail(types), atoms, 0))
+                }
+            }
+        }
+        Single => {
+            let fields = field_types(&search, ty, Product)
+            let specialized = child(&search, node, Some(Product), fields.len())
+            search.steps.push(Wrap(ty, Product, fields.len()))
+            search
+                .steps
+                .push(
+                    Eval(
+                        specialized,
+                        wilds(fields.len(), tail(patterns)),
+                        joined(fields, tail(types)),
+                    ),
+                )
+        }
+        Domain.Opaque => uncovered(&search, node, patterns, types, "_")
+    }
+}
+
+fn uncovered(
+    search: inout Search,
+    node: Int,
+    patterns: List<Int>,
+    types: List<TypeId>,
+    text: String,
+) {
+    let rest = child(&search, node, None, 0)
+    search.steps.push(Prefix(text))
+    search.steps.push(Eval(rest, tail(patterns), tail(types)))
+}
+
+/// The node specializing `node` by `ctor` of `arity` fields, or its default matrix for None;
+/// made from the parent's rows the first time it is asked for.
+fn child(search: inout Search, node: Int, ctor: Ctor?, arity: Int) -> Int {
+    let known = match ctor {
+        Some(built) => search.nodes[node].children[built]
+        None => search.nodes[node].default
+    }
+    if let Some(found) = known {
+        return found
+    }
+    let made = search.nodes.len()
+    search
+        .nodes
+        .push(Node(rows: [], ctor, arity, children: Map<Ctor, Int>(), default: None))
+    for row in search.nodes[node].rows {
+        if let Some(next) = specialized_row(&search, row, ctor, arity) {
+            add_row(&search, made, next)
+        }
+    }
+    match ctor {
+        Some(built) => {
+            search.nodes[node].children[built] = made
+        }
+        None => {
+            search.nodes[node].default = Some(made)
+        }
+    }
+    made
+}
+
+/// Adds a covered arm to `node` and to every node made below it so far.
+fn cover(search: inout Search, node: Int, row: List<Int>) {
+    var pending = [(node, row)]
+    while let Some((at, given)) = pending.pop() {
+        for added in expanded(&search, given) {
+            search.nodes[at].rows.push(added)
+            var below = List<Int>()
+            for (_, made) in search.nodes[at].children {
+                below.push(made)
+            }
+            if let Some(made) = search.nodes[at].default {
+                below.push(made)
+            }
+            for made in below {
+                let ctor = search.nodes[made].ctor
+                let arity = search.nodes[made].arity
+                if let Some(next) = specialized_row(&search, added, ctor, arity) {
+                    pending.push((made, next))
+                }
+            }
+        }
+    }
+}
+
+/// A row added to a node that has no children yet, its head's or-patterns expanded.
+fn add_row(search: inout Search, node: Int, row: List<Int>) {
+    for added in expanded(&search, row) {
+        search.nodes[node].rows.push(added)
+    }
+}
+
+/// A row as the node for `ctor` holds it: a covering head replaced by its fields, a wildcard by
+/// `arity` wildcards; for the default matrix only a wildcard head stays, dropped.
+fn specialized_row(
+    search: inout Search,
+    row: List<Int>,
+    ctor: Ctor?,
+    arity: Int,
+) -> List<Int>? {
+    let head = row.get(0) ?? return None
+    match (search.patterns[head], ctor) {
+        (Wild, Some(_)) => Some(wilds(arity, tail(row)))
+        (Wild, None) => Some(tail(row))
+        (Built(found, fields), Some(wanted)) if covers(found, wanted) => {
+            var next = fields
+            next.extend(tail(row))
+            Some(next)
+        }
+        _ => None
+    }
+}
+
+fn tail<T>(items: List<T>) -> List<T> {
+    var rest = List<T>()
+    for at in 1..items.len() {
+        rest.push(items[at])
+    }
+    rest
+}
+
+fn wilds(count: Int, rest: List<Int>) -> List<Int> {
+    var found = List<Int>()
+    for _ in 0..count {
+        found.push(0)
+    }
+    found.extend(rest)
+    found
+}
+
+fn joined(first: List<TypeId>, rest: List<TypeId>) -> List<TypeId> {
+    var found = first
+    found.extend(rest)
+    found
+}
+
+fn is_undecidable(search: inout Search, ty: TypeId) -> Bool {
+    match search.world.types.kind(ty) {
+        Failed | Never => true
+        _ => false
+    }
+}
+
+/// A row as rows whose heads are no or-patterns: one per alternative, in order.
+fn expanded(search: inout Search, row: List<Int>) -> List<List<Int>> {
+    let first = row.get(0) ?? return [row]
+    var found = List<List<Int>>()
+    var pending = [first]
+    while let Some(head) = pending.pop() {
+        match search.patterns[head] {
+            Alternatives(alternatives) => pending.extend(alternatives.reversed())
+            _ => {
+                var expanded_row = [head]
+                expanded_row.extend(tail(row))
+                found.push(expanded_row)
+            }
+        }
+    }
+    found
+}
+
+fn heads_with(search: inout Search, node: Int, ctor: Ctor) -> Bool {
+    for row in search.nodes[node].rows {
+        if let Built(found, _) = search.patterns[row[0]] {
+            if found == ctor {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn covers(found: Ctor, wanted: Ctor) -> Bool {
+    match (found, wanted) {
+        (Span(lo, hi), Span(wanted_lo, wanted_hi)) =>
+            !less(wanted_lo, lo) && !less(hi, wanted_hi)
+        _ => found == wanted
+    }
+}
+
+fn heads_ranges(
+    search: inout Search,
+    node: Int,
+) -> List<((Bool, Uint128), (Bool, Uint128))> {
+    var found = List<((Bool, Uint128), (Bool, Uint128))>()
+    for row in search.nodes[node].rows {
+        if let Built(Span(lo, hi), _) = search.patterns[row[0]] {
+            found.push((lo, hi))
+        }
+    }
+    found
+}
+
+fn atoms_of(
+    ranges: List<((Bool, Uint128), (Bool, Uint128))>,
+    full: ((Bool, Uint128), (Bool, Uint128)),
+) -> List<((Bool, Uint128), (Bool, Uint128))> {
+    let (min, max) = full
+    var bounds = [min]
+    for (lo, hi) in ranges {
+        if !less(lo, min) && !less(max, lo) {
+            bounds.push(lo)
+        }
+        if !less(hi, min) && less(hi, max) {
+            bounds.push(succ(hi) ?? hi)
+        }
+    }
+    bounds.sort()
+    var atoms = List<((Bool, Uint128), (Bool, Uint128))>()
+    var previous: (Bool, Uint128)? = None
+    for bound in bounds {
+        if previous == Some(bound) {
+            continue
+        }
+        if let Some(start) = previous {
+            atoms.push((start, pred(bound) ?? bound))
+        }
+        previous = Some(bound)
+    }
+    if let Some(start) = previous {
+        atoms.push((start, max))
+    }
+    atoms
+}
+
+fn first_gap(
+    ranges: List<((Bool, Uint128), (Bool, Uint128))>,
+    full: ((Bool, Uint128), (Bool, Uint128)),
+) -> (Bool, Uint128)? {
+    let (min, max) = full
+    var kept = List<((Bool, Uint128), (Bool, Uint128))>()
+    for (lo, hi) in ranges {
+        if !less(hi, lo) && !less(hi, min) && !less(max, lo) {
+            kept.push((lo, hi))
+        }
+    }
+    kept.sort()
+    var next = min
+    for (lo, hi) in kept {
+        if less(next, lo) {
+            return Some(next)
+        }
+        let after = succ(hi) ?? return None
+        if less(next, after) {
+            next = after
+        }
+        if less(max, next) {
+            return None
+        }
+    }
+    if less(max, next) { None } else { Some(next) }
+}
+
+fn domain(search: inout Search, ty: TypeId) -> Domain {
+    match search.world.types.kind(ty) {
+        Scalar("Bool") => Finite(2, true)
+        Scalar(name) => match bounds(name) {
+            Some((min, max)) => Integers(min, max)
+            None => Domain.Opaque
+        }
+        Tuple(_) => Single
+        Nominal(def, _) => {
+            let info = search.world.defs[def]
+            let hidden = info.sealed && info.module != search.module
+            if info.kind == DefKind.EnumDef {
+                if info.variants.len() == 0 || hidden {
+                    Domain.Opaque
+                } else {
+                    Finite(info.variants.len(), false)
+                }
+            } else if hidden {
+                Domain.Opaque
+            } else {
+                Single
+            }
+        }
+        _ => Domain.Opaque
+    }
+}
+
+/// The least and greatest value of an integer type.
+fn bounds(name: String) -> ((Bool, Uint128), (Bool, Uint128))? {
+    let (signed, bits) = match name {
+        "Int8" => (true, 8)
+        "Int16" => (true, 16)
+        "Int32" => (true, 32)
+        "Int" => (true, 64)
+        "Int128" => (true, 128)
+        "Uint8" => (false, 8)
+        "Uint16" => (false, 16)
+        "Uint32" => (false, 32)
+        "Uint64" => (false, 64)
+        "Uint128" => (false, 128)
+        _ => return None
+    }
+    if !signed {
+        var max: Uint128 = 0
+        for _ in 0..bits {
+            max = max * 2 + 1
+        }
+        return Some(((true, zero), (true, max)))
+    }
+    var half: Uint128 = 1
+    for _ in 1..bits {
+        half = half * 2
+    }
+    Some((negated(half), (true, half - 1)))
+}
+
+fn field_types(search: inout Search, ty: TypeId, ctor: Ctor) -> List<TypeId> {
+    match (search.world.types.kind(ty), ctor) {
+        (Nominal(def, run), VariantCtor(index)) => {
+            let args = search.world.types.items(run)
+            let payload =
+                search
+                    .world
+                    .defs[def]
+                    .variants
+                    .get(index)
+                    .map(fn(variant) { variant.payload })
+                    ?? []
+            var found = List<TypeId>()
+            for part in payload {
+                found.push(search.world.types.instantiate(part, args))
+            }
+            found
+        }
+        (Tuple(run), Product) => search.world.types.items(run)
+        (Nominal(def, run), Product) => {
+            let args = search.world.types.items(run)
+            let fields = search.world.defs[def].fields
+            var found = List<TypeId>()
+            for field in fields {
+                found.push(search.world.types.instantiate(field.ty, args))
+            }
+            found
+        }
+        _ => []
+    }
+}
+
+/// The front `arity` parts of the witness rendered as `ctor` over `ty`, put back as one.
+fn wrap(search: inout Search, ty: TypeId, ctor: Ctor, arity: Int) {
+    var fields = List<String>()
+    while fields.len() < arity {
+        fields.push(search.witness.pop() ?? break)
+    }
+    search.witness.push(rendered(&search, ty, ctor, fields))
+}
+
+fn rendered(
+    search: inout Search,
+    ty: TypeId,
+    ctor: Ctor,
+    fields: List<String>,
+) -> String {
+    let every_wild = fields.all(fn(field) { field == "_" })
+    match ctor {
+        Truth(value) => if value { "true" } else { "false" }
+        Span(lo, _) => shown(lo)
+        VariantCtor(index) => {
+            let (name, labels) = match search.world.types.kind(ty) {
+                Nominal(def, _) => match search.world.defs[def].variants.get(index) {
+                    Some(variant) => (variant.name, variant.labels)
+                    None => ("_", [])
+                }
+                _ => ("_", [])
+            }
+            if fields.len() == 0 {
+                return name
+            }
+            if labels.len() > 0 && every_wild {
+                return "{name}(..)"
+            }
+            "{name}({labelled(fields, labels)})"
+        }
+        Product => match search.world.types.kind(ty) {
+            Nominal(def, _) if every_wild => "{search.world.defs[def].name}(..)"
+            Nominal(def, _) => "{search.world.defs[def].name}({labelled(fields, [])})"
+            _ => "({labelled(fields, [])})"
+        }
+    }
+}
+
+fn labelled(fields: List<String>, labels: List<String>) -> String {
+    var parts = List<String>()
+    for at in 0..fields.len() {
+        parts.push(
+            match labels.get(at) {
+                Some(label) => "{label}: {fields[at]}"
+                None => fields[at]
+            },
+        )
+    }
+    parts.join(", ")
+}

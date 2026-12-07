@@ -3,7 +3,6 @@
 
 import types
 import types.TypeId
-import types.Type
 import types.Types
 
 pub enum DefKind {
@@ -143,10 +142,20 @@ pub struct Scope {
     failed: Set<String>
 }
 
+/// A function the language provides, read from a row of the language source; `module` is the
+/// world's index of the host module that declares it, or the prelude's for one every module sees.
+pub struct Builtin {
+    name: String
+    module: Int
+    generics: Generics
+    signature: Signature
+}
+
 pub struct World {
     types: Types
     defs: List<Def>
     fns: List<Function>
+    builtins: List<Builtin>
     consts: List<Constant>
     interfaces: List<Interface>
     conformances: List<Conformance>
@@ -219,12 +228,13 @@ pub fn no_generics() -> Generics {
 }
 
 /// The world before any program module: the compiler-owned types, the host modules with theirs,
-/// and the standard effect forest.
+/// and the standard effect forest; the language source gives the types their fields and variants.
 pub fn new() -> World {
     var world = World(
         types: types.new(),
         defs: [],
         fns: [],
+        builtins: [],
         consts: [],
         interfaces: [],
         conformances: [],
@@ -234,7 +244,7 @@ pub fn new() -> World {
         hosts: 0,
         prelude: -1,
     )
-    for (name, kind, generics, shape) in owned_types() {
+    for (name, kind, generics, shape, _) in owned_types() {
         add_owned(&world, name, kind, generics, shape, -1)
     }
     world.modules.push(scope_named("std"))
@@ -247,18 +257,15 @@ pub fn new() -> World {
         }
         world.modules.push(named)
     }
-    for (name, payloads) in [
-        ("Option", [("Some", [0]), ("None", [])]),
-        ("Result", [("Ok", [0]), ("Err", [1])]),
-        ("Desc", [("Desc", [0])]),
-    ] {
-        let def = owned_type(world, name) ?? 0
-        var variants = List<Variant>()
-        for (variant, params) in payloads {
-            let payload = params.map(fn(index) { world.types.intern(Generic(index)) })
-            variants.push(Variant(name: variant, payload, labels: []))
+    let owned = owned_types()
+    for at in 0..owned.len() {
+        let (name, _, _, _, home) = owned[at]
+        for module in 0..world.modules.len() {
+            if Some(world.modules[module].name) == home {
+                world.defs[at].module = module
+                world.modules[module].types[name] = at
+            }
         }
-        world.defs[def].variants = variants
     }
     world.hosts = world.modules.len()
     for path in standard_effects() {
@@ -329,7 +336,7 @@ pub fn is_reserved_type_name(name: String) -> Bool {
     scalar(name).is_some() || container_arity(name).is_some() || name == "Never"
         || owned_types().any(
             fn(owned) {
-                let (owned_name, _, _, _) = owned
+                let (owned_name, _, _, _, _) = owned
                 owned_name == name
             },
         )
@@ -400,24 +407,25 @@ fn moved() -> Shape {
     Opaque(transfer, false)
 }
 
-/// The compiler-owned nominal types a bare name means in every module. A plain one's parts all
-/// have every trait, so only its parameters decide.
-pub fn owned_types() -> List<(String, DefKind, List<String>, Shape)> {
+/// The compiler-owned nominal types a bare name means in every module, each with the host module
+/// that declares it, if one does. A plain one's parts all have every trait, so only its
+/// parameters decide.
+pub fn owned_types() -> List<(String, DefKind, List<String>, Shape, String?)> {
     [
-        ("Range", StructDef, [], Plain),
-        ("Caps", StructDef, [], value()),
-        ("Utf8Error", StructDef, [], Plain),
-        ("Fault", StructDef, [], moved()),
-        ("Denial", StructDef, [], Plain),
-        ("Delegated", StructDef, ["C"], Opaque(transfer, true)),
-        ("Revoker", ResourceDef, [], value()),
-        ("Secret", StructDef, [], Opaque(show | transfer, false)),
-        ("Option", EnumDef, ["T"], Plain),
-        ("Result", EnumDef, ["T", "E"], Plain),
-        ("ParseError", EnumDef, [], Plain),
-        ("Desc", EnumDef, ["T"], Plain),
-        ("FaultKind", EnumDef, [], Plain),
-        ("Enforcer", EnumDef, [], Plain),
+        ("Range", StructDef, [], Plain, None),
+        ("Caps", StructDef, [], value(), None),
+        ("Utf8Error", StructDef, [], Plain, None),
+        ("Fault", StructDef, [], moved(), None),
+        ("Denial", StructDef, [], Plain, None),
+        ("Delegated", StructDef, ["C"], Opaque(transfer, true), None),
+        ("Revoker", ResourceDef, [], value(), None),
+        ("Secret", StructDef, [], Opaque(show | transfer, false), Some("secrets")),
+        ("Option", EnumDef, ["T"], Plain, None),
+        ("Result", EnumDef, ["T", "E"], Plain, None),
+        ("ParseError", EnumDef, [], Plain, None),
+        ("Desc", EnumDef, ["T"], Plain, None),
+        ("FaultKind", EnumDef, [], Plain, None),
+        ("Enforcer", EnumDef, [], Plain, None),
     ]
 }
 

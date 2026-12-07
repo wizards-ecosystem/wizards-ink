@@ -115,7 +115,7 @@ fn point(table: inout Table, reader: Int, def: Int, args: List<Bool>) -> Bool {
 fn evaluate(found: World, table: inout Table, at: Int) -> Bool {
     let (index, args) = table.points[at]
     let def = found.defs[index]
-    if def.kind == EnumDef && !(def.module < found.hosts && def.variants.len() == 0) {
+    if def.kind == EnumDef {
         var held = false
         for variant in def.variants {
             var case = true

@@ -16,6 +16,9 @@ pub struct Run {
 pub enum Row {
     Forwarded
     Uses(List<Int>)
+    /// A row a body's inference has yet to find, numbered within that body; one it never finds
+    /// is shown as none.
+    Open(Int)
 }
 
 /// `Scalar` and `Container` hold the name a type is written and shown by; `Nominal` names a
@@ -29,10 +32,14 @@ pub enum Type {
     Container(String, Run)
     Nominal(Int, Run)
     Callable(Run, TypeId, Row)
+    /// A type a body's inference has yet to find, numbered within that body.
+    Unsolved(Int)
 }
 
 pub struct Types {
     kinds: List<Type>
+    /// Whether each type holds no unsolved type or row, so inference never needs to look inside it.
+    settled: List<Bool>
     parts: List<TypeId>
     index: Map<Type, TypeId>
     runs: Map<List<TypeId>, Run>
@@ -41,6 +48,7 @@ pub struct Types {
 pub fn new() -> Types {
     Types(
         kinds: [],
+        settled: [],
         parts: [],
         index: Map<Type, TypeId>(),
         runs: Map<List<TypeId>, Run>(),
@@ -52,9 +60,28 @@ pub fn intern(types: inout Types, ty: Type) -> TypeId {
         return found
     }
     let id = TypeId(index: types.kinds.len())
+    let settled = match ty {
+        Unsolved(_) => false
+        Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>
+            all_settled(types, parts)
+        Callable(_, _, Open(_)) => false
+        Callable(parts, result, _) =>
+            types.settled[result.index] && all_settled(types, parts)
+        _ => true
+    }
     types.kinds.push(ty)
+    types.settled.push(settled)
     types.index[ty] = id
     id
+}
+
+fn all_settled(types: Types, parts: Run) -> Bool {
+    for at in parts.start..parts.start + parts.count {
+        if !types.settled[types.parts[at].index] {
+            return false
+        }
+    }
+    true
 }
 
 pub fn run(types: inout Types, items: List<TypeId>) -> Run {
@@ -165,38 +192,64 @@ pub struct Names {
     effects: List<String>
 }
 
-/// A type as diagnostics write it.
+/// A type as diagnostics write it, built in one pass so a deep type costs its length.
 pub fn display(types: Types, names: Names, ty: TypeId) -> String {
+    var out = List<String>()
+    written(types, names, ty, &out)
+    out.join("")
+}
+
+fn written(types: Types, names: Names, ty: TypeId, out: inout List<String>) {
     match types.kind(ty) {
-        Scalar(name) => name
-        Never => "Never"
-        Failed => "{{error}}"
-        Generic(index) => names.params.get(index) ?? anonymous(index)
-        Tuple(parts) => "({listed(types, names, parts)})"
-        Container(name, parts) => "{name}<{listed(types, names, parts)}>"
+        Scalar(name) => out.push(name)
+        Never => out.push("Never")
+        Failed => out.push("{{error}}")
+        Generic(index) => out.push(names.params.get(index) ?? anonymous(index))
+        Unsolved(_) => out.push("_")
+        Tuple(parts) => {
+            out.push("(")
+            listed(types, names, parts, &out)
+            out.push(")")
+        }
+        Container(name, parts) => {
+            out.push("{name}<")
+            listed(types, names, parts, &out)
+            out.push(">")
+        }
         Nominal(def, parts) => {
-            let name = names.defs[def]
-            if parts.count == 0 { name } else { "{name}<{listed(types, names, parts)}>" }
+            out.push(names.defs[def])
+            if parts.count > 0 {
+                out.push("<")
+                listed(types, names, parts, &out)
+                out.push(">")
+            }
         }
         Callable(parts, result, row) => {
-            let returned = if types.is_unit(result) {
-                ""
-            } else {
-                " -> {display(types, names, result)}"
+            out.push("fn(")
+            listed(types, names, parts, &out)
+            out.push(")")
+            if !types.is_unit(result) {
+                out.push(" -> ")
+                written(types, names, result, &out)
             }
-            "fn({listed(types, names, parts)}){returned}{row_text(names, row)}"
+            out.push(row_text(names, row))
         }
     }
 }
 
-fn listed(types: Types, names: Names, parts: Run) -> String {
-    types.items(parts).map(fn(item) { display(types, names, item) }).join(", ")
+fn listed(types: Types, names: Names, parts: Run, out: inout List<String>) {
+    for at in parts.start..parts.start + parts.count {
+        if at > parts.start {
+            out.push(", ")
+        }
+        written(types, names, types.parts[at], &out)
+    }
 }
 
 /// ` uses io`, or ` uses (fs, io)` for more than one, sorted by path; nothing when free.
 pub fn row_text(names: Names, row: Row) -> String {
     match row {
-        Forwarded => ""
+        Forwarded | Open(_) => ""
         Uses(effects) => {
             if effects.len() == 0 {
                 return ""

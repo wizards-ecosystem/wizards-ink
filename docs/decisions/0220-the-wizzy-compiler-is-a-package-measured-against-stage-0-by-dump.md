@@ -110,3 +110,13 @@ resolves to, and the diagnostics a check shows for it up to name registration an
 sorted by span with repeats removed. Standard modules are left out, since they are the same in every
 program. `wzi interface` is not compared at this stage: it prints facts the checker infers and a hash
 of each checked definition, so it joins the comparison with the checker.
+
+**Amended 2026-12-06.** The body stage is compared through `wizc::syntax::dump::bodies`: every expression and
+pattern by span with its type, then every diagnostic the full check shows. An input is compared when every code
+stage 0 reports for it is one that some Wizzy dump of the same sweep shows; the others are counted by their first
+such code, and every count is printed. The Wizzy body pass walks the tree recursively, and the parser's nesting
+limit of 256 bounds that walk: the deepest input it accepts is 253 for operator runs, parentheses, `match` and
+patterns, 254 for types in annotations, and 126 for calls, postfix chains, blocks, `if` and closures, which spend
+two levels per step. At those depths each family types alike in both compilers. At the limit the cost follows the
+input and the dump, not the depth: a `match` of 253 arms whose missing case is nested 252 deep, a 97,000-token
+input with a 44 MB dump, takes 111 s with a ready release `wzi` on the desktop, about 5 s of it in exhaustiveness.

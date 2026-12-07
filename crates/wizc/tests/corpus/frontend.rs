@@ -169,12 +169,13 @@ fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
     frontend_agrees(1);
 }
 
-/// The standard sources written in Wizzy and the prelude, as the Wizzy compiler reads them:
-/// `/std/<name>.wzi`.
+/// The standard sources written in Wizzy, the prelude and the language source, as the Wizzy
+/// compiler reads them: `/std/<name>`.
 fn standard_files() -> BTreeMap<String, Vec<u8>> {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = wzi_files(&source.join("standard"), false);
     paths.push(source.join("prelude.wzi"));
+    paths.push(repo().join(wizir::language::PATH));
     paths
         .into_iter()
         .map(|path| {
@@ -187,26 +188,29 @@ fn standard_files() -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-/// A declaration stage both compilers dump: the outline, or the resolved signatures.
+/// A stage both compilers dump: the outline, the resolved signatures, or the typed bodies.
 #[derive(Clone, Copy)]
 enum Stage {
     Outline,
     Signatures,
+    Bodies,
 }
 
 impl Stage {
-    fn stage_0(self, modules: &[project::ModuleData], root: &str) -> String {
+    fn stage_0(self, modules: &[project::ModuleData], root: &str, entry: usize) -> String {
         match self {
             Self::Outline => syntax::dump::outline(modules, root),
             Self::Signatures => syntax::dump::signatures(modules),
+            Self::Bodies => syntax::dump::bodies(modules, entry),
         }
-        .expect("stage 0 declares the program")
+        .expect("stage 0 checks the program")
     }
 
     fn source_mode(self) -> &'static str {
         match self {
             Self::Outline => "outline",
             Self::Signatures => "signatures",
+            Self::Bodies => "bodies",
         }
     }
 
@@ -214,46 +218,67 @@ impl Stage {
         match self {
             Self::Outline => "project",
             Self::Signatures => "project-signatures",
+            Self::Bodies => "project-bodies",
+        }
+    }
+
+    /// Why an input is outside the subset this stage compares: stage 0's dump carries every diagnostic
+    /// of its whole check, so a program is compared once the Wizzy passes emit each code stage 0
+    /// reports for it, and until then it is counted by the first code they do not.
+    fn outside(self, expected: &str, emitted: &BTreeSet<&str>) -> Option<String> {
+        match self {
+            Self::Outline | Self::Signatures => None,
+            Self::Bodies => codes(expected)
+                .find(|code| !emitted.contains(code))
+                .map(|code| format!("stage 0 reports {code}")),
         }
     }
 }
 
+/// The code of every diagnostic a dump shows.
+fn codes(dump: &str) -> impl Iterator<Item = &str> {
+    dump.lines()
+        .filter_map(|line| line.strip_prefix("diagnostic "))
+        .filter_map(|line| line.split(' ').nth(1))
+}
+
+/// The construct a Wizzy dump says its pass does not handle yet.
+fn not_yet(actual: &Result<String, String>) -> Option<String> {
+    let text = actual.as_ref().ok()?;
+    let what = text.strip_prefix("not-yet ")?;
+    Some(format!("not yet: {}", what.trim_end()))
+}
+
 /// Every `sample`th input's `stage` dump from the Wizzy compiler is stage 0's, each input read as
 /// module `main` of a program of its own with the standard modules it imports, and so is every
-/// `sample`th project's.
+/// `sample`th project's; an input outside the stage's subset is counted by why. The codes the Wizzy
+/// passes emit are the ones their dumps of these inputs show.
 fn declarations_agree(sample: usize, stage: Stage) {
     let inputs = frontend_inputs();
     let files = standard_files();
     let started = std::time::Instant::now();
-    let (mut compared, mut items, mut tokens) = (0, 0, 0);
-    let mut failures = Vec::new();
+    let mut runs = Vec::new();
     for (label, source) in inputs.iter().step_by(sample) {
         let module = project::analyze_source("main", "main.wzi", source.clone())
             .expect("stage 0 analyzes the input");
         let modules = project::with_prelude(vec![module]).expect("stage 0 adds the prelude");
-        let expected = stage.stage_0(&modules, "");
-        tokens += modules[0].lexed.tokens.len();
-        items += declared_lines(&expected);
-        compared += 1;
-        compare_dumps(
-            label,
-            &expected,
-            frontend_run(&[stage.source_mode(), "/std"], &files, source),
-            &mut failures,
-        );
+        let expected = stage.stage_0(&modules, "", 0);
+        let actual = frontend_run(&[stage.source_mode(), "/std"], &files, source);
+        let read = modules[0].lexed.tokens.len();
+        runs.push((label.clone(), expected, actual, read, false));
     }
     let roots = package_roots();
-    let mut projects = 0;
     for root in roots.iter().step_by(sample) {
         let label = label_of(root);
+        let mut read = 0;
         let expected = match project::load_project(root) {
-            Ok((modules, _)) => {
-                tokens += modules
+            Ok((modules, entry)) => {
+                read = modules
                     .iter()
                     .filter(|module| !module.is_standard())
                     .map(|module| module.lexed.tokens.len())
                     .sum::<usize>();
-                stage.stage_0(&modules, repo().to_str().expect("a UTF-8 path"))
+                stage.stage_0(&modules, repo().to_str().expect("a UTF-8 path"), entry)
             }
             // Stage 0 names a file by its path on this host; the Wizzy loader by its path from the repository.
             Err(wizc::compiler_control::CompilerError::Load(mut error)) => {
@@ -264,22 +289,46 @@ fn declarations_agree(sample: usize, stage: Stage) {
             }
             Err(error) => panic!("{label}: stage 0 stopped: {error:?}"),
         };
-        items += declared_lines(&expected);
-        projects += 1;
         let mut seeded = files.clone();
         seeded.extend(project_files(root));
         let actual = frontend_run(&[stage.project_mode(), &label, "/std"], &seeded, "");
-        compare_dumps(&label, &expected, actual, &mut failures);
+        runs.push((label, expected, actual, read, true));
     }
-    compared += projects;
+    let emitted: BTreeSet<&str> = runs
+        .iter()
+        .filter_map(|(_, _, actual, _, _)| actual.as_deref().ok())
+        .flat_map(codes)
+        .collect();
+    let (mut compared, mut projects, mut items, mut tokens) = (0, 0, 0, 0);
+    let mut failures = Vec::new();
+    let mut outside = BTreeMap::<String, usize>::new();
+    for (label, expected, actual, read, project) in &runs {
+        if let Some(why) = stage
+            .outside(expected, &emitted)
+            .or_else(|| not_yet(actual))
+        {
+            *outside.entry(why).or_default() += 1;
+            continue;
+        }
+        tokens += read;
+        items += declared_lines(expected);
+        compared += 1;
+        projects += usize::from(*project);
+        compare_dumps(label, expected, actual.clone(), &mut failures);
+    }
     let elapsed = started.elapsed();
     eprintln!(
-        "{}: {compared} of {} inputs and projects ({projects} projects), {tokens} tokens, {items} declarations, {:.1} s, {:.1} us a token",
+        "{}: {compared} of {} inputs and projects ({projects} projects), {tokens} tokens, {items} lines, {:.1} s, {:.1} us a token",
         stage.source_mode(),
         inputs.len() + roots.len(),
         elapsed.as_secs_f64(),
         elapsed.as_secs_f64() * 1e6 / tokens.max(1) as f64
     );
+    let mut reasons: Vec<_> = outside.into_iter().collect();
+    reasons.sort_by(|(one, many), (other, more)| more.cmp(many).then(one.cmp(other)));
+    for (why, count) in reasons {
+        eprintln!("  outside the subset: {count} {why}");
+    }
     assert!(
         failures.is_empty(),
         "{} of {compared} differ:\n{}",
@@ -288,7 +337,7 @@ fn declarations_agree(sample: usize, stage: Stage) {
     );
 }
 
-/// How many lines of a dump declare something: an item, an import or a signature.
+/// How many lines of a dump state something: an item, an import, a signature or a typed node.
 fn declared_lines(dump: &str) -> usize {
     dump.lines()
         .filter(|line| {
@@ -426,4 +475,15 @@ fn a_sample_of_inputs_declares_alike_in_wizzy_and_stage_0() {
 #[ignore = "every input, run by the nightly soak"]
 fn every_input_declares_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Signatures);
+}
+
+#[test]
+fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
+    declarations_agree(64, Stage::Bodies);
+}
+
+#[test]
+#[ignore = "every input, run by the nightly soak"]
+fn every_input_types_its_bodies_alike_in_wizzy_and_stage_0() {
+    declarations_agree(1, Stage::Bodies);
 }

@@ -24,18 +24,21 @@ third copy of it.
 
 ## Decision
 
-1. **One checked-in source.** Each fact is written once, in `crates/wizc/src/`, beside the prelude.
-   Stage 0 embeds the files (`include_str!`, as it does the prelude) and the Wizzy compiler reads them
+1. **One checked-in source.** Each fact is written once: the prelude in `crates/wizc/src/`, the data
+   in `crates/wizir/src/language.toml`. Stage 0 embeds the files (`include_str!`, as it does the prelude) and the Wizzy compiler reads them
    from the standard directory it is already given. Nothing checks that copies agree, because no copy
    is left.
-2. **A declaration is said in Wizzy.** Whatever the language can declare is declared in Wizzy source
-   that both compilers already parse: the compiler-owned enums and structs with their variants and
-   fields (`Option`, `Result`, `Desc`, `ParseError`, `FaultKind`, `Range`, `Utf8Error`, `Denial`,
-   `Enforcer`, ...) and the prelude's interfaces in `prelude.wzi`; each host module's types with their
-   fields, variants and doc comments in one `crates/wizc/src/host/<module>.wzi` per host module (`fs`,
-   `env`, `io`, `time`, `random`, `bytes`, `num`, `process`, `secrets`, `net`). The language adds no
-   form and changes none.
-3. **Everything else is data, in one file**, `crates/wizc/src/language.toml`, in the part of TOML
+2. **A declaration is said in Wizzy.** Whatever the language can declare is declared in Wizzy text
+   that both compilers already parse. The prelude's interfaces are in `prelude.wzi`. The compiler-owned
+   enums and structs (`Option`, `Result`, `Desc`, `ParseError`, `FaultKind`, `Range`, `Utf8Error`,
+   `Denial`, `Enforcer`, ...) and each host module's types (`fs`, `env`, `io`, `time`, `random`,
+   `bytes`, `num`, `process`, `secrets`, `net`) are `[[type]]` rows of `language.toml`: `declaration`
+   holds the Wizzy declaration with its fields and variants, which each compiler reads with its own
+   module parser; `module` names the host module (absent for a compiler-owned type); `docs` is its doc
+   text; `keeps` lists the traits it keeps outside its module and `affine` says it moves though it is
+   no resource, the facts the declaration cannot express. A row's place in the file is the type's
+   position in images. The language adds no form and changes none.
+3. **Everything else is data, in one file**, `crates/wizir/src/language.toml`, in the part of TOML
    both compilers' readers accept (headers, `[[array]]` tables, strings, booleans, arrays, inline
    tables; no numbers). Types inside it are written as Wizzy type text and read by each compiler's own
    type parser; an effect is its dotted path. Its tables:
@@ -55,8 +58,7 @@ third copy of it.
    - `[[scalar]]` and `[[container]]`: each built-in scalar with its other spellings (`Int64` is `Int`,
      `Byte` is `Uint8`), and each container with its parameters and their bounds. `Never` is a
      scalar row.
-   - `[[sealed]]`: for a compiler-owned or host type the declaration cannot express, the traits it
-     keeps outside its module and whether it moves though it is no resource.
+   - `[[type]]`: the compiler-owned and host types of decision 2.
    - `[lang]`: the items the compiler gives a meaning to, each named once (`ConvertsTo`, `Iterator`,
      `Json`, `Stride`, `Restart`, the range reversal, the test root and its `Caps` parameter, each
      resource's built-in close). Each compiler resolves every entry once at start and refuses a name
@@ -144,3 +146,11 @@ person and by both compilers' existing readers, and keeps the language's definit
   then chosen, still read by stage 0's own readers.
 - The Wizzy compiler is installed apart from the repository, where no workspace `Cargo.toml` exists to
   read the toolchain release from.
+- Tooling needs a source location for a host type's declaration, or type ids stop being positional;
+  the `[[type]]` rows then become one Wizzy file per host module.
+
+**Amended 2026-12-06 (decisions 2 and 3).** The compiler-owned and host types were first to be one
+`host/<module>.wzi` file per host module, with a `[[sealed]]` table for what a declaration cannot say.
+They are `[[type]]` rows instead. The runtime and images know these types by position, and their order
+interleaves modules, so reading them file by file would renumber them and every image seed; the row
+order is the position. `keeps` and `affine` on the row replace `[[sealed]]`, which was never written.
