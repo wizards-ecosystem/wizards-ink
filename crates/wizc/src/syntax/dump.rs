@@ -151,6 +151,10 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
             };
             (span.start, span.end, kind, types::display(ty, &names))
         };
+        let spanned = |kind: &'static str, expr: &ast::ExprId, text: String| {
+            let span = ast.expr(*expr).span;
+            (span.start, span.end, kind, text)
+        };
         let mut typed: Vec<_> = tables
             .expr_tys
             .iter()
@@ -163,6 +167,20 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
                     .filter(|(pat, _)| !ast.is_generated_pat(**pat))
                     .map(|(pat, ty)| shown("pat", ast.pat(*pat).span, ty)),
             )
+            .chain(
+                tables
+                    .name_resolutions
+                    .iter()
+                    .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+                    .map(|(expr, name)| spanned("name", expr, name_text(world, *name))),
+            )
+            .chain(
+                tables
+                    .call_resolutions
+                    .iter()
+                    .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+                    .map(|(expr, call)| spanned("call", expr, call_text(world, call))),
+            )
             .collect();
         typed.sort();
         typed.dedup();
@@ -174,6 +192,61 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
         write_shown(&mut text, diagnostics);
     }
     Ok(text)
+}
+
+/// What a name read as a value resolved to, as the body dump writes it; a local or capture by kind
+/// alone, since the two compilers number frames apart.
+fn name_text(world: &World, name: check::NameRes) -> String {
+    match name {
+        check::NameRes::Local(_) => "local".to_string(),
+        check::NameRes::Capture(_) => "capture".to_string(),
+        check::NameRes::Const(id) => format!("const {}", world.const_info(id).name),
+        check::NameRes::Fn(id) => format!("fn {}", world.fn_info(id).name),
+        check::NameRes::Builtin(id) => format!("builtin {}", world.builtin(id).written.name),
+        check::NameRes::Variant(id, variant) => variant_text(world, id, variant),
+        check::NameRes::StructCtor(id) => format!("new {}", world.struct_info(id).name),
+    }
+}
+
+fn variant_text(world: &World, id: types::EnumId, variant: u32) -> String {
+    let info = world.enum_info(id);
+    format!(
+        "variant {}.{}",
+        info.name, info.variants[variant as usize].0
+    )
+}
+
+/// What a call reaches and where each parameter's value comes from, as the body dump writes it.
+fn call_text(world: &World, call: &check::CallRes) -> String {
+    let mut text = match call.target {
+        check::CallTarget::Fn(id) => format!("fn {}", world.fn_info(id).name),
+        check::CallTarget::Builtin(id) => format!("builtin {}", world.builtin(id).written.name),
+        check::CallTarget::StructCtor(id) => format!("new {}", world.struct_info(id).name),
+        check::CallTarget::StructUpdate(id) => format!("update {}", world.struct_info(id).name),
+        check::CallTarget::Variant(id, variant) => variant_text(world, id, variant),
+        check::CallTarget::Value => "value".to_string(),
+        check::CallTarget::Requirement {
+            interface,
+            requirement,
+            ..
+        } => {
+            let info = world.interface_info(interface);
+            format!(
+                "requirement {}.{}",
+                info.name, info.requirements[requirement as usize].name
+            )
+        }
+    };
+    for source in &call.args {
+        match source {
+            check::ArgSource::Receiver => text.push_str(" r"),
+            check::ArgSource::Given(at) => {
+                let _ = write!(text, " g{at}");
+            }
+            check::ArgSource::Default(_) => text.push_str(" d"),
+        }
+    }
+    text
 }
 
 /// A declaration phase of stage 0's checker run over `modules`, with the prelude and the standard

@@ -67,6 +67,8 @@ pub struct Inout {
 pub enum Evidence {
     ByBound(Int)
     ByConformance(Int)
+    /// Nothing meets the bound; its refusal was reported.
+    Unmet
 }
 
 pub struct Call {
@@ -108,6 +110,8 @@ pub enum Capture {
 
 pub struct Closure {
     escaping: Bool
+    /// The closure's own frame: its parameters first, then each binding in order.
+    slots: List<TypeId>
     captures: List<Capture>
     /// The captures shared through reference cells.
     cells: List<Int>

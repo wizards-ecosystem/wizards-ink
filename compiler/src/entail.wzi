@@ -116,7 +116,7 @@ pub fn arguments_of(found: World, ty: TypeId) -> List<TypeId> {
 
 /// The conformance of `ty`'s head to `contract<args>`, its bounds judged where it is declared; a
 /// conformance whose type was taken away since `known` was made is passed over.
-fn conformance_for(
+pub fn conformance_for(
     found: inout World,
     known: Known,
     ty: TypeId,

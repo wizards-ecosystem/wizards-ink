@@ -99,6 +99,8 @@ pub struct Declared {
     world: World
     /// Each unit's declaration diagnostics, in the order they were found.
     diagnostics: List<List<Diagnostic>>
+    /// The derived traits, solved once over the declarations.
+    solved: traits.Solved
 }
 
 pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declared {
@@ -174,7 +176,7 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
     for (module, diagnostic) in inhabited.check(d.world) {
         d.diagnostics[module - d.world.hosts].push(diagnostic)
     }
-    Declared(world: d.world, diagnostics: d.diagnostics)
+    Declared(world: d.world, diagnostics: d.diagnostics, solved)
 }
 
 /// Each conformance's place among its interface's, in declaration order.

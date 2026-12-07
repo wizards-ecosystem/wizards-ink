@@ -2,6 +2,7 @@
 // inference value per body, and each expression and pattern written down with its type by span.
 
 import declare.Unit
+import entail
 import exhaust
 import exhaust.Arm
 import exhaust.Case
@@ -16,7 +17,11 @@ import token
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
+import traits
 import typed
+import typed.Callee
+import typed.Resolution
+import typed.Source
 import types
 import types.Row
 import types.Type
@@ -57,7 +62,7 @@ enum Target {
     Value(TypeId)
     /// A requirement of an interface a bound supplies: the interface, the requirement, and the
     /// interface's arguments with the bound parameter as `Self`.
-    Required(Int, Int, List<TypeId>)
+    Required(Int, Int, List<TypeId>, Int)
 }
 
 /// One parameter a call fills: its label, type, passing and whether it may be left out.
@@ -127,6 +132,20 @@ struct Checker {
     current: Current?
     /// The module's typed bodies so far.
     bodies: List<typed.Body>
+    /// The derived traits and the conformances by head, which calls' evidence is read from.
+    known: entail.Known
+    /// The call being typed, whose facts its target's typing records.
+    calling: NodeId?
+    /// The definition's frame and each enclosing closure's, the innermost last.
+    frames: List<Frame>
+    /// What each name read in the body resolved to, by node.
+    resolutions: Map<Int, typed.Resolution>
+    calls: Map<Int, Pending>
+    closures: Map<Int, typed.Closure>
+    /// The trait bounds of the definition's type parameters, by parameter.
+    bounds: List<Int>
+    /// Each `try` whose error type and the body's are settled at the body's end.
+    conversions: List<(NodeId, TypeId, TypeId)>
 }
 
 /// The definition a body belongs to, and its node.
@@ -139,7 +158,31 @@ struct Current {
 /// innermost last.
 struct Locals {
     names: List<String>
-    types: Map<String, List<TypeId>>
+    held: Map<String, List<Held>>
+}
+
+/// A local as bound: its type, the frame it is a slot of, by depth, and the slot.
+struct Held {
+    ty: TypeId
+    depth: Int
+    slot: Int
+}
+
+/// A frame being typed, the definition's or a closure's: its slots, and what it captures from
+/// the frames around it, each by the frame depth and slot it reads.
+struct Frame {
+    slots: List<TypeId>
+    captures: List<typed.Capture>
+    captured: List<(Int, Int)>
+}
+
+/// A call as typed, its types still to be resolved.
+struct Pending {
+    callee: typed.Callee
+    sources: List<typed.Source>
+    inouts: List<(Int, TypeId)>
+    type_args: List<TypeId>
+    witnesses: List<world.Witness>
 }
 
 /// Every body of the first `shown` modules, typed against the declared world and every module's
@@ -149,8 +192,10 @@ pub fn check_program(
     owned: Owned,
     units: List<Unit>,
     shown: Int,
+    solved: traits.Solved,
 ) -> List<Checked> {
     let catalog = catalog(found)
+    let known = entail.known(found, solved)
     var declared = Definitions(
         functions: Map<(Int, Int), Int>(),
         tests: Map<(Int, Int), Int>(),
@@ -175,7 +220,7 @@ pub fn check_program(
         s: first.syntax,
         generics: [],
         infer: infer.new(),
-        locals: Locals(names: [], types: Map<String, List<TypeId>>()),
+        locals: Locals(names: [], held: Map<String, List<Held>>()),
         returns,
         typed: [],
         consts: Map<(Int, String), TypeId>(),
@@ -189,6 +234,14 @@ pub fn check_program(
         variants: Map<String, List<(Int, Int)>>(),
         current: None,
         bodies: [],
+        known,
+        calling: None,
+        frames: [],
+        resolutions: Map<Int, typed.Resolution>(),
+        calls: Map<Int, Pending>(),
+        closures: Map<Int, typed.Closure>(),
+        bounds: [],
+        conversions: [],
     )
     for index in 0..units.len() {
         enter(&c, units[index], hosts + index)
@@ -328,8 +381,14 @@ fn begin(
 ) {
     c.current = Some(Current(owner, root))
     c.witnesses = []
+    c.bounds = []
+    c.conversions = []
+    c.frames = [Frame(slots: [], captures: [], captured: [])]
+    c.resolutions = Map<Int, typed.Resolution>()
+    c.calls = Map<Int, Pending>()
+    c.closures = Map<Int, typed.Closure>()
     c.infer = infer.new()
-    c.locals = Locals(names: [], types: Map<String, List<TypeId>>())
+    c.locals = Locals(names: [], held: Map<String, List<Held>>())
     c.typed = []
     c.generics = generics
     c.returns = returns
@@ -338,6 +397,7 @@ fn begin(
 /// Ends a body: every typed node written with what its type came to.
 fn finish(c: inout Checker) {
     infer.settle_rows(&c.infer)
+    settle_conversions(&c)
     uninferred(&c)
     let names = types.Names(..c.world.labels, params: c.generics)
     let current = c.current ?? return
@@ -358,7 +418,150 @@ fn finish(c: inout Checker) {
             }
         }
     }
+    for (index, found) in c.resolutions {
+        if let Some(at) = typed.row(body, NodeId(index)) {
+            body.names[at] = Some(found)
+        }
+    }
+    for (index, pending) in c.calls {
+        if let Some(at) = typed.row(body, NodeId(index)) {
+            body.calls[at] = Some(settled_call(&c, &memo, pending))
+        }
+    }
+    for (index, made) in c.closures {
+        if let Some(at) = typed.row(body, NodeId(index)) {
+            var slots = List<TypeId>()
+            for ty in made.slots {
+                slots.push(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
+            }
+            body.closures[at] = Some(typed.Closure(..made, slots))
+        }
+    }
+    for ty in c.frames[0].slots {
+        body.slots.push(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
+    }
+    for at in 0..body.types.len() {
+        let node = NodeId(index: first + at)
+        if let Some(found) = body.names[at] {
+            let text = name_text(c, found)
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "name", text))
+        }
+        if let Some(found) = body.calls[at] {
+            let text = call_text(c, found)
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "call", text))
+        }
+    }
     c.bodies.push(body)
+}
+
+/// What a name resolved to, as the body dump writes it; a local or capture by kind alone, since
+/// the two compilers number frames apart.
+fn name_text(c: Checker, found: typed.Resolution) -> String {
+    match found {
+        LocalSlot(_) => "local"
+        CaptureIndex(_) => "capture"
+        ConstantRef(id) => "const {c.world.consts[id].name}"
+        FunctionRef(id) => "fn {c.world.fns[id].name}"
+        BuiltinRef(id) => "builtin {c.world.builtins[id].name}"
+        VariantRef(def, variant) => variant_text(c, def, variant)
+        ConstructorRef(def) => "new {c.world.defs[def].name}"
+    }
+}
+
+fn variant_text(c: Checker, def: Int, variant: Int) -> String {
+    "variant {c.world.defs[def].name}.{c.world.defs[def].variants[variant].name}"
+}
+
+/// What a call reaches, and where each parameter's value comes from, as the body dump writes it.
+fn call_text(c: Checker, found: typed.Call) -> String {
+    var parts = [
+        match found.callee {
+            CallsFunction(id) => "fn {c.world.fns[id].name}"
+            CallsBuiltin(id) => "builtin {c.world.builtins[id].name}"
+            Constructs(def) => "new {c.world.defs[def].name}"
+            Updates(def) => "update {c.world.defs[def].name}"
+            CallsVariant(def, variant) => variant_text(c, def, variant)
+            CallsValue => "value"
+            CallsRequirement(contract, requirement, _) => {
+                let info = c.world.interfaces[contract]
+                "requirement {info.name}.{info.requirements[requirement].name}"
+            }
+        },
+    ]
+    for source in found.sources {
+        parts.push(
+            match source {
+                FromReceiver => "r"
+                Given(at) => "g{at}"
+                Defaulted => "d"
+            },
+        )
+    }
+    parts.join(" ")
+}
+
+/// A call's facts with its types resolved, and the evidence for each of its target's bounds.
+fn settled_call(
+    c: inout Checker,
+    memo: inout Map<Int, TypeId>,
+    pending: Pending,
+) -> typed.Call {
+    var type_args = List<TypeId>()
+    for ty in pending.type_args {
+        type_args.push(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
+    }
+    var inouts = List<typed.Inout>()
+    let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
+    for (param, written) in pending.inouts {
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, written)
+        let passed = if traits.holds(c.world, copy, ty, c.bounds) {
+            typed.Passed.CopiedBack
+        } else {
+            typed.Passed.MovedBack
+        }
+        inouts.push(typed.Inout(param, passed, ty))
+    }
+    let held = entail.Scope(bounds: c.bounds, witnesses: c.witnesses)
+    var evidence = List<typed.Evidence>()
+    for witness in pending.witnesses {
+        let subject = type_args.get(witness.param) ?? c.world.types.failed()
+        let wanted = witness
+            .args
+            .map(fn(arg) { c.world.types.instantiate(arg, type_args) })
+        evidence.push(evidence_for(&c, held, subject, witness.wanted, wanted))
+    }
+    typed.Call(
+        callee: pending.callee,
+        sources: pending.sources,
+        inouts,
+        type_args,
+        evidence,
+    )
+}
+
+/// How a type meets the bound `contract<args>`: a bound of the definition on that type parameter,
+/// or the one conformance for its head.
+fn evidence_for(
+    c: inout Checker,
+    held: entail.Scope,
+    subject: TypeId,
+    contract: Int,
+    args: List<TypeId>,
+) -> typed.Evidence {
+    if let Generic(param) = c.world.types.kind(subject) {
+        for at in 0..c.witnesses.len() {
+            let witness = c.witnesses[at]
+            if witness.param == param && witness.wanted == contract
+                && witness.args == args {
+                return typed.Evidence.ByBound(at)
+            }
+        }
+        return typed.Evidence.Unmet
+    }
+    match entail.conformance_for(&c.world, c.known, subject, contract, args, held) {
+        Some(id) => typed.Evidence.ByConformance(id)
+        None => typed.Evidence.Unmet
+    }
 }
 
 /// `cannot-infer` for each expression whose type is still unknown at the body's end, in the order
@@ -428,6 +631,7 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
     let owner = typed.Owner.OfFunction(id)
     begin(&c, owner, node, declared.generics.names, declared.signature.result)
     c.witnesses = declared.generics.witnesses
+    c.bounds = declared.generics.bounds
     let body = view.child(c.s, node, Block) ?? return
     if let Some(list) = view.child(c.s, node, ParamList) {
         let params = view.children_of(c.s, list, Param)
@@ -674,7 +878,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         FieldExpr => field(&c, node, parts)
         IndexExpr => index(&c, parts)
         CallExpr => call(&c, node, parts, expected)
-        TryExpr => try_expr(&c, parts)
+        TryExpr => try_expr(&c, node, parts)
         ClosureExpr => closure(&c, node, expected)
         SpawnExpr => {
             let inner = parts.get(0) ?? return c.world.types.failed()
@@ -1157,8 +1361,11 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
         ty = match view.kind(c.s, step) {
             ParenExpr => if root { c.world.types.failed() } else { ty }
             NameExpr => match view.words(c.s, step).get(0) {
-                Some(word) => match local(c, word.text) {
-                    Some(found) => found
+                Some(word) => match local_held(c, word.text) {
+                    Some(held) => {
+                        resolve_local(&c, step, held)
+                        held.ty
+                    }
                     None => {
                         not_yet(&c, "a place that is no local")
                         c.world.types.failed()
@@ -1439,15 +1646,28 @@ fn exhaustive(
     }
 }
 
-fn try_expr(c: inout Checker, parts: List<NodeId>) -> TypeId {
+fn try_expr(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
     let operand = parts.get(0) ?? return c.world.types.failed()
     let ty = infer_expr(&c, operand, None)
     let found = shallow(&c, ty)
     let result = c.owned.result
     let option = c.owned.option
     match c.world.types.kind(found) {
-        Nominal(def, run) if def == result || def == option =>
-            c.world.types.parts[run.start]
+        Nominal(def, run) if def == result => {
+            let ok = c.world.types.parts[run.start]
+            let err = c.world.types.parts[run.start + 1]
+            let target = fresh(&c)
+            let wanted = c.world.types.nominal(result, [fresh(&c), target])
+            if infer.unify(&c.infer, &c.world.types, c.returns, wanted) {
+                propagate_error(&c, node, err, target)
+            } else {
+                let message =
+                    "`try` propagates the error, so the enclosing function must return Result"
+                error_at(&c, "try-needs-result", node, message)
+            }
+            ok
+        }
+        Nominal(def, run) if def == option => c.world.types.parts[run.start]
         _ => {
             not_yet(&c, "`try` on a value that is not yet known")
             c.world.types.failed()
@@ -1456,27 +1676,62 @@ fn try_expr(c: inout Checker, parts: List<NodeId>) -> TypeId {
 }
 
 fn local(c: Checker, name: String) -> TypeId? {
-    let held = c.locals.types[name] ?? return None
+    local_held(c, name).map(fn(held) { held.ty })
+}
+
+fn local_held(c: Checker, name: String) -> Held? {
+    let held = c.locals.held[name] ?? return None
     held.get(held.len() - 1)
 }
 
-fn bind_local(locals: inout Locals, name: String, ty: TypeId) {
-    locals.names.push(name)
-    var held = locals.types[name] ?? []
-    held.push(ty)
-    locals.types[name] = held
+/// What a name read at `node` means when it is a local: a slot of the current frame, or a
+/// capture of it, made as each closure between reaches out.
+fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
+    let current = c.frames.len() - 1
+    let found = if held.depth == current {
+        typed.Resolution.LocalSlot(held.slot)
+    } else {
+        typed.Resolution.CaptureIndex(captured(&c, current, held.depth, held.slot))
+    }
+    c.resolutions[node.index] = found
+}
+
+/// The index of frame `at`'s capture of slot `slot` of frame `depth`, made where it is not yet.
+fn captured(c: inout Checker, at: Int, depth: Int, slot: Int) -> Int {
+    if let Some(known) = c.frames[at].captured.index_of((depth, slot)) {
+        return known
+    }
+    let source = if at - 1 == depth {
+        typed.Capture.CapturesSlot(slot)
+    } else {
+        typed.Capture.CapturesCapture(captured(&c, at - 1, depth, slot))
+    }
+    c.frames[at].captures.push(source)
+    c.frames[at].captured.push((depth, slot))
+    c.frames[at].captures.len() - 1
+}
+
+/// Binds a local in a new slot of the current frame.
+fn bind_local(c: inout Checker, name: String, ty: TypeId) {
+    let depth = c.frames.len() - 1
+    let slot = c.frames[depth].slots.len()
+    c.frames[depth].slots.push(ty)
+    c.locals.names.push(name)
+    var held = c.locals.held[name] ?? []
+    held.push(Held(ty, depth, slot))
+    c.locals.held[name] = held
 }
 
 /// Leaves the scopes entered since `depth` names were bound.
 fn leave(locals: inout Locals, depth: Int) {
     while locals.names.len() > depth {
         let name = locals.names.pop() ?? break
-        var held = locals.types[name] ?? []
+        var held = locals.held[name] ?? []
         let _ = held.pop()
         if held.len() == 0 {
-            let _ = locals.types.remove(name)
+            let _ = locals.held.remove(name)
         } else {
-            locals.types[name] = held
+            locals.held[name] = held
         }
     }
 }
@@ -1484,10 +1739,14 @@ fn leave(locals: inout Locals, depth: Int) {
 /// A name read as a value: a local, a constant, a payload-free variant, or a function.
 fn name(c: inout Checker, node: NodeId) -> TypeId {
     let word = view.words(c.s, node).get(0) ?? return c.world.types.failed()
-    if let Some(ty) = local(c, word.text) {
-        return ty
+    if let Some(held) = local_held(c, word.text) {
+        resolve_local(&c, node, held)
+        return held.ty
     }
     if let Some(ty) = c.consts[(c.module, word.text)] {
+        if let Some(id) = c.catalog.consts[(c.module, word.text)] {
+            c.resolutions[node.index] = typed.Resolution.ConstantRef(id)
+        }
         return ty
     }
     if c.catalog.consts.contains_key((c.module, word.text)) {
@@ -1496,6 +1755,7 @@ fn name(c: inout Checker, node: NodeId) -> TypeId {
     }
     if let Some(fns) = c.catalog.fns[(c.module, word.text)] {
         if fns.len() == 1 {
+            c.resolutions[node.index] = typed.Resolution.FunctionRef(fns[0])
             return function_value(&c, Declared(fns[0]))
         }
     }
@@ -1503,6 +1763,7 @@ fn name(c: inout Checker, node: NodeId) -> TypeId {
         return c.world.types.failed()
     }
     if let Some((def, variant)) = bare_variant(c, word.text) {
+        c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
         return variant_value(&c, def, variant)
     }
     if names_nothing(c, word.text) {
@@ -1740,7 +2001,7 @@ fn fresh_args(c: inout Checker, count: Int) -> List<TypeId> {
 }
 
 fn function_value(c: inout Checker, target: Target) -> TypeId {
-    let (slots, result) = signature(&c, target)
+    let (slots, result, _) = signature(&c, target)
     let effects = match target {
         Declared(id) => c.world.fns[id].signature.effects
         Provided(id) => c.world.builtins[id].signature.effects
@@ -1750,7 +2011,7 @@ fn function_value(c: inout Checker, target: Target) -> TypeId {
 }
 
 /// A target's parameters and result, its type parameters made fresh unknowns.
-fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
+fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId, List<TypeId>) {
     match target {
         Declared(id) => {
             let declared = c.world.fns[id]
@@ -1766,7 +2027,7 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
                     ),
                 )
             }
-            (slots, c.world.types.instantiate(declared.signature.result, args))
+            (slots, c.world.types.instantiate(declared.signature.result, args), args)
         }
         Provided(id) => {
             let provided = c.world.builtins[id]
@@ -1782,7 +2043,7 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
                     ),
                 )
             }
-            (slots, c.world.types.instantiate(provided.signature.result, args))
+            (slots, c.world.types.instantiate(provided.signature.result, args), args)
         }
         Construct(def) => {
             let args = fresh_args(&c, c.world.defs[def].generics.names.len())
@@ -1797,7 +2058,7 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
                     ),
                 )
             }
-            (slots, c.world.types.nominal(def, args))
+            (slots, c.world.types.nominal(def, args), args)
         }
         Variant(def, variant) => {
             let args = fresh_args(&c, c.world.defs[def].generics.names.len())
@@ -1813,9 +2074,9 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
                     ),
                 )
             }
-            (slots, c.world.types.nominal(def, args))
+            (slots, c.world.types.nominal(def, args), args)
         }
-        Required(contract, requirement, args) => {
+        Required(contract, requirement, args, _) => {
             let declared =
                 c.world.interfaces[contract].requirements[requirement].signature
             var slots = List<Slot>()
@@ -1829,7 +2090,7 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
                     ),
                 )
             }
-            (slots, c.world.types.instantiate(declared.result, args))
+            (slots, c.world.types.instantiate(declared.result, args), [])
         }
         Value(ty) => {
             let found = shallow(&c, ty)
@@ -1849,11 +2110,11 @@ fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId) {
                                 )
                             },
                         )
-                    (slots, result)
+                    (slots, result, [])
                 }
                 _ => {
                     not_yet(&c, "calling a value whose type is not yet known")
-                    ([], c.world.types.failed())
+                    ([], c.world.types.failed(), [])
                 }
             }
         }
@@ -1949,7 +2210,12 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
         match qualifier(c, base) {
             EnumNamed(def) => {
                 return match variant_index(c, def, member) {
-                    Some(variant) => variant_value(&c, def, variant)
+                    Some(variant) => {
+                        c.resolutions[node.index] = typed
+                            .Resolution
+                            .VariantRef(def, variant)
+                        variant_value(&c, def, variant)
+                    }
                     None => {
                         unknown_variant(&c)
                         c.world.types.failed()
@@ -1957,17 +2223,19 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
                 }
             }
             ModuleNamed(module) => {
-                let known = match c.catalog.consts[(module, member)] {
-                    Some(id) if c.world.consts[id].public => c.consts[(module, member)]
-                    _ => None
-                }
-                if let Some(ty) = known {
-                    return ty
+                if let Some(id) = c.catalog.consts[(module, member)] {
+                    if c.world.consts[id].public {
+                        if let Some(ty) = c.consts[(module, member)] {
+                            c.resolutions[node.index] = typed.Resolution.ConstantRef(id)
+                            return ty
+                        }
+                    }
                 }
                 let public = (c.catalog.fns[(module, member)] ?? []).filter(
                     fn(id) { c.world.fns[id].public },
                 )
                 if public.len() == 1 {
+                    c.resolutions[node.index] = typed.Resolution.FunctionRef(public[0])
                     return function_value(&c, Declared(public[0]))
                 }
                 not_yet(&c, "a module's member read as a value")
@@ -2068,6 +2336,8 @@ fn is_range(c: inout Checker, ty: TypeId) -> Bool {
 /// The arguments of a call as written: each value, its label, and whether it is passed `&`.
 struct Argument {
     value: NodeId
+    /// Its place among the arguments as written.
+    at: Int
     label: String?
     by_ref: Bool
     /// `..base`: the struct whose other fields an update copies.
@@ -2097,17 +2367,32 @@ fn arguments(c: inout Checker, list: NodeId?) -> List<Argument> {
         } else {
             None
         }
+        let at = found.len()
         if view.kind(c.s, value) == RefExpr {
             let inner = view.children(c.s, value).get(0) ?? continue
-            found.push(Argument(value: inner, label, by_ref: true, update))
+            found.push(Argument(value: inner, at, label, by_ref: true, update))
         } else {
-            found.push(Argument(value, label, by_ref: false, update))
+            found.push(Argument(value, at, label, by_ref: false, update))
         }
     }
     found
 }
 
+/// A call, its facts recorded under its node for the target its typing chooses.
 fn call(
+    c: inout Checker,
+    node: NodeId,
+    parts: List<NodeId>,
+    expected: TypeId?,
+) -> TypeId {
+    let outer = c.calling
+    c.calling = Some(node)
+    let ty = call_at(&c, node, parts, expected)
+    c.calling = outer
+    ty
+}
+
+fn call_at(
     c: inout Checker,
     node: NodeId,
     parts: List<NodeId>,
@@ -2148,6 +2433,110 @@ fn call(
     }
 }
 
+/// `try` passes an error of type `from` out of a body whose error type is `to`: an unknown side
+/// takes the other's type, and two known ones are settled at the body's end, when a conversion
+/// may be needed.
+fn propagate_error(c: inout Checker, node: NodeId, from: TypeId, to: TypeId) {
+    let found = shallow(&c, from)
+    let wanted = shallow(&c, to)
+    if is_open(c, found) || is_open(c, wanted) {
+        let _ = infer.unify(&c.infer, &c.world.types, from, to)
+        return
+    }
+    c.conversions.push((node, from, to))
+}
+
+fn is_open(c: Checker, ty: TypeId) -> Bool {
+    match c.world.types.kind(ty) {
+        Unsolved(_) | Failed | Never => true
+        _ => false
+    }
+}
+
+/// Each `try` whose error and the body's error type differ, once both are known: converted
+/// through the prelude's `ConvertsTo`, a call of the conformance's `convert` written down at the
+/// `try`, as stage 0's `conversions.rs` settles it.
+fn settle_conversions(c: inout Checker) {
+    for (node, from, to) in c.conversions {
+        let found = infer.resolved(c.infer, &c.world.types, from)
+        let wanted = infer.resolved(c.infer, &c.world.types, to)
+        if found == wanted {
+            continue
+        }
+        if infer.unsolved(c.infer, &c.world.types, found)
+            || infer.unsolved(c.infer, &c.world.types, wanted) {
+            if !infer.unify(&c.infer, &c.world.types, from, to) {
+                let message =
+                    "the error type here can't be inferred, and `try` needs it to convert into the function's error type: annotate it"
+                error_at(&c, "cannot-infer", node, message)
+            }
+            continue
+        }
+        convert_error(&c, node, found, wanted)
+    }
+}
+
+fn convert_error(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId) {
+    let prelude = c.world.prelude
+    let contract = if prelude >= 0 {
+        c.world.modules[prelude].interfaces["ConvertsTo"]
+    } else {
+        None
+    }
+    let converts = match contract {
+        Some(id) => id
+        None => return missing_conversion(&c, node, found, wanted)
+    }
+    if let Generic(param) = c.world.types.kind(found) {
+        for bound in 0..c.witnesses.len() {
+            let witness = c.witnesses[bound]
+            if witness.param == param && witness.wanted == converts
+                && witness.args == [wanted] {
+                let callee = typed.Callee.CallsRequirement(converts, 0, bound)
+                let sources = [typed.Source.Given(0)]
+                c.calls[node.index] = Pending(
+                    callee,
+                    sources,
+                    inouts: [],
+                    type_args: [],
+                    witnesses: [],
+                )
+                return
+            }
+        }
+        return missing_conversion(&c, node, found, wanted)
+    }
+    let held = entail.Scope(bounds: c.bounds, witnesses: c.witnesses)
+    match entail.conformance_for(&c.world, c.known, found, converts, [wanted], held) {
+        Some(id) => {
+            let function = c.world.conformances[id].implementations.get(0) ?? return
+            let made = function ?? return
+            let callee = typed.Callee.CallsFunction(made)
+            let sources = [typed.Source.Given(0)]
+            let type_args = entail.arguments_of(c.world, found)
+            let witnesses = c.world.fns[made].generics.witnesses
+            c.calls[node.index] = Pending(
+                callee,
+                sources,
+                inouts: [],
+                type_args,
+                witnesses,
+            )
+        }
+        None => missing_conversion(&c, node, found, wanted)
+    }
+}
+
+/// `missing-conversion`: the error a `try` passes out has no conformance to the body's error type.
+fn missing_conversion(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId) {
+    let names = types.Names(..c.world.labels, params: c.generics)
+    let from = types.display(c.world.types, names, found)
+    let to = types.display(c.world.types, names, wanted)
+    let message =
+        "`try` propagates a `{from}` out of a function whose error type is `{to}`, and `{from}` does not conform to `ConvertsTo<{to}>`: declare `conform {from} to ConvertsTo<{to}>`, or handle the error here"
+    error_at(&c, "missing-conversion", node, message)
+}
+
 /// `List<Int>()` and the other calls written with type arguments.
 fn applied_call(c: inout Checker, node: NodeId, callee: NodeId) -> TypeId {
     let list = view.child(c.s, node, TypeArgList) ?? return c.world.types.failed()
@@ -2164,6 +2553,20 @@ fn applied_call(c: inout Checker, node: NodeId, callee: NodeId) -> TypeId {
     var args = List<TypeId>()
     for written in view.children(c.s, list) {
         args.push(lower(&c, written))
+    }
+    let made = c.catalog.builtins[(c.world.prelude, word.text)] ?? []
+    for id in made {
+        if c.world.builtins[id].signature.params.len() == 0 {
+            let callee = typed.Callee.CallsBuiltin(id)
+            let witnesses = c.world.builtins[id].generics.witnesses
+            c.calls[node.index] = Pending(
+                callee,
+                sources: [],
+                inouts: [],
+                type_args: args,
+                witnesses,
+            )
+        }
     }
     c.world.types.container(word.text, args)
 }
@@ -2226,11 +2629,13 @@ fn struct_shaped(c: Checker, def: Int, args: List<Argument>) -> Bool {
 /// A first argument or receiver already typed: its type, its node, what a mismatch with the
 /// first parameter calls it, and whether it flows in as a value, its function rows the
 /// parameter's to decide.
-struct Given {
+struct First {
     ty: TypeId
     node: NodeId
     what: String
     flows: Bool
+    /// Its place among the written arguments; None for a dot call's receiver.
+    at: Int?
 }
 
 /// A named call of several functions: its first argument typed once picks the one whose first
@@ -2295,7 +2700,7 @@ fn choose(
     let candidates = if qualified && unknown { [] } else { viable(&c, targets, ty) }
     if candidates.len() == 1 {
         let what = if arg.by_ref { "this inout argument" } else { "this expression" }
-        let first = Given(ty, node: arg.value, what, flows: !arg.by_ref)
+        let first = First(ty, node: arg.value, what, flows: !arg.by_ref, at: Some(arg.at))
         return finish_call(&c, candidates[0], rest, Some(first), expected)
     }
     if !unknown {
@@ -2322,11 +2727,11 @@ fn finish_call(
     c: inout Checker,
     target: Target,
     args: List<Argument>,
-    first: Given?,
+    first: First?,
     expected: TypeId?,
 ) -> TypeId {
-    var typed = List<TypeId>()
-    call_typed(&c, target, args, first, expected, &typed)
+    var arg_types = List<TypeId>()
+    call_typed(&c, target, args, first, expected, &arg_types)
 }
 
 /// `finish_call`, giving the type of each argument as it was typed.
@@ -2334,18 +2739,26 @@ fn call_typed(
     c: inout Checker,
     target: Target,
     args: List<Argument>,
-    first: Given?,
+    first: First?,
     expected: TypeId?,
-    typed: inout List<TypeId>,
+    arg_types: inout List<TypeId>,
 ) -> TypeId {
-    let (slots, result) = signature(&c, target)
+    let (slots, result, type_args) = signature(&c, target)
     let hints = match expected {
         Some(want) => literal_hints(&c, result, want)
         None => []
     }
+    var callee = callee_of(c, target)
+    var sources = slots.map(fn(_) { typed.Source.Defaulted })
     var offset = 0
     if let Some(given) = first {
         offset = 1
+        if sources.len() > 0 {
+            sources[0] = match given.at {
+                Some(at) => typed.Source.Given(at)
+                None => typed.Source.FromReceiver
+            }
+        }
         match slots.get(0) {
             Some(slot) => {
                 let flowed = if given.flows {
@@ -2368,9 +2781,11 @@ fn call_typed(
         let arg = args[at]
         if arg.update {
             match target {
-                Construct(_) if at == 0 => {
-                    typed.push(infer_expr(&c, arg.value, Some(result)))
+                Construct(def) if at == 0 => {
+                    arg_types.push(infer_expr(&c, arg.value, Some(result)))
                     filled = filled.map(fn(_) { true })
+                    sources = sources.map(fn(_) { typed.Source.Given(arg.at) })
+                    callee = typed.Callee.Updates(def)
                 }
                 _ => {
                     not_yet(&c, "an update of no constructed struct")
@@ -2389,29 +2804,54 @@ fn call_typed(
         match chosen {
             Some(slot) => {
                 filled[slot] = true
+                sources[slot] = typed.Source.Given(arg.at)
                 if arg.by_ref {
                     let ty = place(&c, arg.value)
-                    typed.push(ty)
+                    arg_types.push(ty)
                     expect(&c, arg.value, ty, slots[slot].ty, "this inout argument")
                 } else {
                     if is_numeric_literal(c, arg.value) {
                         hinted(&c, arg.value, hints, slots[slot].ty)
                     }
-                    typed.push(infer_expr(&c, arg.value, Some(slots[slot].ty)))
+                    arg_types.push(infer_expr(&c, arg.value, Some(slots[slot].ty)))
                 }
             }
             None => {
                 c.failures += 1
-                typed.push(infer_expr(&c, arg.value, None))
+                arg_types.push(infer_expr(&c, arg.value, None))
             }
         }
     }
+    var inouts = List<(Int, TypeId)>()
     for at in 0..slots.len() {
         if !filled[at] && !slots[at].default {
             c.failures += 1
         }
+        if filled[at] && slots[at].passing == Passing.Inout {
+            inouts.push((at, slots[at].ty))
+        }
+    }
+    if let Some(site) = c.calling {
+        let witnesses = match target {
+            Declared(id) => c.world.fns[id].generics.witnesses
+            Provided(id) => c.world.builtins[id].generics.witnesses
+            _ => []
+        }
+        c.calls[site.index] = Pending(callee, sources, inouts, type_args, witnesses)
     }
     result
+}
+
+fn callee_of(c: Checker, target: Target) -> typed.Callee {
+    match target {
+        Declared(id) => typed.Callee.CallsFunction(id)
+        Provided(id) => typed.Callee.CallsBuiltin(id)
+        Construct(def) => typed.Callee.Constructs(def)
+        Variant(def, variant) => typed.Callee.CallsVariant(def, variant)
+        Value(_) => typed.Callee.CallsValue
+        Required(contract, requirement, _, bound) =>
+            typed.Callee.CallsRequirement(contract, requirement, bound)
+    }
 }
 
 /// Whether `target` takes a receiver and arguments of these types, tried and undone.
@@ -2420,10 +2860,10 @@ fn fits(
     target: Target,
     receiver: TypeId,
     args: List<Argument>,
-    typed: List<TypeId>,
+    arg_types: List<TypeId>,
 ) -> Bool {
     let before = mark(c)
-    let (slots, _) = signature(&c, target)
+    let (slots, _, _) = signature(&c, target)
     var filled = slots.map(fn(_) { false })
     var agrees = match slots.get(0) {
         Some(slot) => infer.unify(&c.infer, &c.world.types, receiver, slot.ty)
@@ -2445,7 +2885,7 @@ fn fits(
                         && infer.unify(
                             &c.infer,
                             &c.world.types,
-                            typed[at],
+                            arg_types[at],
                             slots[found].ty,
                         )
             }
@@ -2523,7 +2963,7 @@ fn takes_count(c: inout Checker, target: Target, count: Int) -> Bool {
     let defaults = match target {
         Declared(id) =>
             c.world.fns[id].signature.params.filter(fn(param) { param.default })
-        Required(contract, requirement, _) =>
+        Required(contract, requirement, _, _) =>
             c
                 .world
                 .interfaces[contract]
@@ -2538,7 +2978,7 @@ fn takes_count(c: inout Checker, target: Target, count: Int) -> Bool {
         Provided(id) => c.world.builtins[id].signature.params.len()
         Construct(def) => c.world.defs[def].fields.len()
         Variant(def, variant) => c.world.defs[def].variants[variant].payload.len()
-        Required(contract, requirement, _) =>
+        Required(contract, requirement, _, _) =>
             c.world.interfaces[contract].requirements[requirement].signature.params.len()
         Value(ty) => match c.world.types.kind(shallow(&c, ty)) {
             Callable(run, _, _) => run.count
@@ -2552,7 +2992,7 @@ fn takes_count(c: inout Checker, target: Target, count: Int) -> Bool {
 fn first_label(c: Checker, target: Target) -> String? {
     match target {
         Declared(id) => c.world.fns[id].signature.params.get(0)?.label
-        Required(contract, requirement, _) =>
+        Required(contract, requirement, _, _) =>
             c
                 .world
                 .interfaces[contract]
@@ -2728,7 +3168,13 @@ fn method_call(
         )
         return c.world.types.failed()
     }
-    let first = Given(ty: receiver, node: base, what: "the receiver", flows: false)
+    let first = First(
+        ty: receiver,
+        node: base,
+        what: "the receiver",
+        flows: false,
+        at: None,
+    )
     finish_call(&c, targets[0], args, Some(first), expected)
 }
 
@@ -2818,7 +3264,7 @@ fn first_passing(c: Checker, target: Target) -> Passing? {
     match target {
         Declared(id) => c.world.fns[id].signature.params.get(0)?.passing
         Provided(id) => c.world.builtins[id].signature.params.get(0)?.passing
-        Required(contract, requirement, _) =>
+        Required(contract, requirement, _, _) =>
             c
                 .world
                 .interfaces[contract]
@@ -2847,7 +3293,7 @@ fn literal_receiver(c: inout Checker, base: NodeId, member: String) -> TypeId? {
     let open = if literal { element } else { c.world.types.container("List", [element]) }
     let targets = dot_targets(&c, member, open)
     if targets.len() == 1 {
-        let (slots, _) = signature(&c, targets[0])
+        let (slots, _, _) = signature(&c, targets[0])
         if let Some(first) = slots.get(0) {
             if names_numeric_domain(&c, first.ty) {
                 return Some(first.ty)
@@ -2932,6 +3378,9 @@ fn dot_tiers(c: inout Checker, member: String, receiver: TypeId) -> List<List<Ta
 /// How far a body's typing had come, to undo a reading tried and not taken.
 struct Mark {
     infer: infer.Mark
+    /// The current frame's slot and capture counts.
+    slots: Int
+    captures: Int
     typed: Int
     failures: Int
     diagnostics: Int
@@ -2941,6 +3390,8 @@ struct Mark {
 fn mark(c: Checker) -> Mark {
     Mark(
         infer: infer.mark(c.infer),
+        slots: c.frames[c.frames.len() - 1].slots.len(),
+        captures: c.frames[c.frames.len() - 1].captures.len(),
         typed: c.typed.len(),
         failures: c.failures,
         diagnostics: c.diagnostics.len(),
@@ -2950,6 +3401,10 @@ fn mark(c: Checker) -> Mark {
 
 fn undo(c: inout Checker, to: Mark) {
     infer.undo(&c.infer, to.infer)
+    let top = c.frames.len() - 1
+    c.frames[top].slots.truncate(to.slots)
+    c.frames[top].captures.truncate(to.captures)
+    c.frames[top].captured.truncate(to.captures)
     c.typed.truncate(to.typed)
     c.failures = to.failures
     c.diagnostics.truncate(to.diagnostics)
@@ -2984,15 +3439,21 @@ fn tiered_call(
         return method_call(&c, tiers[winner], args, base, receiver, expected)
     }
     let before = mark(c)
-    var typed = List<TypeId>()
-    let first = Given(ty: receiver, node: base, what: "the receiver", flows: false)
-    let ty = call_typed(&c, tiers[winner][0], args, Some(first), expected, &typed)
-    if c.failures == before.failures || typed.len() != args.len() {
+    var arg_types = List<TypeId>()
+    let first = First(
+        ty: receiver,
+        node: base,
+        what: "the receiver",
+        flows: false,
+        at: None,
+    )
+    let ty = call_typed(&c, tiers[winner][0], args, Some(first), expected, &arg_types)
+    if c.failures == before.failures || arg_types.len() != args.len() {
         return ty
     }
     var possible = List<Target>()
     for target in hidden {
-        if fits(&c, target, receiver, args, typed) {
+        if fits(&c, target, receiver, args, arg_types) {
             possible.push(target)
         }
     }
@@ -3006,7 +3467,8 @@ fn tiered_call(
 /// The requirements named `member` that the bounds on type parameter `param` supply.
 fn requirements(c: inout Checker, member: String, param: Int) -> List<Target> {
     var found = List<Target>()
-    for witness in c.witnesses {
+    for bound in 0..c.witnesses.len() {
+        let witness = c.witnesses[bound]
         if witness.param != param {
             continue
         }
@@ -3015,7 +3477,7 @@ fn requirements(c: inout Checker, member: String, param: Int) -> List<Target> {
             if contract.requirements[at].name == member {
                 var args = witness.args
                 args.push(c.world.types.intern(Generic(param)))
-                found.push(Required(witness.wanted, at, args))
+                found.push(Required(witness.wanted, at, args, bound))
             }
         }
     }
@@ -3035,7 +3497,7 @@ fn viable(c: inout Checker, targets: List<Target>, receiver: TypeId) -> List<Tar
     var found = List<Target>()
     for target in targets {
         let before = mark(c)
-        let (slots, _) = signature(&c, target)
+        let (slots, _, _) = signature(&c, target)
         if let Some(first) = slots.get(0) {
             if infer.unify(&c.infer, &c.world.types, receiver, first.ty) {
                 found.push(target)
@@ -3066,6 +3528,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         None => []
     }
     let depth = c.locals.names.len()
+    c.frames.push(Frame(slots: [], captures: [], captured: []))
     var param_types = List<TypeId>()
     for at in 0..params.len() {
         let sides = view.children(c.s, params[at])
@@ -3084,14 +3547,20 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             returned = lower(&c, part)
         }
     }
-    let body = view.child(c.s, node, Block) ?? return c.world.types.failed()
+    let body = match view.child(c.s, node, Block) {
+        Some(found) => found
+        None => {
+            leave_frame(&c, node, depth)
+            return c.world.types.failed()
+        }
+    }
     let outer_returns = c.returns
     c.returns = returned
     let body_ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, body_ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
-    leave(&c.locals, depth)
+    leave_frame(&c, node, depth)
     let row = infer.fresh_row(&c.infer)
     c.world.types.function(param_types, returned, row)
 }
@@ -3101,14 +3570,28 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
 fn thunk(c: inout Checker, body: NodeId) -> TypeId {
     let outer_returns = c.returns
     let depth = c.locals.names.len()
+    c.frames.push(Frame(slots: [], captures: [], captured: []))
     let returned = fresh(&c)
     c.returns = returned
     let ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
-    leave(&c.locals, depth)
+    leave_frame(&c, body, depth)
     returned
+}
+
+/// Leaves a closure's frame and its scope, and writes down what the closure holds.
+fn leave_frame(c: inout Checker, node: NodeId, depth: Int) {
+    leave(&c.locals, depth)
+    let frame = c.frames.pop() ?? return
+    let made = typed.Closure(
+        escaping: false,
+        slots: frame.slots,
+        captures: frame.captures,
+        cells: [],
+    )
+    c.closures[node.index] = made
 }
 
 /// A type written inside a body, read as a signature reads it.
@@ -3243,7 +3726,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 if is_failed(&c, ty) && names.is_capitalised(written) {
                     return
                 }
-                bind_local(&c.locals, written, ty)
+                bind_local(&c, written, ty)
                 c.cases[node.index] = Case.Bound
                 return
             }
@@ -3320,7 +3803,7 @@ fn tuple_parts(c: inout Checker, node: NodeId, count: Int, ty: TypeId) -> List<T
                 let pieces = if count == 1 { "1 piece" } else { "{count} pieces" }
                 let shown = shown_resolved(&c, found)
                 c.cases[node.index] = Case.Refused
-                pattern_error(
+                error_at(
                     &c,
                     "pattern-arity",
                     node,
@@ -3345,7 +3828,7 @@ fn tuple_parts(c: inout Checker, node: NodeId, count: Int, ty: TypeId) -> List<T
         _ => {
             let shown = shown_resolved(&c, found)
             c.cases[node.index] = Case.Refused
-            pattern_error(
+            error_at(
                 &c,
                 "pattern-type",
                 node,
@@ -3407,7 +3890,7 @@ fn shown_resolved(c: inout Checker, ty: TypeId) -> String {
     types.display(c.world.types, names, resolved)
 }
 
-fn pattern_error(c: inout Checker, code: String, node: NodeId, message: String) {
+fn error_at(c: inout Checker, code: String, node: NodeId, message: String) {
     c
         .diagnostics
         .push(report.error(code, view.start(c.s, node), view.end(c.s, node), message))
@@ -3431,7 +3914,7 @@ fn mark_names(c: inout Checker, node: NodeId) {
                         if words.len() == 1 {
                             let written = words[0].text
                             if written != "_" && !names.is_capitalised(written) {
-                                bind_local(&c.locals, written, c.world.types.failed())
+                                bind_local(&c, written, c.world.types.failed())
                                 c.cases[part.index] = Case.Bound
                             }
                         }

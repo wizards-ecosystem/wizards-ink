@@ -425,7 +425,7 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
         Ok(owned) => owned
         Err(why) => return ["defect {why}"]
     }
-    let program = bodies.check_program(found, owned, d.units, shown)
+    let program = bodies.check_program(found, owned, d.units, shown, d.declared.solved)
     var lines = List<String>()
     for index in 0..shown {
         let checked = program[index]
