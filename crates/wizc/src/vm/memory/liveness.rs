@@ -1,6 +1,6 @@
-use crate::vm::code::{Body, Op, Reg, Root, Tables};
 #[cfg(not(target_family = "wasm"))]
-use crate::vm::code::{Effects, Program};
+use crate::vm::code::Program;
+use crate::vm::code::{Body, Effects, Op, Reg, Root, Tables};
 use crate::vm::verify;
 
 /// The registers an instruction reads, and those whose value it may change.
@@ -20,11 +20,10 @@ pub(super) fn root_local(root: Root) -> Option<Reg> {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
-pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
-    let tables = program.tables();
-    let flows: Vec<_> = body
-        .code
+/// Each instruction's flow with its abnormal-exit plan's reads as uses: a register a plan hands on
+/// lives until that plan can no longer run.
+pub(super) fn plan_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
+    body.code
         .iter()
         .enumerate()
         .map(|(pc, &op)| {
@@ -36,7 +35,12 @@ pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
             }
             flow
         })
-        .collect();
+        .collect()
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
+    let flows = plan_flows(body, program.tables());
     solve_liveness(&body.code, &flows, body.registers as usize).0
 }
 

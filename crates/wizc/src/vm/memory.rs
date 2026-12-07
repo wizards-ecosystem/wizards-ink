@@ -24,7 +24,7 @@ use super::code::{
 };
 use super::verify;
 use borrows::{CallBorrows, borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
-use liveness::{body_flows, root_local, solve_liveness};
+use liveness::{body_flows, plan_flows, root_local, solve_liveness};
 use releases::insert_releases;
 use scalars::propagate_scalars;
 
@@ -180,8 +180,8 @@ struct RetainedRegisters<'body> {
     /// A binding a shadow keeps to its block's end leaves its register only by `Release`,
     /// whose run-time test fills the shadow ([ADR-0209]).
     shadows: &'body [Reg],
+    /// A binding held to its block's end leaves its register only by its `Cleanup` or `Release`.
     cleanup_slots: Vec<Reg>,
-    unwound: &'body [Reg],
     borrowed_roots: Vec<Reg>,
     borrowed_values: Vec<bool>,
 }
@@ -198,7 +198,6 @@ impl RetainedRegisters<'_> {
             && (path == 0 || !self.borrowed_values[src as usize])
             && !self.cells.contains(&src)
             && !self.cleanup_slots.contains(&src)
-            && !self.unwound.contains(&src)
             && !self.borrowed_roots.contains(&src))
         .then_some(src)
     }
@@ -444,7 +443,12 @@ fn optimize_body(
             owned: &unwound,
         },
     );
-    strengthen_copies(body, tables, &unwound, &live_out);
+    let (_, plan_live_out) = solve_liveness(
+        &body.code,
+        &plan_flows(body, tables),
+        body.registers as usize,
+    );
+    strengthen_copies(body, tables, &plan_live_out);
     // The rewrites preserve liveness: a moving load's added definition is also a use.
     borrow_projection_bases(body, tables, &live_out, &unwound);
     insert_releases(body, tables, &unwound);
@@ -484,13 +488,13 @@ fn cleaned_slots(body: &Body, tables: Tables<'_>) -> Vec<Reg> {
         .collect()
 }
 
-fn strengthen_copies(body: &mut Body, tables: Tables<'_>, unwound: &[Reg], live_out: &[Vec<bool>]) {
+/// `live_out` counts plan reads: a copy whose source a later plan still names stays a copy.
+fn strengthen_copies(body: &mut Body, tables: Tables<'_>, live_out: &[Vec<bool>]) {
     let retained = RetainedRegisters {
         params: body.param_count(),
         cells: &body.cells,
         shadows: &body.shadows,
         cleanup_slots: cleaned_slots(body, tables),
-        unwound,
         // A callee's borrowed parameter reads the root while the borrow is live.
         borrowed_roots: borrowed_roots(&body.code).collect(),
         borrowed_values: borrowed_values(&body.code, body.registers as usize),
