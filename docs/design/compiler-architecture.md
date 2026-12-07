@@ -45,7 +45,7 @@ and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-ru
 
 ### Standard sources
 
-The compiler carries a table of standard sources: the prelude, `std.json`, `std.crypto`, `std.http` and `std.date`, each a
+The compiler carries a table of standard sources: the prelude, `std.json`, `std.crypto`, `std.http`, `std.date`, `std.unicode` and `std.math`, each a
 Wizzy file embedded in the compiler (`crates/wizc/src/standard.rs`). A module the table
 supplies is marked as standard where it enters the incremental database, and the mark is
 set only from the table, so a host path or a module's name cannot claim it. The loader
@@ -1030,7 +1030,7 @@ holds when its observable output equals stage 0's.
   it and its order within that phase. The answer sorts once on module order, start, end,
   phase and that order, and removes a diagnostic equal to the previous one, which is stage 0's
   order and its rule for duplicates.
-- **The session is a value.** An edit builds a candidate session from the previous one, and
+- **The session is a value** (designed, not built). An edit builds a candidate session from the previous one, and
   publishing is assigning it, so a stopped or failed edit publishes nothing by
   construction. Reuse compares an entry's recorded inputs with the current ones by derived
   equality.
@@ -1139,6 +1139,8 @@ previous one: an `Outlined` entry whose recorded text equals the module's curren
 as it is, and a `Resolved` entry is kept when every outline it read equals the current one, so
 an edit that leaves a module's outline unchanged stops there for every module that imports it.
 Kept entries are shared, never copied. Ids are rebuilt for each revision from the keys.
+`Session`, `SourceKey`, `ModuleId`, `ItemId` and `edit` are designed and not built: `compiler/` loads and
+checks a whole program on each run.
 
 The **loader** is a Wizzy function of the authority it is handed: a read-only `fs.Dir` holding
 the project and its path dependencies, the project's path within it, and a read-only `fs.Dir` of
@@ -1146,6 +1148,11 @@ the standard sources. It reads `wzi.toml`, `wzi.lock`, each package's `src/` and
 `tests/` through them and nothing else, so it needs `fs.read` and holds no other effect; `main`
 narrows its `Caps` into the two directories with `fs.read_only`. Missing or malformed inputs are
 reported with stage 0's load errors and package diagnostics.
+
+After the outline, `declare` registers items and resolves signatures to interned types, `resolve` binds
+imports, `traits` and `entail` check derived traits and conformances, and `bodies` types every body by
+bidirectional inference with `exhaust` checking matches. The loader answers `not-yet` for a registry
+package, a member at another level and a trusted build step.
 
 Each stage is compared with stage 0 through a canonical text dump that both write:
 `wizc::syntax::dump` in stage 0, and the Wizzy frontend's `main` over standard input. The

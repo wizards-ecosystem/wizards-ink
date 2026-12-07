@@ -11,13 +11,13 @@ Wizzy is **experimental, source-only, and not for production use.** The workspac
 | --- | --- | --- |
 | Program milestone | M0 held at `57a1d77` ([declaration](docs/declarations/m0.md)), M1 at `80cf76c` ([declaration](docs/declarations/m1.md)) with the later stages of G-029, G-092, G-110 and G-120 still open, and M2 at `6af4707` on the Linux reference host ([declaration](docs/declarations/m2.md)) with its Windows and macOS clauses moved to G-139; no later milestone is held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root, and `std.fs`, `std.env`, `std.time`, `std.random`, `std.io`, `std.process`, `std.net` and `std.secrets` narrow it into capability values that their operations take; the ambient forms of those operations remain, so a program that takes no `Caps` is still ambient, and only a dependency's public functions are refused ambient authority | [ADR-0184](docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md) |
-| Self-hosting | Does not exist. The Wizzy compiler in `compiler/` has its lexer, parser and formatter, whose tokens, lossless syntax tree, syntax diagnostics and canonical text equal stage 0's on every corpus input, and its declaration stage, which loads a project through its manifest and lock, registers every module's items, binds its imports and resolves every signature to interned types with derived traits and conformances checked, and whose outline and declaration dumps equal stage 0's on every corpus input and package root; it checks no function body and generates no code yet | [compiler architecture](docs/design/compiler-architecture.md#stage-0-and-self-hosting) |
+| Self-hosting | Does not exist. The Wizzy compiler in `compiler/` has its lexer, parser and formatter, whose tokens, lossless syntax tree, syntax diagnostics and canonical text equal stage 0's on every corpus input, and its declaration stage, which loads a project through its manifest and lock, registers every module's items, binds its imports and resolves every signature to interned types with derived traits and conformances checked, and its body pass, which types every function, test and constant and checks match usefulness; its outline and declaration dumps equal stage 0's on every corpus input and every package root its loader reads, and its typed-body dump on each input whose stage-0 diagnostic codes it already emits; it generates no code yet | [compiler architecture](docs/design/compiler-architecture.md#stage-0-and-self-hosting) |
 | Packages | Held on Linux with M2: `wzi.toml`, minimal-version resolution, `wzi.lock`, a directory registry with signed provenance, the install diff with `allow`, `warn` and `deny` policy, and build plugins whose Wizzy code runs in a declared sandbox while the tools they start run with host authority; the registry is a local directory, nothing fetches over a network, and no Windows or macOS run exists | [chapter 14](docs/spec/14-packages.md) |
 | WebAssembly and native | A Wizzy program instantiates Wasm components and calls native C-ABI libraries through declared bindings, on the VM and on Linux only, held with M2; nothing emits Wasm from Wizzy (CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code), a native aggregate by value is refused, and opaque native code is full-authority-equivalent: a restricted launch runs a native binding of either class only under `--allow native:<module>.<binding>` | [chapter 15](docs/spec/15-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee, and a program cannot ask for the same result under a different schedule ([ADR-0182](docs/decisions/0182-scope-deterministic-leaves-the-language.md)) | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Built at M6 (G-096 in progress): `Arena`, `Handle`, `Graph` and `Link` are prelude types written in Wizzy, with `a[h]`, `g[n]` and `g[l]` as checked index places and `for` over an arena, on the VM and the native tier; the tree-walker refuses a domain place. A domain shows its tag and slots, and persists through `snapshot`/`restore` and the plain records std.json encodes rather than ADR-0206 item 11's direct encodings; a handle has no plain form yet. `domains_retired` and `domain_slots_reclaimed` count at an arena's final release, not as a drain cursor advances, because a slot list drains wholesale. Not built: the `arena full` panic names no place. The ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md), [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) |
 | Proofs | T2 authority soundness, T8 capability safety and T9 manifest soundness (law 1), T3 and T4 value semantics and exclusivity (law 2), T10 and T11 transfer and cleanup (law 3), T7 scope and termination quiescence and T12 fault containment (law 4), T13 simulation adequacy (law 6) and T1 type soundness, on which laws 2 and 3 rest, are `argued` on paper in [the argued cases](docs/formal/arguments.md), each with its premises and an adversarial matrix of corpus programs; T5 data-race freedom (law 5) and T6 production preemption are `specified`, T5 until the multicore runtime exists; none is `mechanized`. An ignored sweep runs every schedule of each concurrent law program on the oracle, counting owners at every step, for a program of at most 256 schedules of at most 100,000 steps; a larger one is named, not explored | [formal design](docs/design/formal.md) |
-| Release | Private [progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+| Release | Private [progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations and `wizir` has none | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
 Versions name gates, not maturity. Gate versions start at `v0.3`, to which M0 to M3 belong;
@@ -186,7 +186,7 @@ Tagged strings are deferred from active scope. The theory track's evidence class
 
 **Self-hosting** (the row above): the corpus runner checks `compiler/` with warnings denied,
 holds it to canonical format, and compares its dump of tokens, syntax tree, syntax diagnostics
-and canonical text, and its outline and declaration dumps of each input and package root, with
+and canonical text, its outline and declaration dumps of each input and each package root its loader reads, and its typed-body dump of each input whose diagnostic codes it already emits, with
 stage 0's on a sample in the commit tier and on every input and root in the ignored sweeps
 ([ADR-0220](docs/decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md)).
 The gate it waits on, Gate 1, is not held; the integrator holds it when every Gate 1 item holds
@@ -198,14 +198,12 @@ at one revision
 
 [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) and
 [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)
-accept the following with no spec chapter and no code. Each record names the milestone
+accept actors and expert shared memory with no spec chapter and no code. Each record names the milestone
 that specifies and builds it; until then the reserved spellings are landing sites, not
 syntax. The other records of that group are implemented and listed above: `Transfer`, systems
 numerics and bytes, the six ergonomic forms, the two foreign boundaries, host modes with build
-plugins, and `supervise`.
+plugins, `supervise` and graph domains.
 
-- Graph domains: owned arenas with typed generational handles for identity-rich structure
-  ([ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md)).
 - Actors and expert shared memory: actors as the ordinary shared service, direct shared
   memory in an expert library, multicore behind the green-task model
   ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).
@@ -234,9 +232,13 @@ plugins, and `supervise`.
 - **Supervision bounds call depth and component fuel only.** A supervised child can exhaust process
   memory, which aborts the process, or hold its parent open through a `close` that blocks; a
   `supervise` contains panics, resource limits and component traps, not memory or time.
-- **An image carries no native evidence.** A WIR-M image holds a program's entry effects but none of
-  its native or ambient reaches, so no command reads an image from a file, and a launch from one opens no
-  library; G-109's record states how an image launch is authorized before that changes.
+- **No command runs an image from a file.** An image holds its entry effects and its binding and component
+  declarations, not its native or ambient reaches; `wizc::vm::decode_for` accepts one only for the checked
+  source it matches, with the launch computed from that source
+  ([ADR-0230](docs/decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)), and only the corpus uses it.
+- **The compiler written in Wizzy is partial.** Its loader refuses a registry package, a member at another
+  language level and a trusted build step with `not-yet`, and its body pass stops at a typed hole, a call with
+  type arguments and the other constructs its dump names `not-yet`.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a
@@ -292,7 +294,7 @@ Go, and it says nothing about variance across machines. Every retained run is at
 ## Release readiness
 
 The crate names `wzi`, `wizc`, `wizrt` and `wizrun` are reserved on crates.io as `0.0.0`
-placeholders, which are not released toolchains.
+placeholders, which are not released toolchains; `wizir`, which `wizc` depends on, has no reservation.
 There is no supported toolchain release, deployed site or released editor integration.
 The private [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under

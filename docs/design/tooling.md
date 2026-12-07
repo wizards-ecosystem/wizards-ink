@@ -815,7 +815,7 @@ publications are that bootstrap and not a separate errand.
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata, and all four names are reserved at `0.0.0`. **Gated on the repository going public.** |
+| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata, and all four names are reserved at `0.0.0`; `wizc` also depends on `wizir`, which has no reservation. **Gated on the repository going public.** |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 

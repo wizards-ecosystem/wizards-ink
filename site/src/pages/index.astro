@@ -223,9 +223,9 @@ const structuredData = {
         <article class="proof">
           <h3>Differential and adversarial gates</h3>
           <p>
-            The test suite runs programs on the VM and on a test-only reference
-            interpreter, which must produce identical output wherever both
-            support the program. Concurrency runs on the VM only. Formatter
+            The test suite runs every corpus program on the VM and the native
+            tier, which must agree, and checks the VM against a reference
+            machine for Core wherever it covers the program. Formatter
             idempotence, generated programs, deep stacks, and nightly soak cases
             are retained in the{" "}
             <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/crates/wizc/tests/differential.rs">
@@ -236,7 +236,7 @@ const structuredData = {
               formatter tests
             </a>
             , and the{" "}
-            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L419">
+            <a href="https://github.com/wizards-ecosystem/wizards-ink/blob/main/.github/workflows/ci.yml#L206">
               scheduled soak gate
             </a>
             .
@@ -258,9 +258,10 @@ const structuredData = {
         <article class="proof">
           <h3>Self-hosting, begun</h3>
           <p>
-            The Wizzy compiler written in Wizzy lexes, parses and formats, and
-            its tokens, syntax tree, diagnostics and text equal stage 0's on
-            every corpus input. It does not yet check or build a program.{" "}
+            The compiler written in Wizzy lexes, parses, formats, resolves
+            declarations and types function bodies, and its dumps equal stage
+            0's on the corpus inputs it covers. It does not yet build a
+            program.{" "}
             <a href={sitePath("design/architecture/#stage-0-and-self-hosting")}>
               Read the bootstrap contract
             </a>

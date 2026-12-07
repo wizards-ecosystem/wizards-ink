@@ -410,9 +410,8 @@ exports the name, and no module may declare an effect under a namespace it does 
 A clause is held to the one canonical spelling, so `uses fs.read, fs.write` is corrected
 to `uses fs`.
 
-A *declared* effect has no primitive to carry it until host functions arrive with the
-capability runtime in v0.3, so today `effect ai` reserves the name and nothing can yet
-perform it. A public signature may reserve it under
+A *declared* effect has no primitive to carry it, since every primitive is a compiler
+builtin, so `effect ai` reserves the name and nothing can perform it. A public signature may reserve it under
 [chapter 13's headroom rule](13-effects.md#pub-may-reserve-headroom).
 
 Effects are transitive: a function has the union of its own primitive effects and those
@@ -445,7 +444,8 @@ that may print, and reading files is `logger`'s own authority.
 `Result<(), E>` where `E: Show`, and carries a `uses` clause like any function.
 [Chapter 9](09-modules.md#standard-surface-inventory) owns the four signatures, root
 grant, and entry ABI; [ADR-0123](../decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md)
-fixes what the root contains. Root attenuation remains unbuilt.
+fixes what the root contains. The standard modules narrow the root into capability values
+([chapter 9](09-modules.md#standard-surface-inventory)).
 
 Command-line arguments come from `std.env`. After the root call and ordinary cleanup,
 the host maps an `Err` to displayed stderr text and process code 1. This is not a guest

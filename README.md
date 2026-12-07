@@ -41,12 +41,16 @@ wzi run
 wzi test
 ```
 
-`wzi new` writes `wzi.toml`, `src/main.wzi`, `tests/main_test.wzi` and an `AGENTS.md`. The program
+`wzi new` writes `wzi.toml`, `src/main.wzi`, `tests/main_test.wzi`, an `AGENTS.md` and a `CLAUDE.md`. The program
 is:
 
 ```wzi
+pub fn greeting() -> String {
+    "Hello, Wizzy!"
+}
+
 fn main() uses io {
-    print("Hello, Wizzy!")
+    print(greeting())
 }
 ```
 
@@ -72,8 +76,9 @@ fact with its evidence class and its limits.
 | `crates/wizc` | The compiler library: parser, checker, bytecode VM, native tier, package and foreign-boundary code, and the queries every frontend uses |
 | `crates/wizir` | WIR-M's vocabulary, which the compiler and the runtimes share; it depends on nothing |
 | `crates/wzi` | The `wzi` command: CLI, language server, MCP server and `serve` |
-| `crates/wizrt`, `crates/wizrun` | The `no_std` runtime for portable bytecode and its detached runner |
+| `crates/wizrt`, `crates/wizrun`, `crates/wizrt-target-witness` | The `no_std` runtime for portable bytecode, its detached runner and an allocation-only target that qualifies its seam |
 | `crates/wizcore` | Wizzy Core as a machine that runs: the reference oracle the corpus checks the engines against |
+| `compiler` | The compiler written in Wizzy: lexer, parser, formatter, loader, declarations and the body pass, measured against stage 0 by dump |
 | `editors/vscode` | The Visual Studio Code extension: highlighting grammar and `wzi lsp` client |
 | `docs/spec` | The language specification |
 | `docs/decisions` | One record per design decision; the records are law |

@@ -30,8 +30,9 @@ tables.
 | `std.crypto`  | `sha256`, `hmac_sha256` and an incremental `Sha256`                                                                                                                                                      | none                                                |
 | `std.date`    | Civil UTC dates: `from_unix`, `to_unix`, `format` and `parse` (RFC 3339), `weekday`, `is_leap`                                                                                                           | none                                                |
 | `std.unicode` | `width(text)`, the display width                                                                                                                                                                         | none                                                |
+| `std.math`    | `sin`, `cos`, `tan`, `exp`, `ln`, `pow`, `floor`, `ceil`, `pi`, `e` and more, with `checked_` forms                                                                                                      | none                                                |
 
-`std.json`, `std.http`, `std.crypto`, `std.date` and `std.unicode` are written in Wizzy
+`std.json`, `std.http`, `std.crypto`, `std.date`, `std.unicode` and `std.math` are written in Wizzy
 and compiled with the program that imports them.
 
 ## What the inventory does not say
