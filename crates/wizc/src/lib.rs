@@ -24,6 +24,7 @@ pub mod level;
 pub mod lower;
 pub mod memory;
 pub mod merge;
+pub mod mono;
 pub mod naming;
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
