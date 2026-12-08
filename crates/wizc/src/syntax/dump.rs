@@ -215,27 +215,73 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
         for (start, end, kind, ty) in typed {
             line(&mut text, format_args!("{kind} {start} {end} {ty}"));
         }
-        for (info, place) in world.consts.iter().zip(&places) {
-            if info.module == id
-                && let Some(place) = place
-            {
-                line(&mut text, format_args!("order {} {place}", info.name));
-            }
-        }
-        if index == entry
-            && let Some(main) = checked.main_entry()
-        {
-            let abi = match main.abi {
-                check::MainAbi::Ambient => "ambient",
-                check::MainAbi::RootCaps => "caps",
-            };
-            line(&mut text, format_args!("main {abi}"));
-        }
+        write_checked(&mut text, &checked, &places, (id, index == entry), ast);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.extend(tables.diagnostics.iter().cloned());
         write_shown(&mut text, diagnostics);
     }
     Ok(text)
+}
+
+/// A module's constants by their place in the evaluation order, the entry's ABI when the module
+/// holds the entry, and the effects its functions and tests exercise.
+fn write_checked(
+    text: &mut String,
+    checked: &check::Checked,
+    places: &[Option<usize>],
+    (id, holds_entry): (ModuleId, bool),
+    ast: &ast::Module,
+) {
+    let world = checked.world();
+    for (info, place) in world.consts.iter().zip(places) {
+        if info.module == id
+            && let Some(place) = place
+        {
+            line(text, format_args!("order {} {place}", info.name));
+        }
+    }
+    if holds_entry && let Some(main) = checked.main_entry() {
+        let abi = match main.abi {
+            check::MainAbi::Ambient => "ambient",
+            check::MainAbi::RootCaps => "caps",
+        };
+        line(text, format_args!("main {abi}"));
+    }
+    write_effects(text, world, checked.effects(), ast, id);
+}
+
+/// Each written function of a module by its name and each test by its item, with the ground set its
+/// body exercises as a canonical clause, `-` for none.
+fn write_effects(
+    text: &mut String,
+    world: &World,
+    analysis: &check::effects::EffectAnalysis,
+    ast: &ast::Module,
+    module: ModuleId,
+) {
+    let shown = |ground: &EffectSet| match world.effects.clause(ground) {
+        clause if clause.is_empty() => "-".to_string(),
+        clause => clause,
+    };
+    let functions = world.fns.iter().zip(&analysis.fns).filter(|(info, _)| {
+        info.module == module
+            && !ast.is_generated_expr(info.body)
+            && !ast.is_wrapper_expr(info.body)
+    });
+    let tests = world
+        .tests
+        .iter()
+        .zip(&analysis.tests)
+        .filter(|(info, _)| info.module == module);
+    let mut spanned: Vec<_> = functions
+        .map(|(info, found)| (info.name_span, shown(&found.ground)))
+        .chain(tests.map(|(info, found)| (info.span, shown(&found.ground))))
+        .map(|(span, clause)| (span.start, span.end, clause))
+        .collect();
+    spanned.sort();
+    for (start, end, clause) in spanned {
+        line(text, format_args!("effects {start} {end} {clause}"));
+    }
 }
 
 /// What a name read as a value resolved to, as the body dump writes it; a local or capture by kind

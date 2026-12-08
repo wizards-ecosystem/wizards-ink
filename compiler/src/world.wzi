@@ -164,11 +164,13 @@ pub struct Conformance {
     slot: Int?
 }
 
-/// An effect by its dotted path; the standard library's have owner -1 and are public.
+/// An effect by its dotted path; the standard library's have owner -1 and are public. A namespace
+/// only conjured above a declared effect is not `declared`, so it rolls up from its children.
 pub struct Effect {
     path: String
     owner: Int
     public: Bool
+    declared: Bool
 }
 
 /// What one module's names mean in signatures: its types and interfaces, its own and imported,
@@ -501,13 +503,14 @@ pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool
             Some(known) => known
             None => {
                 let id = world.effects.len()
-                world.effects.push(Effect(path: partial, owner, public))
+                world.effects.push(Effect(path: partial, owner, public, declared: false))
                 world.effect_ids[(partial, owner)] = id
                 world.labels.effects.push(partial)
                 id
             }
         }
     }
+    world.effects[found].declared = true
     found
 }
 

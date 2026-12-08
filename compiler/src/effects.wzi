@@ -1,0 +1,1362 @@
+// Effects (spec 13, `[S-USES]`): the authority each function and test exercises, found from its
+// typed body's calls, closures and forwarded parameters, and each `uses` clause held to it. The
+// call graph is solved callees first, one strongly connected component at a time, as a summary
+// based analysis does; a forwarded parameter is a row variable a call site fills with its
+// argument, as Koka's row-polymorphic effects are instantiated.
+
+import bodies
+import declare.Unit
+import report
+import report.Diagnostic
+import tree.NodeId
+import typed
+import tree.NodeKind
+import typed.Body
+import typed.Callee
+import typed.Capture
+import typed.Matched
+import typed.Owner
+import typed.Resolution
+import typed.Source
+import types.Row
+import types.Type
+import types.TypeId
+import view
+import view.Syntax
+import world
+import world.Closer
+import world.DefKind
+import world.Signature
+import world.World
+
+/// What calling a definition exercises: its authority as sorted effect ids, the parameters whose
+/// argument's authority a call adds, by index, and the first construct it cannot account for yet,
+/// which leaves the rest unknown.
+pub struct Summary {
+    ground: List<Int>
+    forwarded: List<Int>
+    pending: String?
+}
+
+/// Every function's and test's summary, by index in the world's lists, and the ground set of the
+/// program's entry, the effects a launch grants it.
+pub struct Analysis {
+    functions: List<Summary>
+    tests: List<Summary>
+    main: List<Int>
+}
+
+/// The analysis and each unit's effect diagnostics, by unit.
+pub struct Checked {
+    analysis: Analysis
+    diagnostics: List<List<Diagnostic>>
+}
+
+/// The program's summaries, and when `reporting`, the diagnostics of its clauses, ceilings and
+/// function values; a program with another error reports none (ADR-0029).
+pub fn check(
+    found: World,
+    units: List<Unit>,
+    modules: List<bodies.Checked>,
+    reporting: Bool,
+) -> Checked {
+    let p = program(found, units, modules)
+    let edges = calls_of(p)
+    var functions = solve(p, edges)
+    var tests = List<Summary>()
+    for at in 0..found.tests.len() {
+        tests.push(summarize_test(p, functions, at))
+    }
+    let settled = functions
+    let closes = closes_of(p, settled, &functions, &tests)
+    propagate(edges, closes, &functions, &tests, p)
+    let main = match found.main {
+        Some(entered) => functions[entered.function].ground
+        None => []
+    }
+    let analysis = Analysis(functions, tests, main)
+    var diagnostics = units.map(fn(_) { List<Diagnostic>() })
+    if reporting {
+        let forest = forest_of(found)
+        clauses(p, forest, analysis, &diagnostics)
+        ceilings(p, forest, analysis, &diagnostics)
+        polymorphic_values(p, analysis, &diagnostics)
+    }
+    Checked(analysis, diagnostics)
+}
+
+/// The first construct the analysis cannot account for in a definition `module` declares: a
+/// written function or a test.
+pub fn pending_in(found: World, analysis: Analysis, module: Int) -> String? {
+    for at in 0..found.fns.len() {
+        if found.fns[at].module == module && found.fns[at].body.is_some() {
+            if let Some(what) = analysis.functions[at].pending {
+                return Some(what)
+            }
+        }
+    }
+    for at in 0..found.tests.len() {
+        if found.tests[at].module == module {
+            if let Some(what) = analysis.tests[at].pending {
+                return Some(what)
+            }
+        }
+    }
+    None
+}
+
+/// The dump's `effects` lines of a module: each written function by its name and each test by its
+/// item, with its ground set as a canonical clause, `-` for none.
+pub fn lines(
+    found: World,
+    units: List<Unit>,
+    analysis: Analysis,
+    module: Int,
+) -> List<String> {
+    let forest = forest_of(found)
+    var spanned = List<(Int, Int, String)>()
+    for at in 0..found.fns.len() {
+        let function = found.fns[at]
+        if function.module == module && function.body.is_some() {
+            spanned.push(
+                (
+                    function.name_start,
+                    function.name_end,
+                    shown_clause(found, forest, analysis.functions[at].ground),
+                ),
+            )
+        }
+    }
+    let s = units[module - found.hosts].syntax
+    for at in 0..found.tests.len() {
+        let block = found.tests[at]
+        if block.module == module {
+            spanned.push(
+                (
+                    view.start(s, block.node),
+                    view.end(s, block.node),
+                    shown_clause(found, forest, analysis.tests[at].ground),
+                ),
+            )
+        }
+    }
+    spanned.sort()
+    var shown = List<String>()
+    for (start, end, written) in spanned {
+        shown.push("effects {start} {end} {written}")
+    }
+    shown
+}
+
+fn shown_clause(found: World, forest: Forest, ground: List<Int>) -> String {
+    if ground.len() == 0 { "-" } else { clause(found, forest, ground) }
+}
+
+/// The world, each unit, every typed body, the body of each function and test by index into
+/// `bodies`, and why a module's bodies cannot be read as typed: the construct its pass stopped at.
+struct Program {
+    found: World
+    units: List<Unit>
+    bodies: List<Body>
+    functions: List<Int?>
+    tests: List<Int?>
+    untyped: Map<Int, String>
+}
+
+fn program(found: World, units: List<Unit>, modules: List<bodies.Checked>) -> Program {
+    var p = Program(
+        found,
+        units,
+        bodies: [],
+        functions: found.fns.map(fn(_) { None }),
+        tests: found.tests.map(fn(_) { None }),
+        untyped: Map<Int, String>(),
+    )
+    for index in 0..modules.len() {
+        if let Some(what) = modules[index].not_yet {
+            p.untyped[found.hosts + index] = what
+        }
+        for body in modules[index].bodies {
+            let at = p.bodies.len()
+            match body.owner {
+                OfFunction(function) => {
+                    p.functions[function] = Some(at)
+                }
+                OfTest(owned) => {
+                    p.tests[owned] = Some(at)
+                }
+                OfConstant(_) => {}
+            }
+            p.bodies.push(body)
+        }
+    }
+    p
+}
+
+fn nothing() -> Summary {
+    Summary(ground: [], forwarded: [], pending: None)
+}
+
+fn unknown(what: String) -> Summary {
+    Summary(ground: [], forwarded: [], pending: Some(what))
+}
+
+fn join(left: Summary, right: Summary) -> Summary {
+    Summary(
+        ground: union(left.ground, right.ground),
+        forwarded: union(left.forwarded, right.forwarded),
+        pending: if left.pending.is_some() { left.pending } else { right.pending },
+    )
+}
+
+/// What naming or calling a known function adds: its authority, not the parameters it forwards,
+/// which each call fills.
+fn direct(found: Summary) -> Summary {
+    Summary(ground: found.ground, forwarded: [], pending: None)
+}
+
+/// Two sorted lists merged, each element once.
+fn union(left: List<Int>, right: List<Int>) -> List<Int> {
+    var found = List<Int>()
+    var at = 0
+    var other = 0
+    while at < left.len() || other < right.len() {
+        if other == right.len() || (at < left.len() && left[at] < right[other]) {
+            found.push(left[at])
+            at += 1
+        } else if at == left.len() || right[other] < left[at] {
+            found.push(right[other])
+            other += 1
+        } else {
+            found.push(left[at])
+            at += 1
+            other += 1
+        }
+    }
+    found
+}
+
+/// A written list of effect ids as a set: sorted, each once.
+fn set_of(ids: List<Int>) -> List<Int> {
+    union(ids.sorted(), [])
+}
+
+fn builtin_summary(found: World, builtin: Int) -> Summary {
+    Summary(
+        ground: set_of(found.builtins[builtin].signature.effects),
+        forwarded: [],
+        pending: None,
+    )
+}
+
+/// The parameters of a signature typed by a bare function type at the top, whose argument's
+/// authority a call exercises.
+fn forwarded_params(found: World, signature: Signature) -> List<Int> {
+    var params = List<Int>()
+    for at in 0..signature.params.len() {
+        match found.types.kind(signature.params[at].ty) {
+            Callable(_, _, Forwarded) => params.push(at)
+            _ => {}
+        }
+    }
+    params
+}
+
+/// What calling a value of type `ty` may exercise: its row, when the type is a function's; a row
+/// the body leaves open stands for the function values that reach it, which the typed body does
+/// not record yet.
+fn structural(found: World, ty: TypeId?) -> Summary? {
+    let known = ty ?? return None
+    match found.types.kind(known) {
+        Callable(_, _, row) => Some(row_summary(row))
+        _ => None
+    }
+}
+
+fn row_summary(row: Row) -> Summary {
+    match row {
+        Uses(effects) => Summary(ground: set_of(effects), forwarded: [], pending: None)
+        _ => unknown("effects through an inferred row")
+    }
+}
+
+/// One definition's body as a walk reads it: the typed body, its syntax, its block, which of its
+/// parameters forward their argument, and each row's innermost frame: the row of the closure,
+/// task or domain whose body holds it, or -1 for the definition's own.
+struct Site {
+    body: Body
+    s: Syntax
+    block: NodeId
+    forwarded: List<Bool>
+    frames: List<Int>
+}
+
+struct Reading {
+    p: Program
+    site: Site
+    summaries: List<Summary>
+}
+
+/// A walk's state: each row's function value, each frame's summary, what each slot was bound to,
+/// the slots read this pass, and whether a slot read this pass grew after, so another pass is due.
+struct Walk {
+    values: List<Summary?>
+    frames: Map<Int, Summary>
+    slots: Map<(Int, Int), Summary>
+    read: Set<(Int, Int)>
+    again: Bool
+}
+
+fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
+    let body = p.bodies[at]
+    let s = p.units[body.module - p.found.hosts].syntax
+    var flags = List<Bool>()
+    for slot in 0..body.slots.len() {
+        flags.push(forwarded.contains(slot))
+    }
+    Site(body, s, block, forwarded: flags, frames: frames_of(s, body))
+}
+
+/// Each row's innermost frame, found from the root down: a frame's rows are its node's subtree.
+fn frames_of(s: Syntax, body: Body) -> List<Int> {
+    let count = body.types.len()
+    var frames = List<Int>()
+    for _ in 0..count {
+        frames.push(-1)
+    }
+    var open = List<(Int, Int)>()
+    var row = count - 1
+    while row >= 0 {
+        loop {
+            match open.last() {
+                Some((_, first)) if first > row => {
+                    let _ = open.pop()
+                }
+                _ => break
+            }
+        }
+        frames[row] = match open.last() {
+            Some((frame, _)) => frame
+            None => -1
+        }
+        if body.closures[row].is_some() {
+            open.push((row, row - s.tree.size[body.first + row] + 1))
+        }
+        row -= 1
+    }
+    frames
+}
+
+/// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
+/// are read before it, repeated while a slot read in a pass grows later in it.
+fn walk(r: Reading) -> Summary {
+    let block = r.site.block
+    let low = block.index - r.site.s.tree.size[block.index] + 1
+    var w = Walk(
+        values: [],
+        frames: Map<Int, Summary>(),
+        slots: Map<(Int, Int), Summary>(),
+        read: Set<(Int, Int)>(),
+        again: true,
+    )
+    while w.again {
+        w.again = false
+        w.values = []
+        for _ in 0..r.site.body.types.len() {
+            w.values.push(None)
+        }
+        w.frames = Map<Int, Summary>()
+        w.read = Set<(Int, Int)>()
+        for index in low..block.index + 1 {
+            visit(r, &w, NodeId(index))
+        }
+    }
+    w.frames[-1] ?? nothing()
+}
+
+fn visit(r: Reading, w: inout Walk, node: NodeId) {
+    let s = r.site.s
+    let body = r.site.body
+    let row = node.index - body.first
+    let frame = r.site.frames[row]
+    match view.kind(s, node) {
+        LetStmt => bind_let(r, &w, node, frame)
+        AssignStmt => assign(r, &w, node, frame)
+        _ => {}
+    }
+    if let Some(call) = body.calls[row] {
+        called(r, &w, node, frame, call)
+    }
+    if body.closures[row].is_some() {
+        let inner = w.frames[row] ?? nothing()
+        if view.kind(s, node) == ClosureExpr {
+            w.values[row] = Some(inner)
+        } else {
+            absorb(&w, frame, inner)
+        }
+        return
+    }
+    let found = value_of(r, &w, node, frame)
+    w.values[row] = found
+}
+
+/// The function value a node gives: what its name means, the branches that give its value, or the
+/// row of its type.
+fn value_of(r: Reading, w: inout Walk, node: NodeId, frame: Int) -> Summary? {
+    let s = r.site.s
+    let body = r.site.body
+    let row = node.index - body.first
+    if let Some(found) = body.names[row] {
+        return Some(named(r, &w, frame, found, body.types[row]))
+    }
+    let parts = view.children(s, node)
+    match view.kind(s, node) {
+        ParenExpr | ExprStmt | MatchArm => valued(r, w, parts.last())
+        Block => match parts.last() {
+            Some(last) if view.kind(s, last) == ExprStmt => valued(r, w, Some(last))
+            _ => None
+        }
+        IfExpr => {
+            var branches = List<NodeId>()
+            for at in 1..parts.len() {
+                branches.push(parts[at])
+            }
+            joined(r, w, branches)
+        }
+        MatchExpr =>
+            joined(r, w, parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
+        _ => structural(r.p.found, body.types[row])
+    }
+}
+
+fn valued(r: Reading, w: Walk, node: NodeId?) -> Summary? {
+    let found = node ?? return None
+    w.values.get(found.index - r.site.body.first) ?? None
+}
+
+fn joined(r: Reading, w: Walk, nodes: List<NodeId>) -> Summary? {
+    var found: Summary? = None
+    for node in nodes {
+        if let Some(value) = valued(r, w, Some(node)) {
+            found = Some(join(found ?? nothing(), value))
+        }
+    }
+    found
+}
+
+fn named(
+    r: Reading,
+    w: inout Walk,
+    frame: Int,
+    found: Resolution,
+    ty: TypeId?,
+) -> Summary {
+    match found {
+        FunctionRef(callee) => direct(r.summaries[callee])
+        BuiltinRef(builtin) => builtin_summary(r.p.found, builtin)
+        ConstantRef(_) => structural(r.p.found, ty) ?? nothing()
+        LocalSlot(slot) => slot_value(r, &w, (frame, slot))
+        CaptureIndex(index) => match captured(r.site, frame, index) {
+            Some(place) => slot_value(r, &w, place)
+            None => nothing()
+        }
+        VariantRef(_, _) | ConstructorRef(_) => nothing()
+    }
+}
+
+/// What a slot holds: a forwarded parameter stands for its argument; a slot bound to function
+/// values holds what they do; any other holds its type's row.
+fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
+    let (frame, slot) = place
+    if frame < 0 && (r.site.forwarded.get(slot) ?? false) {
+        return Summary(ground: [], forwarded: [slot], pending: None)
+    }
+    w.read.add(place)
+    if let Some(bound) = w.slots[place] {
+        return bound
+    }
+    let ty = if frame < 0 {
+        r.site.body.slots.get(slot)
+    } else {
+        match r.site.body.closures[frame] {
+            Some(closure) => closure.slots.get(slot)
+            None => None
+        }
+    }
+    structural(r.p.found, ty) ?? nothing()
+}
+
+/// The frame and slot a capture reads, followed out through each closure between.
+fn captured(site: Site, frame: Int, index: Int) -> (Int, Int)? {
+    var at = frame
+    var capture = index
+    while at >= 0 {
+        let closure = site.body.closures[at] ?? return None
+        let outer = site.frames[at]
+        match closure.captures.get(capture) {
+            Some(CapturesSlot(slot)) => return Some((outer, slot))
+            Some(CapturesCapture(next)) => {
+                at = outer
+                capture = next
+            }
+            None => return None
+        }
+    }
+    None
+}
+
+fn place_of(site: Site, frame: Int, found: Resolution?) -> (Int, Int)? {
+    match found {
+        Some(LocalSlot(slot)) => Some((frame, slot))
+        Some(CaptureIndex(index)) => captured(site, frame, index)
+        _ => None
+    }
+}
+
+fn absorb(w: inout Walk, frame: Int, found: Summary) {
+    w.frames[frame] = join(w.frames[frame] ?? nothing(), found)
+}
+
+fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
+    let before = w.slots[place] ?? nothing()
+    let after = join(before, found)
+    if after != before {
+        w.slots[place] = after
+        if w.read.contains(place) {
+            w.again = true
+        }
+    }
+}
+
+fn bind_let(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
+    let parts = view.children(r.site.s, node)
+    if parts.len() < 2 {
+        return
+    }
+    let row = parts[0].index - r.site.body.first
+    if let Some(BindsSlot(slot)) = r.site.body.matched[row] {
+        if let Some(found) = valued(r, w, parts.last()) {
+            bind(&w, (frame, slot), found)
+        }
+    }
+}
+
+fn assign(r: Reading, w: inout Walk, node: NodeId, frame: Int) {
+    let parts = view.children(r.site.s, node)
+    let target = parts.get(0) ?? return
+    let row = target.index - r.site.body.first
+    let place = place_of(r.site, frame, r.site.body.names[row]) ?? return
+    if let Some(found) = valued(r, w, parts.get(1)) {
+        bind(&w, place, found)
+    }
+}
+
+/// A call's written arguments in order, each with whether it lends a place, as the call's
+/// sources count them; a `try`'s conversion takes the tried value.
+fn arguments(s: Syntax, node: NodeId) -> List<(NodeId, Bool)> {
+    var found = List<(NodeId, Bool)>()
+    match view.kind(s, node) {
+        CallExpr => {
+            let list = view.child(s, node, ArgList) ?? return found
+            for arg in view.children_of(s, list, Arg) {
+                let value = view.children(s, arg).get(0) ?? continue
+                if view.kind(s, value) == RefExpr {
+                    let inner = view.children(s, value).get(0) ?? continue
+                    found.push((inner, true))
+                } else {
+                    found.push((value, false))
+                }
+            }
+        }
+        TryExpr => {
+            if let Some(tried) = view.children(s, node).get(0) {
+                found.push((tried, false))
+            }
+        }
+        _ => {}
+    }
+    found
+}
+
+/// The value before the dot of a call written `value.f(...)`.
+fn receiver_of(s: Syntax, node: NodeId) -> NodeId? {
+    if view.kind(s, node) != CallExpr {
+        return None
+    }
+    let callee = view.children(s, node).get(0) ?? return None
+    if view.kind(s, callee) != FieldExpr {
+        return None
+    }
+    view.children(s, callee).get(0)
+}
+
+let untyped_value = "effects through a function value the body pass leaves untyped"
+
+fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call) {
+    let s = r.site.s
+    let args = arguments(s, node)
+    let receiver = receiver_of(s, node)
+    for (arg, lent) in args {
+        if lent {
+            lend(r, &w, frame, arg)
+        }
+    }
+    match call.callee {
+        CallsFunction(callee) => {
+            let reached = r.summaries[callee]
+            absorb(&w, frame, direct(reached))
+            for param in reached.forwarded {
+                let found =
+                    argument(r, w, call.sources.get(param), args, receiver)
+                        ?? default_value(r, callee, param)
+                absorb(&w, frame, found)
+            }
+        }
+        CallsBuiltin(builtin) => absorb(&w, frame, builtin_summary(r.p.found, builtin))
+        CallsRequirement(contract, requirement, _) => {
+            let signature =
+                r.p.found.interfaces[contract].requirements[requirement].signature
+            absorb(
+                &w,
+                frame,
+                Summary(ground: set_of(signature.effects), forwarded: [], pending: None),
+            )
+            for param in forwarded_params(r.p.found, signature) {
+                let found =
+                    argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
+                absorb(&w, frame, found)
+            }
+        }
+        CallsValue => {
+            let callee = view.children(s, node).get(0)
+            absorb(&w, frame, valued(r, w, callee) ?? unknown(untyped_value))
+        }
+        Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
+    }
+}
+
+/// The function value a parameter is given: a written argument or the receiver; None for one the
+/// call leaves to its default.
+fn argument(
+    r: Reading,
+    w: Walk,
+    source: typed.Source?,
+    args: List<(NodeId, Bool)>,
+    receiver: NodeId?,
+) -> Summary? {
+    match source {
+        Some(Given(index)) => match args.get(index) {
+            Some((arg, _)) => Some(valued(r, w, Some(arg)) ?? unknown(untyped_value))
+            None => Some(unknown(untyped_value))
+        }
+        Some(FromReceiver) => Some(valued(r, w, receiver) ?? unknown(untyped_value))
+        Some(Defaulted) => None
+        None => Some(unknown(untyped_value))
+    }
+}
+
+/// What a parameter's default does when a call leaves it out, read in the callee's own body.
+fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
+    let node = match r.p.found.fns[callee].defaults.get(param) {
+        Some(Some(node)) => node
+        _ => return nothing()
+    }
+    let at = r.p.functions[callee] ?? return unknown(untyped_value)
+    let body = r.p.bodies[at]
+    let row = node.index - body.first
+    match body.names.get(row) ?? None {
+        Some(FunctionRef(function)) => direct(r.summaries[function])
+        Some(BuiltinRef(builtin)) => builtin_summary(r.p.found, builtin)
+        _ => structural(r.p.found, body.types.get(row) ?? None) ?? nothing()
+    }
+}
+
+/// A slot lent to an `inout` parameter may hold whatever its row admits when the call writes it
+/// back.
+fn lend(r: Reading, w: inout Walk, frame: Int, arg: NodeId) {
+    let row = arg.index - r.site.body.first
+    let place = place_of(r.site, frame, r.site.body.names[row]) ?? return
+    if let Some(found) = structural(r.p.found, r.site.body.types[row]) {
+        bind(&w, place, found)
+    }
+}
+
+fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Summary {
+    let declared = p.found.fns[function]
+    let block = declared.body ?? return unknown("effects of a generated function")
+    if let Some(what) = p.untyped[declared.module] {
+        return unknown("effects through an untyped body: {what}")
+    }
+    let at = p.functions[function] ?? return unknown("effects through an untyped body")
+    let forwarded = forwarded_params(p.found, declared.signature)
+    var found = walk(Reading(p, site: site_of(p, at, block, forwarded), summaries))
+    if declared.public {
+        if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
+            if declared.signature.effects.contains(marker) {
+                found.ground = union(found.ground, [marker])
+            }
+        }
+    }
+    found
+}
+
+fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
+    let declared = p.found.tests[index]
+    if let Some(what) = p.untyped[declared.module] {
+        return unknown("effects through an untyped body: {what}")
+    }
+    let at = p.tests[index] ?? return unknown("effects through an untyped body")
+    let s = p.units[declared.module - p.found.hosts].syntax
+    let block = view.child(s, declared.node, Block) ?? return nothing()
+    walk(Reading(p, site: site_of(p, at, block, []), summaries))
+}
+
+/// The functions each function's body names or calls, and those whose defaults a call of it
+/// leaves out name: what its summary reads.
+fn calls_of(p: Program) -> List<List<Int>> {
+    var edges = List<List<Int>>()
+    for function in 0..p.found.fns.len() {
+        edges.push(
+            match p.functions[function] {
+                Some(at) => reached_by(p, p.bodies[at])
+                None => []
+            },
+        )
+    }
+    edges
+}
+
+fn reached_by(p: Program, body: Body) -> List<Int> {
+    var reached = Set<Int>()
+    for row in 0..body.types.len() {
+        if let Some(FunctionRef(callee)) = body.names[row] {
+            reached.add(callee)
+        }
+        let call = body.calls[row] ?? continue
+        if let CallsFunction(callee) = call.callee {
+            reached.add(callee)
+            for param in 0..call.sources.len() {
+                if call.sources[param] == Defaulted {
+                    if let Some(named) = default_function(p, callee, param) {
+                        reached.add(named)
+                    }
+                }
+            }
+        }
+    }
+    reached.to_list().sorted()
+}
+
+fn default_function(p: Program, callee: Int, param: Int) -> Int? {
+    let node = match p.found.fns[callee].defaults.get(param) {
+        Some(Some(node)) => node
+        _ => return None
+    }
+    let body = p.bodies[p.functions[callee] ?? return None]
+    match body.names.get(node.index - body.first) ?? None {
+        Some(FunctionRef(function)) => Some(function)
+        _ => None
+    }
+}
+
+/// Every function's summary: the call graph's strongly connected components callees first, each
+/// a worklist that walks a member again only when a member it reads changed.
+fn solve(p: Program, edges: List<List<Int>>) -> List<Summary> {
+    let count = edges.len()
+    var summaries = p.found.fns.map(fn(_) { nothing() })
+    var callers = edges.map(fn(_) { List<Int>() })
+    for function in 0..count {
+        for callee in edges[function] {
+            callers[callee].push(function)
+        }
+    }
+    let groups = components(edges)
+    var owner = List<Int>()
+    var queued = List<Bool>()
+    for _ in 0..count {
+        owner.push(0)
+        queued.push(false)
+    }
+    for group in 0..groups.len() {
+        for member in groups[group] {
+            owner[member] = group
+        }
+    }
+    for group in 0..groups.len() {
+        var pending = groups[group]
+        for member in pending {
+            queued[member] = true
+        }
+        while let Some(member) = pending.pop() {
+            queued[member] = false
+            let next = summarize_function(p, summaries, member)
+            let grew =
+                next.ground != summaries[member].ground
+                    || next.forwarded != summaries[member].forwarded
+            summaries[member] = next
+            if grew {
+                for caller in callers[member] {
+                    if owner[caller] == group && !queued[caller] {
+                        queued[caller] = true
+                        pending.push(caller)
+                    }
+                }
+            }
+        }
+    }
+    summaries
+}
+
+/// The strongly connected components of a graph, by Tarjan's algorithm on an explicit stack, in
+/// the order they complete: every component a member reaches comes before it.
+fn components(edges: List<List<Int>>) -> List<List<Int>> {
+    let count = edges.len()
+    var index = List<Int>()
+    var low = List<Int>()
+    var held = List<Bool>()
+    for _ in 0..count {
+        index.push(-1)
+        low.push(0)
+        held.push(false)
+    }
+    var stack = List<Int>()
+    var visits = List<(Int, Int)>()
+    var next = 0
+    var found = List<List<Int>>()
+    for root in 0..count {
+        if index[root] >= 0 {
+            continue
+        }
+        index[root] = next
+        low[root] = next
+        next += 1
+        stack.push(root)
+        held[root] = true
+        visits.push((root, 0))
+        while let Some((node, at)) = visits.last() {
+            if at < edges[node].len() {
+                visits[visits.len() - 1] = (node, at + 1)
+                let reached = edges[node][at]
+                if index[reached] < 0 {
+                    index[reached] = next
+                    low[reached] = next
+                    next += 1
+                    stack.push(reached)
+                    held[reached] = true
+                    visits.push((reached, 0))
+                } else if held[reached] && index[reached] < low[node] {
+                    low[node] = index[reached]
+                }
+                continue
+            }
+            let _ = visits.pop()
+            if let Some((parent, _)) = visits.last() {
+                if low[node] < low[parent] {
+                    low[parent] = low[node]
+                }
+            }
+            if low[node] == index[node] {
+                var group = List<Int>()
+                while let Some(member) = stack.pop() {
+                    held[member] = false
+                    group.push(member)
+                    if member == node {
+                        break
+                    }
+                }
+                found.push(group)
+            }
+        }
+    }
+    found
+}
+
+/// The `close` functions each function's and each test's body may run through a value it holds,
+/// and, until the drop plans of the linear pass say which cleanups run where, a body that holds a
+/// value whose cleanup exercises authority is left unknown.
+fn closes_of(
+    p: Program,
+    summaries: List<Summary>,
+    functions: inout List<Summary>,
+    tests: inout List<Summary>,
+) -> List<List<Int>> {
+    var memo = Map<Int, List<Int>>()
+    var closes = List<List<Int>>()
+    for function in 0..p.found.fns.len() {
+        let reached = match p.functions[function] {
+            Some(at) =>
+                held_closes(p, summaries, p.bodies[at], &memo, &functions[function])
+            None => []
+        }
+        closes.push(reached)
+    }
+    for index in 0..p.found.tests.len() {
+        if let Some(at) = p.tests[index] {
+            let _ = held_closes(p, summaries, p.bodies[at], &memo, &tests[index])
+        }
+    }
+    closes
+}
+
+let held_cleanup = "cleanup effects before the drop plans"
+
+fn held_closes(
+    p: Program,
+    summaries: List<Summary>,
+    body: Body,
+    memo: inout Map<Int, List<Int>>,
+    summary: inout Summary,
+) -> List<Int> {
+    var resources = Set<Int>()
+    for row in 0..body.types.len() {
+        let ty = body.types[row] ?? continue
+        for def in resources_in(p.found, &memo, ty) {
+            resources.add(def)
+        }
+    }
+    var reached = List<Int>()
+    for def in resources.to_list().sorted() {
+        let effectful = match p.found.defs[def].close {
+            Some(ClosedBy(close)) => {
+                reached.push(close)
+                summaries[close].ground.len() > 0 || summaries[close].pending.is_some()
+            }
+            Some(ClosedByBuiltin(builtin)) =>
+                p.found.builtins[builtin].signature.effects.len() > 0
+            None => false
+        }
+        if effectful && summary.pending.is_none() {
+            summary.pending = Some(held_cleanup)
+        }
+    }
+    reached
+}
+
+/// The resources a value of `ty` may hold, through every field, payload and type argument.
+fn resources_in(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) -> List<Int> {
+    if let Some(known) = memo[ty.index] {
+        return known
+    }
+    var resources = Set<Int>()
+    var seen = Set<Int>()
+    var pending = [ty]
+    while let Some(next) = pending.pop() {
+        match found.types.kind(next) {
+            Tuple(parts) => pending.extend(found.types.items(parts))
+            Container(name, parts) => {
+                if name != "Channel" {
+                    pending.extend(found.types.items(parts))
+                }
+            }
+            Nominal(def, parts) => {
+                pending.extend(found.types.items(parts))
+                if found.defs[def].kind == ResourceDef {
+                    resources.add(def)
+                } else if !seen.contains(def) {
+                    seen.add(def)
+                    pending.extend(world.parts(found.defs[def]))
+                }
+            }
+            _ => {}
+        }
+    }
+    let held = resources.to_list().sorted()
+    memo[ty.index] = held
+    held
+}
+
+/// Each summary left unknown makes every caller's unknown, through calls and the cleanups a
+/// body may run.
+fn propagate(
+    edges: List<List<Int>>,
+    closes: List<List<Int>>,
+    functions: inout List<Summary>,
+    tests: inout List<Summary>,
+    p: Program,
+) {
+    var callers = edges.map(fn(_) { List<Int>() })
+    for function in 0..edges.len() {
+        for callee in union(edges[function], closes[function].sorted()) {
+            callers[callee].push(function)
+        }
+    }
+    var pending = List<Int>()
+    for function in 0..functions.len() {
+        if functions[function].pending.is_some() {
+            pending.push(function)
+        }
+    }
+    while let Some(callee) = pending.pop() {
+        let why = functions[callee].pending
+        for caller in callers[callee] {
+            if functions[caller].pending.is_none() {
+                functions[caller].pending = why
+                pending.push(caller)
+            }
+        }
+    }
+    for index in 0..tests.len() {
+        if tests[index].pending.is_some() {
+            continue
+        }
+        let at = p.tests[index] ?? continue
+        for callee in reached_by(p, p.bodies[at]) {
+            if functions[callee].pending.is_some() {
+                tests[index].pending = functions[callee].pending
+                break
+            }
+        }
+    }
+}
+
+/// The effect forest: each effect's parent namespace, -1 for a root, and its children.
+struct Forest {
+    parents: List<Int>
+    children: List<List<Int>>
+}
+
+fn forest_of(found: World) -> Forest {
+    var parents = List<Int>()
+    var children = found.effects.map(fn(_) { List<Int>() })
+    for id in 0..found.effects.len() {
+        let known = found.effects[id]
+        let segments = known.path.split(".")
+        var above = List<String>()
+        for at in 0..segments.len() - 1 {
+            above.push(segments[at])
+        }
+        var parent = -1
+        if above.len() > 0 {
+            parent = world.effect_named(found, above.join("."), known.owner) ?? -1
+        }
+        parents.push(parent)
+        if parent >= 0 {
+            children[parent].push(id)
+        }
+    }
+    Forest(parents, children)
+}
+
+/// A set as a clause names it: a namespace stands for its children once every one is present, and
+/// an effect under one present is left out.
+fn canonical(found: World, forest: Forest, set: List<Int>) -> List<Int> {
+    var covered = found.effects.map(fn(_) { false })
+    for id in set {
+        covered[id] = true
+    }
+    var id = found.effects.len() - 1
+    while id >= 0 {
+        let below = forest.children[id]
+        if !found.effects[id].declared && below.len() > 0
+            && below.all(fn(child) { covered[child] }) {
+            covered[id] = true
+        }
+        id -= 1
+    }
+    var kept = List<Int>()
+    for at in 0..found.effects.len() {
+        let parent = forest.parents[at]
+        if parent >= 0 && covered[parent] {
+            covered[at] = true
+        } else if covered[at] {
+            kept.push(at)
+        }
+    }
+    kept
+}
+
+/// A set's canonical members by path, sorted, as a clause lists them.
+fn render(found: World, forest: Forest, set: List<Int>) -> String {
+    canonical(found, forest, set)
+        .map(fn(id) { found.effects[id].path })
+        .sorted()
+        .join(", ")
+}
+
+/// The clause a set is written as: none for the empty set.
+fn clause(found: World, forest: Forest, set: List<Int>) -> String {
+    if set.len() == 0 { "" } else { "uses {render(found, forest, set)}" }
+}
+
+/// Whether `outer` is `inner` or a namespace above it.
+fn covers(forest: Forest, outer: Int, inner: Int) -> Bool {
+    var at = inner
+    while at >= 0 {
+        if at == outer {
+            return true
+        }
+        at = forest.parents[at]
+    }
+    false
+}
+
+/// The effects of `ground` no effect of `ceiling` covers.
+fn outside(forest: Forest, ceiling: List<Int>, ground: List<Int>) -> List<Int> {
+    ground.filter(
+        fn(reached) { !ceiling.any(fn(held) { covers(forest, held, reached) }) },
+    )
+}
+
+/// Where a function's clause is written and where a machine fix writes one: from the end of its
+/// result type, its parameters or its name, up to the end of its clause.
+struct Written {
+    start: Int
+    end: Int
+    signature_end: Int
+    clause_end: Int?
+}
+
+fn written(p: Program, function: Int) -> Written? {
+    let declared = p.found.fns[function]
+    let body = p.bodies[p.functions[function] ?? return None]
+    let s = p.units[declared.module - p.found.hosts].syntax
+    let item = body.root
+    let result = view
+        .children(s, item)
+        .filter(fn(part) { view.is_type(view.kind(s, part)) })
+    let signature_end = match result.get(0) {
+        Some(ty) => view.end(s, ty)
+        None => match view.child(s, item, ParamList) {
+            Some(params) => view.end(s, params)
+            None => declared.name_end
+        }
+    }
+    Some(
+        match view.child(s, item, UsesClause) {
+            Some(written_clause) =>
+                Written(
+                    start: view.start(s, written_clause),
+                    end: view.end(s, written_clause),
+                    signature_end,
+                    clause_end: Some(view.end(s, written_clause)),
+                )
+            None =>
+                Written(
+                    start: declared.start,
+                    end: declared.end,
+                    signature_end,
+                    clause_end: None,
+                )
+        },
+    )
+}
+
+fn fix(at: Written, message: String, wanted: String, machine: Bool) -> report.FixIt {
+    let replacement = if wanted == "" { "" } else { " {wanted}" }
+    let edit = report.Edit(
+        start: at.signature_end,
+        end: at.clause_end ?? at.signature_end,
+        replacement,
+    )
+    report.FixIt(message, machine, edits: [edit])
+}
+
+fn emit(
+    diagnostics: inout List<List<Diagnostic>>,
+    found: World,
+    module: Int,
+    diagnostic: Diagnostic,
+) {
+    let unit = module - found.hosts
+    if unit >= 0 && unit < diagnostics.len() {
+        diagnostics[unit].push(diagnostic)
+    }
+}
+
+/// Each written function's clause against its ground set: a private one names exactly the
+/// canonical set, a public one is a canonical ceiling that may reserve more.
+fn clauses(
+    p: Program,
+    forest: Forest,
+    analysis: Analysis,
+    diagnostics: inout List<List<Diagnostic>>,
+) {
+    var carried = List<Int>()
+    for builtin in p.found.builtins {
+        carried = union(carried, set_of(builtin.signature.effects))
+    }
+    for function in 0..p.found.fns.len() {
+        let found = analysis.functions[function]
+        if found.pending.is_some() {
+            continue
+        }
+        let at = written(p, function) ?? continue
+        let declared = p.found.fns[function]
+        let checked = if declared.public {
+            public_clause(p.found, forest, declared, found.ground, at)
+        } else {
+            private_clause(p.found, forest, declared, found.ground, carried, at)
+        }
+        if let Some(diagnostic) = checked {
+            emit(&diagnostics, p.found, declared.module, diagnostic)
+        }
+    }
+}
+
+fn public_clause(
+    found: World,
+    forest: Forest,
+    declared: world.Function,
+    ground: List<Int>,
+    at: Written,
+) -> Diagnostic? {
+    let ceiling = declared.signature.effects
+    if ceiling != canonical(found, forest, ceiling) {
+        let wanted = clause(found, forest, ceiling)
+        let message =
+            "`{declared.name}` spells its public authority ceiling the long way: write `{wanted}`"
+        let help = "write the one canonical ceiling, `{wanted}`"
+        return Some(
+            report
+                .error("uncanonical-effects", at.start, at.end, message)
+                .with_fix(fix(at, help, wanted, true)),
+        )
+    }
+    let missing = outside(forest, ceiling, ground)
+    if missing.len() == 0 {
+        return None
+    }
+    let wanted = clause(found, forest, union(ceiling, ground))
+    let message =
+        "`{declared.name}` uses {render(found, forest, missing)} outside its declared public authority ceiling"
+    let help = "widen the ceiling without discarding its reserved headroom: `{wanted}`"
+    Some(
+        report
+            .error("missing-effect", at.start, at.end, message)
+            .with_fix(fix(at, help, wanted, true)),
+    )
+}
+
+fn private_clause(
+    found: World,
+    forest: Forest,
+    declared: world.Function,
+    ground: List<Int>,
+    carried: List<Int>,
+    at: Written,
+) -> Diagnostic? {
+    let actual = canonical(found, forest, ground)
+    if actual == declared.signature.effects {
+        return None
+    }
+    let claimed = canonical(found, forest, declared.signature.effects)
+    let missing = actual.filter(fn(id) { !claimed.contains(id) })
+    let dead = claimed.filter(fn(id) { !actual.contains(id) })
+    let named =
+        fn(ids: List<Int>) { ids.map(fn(id) { found.effects[id].path }).join(", ") }
+    let name = declared.name
+    let wanted = clause(found, forest, actual)
+    let pronoun = if dead.len() == 1 { "it" } else { "them" }
+    let (code, message) = if missing.len() == 0 && dead.len() == 0 {
+        (
+            "uncanonical-effects",
+            "`{name}` spells its effects the long way: every effect under `{render(found, forest, actual)}` applies",
+        )
+    } else if missing.len() == 0 && dead.all(fn(id) { !carried.contains(id) }) {
+        (
+            "unperformable-effect",
+            "nothing can perform {named(dead)} yet, so `{name}` cannot use {pronoun}",
+        )
+    } else if missing.len() == 0 {
+        ("dead-effect", "`{name}` claims {named(dead)} but never uses {pronoun}")
+    } else if dead.len() == 0 {
+        (
+            "missing-effect",
+            "`{name}` uses {named(missing)} but its signature does not say so",
+        )
+    } else {
+        ("wrong-effects", "`{name}` uses {named(missing)} and does not use {named(dead)}")
+    }
+    let fixed = if code == "unperformable-effect" {
+        fix(
+            at,
+            "an effect reaches a function through a primitive, and every primitive is a builtin today: nothing in Wizzy source performs a declared effect yet",
+            wanted,
+            false,
+        )
+    } else if wanted == "" {
+        fix(
+            at,
+            "drop the clause: a bare signature is a proof of authority freedom",
+            wanted,
+            true,
+        )
+    } else {
+        fix(at, "write `{wanted}`: `wzi fix` does this for you", wanted, true)
+    }
+    Some(report.error(code, at.start, at.end, message).with_fix(fixed))
+}
+
+/// Each implementation's ground set under its requirement's ceiling, reported at the
+/// implementation's name.
+fn ceilings(
+    p: Program,
+    forest: Forest,
+    analysis: Analysis,
+    diagnostics: inout List<List<Diagnostic>>,
+) {
+    for conformance in p.found.conformances {
+        let contract = conformance.conformed ?? continue
+        let contract_info = p.found.interfaces[contract]
+        for index in 0..contract_info.requirements.len() {
+            let implementation = match conformance.implementations.get(index) {
+                Some(Some(function)) => function
+                _ => continue
+            }
+            let found = analysis.functions[implementation]
+            if found.pending.is_some() || p.found.fns[implementation].body.is_none() {
+                continue
+            }
+            let requirement = contract_info.requirements[index]
+            let ceiling = requirement.signature.effects
+            let missing = outside(forest, ceiling, found.ground)
+            if missing.len() == 0 {
+                continue
+            }
+            let declared = p.found.fns[implementation]
+            let names = render(p.found, forest, missing)
+            let message = if ceiling.len() == 0 {
+                "`{declared.name}` uses {names}, and `{contract_info.name}.{requirement.name}` has no `uses` clause, so it admits none: every implementation stays under its requirement's ceiling"
+            } else {
+                "`{declared.name}` uses {names}, outside the ceiling `{contract_info.name}.{requirement.name}` declares: every implementation stays under its requirement's ceiling"
+            }
+            let diagnostic = report.error(
+                "ceiling-exceeded",
+                declared.name_start,
+                declared.name_end,
+                message,
+            )
+            emit(&diagnostics, p.found, declared.module, diagnostic)
+        }
+    }
+}
+
+/// A function whose summary forwards a parameter's authority is no value: naming one anywhere
+/// but as a call's callee is refused.
+fn polymorphic_values(
+    p: Program,
+    analysis: Analysis,
+    diagnostics: inout List<List<Diagnostic>>,
+) {
+    for body in p.bodies {
+        let s = p.units[body.module - p.found.hosts].syntax
+        for row in 0..body.names.len() {
+            if let Some(FunctionRef(function)) = body.names[row] {
+                let found = analysis.functions[function]
+                if found.forwarded.len() == 0 || found.pending.is_some() {
+                    continue
+                }
+                let node = NodeId(index: body.first + row)
+                let message =
+                    "`{p.found.fns[function].name}` forwards parameter-dependent effects, so it cannot be used as a value: call it directly, or wrap it in a closure"
+                let diagnostic = report.error(
+                    "effect-polymorphic-value",
+                    view.start(s, node),
+                    view.end(s, node),
+                    message,
+                )
+                emit(&diagnostics, p.found, body.module, diagnostic)
+            }
+        }
+    }
+}
