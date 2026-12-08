@@ -119,6 +119,37 @@ pub fn first_word(s: Syntax, node: NodeId) -> Word? {
     None
 }
 
+/// A call's written argument: its value, and whether `&` passes it as a place.
+pub struct Written {
+    value: NodeId
+    by_ref: Bool
+}
+
+/// A call's written arguments in order, `&` taken off each place.
+pub fn arguments(s: Syntax, call: NodeId) -> List<Written> {
+    var found = List<Written>()
+    let list = child(s, call, ArgList) ?? return found
+    for arg in children_of(s, list, Arg) {
+        let value = children(s, arg).get(0) ?? continue
+        if kind(s, value) == RefExpr {
+            let inner = children(s, value).get(0) ?? continue
+            found.push(Written(value: inner, by_ref: true))
+        } else {
+            found.push(Written(value, by_ref: false))
+        }
+    }
+    found
+}
+
+/// What a dot call is made on: the expression before its `.`.
+pub fn receiver(s: Syntax, call: NodeId) -> NodeId? {
+    let callee = children(s, call).get(0) ?? return None
+    if kind(s, callee) != FieldExpr {
+        return None
+    }
+    children(s, callee).get(0)
+}
+
 /// A constant's value: the first expression after its `=`.
 pub fn constant_value(s: Syntax, node: NodeId) -> NodeId? {
     let eq =

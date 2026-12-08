@@ -1,0 +1,259 @@
+// Exclusive access: a call may not pass overlapping storage to two `inout` parameters, nor let a
+// closure among its arguments reach storage it passes `inout`. A place is a path of fields from
+// its slot, and an index reaches the whole collection it indexes, as Swift's static enforcement
+// of the law of exclusivity (SE-0176) treats a subscript; places overlap by ancestry.
+
+import report
+import report.Diagnostic
+import storage
+import storage.Places
+import storage.Step
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Body
+import typed.Callee
+import typed.Source
+import view
+import view.Syntax
+
+/// A place a call holds or a closure reaches, with the name its path starts from.
+struct Access {
+    place: Int
+    name: String
+}
+
+struct Walk {
+    s: Syntax
+    body: Body
+    frames: List<Int>
+    places: Places
+}
+
+/// Every refusal of exclusive access in a typed body, call by call in the body's order.
+pub fn check(s: Syntax, body: Body) -> List<Diagnostic> {
+    var w = Walk(s, body, frames: storage.frames(s, body), places: storage.places())
+    var found = List<Diagnostic>()
+    for row in 0..body.calls.len() {
+        let call = body.calls[row] ?? continue
+        let node = NodeId(index: body.first + row)
+        if view.kind(s, node) == CallExpr && takes_places(call.callee) {
+            found.extend(call_site(&w, node, call))
+        }
+    }
+    found
+}
+
+/// Whether a call of this callee can take an `inout` place: a function, a built-in or a
+/// requirement.
+fn takes_places(callee: Callee) -> Bool {
+    match callee {
+        CallsFunction(_) | CallsBuiltin(_) | CallsRequirement(_, _, _) => true
+        _ => false
+    }
+}
+
+/// One call: each pair of the places it holds that overlap, then each closure written in an
+/// ordinary argument that reaches one of them, since that closure may run while they are held.
+fn call_site(w: inout Walk, node: NodeId, call: typed.Call) -> List<Diagnostic> {
+    var held = List<Access>()
+    if call.sources.get(0) == Some(FromReceiver) && lends_first(call) {
+        if let Some(receiver) = view.receiver(w.s, node) {
+            if let Some(access) = access(&w, receiver) {
+                held.push(access)
+            }
+        }
+    }
+    let args = view.arguments(w.s, node)
+    for arg in args {
+        if arg.by_ref {
+            if let Some(access) = access(&w, arg.value) {
+                held.push(access)
+            }
+        }
+    }
+    let start = view.start(w.s, node)
+    let end = view.end(w.s, node)
+    var found = List<Diagnostic>()
+    for left in 0..held.len() {
+        for right in left + 1..held.len() {
+            if storage.overlap(w.places, held[left].place, held[right].place) {
+                let message =
+                    "`{held[left].name}` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields"
+                found.push(report.error("exclusivity", start, end, message))
+            }
+        }
+    }
+    if held.len() == 0 {
+        return found
+    }
+    for arg in args {
+        if !arg.by_ref {
+            for closure in closures(w.s, arg.value) {
+                for name in reached(&w, closure, held) {
+                    let message =
+                        "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
+                    found.push(report.error("exclusivity", start, end, message))
+                }
+            }
+        }
+    }
+    found
+}
+
+fn lends_first(call: typed.Call) -> Bool {
+    for given in call.inouts {
+        if given.param == 0 {
+            return true
+        }
+    }
+    false
+}
+
+/// The place an expression names: a local through fields and indexes, an index taking the whole
+/// collection below it; None for anything else.
+fn access(w: inout Walk, node: NodeId) -> Access? {
+    var fields = List<String>()
+    var at = node
+    loop {
+        match view.kind(w.s, at) {
+            ParenExpr => {}
+            FieldExpr => fields.push(member(w.s, at))
+            IndexExpr => {
+                fields = []
+            }
+            NameExpr => return named(&w, at, fields)
+            _ => return None
+        }
+        at = view.children(w.s, at).get(0) ?? return None
+    }
+}
+
+/// The place of the local `name` reads, then `fields`, the outermost first.
+fn named(w: inout Walk, name: NodeId, fields: List<String>) -> Access? {
+    let row = typed.row(w.body, name) ?? return None
+    let found = w.body.names[row] ?? return None
+    let (frame, slot) = storage.root(w.body, w.frames, row, found) ?? return None
+    let word = view.words(w.s, name).get(0) ?? return None
+    var place = storage.intern(&w.places, -1, Root(frame, slot))
+    for back in 0..fields.len() {
+        place = storage.intern(&w.places, place, Field(fields[fields.len() - 1 - back]))
+    }
+    Some(Access(place, name: word.text))
+}
+
+fn member(s: Syntax, field: NodeId) -> String {
+    let words = view.words(s, field)
+    match words.get(words.len() - 1) {
+        Some(word) => word.text
+        None => ""
+    }
+}
+
+/// The closures an argument writes, in source order, a task's or supervised body among them;
+/// one inside another is reached through the outer.
+fn closures(s: Syntax, value: NodeId) -> List<NodeId> {
+    var found = List<NodeId>()
+    var pending = [(value, false)]
+    while let Some((node, body)) = pending.pop() {
+        if body {
+            found.push(node)
+            continue
+        }
+        let parts = view.children(s, node)
+        match view.kind(s, node) {
+            ClosureExpr => found.push(node)
+            SpawnExpr => {
+                if let Some(operand) = parts.get(0) {
+                    pending.push((operand, true))
+                }
+            }
+            SuperviseExpr => {
+                for back in 0..parts.len() {
+                    let at = parts.len() - 1 - back
+                    pending.push((parts[at], at == parts.len() - 1))
+                }
+            }
+            _ => {
+                for back in 0..parts.len() {
+                    pending.push((parts[parts.len() - 1 - back], false))
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The names of the held places a closure reaches, one for each storage root, in the order the
+/// closure first reaches them.
+fn reached(w: inout Walk, closure: NodeId, held: List<Access>) -> List<String> {
+    var roots = List<Int>()
+    var names = List<String>()
+    var pending = [closure]
+    while let Some(node) = pending.pop() {
+        var parts = view.children(w.s, node)
+        match view.kind(w.s, node) {
+            NameExpr => {
+                if let Some(seen) = named(&w, node, []) {
+                    reach(w.places, held, seen, &roots, &names)
+                }
+                parts = []
+            }
+            FieldExpr | IndexExpr => {
+                if let Some(seen) = access(&w, node) {
+                    reach(w.places, held, seen, &roots, &names)
+                    parts = indexes(w.s, node)
+                }
+            }
+            CallExpr => {
+                if let Some(receiver) = view.receiver(w.s, node) {
+                    parts[0] = receiver
+                }
+            }
+            _ => {}
+        }
+        for back in 0..parts.len() {
+            pending.push(parts[parts.len() - 1 - back])
+        }
+    }
+    names
+}
+
+/// The index expressions along a place's path, its root's first.
+fn indexes(s: Syntax, place: NodeId) -> List<NodeId> {
+    var found = List<NodeId>()
+    var at = place
+    loop {
+        let parts = view.children(s, at)
+        match view.kind(s, at) {
+            IndexExpr => {
+                if let Some(index) = parts.get(1) {
+                    found.push(index)
+                }
+            }
+            ParenExpr | FieldExpr => {}
+            _ => break
+        }
+        at = parts.get(0) ?? break
+    }
+    found.reversed()
+}
+
+fn reach(
+    places: Places,
+    held: List<Access>,
+    seen: Access,
+    roots: inout List<Int>,
+    names: inout List<String>,
+) {
+    for taken in held {
+        if storage.overlap(places, taken.place, seen.place) {
+            let root = storage.root_of(places, seen.place)
+            if !roots.contains(root) {
+                roots.push(root)
+                names.push(taken.name)
+            }
+            return
+        }
+    }
+}

@@ -1,0 +1,131 @@
+// Where a typed body keeps its values: the frame each node runs in, the slot a local or a
+// capture reads, and places, interned paths of fields from such a slot.
+
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Body
+import typed.Capture
+import typed.Resolution
+import view
+import view.Syntax
+
+/// The frame each row of a body runs in: the row of the innermost closure or task body around
+/// it, or -1 for the body's own. A closure's own node runs in the frame around it.
+pub fn frames(s: Syntax, body: Body) -> List<Int> {
+    let count = body.closures.len()
+    var found = List<Int>()
+    for _ in 0..count {
+        found.push(-1)
+    }
+    var firsts = List<Int>()
+    var open = List<Int>()
+    for back in 0..count {
+        let row = count - 1 - back
+        while firsts.len() > 0 && firsts[firsts.len() - 1] > row {
+            let _ = firsts.pop()
+            let _ = open.pop()
+        }
+        if let Some(frame) = open.last() {
+            found[row] = frame
+        }
+        if body.closures[row].is_some() {
+            firsts.push(row - framed(s, NodeId(index: body.first + row)))
+            open.push(row)
+        }
+    }
+    found
+}
+
+/// How many nodes before a closure's own run in its frame: all it holds, but a `supervise`
+/// policy runs in the frame around.
+fn framed(s: Syntax, node: NodeId) -> Int {
+    if view.kind(s, node) == SuperviseExpr {
+        return match view.children(s, node).last() {
+            Some(body) => s.tree.size[body.index]
+            None => 0
+        }
+    }
+    s.tree.size[node.index] - 1
+}
+
+/// The frame and slot that a name read at `row` reads, following captures outward; None for a
+/// name that is no local.
+pub fn root(body: Body, frames: List<Int>, row: Int, found: Resolution) -> (Int, Int)? {
+    match found {
+        LocalSlot(slot) => Some((frames[row], slot))
+        CaptureIndex(index) => Some(captured(body, frames, frames[row], index))
+        _ => None
+    }
+}
+
+/// The frame and slot that capture `index` of the closure at row `closure` reads.
+pub fn captured(body: Body, frames: List<Int>, closure: Int, index: Int) -> (Int, Int) {
+    var frame = closure
+    var at = index
+    loop {
+        let row = body.closures.get(frame) ?? panic("a capture outside every closure")
+        let made = row ?? panic("a capture outside every closure")
+        match made.captures.get(at) {
+            Some(CapturesSlot(slot)) => return (frames[frame], slot)
+            Some(CapturesCapture(outer)) => {
+                at = outer
+                frame = frames[frame]
+            }
+            None => panic("a capture its closure does not hold")
+        }
+    }
+}
+
+/// A place's last step: its root, a frame's slot, or a field of the place before it.
+pub enum Step {
+    Root(Int, Int)
+    Field(String)
+}
+
+/// Places by parent and last step, each with its depth below its root.
+pub struct Places {
+    parents: List<Int>
+    steps: List<Step>
+    depths: List<Int>
+    ids: Map<(Int, Step), Int>
+}
+
+pub fn places() -> Places {
+    Places(parents: [], steps: [], depths: [], ids: Map<(Int, Step), Int>())
+}
+
+/// The place `step` below `parent`, or below nothing for a root.
+pub fn intern(places: inout Places, parent: Int, step: Step) -> Int {
+    if let Some(known) = places.ids[(parent, step)] {
+        return known
+    }
+    let id = places.parents.len()
+    places.parents.push(parent)
+    places.steps.push(step)
+    places.depths.push(if parent < 0 { 0 } else { places.depths[parent] + 1 })
+    places.ids[(parent, step)] = id
+    id
+}
+
+/// Whether two places share storage: one is the other or lies inside it.
+pub fn overlap(places: Places, left: Int, right: Int) -> Bool {
+    var deep = left
+    var shallow = right
+    if places.depths[deep] < places.depths[shallow] {
+        (deep, shallow) = (shallow, deep)
+    }
+    while places.depths[deep] > places.depths[shallow] {
+        deep = places.parents[deep]
+    }
+    deep == shallow
+}
+
+/// The root a place lies under.
+pub fn root_of(places: Places, place: Int) -> Int {
+    var at = place
+    while places.parents[at] >= 0 {
+        at = places.parents[at]
+    }
+    at
+}

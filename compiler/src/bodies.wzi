@@ -4,6 +4,7 @@
 import declare.Unit
 import entail
 import escape
+import exclusivity
 import exhaust
 import exhaust.Arm
 import exhaust.Case
@@ -510,6 +511,7 @@ fn finish(c: inout Checker) {
             }
         }
     }
+    c.diagnostics.extend(exclusivity.check(c.s, body))
     c.bodies.push(body)
 }
 

@@ -24,6 +24,7 @@ import resolve
 import resolve.ModuleKey
 import resolve.Program
 import syntax
+import task_escape
 import tree
 import world
 
@@ -441,8 +442,25 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
     for found_in in ordered.diagnostics {
         settled.extend(found_in)
     }
-    let reporting =
-        sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
+    // As stage 0 does: task handles are checked only in a program no earlier pass refused.
+    var escaped = List<List<report.Diagnostic>>()
+    let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
+    for index in 0..d.units.len() {
+        escaped.push(
+            if checking && program.modules[index].not_yet.is_none() {
+                task_escape.check(
+                    program.world,
+                    solved,
+                    d.units[index].syntax,
+                    found.hosts + index,
+                    program.modules[index].bodies,
+                )
+            } else {
+                []
+            },
+        )
+    }
+    let reporting = checking && escaped.all(fn(found_in) { found_in.len() == 0 })
     let effected = effects.check(program.world, d.units, program.modules, reporting)
     var lines = List<String>()
     for index in 0..shown {
@@ -461,6 +479,7 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
             constants.linear(program.world, solved, unit.syntax, checked.bodies),
         )
         diagnostics.extend(checked.diagnostics)
+        diagnostics.extend(escaped[index])
         diagnostics.extend(effected.diagnostics[index])
         var typed = checked.lines
         typed.extend(

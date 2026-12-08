@@ -1,0 +1,651 @@
+// A task handle stays inside the scope that started its task. Every value carries a region, the
+// depth of the innermost `scope` whose tasks it may hold, and a value may not reach a binding
+// declared outside that scope, leave its function, or be the scope's own value; a `Transfer` type
+// holds no handle, so its values carry none. Prior art: the lexical regions of Tofte and Talpin's
+// region inference and Verona's regions, applied to the structured concurrency of Swift's task
+// groups and Kotlin's coroutine scopes, where no child task outlives the scope that owns it.
+
+import report
+import report.Diagnostic
+import storage
+import token.TokenKind
+import traits
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Body
+import typed.Matched
+import typed.Owner
+import typed.Source
+import types.TypeId
+import view
+import view.Syntax
+import world.Trait
+import world.World
+
+/// One step of the walk, on an explicit stack: each expression leaves its region on the value
+/// stack.
+enum Step {
+    Expr(NodeId)
+    Statement(NodeId)
+    Value(Int)
+    /// The largest of this many regions.
+    Join(Int)
+    Discard
+    /// An exchange of the top two regions.
+    Swap
+    /// The top region, kept only when the node's type can hold a handle.
+    Carried(NodeId)
+    /// A pattern bound to the top region, by `var` when marked.
+    Bind(NodeId, Bool)
+    /// A match arm's pattern bound to the scrutinee's region, which stays on top.
+    BindArm(NodeId)
+    /// An assignment of the top region to a target, refused at the second node.
+    Assign(NodeId, NodeId)
+    /// A tuple target's element and the tuple value's element that reaches it.
+    AssignElement(NodeId, NodeId)
+    Call(NodeId, Int)
+    /// A closure, a task's body or a supervised body entered where it is written.
+    Enter(NodeId)
+    /// A `return`, or a `try` when marked, leaving the function or closure.
+    Leave(NodeId, Bool)
+    LeaveScope(NodeId)
+    /// A closure's body left; its value carries what its captures carry.
+    LeaveClosure(Int)
+}
+
+/// A slot's declaration depth and the region of what it may hold.
+struct Slot {
+    declaration: Int
+    region: Int
+}
+
+struct Walk {
+    found: World
+    table: traits.Table
+    bounds: List<Int>
+    s: Syntax
+    body: Body
+    frames: List<Int>
+    depth: Int
+    /// The depth each frame being walked was entered at, the innermost last.
+    entered: List<Int>
+    steps: List<Step>
+    values: List<Int>
+    slots: Map<(Int, Int), Slot>
+    reported: List<Diagnostic>
+}
+
+/// Every task handle in a module's functions and tests that outlives the scope of its task.
+pub fn check(
+    found: World,
+    solved: traits.Solved,
+    s: Syntax,
+    module: Int,
+    bodies: List<Body>,
+) -> List<Diagnostic> {
+    let table = traits.table(solved, Trait.Transfer, module)
+    var reported = List<Diagnostic>()
+    for body in bodies {
+        let bounds = match body.owner {
+            OfFunction(id) => found.fns[id].generics.bounds
+            OfTest(_) => []
+            OfConstant(_) => continue
+        }
+        let block = view.child(s, body.root, Block) ?? continue
+        var w = Walk(
+            found,
+            table,
+            bounds,
+            s,
+            body,
+            frames: storage.frames(s, body),
+            depth: 0,
+            entered: [0],
+            steps: [Discard, Expr(block)],
+            values: [],
+            slots: Map<(Int, Int), Slot>(),
+            reported: [],
+        )
+        run(&w)
+        reported.extend(w.reported)
+    }
+    reported
+}
+
+fn run(w: inout Walk) {
+    while let Some(step) = w.steps.pop() {
+        match step {
+            Expr(node) => expr(&w, node)
+            Statement(node) => statement(&w, node)
+            Value(region) => w.values.push(region)
+            Join(count) => {
+                var region = 0
+                for _ in 0..count {
+                    region = larger(region, pop(&w))
+                }
+                w.values.push(region)
+            }
+            Discard => {
+                let _ = pop(&w)
+            }
+            Swap => {
+                let top = pop(&w)
+                let under = pop(&w)
+                w.values.push(top)
+                w.values.push(under)
+            }
+            Carried(node) => {
+                let region = pop(&w)
+                w
+                    .values
+                    .push(if region > 0 && node_carries(w, node) { region } else { 0 })
+            }
+            Bind(pattern, mutable) => {
+                let region = pop(&w)
+                bind(&w, pattern, mutable, region)
+            }
+            BindArm(pattern) => {
+                let region = pop(&w)
+                w.values.push(region)
+                bind(&w, pattern, false, region)
+            }
+            Assign(target, at) => {
+                let region = pop(&w)
+                assign(&w, target, at, region)
+            }
+            AssignElement(target, value) => {
+                if !pairs(&w, target, value) {
+                    w.steps.push(Assign(target, target))
+                    w.steps.push(Carried(target))
+                    w.steps.push(Expr(value))
+                }
+            }
+            Call(node, count) => call(&w, node, count)
+            Enter(node) => enter(&w, node)
+            Leave(node, tried) => {
+                let region = pop(&w)
+                let entered = w.entered.last() ?? 0
+                if region > entered {
+                    let message = if tried {
+                        "this `try` can return a task handle past the scope that started its task"
+                    } else {
+                        "this returns a task handle past the scope that started its task"
+                    }
+                    escape(&w, node, message)
+                }
+                w.values.push(if tried { region } else { 0 })
+            }
+            LeaveScope(node) => {
+                w.depth -= 1
+                let region = pop(&w)
+                if region > w.depth {
+                    let message =
+                        "the value of this `scope` holds a handle to a task it started"
+                    escape(&w, node, message)
+                }
+                w.values.push(if region < w.depth { region } else { w.depth })
+            }
+            LeaveClosure(region) => {
+                let _ = pop(&w)
+                let _ = w.entered.pop()
+                w.values.push(region)
+            }
+        }
+    }
+}
+
+fn pop(w: inout Walk) -> Int {
+    w.values.pop() ?? panic("a region the walk did not push")
+}
+
+fn larger(left: Int, right: Int) -> Int {
+    if left > right { left } else { right }
+}
+
+fn expr(w: inout Walk, node: NodeId) {
+    let parts = view.children(w.s, node)
+    match view.kind(w.s, node) {
+        ParenExpr => match parts.get(0) {
+            Some(inner) => w.steps.push(Expr(inner))
+            None => w.values.push(0)
+        }
+        NameExpr => w.values.push(name_region(w, node))
+        LiteralExpr | HoleExpr | BreakStmt | ContinueStmt => w.values.push(0)
+        StringExpr | RejectedStringExpr => joined(&w, node, holes(w.s, parts))
+        MapExpr => {
+            var sides = List<NodeId>()
+            for entry in parts {
+                sides.extend(view.children(w.s, entry))
+            }
+            joined(&w, node, sides)
+        }
+        TupleExpr |
+            ListExpr |
+            UnaryExpr |
+            BinaryExpr |
+            RangeExpr |
+            FieldExpr |
+            IndexExpr => joined(&w, node, parts)
+        CallExpr => call_steps(&w, node)
+        IfExpr => if_steps(&w, node, parts)
+        MatchExpr => match_steps(&w, node, parts)
+        Block => block(&w, node, parts)
+        ClosureExpr => enter(&w, node)
+        SpawnExpr => {
+            w.steps.push(Value(w.depth))
+            w.steps.push(Discard)
+            w.steps.push(Enter(node))
+        }
+        SuperviseExpr => {
+            w.steps.push(Value(0))
+            w.steps.push(Discard)
+            w.steps.push(Enter(node))
+            if parts.len() == 2 {
+                w.steps.push(Discard)
+                w.steps.push(Expr(parts[0]))
+            }
+        }
+        ScopeExpr => {
+            w.depth += 1
+            w.steps.push(LeaveScope(node))
+            push_or_nothing(&w, parts.get(0))
+        }
+        ReturnStmt => {
+            w.steps.push(Leave(node, false))
+            push_or_nothing(&w, parts.get(0))
+        }
+        TryExpr => {
+            w.steps.push(Carried(node))
+            w.steps.push(Leave(node, true))
+            push_or_nothing(&w, parts.get(0))
+        }
+        _ => {
+            w.values.push(0)
+            for back in 0..parts.len() {
+                let part = parts[parts.len() - 1 - back]
+                if view.is_expression(view.kind(w.s, part)) {
+                    w.steps.push(Discard)
+                    w.steps.push(Expr(part))
+                }
+            }
+        }
+    }
+}
+
+/// The expression, or a region of nothing where none is written.
+fn push_or_nothing(w: inout Walk, node: NodeId?) {
+    match node {
+        Some(found) => w.steps.push(Expr(found))
+        None => w.steps.push(Value(0))
+    }
+}
+
+/// The expressions of a string's holes.
+fn holes(s: Syntax, parts: List<NodeId>) -> List<NodeId> {
+    var found = List<NodeId>()
+    for part in parts {
+        for inner in view.children(s, part) {
+            if view.is_expression(view.kind(s, inner)) {
+                found.push(inner)
+                break
+            }
+        }
+    }
+    found
+}
+
+/// `parts` in order, their regions joined and kept as `node`'s type allows.
+fn joined(w: inout Walk, node: NodeId, parts: List<NodeId>) {
+    w.steps.push(Carried(node))
+    w.steps.push(Join(parts.len()))
+    for back in 0..parts.len() {
+        w.steps.push(Expr(parts[parts.len() - 1 - back]))
+    }
+}
+
+/// The callee, or a dot call's receiver, then each argument, joined into the call's region.
+fn call_steps(w: inout Walk, node: NodeId) {
+    let args = view.arguments(w.s, node)
+    w.steps.push(Carried(node))
+    w.steps.push(Call(node, args.len() + 1))
+    for back in 0..args.len() {
+        w.steps.push(Expr(args[args.len() - 1 - back].value))
+    }
+    let first = match view.receiver(w.s, node) {
+        Some(receiver) => Some(receiver)
+        None => view.children(w.s, node).get(0)
+    }
+    push_or_nothing(&w, first)
+}
+
+/// A call whose region holds a handle may not lend an `inout` place declared outside that
+/// region's scope, which would keep the handle past it.
+fn call(w: inout Walk, node: NodeId, count: Int) {
+    var region = 0
+    for _ in 0..count {
+        region = larger(region, pop(&w))
+    }
+    w.values.push(region)
+    if region == 0 {
+        return
+    }
+    let row = typed.row(w.body, node) ?? return
+    let made = w.body.calls[row] ?? return
+    let args = view.arguments(w.s, node)
+    for given in made.inouts {
+        let source = match made.sources.get(given.param) {
+            Some(FromReceiver) => view.receiver(w.s, node)
+            Some(Given(at)) => args.get(at).map(fn(arg) { arg.value })
+            _ => None
+        }
+        let place = source ?? continue
+        if let Some((key, name)) = place_root(w, place) {
+            if region > slot(w, key).declaration && carries(w, given.ty) {
+                outlives(&w, node, name)
+                return
+            }
+        }
+    }
+}
+
+/// An `if`, or an `if let` read as a match of its pattern and a wildcard.
+fn if_steps(w: inout Walk, node: NodeId, parts: List<NodeId>) {
+    let condition = parts.get(0) ?? return w.values.push(0)
+    let then_branch = parts.get(1) ?? return w.values.push(0)
+    let otherwise = parts.get(2)
+    w.steps.push(Carried(node))
+    w.steps.push(Join(2))
+    if view.kind(w.s, condition) != LetCondition {
+        push_or_nothing(&w, otherwise)
+        w.steps.push(Expr(then_branch))
+        w.steps.push(Discard)
+        w.steps.push(Expr(condition))
+        return
+    }
+    let sides = view.children(w.s, condition)
+    w.steps.push(Discard)
+    w.steps.push(Swap)
+    push_or_nothing(&w, otherwise)
+    w.steps.push(Swap)
+    w.steps.push(Expr(then_branch))
+    w.steps.push(BindArm(sides.get(0) ?? condition))
+    push_or_nothing(&w, sides.get(1))
+}
+
+/// A match: each arm binds the scrutinee's region and gives its body's; the arms join.
+fn match_steps(w: inout Walk, node: NodeId, parts: List<NodeId>) {
+    let arms = view.children_of(w.s, node, MatchArm)
+    w.steps.push(Carried(node))
+    w.steps.push(Join(arms.len()))
+    w.steps.push(Discard)
+    for back in 0..arms.len() {
+        let sides = view.children(w.s, arms[arms.len() - 1 - back])
+        w.steps.push(Swap)
+        push_or_nothing(&w, sides.get(sides.len() - 1))
+        if let Some(guard) = view.child(w.s, arms[arms.len() - 1 - back], MatchGuard) {
+            w.steps.push(Discard)
+            push_or_nothing(&w, view.children(w.s, guard).get(0))
+        }
+        if let Some(pattern) = sides.get(0) {
+            w.steps.push(BindArm(pattern))
+        }
+    }
+    push_or_nothing(&w, parts.get(0))
+}
+
+/// A block's statements in order, then its tail's region, or none.
+fn block(w: inout Walk, node: NodeId, statements: List<NodeId>) {
+    w.steps.push(Carried(node))
+    var count = statements.len()
+    let tail = match statements.last() {
+        Some(last) => tail_of(w.s, last)
+        None => None
+    }
+    match tail {
+        Some(tail) => {
+            w.steps.push(Expr(tail))
+            count -= 1
+        }
+        None => w.steps.push(Value(0))
+    }
+    for back in 0..count {
+        w.steps.push(Statement(statements[count - 1 - back]))
+    }
+}
+
+/// The expression a block's last statement gives as the block's value.
+fn tail_of(s: Syntax, statement: NodeId) -> NodeId? {
+    match view.kind(s, statement) {
+        ExprStmt => view.children(s, statement).get(0)
+        BreakStmt | ContinueStmt | ReturnStmt => Some(statement)
+        _ => None
+    }
+}
+
+fn statement(w: inout Walk, node: NodeId) {
+    let parts = view.children(w.s, node)
+    match view.kind(w.s, node) {
+        LetStmt => {
+            let pattern = parts.get(0) ?? return
+            w.steps.push(Bind(pattern, view.has_token(w.s, node, Var)))
+            push_or_nothing(&w, parts.get(parts.len() - 1))
+        }
+        AssignStmt => {
+            let target = parts.get(0) ?? return
+            let value = parts.get(1) ?? return
+            w.steps.push(Discard)
+            w.steps.push(Expr(target))
+            if !pairs(&w, target, value) {
+                w.steps.push(Assign(target, node))
+                w.steps.push(Expr(value))
+            }
+        }
+        ExprStmt => {
+            w.steps.push(Discard)
+            push_or_nothing(&w, parts.get(0))
+        }
+        BreakStmt | ContinueStmt | ReturnStmt => {
+            w.steps.push(Discard)
+            w.steps.push(Expr(node))
+        }
+        ForStmt => {
+            let pattern = parts.get(0) ?? return
+            w.steps.push(Discard)
+            push_or_nothing(&w, parts.get(2))
+            w.steps.push(Bind(pattern, false))
+            push_or_nothing(&w, parts.get(1))
+        }
+        WhileStmt => {
+            let condition = parts.get(0) ?? return
+            w.steps.push(Discard)
+            if view.kind(w.s, condition) == LetCondition {
+                let sides = view.children(w.s, condition)
+                w.steps.push(Join(2))
+                w.steps.push(Discard)
+                w.steps.push(Swap)
+                w.steps.push(Value(0))
+                w.steps.push(Swap)
+                push_or_nothing(&w, parts.get(1))
+                w.steps.push(BindArm(sides.get(0) ?? condition))
+                push_or_nothing(&w, sides.get(1))
+                return
+            }
+            push_or_nothing(&w, parts.get(1))
+            w.steps.push(Discard)
+            w.steps.push(Expr(condition))
+        }
+        LoopStmt => {
+            w.steps.push(Discard)
+            push_or_nothing(&w, view.child(w.s, node, Block))
+        }
+        AssertStmt => {
+            if let Some(message) = parts.get(1) {
+                w.steps.push(Discard)
+                w.steps.push(Expr(message))
+            }
+            w.steps.push(Discard)
+            push_or_nothing(&w, parts.get(0))
+        }
+        _ => {}
+    }
+}
+
+/// Whether `target` and `value` are tuples of one length, whose elements are now assigned in
+/// pairs.
+fn pairs(w: inout Walk, target: NodeId, value: NodeId) -> Bool {
+    if view.kind(w.s, target) != TupleExpr || view.kind(w.s, value) != TupleExpr {
+        return false
+    }
+    let targets = view.children(w.s, target)
+    let values = view.children(w.s, value)
+    if targets.len() != values.len() {
+        return false
+    }
+    for back in 0..targets.len() {
+        let at = targets.len() - 1 - back
+        w.steps.push(AssignElement(targets[at], values[at]))
+    }
+    true
+}
+
+/// A region stored into `target`: refused at `at` when the binding it names was declared outside
+/// the region's scope.
+fn assign(w: inout Walk, target: NodeId, at: NodeId, region: Int) {
+    if view.kind(w.s, target) == TupleExpr {
+        let targets = view.children(w.s, target)
+        for back in 0..targets.len() {
+            let element = targets[targets.len() - 1 - back]
+            w.steps.push(Assign(element, element))
+            w.steps.push(Carried(element))
+            w.steps.push(Value(region))
+        }
+        return
+    }
+    if let Some((key, name)) = place_root(w, target) {
+        if region > slot(w, key).declaration {
+            outlives(&w, at, name)
+        }
+    }
+}
+
+/// A closure, a task's body or a supervised body: its value carries what its captures carry,
+/// and its body is walked in a frame of its own, each parameter able to hold a handle of the
+/// scope it is written in.
+fn enter(w: inout Walk, node: NodeId) {
+    let row = typed.row(w.body, node) ?? return w.values.push(0)
+    let made = w.body.closures[row] ?? return w.values.push(0)
+    var region = 0
+    for at in 0..made.captures.len() {
+        let key = storage.captured(w.body, w.frames, row, at)
+        region = larger(region, slot(w, key).region)
+    }
+    w.entered.push(w.depth)
+    let parts = view.children(w.s, node)
+    let body = match view.kind(w.s, node) {
+        SpawnExpr => parts.get(0)
+        SuperviseExpr => parts.last()
+        _ => view.child(w.s, node, Block)
+    }
+    if let Some(list) = view.child(w.s, node, ParamList) {
+        for param in view.children_of(w.s, list, Param) {
+            if let Some(pattern) = view.children(w.s, param).get(0) {
+                let carried = if pattern_carries(w, pattern) { w.depth } else { 0 }
+                bind(&w, pattern, false, carried)
+            }
+        }
+    }
+    w.steps.push(LeaveClosure(region))
+    push_or_nothing(&w, body)
+}
+
+/// Each binding of a pattern takes the region bound to it where its type can hold a handle; a
+/// `var` may hold any handle of the scope it is declared in.
+fn bind(w: inout Walk, pattern: NodeId, mutable: Bool, region: Int) {
+    var pending = [pattern]
+    while let Some(node) = pending.pop() {
+        pending.extend(view.children(w.s, node))
+        let row = typed.row(w.body, node) ?? continue
+        if let Some(BindsSlot(at)) = w.body.matched[row] {
+            let held = if mutable {
+                if pattern_carries(w, node) { w.depth } else { 0 }
+            } else if region > 0 && pattern_carries(w, node) {
+                region
+            } else {
+                0
+            }
+            w.slots[(w.frames[row], at)] = Slot(declaration: w.depth, region: held)
+        }
+    }
+}
+
+/// The slot a place's path starts from, and the name written there.
+fn place_root(w: Walk, place: NodeId) -> ((Int, Int), String)? {
+    var at = place
+    loop {
+        match view.kind(w.s, at) {
+            ParenExpr | FieldExpr | IndexExpr => {
+                at = view.children(w.s, at).get(0) ?? return None
+            }
+            NameExpr => {
+                let row = typed.row(w.body, at) ?? return None
+                let found = w.body.names[row] ?? return None
+                let key = storage.root(w.body, w.frames, row, found) ?? return None
+                let word = view.words(w.s, at).get(0) ?? return None
+                return Some((key, word.text))
+            }
+            _ => return None
+        }
+    }
+}
+
+fn name_region(w: Walk, node: NodeId) -> Int {
+    let row = typed.row(w.body, node) ?? return 0
+    let found = w.body.names[row] ?? return 0
+    match storage.root(w.body, w.frames, row, found) {
+        Some(key) => slot(w, key).region
+        None => 0
+    }
+}
+
+fn slot(w: Walk, key: (Int, Int)) -> Slot {
+    w.slots[key] ?? Slot(declaration: 0, region: 0)
+}
+
+/// Whether a value of `ty` can hold a task handle: its type is not `Transfer`.
+fn carries(w: Walk, ty: TypeId) -> Bool {
+    !traits.holds(w.found, w.table, ty, w.bounds)
+}
+
+/// Whether an expression's value can hold a handle; a node with no type may.
+fn node_carries(w: Walk, node: NodeId) -> Bool {
+    let row = typed.row(w.body, node) ?? return true
+    match w.body.types[row] {
+        Some(ty) => carries(w, ty)
+        None => true
+    }
+}
+
+fn pattern_carries(w: Walk, pattern: NodeId) -> Bool {
+    node_carries(w, pattern)
+}
+
+fn outlives(w: inout Walk, node: NodeId, name: String) {
+    let message =
+        "`{name}` outlives the scope that started this task, so it cannot hold its handle"
+    escape(&w, node, message)
+}
+
+fn escape(w: inout Walk, node: NodeId, message: String) {
+    let found = report.error(
+        "task-escapes-scope",
+        view.start(w.s, node),
+        view.end(w.s, node),
+        message,
+    )
+    let fix = report.suggest(
+        "join the task inside the scope and keep its value instead",
+        [],
+    )
+    w.reported.push(report.with_fix(found, fix))
+}
