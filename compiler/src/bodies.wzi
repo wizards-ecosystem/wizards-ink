@@ -46,6 +46,13 @@ pub struct Typed {
     node: NodeId?
 }
 
+/// The bodies of a program and the world they were typed in, whose type table every type id in
+/// them indexes.
+pub struct Program {
+    world: World
+    modules: List<Checked>
+}
+
 /// A module's typed nodes as the dump writes them and its bodies' diagnostics, or the first
 /// construct not typed yet.
 pub struct Checked {
@@ -207,7 +214,7 @@ pub fn check_program(
     units: List<Unit>,
     shown: Int,
     solved: traits.Solved,
-) -> List<Checked> {
+) -> Program {
     let catalog = catalog(found)
     let known = entail.known(found, solved)
     var declared = Definitions(
@@ -231,7 +238,7 @@ pub fn check_program(
             nonescaping[at] = escape.nonescaping(unit.syntax, body, names)
         }
     }
-    let first = units.get(0) ?? return []
+    let first = units.get(0) ?? return Program(world: found, modules: [])
     var world = found
     let returns = world.types.unit()
     var c = Checker(
@@ -277,7 +284,7 @@ pub fn check_program(
         enter(&c, units[index], hosts + index)
         checked.push(check_module(&c, units[index], declared))
     }
-    checked
+    Program(world: c.world, modules: checked)
 }
 
 /// Starts a module: its syntax, its imports' names, its variants in reach, and nothing written.
@@ -691,7 +698,7 @@ fn constant(c: inout Checker, node: NodeId, name: String) {
     let id = c.catalog.consts[(c.module, name)] ?? return
     begin(&c, typed.Owner.OfConstant(id), node, [], c.world.types.unit())
     let annotation = c.world.consts[id].annotation
-    let ty = match value_of(c, node) {
+    let ty = match view.constant_value(c.s, node) {
         Some(value) => infer_expr(&c, value, annotation)
         None => {
             let failed = c.world.types.failed()
@@ -759,21 +766,6 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
     }
     let _ = infer_expr(&c, body, Some(unit))
     finish(&c)
-}
-
-/// A constant's value: the first expression after its `=`; stage 0 types a missing one over the item.
-fn value_of(c: Checker, node: NodeId) -> NodeId? {
-    let tokens = view.tokens_of(c.s, node)
-    let eq =
-        tokens.filter(fn(token) { c.s.tokens.kinds[token] == Eq }).get(0) ?? return None
-    let after = c.s.tokens.starts[eq + 1]
-    for child in view.children(c.s, node) {
-        let kind = view.kind(c.s, child)
-        if view.start(c.s, child) >= after && view.is_expression(kind) {
-            return Some(child)
-        }
-    }
-    None
 }
 
 fn fresh(c: inout Checker) -> TypeId {

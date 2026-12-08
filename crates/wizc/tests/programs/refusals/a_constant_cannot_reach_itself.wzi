@@ -1,0 +1,10 @@
+// check-fail
+let alone = 3
+let doubled = alone * 2
+let total = doubled + alone
+
+let first = second + 1 //~ ERROR const-cycle
+let second = first * total
+
+fn main() {
+}

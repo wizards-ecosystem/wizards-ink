@@ -124,10 +124,20 @@ pub fn signatures(modules: &[ModuleData]) -> Result<String, CompilerError> {
 
 /// Each program module's checked bodies: the type of every expression and pattern by span, each
 /// written as diagnostics write it with the type parameters of the innermost function around it,
-/// sorted with repeats removed, then every diagnostic the check shows for the module.
+/// sorted with repeats removed, then each constant's place in the evaluation order among the
+/// program's constants, the entry's ABI in the entry module, and every diagnostic the check shows
+/// for the module.
 pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerError> {
     let checked = crate::project::check_modules(modules, entry)?;
     let world = checked.world();
+    let program_order = checked.const_order().iter().filter(|id| {
+        let module = world.const_info(**id).module.0 as usize - world::std_modules();
+        !modules[module].is_standard()
+    });
+    let mut places = vec![None; world.consts.len()];
+    for (place, id) in program_order.enumerate() {
+        places[id.0 as usize] = Some(place);
+    }
     let mut text = String::new();
     for (index, module) in modules.iter().enumerate() {
         if module.is_standard() {
@@ -204,6 +214,22 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
         typed.dedup();
         for (start, end, kind, ty) in typed {
             line(&mut text, format_args!("{kind} {start} {end} {ty}"));
+        }
+        for (info, place) in world.consts.iter().zip(&places) {
+            if info.module == id
+                && let Some(place) = place
+            {
+                line(&mut text, format_args!("order {} {place}", info.name));
+            }
+        }
+        if index == entry
+            && let Some(main) = checked.main_entry()
+        {
+            let abi = match main.abi {
+                check::MainAbi::Ambient => "ambient",
+                check::MainAbi::RootCaps => "caps",
+            };
+            line(&mut text, format_args!("main {abi}"));
         }
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.extend(tables.diagnostics.iter().cloned());

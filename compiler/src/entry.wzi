@@ -1,0 +1,114 @@
+// The program's entry: the entry module's one `fn main`, held to the four entry signatures, and the
+// ABI a launch calls it by.
+
+import bodies.Owned
+import declare.Unit
+import report
+import report.Diagnostic
+import resolve.ModuleKey
+import traits
+import types.Type
+import types.TypeId
+import world
+import world.MainAbi
+import world.MainEntry
+import world.Param
+import world.Passing
+import world.World
+
+/// The unit `main` is looked for in: the first of the program's own `count` modules named `main`,
+/// else the first.
+pub fn module_of(units: List<Unit>, count: Int) -> Int {
+    for index in 0..count {
+        if units[index].key == ModuleKey(package: "", name: "main") {
+            return index
+        }
+    }
+    0
+}
+
+/// Sets `found.main` to `module`'s `fn main` and the ABI it takes, or reports why it cannot be the
+/// entry; a program with no `main` is a library.
+pub fn validate(
+    found: inout World,
+    owned: Owned,
+    solved: traits.Solved,
+    module: Int,
+) -> List<Diagnostic> {
+    found.main = None
+    var mains = List<Int>()
+    for id in 0..found.fns.len() {
+        if found.fns[id].module == module && found.fns[id].name == "main" {
+            mains.push(id)
+        }
+    }
+    if let Some(second) = mains.get(1) {
+        return [refusal(found, second, one_entry)]
+    }
+    let id = mains.get(0) ?? return []
+    let declared = found.fns[id]
+    let result = declared.signature.result
+    let returns = is_entry_result(found, owned, solved, module, result)
+    match abi(found, owned, declared.signature.params) {
+        Some(abi) if returns && declared.generics.names.len() == 0 => {
+            found.main = Some(MainEntry(function: id, abi))
+            []
+        }
+        _ => [refusal(found, id, entry_signatures)]
+    }
+}
+
+let one_entry = "`main` is the entry point, so a program has exactly one"
+
+let entry_signatures =
+    "`main` takes no parameters or one by-value `Caps`, and returns `()` or `Result<(), E>` where `E: Show`"
+
+fn refusal(found: World, id: Int, message: String) -> Diagnostic {
+    report.error("main-signature", found.fns[id].start, found.fns[id].end, message)
+}
+
+/// Nothing, or the root capability by value with no default.
+fn abi(found: World, owned: Owned, params: List<Param>) -> MainAbi? {
+    if params.len() == 0 {
+        return Some(Ambient)
+    }
+    let root = params[0]
+    let caps = match found.types.kind(root.ty) {
+        Nominal(def, args) => def == owned.caps && args.count == 0
+        _ => false
+    }
+    if params.len() == 1 && root.passing == ByValue && !root.default && caps {
+        Some(RootCaps)
+    } else {
+        None
+    }
+}
+
+/// `()`, or `Result<(), E>` with `E: Show` as the entry module sees it.
+fn is_entry_result(
+    found: World,
+    owned: Owned,
+    solved: traits.Solved,
+    module: Int,
+    result: TypeId,
+) -> Bool {
+    if found.types.is_unit(result) {
+        return true
+    }
+    match found.types.kind(result) {
+        Nominal(def, args) if def == owned.result && args.count == 2 => {
+            let parts = found.types.items(args)
+            let show = traits.table(solved, world.Trait.Show, module)
+            found.types.is_unit(parts[0]) && traits.holds(found, show, parts[1], [])
+        }
+        _ => false
+    }
+}
+
+/// The entry as the body dump writes it.
+pub fn line(main: MainEntry) -> String {
+    match main.abi {
+        Ambient => "main ambient"
+        RootCaps => "main caps"
+    }
+}

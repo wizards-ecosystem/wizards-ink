@@ -119,6 +119,20 @@ pub fn first_word(s: Syntax, node: NodeId) -> Word? {
     None
 }
 
+/// A constant's value: the first expression after its `=`.
+pub fn constant_value(s: Syntax, node: NodeId) -> NodeId? {
+    let eq =
+        tokens_of(s, node).filter(fn(token) { s.tokens.kinds[token] == Eq }).get(0)
+            ?? return None
+    let after = s.tokens.starts[eq + 1]
+    for child in children(s, node) {
+        if start(s, child) >= after && is_expression(kind(s, child)) {
+            return Some(child)
+        }
+    }
+    None
+}
+
 /// Whether a node is an expression; a tree the parser could not read stands in for one.
 pub fn is_expression(kind: NodeKind) -> Bool {
     match kind {

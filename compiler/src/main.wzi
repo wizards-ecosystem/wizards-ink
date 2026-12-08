@@ -4,9 +4,11 @@ import std.env
 import std.fs
 import std.io
 import bodies
+import constants
 import declare
 import declare.Unit
 import dump
+import entry
 import format
 import format_check
 import format_check.Reading
@@ -429,16 +431,42 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
         Ok(owned) => owned
         Err(why) => return ["defect {why}"]
     }
-    let program = bodies.check_program(found, owned, d.units, shown, d.declared.solved)
+    let ordered = constants.order(found, d.units)
+    let solved = d.declared.solved
+    var program = bodies.check_program(found, owned, d.units, shown, solved)
+    let entry_unit = entry.module_of(d.units, shown)
+    let refused = entry.validate(&program.world, owned, solved, found.hosts + entry_unit)
     var lines = List<String>()
     for index in 0..shown {
-        let checked = program[index]
+        let checked = program.modules[index]
         if let Some(what) = checked.not_yet {
             return ["not-yet {what}"]
         }
+        let unit = d.units[index]
+        let module = found.hosts + index
         var diagnostics = declaration_diagnostics(d, index)
+        diagnostics.extend(ordered.diagnostics[index])
+        diagnostics.extend(
+            constants.linear(program.world, solved, unit.syntax, checked.bodies),
+        )
         diagnostics.extend(checked.diagnostics)
-        lines.extend(dump.bodies(d.units[index].name, checked.lines, diagnostics))
+        var typed = checked.lines
+        typed.extend(
+            constants.lines(
+                program.world,
+                ordered.order,
+                module,
+                found.hosts,
+                found.hosts + shown,
+            ),
+        )
+        if index == entry_unit {
+            diagnostics.extend(refused)
+            if let Some(entered) = program.world.main {
+                typed.push(entry.line(entered))
+            }
+        }
+        lines.extend(dump.bodies(unit.name, typed, diagnostics))
     }
     lines
 }

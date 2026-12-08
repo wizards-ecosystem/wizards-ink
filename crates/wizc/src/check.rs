@@ -132,6 +132,11 @@ impl Checked {
             .is_some_and(|plan| plan.contains(module, body, read, slot))
     }
 
+    /// Every constant after those its initialiser reads.
+    pub(crate) fn const_order(&self) -> &[ConstId] {
+        &self.const_graph.order
+    }
+
     pub(super) fn const_plan(
         &self,
         target: ConstId,

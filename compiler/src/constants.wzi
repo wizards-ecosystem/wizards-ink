@@ -1,0 +1,319 @@
+// The constants' dependency graph and the order lowering forces them in. The graph is read from
+// each initialiser's syntax, in the forms a constant may hold, because typing a constant reads the
+// types of those it depends on: the order comes before the typed bodies, and only the `Copy`
+// check reads them.
+
+import declare.Unit
+import outline.ItemKind
+import report
+import report.Diagnostic
+import token.TokenKind
+import traits
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Owner
+import view
+import view.Syntax
+import world
+import world.World
+
+/// The constants each constant's initialiser reads, in the order it reads them, and every constant
+/// after those it reads, as a depth-first search from each constant in declaration order finishes
+/// them; a cycle leaves the constant it was entered by last.
+pub struct Order {
+    reads: List<List<Int>>
+    order: List<Int>
+}
+
+/// The order, and each unit's `const-cycle` diagnostics.
+pub struct Ordered {
+    order: Order
+    diagnostics: List<List<Diagnostic>>
+}
+
+enum Visit {
+    Unvisited
+    Visiting
+    Finished
+}
+
+/// A constant on the search's path and the index of the next constant it reads.
+struct Frame {
+    constant: Int
+    next: Int
+}
+
+/// The graph of every constant of `units`, each unit module `found.hosts` plus its index, and a
+/// `const-cycle` for each constant a read leads back to while it is on the search's path.
+pub fn order(found: World, units: List<Unit>) -> Ordered {
+    var ids = Map<(Int, String), Int>()
+    for at in 0..found.consts.len() {
+        ids[(found.consts[at].module, found.consts[at].name)] = at
+    }
+    var reads = found.consts.map(fn(_) { List<Int>() })
+    for index in 0..units.len() {
+        let module = found.hosts + index
+        let s = units[index].syntax
+        let items = units[index].outline.items
+        for at in 0..items.nodes.len() {
+            if items.kinds[at] != ValueDecl {
+                continue
+            }
+            let id = ids[(module, items.names[at])] ?? continue
+            if found.consts[id].start != items.starts[at] {
+                continue
+            }
+            if let Some(value) = view.constant_value(s, items.nodes[at]) {
+                reads[id] = read_by(found, ids, s, module, value)
+            }
+        }
+    }
+    var state = reads.map(fn(_) { Unvisited })
+    var cyclic = reads.map(fn(_) { false })
+    var finished = List<Int>()
+    for start in 0..reads.len() {
+        if state[start] != Unvisited {
+            continue
+        }
+        state[start] = Visiting
+        var path = [Frame(constant: start, next: 0)]
+        while path.len() > 0 {
+            let top = path[path.len() - 1]
+            if let Some(read) = reads[top.constant].get(top.next) {
+                path[path.len() - 1].next += 1
+                match state[read] {
+                    Unvisited => {
+                        state[read] = Visiting
+                        path.push(Frame(constant: read, next: 0))
+                    }
+                    Visiting => {
+                        cyclic[read] = true
+                    }
+                    Finished => {}
+                }
+                continue
+            }
+            let _ = path.pop()
+            state[top.constant] = Finished
+            finished.push(top.constant)
+        }
+    }
+    var diagnostics = units.map(fn(_) { List<Diagnostic>() })
+    for id in 0..cyclic.len() {
+        let info = found.consts[id]
+        let unit = info.module - found.hosts
+        if cyclic[id] && unit >= 0 && unit < diagnostics.len() {
+            diagnostics[unit].push(
+                report.error(
+                    "const-cycle",
+                    info.start,
+                    info.end,
+                    "`{info.name}` depends on itself through other constants",
+                ),
+            )
+        }
+    }
+    Ordered(order: Order(reads, order: finished), diagnostics)
+}
+
+/// The constants an initialiser reads, in source order: a name of its module's constant, or a
+/// constant of a module an import binds read through that import's name, followed through the
+/// operators, collections, calls, fields and interpolations stage 0's graph follows.
+fn read_by(
+    found: World,
+    ids: Map<(Int, String), Int>,
+    s: Syntax,
+    module: Int,
+    value: NodeId,
+) -> List<Int> {
+    var reads = List<Int>()
+    var pending = [value]
+    while let Some(node) = pending.pop() {
+        match view.kind(s, node) {
+            NameExpr => {
+                if let Some(word) = view.words(s, node).get(0) {
+                    if let Some(id) = ids[(module, word.text)] {
+                        reads.push(id)
+                    }
+                }
+            }
+            ParenExpr | TupleExpr | ListExpr | RangeExpr | BinaryExpr => {
+                pending.extend(expressions(s, node).reversed())
+            }
+            UnaryExpr => {
+                if view.has_token(s, node, Bang) || view.has_token(s, node, Tilde)
+                    || view.has_token(s, node, Minus) {
+                    pending.extend(expressions(s, node).reversed())
+                }
+            }
+            MapExpr => {
+                var parts = List<NodeId>()
+                for entry in view.children_of(s, node, MapEntry) {
+                    parts.extend(expressions(s, entry))
+                }
+                pending.extend(parts.reversed())
+            }
+            StringExpr => {
+                var holes = List<NodeId>()
+                for hole in view.children(s, node) {
+                    let kind = view.kind(s, hole)
+                    if kind == StringHole || kind == RejectedStringHole {
+                        if let Some(inside) = expressions(s, hole).get(0) {
+                            holes.push(inside)
+                        }
+                    }
+                }
+                pending.extend(holes.reversed())
+            }
+            CallExpr => {
+                let callee = expressions(s, node).get(0) ?? continue
+                var head: NodeId? = Some(callee)
+                if view.kind(s, callee) == FieldExpr {
+                    if view.words(s, callee).len() == 0 {
+                        continue
+                    }
+                    head = expressions(s, callee).get(0)
+                }
+                pending.extend(arguments(s, node).reversed())
+                if let Some(first) = head {
+                    pending.push(first)
+                }
+            }
+            FieldExpr => {
+                let member = view.words(s, node).get(0) ?? continue
+                let base = expressions(s, node).get(0) ?? continue
+                match imported(found, ids, s, module, base, member.text) {
+                    Some(id) if !view.has_token(s, node, QuestionDot) => reads.push(id)
+                    _ => pending.push(base)
+                }
+            }
+            _ => {}
+        }
+    }
+    reads
+}
+
+fn expressions(s: Syntax, node: NodeId) -> List<NodeId> {
+    view.children(s, node).filter(fn(child) { view.is_expression(view.kind(s, child)) })
+}
+
+/// A call's argument values in the order they are evaluated: a struct update's base first.
+fn arguments(s: Syntax, call: NodeId) -> List<NodeId> {
+    let list = view.child(s, call, ArgList) ?? return []
+    let args = view.children_of(s, list, Arg)
+    var order = List<Int>()
+    for at in 0..args.len() {
+        order.push(at)
+    }
+    let bases = order.filter(fn(at) { view.has_token(s, args[at], DotDot) })
+    if let Some(moved) = bases.get(0) {
+        if moved > 0 {
+            order = [moved]
+            for at in 0..args.len() {
+                if at != moved {
+                    order.push(at)
+                }
+            }
+        }
+    }
+    var values = List<NodeId>()
+    for at in order {
+        let holder = view.child(s, args[at], RefExpr) ?? args[at]
+        if let Some(value) = expressions(s, holder).get(0) {
+            values.push(value)
+        }
+    }
+    values
+}
+
+/// The constant `member` names in the module that `base`, a name, binds by import.
+fn imported(
+    found: World,
+    ids: Map<(Int, String), Int>,
+    s: Syntax,
+    module: Int,
+    base: NodeId,
+    member: String,
+) -> Int? {
+    if view.kind(s, base) != NameExpr {
+        return None
+    }
+    let word = view.words(s, base).get(0) ?? return None
+    let target = found.modules[module].imports[word.text] ?? return None
+    ids[(target, member)]
+}
+
+/// A `linear-constant` for each constant typed in `checked` whose value lacks `Copy`: a
+/// module-level binding lives for the whole run and may be read any number of times.
+pub fn linear(
+    found: World,
+    solved: traits.Solved,
+    s: Syntax,
+    checked: List<typed.Body>,
+) -> List<Diagnostic> {
+    var refused = List<Diagnostic>()
+    for body in checked {
+        let id = match body.owner {
+            OfConstant(id) => id
+            _ => continue
+        }
+        let info = found.consts[id]
+        let ty = match info.annotation {
+            Some(written) => written
+            None => {
+                let value = view.constant_value(s, body.root) ?? continue
+                let at = typed.row(body, value) ?? continue
+                body.types[at] ?? continue
+            }
+        }
+        let copy = traits.table(solved, world.Trait.Copy, info.module)
+        if !traits.holds(found, copy, ty, []) {
+            refused.push(
+                report.with_fix(
+                    report.error(
+                        "linear-constant",
+                        info.start,
+                        info.end,
+                        "`{info.name}` is a module-level binding, so its value must have `Copy`",
+                    ),
+                    report.FixIt(
+                        message: "make it inside the function that consumes it",
+                        machine: false,
+                        edits: [],
+                    ),
+                ),
+            )
+        }
+    }
+    refused
+}
+
+/// Each constant of `module` with its place in the order among the constants of the modules from
+/// `first` up to `last`, as the body dump writes it.
+pub fn lines(
+    found: World,
+    order: Order,
+    module: Int,
+    first: Int,
+    last: Int,
+) -> List<String> {
+    var places = Map<Int, Int>()
+    var next = 0
+    for id in order.order {
+        let owner = found.consts[id].module
+        if owner >= first && owner < last {
+            places[id] = next
+            next += 1
+        }
+    }
+    var shown = List<String>()
+    for id in 0..found.consts.len() {
+        if found.consts[id].module == module {
+            if let Some(place) = places[id] {
+                shown.push("order {found.consts[id].name} {place}")
+            }
+        }
+    }
+    shown
+}

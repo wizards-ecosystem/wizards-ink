@@ -1,0 +1,4 @@
+// check-fail
+fn main(count: Int) -> Int { //~ ERROR main-signature
+    count
+}
