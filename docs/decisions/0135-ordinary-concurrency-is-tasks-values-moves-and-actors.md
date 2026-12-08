@@ -1,7 +1,7 @@
 # ADR-0135: Ordinary concurrency is tasks, values, moves, and actors
 
 - Status: accepted
-- Amended by: [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (no `scope deterministic` exists for an order-dependent program to ask with; G-093 owns that decision)
+- Amended by: [ADR-0232](0232-an-actor-serves-one-call-at-a-time-and-every-call-waits-for-its-reply.md) (an actor's lifetime is lexical, so no actor detaches, and constructing its state promotes nothing), [ADR-0182](0182-scope-deterministic-leaves-the-language.md) (no `scope deterministic` exists for an order-dependent program to ask with; G-093 owns that decision)
 - Date: 2026-09-04
 - Amends: [ADR-0005](0005-colorless-concurrency.md) (the sentence "Actors arrive later
   (v0.3) for isolated shared state, not as the primary abstraction")
@@ -50,7 +50,7 @@ identity-level facts under item 8, and no current record decides them.
 
 ## Program
 
-- [examples/future/actors.wzi](../../examples/future/actors.wzi): a `Counter` actor,
+- [examples/future/actor_counter.wzi](../../examples/future/actor_counter.wzi): a `Counter` actor,
   a thousand spawned `increment()` calls inside one `scope`, and one `current()` read
   that must answer 1000 on every run. This is the whole ordinary model in one program:
   structured spawn, a colorless call, state the runtime serializes.

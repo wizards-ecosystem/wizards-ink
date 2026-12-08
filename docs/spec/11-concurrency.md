@@ -330,7 +330,7 @@ reads again may copy it; the `large-send` warning names that send.
   a shield and preserves later cleanup failures as suppressed reasons.
 - **One runtime driver is implemented.** Production, simulation, replay, seeded and PCT
   scheduling all cross the same driver interface.
-- **Detaching a task is unbuilt.** `Shared<T>` and actors are scheduled for M6, after the
+- **Detaching a task is unbuilt.** `Shared<T>` and actors ([chapter 16](16-actors.md), designed) are scheduled for M6, after the
   public preview ([ADR-0135](../decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md),
   [design/concurrency.md](../design/concurrency.md)).
 - **The test-only tree walker does not implement concurrency.** Green tasks are a VM

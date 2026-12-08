@@ -1,0 +1,42 @@
+// DESIGN SKETCH: a cache actor, and a caller that survives its crash.
+// Delivered by: ADR-0232, ROADMAP M6 (G-094).
+//
+// `square` overflows for 4000000000 and panics. The panic ends the actor, not the
+// program: the call is inside `supervise`, which gets `Err`. A crashed actor stays
+// crashed, so the caller builds a new one, and the old entries went with the old actor.
+// Prints 3: 9, 4: 16, 3: 9, the overflow, 6: 36, then "cached: 1".
+
+import std.io
+
+actor SquareCache {
+    var known = Map<Int, Int>()
+
+    fn square(n: Int) -> Int {
+        match known[n] {
+            Some(s) => s
+            None => {
+                let s = n * n
+                known[n] = s
+                s
+            }
+        }
+    }
+
+    fn size() -> Int {
+        known.len()
+    }
+}
+
+fn main() uses io {
+    var cache = SquareCache()
+    for n in [3, 4, 3, 4000000000, 6] {
+        match supervise { cache.square(n) } {
+            Ok(s) => print("{n}: {s}")
+            Err(fault) => {
+                print("{n}: {fault.message()}")
+                cache = SquareCache()
+            }
+        }
+    }
+    print("cached: {cache.size()}")
+}

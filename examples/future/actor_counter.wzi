@@ -1,0 +1,29 @@
+// DESIGN SKETCH: an actor.
+// Delivered by: ADR-0232, ROADMAP M6 (G-094).
+//
+// An actor owns its fields; only its own functions touch them, one call at a time,
+// and every call waits for its reply. A thousand tasks, no lock, 1000 on every run.
+
+import std.io
+
+actor Counter {
+    var value = 0
+
+    fn increment() {
+        value += 1
+    }
+
+    fn current() -> Int {
+        value
+    }
+}
+
+fn main() uses io {
+    let counter = Counter()
+    scope {
+        for _ in 0..1000 {
+            let _ = spawn counter.increment()
+        }
+    }
+    print("count: {counter.current()}")
+}

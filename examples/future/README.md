@@ -20,7 +20,10 @@ deleted from here.
 
 | Sketch | What it shows |
 | --- | --- |
-| [actors.wzi](actors.wzi) | State with behavior, serialized on its own green thread; the ordinary shared-service model of ADR-0135, landing at M6 |
+| [actor_counter.wzi](actor_counter.wzi) | An actor: state only its own functions reach, one call at a time, every call waiting for its reply (ADR-0232, M6) |
+| [actor_cache.wzi](actor_cache.wzi) | A crash in an actor reaches the caller as `Err` inside `supervise`; restart is building a new actor |
+| [actor_pool.wzi](actor_pool.wzi) | A worker pool whose caller holds the workers, so they serve in parallel |
+| [actor_ledger.wzi](actor_ledger.wzi) | An actor holding a resource, closed where its last handle goes |
 | [shared_state.wzi](shared_state.wzi) | `Shared<T>`, acyclic by type, in the expert shared-memory module of ADR-0135, landing at M6 |
 | [ai.wzi](ai.wzi) | AI as an ordinary package that declares its own effect |
 | [tagged_strings.wzi](tagged_strings.wzi) | The use site only: ADR-0064 struck the protocol and recorded no replacement |

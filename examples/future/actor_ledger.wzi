@@ -1,0 +1,52 @@
+// DESIGN SKETCH: an actor that holds a resource.
+// Delivered by: ADR-0232, ROADMAP M6 (G-094).
+//
+// The book owns the ledger. It is closed where the book's last handle goes: at the end
+// of `report`, after "report ends" and before "after report", in report's own cleanup.
+
+import std.io
+
+resource Ledger {
+    name: String
+    entries: List<Int>
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name, entries: entries) => {
+            print("{name}: closed with {entries.len()} entries")
+        }
+    }
+}
+
+actor Book {
+    var ledger: Ledger
+
+    fn record(amount: Int) {
+        ledger.entries.push(amount)
+    }
+
+    fn total() -> Int {
+        var sum = 0
+        for amount in ledger.entries {
+            sum += amount
+        }
+        sum
+    }
+}
+
+fn report() uses io {
+    let book = Book(ledger: Ledger(name: "march", entries: []))
+    scope {
+        for amount in [10, 20, 12] {
+            let _ = spawn book.record(amount)
+        }
+    }
+    print("total: {book.total()}")
+    print("report ends")
+}
+
+fn main() uses io {
+    report()
+    print("after report")
+}

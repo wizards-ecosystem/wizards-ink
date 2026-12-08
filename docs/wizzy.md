@@ -355,6 +355,14 @@ It prints:
 
 [crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.stdout](../crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.stdout)
 
+**Actors are designed, not yet implemented** ([chapter 16](spec/16-actors.md), M6): `actor` is
+still refused. Shared state will be an `actor Name { fields and functions }`: `Name(...)` builds
+one and returns a handle, and `handle.f(args)` waits in line while the actor serves one call at a
+time to its end. Fields are named bare inside the actor and nowhere else; arguments and results
+are `Transfer`, so no handle passes through an actor's function. The actor's fields are cleaned
+up where its last handle is released, and a crash in a call raises at the caller unless the call
+is inside `supervise`. Until then, share state through a task that owns it and a channel.
+
 ## Tests
 
 `test "name" { }` is a declaration in any module, beside the code it checks. `assert

@@ -177,8 +177,10 @@ programmers predict Wizzy.
 
 OS sandboxing of a program or of a child process, a network package registry, Wasm output from Wizzy and
 ahead-of-time native are specified and unbuilt; each sits in its milestone in the
-[program map](ROADMAP.md#program-map). Actors and `Shared<T>` are accepted but
-have no spec chapter yet, and they land at M6, after the first public preview
+[program map](ROADMAP.md#program-map). Actors are designed, not built: [ADR-0232](docs/decisions/0232-an-actor-serves-one-call-at-a-time-and-every-call-waits-for-its-reply.md),
+[chapter 16](docs/spec/16-actors.md) and [Wizzy Core §6.5](docs/formal/core.md#65-actors) specify them, the parser still refuses
+`actor`, and no engine or oracle runs them; they land at M6 (G-094). `Shared<T>` is accepted but
+has no spec chapter yet, and it lands at M6, after the first public preview
 ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)); see
 [Accepted and not yet specified](#accepted-and-not-yet-specified).
 Tagged strings are deferred from active scope. The theory track's evidence classes are the
@@ -198,14 +200,14 @@ at one revision
 
 [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md) and
 [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)
-accept actors and expert shared memory with no spec chapter and no code. Each record names the milestone
+accept expert shared memory with no spec chapter and no code. Each record names the milestone
 that specifies and builds it; until then the reserved spellings are landing sites, not
 syntax. The other records of that group are implemented and listed above: `Transfer`, systems
 numerics and bytes, the six ergonomic forms, the two foreign boundaries, host modes with build
 plugins, `supervise` and graph domains.
 
-- Actors and expert shared memory: actors as the ordinary shared service, direct shared
-  memory in an expert library, multicore behind the green-task model
+- Expert shared memory: direct shared memory in an expert library, multicore behind the
+  green-task model
   ([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).
 
 ## Known defects and limitations

@@ -1,0 +1,43 @@
+// DESIGN SKETCH: a worker pool the caller holds.
+// Delivered by: ADR-0232, ROADMAP M6 (G-094).
+//
+// Each worker serves one job at a time, so four workers serve four at once. The caller
+// holds the four handles and spreads the jobs itself: a pool actor that forwarded each
+// job would wait for every reply in turn and serve one job at a time.
+
+import std.io
+
+actor Worker {
+    var handled = 0
+
+    fn run(job: Int) -> Int {
+        handled += 1
+        job * job
+    }
+
+    fn count() -> Int {
+        handled
+    }
+}
+
+fn main() uses io {
+    let workers = [Worker(), Worker(), Worker(), Worker()]
+    let total = scope {
+        var tasks: List<Task<Int>> = []
+        var i = 0
+        for job in 1..=10 {
+            let worker = workers[i % workers.len()]
+            tasks.push(spawn worker.run(job))
+            i += 1
+        }
+        var sum = 0
+        for task in tasks {
+            sum += task.join()
+        }
+        sum
+    }
+    print("total: {total}")
+    for worker in workers {
+        print("handled: {worker.count()}")
+    }
+}

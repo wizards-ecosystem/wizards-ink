@@ -12,7 +12,7 @@ chapters remain normative for syntax and primitive data operations. The generate
 [prelude inventory](../spec/prelude-inventory.md) is the closed primitive signature and
 behavior table used here.
 
-**Evidence status.** The relation and propositions T1-T13 are `specified`: every domain,
+**Evidence status.** The relation and propositions T1-T14 are `specified`: every domain,
 judgment, transition, and elaboration they quantify over is defined below. T1, T2, T3, T4, T7
 and T8 to T13 are `argued` in [arguments.md](arguments.md) under the premises stated there; no
 other proposition is `argued`, and none is `mechanized`. This document states propositions and
@@ -32,9 +32,12 @@ constants, effects and marks, interfaces and `try` conversion, resources, scopes
 channels and moves between them, supervision, capability values and their crossing into
 tasks, the network, child processes and secrets, native bindings and components,
 cancellation, panic, resource-limit outcomes, driver effects, and process termination.
-`Shared`, actors, information-flow labels, refinements, tagged strings, graph-domain handles
+`Shared`, information-flow labels, refinements, tagged strings, graph-domain handles
 and user trait implementations are outside this version, and so are package resolution and
-the install diff, which [§9](#9-deliberate-boundary) bounds.
+the install diff, which [§9](#9-deliberate-boundary) bounds. Actors
+([ADR-0232](../decisions/0232-an-actor-serves-one-call-at-a-time-and-every-call-waits-for-its-reply.md):
+`[S-ACTOR]`, [§6.5](#65-actors), T14) are specified and not implemented: no engine or oracle runs
+them and no program claims their rules.
 
 **Fixtures.** The corpus programs that exercise a rule claim it in a `// rules:` header, and
 `crates/wizc/tests/corpus.rs` fails while any rule is claimed by no passing program, a rule
@@ -62,6 +65,7 @@ K     : constant id -> (initializer, dependency list)
 B     : primitive id -> primitive descriptor
 Close : resource datatype id -> function id | primitive id
 I     : interface id -> (type parameters, requirements)
+Act   : actor id -> (state datatype s(a), field mutabilities, init(a), fns(a))
 C     : conformance id -> (type parameters and bounds, head, interface id,
                            interface arguments, requirement -> function id)
 entry : function id
@@ -81,6 +85,11 @@ primitive descriptors are exactly the rows marked `primitive` in the generated i
 each carries its signature, nominal authority set, behavior facets, possible and
 ordinary-path cleanup type-parameter positions.
 
+An actor declaration `a` fixes `s(a)`, a one-constructor non-resource datatype of `Delta`
+whose fields are the actor's fields in declaration order, each `var` or `let`; `init(a)`, a
+function of `F` that builds the state (`[S-ACTOR]`); and `fns(a)`, the functions of `F` declared
+in its body, whose leading parameters are its fields, all `inout`, in declaration order.
+
 `Close[d]` is the program's `close(r: d)` for a resource the program declares, and for a
 compiler-owned resource it is the primitive `close` whose one parameter is `d`: `fs.File`,
 `Revoker`, `process.Child`, `process.Pipe`, `net.Listener` and `net.Socket`. A plan entry
@@ -95,7 +104,7 @@ tau ::= Int | Fixed(k) | Float | Raw(w) | Bool | String | Bytes | Unit | Never |
       | DataType(d, tau*)
       | List(tau) | Map(tau, tau) | Set(tau) | Deque(tau) | Heap(tau)
       | Fn(tau* -> tau ! phi)
-      | Task(tau) | Channel(tau)
+      | Task(tau) | Channel(tau) | Actor(a)
 
 k   ::= i8 | i16 | i32 | i128 | u8 | u16 | u32 | u64 | u128
 w   ::= binary32 | binary64
@@ -194,7 +203,7 @@ v ::= integer | fixed(k, n) | finite-float | raw(w, bits) | Boolean | string | (
     | tuple(v*) | ctor(d, c, v*)
     | list(v*) | map((v, v)*) | set(v*) | deque(v*) | heap(v*)
     | closure(f, env, S) | builtin(b) | stride(r)
-    | task(i) | channel(i) | chain(r)
+    | task(i) | channel(i) | actor(i) | chain(r)
 ```
 
 `chain(r)` is the retained failure a `Fault` carries (`[R-DOMAIN-FAIL]`); it is immutable and
@@ -240,6 +249,7 @@ e ::= v | read(p) | move(p) | mark(tau, e*)
     | return(e) | break | continue
     | loop(lk, e)
     | spawn(e) | scope(e) | supervise(e?, e)
+    | actor-new(a, e*) | actor-call(e, f, e*)
 
 stmt ::= bind(immutable | mutable, q, e)
        | assign(p, e) | evaluate(e) | assert(e, e?)
@@ -291,6 +301,7 @@ D       runtime-driver state
 T       task id -> task state
 C       channel id -> channel state
 N       scope id -> scope state
+A       actor id -> actor state
 ready   ordered runnable task ids
 current task id or none
 event   scheduler decision number
@@ -303,7 +314,7 @@ cleanup-shield, spawn-site>`. Control is `eval(e)`, `deliver(r)`, `blocked(reaso
 `unwind(r, plan)`, or `retired(r)`. A frame is one of the evaluation contexts in section 5. A scope
 records its owner, children in spawn order, live count, first child failure, and whether
 cancellation has begun. A channel is `<capacity, open, queue, send-waiters,
-receive-waiters>`; waiter lists are FIFO.
+receive-waiters>`; waiter lists are FIFO. An actor is `<a, status, state, line>` ([§6.5](#65-actors)).
 
 `L` defaults to 65,536. Every configuration from 0 through 65,536 must be supported;
 larger `u32` values may be supported. Invalid or unsupported settings are refused before
@@ -334,7 +345,7 @@ part of it refuses the trait:
 - `List`, `Deque`, and `Option` follow their element; `Result` follows both parameters;
 - `Map` follows key and value except it never has `Ord`; `Set` follows its element except
   it never has `Ord`; `Heap` follows its element except it never has `Ord` or `Hash`;
-- `Fn` and `Channel` have only `Copy`; `Task(tau)` has only `Copy`, exactly when `tau`
+- `Fn`, `Channel` and `Actor` have only `Copy`; `Task(tau)` has only `Copy`, exactly when `tau`
   has it;
 - across its module boundary, an opaque non-resource has only `Copy`, exactly when every
   type argument has it; an opaque resource has none;
@@ -561,6 +572,32 @@ incarnation. The summary of `e` joins the enclosing function's, and the enclosin
 function gains the `suspend` facet because the domain waits for the body. `supervise` adds
 no authority and no effect; a panic is no more tracked than elsewhere.
 
+`[S-ACTOR]` For an actor declaration `a` with fields `x_1 .. x_n` of types `tau_1 .. tau_n`:
+
+- each `tau_i` satisfies `Transfer` when every `Actor(_)` in it is taken to satisfy `Data`
+  (`actor-field-type`), and a field writes its type, its initializer, or both;
+- `init(a)` has one by-value parameter per field without an initializer, in declaration order;
+  its body binds each `x_i` in declaration order, to that parameter or to the initializer checked
+  with `x_1 .. x_(i-1)` bound immutably, and returns `ctor(s(a), x_1 .. x_n)`; it is checked as a
+  declared function at depth zero;
+- each `f` in `fns(a)` is checked as a declared function whose leading `inout` parameters are the
+  fields; a `let` field is never an assignment target, a moved place or an `inout` argument
+  (`immutable`); a field is named only by its bare name inside `fns(a)` and later initializers, and
+  any other access, a field projection on a value of `Actor(a)` included, is `actor-isolation`;
+- the parameters of each `f` after the fields are by-value (`actor-parameter-mode`), and each of
+  their types and `f`'s result type satisfies `Transfer` (`actor-crossing`), so no `Actor(_)`
+  crosses a call;
+- `actor-new(a, e*)` checks `e*` as `[S-CALL]` checks by-value arguments of `init(a)`, has type
+  `Actor(a)` and the summary of that call, and is not a constant expression; the constructor is no
+  function value;
+- `actor-call(e0, f, e*)` requires `e0 : Actor(a)` and `f` in `fns(a)`, checks `e0` and then `e*`
+  as by-value arguments of `f` after the fields, has `f`'s result type, and has `f`'s call summary
+  with the `suspend` facet;
+- inside `fns(a)`, a call of `g` in `fns(a)` written without a handle is the ordinary call
+  `call(g, args; ; local(x_1) .. local(x_n))` in the same turn;
+- `a` has no type parameters, no conformance has head `Actor(a)`, and a function of `fns(a)` is
+  not a function value, since its leading parameters are `inout`.
+
 `[S-MARK]` `mark(tau, children)` checks its retained children in written order without
 imposing the rejected operator's operand or result constraints. It has the expected type,
 joins the children's summaries and sets `U = true`; the mark itself introduces no
@@ -703,14 +740,18 @@ are evaluated before this relation is asked.
 - list/deque: concatenate element plans back-to-front;
 - map: concatenate value plans in reverse insertion order; keys need no plan;
 - option/result: the present payload plan;
-- moved leaf, scalar, set, function, task handle, or channel: empty; the result no `join`
-  took belongs to the task's scope and `[R-SCOPE]` closes it.
+- moved leaf, scalar, set, function, task handle, channel, or actor handle: empty; the result
+  no `join` took belongs to the task's scope and `[R-SCOPE]` closes it, and an actor's state is
+  cleaned by `[R-ACTOR-RETIRE]`.
 
 Plans contain values, not places. Taking a plan from a place marks those leaves moved, so
 the plan cannot run twice. A term that owns, abandons or may unwind a linear value of type `tau`
 joins into its summary the summary of every `Close[d]` that `cleanup(-, tau)` can reach, and a
 primitive that forwards cleanup of a type parameter (`send`, `receive`, `join`) contributes it
-through `Q` at its call. A generic function's `Q` positions are exactly the type
+through `Q` at its call. A term that owns, abandons or may unwind a value whose type holds
+`Actor(a)` also joins the summary of every `Close[d]` that `cleanup(-, s(a))` can reach, through
+the actor types `s(a)` holds in turn: the least fixed point over the program's actors.
+A generic function's `Q` positions are exactly the type
 parameters for which this function may instantiate a nonempty plan.
 
 ---
@@ -1099,7 +1140,9 @@ relation.
 `[E-PROGRAM]` Imports resolve to module ids and disappear; a bare import binds its last
 path segment exactly as the same import written with that `as` name. Modules flatten into nominal
 ids, each module keeping the package it belongs to (`[S-AMBIENT]`). Struct/resource/enum declarations populate `Delta`; opacity affects static access,
-not runtime layout. Functions populate `F`; tests become named roots; effects become
+not runtime layout. An actor declaration populates `Act`, adds `s(a)` to `Delta`, and adds
+`init(a)` and `fns(a)` to `F` (`[S-ACTOR]`).
+Functions populate `F`; tests become named roots; effects become
 nominal ids; constants populate `K` with the checker's acyclic dependency order. Generic
 calls substitute inferred/explicit type arguments and bounds before Core, so every runtime
 body is a typed instance. Derived traits become `[P-PURE]` operations. No user dispatch
@@ -1180,6 +1223,9 @@ parameter follows the same rule. No borrowed value type is introduced.
 | `try e` | `match(E(e)) { Ok(x) => x, Err(y) => return(Err(c(y))) }`, where `c(y)` is `y` when the propagated error type is written as the function's, compared before an instance's type arguments substitute, and otherwise the call of `convert` from the one `ConvertsTo` conformance `[S-ENTAIL]` selects for the closed types (a requirement call by `[E-REQUIRE]` for a type parameter), made only on the `Err` path |
 | `return`, `break`, `continue` | the corresponding signal term; bare return carries `()` |
 | `spawn e` | `spawn(closure-thunk(E(e)))` |
+| actor construction `A(args)` | `actor-new(a, E(args))`, labels reordered into `init(a)`'s parameter order |
+| actor call `h.f(args)` or `f(h, args)`, `f` in `fns(a)` | `actor-call(E(h), f, E(args))` |
+| a field `x_i` inside `fns(a)` | the place `local(x_i)` |
 | `scope` | `scope(E(body))` |
 | `supervise p? { e }` | `supervise(E(p)?, closure-thunk(E(e)))`: the body is a no-argument closure, as a `spawn` operand is |
 | list, map, tuple | componentwise constructors in written order |
@@ -1237,6 +1283,7 @@ E ::= []
     | primitive(b,e*;ra*,owned_read(E),ra*;p*)
     | return(E) | loop(iterate(q,E),e) | loop(pretest(E),e)
     | spawn(E-thunk only at child start)
+    | actor-new(a,v*,E,e*) | actor-call(E,f,e*) | actor-call(v,f,v*,E,e*)
 ```
 
 Blocks evaluate statements in order and then their tail. Guards run only after their
@@ -1545,12 +1592,13 @@ ordinary value and does not trigger this rule.
 It begins `[R-UNWIND]`. Cancelling a task marks it, then the live children of each scope it has
 open, outermost scope first and in spawn order, each child before the children of its own scopes;
 a task already marked is passed over. Cancelling a task parked in any wait (a send, a receive, a
-join, a scope's exit, a `supervise`, or held under `[R-CHILD-FAIL]`), or `[R-DEADLOCK]` waking
+join, a scope's exit, a `supervise`, an actor's line, or held under `[R-CHILD-FAIL]`), or `[R-DEADLOCK]` waking
 one, removes it from that channel's or task's waiter list and appends it to `ready` in the same
 step, in that marking order, so no later step hands it a payload as a waiter; it resumes at the
 operation, which delivers `cancel` there unless `cleanup-shield > 0`, when it performs the
 operation again and may block again. A sender still owns its value and a receiver owns a value
-already delivered to it. A task parked on a host operation inside a shielded cleanup stays
+already delivered to it. A task awaiting an actor's reply is marked and stays parked until
+`[R-REPLY]` or `[R-ACTOR-FAIL]` wakes it. A task parked on a host operation inside a shielded cleanup stays
 parked. A cancelled task that reaches its last return before a checkpoint
 receives `cancel` there, and its own unwind cleans the result it never delivered. A
 checkpoint inside cleanup observes `cleanup-shield > 0` and
@@ -1651,12 +1699,18 @@ cleanup `close` stays blocked like any task. Then a root parked in a wait is wok
 receives the panic at the operation
 it waits in, or at its next step when it is held under `[R-CHILD-FAIL]`, so its unwind runs
 before the machine reports. Its unwind may itself unblock cleanup work; the machine
-reports only after that unwind reaches quiescence.
+reports only after that unwind reaches quiescence. A task in an actor's line or
+awaiting its reply is blocked, and an idle actor is no task. The panic carries the wait-for graph
+as data: an edge from a task in `line(i)` or `reply(i)` to actor `i`, from a serving actor to its
+turn, and from a task to the channel, task or scope it waits on. Each node has at most one edge
+out, and by T14 no path visits an actor twice. A root awaiting a reply is woken like a root in any
+other wait, and the turn it awaited stays blocked with what it owns.
 
 ### 6.4 Process termination
 
 `[R-TERMINATE]` The first `terminate(code)` from any task becomes `primary`. Every task is
-marked globally cancelled, including the root, except that the initiating task continues
+marked globally cancelled, including the root and every turn, one admitted later too,
+except that the initiating task continues
 its active unwind. Open scopes cancel and wait; all tasks run shielded structural cleanup.
 Later termination requests and cleanup panics or resource-limit causes are suppressed on
 `primary`, retaining each typed cause. The machine finishes only when every task and scope has
@@ -1672,6 +1726,61 @@ resource-limit; an already nonzero code is preserved. Suppressed causes retain t
 types and are rendered. The driver's `finish` check runs exactly once before the
 result is returned. The production frontend writes an entry error to host stderr; the
 compiler library returns the result as data and never terminates its host process.
+
+---
+
+### 6.5 Actors
+
+An actor state is `<a, status, state, line>`: its declaration; `idle`, `serving(u, c)` while turn
+`u` serves caller `c`, `failed(fault)` or `stopped`; the fields of `s(a)`, absent while a turn
+holds them and after it fails; and a FIFO line of entries `(c, f, v*)`. `blocked` gains the
+reasons `line(i)` and `reply(i)`. A value reaches actor `i` as `[R-CHANNEL]` defines reaching a
+channel, with `actor(i)` for `channel(i)`, and also while the state of an actor in `A` contains
+`actor(i)`.
+
+`[R-ACTOR-NEW]` Once its arguments are values, `actor-new(a, v*)` calls `init(a)` with `v*` as an
+ordinary `[R-CALL]` of the current task. When that call delivers the state `s`, one step allocates
+the least unused actor id `i`, moves `s` into `A(i) = <a, idle, s, []>` and yields `actor(i)`. A
+failure of `init(a)` is the task's own and creates no actor; its unwind cleans what was built.
+
+`[R-ACTOR-CALL]` Once its handle and arguments are values, `actor-call(actor(i), f, v*)` in task
+`c`, whose handle stays a context owner of `c` until the call's outcome is delivered, proceeds by
+the status of `i`. If `failed(fault)`, `c` raises `fault`'s primary with this call's site pushed on
+its stack, as `propagate` does, and its unwind cleans `v*`. If `stopped`, `c` panics with `called
+an actor that has stopped`. Otherwise `(c, f, v*)` joins the end of the line, `c` becomes
+`blocked(line(i))` and still owns `v*`, and if `i` is idle `[R-TURN]` follows in the same step.
+
+`[R-TURN]` When `i` is idle and its line is not empty, its head `(c, f, v*)` leaves the line and
+a turn is prepared: the least unused task id `u` with count zero and a full slice, whose root is
+the call of `f` on the fields of `i` and `v*`, admitted as `[R-SPAWN]` admits a root. If admission
+is refused, nothing moves: `c` resumes at its call owning `v*` with the resource-limit failure, as
+a refused spawn's spawner does, `i` stays idle, and this rule applies again to the next head.
+Otherwise, in the same step, the fields are taken from `i` as `[R-CALL]` takes `inout` places,
+`v*` moves into `u`'s frame, `i` becomes `serving(u, c)`, `c` becomes `blocked(reply(i))`, and
+`u` is appended to `ready`. `u` is a child of no scope, so only `[R-TERMINATE]` cancels it.
+Admission is no `choose` decision: the line's order is the order of the steps that joined it.
+
+`[R-REPLY]` When `u`'s root call delivers `value(v)`, after writing the fields back to `i`, `u`
+retires, `v` moves to `c` as its call's outcome, `c` is appended to `ready`, `i` becomes idle,
+and `[R-TURN]` follows in the same step. A `c` marked cancelled takes `cancel` at its call and its
+unwind cleans `v`, as a joiner woken into cancellation does (`[R-JOIN]`).
+
+`[R-ACTOR-FAIL]` When `u` retires with a panic, resource-limit or component-trap primary `r`,
+after its shielded `[R-UNWIND]`, which by `[R-CALL]` step 6 cleaned `v*` and the taken fields, and
+after every scope it opened retired, `i` becomes `failed(fault)` with `fault` built from `r` as
+`[R-DOMAIN-FAIL]` builds one, restart count zero. `c` and then each line entry in FIFO order leave
+their wait and are appended to `ready`, and each resumes at its call, which `[R-ACTOR-CALL]`
+performs again; `c`, if marked cancelled, takes `cancel` there with `r` appended to its suppressed
+list. When `u` retires with `cancel` or `terminate`, `i` becomes `stopped` and its waiters resume
+the same way.
+
+`[R-ACTOR-RETIRE]` When the last value reaching `i` is released, at the points `[R-CHANNEL]` names,
+`i` leaves `A` in that step. If `i` was idle, the releasing task cleans its state as the next
+entries of the plan it is running, before the entry after it, and directly after an assignment:
+the fields in reverse field order, each by `cleanup(v, tau)`, and a field holding the last value
+reaching an actor `j` retiring `j` by this rule at that point. A failed or stopped actor holds
+nothing to clean. By T14 no task waits on `i` at this point and no turn of `i` runs, except a turn
+left blocked when `[R-DEADLOCK]` reported, which keeps the fields it took.
 
 ---
 
@@ -1714,7 +1823,8 @@ others have no proof, and none has a proof artifact.
   liveness promise.
 - **T7 Scope/termination quiescence.** A scope result, propagated failure, cancellation,
   or process result is produced only after every structural child and cleanup plan it
-  owns has retired. The exception is a task blocked inside a shielded cleanup plan once
+  owns has retired; a call on an actor yields an outcome only after its turn has retired.
+  The exception is a task blocked inside a shielded cleanup plan once
   nothing can run: `[R-SCOPE]` passes it, unretired, to the enclosing scope, and the root
   leaves it where it is, which is T11's exception.
 - **T8 Capability safety.** (1) *Unforgeability*: every capability or handle in a
@@ -1738,7 +1848,8 @@ others have no proof, and none has a proof artifact.
   linear leaf (a value of a resource datatype) that has been built and not yet retired has
   exactly one owner, and a retired one has none. An owner is a live local or context-owner
   place, a frame's taken `inout` value, a caller-owned read temporary, a call's transferred
-  argument, an entry of a cleanup plan, a channel queue slot, a waiting sender, a prepared
+  argument, an entry of a cleanup plan, a channel queue slot, a waiting sender, the state of an
+  idle actor, a turn's taken field, a prepared
   child's captures, or a retired task's result no join took; a leaf inside an owned aggregate
   is owned through it. A leaf is retired when a constructor pattern takes it apart, when
   `[R-UNWIND]` cleans the fields of a failing close's live argument, or when a primitive
@@ -1746,9 +1857,10 @@ others have no proof, and none has a proof artifact.
 - **T11 Single cleanup.** No linear leaf is retired twice, and when the machine finishes,
   every linear leaf built during the run has been retired exactly once, through normal
   return, panic, resource limit, cancellation, refused admission, termination, a scope's
-  results no join took, or a retiring channel's queue. The exception is a leaf owned by a
+  results no join took, a retiring channel's queue, or a retiring actor's state. The exception is a leaf owned by a
   task still blocked inside a shielded cleanup plan when `[R-DEADLOCK]` reports, or queued
-  in a channel only such a task reaches: cancellation cannot reach that task, `[R-SCOPE]`
+  in a channel only such a task reaches, or taken by a turn left blocked when `[R-DEADLOCK]`
+  reports: cancellation cannot reach that task, `[R-SCOPE]`
   leaves it where it is, and the leaf is never retired.
 - **T12 Fault containment.** Let `supervise(p?, e)` with restart limit `n` run in task `t`.
   (1) Its value is produced only when its domain scope is quiescent as T7 says, and an
@@ -1761,7 +1873,8 @@ others have no proof, and none has a proof artifact.
   (4) Every incarnation is a fresh task whose guest-call count starts at zero and whose
   captures are copies of those the first received; at most `n` restarts happen, and a
   restart issues no driver request. (5) When `Err(fault)` is delivered, every linear leaf an
-  incarnation owned has been retired or is owned outside the domain, in a channel queue or by
+  incarnation owned has been retired or is owned outside the domain, in a channel queue, in an
+  actor's state or by
   a task the domain did not start, and `fault` holds none.
 - **T13 Simulation adequacy.** The production and simulation drivers are two modes of the
   one driver relation of `[P-DRIVER]` over the same machine. (1) A run of a checked program
@@ -1774,6 +1887,16 @@ others have no proof, and none has a proof artifact.
   (3) A replay of a simulated run's recording under the same `L` makes the same transitions,
   or reports the first divergence. The target driver is not a mode of the relation, and T13
   says nothing of it.
+
+- **T14 Actor isolation and acyclic handles.** In every configuration reachable from a checked
+  program: (1) at most one turn of each actor is live, and a field of its state is written only by
+  a step of that turn; (2) the graph with an edge from actor `i` to actor `j` when `i`'s state
+  holds `actor(j)` is acyclic, and no value a turn of `i` owns or reaches holds `actor(i)`, so no
+  path of the wait-for graph visits an actor twice; (3) when the last value reaching `i` is
+  released, no task waits on `i` and no turn of `i` is live, unless `[R-DEADLOCK]` has reported.
+  The argument is ADR-0232 item 8: a handle enters an actor's state only through `init(a)`, run
+  by the constructing task, and by a turn's own writes of handles its state reaches or it built,
+  and `[S-ACTOR]` lets none cross a call.
 
 Tests are conformance evidence, not proofs of these propositions.
 
@@ -1793,6 +1916,6 @@ Tests are conformance evidence, not proofs of these propositions.
   relation. A package contributes modules and the package each belongs to (`[S-AMBIENT]`), a
   build plugin is a restricted launch under `[E-ROOT]`, and a manifest's soundness is T9, over
   the ceilings of `[S-USES]`; resolution and the install diff have no rule here.
-- `Shared`, actors, refinements, tagged strings, graph-domain handles and user trait
+- `Shared`, refinements, tagged strings, graph-domain handles and user trait
   implementations are not shipped and have no placeholder rule.
   Their ADR must extend this grammar and its rules before implementation can claim the gate.
