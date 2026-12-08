@@ -49,12 +49,14 @@ fn frontend_inputs() -> Vec<(String, String)> {
     inputs.into_iter().collect()
 }
 
-/// The Wizzy frontend in `compiler/`, compiled once for every input.
+/// The Wizzy frontend, compiled once for every input: `compiler/`, or the copy `WIZZY_COMPILER` names, so a
+/// built test binary compares a changed compiler without a rebuild.
 fn frontend() -> &'static Program {
     static FRONTEND: OnceLock<Program> = OnceLock::new();
     FRONTEND.get_or_init(|| {
-        let (modules, entry) =
-            project::load_project(&repo().join("compiler")).expect("the compiler project loads");
+        let root = std::env::var_os("WIZZY_COMPILER")
+            .map_or_else(|| repo().join("compiler"), PathBuf::from);
+        let (modules, entry) = project::load_project(&root).expect("the compiler project loads");
         let checked = project::check_modules(&modules, entry).expect("the compiler checks");
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         vm::compile(&checked, &units).expect("the compiler compiles")
