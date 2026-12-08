@@ -142,7 +142,7 @@ confinement will be an explicit premise of the later proof.
 
 ## Mechanization
 
-Lean 4 is the preferred proof environment, with repository CI once proof artifacts land.
+Lean 4 is the proof environment; the development is built by its own command and never gates a landing (ADR-0234).
 Iris/Coq remains the fallback if concurrent separation logic is needed for T5. This
 choice does not upgrade any current result: none is `mechanized`, and the paper arguments in
 [arguments.md](../formal/arguments.md) stay `argued`.
