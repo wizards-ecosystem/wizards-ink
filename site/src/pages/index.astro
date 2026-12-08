@@ -48,11 +48,11 @@ const structuredData = {
           software. It tests one thesis: value semantics with no ownership
           syntax, compiler-optimized reuse, effects that follow what code
           captures, capabilities as values, structured concurrency and a
-          queryable compiler, designed together, give a language that is safe
-          by construction, simple to read and fast enough. In the program
-          beside this, two tasks read through a read-only view of one
-          directory, the one that reaches outside it is refused, and the audit
-          closes when <code>main</code> ends, with no cleanup code at any exit.
+          queryable compiler, designed together, give a language that is safe by
+          construction, simple to read and fast enough. In the program beside
+          this, two tasks read through a read-only view of one directory, the
+          one that reaches outside it is refused, and the audit closes when{" "}
+          <code>main</code> ends, with no cleanup code at any exit.
         </p>
         <p class="status-line">
           Experimental · source-only · not for production · repository not
@@ -111,8 +111,8 @@ const structuredData = {
           </p>
           <span class="road-ahead">Where it stops</span>
           <p>
-            Tasks run on one host thread, and deadlock is a runtime error, not
-            a compile error.
+            Tasks run on one host thread, and deadlock is a runtime error, not a
+            compile error.
           </p>
         </article>
         <article class="pillar">
@@ -122,10 +122,10 @@ const structuredData = {
             <code>fs.read</code> or <code>io</code>. The compiler infers effects
             across calls and captures, <code>wzi fix</code> writes the{" "}
             <code>uses</code> clauses, and a launch that grants less is refused
-            before <code>main</code>. A permitted launch hands{" "}
-            <code>main</code> a root capability no program can construct, and
-            the standard library narrows it into values that carry less;{" "}
-            <code>tested</code> on one Linux host.
+            before <code>main</code>. A permitted launch hands <code>main</code>{" "}
+            a root capability no program can construct, and the standard library
+            narrows it into values that carry less; <code>tested</code> on one
+            Linux host.
           </p>
           <span class="road-ahead">Where it stops</span>
           <p>
@@ -148,8 +148,8 @@ const structuredData = {
             compiler reports the expected <code>Int</code> as a warning, keeps
             checking the rest, and points tools to the <code>fits</code> query.
             The language server's core requests are <code>tested</code>;{" "}
-            <code>fits</code> and the other queries are{" "}
-            <code>implemented</code>.
+            <code>fits</code> and the other queries are <code>implemented</code>
+            .
           </p>
           <a href={sitePath("concepts/compiler-as-service/")}>
             How compiler queries fit together
@@ -300,10 +300,9 @@ const structuredData = {
         Wizzy is experimental, source-only and not for production use; there is
         no release. Programs run on a bytecode VM on one host thread;
         ahead-of-time native executables, multicore and an OS sandbox are not
-        built, and the compiler written in Wizzy types programs but generates
-        no code yet. The{" "}
-        <a href={sitePath("project/status/")}>status page</a> states each fact
-        with its evidence.
+        built, and the compiler written in Wizzy types programs but generates no
+        code yet. The <a href={sitePath("project/status/")}>status page</a>{" "}
+        states each fact with its evidence.
       </p>
       <div class="actions">
         <a class="button primary" href={sitePath("project/status/")}>
