@@ -14,7 +14,7 @@ fn receive() -> String? uses io {
     var length = 0
     loop {
         match io.read_line() {
-            Some(line) => {
+            Ok(Some(line)) => {
                 if line == "" {
                     break
                 }
@@ -22,7 +22,7 @@ fn receive() -> String? uses io {
                     length = content_length(line)
                 }
             }
-            None => return None
+            Ok(None) | Err(_) => return None
         }
     }
     match io.read_bytes(length) {

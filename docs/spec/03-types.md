@@ -225,7 +225,6 @@ A primitive that panics says why in one line, naming the domain by its type name
 | `text.byte_slice(r)` outside the text | `slice 1..9 is out of bounds (length 3)`, the length in UTF-8 bytes |
 | `text.byte_slice(r)` with a bound inside a character | `byte_slice 1..2 splits a character` (`..=` for an inclusive range) |
 | `io.read_bytes(n)` with `n < 0` | `read_bytes count -1 is negative` |
-| `io.read_line()` reads a line that is not UTF-8 | `read_line found a line that is not UTF-8` (read such input with `io.read_bytes`) |
 | `io.read_line()` or `io.read_bytes(n)` when the host cannot read standard input | `read from standard input failed` |
 | a write to standard output (`print`, `io.write`, `io.write_bytes`, `io.flush`) the host cannot make | `write to standard output failed` |
 | a write to standard error (`io.eprint`) the host cannot make | `write to standard error failed` |

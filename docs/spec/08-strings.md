@@ -208,11 +208,15 @@ represented as a one-character `String`; there is no `Char` type. Core functions
 `lines()`, `split(sep)`, `trim()`, `trim_start()`, `trim_end()`, `contains(s)`, `starts_with(s)`, `ends_with(s)`,
 `replace(from, to)`, `to_upper()`, `to_lower()`, `code_point()`, `character()`,
 `repeat(n)`, `is_ascii_digit()`, `is_ascii_alpha()`, `is_ascii_alphanumeric()`,
-`is_ascii_space()`,
+`is_ascii_space()`, `is_alpha()`, `is_space()`,
 `parse_int()` (→ `Result<Int, ParseError>`), `parse_float()`
-(→ `Result<Float, ParseError>`), and `encode_utf8()` (→ `Bytes`).
+(→ `Result<Float, ParseError>`), `parse_float32()` (→ `Result<Float32, ParseError>`), and
+`encode_utf8()` (→ `Bytes`).
 Float parsing returns `Err(ParseError)` for NaN, either infinity, and a finite spelling
-whose magnitude overflows binary64; those are not Float values. `parse_int` accepts exactly
+whose magnitude overflows binary64; those are not Float values. `parse_float32` reads the
+same spellings and rounds the decimal value once, to the nearest binary32 with ties to even, so it
+never double-rounds as `Float32(text.parse_float())` can; an overflowing spelling is an infinity
+and NaN and the infinities parse, since a `Float32` holds them. `parse_int` accepts exactly
 one optional `+` or `-` followed by one or more ASCII digits whose value fits `Int`, with no
 space, separator or other character, and answers `Err` holding the text it was given otherwise.
 
@@ -225,9 +229,11 @@ compatibility baseline existed. Other collection `len()` calls are unaffected.
 An `is_ascii_*` predicate holds when the string is **non-empty and every character**
 satisfies it, so `"77".is_ascii_digit()` is true and `""` is false and no predicate panics
 ([ADR-0094](../decisions/0094-the-evidence-gated-collection-surface-lands.md)). They are
-ASCII by name because Unicode-wide classification needs tables
-[ADR-0057](../decisions/0057-strings-count-characters.md) declined to ship, and because an
-unqualified `is_digit` followed by `code_point() - 48` is only correct for ASCII.
+ASCII by name because an unqualified `is_digit` followed by `code_point() - 48` is only
+correct for ASCII. `is_alpha` and `is_space` follow the same rule over Unicode's `Alphabetic`
+and `White_Space` properties at Unicode 17.0, the tables the Rust core library of the toolchain
+carries ([ADR-0178](../decisions/0178-standard-library-gaps-are-decided-per-gap.md)); `is_space`
+holds for exactly what `trim` removes.
 `repeat(n)` repeats the whole string and panics on a negative count or when the result is
 too large to represent or reserve. Size multiplication and reservation are checked before
 any bytes are copied.

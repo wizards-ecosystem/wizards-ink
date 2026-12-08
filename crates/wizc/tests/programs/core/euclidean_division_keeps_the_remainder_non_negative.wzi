@@ -1,0 +1,10 @@
+// run
+fn main() uses io {
+    for (a, b) in [(7, 2), (-7, 2), (7, -2), (-7, -2), (6, 3), (-6, 3), (-1, 5)] {
+        let q = a.div_euclid(b)
+        let r = a.rem_euclid(b)
+        print(
+            "{a} {b}: / {a / b} % {a % b} div_euclid {q} rem_euclid {r} back {q * b + r}",
+        )
+    }
+}

@@ -6,22 +6,22 @@ Sections, by the line of this file each starts on:
 
 - 47: A complete program
 - 145: Bindings and values
-- 250: Functions and uniform call syntax
-- 273: Text and interpolation
-- 438: Structs, enums and `match`
-- 543: Collections
-- 666: Errors: `Result`, `Option` and `try`
-- 723: Closures
-- 752: Interfaces and generics
-- 810: Effects and `uses`
-- 849: Capabilities and `main(caps: Caps)`
-- 944: Resources and cleanup
-- 1019: Tasks: `scope`, `spawn`, channels and `supervise`
-- 1137: Tests
-- 1178: Modules and packages
-- 1239: The standard library
-- 1297: The command line
-- 1312: Habits from other languages
+- 251: Functions and uniform call syntax
+- 274: Text and interpolation
+- 441: Structs, enums and `match`
+- 546: Collections
+- 669: Errors: `Result`, `Option` and `try`
+- 726: Closures
+- 755: Interfaces and generics
+- 813: Effects and `uses`
+- 852: Capabilities and `main(caps: Caps)`
+- 947: Resources and cleanup
+- 1022: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1186: Tests
+- 1227: Modules and packages
+- 1288: The standard library
+- 1355: The command line
+- 1370: Habits from other languages
 
 # Writing Wizzy
 
@@ -241,7 +241,8 @@ A `read` parameter lends a resource for the call and leaves it with the caller.
 `Uint128`, `Byte` and `Bool` complete the scalars. Numbers never mix implicitly: convert
 with a call named after the type, `Float(n)` or `Uint8(n)`. Overflow, division by zero
 and a failed conversion panic; a `checked_` form returns an `Option`. Integer division truncates toward
-zero. The operators are `+ - * / %`, the bitwise `& | ^ ~ << >>`, the comparisons, which
+zero; `a.div_euclid(b)` and `a.rem_euclid(b)` divide `Int`s so the remainder is never negative
+(`(-7).rem_euclid(2)` is `1`), and fail as `/` and `%` do. The operators are `+ - * / %`, the bitwise `& | ^ ~ << >>`, the comparisons, which
 are structural on every type that has them, and `&& || !`. `??` and ranges bind loosest,
 so write `(m[k] ?? 0) + 1`. A prefix `-` or `!` touches its operand: `a - b` subtracts and
 `a -b` is an error. A tuple `(1, "a")` is taken apart by a pattern, never by `.0`:
@@ -343,8 +344,10 @@ item 1 | item 2 | item 3
 `len` counts characters and `byte_count` counts UTF-8 bytes; `chars()` gives the
 characters as a list, `slice(range)` takes characters by position, and `contains`,
 `starts_with`, `ends_with`, `split`, `lines`, `trim`, `trim_start`, `trim_end`, `replace`, `to_lower` and
-`to_upper` do what they say. A string is not indexed with `[]`. `parse_int` and
-`parse_float` return `Result<Int, ParseError>` and `Result<Float, ParseError>`.
+`to_upper` do what they say. `is_alpha` and `is_space` hold for a non-empty string of Unicode
+letters or of white space, as `is_ascii_alpha` and `is_ascii_space` do for ASCII. A string is not indexed with `[]`. `parse_int` and
+`parse_float` return `Result<Int, ParseError>` and `Result<Float, ParseError>`, and
+`parse_float32` a correctly rounded `Float32`.
 
 ```wzi title="examples/site/everyday.wzi"
 // Everyday forms: alignment, text queries, sorting, patterns, updates and function fields.
@@ -1092,6 +1095,44 @@ It prints `sum of first 10: 55`. A task cannot be stopped from outside yet, exce
 sibling's panic; explicit cancellation is being designed. Until it lands, tell a producer how
 many items to send.
 
+Not built yet ([ADR-0233](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md)):
+the scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
+next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing
+can catch it. A `Task` is never copied and never enters another task, so its owner joins it or
+cancels it, once. `close` belongs to the sender, and a send on a closed channel panics: a
+consumer that has read enough cancels the producer instead. A timeout races the work against a
+`time.sleep_ms` timer in one channel and cancels both.
+
+```wzi title="examples/future/cancellation.wzi"
+fn sum_first(count: Int) -> Int {
+    let numbers: Channel<Int> = channel(4)
+    scope {
+        let producer = spawn naturals(numbers)
+        var total = 0
+        for _ in 0..count {
+            total += numbers.receive() ?? 0
+        }
+        producer.cancel()
+        total
+    }
+}
+
+fn answer_within(ms: Int) -> Int? uses time {
+    let first: Channel<Int?> = channel(2)
+    scope {
+        let work = spawn first.send(Some(slow_answer()))
+        let timer = spawn {
+            time.sleep_ms(ms)
+            first.send(None)
+        }
+        let answer = first.receive() ?? None
+        work.cancel()
+        timer.cancel()
+        answer
+    }
+}
+```
+
 `supervise { body }` runs the body as its own task and is a `Result<T, Fault>`: a panic in
 the body comes back as `Err(fault)` after the body has cleaned up, and the rest of the
 program goes on. `fault.message()` describes it. A body that gives no value, such as one that
@@ -1133,6 +1174,14 @@ request 2 -> 30
 request 3 failed: index 3 is out of bounds (length 3)
 request 4 failed: index 4 is out of bounds (length 3)
 ```
+
+**Actors are designed, not yet implemented** ([chapter 16](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/16-actors.md), M6): `actor` is
+still refused. Shared state will be an `actor Name { fields and functions }`: `Name(...)` builds
+one and returns a handle, and `handle.f(args)` waits in line while the actor serves one call at a
+time to its end. Fields are named bare inside the actor and nowhere else; arguments and results
+are `Transfer`, so no handle passes through an actor's function. The actor's fields are cleaned
+up where its last handle is released, and a crash in a call raises at the caller unless the call
+is inside `supervise`. Until then, share state through a task that owns it and a channel.
 
 ## Tests
 
@@ -1239,18 +1288,27 @@ toolchain = "0.0.1"
 ## The standard library
 
 The prelude needs no import. A host module is imported as `import std.name`, and a
-function that calls it declares the module's effect. `io.read_line()` is the next line of
-standard input without its line break, or `None` at the end, so `while let` reads it all:
+function that calls it declares the module's effect. `io.read_line()` gives `Ok(Some(line))`
+for the next line of standard input without its line break, `Ok(None)` at the end and
+`Err(Utf8Error)` for a line that is not UTF-8, so `while let` over `try` reads it all:
 
 ```wzi title="crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.wzi"
 import std.io
 
-fn main() uses io {
+fn counted() -> Result<Map<String, Int>, Utf8Error> uses io {
     var counts = Map<String, Int>()
-    while let Some(line) = io.read_line() {
+    while let Some(line) = try io.read_line() {
         for word in line.split(" ") {
             counts[word] = (counts[word] ?? 0) + 1
         }
+    }
+    Ok(counts)
+}
+
+fn main() uses io {
+    let counts = match counted() {
+        Ok(counts) => counts
+        Err(_) => panic("standard input is not UTF-8")
     }
     var ranked: List<(String, Int)> = []
     for (word, count) in counts {
@@ -1279,7 +1337,7 @@ sat 1
 | Module | What it holds | Effect |
 | --- | --- | --- |
 | prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
-| `std.io` | `io.print(console, text)`, `eprint`, `read_line()` (a `String?`), `console(caps)` | `io` |
+| `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
@@ -1289,7 +1347,7 @@ sat 1
 | `std.process` | `runner(caps)`, `spawn`, `wait` and the `Child` and `Pipe` resources | `process` |
 | `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key | none |
 | `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
-| `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
+| `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `round` (a tie away from zero), `trunc`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
 | `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256 and HMAC, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
 Every signature, with its effect, is in the [prelude inventory](https://github.com/wizards-ecosystem/wizards-ink/blob/main/docs/spec/prelude-inventory.md).

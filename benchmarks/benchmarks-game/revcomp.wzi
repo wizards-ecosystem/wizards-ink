@@ -203,9 +203,9 @@ fn write_reversed(sequence: List<String>) uses io {
     }
 }
 
-fn main() uses io {
+fn main() -> Result<(), Utf8Error> uses io {
     var sequence: List<String> = []
-    while let Some(line) = io.read_line() {
+    while let Some(line) = try io.read_line() {
         if line.starts_with(">") {
             if sequence.len() > 0 {
                 write_reversed(sequence)
@@ -217,4 +217,5 @@ fn main() uses io {
         }
     }
     write_reversed(sequence)
+    Ok(())
 }

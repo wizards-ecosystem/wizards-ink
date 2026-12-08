@@ -490,6 +490,8 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::StrIsAsciiAlpha => Prim::StrIsAsciiAlpha,
         Builtin::StrIsAsciiAlphanumeric => Prim::StrIsAsciiAlphanumeric,
         Builtin::StrIsAsciiSpace => Prim::StrIsAsciiSpace,
+        Builtin::StrIsAlpha => Prim::StrIsAlpha,
+        Builtin::StrIsSpace => Prim::StrIsSpace,
         Builtin::IntCharacter => Prim::IntCharacter,
         Builtin::OptUnwrap => Prim::OptUnwrap,
         Builtin::OptUnwrapOr => Prim::OptUnwrapOr,

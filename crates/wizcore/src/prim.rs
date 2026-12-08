@@ -240,10 +240,10 @@ fn emitted(delivered: bool, failed: &str, extend: impl FnOnce()) -> Outcome {
 const STDOUT_FAILED: &str = "write to standard output failed";
 const STDIN_FAILED: &str = "read from standard input failed";
 
-/// `[P-HOST]`'s `stdin`: one line's octets lose one CR/LF ending and are text only if they are UTF-8.
+/// `[P-HOST]`'s `stdin`: one line's octets lose one CR/LF ending, and are text if they are UTF-8 and a `Utf8Error` otherwise.
 fn line(program: &Program, read: Result<Option<Vec<u8>>, HostError>) -> Outcome {
     let mut octets = match read {
-        Ok(None) => return done(option(program, None)),
+        Ok(None) => return done(Value::datum(program.result, 0, vec![option(program, None)])),
         Ok(Some(octets)) => octets,
         Err(_) => return panic(STDIN_FAILED.to_string()),
     };
@@ -253,10 +253,18 @@ fn line(program: &Program, read: Result<Option<Vec<u8>>, HostError>) -> Outcome 
             octets.pop();
         }
     }
-    match String::from_utf8(octets) {
-        Ok(text) => done(option(program, Some(Value::str(&text)))),
-        Err(_) => panic("read_line found a line that is not UTF-8".to_string()),
-    }
+    done(match String::from_utf8(octets) {
+        Ok(text) => Value::datum(
+            program.result,
+            0,
+            vec![option(program, Some(Value::str(&text)))],
+        ),
+        Err(error) => {
+            let at = Value::Int(error.utf8_error().valid_up_to() as i64);
+            let error = Value::datum(program.utf8_error, 0, vec![at]);
+            Value::datum(program.result, 1, vec![error])
+        }
+    })
 }
 
 /// `byte_slice(range)` of spec/08 in UTF-8 bytes: outside the text it panics as a slice does, and a bound inside a
@@ -1004,12 +1012,16 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         Prim::StrIsAsciiDigit
         | Prim::StrIsAsciiAlpha
         | Prim::StrIsAsciiAlphanumeric
-        | Prim::StrIsAsciiSpace => {
+        | Prim::StrIsAsciiSpace
+        | Prim::StrIsAlpha
+        | Prim::StrIsSpace => {
             let whole = next();
             let holds = |character: char| match prim {
                 Prim::StrIsAsciiDigit => character.is_ascii_digit(),
                 Prim::StrIsAsciiAlpha => character.is_ascii_alphabetic(),
                 Prim::StrIsAsciiAlphanumeric => character.is_ascii_alphanumeric(),
+                Prim::StrIsAlpha => character.is_alphabetic(),
+                Prim::StrIsSpace => character.is_whitespace(),
                 _ => matches!(character, ' ' | '\t' | '\n' | '\r'),
             };
             let whole = text(&whole);

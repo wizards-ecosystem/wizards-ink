@@ -135,6 +135,20 @@ pub fn ceil(x: Float) -> Float {
     -floor(-x)
 }
 
+/// The whole number nearest `x`, a tie going away from zero.
+pub fn round(x: Float) -> Float {
+    if x < 0.0 {
+        return -round(-x)
+    }
+    let below = floor(x)
+    if x - below >= 0.5 { below + 1.0 } else { below }
+}
+
+/// `x` without its fraction: the whole number nearest `x` toward zero.
+pub fn trunc(x: Float) -> Float {
+    if x < 0.0 { ceil(x) } else { floor(x) }
+}
+
 let s1 = -1.66666666666666324348e-01
 
 let s2 = 8.33333333332248946124e-03

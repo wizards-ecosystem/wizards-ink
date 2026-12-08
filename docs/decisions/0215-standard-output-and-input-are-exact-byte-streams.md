@@ -129,3 +129,12 @@ These are described from prior knowledge and were not re-read for this record.
 
 - A program needs to read what is available without blocking for `n`, such as an interactive filter.
 - Standard error needs the same exactness for bytes; today `io.eprint` is exact text.
+
+**Amended 2026-12-07.** `io.read_line` no longer panics on a line that is not UTF-8: it is a
+`Result<String?, Utf8Error>`, `Ok(None)` once input has ended and `Err(Utf8Error(at))` for such a
+line, `at` its first bad byte's offset in the line, so input the program does not control is an error it
+handles, not a bug. The line's bytes are consumed and nothing is replaced, so the next call reads the next
+line; a program that wants those bytes reads with `io.read_bytes`. End of input stays a value, not an
+error, as Rust's `BufRead::read_line` answers `Ok(0)` and its `lines()` an `InvalidData` error per bad
+line, and `while let Some(line) = try io.read_line()` reads every line with one `try`. A host that cannot
+read standard input still panics.

@@ -1,0 +1,19 @@
+// run
+// stdin: fine\r\n\xc3\xa9\xff\nafter\n
+// rules: P-DRIVER, P-HOST
+import std.io
+
+fn shown(read: Result<String?, Utf8Error>) -> String {
+    match read {
+        Ok(Some(line)) => "[{line}]"
+        Ok(None) => "ended"
+        Err(error) => "not UTF-8 from byte {error.at}"
+    }
+}
+
+fn main() uses io {
+    print(shown(io.read_line()))
+    print(shown(io.read_line()))
+    print(shown(io.read_line()))
+    print(shown(io.read_line()))
+}

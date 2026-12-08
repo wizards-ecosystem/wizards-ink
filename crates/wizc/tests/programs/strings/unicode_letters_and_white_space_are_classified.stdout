@@ -1,0 +1,24 @@
+65: alpha true space false ascii space false
+233: alpha true space false ascii space false
+1078: alpha true space false ascii space false
+20013: alpha true space false ascii space false
+8551: alpha true space false ascii space false
+837: alpha true space false ascii space false
+49: alpha false space false ascii space false
+95: alpha false space false ascii space false
+32: alpha false space true ascii space true
+9: alpha false space true ascii space true
+11: alpha false space true ascii space false
+133: alpha false space true ascii space false
+160: alpha false space true ascii space false
+5760: alpha false space true ascii space false
+8232: alpha false space true ascii space false
+12288: alpha false space true ascii space false
+8203: alpha false space false ascii space false
+65279: alpha false space false ascii space false
+[héllo] alpha true space false
+[naïve café] alpha false space false
+[] alpha false space false
+[ 	
+] alpha false space true
+[x ] alpha false space false

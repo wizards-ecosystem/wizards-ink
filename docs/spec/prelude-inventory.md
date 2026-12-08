@@ -435,6 +435,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `delegate` | `fn delegate(Vars) -> Delegated<Vars>` | primitive | none | none |
 | `prelude` | `difference` | `fn difference<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
 | `prelude` | `disconnect` | `fn disconnect<resource N, resource E>(inout Graph<N, E>, Link<N, E>) -> Option<E>` | Wizzy | none | forwards cleanup N + E |
+| `prelude` | `div_euclid` | `fn div_euclid(Int, Int) -> Int` | Wizzy | none | none |
 | `prelude` | `encode_utf8` | `fn encode_utf8(String) -> Bytes` | primitive | none | none |
 | `prelude` | `ends_with` | `fn ends_with(String, String) -> Bool` | primitive | none | none |
 | `prelude` | `exit` | `fn exit(Int) -> Never` | primitive | proc | terminate |
@@ -455,6 +456,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `insert_if_absent` | `fn insert_if_absent<K: Hash, V>(inout Map<K, V>, K, V) -> ()` | Wizzy | none | none |
 | `prelude` | `insertion_point` | `fn insertion_point<T: Ord>(List<T>, T) -> Int` | primitive | none | none |
 | `prelude` | `intersect` | `fn intersect<T: Hash>(Set<T>, Set<T>) -> Set<T>` | primitive | none | none |
+| `prelude` | `is_alpha` | `fn is_alpha(String) -> Bool` | primitive | none | none |
 | `prelude` | `is_ascii_alpha` | `fn is_ascii_alpha(String) -> Bool` | primitive | none | none |
 | `prelude` | `is_ascii_alphanumeric` | `fn is_ascii_alphanumeric(String) -> Bool` | primitive | none | none |
 | `prelude` | `is_ascii_digit` | `fn is_ascii_digit(String) -> Bool` | primitive | none | none |
@@ -463,6 +465,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `is_none` | `fn is_none<resource T>(read Option<T>) -> Bool` | primitive | none | none |
 | `prelude` | `is_ok` | `fn is_ok<resource T, resource U>(read Result<T, U>) -> Bool` | primitive | none | none |
 | `prelude` | `is_some` | `fn is_some<resource T>(read Option<T>) -> Bool` | primitive | none | none |
+| `prelude` | `is_space` | `fn is_space(String) -> Bool` | primitive | none | none |
 | `prelude` | `join` | `fn join(List<String>, String) -> String` | primitive | none | none |
 | `prelude` | `join` | `fn join<resource T>(Task<T>) -> T` | primitive | none | suspend, forwards cleanup T |
 | `prelude` | `keys` | `fn keys<T: Hash, resource U>(read Map<T, U>) -> List<T>` | primitive | none | none |
@@ -516,6 +519,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `outgoing` | `fn outgoing<resource N, resource E>(read Graph<N, E>, Handle<N>) -> List<Link<N, E>>` | Wizzy | none | none |
 | `prelude` | `panic` | `fn panic(String) -> Never` | primitive | none | none |
 | `prelude` | `parse_float` | `fn parse_float(String) -> Result<Float, ParseError>` | primitive | none | none |
+| `prelude` | `parse_float32` | `fn parse_float32(String) -> Result<Float32, ParseError>` | primitive | none | none |
 | `prelude` | `parse_int` | `fn parse_int(String) -> Result<Int, ParseError>` | primitive | none | none |
 | `prelude` | `peek` | `fn peek<T: Ord>(Heap<T>) -> Option<T>` | primitive | none | none |
 | `prelude` | `pop` | `fn pop(inout Bytes) -> Option<Uint8>` | Wizzy | none | none |
@@ -543,6 +547,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `receive` | `fn receive(Delegated<Source>) -> Source` | primitive | none | none |
 | `prelude` | `receive` | `fn receive(Delegated<Vars>) -> Vars` | primitive | none | none |
 | `prelude` | `receive` | `fn receive<resource T>(Channel<T>) -> Option<T>` | primitive | none | state, suspend, forwards cleanup T |
+| `prelude` | `rem_euclid` | `fn rem_euclid(Int, Int) -> Int` | Wizzy | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash, resource U>(inout Map<T, U>, T) -> Option<U>` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<T: Hash>(inout Set<T>, T) -> Bool` | primitive | none | none |
 | `prelude` | `remove` | `fn remove<resource T>(inout Arena<T>, Handle<T>) -> Option<T>` | Wizzy | none | forwards cleanup T |
@@ -708,8 +713,8 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.io` | `print` | `fn print(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `read_bytes` | `fn read_bytes(Console, Int) -> Option<Bytes>` | primitive | io | state, suspend |
 | `std.io` | `read_bytes` | `fn read_bytes(Int) -> Option<Bytes>` | primitive | io | state, suspend |
-| `std.io` | `read_line` | `fn read_line() -> Option<String>` | primitive | io | state, suspend |
-| `std.io` | `read_line` | `fn read_line(Console) -> Option<String>` | primitive | io | state, suspend |
+| `std.io` | `read_line` | `fn read_line() -> Result<Option<String>, Utf8Error>` | primitive | io | state, suspend |
+| `std.io` | `read_line` | `fn read_line(Console) -> Result<Option<String>, Utf8Error>` | primitive | io | state, suspend |
 | `std.io` | `write` | `fn write(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `write` | `fn write(String) -> ()` | primitive | io | state |
 | `std.io` | `write_bytes` | `fn write_bytes(Bytes) -> ()` | primitive | io | state |

@@ -15,10 +15,11 @@ fn text(read: Bytes?) -> String {
     }
 }
 
-fn line(read: String?) -> String {
+fn line(read: Result<String?, Utf8Error>) -> String {
     match read {
-        Some(text) => text
-        None => "ended"
+        Ok(Some(text)) => text
+        Ok(None) => "ended"
+        Err(_) => "?"
     }
 }
 

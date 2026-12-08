@@ -171,17 +171,17 @@
 // stdin: ggaagtgaaaagataaatat\n
 import std.io
 
-fn read_three() -> String uses io {
+fn read_three() -> Result<String, Utf8Error> uses io {
     var parts: List<String> = []
     var inside = false
-    while let Some(line) = io.read_line() {
+    while let Some(line) = try io.read_line() {
         if line.starts_with(">") {
             inside = line.starts_with(">THREE")
         } else if inside {
             parts.push(line.trim_end().to_upper())
         }
     }
-    parts.join("")
+    Ok(parts.join(""))
 }
 
 fn frequencies(dna: List<String>, length: Int) -> Map<String, Int> {
@@ -213,8 +213,9 @@ fn sorted_frequencies(dna: List<String>, length: Int) -> List<String> {
     )
 }
 
-fn main() uses io {
-    let dna = read_three().chars()
+fn main() -> Result<(), Utf8Error> uses io {
+    let three = try read_three()
+    let dna = three.chars()
     for length in [1, 2] {
         for line in sorted_frequencies(dna, length) {
             print(line)
@@ -225,4 +226,5 @@ fn main() uses io {
         let counts = frequencies(dna, sequence.len())
         print("{counts[sequence] ?? 0}\t{sequence}")
     }
+    Ok(())
 }

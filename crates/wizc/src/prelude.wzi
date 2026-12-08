@@ -111,6 +111,16 @@ pub fn pow(base: Int, exponent: Uint32) -> Int {
     result
 }
 
+pub fn div_euclid(a: Int, b: Int) -> Int {
+    let quotient = a / b
+    if a % b >= 0 { quotient } else if b > 0 { quotient - 1 } else { quotient + 1 }
+}
+
+pub fn rem_euclid(a: Int, b: Int) -> Int {
+    let remainder = a % b
+    if remainder >= 0 { remainder } else if b > 0 { remainder + b } else { remainder - b }
+}
+
 pub fn remove<resource T>(items: inout List<T>, at: Int) -> T {
     let length = items.len()
     if at < 0 || at >= length {

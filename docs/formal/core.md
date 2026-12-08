@@ -904,8 +904,9 @@ does not serve is refused by name, never answered with a default.
   succeeded fails with spec/03's standard-output message
   ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md));
 - standard input is one octet stream `σ` that both reads consume. `stdin` takes `σ` up to and
-  including its first LF, or to its end, removes one CR/LF line ending, returns `None` when `σ` is
-  empty, and panics with spec/03's `read_line` message on a line that is not UTF-8. Either read
+  including its first LF, or to its end, removes one CR/LF line ending, returns `Ok(None)` when `σ`
+  is empty, `Ok(Some(line))` for a line that is UTF-8, and `Err(Utf8Error(at))` otherwise, `at` the
+  offset of the line's first byte that is not. Either read
   whose request fails panics with spec/03's standard-input message. `io.read_bytes(n)` panics for `n < 0`
   with spec/03's `read_bytes` message ([ADR-0215](../decisions/0215-standard-output-and-input-are-exact-byte-streams.md)),
   returns an empty `Some` for `n = 0`, returns `None` when `σ` is empty, and otherwise returns

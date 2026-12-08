@@ -2,12 +2,20 @@
 // stdin: the cat\nsat on the mat\nthe end\n
 import std.io
 
-fn main() uses io {
+fn counted() -> Result<Map<String, Int>, Utf8Error> uses io {
     var counts = Map<String, Int>()
-    while let Some(line) = io.read_line() {
+    while let Some(line) = try io.read_line() {
         for word in line.split(" ") {
             counts[word] = (counts[word] ?? 0) + 1
         }
+    }
+    Ok(counts)
+}
+
+fn main() uses io {
+    let counts = match counted() {
+        Ok(counts) => counts
+        Err(_) => panic("standard input is not UTF-8")
     }
     var ranked: List<(String, Int)> = []
     for (word, count) in counts {

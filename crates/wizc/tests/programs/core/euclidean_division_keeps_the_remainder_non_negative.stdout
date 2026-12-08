@@ -1,0 +1,7 @@
+7 2: / 3 % 1 div_euclid 3 rem_euclid 1 back 7
+-7 2: / -3 % -1 div_euclid -4 rem_euclid 1 back -7
+7 -2: / -3 % 1 div_euclid -3 rem_euclid 1 back 7
+-7 -2: / 3 % -1 div_euclid 4 rem_euclid 1 back -7
+6 3: / 2 % 0 div_euclid 2 rem_euclid 0 back 6
+-6 3: / -2 % 0 div_euclid -2 rem_euclid 0 back -6
+-1 5: / 0 % -1 div_euclid -1 rem_euclid 4 back -1

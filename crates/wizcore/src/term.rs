@@ -371,6 +371,8 @@ pub enum Prim {
     StrIsAsciiAlpha,
     StrIsAsciiAlphanumeric,
     StrIsAsciiSpace,
+    StrIsAlpha,
+    StrIsSpace,
     IntCharacter,
     OptUnwrap,
     OptUnwrapOr,

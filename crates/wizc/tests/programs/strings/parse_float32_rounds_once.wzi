@@ -1,0 +1,18 @@
+// run
+import std.num
+
+fn shown(text: String) -> String {
+    match text.parse_float32() {
+        Ok(single) => "{num.to_bits(single)}"
+        Err(_) => "refused"
+    }
+}
+
+fn main() uses io {
+    let tie = "1.00000005960464477539063"
+    let twice = Float32(tie.parse_float().unwrap())
+    print("{tie}: {shown(tie)} through Float {num.to_bits(twice)}")
+    for text in ["0.1", "3.4028235e38", "1e40", "-inf", "1e-46", "-0.0", "x1"] {
+        print("{text}: {shown(text)}")
+    }
+}

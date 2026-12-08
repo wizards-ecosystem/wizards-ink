@@ -178,3 +178,42 @@ inputs differently, and correctly rounded libraries are not on every host. `sqrt
 For raw floats the module adds `infinity` and `nan` as `Float64` constants and `is_nan`, `is_infinite`
 and `is_finite` for `Float32` and `Float64`. Raw floats keep ADR-0134's rule: no `==` and no ordering,
 `num.total_key` for an order and `num.to_bits` for identity; `Float` stays finite.
+
+**Amended 2026-12-07.** Euclidean division on `Int`: `div_euclid(a, b)` and `rem_euclid(a, b)`, prelude
+functions in Wizzy over `/` and `%`, so a zero divisor and `Int`'s minimum over `-1` fail exactly as
+those operators do. The remainder is always in `0..|b|` and `a == div_euclid(a, b) * b + rem_euclid(a, b)`.
+Euclidean over floored, after Boute's "The Euclidean definition of the functions div and mod" (1992) and
+Leijen's "Division and Modulus for Computer Scientists" (2001), which find it the only one of the three
+whose remainder never depends on the divisor's sign; the two agree for a positive divisor, the case
+Python's `//` and `%`, Haskell's `div` and `mod` and Zig's `@divFloor` and `@mod` serve, and Rust's
+`div_euclid` and `rem_euclid` give the spelling. Only `Int`: the sized integers get a pair when a
+program needs one, and an unsigned `/` is already Euclidean.
+
+**Amended 2026-12-07.** `std.math` completes IEEE 754's roundToIntegral family beside `floor` and `ceil`:
+`round(x)` and `trunc(x)`, `Float -> Float` in Wizzy over `floor`, so every engine gives the same bits. A
+tie goes away from zero (`round(2.5)` is `3.0`, `round(-0.5)` is `-1.0`), IEEE 754's
+roundToIntegralTiesToAway and C's `round`: the meaning `round` has in C, Rust, Go, Swift and Zig, each of
+which spells ties-to-even differently (`rint`, `round_ties_even`, `RoundToEven`), so a ported program gets
+the answer it expects. `round(x)` compares `x - floor(x)` with `0.5`, exact below 2^52, so
+`0.49999999999999994` rounds to `0.0` where `floor(x + 0.5)` would give `1.0`. No new conversion: the
+checked `Float` to `Int` conversion is `checked_int`, which truncates and answers `None` out of range, and
+`Float` holds no NaN or infinity; a raw float reaches it through `checked_float`.
+
+**Amended 2026-12-07.** Character classes beyond ASCII: `is_alpha(String) -> Bool` and
+`is_space(String) -> Bool`, shaped as the `is_ascii_` predicates (true for a non-empty string whose
+every character holds), over Unicode's `Alphabetic` derived property and `White_Space` property at
+Unicode 17.0. The tables are the ones the toolchain already carries, Rust core's `char::is_alphabetic`
+and `char::is_whitespace` (the version `char::UNICODE_VERSION` names), so no table or dependency is
+added and the engines and the oracle answer alike; `std.unicode` carries only display widths.
+`Alphabetic` rather than General_Category L, as Swift's `Character.isLetter` and Rust's
+`is_alphabetic` take it: it adds the letter numbers (`Ⅷ`) and the combining marks that are part of a
+letter, which a word splitter wants, and it is the table at hand. `White_Space` is what `trim` drops, so
+the two agree. A toolchain update that moves Rust to a newer Unicode moves these with it.
+
+**Amended 2026-12-07.** `parse_float32(String) -> Result<Float32, ParseError>` reads text to a binary32
+correctly rounded, as IEEE 754 requires of conversion from decimal: once, to nearest with ties to even.
+`Float32(text.parse_float())` rounds twice and can land on the wrong neighbour (`1.00000005960464477539063`
+rounds to `1 + 2^-24` as a binary64, a binary32 tie, then down to `1.0`), and the compiler written in Wizzy
+needs a `Float32` literal's exact bits. It reads `parse_float`'s spellings with Rust's `f32::from_str`
+(Clinger's algorithm with the Eisel-Lemire fast path, correctly rounded), and keeps what a raw float
+holds: an overflowing spelling is an infinity, an underflowing one a zero, and `inf` and `nan` parse.

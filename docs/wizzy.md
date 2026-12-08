@@ -67,7 +67,8 @@ A `read` parameter lends a resource for the call and leaves it with the caller.
 `Uint128`, `Byte` and `Bool` complete the scalars. Numbers never mix implicitly: convert
 with a call named after the type, `Float(n)` or `Uint8(n)`. Overflow, division by zero
 and a failed conversion panic; a `checked_` form returns an `Option`. Integer division truncates toward
-zero. The operators are `+ - * / %`, the bitwise `& | ^ ~ << >>`, the comparisons, which
+zero; `a.div_euclid(b)` and `a.rem_euclid(b)` divide `Int`s so the remainder is never negative
+(`(-7).rem_euclid(2)` is `1`), and fail as `/` and `%` do. The operators are `+ - * / %`, the bitwise `& | ^ ~ << >>`, the comparisons, which
 are structural on every type that has them, and `&& || !`. `??` and ranges bind loosest,
 so write `(m[k] ?? 0) + 1`. A prefix `-` or `!` touches its operand: `a - b` subtracts and
 `a -b` is an error. A tuple `(1, "a")` is taken apart by a pattern, never by `.0`:
@@ -111,8 +112,10 @@ It prints:
 `len` counts characters and `byte_count` counts UTF-8 bytes; `chars()` gives the
 characters as a list, `slice(range)` takes characters by position, and `contains`,
 `starts_with`, `ends_with`, `split`, `lines`, `trim`, `trim_start`, `trim_end`, `replace`, `to_lower` and
-`to_upper` do what they say. A string is not indexed with `[]`. `parse_int` and
-`parse_float` return `Result<Int, ParseError>` and `Result<Float, ParseError>`.
+`to_upper` do what they say. `is_alpha` and `is_space` hold for a non-empty string of Unicode
+letters or of white space, as `is_ascii_alpha` and `is_ascii_space` do for ASCII. A string is not indexed with `[]`. `parse_int` and
+`parse_float` return `Result<Int, ParseError>` and `Result<Float, ParseError>`, and
+`parse_float32` a correctly rounded `Float32`.
 
 [examples/site/everyday.wzi](../examples/site/everyday.wzi)
 
@@ -415,8 +418,9 @@ anything compiles. `wzi new` writes both keys. `wzi add name` adds a dependency 
 ## The standard library
 
 The prelude needs no import. A host module is imported as `import std.name`, and a
-function that calls it declares the module's effect. `io.read_line()` is the next line of
-standard input without its line break, or `None` at the end, so `while let` reads it all:
+function that calls it declares the module's effect. `io.read_line()` gives `Ok(Some(line))`
+for the next line of standard input without its line break, `Ok(None)` at the end and
+`Err(Utf8Error)` for a line that is not UTF-8, so `while let` over `try` reads it all:
 
 [crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.wzi](../crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.wzi)
 
@@ -427,7 +431,7 @@ Given `the cat`, `sat on the mat` and `the end` on standard input, it prints:
 | Module | What it holds | Effect |
 | --- | --- | --- |
 | prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
-| `std.io` | `io.print(console, text)`, `eprint`, `read_line()` (a `String?`), `console(caps)` | `io` |
+| `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
@@ -437,7 +441,7 @@ Given `the cat`, `sat on the mat` and `the end` on standard input, it prints:
 | `std.process` | `runner(caps)`, `spawn`, `wait` and the `Child` and `Pipe` resources | `process` |
 | `std.json` | `json.parse(text)` as a `Result<T, json.Error>`, `json.write(value)`; a field's `as "key"` names its JSON key | none |
 | `std.http` | `serve`, `get`, `post_text`, `endpoint` over `std.net` | its `net` effects |
-| `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
+| `std.math` | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `ln`, `log10`, `pow`, `floor`, `ceil`, `round` (a tie away from zero), `trunc`, `pi`, `e`, with `checked_` forms; `infinity`, `nan` and `is_nan`, `is_infinite`, `is_finite` for raw floats | none |
 | `std.crypto`, `std.date`, `std.num`, `std.bytes`, `std.unicode` | SHA-256 and HMAC, UTC calendar arithmetic, wrapping and saturating arithmetic, endian reads and writes, display width | none |
 
 Every signature, with its effect, is in the [prelude inventory](spec/prelude-inventory.md).

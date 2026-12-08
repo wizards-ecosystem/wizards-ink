@@ -651,7 +651,9 @@ impl dyn Host + '_ {
             B::StrIsAsciiDigit
             | B::StrIsAsciiAlpha
             | B::StrIsAsciiAlphanumeric
-            | B::StrIsAsciiSpace => plain(ascii_class(kind, args)),
+            | B::StrIsAsciiSpace
+            | B::StrIsAlpha
+            | B::StrIsSpace => plain(character_class(kind, args)),
             B::StrLines => {
                 let text = args.text(0);
                 plain(Value::List(WzList::new(
@@ -720,6 +722,13 @@ impl dyn Host + '_ {
                         None => self.err_value(self.parse_error(text)),
                     },
                 )
+            }
+            B::StrParseFloat32 => {
+                let text = args.text(0);
+                plain(match text.parse::<f32>() {
+                    Ok(single) => self.ok_value(Value::Raw(RawFloat::from_f32(single))),
+                    Err(_) => self.err_value(self.parse_error(text)),
+                })
             }
 
             B::BytesNew
@@ -910,7 +919,7 @@ impl dyn Host + '_ {
         }
     }
 
-    /// `read_line`'s answer from one line's octets: its one CR/LF ending removed, and text only if it is UTF-8.
+    /// `read_line`'s answer from one line's octets: its one CR/LF ending removed, text if it is UTF-8 and a `Utf8Error` otherwise.
     fn line_read(
         &mut self,
         read: std::io::Result<Option<Vec<u8>>>,
@@ -918,7 +927,7 @@ impl dyn Host + '_ {
         span: Span,
     ) -> RawOutcome {
         let mut line = match read {
-            Ok(None) => return Ok((self.none_value(), None)),
+            Ok(None) => return Ok((self.ok_value(self.none_value()), None)),
             Ok(Some(line)) => line,
             Err(_) => return Err(self.panic_at(module, span, STDIN_FAILED)),
         };
@@ -928,10 +937,14 @@ impl dyn Host + '_ {
                 line.pop();
             }
         }
-        match String::from_utf8(line) {
-            Ok(line) => Ok((self.some_value(Value::str(line)), None)),
-            Err(_) => Err(self.panic_at(module, span, "read_line found a line that is not UTF-8")),
-        }
+        let answer = match String::from_utf8(line) {
+            Ok(line) => self.ok_value(self.some_value(Value::str(line))),
+            Err(error) => {
+                let at = Value::Int(error.utf8_error().valid_up_to() as i64);
+                self.err_value(Value::new_struct(self.world().utf8_error, vec![at]))
+            }
+        };
+        Ok((answer, None))
     }
 
     fn convert(
@@ -1235,12 +1248,14 @@ fn set_algebra(kind: Builtin, args: &BuiltinArgs) -> Value {
 }
 
 // Non-empty and every character, so no predicate has to panic.
-fn ascii_class(kind: Builtin, args: &BuiltinArgs) -> Value {
+fn character_class(kind: Builtin, args: &BuiltinArgs) -> Value {
     let text = args.text(0);
     let holds = |character: char| match kind {
         Builtin::StrIsAsciiDigit => character.is_ascii_digit(),
         Builtin::StrIsAsciiAlpha => character.is_ascii_alphabetic(),
         Builtin::StrIsAsciiAlphanumeric => character.is_ascii_alphanumeric(),
+        Builtin::StrIsAlpha => character.is_alphabetic(),
+        Builtin::StrIsSpace => character.is_whitespace(),
         _ => character == ' ' || character == '\t' || character == '\n' || character == '\r',
     };
     Value::Bool(!text.is_empty() && text.chars().all(holds))

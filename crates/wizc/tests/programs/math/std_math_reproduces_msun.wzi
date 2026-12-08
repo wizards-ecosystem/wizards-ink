@@ -55,9 +55,26 @@ fn main() uses io {
     for (x, y) in powers {
         print("({x}, {y}): pow {math.pow(x, y)}")
     }
-    for x in [-2.5, -1.0, -0.5, -0.0, 0.0, 0.5, 2.5, 4503599627370495.5, 1.0e300] {
-        print("{x}: floor {math.floor(x)} ceil {math.ceil(x)}")
+    for x in [
+        -2.5,
+        -1.5,
+        -1.0,
+        -0.5,
+        -0.4,
+        -0.0,
+        0.0,
+        0.49999999999999994,
+        0.5,
+        1.5,
+        2.5,
+        4503599627370495.5,
+        1.0e300,
+    ] {
+        print(
+            "{x}: floor {math.floor(x)} ceil {math.ceil(x)} round {math.round(x)} trunc {math.trunc(x)}",
+        )
     }
+    print("to Int: {checked_int(math.round(2.5))} {checked_int(math.round(1.0e300))}")
     print("asin 2: {math.checked_asin(2.0)}, acos -1.5: {math.checked_acos(-1.5)}")
     print(
         "ln 0: {math.checked_ln(0.0)}, ln -1: {math.checked_ln(-1.0)}, exp 710: {math.checked_exp(710.0)}",

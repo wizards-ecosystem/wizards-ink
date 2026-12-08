@@ -16,7 +16,11 @@ fn step(at: Cell, move: String) -> Cell {
 }
 
 fn main() uses io {
-    let moves = (io.read_line() ?? "").trim().chars()
+    let line = match io.read_line() {
+        Ok(Some(line)) => line
+        _ => ""
+    }
+    let moves = line.trim().chars()
     var at = Cell(x: 0, y: 0)
     var visits = Map<Cell, Int>()
     visits[at] = 1

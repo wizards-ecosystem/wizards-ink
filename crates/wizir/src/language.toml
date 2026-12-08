@@ -3670,6 +3670,18 @@ result = "Bool"
 implementation = "str-is-ascii-space"
 
 [[function]]
+name = "is_alpha"
+params = ["String"]
+result = "Bool"
+implementation = "str-is-alpha"
+
+[[function]]
+name = "is_space"
+params = ["String"]
+result = "Bool"
+implementation = "str-is-space"
+
+[[function]]
 name = "lines"
 params = ["String"]
 result = "List<String>"
@@ -3742,6 +3754,13 @@ params = ["String"]
 result = "Result<Float, ParseError>"
 allocates = true
 implementation = "str-parse-float"
+
+[[function]]
+name = "parse_float32"
+params = ["String"]
+result = "Result<Float32, ParseError>"
+allocates = true
+implementation = "str-parse-float32"
 
 [[function]]
 name = "Bytes"
@@ -4426,7 +4445,7 @@ implementation = "env-var"
 [[function]]
 name = "read_line"
 module = "io"
-result = "String?"
+result = "Result<String?, Utf8Error>"
 uses = ["io"]
 behavior = ["state", "suspend"]
 allocates = true
@@ -5163,7 +5182,7 @@ implementation = "cap io-eprint"
 name = "read_line"
 module = "io"
 params = ["io.Console"]
-result = "String?"
+result = "Result<String?, Utf8Error>"
 uses = ["io"]
 behavior = ["state", "suspend"]
 allocates = true

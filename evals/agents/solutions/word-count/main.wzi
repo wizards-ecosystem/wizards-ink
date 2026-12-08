@@ -31,8 +31,8 @@ fn main() uses io {
     var lines: List<String> = []
     loop {
         match io.read_line() {
-            Some(line) => lines.push(line)
-            None => break
+            Ok(Some(line)) => lines.push(line)
+            _ => break
         }
     }
     for entry in ranked(count_words(lines)) {
