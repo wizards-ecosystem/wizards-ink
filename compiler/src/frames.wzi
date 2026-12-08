@@ -1,0 +1,704 @@
+// The frame pass (ADR-0228 item 9): each lowered body's register types at every instruction,
+// derived forward from its entry, its narrowing candidates and the program's tables, written as
+// a frame wherever control arrives other than by falling through and as a narrowing wherever one
+// narrows an `Any`. One walk in instruction order settles every frame point whose predecessors
+// all precede it; a loop header a back edge widens is walked again, lowest first, as ASM's
+// COMPUTE_FRAMES iterates and as stage 0's `wizir::types::infer` does, whose frames the
+// verifier requires these to equal.
+
+import instructions
+import instructions.Access
+import instructions.Effect
+import instructions.Kind
+import wirm
+import wirm.Body
+import wirm.Callee
+import wirm.CaptureSource
+import wirm.FloatKind
+import wirm.IntKind
+import wirm.Mode
+import wirm.NumKind
+import wirm.Program
+import wirm.Register
+import wirm.Rep
+import wirm.Root
+import wirm.Type
+
+/// What an instruction does to its registers' types, its operands found by their word offset
+/// from the instruction's first word.
+enum Touch {
+    /// The register operand at the offset ends its value; `-1` names no register.
+    EmptiesRegister(Int)
+    /// The local root of the root or place at the offset ends its value.
+    EmptiesRoot(Int)
+    WritesRegister(Int)
+    WritesRoot(Int)
+    /// The operand at the offset moves a whole local out.
+    MovesOperand(Int)
+    /// The root at the first offset is written when the path at the second is empty.
+    AssignsPlace(Int, Int)
+    /// Every owner of the plan at the offset ends.
+    DropsPlan(Int)
+    /// The run from the register at the first offset, the count at the second times the third.
+    TakesRun(Int, Int, Int)
+    /// The snapshots of the capture list at the offset move out.
+    MovesCaptures(Int)
+    /// A call by the callee at the first offset takes its window from the register at the second,
+    /// of the count at the third, and clobbers the rest of the window a bound call's arms take.
+    TakesWindow(Int, Int, Int)
+}
+
+/// Where an instruction's result type comes from: stage 0's derivation of each row.
+enum Derivation {
+    Nothing
+    /// A type, as its code.
+    Fixed(Int)
+    OfNumber(Int)
+    OfNumeric(Int)
+    OfOperand(Int)
+    /// A store's place and operand.
+    OfStore(Int, Int)
+    /// A variant reference's enum and variant.
+    OfVariant(Int, Int)
+    OfConstant(Int)
+    OfTuple(Int)
+    OfDecomposition(Int)
+    OfCall(Int)
+    OfDefault(Int)
+}
+
+/// What the pass reads of the program and each row, and the representations met so far: a type
+/// is one `Int`, `Void` 0, `Owned` four times its representation's place plus 1, `Lent` plus 2.
+struct Walk {
+    program: Program
+    offsets: List<List<Int>>
+    touches: List<List<Touch>>
+    derivations: List<Derivation>
+    falls: List<Bool>
+    /// Per row, the word offset of its branch target, or -1.
+    targets: List<Int>
+    reps: wirm.Pool<Rep>
+}
+
+/// One body's frame points and the joined types where each is reached.
+struct Flow {
+    registers: Int
+    /// Per instruction, its place among the frame points, or -1.
+    points: List<Int>
+    pcs: List<Int>
+    /// Per frame point, a type per register.
+    states: List<Int>
+    reached: List<Bool>
+    pending: List<Bool>
+    /// No frame point below it is pending.
+    cursor: Int
+    /// Per instruction, its place among the narrowing candidates, or -1.
+    narrowed: List<Int>
+}
+
+let any_at = 0
+
+let closure_at = 1
+
+let callable_at = 2
+
+/// The instructions after which control does not fall through.
+let ends = ["Jump", "BackEdge", "IncrementInt", "Return", "Panic", "Unreachable"]
+
+let domains =
+    [
+        NumKind.IntDomain(I8),
+        NumKind.IntDomain(I16),
+        NumKind.IntDomain(I32),
+        NumKind.IntDomain(I64),
+        NumKind.IntDomain(I128),
+        NumKind.IntDomain(U8),
+        NumKind.IntDomain(U16),
+        NumKind.IntDomain(U32),
+        NumKind.IntDomain(U64),
+        NumKind.IntDomain(U128),
+        NumKind.RawDomain(F32),
+        NumKind.RawDomain(F64),
+    ]
+
+/// Writes every body's frames and keeps the narrowings that narrow, once every body is lowered
+/// and so every callee's result is set.
+pub fn settle(program: inout Program) {
+    var w = walk(program)
+    for at in 0..program.bodies.len() {
+        program.bodies[at] = body(&w, program.bodies[at])
+    }
+}
+
+fn walk(program: Program) -> Walk {
+    let rows = program.table.rows
+    for at in 0..domains.len() {
+        if wirm.num_kind_code(domains[at]) != at {
+            panic("numeric domain {at} is not {domains[at]}")
+        }
+    }
+    let prelude = program.prelude ?? panic("the frame pass needs the prelude's types")
+    var w = Walk(
+        program,
+        offsets: [],
+        touches: [],
+        derivations: [],
+        falls: [],
+        targets: [],
+        reps: wirm.pool<Rep>(),
+    )
+    let _ = wirm.intern(&w.reps, AnyRep)
+    let _ = wirm.intern(&w.reps, ClosureRep)
+    let _ = wirm.intern(&w.reps, CallableRep)
+    for row in rows {
+        var offsets = List<Int>()
+        var words = 0
+        var target = -1
+        for field in row.operands {
+            offsets.push(words)
+            if field.kind == TargetArg {
+                target = words
+            }
+            words += wirm.width(field.kind)
+        }
+        w.offsets.push(offsets)
+        w.targets.push(target)
+        w.touches.push(touches(row, offsets))
+        let derived = derivation(&w, row, offsets, prelude)
+        w.derivations.push(derived)
+        w.falls.push(!ends.contains(row.name))
+    }
+    w
+}
+
+/// The row's effects that change a register's type: the ones that end a value, then the ones
+/// that write the result.
+fn touches(row: instructions.Instruction, offsets: List<Int>) -> List<Touch> {
+    var found = List<Touch>()
+    for written in row.effects {
+        match written {
+            Plain(operand, access) => {
+                let at = offsets[operand]
+                let rooted = match row.operands[operand].kind {
+                    PlaceArg | RootArg => true
+                    _ => false
+                }
+                match access {
+                    Take(_) | Drop | Clobber =>
+                        found.push(
+                            if rooted { EmptiesRoot(at) } else { EmptiesRegister(at) },
+                        )
+                    Write =>
+                        found.push(
+                            if rooted { WritesRoot(at) } else { WritesRegister(at) },
+                        )
+                    Read(_) | Inspect | Update(_) => {}
+                }
+            }
+            Derived(name, operands) => {
+                let at = operands.map(fn(operand) { offsets[operand] })
+                match name {
+                    "operand" => found.push(MovesOperand(at[0]))
+                    "assign-place" => found.push(AssignsPlace(at[0], at[1]))
+                    "cleanup" => found.push(DropsPlan(at[0]))
+                    "take-run" => found.push(TakesRun(at[0], at[1], 1))
+                    "take-pairs" => found.push(TakesRun(at[0], at[1], 2))
+                    "captures" => found.push(MovesCaptures(at[0]))
+                    "call" => found.push(TakesWindow(at[0], at[1], at[2]))
+                    "update-place" |
+                        "selectors" |
+                        "check-place" |
+                        "number" |
+                        "number-or-shift" |
+                        "element" |
+                        "read-run" => {}
+                    _ =>
+                        panic(
+                            "`{row.name}` names a derivation `{name}` the frame pass does not know",
+                        )
+                }
+            }
+        }
+    }
+    // Stage 0's `assigned_reg`: these step their own register in place.
+    if row.name == "IncrementInt" || row.name == "IterAdvance" {
+        found.push(WritesRegister(offsets[0]))
+    }
+    found
+}
+
+fn derivation(
+    w: inout Walk,
+    row: instructions.Instruction,
+    offsets: List<Int>,
+    prelude: wirm.PreludeTypes,
+) -> Derivation {
+    let rep = match row.name {
+        "Int" |
+            "AddInt" |
+            "SubInt" |
+            "MulInt" |
+            "DivInt" |
+            "RemInt" |
+            "AddIntImm" |
+            "SubIntImm" |
+            "MulIntImm" |
+            "DivIntImm" |
+            "RemIntImm" |
+            "NegInt" |
+            "IterLen" |
+            "IterAdvance" |
+            "IncrementInt" => IntRep
+        "Float" |
+            "AddFloat" |
+            "SubFloat" |
+            "MulFloat" |
+            "DivFloat" |
+            "RemFloat" |
+            "NegFloat" => FloatRep
+        "Bool" | "Not" | "Eq" | "Ne" | "Lt" | "Le" | "Gt" | "Ge" | "IsVariant" => BoolRep
+        "Unit" => UnitRep
+        "Str" | "Concat" | "Format" => StrRep
+        "ReadPath" | "IterElem" | "TupleWrite" => AnyRep
+        "FnRef" | "BuiltinRef" | "StructCtorRef" => CallableRep
+        "List" => ListRep
+        "Set" => SetRep
+        "Deque" => DequeRep
+        "MapLit" => MapRep
+        "Closure" => ClosureRep
+        "Some" | "None" => EnumRep(prelude.option)
+        "Spawn" => TaskRep
+        "Supervise" => EnumRep(prelude.result)
+        "Number" => return OfNumber(named(row, offsets, "index"))
+        "Numeric" | "NumericUnary" => return OfNumeric(named(row, offsets, "numeric"))
+        "Assign" | "Load" => return OfOperand(named(row, offsets, "source"))
+        "Store" =>
+            return OfStore(named(row, offsets, "target"), named(row, offsets, "source"))
+        "VariantRef" =>
+            return OfVariant(named(row, offsets, "id"), named(row, offsets, "variant"))
+        "ConstRef" => return OfConstant(named(row, offsets, "id"))
+        "Tuple" => return OfTuple(named(row, offsets, "count"))
+        "Decompose" => return OfDecomposition(named(row, offsets, "declaration"))
+        "Call" => return OfCall(named(row, offsets, "callee"))
+        "CallDefault" => return OfDefault(named(row, offsets, "body"))
+        "Release" |
+            "WritePath" |
+            "CheckPlace" |
+            "Jump" |
+            "JumpIfFalse" |
+            "JumpIfTrue" |
+            "JumpIfIntGe" |
+            "Return" |
+            "Cleanup" |
+            "Panic" |
+            "Unreachable" |
+            "ScopeEnter" |
+            "ScopeExit" |
+            "BackEdge" => return Nothing
+        _ => panic("the frame pass derives no result for `{row.name}`")
+    }
+    Fixed(owned(&w, rep))
+}
+
+/// The word offset of the row's operand `name`.
+fn named(row: instructions.Instruction, offsets: List<Int>, name: String) -> Int {
+    for at in 0..row.operands.len() {
+        if row.operands[at].name == name {
+            return offsets[at]
+        }
+    }
+    panic("the frame pass reads `{row.name}`'s `{name}`, which it does not have")
+}
+
+fn owned(w: inout Walk, rep: Rep) -> Int {
+    4 * wirm.intern(&w.reps, rep) + 1
+}
+
+fn code(w: inout Walk, ty: Type) -> Int {
+    match ty {
+        Void => 0
+        Owned(rep) => owned(&w, rep)
+        Lent(rep) => 4 * wirm.intern(&w.reps, rep) + 2
+    }
+}
+
+fn type_of(w: Walk, ty: Int) -> Type {
+    let rep = w.reps.items[ty / 4]
+    if ty % 4 == 1 { Owned(rep) } else { Lent(rep) }
+}
+
+/// The least upper bound of two types (ADR-0228 item 1).
+fn join(one: Int, other: Int) -> Int {
+    if one == other {
+        return one
+    }
+    if one == 0 || other == 0 || one % 4 != other % 4 {
+        return 0
+    }
+    let callables =
+        (one / 4 == closure_at || one / 4 == callable_at)
+            && (other / 4 == closure_at || other / 4 == callable_at)
+    4 * (if callables { callable_at } else { any_at }) + one % 4
+}
+
+fn body(w: inout Walk, b: Body) -> Body {
+    let count = b.ops.len()
+    var marked = List<Bool>()
+    var narrowed = List<Int>()
+    for _ in 0..count {
+        marked.push(false)
+        narrowed.push(-1)
+    }
+    for pc in 0..count {
+        let row = b.ops[pc]
+        let target = w.targets[row]
+        if target >= 0 {
+            let to = b.words[b.starts[pc] + target]
+            if 0 <= to && to < count {
+                marked[to] = true
+            }
+        }
+        if !w.falls[row] && pc + 1 < count {
+            marked[pc + 1] = true
+        }
+    }
+    for at in 0..b.narrow_pcs.len() {
+        narrowed[b.narrow_pcs[at]] = at
+    }
+    var f = Flow(
+        registers: b.registers,
+        points: [],
+        pcs: [],
+        states: [],
+        reached: [],
+        pending: [],
+        cursor: 0,
+        narrowed,
+    )
+    for pc in 0..count {
+        if marked[pc] {
+            f.points.push(f.pcs.len())
+            f.pcs.push(pc)
+            f.reached.push(false)
+            f.pending.push(false)
+            for _ in 0..b.registers {
+                f.states.push(0)
+            }
+        } else {
+            f.points.push(-1)
+        }
+    }
+    var entry = List<Int>()
+    for reg in 0..b.registers {
+        entry.push(if reg < b.entry.len() { code(&w, b.entry[reg]) } else { 0 })
+    }
+    if count > 0 {
+        if f.points[0] >= 0 {
+            arrive(&f, 0, entry)
+        } else {
+            flow(&w, &f, b, 0, entry)
+        }
+    }
+    while f.cursor < f.pcs.len() {
+        let point = f.cursor
+        if f.pending[point] {
+            f.pending[point] = false
+            flow(&w, &f, b, f.pcs[point], state_at(f, point))
+        } else {
+            f.cursor += 1
+        }
+    }
+    record(&w, f, b, entry)
+}
+
+/// Walks from `start` to the end of its region, joining the types that leave it into each frame
+/// point it reaches.
+fn flow(w: inout Walk, f: inout Flow, b: Body, start: Int, entered: List<Int>) {
+    var state = entered
+    var pc = start
+    loop {
+        let row = b.ops[pc]
+        let _ = step(&w, b, f.narrowed, pc, &state)
+        let target = w.targets[row]
+        if target >= 0 {
+            let to = b.words[b.starts[pc] + target]
+            if 0 <= to && to < b.ops.len() {
+                arrive(&f, f.points[to], state)
+            }
+        }
+        pc += 1
+        if !w.falls[row] || pc >= b.ops.len() {
+            return
+        }
+        if f.points[pc] >= 0 {
+            arrive(&f, f.points[pc], state)
+            return
+        }
+    }
+}
+
+/// Joins `state` into frame point `point`, queueing it when its types rise.
+fn arrive(f: inout Flow, point: Int, state: List<Int>) {
+    let base = point * f.registers
+    let first = !f.reached[point]
+    var changed = first
+    f.reached[point] = true
+    for reg in 0..f.registers {
+        let before = f.states[base + reg]
+        let joined = if first { state[reg] } else { join(before, state[reg]) }
+        if joined != before {
+            f.states[base + reg] = joined
+            changed = true
+        }
+    }
+    if changed {
+        f.pending[point] = true
+        if point < f.cursor {
+            f.cursor = point
+        }
+    }
+}
+
+fn state_at(f: Flow, point: Int) -> List<Int> {
+    var state = List<Int>()
+    let base = point * f.registers
+    for reg in 0..f.registers {
+        state.push(f.states[base + reg])
+    }
+    state
+}
+
+/// The body with a frame at every frame point, an empty one where no path arrives, and only the
+/// narrowings that narrow a result its operands leave `Any`.
+fn record(w: inout Walk, f: Flow, b: Body, entry: List<Int>) -> Body {
+    var out = b
+    out.narrow_pcs = []
+    out.narrow_reps = []
+    let count = b.ops.len()
+    var pc = 0
+    while pc < count {
+        let point = f.points[pc]
+        var state = entry
+        if point >= 0 {
+            state = state_at(f, point)
+            var listed = List<(Register, Type)>()
+            for reg in 0..f.registers {
+                if state[reg] != 0 {
+                    listed.push((Register(index: reg), type_of(w, state[reg])))
+                }
+            }
+            out.add_frame(pc, listed)
+        }
+        loop {
+            let row = b.ops[pc]
+            if step(&w, b, f.narrowed, pc, &state) {
+                out.narrow(pc, b.narrow_reps[f.narrowed[pc]])
+            }
+            pc += 1
+            if !w.falls[row] || pc >= count || f.points[pc] >= 0 {
+                break
+            }
+        }
+    }
+    out
+}
+
+/// Applies instruction `pc` to `state`; answers whether its narrowing gave its result.
+fn step(
+    w: inout Walk,
+    b: Body,
+    narrowed: List<Int>,
+    pc: Int,
+    state: inout List<Int>,
+) -> Bool {
+    let row = b.ops[pc]
+    let at = b.starts[pc]
+    var result = derive(&w, b, at, w.derivations[row], state)
+    var narrows = false
+    if result > 0 && result / 4 == any_at && narrowed[pc] >= 0 {
+        let rep = b.narrow_reps[narrowed[pc]]
+        if rep != AnyRep {
+            result = 4 * wirm.intern(&w.reps, rep) + result % 4
+            narrows = true
+        }
+    }
+    for touch in w.touches[row] {
+        empty(w, b, at, touch, &state)
+    }
+    if result > 0 {
+        for touch in w.touches[row] {
+            write(w, b, at, touch, result, &state)
+        }
+    }
+    narrows
+}
+
+fn set(state: inout List<Int>, reg: Int, ty: Int) {
+    if 0 <= reg && reg < state.len() {
+        state[reg] = ty
+    }
+}
+
+fn set_root(state: inout List<Int>, root: Root, ty: Int) {
+    if let Local(reg) = root {
+        set(&state, reg.index, ty)
+    }
+}
+
+fn empty(w: Walk, b: Body, at: Int, touch: Touch, state: inout List<Int>) {
+    let words = b.words
+    match touch {
+        EmptiesRegister(offset) => set(&state, words[at + offset], 0)
+        EmptiesRoot(offset) => set_root(&state, wirm.root_at(words, at + offset), 0)
+        MovesOperand(offset) => moved(w, wirm.operand_at(words, at + offset), &state)
+        DropsPlan(offset) => {
+            for entry in w.program.plans.items[words[at + offset]].entries {
+                set(&state, entry.slot.index, 0)
+            }
+        }
+        TakesRun(start, count, each) => {
+            let first = words[at + start]
+            for reg in first..first + each * words[at + count] {
+                set(&state, reg, 0)
+            }
+        }
+        MovesCaptures(offset) => {
+            for source in w.program.captures.items[words[at + offset]] {
+                if let Snapshot(operand) = source {
+                    moved(w, operand, &state)
+                }
+            }
+        }
+        TakesWindow(callee, start, count) => {
+            let first = words[at + start]
+            var window = words[at + count]
+            if let ToBound(_, id) = wirm.callee_at(words, at + callee) {
+                for arm in w.program.bound_calls.items[id.index].arms {
+                    let params = w.program.dictionary_calls.items[arm.index].params.len()
+                    if params > window {
+                        window = params
+                    }
+                }
+            }
+            for reg in first..first + window {
+                set(&state, reg, 0)
+            }
+        }
+        WritesRegister(_) | WritesRoot(_) | AssignsPlace(_, _) => {}
+    }
+}
+
+/// A whole local moved out of; a part moved out leaves its root holed, not empty.
+fn moved(w: Walk, operand: wirm.Operand, state: inout List<Int>) {
+    if operand.mode == Moved
+        && w.program.paths.items[operand.place.path.index].len() == 0 {
+        set_root(&state, operand.place.root, 0)
+    }
+}
+
+fn write(w: Walk, b: Body, at: Int, touch: Touch, ty: Int, state: inout List<Int>) {
+    let words = b.words
+    match touch {
+        WritesRegister(offset) => set(&state, words[at + offset], ty)
+        WritesRoot(offset) => set_root(&state, wirm.root_at(words, at + offset), ty)
+        AssignsPlace(root, path) => {
+            if w.program.paths.items[words[at + path]].len() == 0 {
+                set_root(&state, wirm.root_at(words, at + root), ty)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The type instruction `at` writes, before any narrowing, or -1 when it writes none.
+fn derive(w: inout Walk, b: Body, at: Int, derived: Derivation, state: List<Int>) -> Int {
+    let words = b.words
+    let p = w.program
+    match derived {
+        Nothing => -1
+        Fixed(ty) => ty
+        OfNumber(offset) => owned(&w, of_domain(p.numbers.items[words[at + offset]].kind))
+        OfNumeric(offset) => owned(&w, of_domain(domains[words[at + offset + 1]]))
+        OfOperand(offset) =>
+            operand_type(&w, b, wirm.operand_at(words, at + offset), state)
+        OfStore(target, source) => {
+            let place = wirm.place_at(words, at + target)
+            match place.root {
+                Captured(_) => -1
+                Local(_) if place.path.index != 0 => owned(&w, AnyRep)
+                Local(_) =>
+                    operand_type(&w, b, wirm.operand_at(words, at + source), state)
+            }
+        }
+        OfVariant(id, variant) => {
+            let index = words[at + id]
+            let arities = match p.enums.get(index) {
+                Some(declared) => declared.arities
+                None => []
+            }
+            let rep = match arities.get(words[at + variant]) {
+                Some(0) => EnumRep(wirm.EnumId(index))
+                Some(_) => CallableRep
+                None => AnyRep
+            }
+            owned(&w, rep)
+        }
+        OfConstant(offset) =>
+            owned(&w, p.bodies[p.constants[words[at + offset]].index].result)
+        OfTuple(offset) => owned(&w, TupleRep(words[at + offset]))
+        OfDecomposition(offset) => {
+            let fields = p.decompositions.items[words[at + offset]].fields.len()
+            owned(&w, TupleRep(fields))
+        }
+        OfCall(offset) => {
+            let rep = match wirm.callee_at(words, at + offset) {
+                ToFunction(f) => function_result(p, f)
+                ToDictionary(id) =>
+                    function_result(p, p.dictionary_calls.items[id.index].function)
+                ToStruct(id) => StructRep(id)
+                ToVariant(id, _) => EnumRep(id)
+                ToBuiltin(_) | ToValue(_) | ToBound(_, _) => AnyRep
+            }
+            owned(&w, rep)
+        }
+        OfDefault(offset) => owned(&w, p.bodies[words[at + offset]].result)
+    }
+}
+
+fn function_result(p: Program, f: wirm.FunctionId) -> Rep {
+    p.bodies[p.functions[f.index].body.index].result
+}
+
+/// A whole local keeps its type through a move, is copied owned and borrowed lent; a capture and
+/// a projected part are read owned, a borrowed part lent.
+fn operand_type(w: inout Walk, b: Body, operand: wirm.Operand, state: List<Int>) -> Int {
+    if w.program.paths.items[operand.place.path.index].len() > 0 {
+        return 4 * any_at + (if operand.mode == Borrowed { 2 } else { 1 })
+    }
+    match operand.place.root {
+        Local(reg) => {
+            let ty = state.get(reg.index) ?? 0
+            let rep = if ty == 0 { any_at } else { ty / 4 }
+            match operand.mode {
+                Borrowed => 4 * rep + 2
+                Copied => 4 * rep + 1
+                Moved => if ty == 0 { 4 * any_at + 1 } else { ty }
+            }
+        }
+        Captured(index) => {
+            let rep = match b.captures.get(index) {
+                Some(capture) => capture.rep
+                None => AnyRep
+            }
+            owned(&w, rep)
+        }
+    }
+}
+
+fn of_domain(kind: NumKind) -> Rep {
+    match kind {
+        IntDomain(I64) => IntRep
+        IntDomain(width) => FixedRep(width)
+        RawDomain(width) => RawRep(width)
+    }
+}

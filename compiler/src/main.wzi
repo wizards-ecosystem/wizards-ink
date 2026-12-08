@@ -13,6 +13,7 @@ import entry
 import format
 import format_check
 import format_check.Reading
+import frames
 import holds
 import image
 import language
@@ -692,6 +693,7 @@ fn image_of(
         Err(Broken(why)) => return Refused("defect {why}")
         Err(NotYet(what)) => return Pending(what)
     }
+    frames.settle(&lowered)
     Encoded(image.encode(lowered))
 }
 
