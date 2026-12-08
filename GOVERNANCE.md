@@ -23,11 +23,10 @@ An accepted proposal that changes language law receives an ADR. A proposal does 
 become active work until its ADR and roadmap row agree. Implementation details that
 preserve all observable contracts do not need an ADR.
 
-A question only the owner can answer is raised on the pull request that needs it, with the
-choice, the evidence, a recommendation, and what waits on it. The owner answers the open
-questions together at the weekly sitting and records each answer in the file that owns it
-([ADR-0150](docs/decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)). A
-security report follows [SECURITY.md](SECURITY.md) and never waits for the sitting.
+A question a change cannot settle is raised on the pull request that needs it, with the
+choice, the evidence and a recommendation. The integrator decides it against the north star
+in [AGENTS.md](AGENTS.md) and records the answer in the file that owns it; the owner may
+overturn any decision by a record. A security report follows [SECURITY.md](SECURITY.md).
 
 ## Escalation and conflicts
 

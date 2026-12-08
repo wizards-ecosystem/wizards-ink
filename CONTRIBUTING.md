@@ -150,10 +150,10 @@ The integrator is the owner, or the contributor the owner names in
    ready. `python scripts/verify.py land` runs once per batch, not at every merge; if it
    fails, the integrator returns the branch whose change caused the failure to its author.
 
-A question only the owner can answer goes in the pull request's "Remaining risks and owner
-decisions" section, with the choice, the evidence, a recommendation, and what waits on it.
-The owner answers these at the weekly sitting
-([GOVERNANCE.md](GOVERNANCE.md#proposals)); until then, work on another ready row or stage.
+A question the change cannot settle goes in the pull request, with the choice, the evidence
+and a recommendation. The integrator decides it against the north star in
+[AGENTS.md](AGENTS.md) and records the answer in the file that owns it
+([GOVERNANCE.md](GOVERNANCE.md#proposals)); the owner may overturn any decision by a record.
 
 ## Task boundaries
 
@@ -216,7 +216,7 @@ rules:
    active milestone. The active scope is the milestone map in
    [ROADMAP.md](ROADMAP.md#program-map); work not named in the active milestones waits. The gate
    [runs both ways](docs/vision.md#feature-subtraction-rubric): a new construct names what it
-   removes, and shipped constructs answer the same question at each weekly sitting.
+   removes, and shipped constructs answer the same question at each milestone.
 
 Who decides, how a decision is escalated, and how a record is superseded before 1.0 is
 written down in [GOVERNANCE.md](GOVERNANCE.md).
