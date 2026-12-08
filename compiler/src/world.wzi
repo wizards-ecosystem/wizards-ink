@@ -229,6 +229,8 @@ pub struct Lang {
     graph: Int?
     handle: Int?
     link: Int?
+    arena_new: Int?
+    graph_new: Int?
     json: Int?
 }
 
@@ -390,6 +392,8 @@ pub fn new() -> World {
             graph: None,
             handle: None,
             link: None,
+            arena_new: None,
+            graph_new: None,
             json: None,
         ),
         main: None,

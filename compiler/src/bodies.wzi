@@ -2746,9 +2746,6 @@ fn call_at(
     expected: TypeId?,
 ) -> TypeId {
     let callee = parts.get(0) ?? return c.world.types.failed()
-    if view.child(c.s, node, TypeArgList).is_some() {
-        return applied_call(&c, node, callee)
-    }
     let args = arguments(&c, view.child(c.s, node, ArgList))
     match view.kind(c.s, callee) {
         FieldExpr => method(&c, node, callee, args, expected)
@@ -2884,38 +2881,38 @@ fn missing_conversion(c: inout Checker, node: NodeId, found: TypeId, wanted: Typ
     error_at(&c, "missing-conversion", node, message)
 }
 
-/// `List<Int>()` and the other calls written with type arguments.
-fn applied_call(c: inout Checker, node: NodeId, callee: NodeId) -> TypeId {
-    let list = view.child(c.s, node, TypeArgList) ?? return c.world.types.failed()
-    let word = view.words(c.s, callee).get(0) ?? return c.world.types.failed()
-    if view.kind(c.s, callee) != NameExpr
-        || world.container(c.world.built_in_types, word.text).is_none() {
-        not_yet(&c, "a call with type arguments")
-        return c.world.types.failed()
-    }
-    if view.child(c.s, node, ArgList).map(fn(args) { view.children(c.s, args).len() })
-        != Some(0) {
-        not_yet(&c, "a container built from arguments")
-    }
-    var args = List<TypeId>()
-    for written in view.children(c.s, list) {
-        args.push(lower(&c, written))
-    }
-    let made = c.catalog.builtins[(c.world.prelude, word.text)] ?? []
-    for id in made {
-        if c.world.builtins[id].signature.params.len() == 0 {
-            let callee = typed.Callee.CallsBuiltin(id)
-            let witnesses = c.world.builtins[id].generics.witnesses
-            c.calls[node.index] = Pending(
-                callee,
-                sources: [],
-                inouts: [],
-                type_args: args,
-                witnesses,
-            )
+/// The type arguments written on the call at `site`, which take the target's type parameters in
+/// order; a count that differs is `type-arity`, and what is left unwritten is inferred.
+fn apply_written(c: inout Checker, site: NodeId, target: Target, args: List<TypeId>) {
+    let list = view.child(c.s, site, TypeArgList) ?? return
+    let what = match target {
+        Declared(id) => c.world.fns[id].name
+        Provided(id) => c.world.builtins[id].name
+        Construct(def) => c.world.defs[def].name
+        Variant(def, variant) => c.world.defs[def].variants[variant].name
+        Required(contract, requirement, _, _) =>
+            c.world.interfaces[contract].requirements[requirement].name
+        Value(_) => {
+            let message =
+                "explicit type arguments apply to a directly resolved generic callable, not a stored function value"
+            return error_at(&c, "type-application-value", site, message)
         }
     }
-    c.world.types.container(word.text, args)
+    var written = List<TypeId>()
+    for arg in view.children(c.s, list) {
+        written.push(lower(&c, arg))
+    }
+    if written.len() != args.len() {
+        let plural = if args.len() == 1 { "" } else { "s" }
+        let message =
+            "`{what}` takes {args.len()} type argument{plural}, found {written.len()}"
+        error_at(&c, "type-arity", site, message)
+    }
+    for at in 0..args.len() {
+        if let Some(ty) = written.get(at) {
+            let _ = infer.unify(&c.infer, &c.world.types, args[at], ty)
+        }
+    }
 }
 
 /// What a bare name calls, in the order stage 0 looks: this module's functions, a payload
@@ -2947,8 +2944,27 @@ fn named_targets(c: Checker, written: String, args: List<Argument>) -> List<Targ
     }
     match value_type(c, written) {
         Some(declared) if c.world.defs[declared].kind != DefKind.EnumDef =>
-            [Construct(declared)]
+            [constructor(c, declared, args)]
         _ => []
+    }
+}
+
+/// What a call of a struct's name constructs it by: a domain sealed off outside the prelude by
+/// its own function (ADR-0206), every other struct by its fields.
+fn constructor(c: Checker, def: Int, args: List<Argument>) -> Target {
+    let declared = c.world.defs[def]
+    let sealed = declared.public && declared.sealed && declared.module != c.module
+    let update = args.get(0).map(fn(arg) { arg.update }) ?? false
+    let made = if Some(def) == c.world.lang.arena {
+        c.world.lang.arena_new
+    } else if Some(def) == c.world.lang.graph {
+        c.world.lang.graph_new
+    } else {
+        None
+    }
+    match made {
+        Some(id) if sealed && !update => Declared(id)
+        _ => Construct(def)
     }
 }
 
@@ -3091,6 +3107,9 @@ fn call_typed(
     arg_types: inout List<TypeId>,
 ) -> TypeId {
     let (slots, result, type_args) = signature(&c, target)
+    if let Some(site) = c.calling {
+        apply_written(&c, site, target, type_args)
+    }
     let hints = match expected {
         Some(want) => literal_hints(&c, result, want)
         None => []

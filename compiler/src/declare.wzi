@@ -131,6 +131,8 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
             d.world.lang.graph = public_type(d.world, module, "Graph")
             d.world.lang.handle = public_type(d.world, module, "Handle")
             d.world.lang.link = public_type(d.world, module, "Link")
+            d.world.lang.arena_new = module_function(d.world, module, "arena")
+            d.world.lang.graph_new = module_function(d.world, module, "graph")
         }
         if d.units[index].key == ModuleKey(package: "std", name: "json") {
             d.world.lang.json = d.world.modules[module].interfaces["Json"]
@@ -201,6 +203,15 @@ fn public_type(found: World, module: Int, name: String) -> Int? {
         Some(def) if found.defs[def].public => Some(def)
         _ => None
     }
+}
+
+fn module_function(found: World, module: Int, name: String) -> Int? {
+    for at in 0..found.fns.len() {
+        if found.fns[at].module == module && found.fns[at].name == name {
+            return Some(at)
+        }
+    }
+    None
 }
 
 /// The world's index of the module of unit `index`: the host's modules come first.
