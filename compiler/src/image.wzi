@@ -3,11 +3,15 @@
 
 import std.bytes
 import wirm
+import wirm.Affinity
 import wirm.Align
 import wirm.Body
 import wirm.CaptureDecl
 import wirm.CaptureSource
 import wirm.Close
+import wirm.ComponentFunction
+import wirm.Cross
+import wirm.Evidence
 import wirm.Failures
 import wirm.FailureKind
 import wirm.FloatKind
@@ -25,12 +29,15 @@ import wirm.Plan
 import wirm.PlanKind
 import wirm.Probe
 import wirm.Program
+import wirm.Returns
 import wirm.Proj
 import wirm.Rep
 import wirm.Root
+import wirm.Scalar
 import wirm.Spec
 import wirm.Storage
 import wirm.Type
+import wirm.Wit
 import world.MainAbi
 
 let format_version = 9
@@ -62,7 +69,8 @@ pub fn encode(program: Program) -> Bytes {
     bound_calls(&out, program)
     ints(&out, program.conformance_slots)
     closures(&out, program)
-    foreign(&out)
+    components(&out, program)
+    bindings(&out, program)
     locations(&out, program)
     out
 }
@@ -240,6 +248,7 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
         capture_decl(&out, capture)
     }
     u32(&out, b.registers)
+    // Persistent locals belong to a session `main`, which a compiled program has none of.
     u32(&out, 0)
     u32(&out, b.entry.len())
     for entry_type in b.entry {
@@ -251,6 +260,7 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
         u8(&out, class)
     }
     ints(&out, b.unwind)
+    // Reuse capacity: frame reuse is an optimisation pass not written yet, and 0 keeps no cell.
     u32(&out, 0)
     ints(&out, b.cells)
     let count = b.ops.len()
@@ -792,10 +802,187 @@ fn closures(out: inout Bytes, program: Program) {
     }
 }
 
-/// The component and binding declarations; `wirm.Program` holds none yet.
-fn foreign(out: inout Bytes) {
-    u32(&out, 0)
-    u32(&out, 0)
+fn components(out: inout Bytes, program: Program) {
+    u32(&out, program.components.len())
+    for site in program.components {
+        u32(&out, site.module)
+        u32(&out, site.item)
+        let declaration = site.declaration
+        text(&out, declaration.name)
+        text(&out, declaration.artifact)
+        text(&out, declaration.world)
+        component_functions(&out, declaration.imports)
+        component_functions(&out, declaration.functions)
+        u32(&out, declaration.resources.len())
+        for held in declaration.resources {
+            u32(&out, held.member)
+            text(&out, held.name)
+            component_functions(&out, held.methods)
+        }
+    }
+}
+
+fn component_functions(out: inout Bytes, functions: List<ComponentFunction>) {
+    u32(&out, functions.len())
+    for function in functions {
+        u32(&out, function.member)
+        text(&out, function.name)
+        u32(&out, function.params.len())
+        for param in function.params {
+            wit(&out, param)
+        }
+        wit(&out, function.result)
+    }
+}
+
+fn wit(out: inout Bytes, value: Wit) {
+    match value {
+        BoolWit => u8(&out, 0)
+        IntWit(kind) => {
+            u8(&out, 1)
+            u8(&out, wirm.int_kind_code(kind))
+        }
+        F32Wit => u8(&out, 2)
+        F64Wit => u8(&out, 3)
+        FloatWit => u8(&out, 4)
+        TextWit => u8(&out, 5)
+        BytesWit => u8(&out, 6)
+        UnitWit => u8(&out, 7)
+        ListWit(item) => {
+            u8(&out, 8)
+            wit(&out, item)
+        }
+        OptionWit(item) => {
+            u8(&out, 9)
+            wit(&out, item)
+        }
+        ResultWit(ok, error) => {
+            u8(&out, 10)
+            wit(&out, ok)
+            wit(&out, error)
+        }
+        TupleWit(items) => {
+            u8(&out, 11)
+            u32(&out, items.len())
+            for item in items {
+                wit(&out, item)
+            }
+        }
+        OwnWit(name) => {
+            u8(&out, 12)
+            text(&out, name)
+        }
+        BorrowWit(name) => {
+            u8(&out, 13)
+            text(&out, name)
+        }
+    }
+}
+
+fn bindings(out: inout Bytes, program: Program) {
+    u32(&out, program.bindings.len())
+    for site in program.bindings {
+        u32(&out, site.module)
+        u32(&out, site.item)
+        let binding = site.binding
+        text(&out, binding.name)
+        text(&out, binding.library)
+        u8(
+            &out,
+            match binding.class {
+                CheckedReach => 0
+                ComponentEnforced => 1
+                TrustedNative => 2
+                OpaqueNative => 3
+            },
+        )
+        u8(
+            &out,
+            match binding.affinity {
+                AnyThread => 0
+                LoaderThread => 1
+            },
+        )
+        match binding.twin {
+            None => u8(&out, 0)
+            Some(twin) => {
+                u8(&out, 1)
+                text(&out, twin)
+            }
+        }
+        u32(&out, binding.resources.len())
+        for held in binding.resources {
+            text(&out, held.name)
+            text(&out, held.cleanup)
+            flag(&out, held.transfer)
+        }
+        u32(&out, binding.functions.len())
+        for function in binding.functions {
+            text(&out, function.name)
+            text(&out, function.symbol)
+            u32(&out, function.params.len())
+            for param in function.params {
+                cross(&out, param)
+            }
+            match function.returns {
+                ValueReturn(value) => {
+                    u8(&out, 0)
+                    maybe_scalar(&out, value)
+                }
+                StatusReturn => u8(&out, 1)
+                SizeOrErrorReturn => u8(&out, 2)
+                HandleReturn => u8(&out, 3)
+                NullableHandleReturn => u8(&out, 4)
+            }
+        }
+    }
+}
+
+fn scalar(out: inout Bytes, value: Scalar) {
+    match value {
+        BoolScalar => u8(&out, 0)
+        IntScalar(kind) => {
+            u8(&out, 1)
+            u8(&out, wirm.int_kind_code(kind))
+        }
+        FloatScalar => u8(&out, 2)
+        F32Scalar => u8(&out, 3)
+        F64Scalar => u8(&out, 4)
+    }
+}
+
+fn maybe_scalar(out: inout Bytes, value: Scalar?) {
+    match value {
+        None => u8(&out, 0)
+        Some(found) => {
+            u8(&out, 1)
+            scalar(&out, found)
+        }
+    }
+}
+
+fn cross(out: inout Bytes, value: Cross) {
+    match value {
+        ScalarCross(held) => {
+            u8(&out, 0)
+            scalar(&out, held)
+        }
+        ViewCross(writable) => {
+            u8(&out, 1)
+            flag(&out, writable)
+        }
+        TextCross => u8(&out, 2)
+        HandleCross => u8(&out, 3)
+        CallbackCross(callback) => {
+            u8(&out, 4)
+            u32(&out, callback.params.len())
+            for param in callback.params {
+                scalar(&out, param)
+            }
+            maybe_scalar(&out, callback.result)
+            bytes.push_int64_le(&out, callback.abort)
+        }
+    }
 }
 
 fn locations(out: inout Bytes, program: Program) {

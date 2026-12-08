@@ -1079,14 +1079,21 @@ pub fn narrow(b: inout Body, pc: Int, rep: Rep) {
     b.narrow_reps.push(rep)
 }
 
-/// The register types at frame point `pc`, every register not listed being `Void`.
+/// The register types at frame point `pc`: each register not `Void`, ascending.
 pub fn add_frame(b: inout Body, pc: Int, registers: List<(Register, Type)>) {
     if b.frame_pcs.len() > 0 && b.frame_pcs[b.frame_pcs.len() - 1] >= pc {
         panic("frames of `{b.name}` must ascend: {pc}")
     }
     b.frame_pcs.push(pc)
     b.frame_starts.push(b.frame_registers.len())
+    var last = -1
     for (reg, ty) in registers {
+        if reg.index <= last || ty == Void {
+            panic(
+                "frame {pc} of `{b.name}` lists register {reg.index} out of order or void",
+            )
+        }
+        last = reg.index
         b.frame_registers.push(reg.index)
         b.frame_types.push(ty)
     }
