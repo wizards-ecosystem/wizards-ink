@@ -109,7 +109,8 @@ Every decision is judged against these ten, confirmed by the owner on 2026-12-07
 - A change adds at most one focused test, and only when it fixes a real bug. Prefer extending an existing test to adding a file.
 - Never test prose, constants, tables, layouts, wiring or source text; what must hold of the source is a lint, a deny or a type.
 - A flaky or slow check is deleted, not fixed.
-- Builds and test tiers run on the laptop, never on the desktop.
+- Builds and tests run on the laptop and, at the lowest priority, in the desktop's WSL; never in Windows
+  itself. The night job runs on the laptop.
 
 ## Docs
 
