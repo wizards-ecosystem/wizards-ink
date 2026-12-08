@@ -171,6 +171,14 @@ fn enum_decl(def: world.Def) -> wirm.EnumDecl {
     )
 }
 
+/// A function's erased instance, the one entered with no type arguments. With no type parameters
+/// it takes no dictionaries, so it is the instance at no arguments and shares that body.
+fn erased(program: inout wirm.Program, found: World, function: Int) -> wirm.FunctionId {
+    let f = found.fns[function]
+    let types = if f.generics.names.len() == 0 { Some([]) } else { None }
+    wirm.function(&program, function, types, f.item)
+}
+
 /// What a resource is abandoned to: its module's `close`, requested as a root in its erased
 /// instance as stage 0 enters it, or a host built-in.
 fn closer(
@@ -182,14 +190,8 @@ fn closer(
         return Ok(None)
     }
     match def.close {
-        Some(ClosedBy(function)) => {
-            let item = found.fns[function].item
-            Ok(
-                Some(
-                    Close.ClosedByFunction(wirm.function(&program, function, None, item)),
-                ),
-            )
-        }
+        Some(ClosedBy(function)) =>
+            Ok(Some(Close.ClosedByFunction(erased(&program, found, function))))
         Some(Closer.ClosedByBuiltin(index)) => match found.builtins.get(index) {
             Some(builtin) =>
                 Ok(Some(Close.ClosedByBuiltin(wirm.builtin(&program, builtin.identity))))

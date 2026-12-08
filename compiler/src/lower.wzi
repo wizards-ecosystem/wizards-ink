@@ -365,10 +365,11 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let _ = l.b.ret(result, at)
 }
 
-/// Runs steps until the work stack is empty, each by the piece that owns its node's kind; a place
-/// is always the places piece's.
+/// Runs steps until the work stack is empty or a step named a construct no piece lowers yet, each
+/// by the piece that owns its node's kind; a place is always the places piece's.
 pub fn run(l: inout Lowering) {
-    while let Some(next) = l.work.pop() {
+    while l.missing.is_none() {
+        let next = l.work.pop() ?? break
         if let Located = next.want {
             lower_places.place(&l, next)
             continue
