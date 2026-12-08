@@ -634,7 +634,7 @@ pub fn plain_text(source: Bytes, tokens: Tokens, syntax: Tree, string: NodeId) -
     }
 }
 
-fn unescape(text: Bytes, out: inout Bytes) {
+pub fn unescape(text: Bytes, out: inout Bytes) {
     var at = 0
     while at < text.len() {
         let byte = text[at]

@@ -10,15 +10,28 @@ import lower_cleanup
 import lower_patterns
 import lowering
 import outline
+import std.num
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
 import typed
+import typed.Capture
+import typed.Callee
 import typed.Resolution
+import types.TypeId
 import view
 import wirm
+import wirm.Align
+import wirm.FloatKind
+import wirm.FmtKind
+import wirm.IntKind
+import wirm.Label
 import wirm.Mode
+import wirm.NumKind
+import wirm.Nominal
+import wirm.NumOp
 import wirm.Ownership
+import wirm.Proj
 import wirm.Register
 import wirm.Rep
 import wirm.Root
@@ -32,14 +45,34 @@ pub fn expression(l: inout Lowering, step: Step) {
     match view.kind(l.s, step.node) {
         LiteralExpr => literal(&l, step)
         StringExpr => string(&l, step)
+        StringHole => hole(&l, step)
         NameExpr => name(&l, step)
         ParenExpr => paren(&l, step)
+        UnaryExpr => unary(&l, step)
+        BinaryExpr => binary(&l, step)
+        TupleExpr | ListExpr | MapExpr => gather(&l, step)
+        RangeExpr => range(&l, step)
+        ClosureExpr => closure(&l, step)
+        IfExpr => if_expression(&l, step)
         Block => block(&l, step)
         ExprStmt => expression_statement(&l, step)
         LetStmt => let_statement(&l, step)
         ReturnStmt => return_expression(&l, step)
         kind => lower.not_yet(&l, "{kind}")
     }
+}
+
+/// Takes the register an operator writes before its operands' temporaries, so freeing them keeps it.
+fn open(l: inout Lowering, want: Want) {
+    let dst = lower.target(&l, want)
+    lower.save(&l, dst.index)
+    lower.save(&l, l.b.mark())
+}
+
+/// The register `open` took and the height its temporaries free back to.
+fn opened(l: inout Lowering) -> (Register, Int) {
+    let mark = lower.restore(&l)
+    (Register(index: lower.restore(&l)), mark)
 }
 
 fn literal(l: inout Lowering, step: Step) {
@@ -60,35 +93,34 @@ fn literal(l: inout Lowering, step: Step) {
             let _ = l.b.bool(dst, false, at)
         }
         IntLiteral => {
-            let found = match lowering.int_literal(view.word_at(l.s, token).text) {
-                lowering.IntLiteral.Value(found) => found
-                _ => return lower.not_yet(&l, "an integer literal that does not read")
-            }
-            match rep {
-                IntRep if found <= Uint128(9223372036854775807) => {
-                    let _ = l.b.int(dst, Int(found), at)
-                }
-                FixedRep(kind) => {
-                    let id = wirm.number(
-                        &l.program,
-                        wirm.Number(kind: wirm.NumKind.IntDomain(kind), bits: found),
-                    )
-                    let _ = l.b.number_value(dst, id, at)
-                }
-                _ =>
-                    return lower.not_yet(&l, "an integer literal only its negation holds")
+            if let Some(problem) = integer(&l, dst, token, false, rep, at) {
+                return lower.not_yet(&l, problem)
             }
         }
         FloatLiteral => {
-            if rep != FloatRep {
-                return lower.not_yet(&l, "a `Float32` or `Float64` literal")
-            }
             let text = view.word_at(l.s, token).text.replace("_", "")
-            match text.parse_float() {
-                Ok(found) => {
+            let found = match text.parse_float() {
+                Ok(found) => found
+                Err(_) => return lower.not_yet(&l, "a float literal that does not read")
+            }
+            match rep {
+                FloatRep => {
                     let _ = l.b.float(dst, found, at)
                 }
-                Err(_) => return lower.not_yet(&l, "a float literal that does not read")
+                RawRep(F64) => {
+                    let bits = Uint128(num.to_bits(Float64(found)))
+                    let id = wirm.number(
+                        &l.program,
+                        wirm.Number(kind: RawDomain(F64), bits),
+                    )
+                    let _ = l.b.number_value(dst, id, at)
+                }
+                RawRep(F32) =>
+                    return lower.not_yet(
+                        &l,
+                        "a `Float32` literal, until the prelude reads decimal text as `Float32` rounded once",
+                    )
+                _ => return lower.not_yet(&l, "a float literal of a type no float is")
             }
         }
         _ => return lower.not_yet(&l, "a literal")
@@ -96,26 +128,277 @@ fn literal(l: inout Lowering, step: Step) {
     lower.deliver(&l, step.want, dst)
 }
 
-/// A string with no holes, written between plain quotes.
+/// Writes an integer literal, negated or not, as its type holds it; answers why it cannot.
+fn integer(
+    l: inout Lowering,
+    dst: Register,
+    token: Int,
+    negative: Bool,
+    rep: Rep,
+    at: wirm.Span,
+) -> String? {
+    let magnitude = match lowering.int_literal(view.word_at(l.s, token).text) {
+        lowering.IntLiteral.Value(found) => found
+        _ => return Some("an integer literal that does not read")
+    }
+    match rep {
+        IntRep => {
+            let most = Uint128(9223372036854775807)
+            if magnitude > most + (if negative { 1 } else { 0 }) {
+                return Some("an integer literal `Int` cannot hold")
+            }
+            let value = if !negative {
+                Int(magnitude)
+            } else if magnitude > most {
+                -9223372036854775808
+            } else {
+                -Int(magnitude)
+            }
+            let _ = l.b.int(dst, value, at)
+        }
+        FixedRep(kind) => {
+            let bits =
+                fixed_bits(kind, magnitude, negative)
+                    ?? return Some("an integer literal its type cannot hold")
+            let id = wirm.number(&l.program, wirm.Number(kind: IntDomain(kind), bits))
+            let _ = l.b.number_value(dst, id, at)
+        }
+        _ => return Some("an integer literal of a type no integer is")
+    }
+    None
+}
+
+/// A fixed-width literal's two's-complement bits, zero above its width, if the width holds it.
+fn fixed_bits(kind: IntKind, magnitude: Uint128, negative: Bool) -> Uint128? {
+    let (width, signed) = match kind {
+        I8 => (8, true)
+        I16 => (16, true)
+        I32 => (32, true)
+        I64 => (64, true)
+        I128 => (128, true)
+        U8 => (8, false)
+        U16 => (16, false)
+        U32 => (32, false)
+        U64 => (64, false)
+        U128 => (128, false)
+    }
+    let mask = if width == 128 { ~Uint128(0) } else { (Uint128(1) << width) - 1 }
+    let limit = match (signed, negative) {
+        (true, false) => mask >> 1
+        (true, true) => (mask >> 1) + 1
+        (false, false) => mask
+        (false, true) => Uint128(0)
+    }
+    if magnitude > limit {
+        return None
+    }
+    Some(if negative && magnitude > 0 { mask - magnitude + 1 } else { magnitude })
+}
+
+/// One piece of a string in source order: text with its escapes read, or a hole.
+enum Part {
+    TextPart(String)
+    HolePart(NodeId)
+}
+
+/// A one-line string: one `Str` when it has no holes, else its parts in a run, each hole
+/// evaluated in written order straight into its register, then one `Concat`.
 fn string(l: inout Lowering, step: Step) {
-    if lower.first_child(l, step.node).is_some() {
-        return lower.not_yet(&l, "an interpolated string")
+    if step.phase == 1 {
+        let count = lower.restore(&l)
+        let start = Register(index: lower.restore(&l))
+        for _ in 0..view.children(l.s, step.node).len() {
+            let _ = lower.value(&l)
+        }
+        let (dst, mark) = opened(&l)
+        let pc = l.b.gather("Concat", dst, start, count, lower.span(l, step.node))
+        typed_result(&l, step, pc)
+        l.b.free_to(mark)
+        return lower.deliver(&l, step.want, dst)
     }
-    let open =
+    let open_token =
         view.tokens_of(l.s, step.node).get(0) ?? return lower.not_yet(&l, "a string")
-    if view.word_at(l.s, open).text != "\"" {
-        return lower.not_yet(&l, "a raw or multi-line string")
+    let opener = view.word_at(l.s, open_token).text
+    if opener != "\"" && opener != "raw\"" {
+        return lower.not_yet(&l, "a multi-line string")
     }
-    if let ForEffect = step.want {
-        return lower.answer(&l, Unwanted)
+    let parts = match parts_of(l, step.node, opener != "\"") {
+        Some(found) => found
+        None => return lower.not_yet(&l, "a string whose text is not UTF-8")
     }
-    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped string")
-    let text = outline.plain_text(l.s.source, l.s.tokens, l.s.tree, step.node)
-    let id = wirm.string(&l.program, text)
-    let dst = lower.target(&l, step.want)
-    let pc = l.b.str(dst, id, lower.span(l, step.node))
-    lower.writes(&l, pc, ty)
-    lower.deliver(&l, step.want, dst)
+    let at = lower.span(l, step.node)
+    let text = match parts.get(0) {
+        None => Some("")
+        Some(TextPart(text)) if parts.len() == 1 => Some(text)
+        _ => None
+    }
+    if let Some(text) = text {
+        if let ForEffect = step.want {
+            return lower.answer(&l, Unwanted)
+        }
+        let dst = lower.target(&l, step.want)
+        let pc = l.b.str(dst, wirm.string(&l.program, text), at)
+        typed_result(&l, step, pc)
+        return lower.deliver(&l, step.want, dst)
+    }
+    open(&l, step.want)
+    let start = l.b.window(parts.len())
+    for index in 0..parts.len() {
+        if let TextPart(text) = parts[index] {
+            let reg = Register(index: start.index + index)
+            let pc = l.b.str(reg, wirm.string(&l.program, text), at)
+            l.b.set_class(pc, Counted)
+        }
+    }
+    lower.save(&l, start.index)
+    lower.save(&l, parts.len())
+    lower.resume(&l, step, 1)
+    var index = parts.len() - 1
+    while index >= 0 {
+        if let HolePart(node) = parts[index] {
+            lower.schedule(&l, node, Into(Register(index: start.index + index)))
+        }
+        index -= 1
+    }
+}
+
+/// A string's parts in source order: the text between its holes, escapes read unless it is raw,
+/// and each hole.
+fn parts_of(l: Lowering, node: NodeId, raw: Bool) -> List<Part>? {
+    let tree = l.s.tree
+    var found = List<Part>()
+    var text = Bytes()
+    var next = tree.first_token[node.index]
+    for child in view.children(l.s, node) {
+        text_of(l, next, tree.first_token[child.index], raw, &text)
+        if !flush(&text, &found) {
+            return None
+        }
+        found.push(HolePart(child))
+        next = tree.token_end[child.index]
+    }
+    text_of(l, next, tree.token_end[node.index], raw, &text)
+    if !flush(&text, &found) {
+        return None
+    }
+    Some(found)
+}
+
+/// Ends a run of text as one part, if it has any; false when it is not UTF-8.
+fn flush(text: inout Bytes, found: inout List<Part>) -> Bool {
+    if text.len() == 0 {
+        return true
+    }
+    match text.decode_utf8() {
+        Ok(read) => found.push(TextPart(read))
+        Err(_) => return false
+    }
+    text = Bytes()
+    true
+}
+
+fn text_of(l: Lowering, from: Int, to: Int, raw: Bool, out: inout Bytes) {
+    let tokens = l.s.tokens
+    for token in from..to {
+        if tokens.kinds[token] == StringText {
+            let written = l.s.source[tokens.starts[token]..tokens.starts[token + 1]]
+            if raw {
+                out.extend(written)
+            } else {
+                outline.unescape(written, &out)
+            }
+        }
+    }
+}
+
+/// A hole: its expression into the part's register, rendered there by its format spec if it has one.
+fn hole(l: inout Lowering, step: Step) {
+    let reg = match step.want {
+        Into(reg) => reg
+        _ => return lower.not_yet(&l, "a hole outside its string")
+    }
+    if step.phase == 0 {
+        let inner =
+            view
+                .children(l.s, step.node)
+                .filter(fn(part) { view.is_expression(view.kind(l.s, part)) })
+                .get(0)
+                ?? return lower.not_yet(&l, "a hole with no expression")
+        let ty = lower.type_of(l, inner) ?? return lower.not_yet(&l, "an untyped hole")
+        if !copied(&l, ty) {
+            return lower.not_yet(&l, "a hole that moves its value")
+        }
+        lower.resume(&l, step, 1)
+        return lower.schedule(&l, inner, Into(reg))
+    }
+    let _ = lower.value(&l)
+    if let Some(token) = view.token_of(l.s, step.node, FormatSpec) {
+        let written = view.word_at(l.s, token).text
+        let wanted = spec_of(written.slice(1..written.len()))
+        let id = wirm.format_spec(&l.program, wanted)
+        let pc = l.b.format(reg, reg, id, lower.span(l, step.node))
+        l.b.set_class(pc, Counted)
+    }
+    lower.answer(&l, Written(reg))
+}
+
+/// A format spec the check accepted, `[align][+][0][width][,][.precision][type]`, as the image holds it.
+fn spec_of(text: String) -> wirm.Spec {
+    let written = text.chars()
+    var at = 0
+    let peek =
+        fn(offset: Int) -> String {
+            if offset < written.len() { written[offset] } else { "" }
+        }
+    let align = match peek(at) {
+        "<" => Some(AlignLeft)
+        ">" => Some(AlignRight)
+        "^" => Some(AlignCenter)
+        _ => None
+    }
+    if align.is_some() {
+        at += 1
+    }
+    let plus = peek(at) == "+"
+    if plus {
+        at += 1
+    }
+    let zero = peek(at) == "0"
+    if zero {
+        at += 1
+    }
+    let (width, after_width) = count(written, at)
+    at = after_width
+    let comma = peek(at) == ","
+    if comma {
+        at += 1
+    }
+    var precision: Int? = None
+    if peek(at) == "." {
+        let (found, after) = count(written, at + 1)
+        precision = found
+        at = after
+    }
+    let kind = match peek(at) {
+        "x" => Some(HexLower)
+        "X" => Some(HexUpper)
+        "b" => Some(Binary)
+        "e" => Some(Scientific)
+        "%" => Some(FmtKind.Percent)
+        _ => None
+    }
+    wirm.Spec(align, plus, zero, width, comma, precision, kind)
+}
+
+/// The decimal count written from `at`, if any, and where it ends.
+fn count(written: List<String>, at: Int) -> (Int?, Int) {
+    var next = at
+    var value = 0
+    while next < written.len() && "0" <= written[next] <= "9" {
+        value = value * 10 + (Int(written[next].encode_utf8()[0]) - 0x30)
+        next += 1
+    }
+    (if next > at { Some(value) } else { None }, next)
 }
 
 fn name(l: inout Lowering, step: Step) {
@@ -124,36 +407,43 @@ fn name(l: inout Lowering, step: Step) {
             ?? return lower.not_yet(&l, "a name outside its body")
     let found =
         l.typed.names[at] ?? return lower.not_yet(&l, "a name the check left unresolved")
-    match found {
-        LocalSlot(slot) => local(&l, step, slot)
+    if let LocalSlot(slot) = found {
+        return local(&l, step, slot)
+    }
+    if let ForEffect = step.want {
+        return lower.answer(&l, Unwanted)
+    }
+    let span = lower.span(l, step.node)
+    let dst = lower.target(&l, step.want)
+    let pc = match found {
         BuiltinRef(index) => {
-            if let ForEffect = step.want {
-                return lower.answer(&l, Unwanted)
-            }
             let id = lower.builtin_id(&l, index)
-            let dst = lower.target(&l, step.want)
-            let pc = l.b.builtin_ref(dst, id, lower.span(l, step.node))
-            l.b.set_class(pc, Counted)
-            lower.deliver(&l, step.want, dst)
+            l.b.builtin_ref(dst, id, span)
         }
         FunctionRef(index) => {
             if l.world.fns[index].generics.names.len() > 0 {
                 return lower.not_yet(&l, "a generic function as a value")
             }
-            if let ForEffect = step.want {
-                return lower.answer(&l, Unwanted)
-            }
             let id = lower.function_id(&l, index, [])
-            let dst = lower.target(&l, step.want)
-            let pc = l.b.fn_ref(dst, id, lower.span(l, step.node))
-            l.b.set_class(pc, Counted)
-            lower.deliver(&l, step.want, dst)
+            l.b.fn_ref(dst, id, span)
         }
-        ConstantRef(_) => lower.not_yet(&l, "a constant")
-        CaptureIndex(_) => lower.not_yet(&l, "a closure's capture")
-        VariantRef(_, _) | ConstructorRef(_) =>
-            lower.not_yet(&l, "a variant or constructor as a value")
+        ConstantRef(index) => {
+            let id = wirm.constant(&l.program, index)
+            l.b.const_ref(dst, id, span)
+        }
+        VariantRef(def, variant) => match l.program.nominals.get(def) {
+            Some(InEnums(id)) => l.b.variant_ref(dst, id, variant, span)
+            _ => return lower.not_yet(&l, "a variant before the image's type tables")
+        }
+        ConstructorRef(def) => match l.program.nominals.get(def) {
+            Some(InStructs(id)) => l.b.struct_ctor_ref(dst, id, span)
+            _ => return lower.not_yet(&l, "a constructor before the image's type tables")
+        }
+        CaptureIndex(_) => return lower.not_yet(&l, "a closure's capture")
+        LocalSlot(_) => return
     }
+    typed_result(&l, step, pc)
+    lower.deliver(&l, step.want, dst)
 }
 
 /// A binding read: named in place when nothing can change it before its consumer reads it, else
@@ -161,10 +451,7 @@ fn name(l: inout Lowering, step: Step) {
 fn local(l: inout Lowering, step: Step, slot: Int) {
     let reg = Register(index: slot)
     let ty = l.typed.slots[slot]
-    let copied = match lower.class(&l, ty) {
-        Plain | Counted => true
-        _ => false
-    }
+    let copied = copied(&l, ty)
     match step.want {
         Anywhere if copied && lower.is_steady(l, slot) => lower.answer(&l, Named(reg))
         ForEffect if copied => lower.answer(&l, Unwanted)
@@ -183,11 +470,659 @@ fn local(l: inout Lowering, step: Step, slot: Int) {
     }
 }
 
+/// Whether a value of the type is copied where it is read, not moved.
+fn copied(l: inout Lowering, ty: TypeId) -> Bool {
+    match lower.class(&l, ty) {
+        Plain | Counted => true
+        _ => false
+    }
+}
+
+/// Records the class of the value instruction `pc` writes for the node `step` lowers.
+fn typed_result(l: inout Lowering, step: Step, pc: Int) {
+    match lower.type_of(l, step.node) {
+        Some(ty) => lower.writes(&l, pc, ty)
+        None => lower.not_yet(&l, "an untyped expression")
+    }
+}
+
 fn paren(l: inout Lowering, step: Step) {
     match lower.first_child(l, step.node) {
         Some(inner) => lower.schedule(&l, inner, step.want)
         None => lower.not_yet(&l, "empty parentheses")
     }
+}
+
+/// A node's own operator: its first own token past any line break.
+fn operator(l: Lowering, node: NodeId) -> TokenKind {
+    for token in view.tokens_of(l.s, node) {
+        if l.s.tokens.kinds[token] != Newline {
+            return l.s.tokens.kinds[token]
+        }
+    }
+    Error
+}
+
+/// `>>`, which the lexer leaves as two `>`.
+fn shifts_right(l: Lowering, node: NodeId) -> Bool {
+    view.tokens_of(l.s, node).filter(fn(token) { l.s.tokens.kinds[token] == Gt }).len()
+        == 2
+}
+
+/// The integer literal a `-` touches, which the check reads as one negative literal.
+fn negated_literal(l: Lowering, node: NodeId) -> Int? {
+    if view.kind(l.s, node) != UnaryExpr || operator(l, node) != Minus {
+        return None
+    }
+    let operand = lower.first_child(l, node) ?? return None
+    if view.kind(l.s, operand) != LiteralExpr {
+        return None
+    }
+    let token = view.tokens_of(l.s, operand).get(0) ?? return None
+    if l.s.tokens.kinds[token] == IntLiteral { Some(token) } else { None }
+}
+
+/// The domain a numeric operator computes in when it has no dedicated `Int` or `Float` form.
+fn domain(rep: Rep) -> NumKind? {
+    match rep {
+        IntRep => Some(IntDomain(I64))
+        FixedRep(kind) => Some(IntDomain(kind))
+        RawRep(kind) => Some(RawDomain(kind))
+        _ => None
+    }
+}
+
+/// `-`, `!` and `~`; `-` before an integer literal is that negative literal.
+fn unary(l: inout Lowering, step: Step) {
+    let at = lower.span(l, step.node)
+    if let Some(token) = negated_literal(l, step.node) {
+        if let ForEffect = step.want {
+            return lower.answer(&l, Unwanted)
+        }
+        let ty =
+            lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped literal")
+        let rep = lower.rep(&l, ty)
+        let dst = lower.target(&l, step.want)
+        if let Some(problem) = integer(&l, dst, token, true, rep, at) {
+            return lower.not_yet(&l, problem)
+        }
+        return lower.deliver(&l, step.want, dst)
+    }
+    let operand =
+        lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a unary operator")
+    if step.phase == 0 {
+        open(&l, step.want)
+        lower.resume(&l, step, 1)
+        return lower.schedule(&l, operand, Anywhere)
+    }
+    let source = lower.read(l, lower.value(&l))
+    let (dst, mark) = opened(&l)
+    let ty = lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped operand")
+    let rep = lower.rep(&l, ty)
+    match (operator(l, step.node), rep) {
+        (Bang, _) => {
+            let _ = l.b.unary("Not", dst, source, at)
+        }
+        (Minus, IntRep) => {
+            let _ = l.b.unary("NegInt", dst, source, at)
+        }
+        (Minus, FloatRep) => {
+            let _ = l.b.unary("NegFloat", dst, source, at)
+        }
+        (op, _) => {
+            let kind =
+                domain(rep) ?? return lower.not_yet(&l, "`{op}` on a type no number is")
+            let numeric = if op == Minus { Neg } else { BitNot }
+            let _ = l.b.numeric_unary(dst, source, wirm.Numeric(op: numeric, kind), at)
+        }
+    }
+    l.b.free_to(mark)
+    lower.deliver(&l, step.want, dst)
+}
+
+fn binary(l: inout Lowering, step: Step) {
+    let op = operator(l, step.node)
+    if is_comparison(l, step.node) {
+        return chain(&l, step)
+    }
+    match op {
+        AmpAmp | PipePipe => logical(&l, step, op)
+        QuestionQuestion => or_else(&l, step)
+        _ => arithmetic(&l, step, op)
+    }
+}
+
+fn is_comparison(l: Lowering, node: NodeId) -> Bool {
+    if view.kind(l.s, node) != BinaryExpr || shifts_right(l, node) {
+        return false
+    }
+    match operator(l, node) {
+        EqEq | BangEq | Lt | LtEq | Gt | GtEq => true
+        _ => false
+    }
+}
+
+/// The operator's instruction on operands of `rep`, with `Int` and `Float` arithmetic in their
+/// dedicated forms and everything else in its numeric domain.
+fn arithmetic_op(op: NumOp, rep: Rep) -> String? {
+    let dedicated = match op {
+        Add => "Add"
+        Sub => "Sub"
+        Mul => "Mul"
+        Div => "Div"
+        Rem => "Rem"
+        _ => return None
+    }
+    match rep {
+        IntRep => Some("{dedicated}Int")
+        FloatRep => Some("{dedicated}Float")
+        _ => None
+    }
+}
+
+fn num_op(l: Lowering, node: NodeId, op: TokenKind) -> NumOp? {
+    if shifts_right(l, node) {
+        return Some(Shr)
+    }
+    match op {
+        Plus => Some(Add)
+        Minus => Some(Sub)
+        Star => Some(Mul)
+        Slash => Some(Div)
+        TokenKind.Percent => Some(Rem)
+        Amp => Some(BitAnd)
+        Pipe => Some(BitOr)
+        Caret => Some(BitXor)
+        LtLt => Some(Shl)
+        _ => None
+    }
+}
+
+/// `Int` arithmetic on a literal right operand that fits takes the literal as an immediate.
+fn immediate_of(l: Lowering, rhs: NodeId) -> Int? {
+    let (token, negative) = match negated_literal(l, rhs) {
+        Some(token) => (token, true)
+        None => {
+            if view.kind(l.s, rhs) != LiteralExpr {
+                return None
+            }
+            let token = view.tokens_of(l.s, rhs).get(0) ?? return None
+            if l.s.tokens.kinds[token] != IntLiteral {
+                return None
+            }
+            (token, false)
+        }
+    }
+    let magnitude = match lowering.int_literal(view.word_at(l.s, token).text) {
+        lowering.IntLiteral.Value(found) => found
+        _ => return None
+    }
+    let most = Uint128(9223372036854775807)
+    if magnitude > most {
+        if negative && magnitude == most + 1 { Some(-9223372036854775808) } else { None }
+    } else {
+        Some(if negative { -Int(magnitude) } else { Int(magnitude) })
+    }
+}
+
+/// Arithmetic, bitwise and shift operators: both operands in written order, then one instruction.
+fn arithmetic(l: inout Lowering, step: Step, op: TokenKind) {
+    let children = view.children(l.s, step.node)
+    if children.len() != 2 {
+        return lower.not_yet(&l, "a binary operator")
+    }
+    let (lhs, rhs) = (children[0], children[1])
+    let numeric = num_op(l, step.node, op) ?? return lower.not_yet(&l, "`{op}`")
+    let ty = lower.type_of(l, lhs) ?? return lower.not_yet(&l, "an untyped operand")
+    let rep = lower.rep(&l, ty)
+    let dedicated = arithmetic_op(numeric, rep)
+    let immediate = if rep == IntRep && dedicated.is_some() {
+        immediate_of(l, rhs)
+    } else {
+        None
+    }
+    if step.phase == 0 {
+        open(&l, step.want)
+        if immediate.is_some() {
+            lower.resume(&l, step, 1)
+        } else {
+            lower.resume(&l, step, 2)
+            lower.schedule(&l, rhs, Anywhere)
+        }
+        return lower.schedule(&l, lhs, Anywhere)
+    }
+    let right = if step.phase == 2 { Some(lower.read(l, lower.value(&l))) } else { None }
+    let left = lower.read(l, lower.value(&l))
+    let (dst, mark) = opened(&l)
+    let at = lower.span(l, step.node)
+    match (dedicated, immediate, right) {
+        (Some(name), Some(value), _) => {
+            let _ = l.b.immediate("{name}Imm", dst, left, value, at)
+        }
+        (Some(name), _, Some(right)) => {
+            let _ = l.b.binary(name, dst, left, right, at)
+        }
+        (None, _, Some(right)) => {
+            let kind =
+                domain(rep) ?? return lower.not_yet(&l, "`{op}` on a type no number is")
+            let _ = l.b.numeric(dst, left, right, wirm.Numeric(op: numeric, kind), at)
+        }
+        _ => return lower.not_yet(&l, "a binary operator")
+    }
+    l.b.free_to(mark)
+    lower.deliver(&l, step.want, dst)
+}
+
+/// `a < b <= c`: each operand once, in written order, each comparison writing the destination and
+/// all but the last leaving to the end when it fails. One comparison is a chain of one.
+fn chain(l: inout Lowering, step: Step) {
+    let at = lower.span(l, step.node)
+    if step.phase == 0 {
+        var links = List<NodeId>()
+        var link = step.node
+        while is_comparison(l, link) {
+            links.push(link)
+            link = lower.first_child(l, link) ?? return lower.not_yet(&l, "a comparison")
+        }
+        let ty = lower.type_of(l, link) ?? return lower.not_yet(&l, "an untyped operand")
+        if !copied(&l, ty) {
+            return lower.not_yet(&l, "a comparison of values that are not copied")
+        }
+        let innermost = links[links.len() - 1]
+        let second =
+            view.children(l.s, innermost).get(1)
+                ?? return lower.not_yet(&l, "a comparison")
+        open(&l, step.want)
+        let (dst, mark) = opened(&l)
+        for index in 0..links.len() - 1 {
+            lower.save(&l, links[index].index)
+        }
+        lower.save(&l, links.len() - 1)
+        lower.save(&l, innermost.index)
+        lower.save(&l, l.b.label().index)
+        lower.save(&l, dst.index)
+        lower.save(&l, mark)
+        lower.resume(&l, step, 1)
+        lower.schedule(&l, second, Anywhere)
+        return lower.schedule(&l, link, Anywhere)
+    }
+    let mark = lower.restore(&l)
+    let dst = Register(index: lower.restore(&l))
+    let exit = Label(index: lower.restore(&l))
+    let current = NodeId(index: lower.restore(&l))
+    let remaining = lower.restore(&l)
+    let right = lower.value(&l)
+    let left = lower.value(&l)
+    let name = match operator(l, current) {
+        EqEq => "Eq"
+        BangEq => "Ne"
+        Lt => "Lt"
+        LtEq => "Le"
+        Gt => "Gt"
+        _ => "Ge"
+    }
+    let _ = l.b.binary(name, dst, lower.read(l, left), lower.read(l, right), at)
+    if remaining == 0 {
+        l.b.bind(exit)
+        l.b.free_to(mark)
+        return lower.deliver(&l, step.want, dst)
+    }
+    let _ = l.b.branch("JumpIfFalse", dst, exit, at)
+    lower.answer(&l, right)
+    let next = NodeId(index: lower.restore(&l))
+    lower.save(&l, remaining - 1)
+    lower.save(&l, next.index)
+    lower.save(&l, exit.index)
+    lower.save(&l, dst.index)
+    lower.save(&l, mark)
+    lower.resume(&l, step, 1)
+    match view.children(l.s, next).get(1) {
+        Some(operand) => lower.schedule(&l, operand, Anywhere)
+        None => lower.not_yet(&l, "a comparison")
+    }
+}
+
+/// `&&` and `||`: the left side into the destination, a branch past the right side when it
+/// decides, and the right side into the same destination.
+fn logical(l: inout Lowering, step: Step, op: TokenKind) {
+    let children = view.children(l.s, step.node)
+    if children.len() != 2 {
+        return lower.not_yet(&l, "`{op}`")
+    }
+    match step.phase {
+        0 => {
+            let dst = lower.target(&l, step.want)
+            lower.save(&l, dst.index)
+            lower.resume(&l, step, 1)
+            lower.schedule(&l, children[0], Into(dst))
+        }
+        1 => {
+            let _ = lower.value(&l)
+            let dst = Register(index: lower.restore(&l))
+            let end = l.b.label()
+            let name = if op == AmpAmp { "JumpIfFalse" } else { "JumpIfTrue" }
+            let _ = l.b.branch(name, dst, end, lower.span(l, step.node))
+            lower.save(&l, dst.index)
+            lower.save(&l, end.index)
+            lower.resume(&l, step, 2)
+            lower.schedule(&l, children[1], Into(dst))
+        }
+        _ => {
+            let _ = lower.value(&l)
+            let end = Label(index: lower.restore(&l))
+            let dst = Register(index: lower.restore(&l))
+            l.b.bind(end)
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+/// `a ?? b`: the payload of `a` when it is `Some`, else `b`, each into the destination.
+fn or_else(l: inout Lowering, step: Step) {
+    let children = view.children(l.s, step.node)
+    if children.len() != 2 {
+        return lower.not_yet(&l, "`??`")
+    }
+    let at = lower.span(l, step.node)
+    match step.phase {
+        0 => {
+            let ty =
+                lower.type_of(l, children[0])
+                    ?? return lower.not_yet(&l, "an untyped operand")
+            if !copied(&l, ty) {
+                return lower.not_yet(&l, "`??` on a value that is not copied")
+            }
+            if l.program.prelude.is_none() {
+                return lower.not_yet(&l, "`??` before the image's prelude types")
+            }
+            open(&l, step.want)
+            lower.resume(&l, step, 1)
+            lower.schedule(&l, children[0], Anywhere)
+        }
+        1 => {
+            let left = lower.read(l, lower.value(&l))
+            let (dst, mark) = opened(&l)
+            let option = match l.program.prelude {
+                Some(found) => found.option
+                None => return lower.not_yet(&l, "`??` before the image's prelude types")
+            }
+            let is_some = l.b.temp()
+            let _ = l.b.is_variant(is_some, left, option, 0, at)
+            let otherwise = l.b.label()
+            let _ = l.b.branch("JumpIfFalse", is_some, otherwise, at)
+            let payload = wirm.Operand(
+                place: wirm.Place(
+                    root: Local(left),
+                    path: wirm.path(&l.program, [ToField(0)]),
+                ),
+                mode: Copied,
+            )
+            let pc = l.b.load(dst, payload, at)
+            let ty =
+                lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `??`")
+            lower.writes(&l, pc, ty)
+            let rep = lower.rep(&l, ty)
+            if rep != AnyRep {
+                l.b.narrow(pc, rep)
+            }
+            let end = l.b.label()
+            let _ = l.b.jump(end, at)
+            l.b.bind(otherwise)
+            lower.save(&l, dst.index)
+            lower.save(&l, mark)
+            lower.save(&l, end.index)
+            lower.resume(&l, step, 2)
+            lower.schedule(&l, children[1], Into(dst))
+        }
+        _ => {
+            let _ = lower.value(&l)
+            let end = Label(index: lower.restore(&l))
+            let (dst, mark) = opened(&l)
+            l.b.bind(end)
+            l.b.free_to(mark)
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+/// The expressions a tuple, list or map literal evaluates, in written order: a map's key before
+/// its value.
+fn elements(l: Lowering, node: NodeId) -> List<NodeId> {
+    if view.kind(l.s, node) != MapExpr {
+        return view.children(l.s, node)
+    }
+    var found = List<NodeId>()
+    for entry in view.children(l.s, node) {
+        for side in view.children(l.s, entry) {
+            found.push(side)
+        }
+    }
+    found
+}
+
+/// A tuple, list or map literal: its elements in written order straight into a run, then one
+/// instruction that takes the run; `()` is `Unit`.
+fn gather(l: inout Lowering, step: Step) {
+    let kind = view.kind(l.s, step.node)
+    let at = lower.span(l, step.node)
+    if step.phase == 1 {
+        let count = lower.restore(&l)
+        let start = Register(index: lower.restore(&l))
+        for _ in 0..count {
+            let _ = lower.value(&l)
+        }
+        let (dst, mark) = opened(&l)
+        let pc = match kind {
+            TupleExpr => l.b.gather("Tuple", dst, start, count, at)
+            ListExpr => l.b.gather("List", dst, start, count, at)
+            _ => {
+                let ty =
+                    lower.type_of(l, step.node)
+                        ?? return lower.not_yet(&l, "an untyped map")
+                l.b.map_lit(dst, start, count / 2, !copied(&l, ty), at)
+            }
+        }
+        typed_result(&l, step, pc)
+        l.b.free_to(mark)
+        return lower.deliver(&l, step.want, dst)
+    }
+    let found = elements(l, step.node)
+    if found.len() == 0 {
+        return empty(&l, step, kind, at)
+    }
+    open(&l, step.want)
+    let start = l.b.window(found.len())
+    lower.save(&l, start.index)
+    lower.save(&l, found.len())
+    lower.resume(&l, step, 1)
+    var index = found.len() - 1
+    while index >= 0 {
+        lower.schedule(&l, found[index], Into(Register(index: start.index + index)))
+        index -= 1
+    }
+}
+
+/// `()`, `[]` and an empty map: an empty run names the destination as its start, which it never reads.
+fn empty(l: inout Lowering, step: Step, kind: NodeKind, at: wirm.Span) {
+    let dst = lower.target(&l, step.want)
+    let pc = match kind {
+        TupleExpr => l.b.nullary("Unit", dst, at)
+        ListExpr => l.b.gather("List", dst, dst, 0, at)
+        _ => l.b.map_lit(dst, dst, 0, false, at)
+    }
+    typed_result(&l, step, pc)
+    lower.deliver(&l, step.want, dst)
+}
+
+/// `a..b` and `a..=b`: the prelude's `Range` built from both bounds and whether it includes the end.
+fn range(l: inout Lowering, step: Step) {
+    let at = lower.span(l, step.node)
+    if step.phase == 0 {
+        let bounds = view.children(l.s, step.node)
+        if bounds.len() != 2 {
+            return lower.not_yet(&l, "a range without both bounds")
+        }
+        if l.program.prelude.is_none() {
+            return lower.not_yet(&l, "a range before the image's prelude types")
+        }
+        open(&l, step.want)
+        let start = l.b.window(3)
+        lower.save(&l, start.index)
+        lower.resume(&l, step, 1)
+        lower.schedule(&l, bounds[1], Into(Register(index: start.index + 1)))
+        return lower.schedule(&l, bounds[0], Into(start))
+    }
+    let _ = lower.value(&l)
+    let _ = lower.value(&l)
+    let start = Register(index: lower.restore(&l))
+    let (dst, mark) = opened(&l)
+    let inclusive = view.has_token(l.s, step.node, DotDotEq)
+    let _ = l.b.bool(Register(index: start.index + 2), inclusive, at)
+    let range_struct = match l.program.prelude {
+        Some(found) => found.range
+        None => return lower.not_yet(&l, "a range before the image's prelude types")
+    }
+    let writebacks = wirm.WritebacksId(index: 0)
+    let pc = l.b.call(dst, wirm.Callee.ToStruct(range_struct), start, 3, writebacks, at)
+    typed_result(&l, step, pc)
+    l.b.free_to(mark)
+    lower.deliver(&l, step.want, dst)
+}
+
+/// A closure's value: its body requested as its own under this instance's substitution, and its
+/// captures taken as the check found them. A non-escaping closure shares the frame's cell; an
+/// escaping one boxes a capture it writes and snapshots the rest, moving a value it cannot copy.
+fn closure(l: inout Lowering, step: Step) {
+    let at =
+        typed.row(l.typed, step.node)
+            ?? return lower.not_yet(&l, "a closure outside its body")
+    let found =
+        l.typed.closures[at]
+            ?? return lower.not_yet(&l, "a closure the check left unread")
+    var sources = List<wirm.CaptureSource>()
+    for index in 0..found.captures.len() {
+        let (root, ty) = match found.captures[index] {
+            CapturesSlot(slot) => (Local(Register(index: slot)), l.typed.slots[slot])
+            CapturesCapture(_) =>
+                return lower.not_yet(&l, "a closure inside a closure's body")
+        }
+        let source = if !found.escaping {
+            wirm.CaptureSource.Shared(root)
+        } else if found.capture_cells.contains(index) {
+            wirm.CaptureSource.Boxed(root)
+        } else {
+            let mode = if copied(&l, ty) { Copied } else { Moved }
+            wirm
+                .CaptureSource
+                .Snapshot(
+                    wirm.Operand(
+                        place: wirm.Place(root, path: wirm.PathId(index: 0)),
+                        mode,
+                    ),
+                )
+        }
+        sources.push(source)
+    }
+    let definition = wirm.Definition.ClosureDef(l.typed.module, step.node.index)
+    let body = wirm.request(&l.program, wirm.Request(definition, types: l.subst))
+    let captures = wirm.capture_list(&l.program, sources)
+    let dst = lower.target(&l, step.want)
+    let pc = l.b.closure(dst, body, captures, lower.span(l, step.node))
+    typed_result(&l, step, pc)
+    lower.deliver(&l, step.want, dst)
+}
+
+/// The image's callee for a call that builds a struct or a variant, `Some`, `Ok` and `Err`
+/// among them; None for any other call. A struct update is not one: it starts from its base.
+pub fn constructor(l: inout Lowering, callee: typed.Callee) -> wirm.Callee? {
+    let (def, variant) = match callee {
+        Constructs(def) => (def, None)
+        CallsVariant(def, variant) => (def, Some(variant))
+        _ => return None
+    }
+    match (l.program.nominals.get(def), variant) {
+        (Some(InStructs(id)), None) => Some(wirm.Callee.ToStruct(id))
+        (Some(InEnums(id)), Some(index)) => Some(wirm.Callee.ToVariant(id, index))
+        _ => {
+            lower.not_yet(&l, "a constructor before the image's type tables")
+            None
+        }
+    }
+}
+
+/// `if` with a `Bool` condition: the condition into a temporary, then each branch into the one
+/// destination, joined at the end; with no `else`, the missing branch is `()`.
+fn if_expression(l: inout Lowering, step: Step) {
+    let children = view.children(l.s, step.node)
+    let condition = children.get(0) ?? return lower.not_yet(&l, "an `if`")
+    let then_branch = children.get(1) ?? return lower.not_yet(&l, "an `if`")
+    let else_branch = children.get(2)
+    let at = lower.span(l, step.node)
+    let effect_only = match step.want {
+        ForEffect => true
+        _ => false
+    }
+    match step.phase {
+        0 => {
+            if view.kind(l.s, condition) == LetCondition {
+                return lower.not_yet(&l, "`if let`")
+            }
+            let dst = lower.target(&l, step.want)
+            lower.save(&l, dst.index)
+            lower.save(&l, l.b.mark())
+            lower.resume(&l, step, 1)
+            lower.schedule(&l, condition, Anywhere)
+        }
+        1 => {
+            let tested = lower.read(l, lower.value(&l))
+            let mark = lower.restore(&l)
+            l.b.free_to(mark)
+            let dst = Register(index: lower.restore(&l))
+            let otherwise = l.b.label()
+            let _ = l.b.branch("JumpIfFalse", tested, otherwise, at)
+            lower.save(&l, dst.index)
+            lower.save(&l, otherwise.index)
+            lower.resume(&l, step, 2)
+            lower.schedule(&l, then_branch, into(effect_only, dst))
+        }
+        2 => {
+            let _ = lower.value(&l)
+            let otherwise = Label(index: lower.restore(&l))
+            let dst = Register(index: lower.restore(&l))
+            if else_branch.is_none() && effect_only {
+                l.b.bind(otherwise)
+                return lower.deliver(&l, step.want, dst)
+            }
+            let end = l.b.label()
+            let _ = l.b.jump(end, at)
+            l.b.bind(otherwise)
+            match else_branch {
+                Some(other) => {
+                    lower.save(&l, dst.index)
+                    lower.save(&l, end.index)
+                    lower.resume(&l, step, 3)
+                    lower.schedule(&l, other, into(effect_only, dst))
+                }
+                None => {
+                    let _ = l.b.nullary("Unit", dst, at)
+                    l.b.bind(end)
+                    lower.deliver(&l, step.want, dst)
+                }
+            }
+        }
+        _ => {
+            let _ = lower.value(&l)
+            let end = Label(index: lower.restore(&l))
+            let dst = Register(index: lower.restore(&l))
+            l.b.bind(end)
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+/// A branch's destination: the join's register, or none when only effects matter.
+fn into(effect_only: Bool, dst: Register) -> Want {
+    if effect_only { ForEffect } else { Into(dst) }
 }
 
 /// Statements in order, each one's temporaries freed before the next, then the tail into the
