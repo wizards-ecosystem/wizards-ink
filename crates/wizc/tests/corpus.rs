@@ -11,7 +11,7 @@
 //! A directory with a `wzi.toml` is a project: every module must check clean and be canonical, and the project runs
 //! as a `run` program does, with its expected output beside the manifest. A fix project's fixed modules must check
 //! clean, and its dependencies may show only the diagnostics whose fixes were withheld.
-//! The comment lines that open a program may seed its run, `// file: <path> <contents>` (its parent directories exist too),
+//! The comment lines that open a program may seed its run, `// file: <path> <contents>`,
 //! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
 //! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
 //! narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
@@ -313,13 +313,6 @@ fn header(source: &str) -> Header {
                 .trim()
                 .split_once(' ')
                 .expect("`// file: <path> <contents>`");
-            let mut inside = path;
-            while let Some((parent, _)) = inside.rsplit_once('/') {
-                if !parent.is_empty() {
-                    header.directories.insert(parent.to_string());
-                }
-                inside = parent;
-            }
             header
                 .files
                 .insert(path.to_string(), contents.as_bytes().to_vec());
