@@ -68,6 +68,26 @@ const NEEDS: [(&str, &str); 4] = [
     ("boxed", "Boxed"),
 ];
 
+/// Each result that names no operand, and its rule.
+const FIXED: [(&str, &str); 16] = [
+    ("none", "Nothing"),
+    ("int", "Fixed(Rep::Int)"),
+    ("float", "Fixed(Rep::Float)"),
+    ("bool", "Fixed(Rep::Bool)"),
+    ("unit", "Fixed(Rep::Unit)"),
+    ("str", "Fixed(Rep::Str)"),
+    ("any", "Fixed(Rep::Any)"),
+    ("callable", "Fixed(Rep::Callable)"),
+    ("closure", "Fixed(Rep::Closure)"),
+    ("list", "Fixed(Rep::List)"),
+    ("set", "Fixed(Rep::Set)"),
+    ("deque", "Fixed(Rep::Deque)"),
+    ("map", "Fixed(Rep::Map)"),
+    ("task", "Fixed(Rep::Task)"),
+    ("option", "OptionEnum"),
+    ("result", "ResultEnum"),
+];
+
 struct Operand {
     name: String,
     kind: &'static str,
@@ -81,12 +101,19 @@ enum Effect {
     Derived(String, Vec<usize>),
 }
 
+/// The operands a result rule names, by index, and its `ResultRule` expression over their names.
+struct Rule {
+    operands: Vec<usize>,
+    expression: String,
+}
+
 struct Row {
     line: u32,
     name: Option<String>,
     docs: Option<String>,
     operands: Option<Vec<Operand>>,
     effects: Option<Vec<(u32, String)>>,
+    result: Option<(u32, String)>,
 }
 
 fn main() {
@@ -127,6 +154,7 @@ struct Instruction {
     docs: Option<String>,
     operands: Vec<Operand>,
     effects: Vec<Effect>,
+    result: Rule,
 }
 
 fn read(source: &str) -> Vec<Instruction> {
@@ -152,6 +180,7 @@ fn read(source: &str) -> Vec<Instruction> {
                     docs: None,
                     operands: None,
                     effects: None,
+                    result: None,
                 }) {
                     rows.push(finish(row, &rows));
                 }
@@ -212,7 +241,10 @@ fn entry_of(row: &mut Row, number: u32, entry: EntryLine<'_>) {
                     .collect(),
             );
         }
-        "name" | "docs" | "operands" | "effects" => {
+        "result" if row.result.is_none() => {
+            row.result = Some((number, checked(entry.string()).into_owned()));
+        }
+        "name" | "docs" | "operands" | "effects" | "result" => {
             defect(number, format_args!("`{key}` is written twice"))
         }
         _ => defect(number, format_args!("an instruction has no `{key}`")),
@@ -244,11 +276,16 @@ fn finish(row: Row, before: &[Instruction]) -> Instruction {
         .into_iter()
         .map(|(number, written)| effect(number, &written, &operands))
         .collect();
+    let (number, written) = row
+        .result
+        .unwrap_or_else(|| defect(line, format_args!("`{name}` needs `result`")));
+    let result = rule(number, &name, &written, &operands);
     Instruction {
         name,
         docs: row.docs,
         operands,
         effects,
+        result,
     }
 }
 
@@ -256,6 +293,12 @@ fn finish(row: Row, before: &[Instruction]) -> Instruction {
 fn split_once_only<'text>(text: &'text str, separator: &str) -> Option<(&'text str, &'text str)> {
     let (before, after) = text.split_once(separator)?;
     (!after.contains(separator)).then_some((before, after))
+}
+
+/// `name(arguments)`: the name and the text between the parentheses.
+fn call_of(text: &str) -> Option<(&str, &str)> {
+    let (name, rest) = split_once_only(text, "(")?;
+    Some((name, rest.strip_suffix(')')?))
 }
 
 fn is_operand_name(name: &str) -> bool {
@@ -276,9 +319,7 @@ fn effect(number: u32, written: &str, operands: &[Operand]) -> Effect {
             .unwrap_or_else(|| defect(number, format_args!("`{name}` is no operand of the row")))
     };
     if written.contains('(') {
-        let Some((derivation, named)) = split_once_only(written, "(")
-            .and_then(|(derivation, rest)| Some((derivation, rest.strip_suffix(')')?)))
-        else {
+        let Some((derivation, named)) = call_of(written) else {
             defect(number, format_args!("`{written}` ends with `)`"));
         };
         if derivation.is_empty()
@@ -332,6 +373,74 @@ fn effect(number: u32, written: &str, operands: &[Operand]) -> Effect {
     )
 }
 
+/// A fixed result, or `rule(operands)` over operands of the kinds the rule reads.
+fn rule(number: u32, row: &str, written: &str, operands: &[Operand]) -> Rule {
+    if let Some(&(_, expression)) = FIXED.iter().find(|(word, _)| *word == written) {
+        return Rule {
+            operands: Vec::new(),
+            expression: format!("ResultRule::{expression}"),
+        };
+    }
+    let Some((word, named)) = call_of(written) else {
+        defect(
+            number,
+            format_args!("`{row}`'s result `{written}` is a fixed result or `rule(operands)`"),
+        );
+    };
+    let at: Vec<usize> = named
+        .split(", ")
+        .map(|name| {
+            operands
+                .iter()
+                .position(|known| known.name == name)
+                .unwrap_or_else(|| {
+                    defect(
+                        number,
+                        format_args!(
+                            "`{row}`'s result names `{name}`, which is no operand of the row"
+                        ),
+                    )
+                })
+        })
+        .collect();
+    let kinds: Vec<&str> = at.iter().map(|&at| operands[at].kind).collect();
+    let names: Vec<&str> = at.iter().map(|&at| operands[at].name.as_str()).collect();
+    let expression = match (word, kinds.as_slice(), names.as_slice()) {
+        ("domain", ["number"], [index]) => format!("Number({index})"),
+        ("domain", ["numeric"], [numeric]) => format!("Fixed(Rep::of_number({numeric}.kind))"),
+        ("operand", ["operand"], [source]) => format!("Operand({source})"),
+        ("store", ["place", "operand"], [target, source]) => format!("Store({target}, {source})"),
+        ("variant", ["enum", "variant"], [id, variant]) => format!("Variant({id}, {variant})"),
+        ("tuple", ["count"], [count]) => format!("Fixed(Rep::Tuple({count}))"),
+        ("tuple", ["decomposition"], [declaration]) => format!("Decomposition({declaration})"),
+        ("returns", ["const"], [id]) => format!("Constant({id})"),
+        ("returns", ["body"], [body]) => format!("Body({body})"),
+        ("returns", ["callee"], [callee]) => format!("Call({callee})"),
+        _ => defect(
+            number,
+            format_args!("`{row}`'s result `{written}` is no rule on operands of those kinds"),
+        ),
+    };
+    Rule {
+        operands: at,
+        expression: format!("ResultRule::{expression}"),
+    }
+}
+
+/// `Self::Name(...)`, binding the operands `used` answers true for and leaving the rest `_`.
+fn pattern(out: &mut String, row: &Instruction, used: impl Fn(usize) -> bool) {
+    let _ = write!(out, "            Self::{}", row.name);
+    if !row.operands.is_empty() {
+        let bound: Vec<&str> = row
+            .operands
+            .iter()
+            .enumerate()
+            .map(|(at, operand)| if used(at) { operand.name.as_str() } else { "_" })
+            .collect();
+        let _ = write!(out, "({})", bound.join(", "));
+    }
+}
+
 fn generate(rows: &[Instruction]) -> String {
     let mut out = String::new();
     out.push_str("macro_rules! instructions {\n    ($callback:ident) => {\n        $callback! {\n");
@@ -366,16 +475,7 @@ fn generate(rows: &[Instruction]) -> String {
                 Effect::Derived(_, operands) => operands.contains(&at),
             })
         };
-        let _ = write!(out, "            Self::{}", row.name);
-        if !row.operands.is_empty() {
-            let bound: Vec<&str> = row
-                .operands
-                .iter()
-                .enumerate()
-                .map(|(at, operand)| if used(at) { operand.name.as_str() } else { "_" })
-                .collect();
-            let _ = write!(out, "({})", bound.join(", "));
-        }
+        pattern(&mut out, row, used);
         out.push_str(" => {\n");
         for effect in &row.effects {
             match effect {
@@ -409,6 +509,17 @@ fn generate(rows: &[Instruction]) -> String {
         }
         out.push_str("            }\n");
     }
-    out.push_str("        }\n        effects\n    }\n}\n");
+    out.push_str(
+        "        }\n        effects\n    }\n\n    \
+         #[doc = \"Where the instruction's result type comes from, as its row's `result` states it.\"]\n    \
+         #[expect(clippy::match_same_arms, reason = \"one arm per instruction row\")]\n    \
+         pub fn result_rule(self) -> ResultRule {\n        \
+         match self {\n",
+    );
+    for row in rows {
+        pattern(&mut out, row, |at| row.result.operands.contains(&at));
+        let _ = writeln!(out, " => {},", row.result.expression);
+    }
+    out.push_str("        }\n    }\n}\n");
     out
 }

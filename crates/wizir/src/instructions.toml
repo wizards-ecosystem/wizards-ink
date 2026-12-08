@@ -1,410 +1,494 @@
 # The WIR-M instructions, read by both compilers: a row's place is its opcode (ADR-0226, ADR-0228).
+# `result` is the type the instruction's write gives its register, owned unless an operand is lent:
+# `none` when it writes none; a representation (`int`, `float`, `bool`, `unit`, `str`, `any`,
+# `callable`, `closure`, `list`, `set`, `deque`, `map`, `task`), or `option` or `result` for the
+# prelude's enum; or a rule on named operands: `domain(x)`, a `number`'s or `numeric`'s domain;
+# `operand(x)`, the type an `operand` reads there; `store(p, x)`, that type for a whole local
+# `place`, `any` under a path, none for a capture; `variant(e, v)`, an `enum` variant's value, or
+# `callable` when it has fields; `tuple(x)`, a tuple of a `count` or of a `decomposition`'s fields;
+# `returns(x)`, the result of a `const`, a `body` or a `callee`.
 
 [[instruction]]
 name = "Int"
 operands = ["dst: reg", "value: int"]
 effects = ["dst: write"]
+result = "int"
 
 [[instruction]]
 name = "Float"
 operands = ["dst: reg", "value: float"]
 effects = ["dst: write"]
+result = "float"
 
 [[instruction]]
 name = "Number"
 docs = "`dst`, index into the number pool."
 operands = ["dst: reg", "index: number"]
 effects = ["dst: write"]
+result = "domain(index)"
 
 [[instruction]]
 name = "Bool"
 operands = ["dst: reg", "value: bool"]
 effects = ["dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Str"
 docs = "`dst`, index into the string pool."
 operands = ["dst: reg", "index: string"]
 effects = ["dst: write"]
+result = "str"
 
 [[instruction]]
 name = "Unit"
 operands = ["dst: reg"]
 effects = ["dst: write"]
+result = "unit"
 
 [[instruction]]
 name = "Assign"
 docs = "Copies or transfers a slot without reading through a cell."
 operands = ["dst: reg", "source: operand"]
 effects = ["operand(source)", "dst: write"]
+result = "operand(source)"
 
 [[instruction]]
 name = "Release"
 docs = "Ends one register's ownership at its CFG-proven last use."
 operands = ["reg: reg"]
 effects = ["reg: drop"]
+result = "none"
 
 [[instruction]]
 name = "FnRef"
 operands = ["dst: reg", "id: fn"]
 effects = ["dst: write"]
+result = "callable"
 
 [[instruction]]
 name = "BuiltinRef"
 operands = ["dst: reg", "id: builtin"]
 effects = ["dst: write"]
+result = "callable"
 
 [[instruction]]
 name = "StructCtorRef"
 operands = ["dst: reg", "id: struct"]
 effects = ["dst: write"]
+result = "callable"
 
 [[instruction]]
 name = "VariantRef"
 operands = ["dst: reg", "id: enum", "variant: variant"]
 effects = ["dst: write"]
+result = "variant(id, variant)"
 
 [[instruction]]
 name = "ConstRef"
 operands = ["dst: reg", "id: const"]
 effects = ["dst: write"]
+result = "returns(id)"
 
 [[instruction]]
 name = "Load"
 docs = "Reads a binding, following a cell or a capture."
 operands = ["dst: reg", "source: operand"]
 effects = ["operand(source)", "dst: write"]
+result = "operand(source)"
 
 [[instruction]]
 name = "Store"
 docs = "Writes a binding, through a cell when the slot has one."
 operands = ["target: place", "source: operand"]
 effects = ["operand(source)", "target: write"]
+result = "store(target, source)"
 
 [[instruction]]
 name = "AddInt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read int", "right: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "SubInt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read int", "right: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "MulInt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read int", "right: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "DivInt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read int", "right: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "RemInt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read int", "right: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "AddIntImm"
 operands = ["dst: reg", "source: reg", "value: int"]
 effects = ["source: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "SubIntImm"
 operands = ["dst: reg", "source: reg", "value: int"]
 effects = ["source: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "MulIntImm"
 operands = ["dst: reg", "source: reg", "value: int"]
 effects = ["source: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "DivIntImm"
 operands = ["dst: reg", "source: reg", "value: int"]
 effects = ["source: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "RemIntImm"
 operands = ["dst: reg", "source: reg", "value: int"]
 effects = ["source: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "NegInt"
 operands = ["dst: reg", "source: reg"]
 effects = ["source: read int", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "AddFloat"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read float", "right: read float", "dst: write"]
+result = "float"
 
 [[instruction]]
 name = "SubFloat"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read float", "right: read float", "dst: write"]
+result = "float"
 
 [[instruction]]
 name = "MulFloat"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read float", "right: read float", "dst: write"]
+result = "float"
 
 [[instruction]]
 name = "DivFloat"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read float", "right: read float", "dst: write"]
+result = "float"
 
 [[instruction]]
 name = "RemFloat"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read float", "right: read float", "dst: write"]
+result = "float"
 
 [[instruction]]
 name = "NegFloat"
 operands = ["dst: reg", "source: reg"]
 effects = ["source: read float", "dst: write"]
+result = "float"
 
 [[instruction]]
 name = "Numeric"
 operands = ["dst: reg", "left: reg", "right: reg", "numeric: numeric"]
 effects = ["number(left, numeric)", "number-or-shift(right, numeric)", "dst: write"]
+result = "domain(numeric)"
 
 [[instruction]]
 name = "NumericUnary"
 operands = ["dst: reg", "source: reg", "numeric: numeric"]
 effects = ["number(source, numeric)", "dst: write"]
+result = "domain(numeric)"
 
 [[instruction]]
 name = "Not"
 operands = ["dst: reg", "source: reg"]
 effects = ["source: read bool", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Eq"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read", "right: read", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Ne"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read", "right: read", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Lt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read", "right: read", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Le"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read", "right: read", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Gt"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read", "right: read", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Ge"
 operands = ["dst: reg", "left: reg", "right: reg"]
 effects = ["left: read", "right: read", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Jump"
 operands = ["target: target"]
 effects = []
+result = "none"
 
 [[instruction]]
 name = "JumpIfFalse"
 operands = ["reg: reg", "target: target"]
 effects = ["reg: read bool"]
+result = "none"
 
 [[instruction]]
 name = "JumpIfTrue"
 operands = ["reg: reg", "target: target"]
 effects = ["reg: read bool"]
+result = "none"
 
 [[instruction]]
 name = "JumpIfIntGe"
 docs = "Branches when an exclusive integer range has reached its limit."
 operands = ["left: reg", "right: reg", "target: target"]
 effects = ["left: read int", "right: read int"]
+result = "none"
 
 [[instruction]]
 name = "IncrementInt"
 docs = "Increments a proven-exclusive integer range index and takes its loop's back-edge."
 operands = ["reg: reg", "target: target"]
 effects = ["reg: update int"]
+result = "int"
 
 [[instruction]]
 name = "Return"
 operands = ["reg: reg"]
 effects = ["reg: read"]
+result = "none"
 
 [[instruction]]
 name = "Cleanup"
 docs = "Scratch register, plan: structurally closes one reverse-lexical scope plan."
 operands = ["scratch: reg", "plan: plan"]
 effects = ["cleanup(plan)", "scratch: clobber"]
+result = "none"
 
 [[instruction]]
 name = "List"
 docs = "`dst`, first register of the run, how many."
 operands = ["dst: reg", "start: reg", "count: count"]
 effects = ["take-run(start, count)", "dst: write"]
+result = "list"
 
 [[instruction]]
 name = "Tuple"
 operands = ["dst: reg", "start: reg", "count: count"]
 effects = ["take-run(start, count)", "dst: write"]
+result = "tuple(count)"
 
 [[instruction]]
 name = "Set"
 operands = ["dst: reg"]
 effects = ["dst: write"]
+result = "set"
 
 [[instruction]]
 name = "Deque"
 operands = ["dst: reg"]
 effects = ["dst: write"]
+result = "deque"
 
 [[instruction]]
 name = "MapLit"
 docs = "Keys and values interleaved; the count is the number of pairs."
 operands = ["dst: reg", "start: reg", "pairs: count", "cleanup_displaced: bool"]
 effects = ["take-pairs(start, pairs)", "dst: write"]
+result = "map"
 
 [[instruction]]
 name = "Closure"
 docs = "`dst`, body, index into the capture table."
 operands = ["dst: reg", "body: body", "captures: captures"]
 effects = ["captures(captures)", "dst: write"]
+result = "closure"
 
 [[instruction]]
 name = "ReadPath"
 docs = "`dst`, source operand; a missing map key reads as `None`."
 operands = ["dst: reg", "source: operand"]
 effects = ["operand(source)", "dst: write"]
+result = "any"
 
 [[instruction]]
 name = "WritePath"
 docs = "Target place, value: rewrites the binding through the path."
 operands = ["target: place", "source: operand"]
 effects = ["update-place(target)", "operand(source)"]
+result = "none"
 
 [[instruction]]
 name = "TupleWrite"
 docs = "Root, target path, tuple, source path: moves one tuple-assignment leaf, leaving a hole."
 operands = ["root: root", "path: path", "tuple: reg", "source_path: path", "class: class"]
 effects = ["assign-place(root, path)", "tuple: update", "selectors(source_path)"]
+result = "any"
 
 [[instruction]]
 name = "CheckPlace"
 docs = "Root, path: walks a place for its trap alone; it is taken once the call is ready to run, so nothing can run in between and read the hole."
 operands = ["root: root", "path: path"]
 effects = ["check-place(root, path)"]
+result = "none"
 
 [[instruction]]
 name = "Decompose"
 operands = ["dst: reg", "source: operand", "declaration: decomposition"]
 effects = ["operand(source)", "dst: write"]
+result = "tuple(declaration)"
 
 [[instruction]]
 name = "Call"
 docs = "`dst`, callee, first argument register, count, writeback table index (`0` is empty)."
 operands = ["dst: reg", "callee: callee", "start: reg", "count: count", "writebacks: writebacks"]
 effects = ["call(callee, start, count, writebacks)", "dst: write"]
+result = "returns(callee)"
 
 [[instruction]]
 name = "CallDefault"
 docs = "A default argument, compiled as its own body in the callee's module."
 operands = ["dst: reg", "body: body"]
 effects = ["dst: write"]
+result = "returns(body)"
 
 [[instruction]]
 name = "Concat"
 docs = "`dst`, first part register, count: parts render in display form."
 operands = ["dst: reg", "start: reg", "count: count"]
 effects = ["read-run(start, count)", "dst: write"]
+result = "str"
 
 [[instruction]]
 name = "Format"
 docs = "`dst`, source, index into the format-spec table."
 operands = ["dst: reg", "source: reg", "spec: spec"]
 effects = ["source: read", "dst: write"]
+result = "str"
 
 [[instruction]]
 name = "IsVariant"
 docs = "`dst` is true when `src` is that variant."
 operands = ["dst: reg", "source: reg", "id: enum", "variant: variant"]
 effects = ["source: inspect", "dst: write"]
+result = "bool"
 
 [[instruction]]
 name = "Some"
 operands = ["dst: reg", "source: operand"]
 effects = ["operand(source)", "dst: write"]
+result = "option"
 
 [[instruction]]
 name = "None"
 operands = ["dst: reg"]
 effects = ["dst: write"]
+result = "option"
 
 [[instruction]]
 name = "IterLen"
 docs = "The number of elements a `for` will visit."
 operands = ["dst: reg", "source: reg"]
 effects = ["source: inspect", "dst: write"]
+result = "int"
 
 [[instruction]]
 name = "IterAdvance"
 docs = "Steps the cursor past a map removal's tombstones ([ADR-0095]); emitted only for a map."
 operands = ["dst: reg", "source: reg"]
 effects = ["source: inspect", "dst: update int"]
+result = "int"
 
 [[instruction]]
 name = "IterElem"
 docs = "The element at an index: a list item, or a `(key, value)` pair."
 operands = ["dst: reg", "source: operand", "index: reg"]
 effects = ["element(source)", "index: read int", "dst: write"]
+result = "any"
 
 [[instruction]]
 name = "Panic"
 operands = ["reg: reg"]
 effects = ["reg: read"]
+result = "none"
 
 [[instruction]]
 name = "Unreachable"
 docs = "Ends a path its types prove never continues, after a diverging operand."
 operands = []
 effects = []
+result = "none"
 
 [[instruction]]
 name = "Spawn"
 docs = "Starts the thunk in `src` on a green task attached to the innermost open scope."
 operands = ["dst: reg", "source: reg"]
 effects = ["source: take boxed", "dst: write"]
+result = "task"
 
 [[instruction]]
 name = "Supervise"
 docs = "Runs the thunk in `closure` as the one child of a fault domain and answers its `Result<T, Fault>`; a `Restart` in `policy` runs a faulted body again. Re-runs when it parks, so it has no resume point."
 operands = ["dst: reg", "closure: reg", "policy: reg?"]
 effects = ["closure: take boxed", "policy: take boxed", "dst: write"]
+result = "result"
 
 [[instruction]]
 name = "ScopeEnter"
 operands = []
 effects = []
+result = "none"
 
 [[instruction]]
 name = "ScopeExit"
 docs = "Waits for every task of the innermost scope; re-runs when it parks, so it has no resume point."
 operands = []
 effects = []
+result = "none"
 
 [[instruction]]
 name = "BackEdge"
 docs = "A loop's one fuel checkpoint per iteration ([R-SCHEDULE])."
 operands = ["target: target"]
 effects = []
+result = "none"

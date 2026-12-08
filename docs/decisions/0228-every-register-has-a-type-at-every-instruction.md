@@ -296,5 +296,6 @@ documentation; ASM's `ClassWriter.COMPUTE_FRAMES`.
 
 **Amended 2026-12-07 (item 4).** The table is `crates/wizir/src/instructions.toml`, which both
 compilers read (ADR-0226's amendment of the same date gives its shape), and `wizir::code` generates
-`Op` and `Op::effects` from it. Each written register's result representation is not yet a row
-fact: it stays in the verifier's type pass until that pass moves onto typed frames.
+`Op` and `Op::effects` from it. Each row's `result` states the type its write gives, so stage 0's
+type pass (`wizir::types`, through the generated `Op::result_rule`) and the Wizzy compiler's frame
+pass read one rule per instruction.

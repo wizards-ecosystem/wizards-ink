@@ -10,6 +10,7 @@ import instructions
 import instructions.Access
 import instructions.Effect
 import instructions.Kind
+import instructions.ResultRule
 import wirm
 import wirm.Body
 import wirm.Callee
@@ -48,32 +49,13 @@ enum Touch {
     TakesWindow(Int, Int, Int)
 }
 
-/// Where an instruction's result type comes from: stage 0's derivation of each row.
-enum Derivation {
-    Nothing
-    /// A type, as its code.
-    Fixed(Int)
-    OfNumber(Int)
-    OfNumeric(Int)
-    OfOperand(Int)
-    /// A store's place and operand.
-    OfStore(Int, Int)
-    /// A variant reference's enum and variant.
-    OfVariant(Int, Int)
-    OfConstant(Int)
-    OfTuple(Int)
-    OfDecomposition(Int)
-    OfCall(Int)
-    OfDefault(Int)
-}
-
 /// What the pass reads of the program and each row, and the representations met so far: a type
 /// is one `Int`, `Void` 0, `Owned` four times its representation's place plus 1, `Lent` plus 2.
 struct Walk {
     program: Program
     offsets: List<List<Int>>
     touches: List<List<Touch>>
-    derivations: List<Derivation>
+    prelude: wirm.PreludeTypes
     falls: List<Bool>
     /// Per row, the word offset of its branch target, or -1.
     targets: List<Int>
@@ -105,22 +87,6 @@ let callable_at = 2
 /// The instructions after which control does not fall through.
 let ends = ["Jump", "BackEdge", "IncrementInt", "Return", "Panic", "Unreachable"]
 
-let domains =
-    [
-        NumKind.IntDomain(I8),
-        NumKind.IntDomain(I16),
-        NumKind.IntDomain(I32),
-        NumKind.IntDomain(I64),
-        NumKind.IntDomain(I128),
-        NumKind.IntDomain(U8),
-        NumKind.IntDomain(U16),
-        NumKind.IntDomain(U32),
-        NumKind.IntDomain(U64),
-        NumKind.IntDomain(U128),
-        NumKind.RawDomain(F32),
-        NumKind.RawDomain(F64),
-    ]
-
 /// Writes every body's frames and keeps the narrowings that narrow, once every body is lowered
 /// and so every callee's result is set.
 pub fn settle(program: inout Program) {
@@ -132,17 +98,12 @@ pub fn settle(program: inout Program) {
 
 fn walk(program: Program) -> Walk {
     let rows = program.table.rows
-    for at in 0..domains.len() {
-        if wirm.num_kind_code(domains[at]) != at {
-            panic("numeric domain {at} is not {domains[at]}")
-        }
-    }
     let prelude = program.prelude ?? panic("the frame pass needs the prelude's types")
     var w = Walk(
         program,
         offsets: [],
         touches: [],
-        derivations: [],
+        prelude,
         falls: [],
         targets: [],
         reps: wirm.pool<Rep>(),
@@ -164,8 +125,6 @@ fn walk(program: Program) -> Walk {
         w.offsets.push(offsets)
         w.targets.push(target)
         w.touches.push(touches(row, offsets))
-        let derived = derivation(&w, row, offsets, prelude)
-        w.derivations.push(derived)
         w.falls.push(!ends.contains(row.name))
     }
     w
@@ -225,89 +184,6 @@ fn touches(row: instructions.Instruction, offsets: List<Int>) -> List<Touch> {
         found.push(WritesRegister(offsets[0]))
     }
     found
-}
-
-fn derivation(
-    w: inout Walk,
-    row: instructions.Instruction,
-    offsets: List<Int>,
-    prelude: wirm.PreludeTypes,
-) -> Derivation {
-    let rep = match row.name {
-        "Int" |
-            "AddInt" |
-            "SubInt" |
-            "MulInt" |
-            "DivInt" |
-            "RemInt" |
-            "AddIntImm" |
-            "SubIntImm" |
-            "MulIntImm" |
-            "DivIntImm" |
-            "RemIntImm" |
-            "NegInt" |
-            "IterLen" |
-            "IterAdvance" |
-            "IncrementInt" => IntRep
-        "Float" |
-            "AddFloat" |
-            "SubFloat" |
-            "MulFloat" |
-            "DivFloat" |
-            "RemFloat" |
-            "NegFloat" => FloatRep
-        "Bool" | "Not" | "Eq" | "Ne" | "Lt" | "Le" | "Gt" | "Ge" | "IsVariant" => BoolRep
-        "Unit" => UnitRep
-        "Str" | "Concat" | "Format" => StrRep
-        "ReadPath" | "IterElem" | "TupleWrite" => AnyRep
-        "FnRef" | "BuiltinRef" | "StructCtorRef" => CallableRep
-        "List" => ListRep
-        "Set" => SetRep
-        "Deque" => DequeRep
-        "MapLit" => MapRep
-        "Closure" => ClosureRep
-        "Some" | "None" => EnumRep(prelude.option)
-        "Spawn" => TaskRep
-        "Supervise" => EnumRep(prelude.result)
-        "Number" => return OfNumber(named(row, offsets, "index"))
-        "Numeric" | "NumericUnary" => return OfNumeric(named(row, offsets, "numeric"))
-        "Assign" | "Load" => return OfOperand(named(row, offsets, "source"))
-        "Store" =>
-            return OfStore(named(row, offsets, "target"), named(row, offsets, "source"))
-        "VariantRef" =>
-            return OfVariant(named(row, offsets, "id"), named(row, offsets, "variant"))
-        "ConstRef" => return OfConstant(named(row, offsets, "id"))
-        "Tuple" => return OfTuple(named(row, offsets, "count"))
-        "Decompose" => return OfDecomposition(named(row, offsets, "declaration"))
-        "Call" => return OfCall(named(row, offsets, "callee"))
-        "CallDefault" => return OfDefault(named(row, offsets, "body"))
-        "Release" |
-            "WritePath" |
-            "CheckPlace" |
-            "Jump" |
-            "JumpIfFalse" |
-            "JumpIfTrue" |
-            "JumpIfIntGe" |
-            "Return" |
-            "Cleanup" |
-            "Panic" |
-            "Unreachable" |
-            "ScopeEnter" |
-            "ScopeExit" |
-            "BackEdge" => return Nothing
-        _ => panic("the frame pass derives no result for `{row.name}`")
-    }
-    Fixed(owned(&w, rep))
-}
-
-/// The word offset of the row's operand `name`.
-fn named(row: instructions.Instruction, offsets: List<Int>, name: String) -> Int {
-    for at in 0..row.operands.len() {
-        if row.operands[at].name == name {
-            return offsets[at]
-        }
-    }
-    panic("the frame pass reads `{row.name}`'s `{name}`, which it does not have")
 }
 
 fn owned(w: inout Walk, rep: Rep) -> Int {
@@ -513,7 +389,7 @@ fn step(
 ) -> Bool {
     let row = b.ops[pc]
     let at = b.starts[pc]
-    var result = derive(&w, b, at, w.derivations[row], state)
+    var result = derive(&w, b, at, row, state)
     var narrows = false
     if result > 0 && result / 4 == any_at && narrowed[pc] >= 0 {
         let rep = b.narrow_reps[narrowed[pc]]
@@ -610,48 +486,61 @@ fn write(w: Walk, b: Body, at: Int, touch: Touch, ty: Int, state: inout List<Int
     }
 }
 
-/// The type instruction `at` writes, before any narrowing, or -1 when it writes none.
-fn derive(w: inout Walk, b: Body, at: Int, derived: Derivation, state: List<Int>) -> Int {
+/// The type instruction `at`, of row `row`, writes before any narrowing, or -1 when it writes
+/// none.
+fn derive(w: inout Walk, b: Body, at: Int, row: Int, state: List<Int>) -> Int {
     let words = b.words
     let p = w.program
-    match derived {
-        Nothing => -1
-        Fixed(ty) => ty
-        OfNumber(offset) => owned(&w, of_domain(p.numbers.items[words[at + offset]].kind))
-        OfNumeric(offset) => owned(&w, of_domain(domains[words[at + offset + 1]]))
-        OfOperand(offset) =>
-            operand_type(&w, b, wirm.operand_at(words, at + offset), state)
+    let offsets = w.offsets[row]
+    let prelude = w.prelude
+    match p.table.rows[row].result {
+        NoResult => -1
+        OfRep(rep) => owned(&w, rep)
+        OfOption => owned(&w, EnumRep(prelude.option))
+        OfResult => owned(&w, EnumRep(prelude.result))
+        OfNumber(operand) =>
+            owned(&w, of_domain(p.numbers.items[words[at + offsets[operand]]].kind))
+        OfNumeric(operand) =>
+            owned(&w, of_domain(wirm.numeric_at(words, at + offsets[operand]).kind))
+        OfOperand(operand) =>
+            operand_type(&w, b, wirm.operand_at(words, at + offsets[operand]), state)
         OfStore(target, source) => {
-            let place = wirm.place_at(words, at + target)
+            let place = wirm.place_at(words, at + offsets[target])
             match place.root {
                 Captured(_) => -1
                 Local(_) if place.path.index != 0 => owned(&w, AnyRep)
                 Local(_) =>
-                    operand_type(&w, b, wirm.operand_at(words, at + source), state)
+                    operand_type(
+                        &w,
+                        b,
+                        wirm.operand_at(words, at + offsets[source]),
+                        state,
+                    )
             }
         }
         OfVariant(id, variant) => {
-            let index = words[at + id]
+            let index = words[at + offsets[id]]
             let arities = match p.enums.get(index) {
                 Some(declared) => declared.arities
                 None => []
             }
-            let rep = match arities.get(words[at + variant]) {
+            let rep = match arities.get(words[at + offsets[variant]]) {
                 Some(0) => EnumRep(wirm.EnumId(index))
                 Some(_) => CallableRep
                 None => AnyRep
             }
             owned(&w, rep)
         }
-        OfConstant(offset) =>
-            owned(&w, p.bodies[p.constants[words[at + offset]].index].result)
-        OfTuple(offset) => owned(&w, TupleRep(words[at + offset]))
-        OfDecomposition(offset) => {
-            let fields = p.decompositions.items[words[at + offset]].fields.len()
+        OfConstant(operand) =>
+            owned(&w, p.bodies[p.constants[words[at + offsets[operand]]].index].result)
+        OfBody(operand) => owned(&w, p.bodies[words[at + offsets[operand]]].result)
+        OfTuple(operand) => owned(&w, TupleRep(words[at + offsets[operand]]))
+        OfDecomposition(operand) => {
+            let fields = p.decompositions.items[words[at + offsets[operand]]].fields.len()
             owned(&w, TupleRep(fields))
         }
-        OfCall(offset) => {
-            let rep = match wirm.callee_at(words, at + offset) {
+        OfCall(operand) => {
+            let rep = match wirm.callee_at(words, at + offsets[operand]) {
                 ToFunction(f) => function_result(p, f)
                 ToDictionary(id) =>
                     function_result(p, p.dictionary_calls.items[id.index].function)
@@ -661,7 +550,6 @@ fn derive(w: inout Walk, b: Body, at: Int, derived: Derivation, state: List<Int>
             }
             owned(&w, rep)
         }
-        OfDefault(offset) => owned(&w, p.bodies[words[at + offset]].result)
     }
 }
 

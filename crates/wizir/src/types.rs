@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::code::{
     Access, Body, BodyId, Callee, Decomposition, DictionaryCallDecl, Frame, Mode, Number, Op,
-    Operand, Program, Reg, Rep, Root, Tables, Type, Typing,
+    Operand, Program, Reg, Rep, ResultRule, Root, Tables, Type, Typing,
 };
 use crate::ids::EnumId;
 
@@ -326,51 +326,17 @@ impl Walker<'_, '_> {
 
     fn derive(&self, op: Op, state: &[Type]) -> Option<Type> {
         let context = self.context;
-        let rep = match op {
-            Op::Int(..)
-            | Op::AddInt(..)
-            | Op::SubInt(..)
-            | Op::MulInt(..)
-            | Op::DivInt(..)
-            | Op::RemInt(..)
-            | Op::AddIntImm(..)
-            | Op::SubIntImm(..)
-            | Op::MulIntImm(..)
-            | Op::DivIntImm(..)
-            | Op::RemIntImm(..)
-            | Op::NegInt(..)
-            | Op::IterLen(..)
-            | Op::IterAdvance(..)
-            | Op::IncrementInt(..) => Rep::Int,
-            Op::Float(..)
-            | Op::AddFloat(..)
-            | Op::SubFloat(..)
-            | Op::MulFloat(..)
-            | Op::DivFloat(..)
-            | Op::RemFloat(..)
-            | Op::NegFloat(..) => Rep::Float,
-            Op::Number(_, index) => context
+        let rep = match op.result_rule() {
+            ResultRule::Nothing => return None,
+            ResultRule::Fixed(rep) => rep,
+            ResultRule::OptionEnum => Rep::Enum(context.option),
+            ResultRule::ResultEnum => Rep::Enum(context.result),
+            ResultRule::Number(index) => context
                 .numbers
                 .get(index as usize)
                 .map_or(Rep::Any, |number| Rep::of_number(number.kind())),
-            Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) => {
-                Rep::of_number(numeric.kind)
-            }
-            Op::Bool(..)
-            | Op::Not(..)
-            | Op::Eq(..)
-            | Op::Ne(..)
-            | Op::Lt(..)
-            | Op::Le(..)
-            | Op::Gt(..)
-            | Op::Ge(..)
-            | Op::IsVariant(..) => Rep::Bool,
-            Op::Unit(..) => Rep::Unit,
-            Op::Str(..) | Op::Concat(..) | Op::Format(..) => Rep::Str,
-            Op::Assign(_, source) | Op::Load(_, source) => {
-                return Some(self.operand(source, state));
-            }
-            Op::Store(target, source) => {
+            ResultRule::Operand(source) => return Some(self.operand(source, state)),
+            ResultRule::Store(target, source) => {
                 let Root::Local(_) = target.root else {
                     return None;
                 };
@@ -380,9 +346,7 @@ impl Walker<'_, '_> {
                     Type::Owned(Rep::Any)
                 });
             }
-            Op::ReadPath(..) | Op::IterElem(..) | Op::TupleWrite(..) => Rep::Any,
-            Op::FnRef(..) | Op::BuiltinRef(..) | Op::StructCtorRef(..) => Rep::Callable,
-            Op::VariantRef(_, id, variant) => context
+            ResultRule::Variant(id, variant) => context
                 .enum_variant_arities
                 .get(id.0 as usize)
                 .and_then(|variants| variants.get(variant as usize))
@@ -393,38 +357,17 @@ impl Walker<'_, '_> {
                         Rep::Callable
                     }
                 }),
-            Op::ConstRef(_, id) => self.body_result(context.consts.get(id.0 as usize).copied()),
-            Op::List(..) => Rep::List,
-            Op::Tuple(_, _, count) => Rep::Tuple(count),
-            Op::Set(..) => Rep::Set,
-            Op::Deque(..) => Rep::Deque,
-            Op::MapLit(..) => Rep::Map,
-            Op::Closure(..) => Rep::Closure,
-            Op::Some(..) | Op::None(..) => Rep::Enum(context.option),
-            Op::Decompose(_, _, declaration) => context
+            ResultRule::Decomposition(declaration) => context
                 .decompositions
                 .get(declaration as usize)
                 .map_or(Rep::Any, |declaration| {
                     Rep::Tuple(declaration.fields.len() as u32)
                 }),
-            Op::Call(_, callee, ..) => self.callee_result(callee),
-            Op::CallDefault(_, body) => self.body_result(Some(body)),
-            Op::Spawn(..) => Rep::Task,
-            Op::Supervise(..) => Rep::Enum(context.result),
-            Op::Release(..)
-            | Op::WritePath(..)
-            | Op::CheckPlace(..)
-            | Op::Jump(..)
-            | Op::JumpIfFalse(..)
-            | Op::JumpIfTrue(..)
-            | Op::JumpIfIntGe(..)
-            | Op::Return(..)
-            | Op::Cleanup(..)
-            | Op::Panic(..)
-            | Op::Unreachable
-            | Op::ScopeEnter
-            | Op::ScopeExit
-            | Op::BackEdge(..) => return None,
+            ResultRule::Constant(id) => {
+                self.body_result(context.consts.get(id.0 as usize).copied())
+            }
+            ResultRule::Body(body) => self.body_result(Some(body)),
+            ResultRule::Call(callee) => self.callee_result(callee),
         };
         Some(Type::Owned(rep))
     }

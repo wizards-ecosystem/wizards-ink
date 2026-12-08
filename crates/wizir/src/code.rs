@@ -317,6 +317,25 @@ macro_rules! define_op {
 
 instructions!(define_op);
 
+/// Where an instruction's result type comes from: the rule its row's `result` names, over the
+/// operands that rule reads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ResultRule {
+    Nothing,
+    Fixed(Rep),
+    OptionEnum,
+    ResultEnum,
+    /// An entry of the number pool.
+    Number(u32),
+    Operand(Operand),
+    Store(Place, Operand),
+    Variant(EnumId, u32),
+    Decomposition(u32),
+    Constant(ConstId),
+    Body(BodyId),
+    Call(Callee),
+}
+
 /// What an operand must hold for the instruction to read it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Need {

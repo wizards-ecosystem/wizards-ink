@@ -1,9 +1,11 @@
 // The WIR-M instructions as the rows both compilers read: a row's place is its opcode, its operands
-// are in the order the image encodes them, and its effects say what it does to registers.
+// are in the order the image encodes them, its effects say what it does to registers, and its
+// result rule gives the type it writes.
 
 import toml
 import toml.Entry
 import toml.Value
+import wirm.Rep
 
 /// What one operand of an instruction is, and so how many words it takes.
 pub enum Kind {
@@ -43,6 +45,7 @@ pub struct Instruction {
     docs: String?
     operands: List<Field>
     effects: List<Effect>
+    result: ResultRule
 }
 
 pub struct Field {
@@ -67,6 +70,25 @@ pub enum Access {
     Clobber
 }
 
+/// Where an instruction's result type comes from, over the operands its row's `result` names by
+/// index.
+pub enum ResultRule {
+    NoResult
+    OfRep(Rep)
+    OfOption
+    OfResult
+    OfNumber(Int)
+    OfNumeric(Int)
+    OfOperand(Int)
+    OfStore(Int, Int)
+    OfVariant(Int, Int)
+    OfTuple(Int)
+    OfDecomposition(Int)
+    OfConstant(Int)
+    OfBody(Int)
+    OfCall(Int)
+}
+
 /// What an operand an access reads must hold.
 pub enum Need {
     Anything
@@ -76,7 +98,7 @@ pub enum Need {
     Boxed
 }
 
-let keys = ["name", "docs", "operands", "effects"]
+let keys = ["name", "docs", "operands", "effects", "result"]
 
 /// The instruction rows in opcode order, or the line and the reason one does not read.
 pub fn read(written: String) -> Result<List<Instruction>, String> {
@@ -135,7 +157,11 @@ fn row(entries: List<Entry>, before: List<Instruction>) -> Result<Instruction, S
     for written in try texts(entries, "effects", name) {
         effects.push(try effect_of(written, operands))
     }
-    Ok(Instruction(name, docs, operands, effects))
+    if toml.entry_of(entries, "result").is_none() {
+        return Err("`{name}` needs `result`")
+    }
+    let result = try result_of(try text(entries, "result"), name, operands)
+    Ok(Instruction(name, docs, operands, effects, result))
 }
 
 fn field(written: String, before: List<Field>) -> Result<Field, String> {
@@ -240,6 +266,87 @@ fn effect_of(written: String, operands: List<Field>) -> Result<Effect, String> {
         _ => plain ?? return Err("`{word}` is no access")
     }
     Ok(Effect.Plain(at, access))
+}
+
+/// A fixed result, or `rule(operands)` over operands of the kinds the rule reads.
+fn result_of(
+    written: String,
+    name: String,
+    operands: List<Field>,
+) -> Result<ResultRule, String> {
+    if let Some(fixed) = fixed_result(written) {
+        return Ok(fixed)
+    }
+    let call = written.split("(")
+    if call.len() != 2 || !call[1].ends_with(")") {
+        return Err("`{name}`'s result `{written}` is a fixed result or `rule(operands)`")
+    }
+    var at = List<Int>()
+    for named in call[1].slice(0..call[1].len() - 1).split(", ") {
+        match operand_at(named, operands) {
+            Ok(found) => at.push(found)
+            Err(_) =>
+                return Err(
+                    "`{name}`'s result names `{named}`, which is no operand of the row",
+                )
+        }
+    }
+    let rule = match call[0] {
+        "domain" if reads(at, operands, [Kind.NumberArg]) => ResultRule.OfNumber(at[0])
+        "domain" if reads(at, operands, [Kind.NumericArg]) => ResultRule.OfNumeric(at[0])
+        "operand" if reads(at, operands, [Kind.OperandArg]) => ResultRule.OfOperand(at[0])
+        "store" if reads(at, operands, [Kind.PlaceArg, Kind.OperandArg]) =>
+            ResultRule.OfStore(at[0], at[1])
+        "variant" if reads(at, operands, [Kind.EnumArg, Kind.VariantArg]) =>
+            ResultRule.OfVariant(at[0], at[1])
+        "tuple" if reads(at, operands, [Kind.CountArg]) => ResultRule.OfTuple(at[0])
+        "tuple" if reads(at, operands, [Kind.DecompositionArg]) =>
+            ResultRule.OfDecomposition(at[0])
+        "returns" if reads(at, operands, [Kind.ConstantArg]) =>
+            ResultRule.OfConstant(at[0])
+        "returns" if reads(at, operands, [Kind.BodyArg]) => ResultRule.OfBody(at[0])
+        "returns" if reads(at, operands, [Kind.CalleeArg]) => ResultRule.OfCall(at[0])
+        _ =>
+            return Err(
+                "`{name}`'s result `{written}` is no rule on operands of those kinds",
+            )
+    }
+    Ok(rule)
+}
+
+fn fixed_result(word: String) -> ResultRule? {
+    match word {
+        "none" => Some(ResultRule.NoResult)
+        "int" => Some(ResultRule.OfRep(Rep.IntRep))
+        "float" => Some(ResultRule.OfRep(Rep.FloatRep))
+        "bool" => Some(ResultRule.OfRep(Rep.BoolRep))
+        "unit" => Some(ResultRule.OfRep(Rep.UnitRep))
+        "str" => Some(ResultRule.OfRep(Rep.StrRep))
+        "any" => Some(ResultRule.OfRep(Rep.AnyRep))
+        "callable" => Some(ResultRule.OfRep(Rep.CallableRep))
+        "closure" => Some(ResultRule.OfRep(Rep.ClosureRep))
+        "list" => Some(ResultRule.OfRep(Rep.ListRep))
+        "set" => Some(ResultRule.OfRep(Rep.SetRep))
+        "deque" => Some(ResultRule.OfRep(Rep.DequeRep))
+        "map" => Some(ResultRule.OfRep(Rep.MapRep))
+        "task" => Some(ResultRule.OfRep(Rep.TaskRep))
+        "option" => Some(ResultRule.OfOption)
+        "result" => Some(ResultRule.OfResult)
+        _ => None
+    }
+}
+
+/// Whether the operands at `at` are of `kinds`, in order.
+fn reads(at: List<Int>, operands: List<Field>, kinds: List<Kind>) -> Bool {
+    if at.len() != kinds.len() {
+        return false
+    }
+    for index in 0..at.len() {
+        if operands[at[index]].kind != kinds[index] {
+            return false
+        }
+    }
+    true
 }
 
 fn need_of(word: String) -> Need? {

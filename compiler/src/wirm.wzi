@@ -1413,6 +1413,10 @@ pub fn callee_at(words: List<Int>, at: Int) -> Callee {
     }
 }
 
+pub fn numeric_at(words: List<Int>, at: Int) -> Numeric {
+    Numeric(op: num_ops[words[at]], kind: num_kinds[words[at + 1]])
+}
+
 /// The `Float` whose bits two words hold, high half first.
 pub fn float_at(words: List<Int>, at: Int) -> Float {
     Float(num.from_bits((Uint64(words[at]) << 32) | Uint64(words[at + 1])))
@@ -2006,7 +2010,10 @@ fn operand_text(kind: Kind, words: List<Int>, at: Int) -> String {
             "{operand.mode} {place_text(operand.place)}"
         }
         CalleeArg => "{callee_at(words, at)}"
-        NumericArg => "{num_ops[words[at]]} {num_kinds[words[at + 1]]}"
+        NumericArg => {
+            let numeric = numeric_at(words, at)
+            "{numeric.op} {numeric.kind}"
+        }
         ClassArg => "{class_of(words[at])}"
         _ => "{words[at]}"
     }
