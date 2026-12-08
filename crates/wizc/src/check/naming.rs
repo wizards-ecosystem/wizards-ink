@@ -7,7 +7,7 @@ use crate::compiler_control::diagnostics::{new_edits, push_edit};
 use crate::compiler_control::materialize::text_eq;
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::naming::{NameClass, canonicalize_in, is_canonical_in};
-use crate::span::Span;
+use wizir::span::Span;
 
 struct Names<'budget> {
     budget: &'budget dyn Budget,

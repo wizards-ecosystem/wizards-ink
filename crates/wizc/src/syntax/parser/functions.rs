@@ -1,11 +1,11 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
     EffectPath, ErrorTree, FnItem, GenericParam, GenericParamList, Param, ParamList,
     RejectedFunction, UsesClause,
 };
 use crate::syntax::token::TokenKind;
+use wizir::span::Span;
 
 use super::driver::{Rule, Step, Work};
 use super::{Delimited, Parser, T, infix_power};

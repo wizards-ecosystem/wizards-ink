@@ -2,15 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::check::Checked;
-use crate::check::world::std_modules;
-use crate::interp::{ModuleUnit, Panic};
-use crate::runtime::ScriptedNetwork;
-use crate::runtime::files::{FsRequest, HostPath};
-use crate::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
-use crate::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
-use crate::runtime::{
+use crate::interp::ModuleUnit;
+use wizexec::interp::Panic;
+use wizexec::runtime::ScriptedNetwork;
+use wizexec::runtime::files::{FsRequest, HostPath};
+use wizexec::runtime::host::{HostOp, Identity, ProcRequest, SpawnSpec};
+use wizexec::runtime::network::{ScriptedClient, ScriptedName, ScriptedServer};
+use wizexec::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
+use wizir::language::std_modules;
 
 use super::{
     CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
@@ -214,7 +215,7 @@ impl Payload for String {
     }
 }
 
-impl Payload for crate::runtime::files::HostPath {
+impl Payload for wizexec::runtime::files::HostPath {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         weight.add(self.as_bytes().len())
     }
@@ -295,7 +296,7 @@ impl Payload for HostRequest {
     }
 }
 
-impl Payload for crate::runtime::host::HostOp {
+impl Payload for wizexec::runtime::host::HostOp {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
             Self::Write { bytes, .. } | Self::Send { bytes, .. } => bytes.extra(weight),
@@ -309,7 +310,7 @@ impl Payload for crate::runtime::host::HostOp {
     }
 }
 
-impl Payload for crate::runtime::host::ProcRequest {
+impl Payload for wizexec::runtime::host::ProcRequest {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
             Self::Spawn(spec) => {
@@ -352,7 +353,7 @@ impl Payload for ScriptedNetwork {
     }
 }
 
-impl Payload for crate::runtime::ScriptedProcess {
+impl Payload for wizexec::runtime::ScriptedProcess {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.exe.extra(weight)?;
         self.stdout.extra(weight)?;
@@ -432,11 +433,11 @@ impl Payload for Panic {
         pending.push(self);
         while let Some(failure) = pending.pop() {
             failure.message.extra(weight)?;
-            weight.elements::<crate::interp::StackEntry>(failure.stack.len())?;
+            weight.elements::<wizexec::interp::StackEntry>(failure.stack.len())?;
             for entry in &failure.stack {
                 weight.add(entry.name.len())?;
             }
-            if let crate::execution::FailureCause::ResourceLimit(limit) = &failure.cause {
+            if let wizexec::execution::FailureCause::ResourceLimit(limit) = &failure.cause {
                 limit.callee.name.extra(weight)?;
             }
             weight.elements::<Self>(failure.suppressed.len())?;
@@ -447,7 +448,7 @@ impl Payload for Panic {
     }
 }
 
-impl Payload for crate::vm::coverage::SourceIdentity {
+impl Payload for wizvm::coverage::SourceIdentity {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.name.extra(weight)?;
         self.path.extra(weight)?;
@@ -455,39 +456,39 @@ impl Payload for crate::vm::coverage::SourceIdentity {
     }
 }
 
-impl Payload for crate::vm::coverage::SemanticObservation {
+impl Payload for wizvm::coverage::SemanticObservation {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.phase.extra(weight)?;
         self.outcome.extra(weight)
     }
 }
 
-impl Payload for crate::vm::coverage::SemanticSite {
+impl Payload for wizvm::coverage::SemanticSite {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.kind.extra(weight)?;
         self.bindings.extra(weight)
     }
 }
 
-impl Payload for crate::vm::coverage::FailureSummary {
+impl Payload for wizvm::coverage::FailureSummary {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.kind.extra(weight)
     }
 }
 
-impl Payload for crate::vm::coverage::CleanupObservation {
+impl Payload for wizvm::coverage::CleanupObservation {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.failed.extra(weight)
     }
 }
 
-impl Payload for crate::runtime::StdinLine {
+impl Payload for wizexec::runtime::StdinLine {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.0.extra(weight)
     }
 }
 
-impl Payload for crate::vm::coverage::HostResult {
+impl Payload for wizvm::coverage::HostResult {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
             Self::Unit => Ok(()),
@@ -505,14 +506,14 @@ impl Payload for crate::vm::coverage::HostResult {
     }
 }
 
-impl Payload for crate::vm::coverage::HostObservation {
+impl Payload for wizvm::coverage::HostObservation {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.request.extra(weight)?;
         self.result.extra(weight)
     }
 }
 
-impl Payload for crate::vm::coverage::Report {
+impl Payload for wizvm::coverage::Report {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.sources.extra(weight)?;
         self.sites.extra(weight)?;
@@ -582,8 +583,8 @@ plain!(
     u8,
     u32,
     usize,
-    crate::vm::coverage::InstructionSite,
-    (i64, crate::runtime::host::HostSignal)
+    wizvm::coverage::InstructionSite,
+    (i64, wizexec::runtime::host::HostSignal)
 );
 
 pub(in crate::vm) fn reserve<T>(
@@ -827,7 +828,7 @@ pub(super) fn recording_extra(facts: &CaseFacts) -> Result<usize, AggregateReaso
 pub(super) fn execution_extra(
     failure: Option<&Panic>,
     refusal: Option<&MatrixLimit>,
-    coverage: &crate::vm::coverage::Report,
+    coverage: &wizvm::coverage::Report,
     driver: &SimulationDriver,
 ) -> Result<usize, AggregateReason> {
     let mut weight = Weight::default();

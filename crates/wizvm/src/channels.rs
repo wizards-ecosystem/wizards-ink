@@ -1,17 +1,17 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
-use crate::check::types::ModuleId;
-use crate::check::world::Builtin;
-use crate::execution::{CallOwnership, FailureCause};
-use crate::interp::Panic;
-use crate::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
-use crate::runtime::observations::CrossingSite;
-use crate::span::Span;
+use wizexec::execution::{CallOwnership, FailureCause};
+use wizexec::interp::Panic;
+use wizexec::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
+use wizexec::runtime::observations::CrossingSite;
+use wizir::builtin::Builtin;
+use wizir::ids::ModuleId;
+use wizir::span::Span;
 
 use super::tasks::{TaskResume, WaitReason, WaitToken};
 use super::{DeliveryTarget, Site, Trap, Vm};
-use crate::interp::builtins::scheduling;
+use wizexec::interp::builtins::scheduling;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
@@ -156,7 +156,7 @@ impl Vm<'_> {
         }
         let id = self.next_channel;
         self.next_channel = id.checked_add(1).expect("channel identities are exhausted");
-        crate::interp::value::channel_opened();
+        wizexec::interp::value::channel_opened();
         Ok(Some(Value::Chan(Heap::new(RefCell::new(ChanState {
             id,
             capacity: *capacity as usize,

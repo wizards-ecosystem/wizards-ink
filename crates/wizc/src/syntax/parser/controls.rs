@@ -1,10 +1,10 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
     ClosureExpr, ErrorTree, IfExpr, MatchArm, MatchExpr, MatchGuard, Param, ParamList,
 };
+use wizir::span::Span;
 
 use super::driver::{Rule, Step, Work};
 use super::{Delimited, MAX_NESTING, MarkOpened, Parser, T};

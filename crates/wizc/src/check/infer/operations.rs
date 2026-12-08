@@ -1,12 +1,14 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
+use crate::ast::{self, ExprKind};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire;
 use crate::check::types::{MAX_TYPE_NODES, Ty};
 use crate::check::{IndexKind, NameRes};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{format_text, reserve_next, reserve_vec};
-use crate::numeric::{Exact, FloatKind, IntKind};
-use crate::span::Span;
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, PatId};
+use wizir::numeric::{Exact, FloatKind, IntKind};
+use wizir::span::Span;
 
 use super::exclusivity::Exclusivity;
 use super::obligations::{Operator, UNKNOWN_ITERABLE};
@@ -463,7 +465,7 @@ impl Checker<'_> {
                 elements.push(value.take());
                 self.tuple_type(elements)?
             }
-            Ty::Bytes => materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?,
+            Ty::Bytes => materialize::integer_type(self.budget, wizir::numeric::IntKind::U8)?,
             Ty::Struct(id, _) if *id == self.world.range || Some(*id) == self.world.stride() => {
                 materialize::int_type(self.budget)?
             }

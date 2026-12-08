@@ -6,7 +6,7 @@ use wizc::admission::charge_lookup;
 use wizc::api::{CallableFacts, Hover};
 use wizc::compiler_control::CompilerRequest;
 use wizc::service::{QueryError, request_error};
-use wizc::span::At;
+use wizir::span::At;
 
 use super::metering::{json_field_with_request, json_path_with_request};
 

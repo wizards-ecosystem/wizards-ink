@@ -8,19 +8,21 @@ mod unwind;
 
 use std::collections::{HashSet, VecDeque};
 
-use crate::ast::{self, BinOp, ExprId, PatId, Site, StrPart, UnOp};
+use crate::ast::{self, StrPart, UnOp};
 use crate::check::linear::Drop;
-use crate::check::types::{FnId, ModuleId};
-use crate::check::world::Close;
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes};
-use crate::execution::{CallAdmission, CallOwnership};
-use crate::interp::Panic;
 use crate::interp::eval::{Flow, Frame, Interp, Place, Proj, Signal, Slot, hole_message};
-use crate::interp::value::{
+use wizexec::execution::{CallAdmission, CallOwnership};
+use wizexec::interp::Panic;
+use wizexec::interp::value::{
     Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_values, format_value, numeric_unary,
     render_display, slice_sequence,
 };
-use crate::numeric::NumOp;
+use wizir::expr::BinOp;
+use wizir::ids::Close;
+use wizir::ids::{ExprId, PatId, Site};
+use wizir::ids::{FnId, ModuleId};
+use wizir::numeric::NumOp;
 
 /// What one pattern binding discards: fields a terminal `..` omits and, through its drop plan, its `_` parts.
 type Bound = (VecDeque<(Close, Value)>, Site);
@@ -636,7 +638,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             ast::ExprKind::Hole => self.refuse_hole(expr, site),
             ast::ExprKind::Scope { .. } => self.refuse_scope(expr, site),
             ast::ExprKind::Spawn(_) | ast::ExprKind::Supervise { .. } => {
-                Action::Signal(*self.interp.panic_at(module, site, crate::interp::VM_ONLY))
+                Action::Signal(*self.interp.panic_at(module, site, wizexec::interp::VM_ONLY))
             }
             ast::ExprKind::Break => self.start_abandon(site, Signal::Break),
             ast::ExprKind::Continue => self.start_abandon(site, Signal::Continue),
@@ -1024,7 +1026,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             return Action::Signal(*self.interp.panic_at(
                 module,
                 site,
-                crate::interp::DOMAIN_VM_ONLY,
+                wizexec::interp::DOMAIN_VM_ONLY,
             ));
         }
         self.conts.push(Cont::IndexValue {
@@ -1222,7 +1224,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
             .map(OwnedDrop::from)
             .collect();
         self.frames.last_mut().expect("active frame").entry_drops = Some(drops);
-        Action::Signal(*self.interp.panic_at(module, site, crate::interp::VM_ONLY))
+        Action::Signal(*self.interp.panic_at(module, site, wizexec::interp::VM_ONLY))
     }
 
     fn resume_string(&mut self, mut state: StringState, value: &Value) -> Action {
@@ -1696,19 +1698,19 @@ fn run_on_root<'checked>(
     result
 }
 
-fn int_literal(value: crate::numeric::Exact, ty: Option<&crate::check::types::Ty>) -> Value {
+fn int_literal(value: wizir::numeric::Exact, ty: Option<&crate::check::types::Ty>) -> Value {
     let kind = ty
         .and_then(crate::check::types::Ty::int_kind)
-        .unwrap_or(crate::numeric::IntKind::I64);
+        .unwrap_or(wizir::numeric::IntKind::I64);
     Value::integer(
-        crate::numeric::FixedInt::from_exact(kind, value)
+        wizir::numeric::FixedInt::from_exact(kind, value)
             .expect("the checker admits only literals that fit"),
     )
 }
 
 fn float_literal(value: ast::FloatLit, ty: Option<&crate::check::types::Ty>) -> Value {
     use crate::check::types::Ty;
-    use crate::numeric::{FloatKind, RawFloat};
+    use wizir::numeric::{FloatKind, RawFloat};
 
     match ty {
         Some(Ty::Raw(FloatKind::F32)) => Value::Raw(RawFloat::from_f32(
@@ -1718,7 +1720,7 @@ fn float_literal(value: ast::FloatLit, ty: Option<&crate::check::types::Ty>) -> 
         )),
         Some(Ty::Raw(FloatKind::F64)) => Value::Raw(RawFloat::from_f64(value.double)),
         _ => Value::Float(
-            crate::interp::value::checked_float(value.double)
+            wizexec::interp::value::checked_float(value.double)
                 .expect("lowering admits only finite Float literals"),
         ),
     }

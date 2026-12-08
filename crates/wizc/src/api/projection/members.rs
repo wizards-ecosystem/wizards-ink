@@ -5,9 +5,9 @@ use crate::api::member_access::{MapPlaceProjection, MemberQualifier};
 use crate::api::retirement::retire_symbol;
 use crate::api::retirement::retire_text_collection;
 use crate::api::{Symbol, SymbolKind, module_id};
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::traits::TraitSet;
-use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty};
+use crate::check::types::{Row, Ty};
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::check::{IndexKind, index_projection_in};
 use crate::compiler_control::budget::Budget;
@@ -17,6 +17,8 @@ use crate::compiler_control::materialize::{
     reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use wizir::ids::ExprId;
+use wizir::ids::{EnumId, FnId, ModuleId, StructId};
 
 use super::symbols::VariantMatch;
 use super::symbols::{

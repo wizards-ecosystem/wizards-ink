@@ -1,11 +1,11 @@
 use wasmtime::component::Val;
 
-use crate::check::types::EnumId;
-use crate::interp::value::{Value, WzBytes, WzList};
-use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
+use wizexec::interp::value::{Value, WzBytes, WzList};
+use wizir::ids::EnumId;
+use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use super::resources::Resources;
-use crate::foreign::declaration::Wit;
+use wizir::foreign::declaration::Wit;
 
 /// The enums `Option` and `Result` are, which a value of either carries.
 #[derive(Clone, Copy, Debug)]

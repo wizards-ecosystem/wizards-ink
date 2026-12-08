@@ -1,18 +1,21 @@
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::infer::obligations::{CallParam, widenable};
 use crate::check::infer::primitives::ordinal_in;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
 use crate::check::transaction::retire;
-use crate::check::types::{BuiltinId, FnId, InterfaceId, Ty};
-use crate::check::world::{Builtin, UfcsCandidates};
+use crate::check::types::{InterfaceId, Ty};
+use crate::check::world::UfcsCandidates;
 use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     RetirementPermit, append_format, append_text, copy_text, format_text, reserve_next,
     reserve_vec, text_eq,
 };
-use crate::span::Span;
+use wizir::builtin::Builtin;
+use wizir::ids::ExprId;
+use wizir::ids::{BuiltinId, FnId};
+use wizir::span::Span;
 
 use super::Walk;
 

@@ -8,8 +8,8 @@ use cap_std::fs::Dir;
 use unicode_width::UnicodeWidthStr;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::diagnostics::{fs_reason, io_reason};
-use crate::sha256::sha256_hex;
+use wizexec::io::{fs_reason, io_reason};
+use wizexec::sha256::sha256_hex;
 
 use super::digest::{portable, tree_digest};
 use super::{PACKAGE_FILE, refuse};

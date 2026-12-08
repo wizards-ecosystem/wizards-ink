@@ -17,11 +17,11 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::next_len;
 use crate::compiler_control::{CompilerError, CompilerUsage};
 use crate::diagnostics::{Applicability, Diagnostic};
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{SyntaxTree, is_trivia};
+use wizir::span::Span;
 
 use materialize::materialize_tree;
 

@@ -1,8 +1,9 @@
 use crate::ast;
 use crate::check::NameRes;
-use crate::check::types::{FnId, Row};
+use crate::check::types::Row;
 use crate::check::world::{TypeDef, ValueDef};
 use crate::compiler_control::materialize::{reserve_next, reserve_vec, text_eq};
+use wizir::ids::FnId;
 
 use super::obligations::widenable;
 use super::{CheckResult, Checker, Resolved, materialize};
@@ -15,7 +16,11 @@ pub(super) enum FirstLabel<'args> {
 
 impl Checker<'_> {
     /// What the name expression `expr`, spelled `name`, stands for: a local first, unless the compiler wrote it to resolve in the module's scope.
-    pub(super) fn resolve_name(&mut self, expr: ast::ExprId, name: &str) -> CheckResult<Resolved> {
+    pub(super) fn resolve_name(
+        &mut self,
+        expr: wizir::ids::ExprId,
+        name: &str,
+    ) -> CheckResult<Resolved> {
         if self.ast.is_prelude(expr) {
             return self.resolve_prelude_name(name);
         }
@@ -27,7 +32,7 @@ impl Checker<'_> {
 
     pub(super) fn resolve_field_base_name(
         &mut self,
-        expr: ast::ExprId,
+        expr: wizir::ids::ExprId,
         name: &str,
         member: &str,
     ) -> CheckResult<Resolved> {
@@ -53,7 +58,7 @@ impl Checker<'_> {
 
     pub(super) fn resolve_call_name(
         &mut self,
-        expr: ast::ExprId,
+        expr: wizir::ids::ExprId,
         name: &str,
     ) -> CheckResult<Resolved> {
         let bounds = self.obligations.len();
@@ -212,7 +217,11 @@ impl Checker<'_> {
         })
     }
 
-    fn resolve_local_at(&mut self, expr: ast::ExprId, name: &str) -> CheckResult<Option<Resolved>> {
+    fn resolve_local_at(
+        &mut self,
+        expr: wizir::ids::ExprId,
+        name: &str,
+    ) -> CheckResult<Option<Resolved>> {
         if self.ast.is_scoped(expr) {
             return Ok(None);
         }

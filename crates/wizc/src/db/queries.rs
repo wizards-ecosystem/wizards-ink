@@ -139,12 +139,12 @@ impl Request {
                 ModuleImports::of(
                     self,
                     analyzed.ast(),
-                    crate::package::owner_of(&analyzed.name),
+                    wizir::run_world::owner_of(&analyzed.name),
                     inputs
                         .packages
                         .as_ref()
                         .and_then(|packages| {
-                            packages.scope(crate::package::owner_of(&analyzed.name))
+                            packages.scope(wizir::run_world::owner_of(&analyzed.name))
                         })
                         .map(|scope| &**scope),
                     analyzed.ast().import_edges,
@@ -258,7 +258,7 @@ fn check_work_recording(
         for module in modules.iter_mut().filter(|module| !module.is_standard()) {
             meter.charge_work(1)?;
             module.package = packages
-                .scope(crate::package::owner_of(&module.name))
+                .scope(wizir::run_world::owner_of(&module.name))
                 .cloned();
         }
     }

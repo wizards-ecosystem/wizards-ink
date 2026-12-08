@@ -4,7 +4,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
 
-use super::{ExprId, ExprKind, Module, Stmt, StmtKind, StrPart};
+use super::{ExprKind, Module, Stmt, StmtKind, StrPart};
+use wizir::ids::ExprId;
 
 trait Sink {
     type Error;

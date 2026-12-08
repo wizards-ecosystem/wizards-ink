@@ -8,13 +8,13 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wizc::diagnostics::io_reason;
-use wizc::span::Span;
 use wizc::syntax::kind::NodeKind as N;
 use wizc::syntax::lexer::Lexed;
 use wizc::syntax::parser::Parsed;
 use wizc::syntax::token::{Token, TokenKind as T};
 use wizc::syntax::tree::{NodeId, SyntaxTree};
+use wizexec::io::io_reason;
+use wizir::span::Span;
 
 use super::console::{self, eoutln, outln};
 use super::{Format, edit, fail, plural};
@@ -47,7 +47,7 @@ enum Stop {
 }
 
 pub(super) fn reduce(args: &Reduction) -> ExitCode {
-    let original = match std::fs::read(&args.file).and_then(wizc::diagnostics::utf8) {
+    let original = match std::fs::read(&args.file).and_then(wizexec::io::utf8) {
         Ok(text) => text,
         Err(error) => {
             return refuse(&format!("{}: {}", args.file.display(), io_reason(&error)));
@@ -671,7 +671,7 @@ impl Test {
     }
 
     fn interesting(&mut self, text: &str) -> Result<bool, Stop> {
-        let digest = wizc::sha256::sha256(text.as_bytes());
+        let digest = wizexec::sha256::sha256(text.as_bytes());
         if self.rejected.contains(&digest) {
             return Ok(false);
         }

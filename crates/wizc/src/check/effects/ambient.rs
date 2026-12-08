@@ -16,7 +16,7 @@ use super::{EffectAnalysis, EffectId, tables_of};
 pub(super) fn marker(budget: &dyn Budget, world: &World) -> Result<EffectId, CompilerError> {
     Ok(world
         .effects
-        .lookup_in(budget, world::AMBIENT)?
+        .lookup_in(budget, wizir::language::AMBIENT)?
         .expect("the standard `ambient` effect"))
 }
 
@@ -36,7 +36,7 @@ pub(super) fn crossings(
         let found = &analysis.fns[index];
         if !info.public
             || found.ambient.is_empty()
-            || crate::package::owner_of(&world.module(info.module).name).is_empty()
+            || wizir::run_world::owner_of(&world.module(info.module).name).is_empty()
             || info.declared_effects.contains_in(budget, marker)?
             || has_hole(budget, tables_of(tables, info.module), info)?
             || !ceiling_holds(budget, world, info, &found.ground)?
@@ -48,7 +48,7 @@ pub(super) fn crossings(
         widened.insert_in(budget, marker)?;
         let wanted = world.effects.canonical_in(budget, &widened)?;
         discard_set(budget, widened)?;
-        let table = info.module.0 as usize - world::std_modules();
+        let table = info.module.0 as usize - wizir::language::std_modules();
         let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
         let mut types = Vec::new();
         let mut capacity = 0;
@@ -142,7 +142,7 @@ fn ceiling_holds(
 
 fn capability_type(effect: &str) -> Option<&'static str> {
     let namespace = effect.split('.').next()?;
-    world::CAPABILITIES
+    wizir::prelude::CAPABILITIES
         .into_iter()
         .find(|held| held.effect == namespace)
         .map(|held| held.name)

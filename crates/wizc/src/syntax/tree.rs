@@ -1,7 +1,7 @@
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
+use wizir::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct NodeId(pub u32);
@@ -15,7 +15,7 @@ pub enum Child {
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Node {
     pub kind: NodeKind,
-    #[serde(with = "crate::span::SpanFields")]
+    #[serde(with = "wizexec::span::SpanFields")]
     pub span: Span,
     pub children: Vec<Child>,
 }

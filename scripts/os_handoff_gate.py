@@ -5,22 +5,32 @@ from pathlib import Path
 import subprocess
 import sys
 
-HOST_TOOLING = {"cap-std", "libc", "rustix", "windows-sys", "wasmtime"}
+HOST_TOOLING = {"cap-std", "libc", "rustix", "windows-sys"}
 HOST_BUDGET = {
     "wizc": HOST_TOOLING
     | {
         "wizir",
+        "wizexec",
+        "wizvm",
+        "wizgen",
+        "wizcomp",
         "wizrt",
         "serde",
         "serde_json",
         "unicode-width",
-        "cranelift",
         "ct-codecs",
         "ed25519-compact",
-        "wasmparser",
-        "getrandom",
     },
-    "wzi": HOST_TOOLING | {"wizc", "wizrt", "clap", "serde", "serde_json", "getrandom", "same-file"},
+    "wzi": HOST_TOOLING
+    | {"wizc", "wizexec", "wizir", "wizvm", "wizrt", "clap", "serde", "serde_json", "getrandom", "same-file"},
+}
+# ADR-0230 item 6: each runtime crate's dependencies, and those only an optional feature may add.
+RUNTIME_BUDGET = {
+    "wizexec": ({"wizir", "cap-std", "libc", "rustix", "windows-sys", "getrandom"}, {"serde", "serde_json"}),
+    "wizvm": ({"wizir", "wizexec", "wizcomp"}, {"serde"}),
+    "wizgen": ({"wizir", "wizexec", "cranelift"}, set()),
+    "wizcomp": ({"wizir", "wizexec", "wasmtime", "wasmparser"}, set()),
+    "wizbin": ({"wizir", "wizexec"}, set()),
 }
 SEAM_DEPENDENCIES = {
     "wizir": set(),
@@ -50,6 +60,17 @@ def check_dependencies(root):
         for dependency in packages[crate]["dependencies"]:
             if dependency["kind"] != "dev" and dependency["name"] not in allowed:
                 failures.append(f"{crate} depends on {dependency['name']}, outside the host-tooling budget")
+    for crate, (allowed, optional) in RUNTIME_BUDGET.items():
+        for dependency in packages[crate]["dependencies"]:
+            name = dependency["name"]
+            if dependency["kind"] == "dev":
+                continue
+            if name in optional and not dependency["optional"]:
+                failures.append(f"{crate} depends on {name} outside an optional feature")
+            elif name not in allowed | optional:
+                failures.append(f"{crate} depends on {name}, outside its budget")
+        if any("custom-build" in t["kind"] for t in packages[crate]["targets"]):
+            failures.append(f"{crate} must not have a build script")
     for crate, expected in SEAM_DEPENDENCIES.items():
         package = packages[crate]
         actual = {(d["name"], d["kind"]) for d in package["dependencies"]}

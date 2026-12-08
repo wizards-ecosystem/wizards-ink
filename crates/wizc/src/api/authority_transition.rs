@@ -1,8 +1,7 @@
 use std::fmt;
 
-use crate::ast;
 use crate::check::effects::{EffectId, EffectSet};
-use crate::check::types::{FnId, Ty};
+use crate::check::types::Ty;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, admit_collection_growth, copy_prepaid_text, next_len,
@@ -11,6 +10,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerRequest,
 };
+use wizir::ids::FnId;
 
 use super::interface::Verdict;
 use super::{
@@ -487,7 +487,7 @@ fn selected_declaration(
         meter.work(1)?;
         if info.module != super::module_id(module)
             || info.conformance.is_some()
-            || !matches!(info.site, ast::ItemId::Item(_))
+            || !matches!(info.site, wizir::ids::ItemId::Item(_))
             || ast.is_generated_expr(info.body)
             || offset < info.name_span.start
             || offset >= info.name_span.end

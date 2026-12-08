@@ -52,7 +52,7 @@ fn built(label: &str) -> World {
 }
 
 fn key(text: &str) -> String {
-    wizc::sha256::sha256_hex(text.as_bytes())
+    wizexec::sha256::sha256_hex(text.as_bytes())
 }
 
 const SQLITE: &str = "sqlite_sys.sqlite_binding.sqlite";

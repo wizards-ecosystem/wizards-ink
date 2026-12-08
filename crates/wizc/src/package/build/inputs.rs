@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::sha256::sha256_hex;
+use wizexec::sha256::sha256_hex;
 
 use super::super::refuse;
 use super::super::store::{self, Files, Project};
@@ -94,7 +94,7 @@ pub(super) fn tools(
     let mut pinned = Vec::with_capacity(names.len());
     for name in names {
         request.poll()?;
-        let found = crate::runtime::host::resolve_executable(name, None).map_err(|error| {
+        let found = wizexec::runtime::host::resolve_executable(name, None).map_err(|error| {
             if error.kind() == std::io::ErrorKind::NotFound {
                 refuse(
                     "tool-not-found",
@@ -111,7 +111,7 @@ pub(super) fn tools(
                     None,
                     format_args!(
                         "the plugin declares the tool `{name}`, which cannot run: {}",
-                        crate::diagnostics::io_reason(&error)
+                        wizexec::io::io_reason(&error)
                     ),
                 )
             }

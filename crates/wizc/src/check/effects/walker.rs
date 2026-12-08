@@ -1,16 +1,19 @@
-use crate::ast::{self, ExprId, Site};
+use crate::ast;
 use crate::check::linear::{Crossing, Refusal, written_empty};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{BuiltinId, EffectRow, FnId, InterfaceId, ModuleId, Row, Ty};
+use crate::check::types::{EffectRow, InterfaceId, Row, Ty};
 use crate::check::world::{self, Evidence, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
 use crate::diagnostics::Diagnostic;
-use crate::foreign::evidence::{EvidenceClass, EvidenceEntry, ForeignId, binding_class};
+use crate::foreign::evidence::{EvidenceEntry, ForeignId, binding_class};
+use wizir::foreign::evidence::EvidenceClass;
+use wizir::ids::{BuiltinId, FnId, ModuleId};
+use wizir::ids::{ExprId, Site};
 
 use super::solver::retire_effects;
 use super::summary::OrderedSet;
@@ -537,14 +540,14 @@ impl<'budget> Walk<'budget> {
     pub(super) fn component_summary(
         &self,
         call: ExprId,
-        kind: world::Builtin,
+        kind: wizir::builtin::Builtin,
         found: &mut FnEffects,
     ) -> Result<(), CompilerError> {
         if !matches!(
             kind,
-            world::Builtin::ComponentInstantiate
-                | world::Builtin::ComponentCall
-                | world::Builtin::ComponentClose
+            wizir::builtin::Builtin::ComponentInstantiate
+                | wizir::builtin::Builtin::ComponentCall
+                | wizir::builtin::Builtin::ComponentClose
         ) {
             return Ok(());
         }
@@ -575,10 +578,10 @@ impl<'budget> Walk<'budget> {
     pub(super) fn native_summary(
         &self,
         call: ExprId,
-        kind: world::Builtin,
+        kind: wizir::builtin::Builtin,
         found: &mut FnEffects,
     ) -> Result<(), CompilerError> {
-        if kind != world::Builtin::NativeCall {
+        if kind != wizir::builtin::Builtin::NativeCall {
             return Ok(());
         }
         self.budget.work(4)?;
@@ -621,7 +624,8 @@ impl<'budget> Walk<'budget> {
             self.budget.work(1)?;
             if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
-                if !matches!(builtin.written.kind, world::Builtin::Cap(op) if !op.is_ambient()) {
+                if !matches!(builtin.written.kind, wizir::builtin::Builtin::Cap(op) if !op.is_ambient())
+                {
                     found.ambient.insert_in(self.budget, effect)?;
                 }
                 found.origins.insert_in(
@@ -711,12 +715,12 @@ impl<'budget> Walk<'budget> {
         for &close in &calls {
             self.budget.work(1)?;
             match close {
-                world::Close::Fn(close) => {
+                wizir::ids::Close::Fn(close) => {
                     self.calls.insert_in(self.budget, close)?;
                     self.budget.work(1)?;
                     self.absorb_direct(&self.analysis.fns[close.0 as usize])?;
                 }
-                world::Close::Builtin(close) => {
+                wizir::ids::Close::Builtin(close) => {
                     let found = self.primitive_summary(self.world.builtin(close))?;
                     self.absorb_direct(&found)?;
                     retire_effects(self.budget, found)?;
@@ -737,7 +741,7 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         let info = self.world.fn_info(callee);
         let Some((_, ast)) = (info.module.0 as usize)
-            .checked_sub(world::std_modules())
+            .checked_sub(wizir::language::std_modules())
             .and_then(|index| self.modules.get(index))
         else {
             return Ok(false);

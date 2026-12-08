@@ -1,17 +1,16 @@
 use TokenKind as T;
 
-use crate::ast::{
-    BinOp, ClosureId, Expr, ExprId, ExprKind, Item, Pat, PatId, PatKind, TypeId, TypeRef,
-    TypeRefKind,
-};
+use crate::ast::{Expr, ExprKind, Item, Pat, PatKind, TypeId, TypeRef, TypeRefKind};
 use crate::compiler_control::CompilerError;
 use crate::db::phase::PhaseMeter;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::is_trivia;
 use crate::syntax::tree::{Child, NodeId};
+use wizir::expr::BinOp;
+use wizir::ids::{ClosureId, ExprId, PatId};
+use wizir::span::Span;
 
 use super::{Lowerer, token_binop};
 

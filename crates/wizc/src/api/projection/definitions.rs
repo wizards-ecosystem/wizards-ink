@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::{Definition, Location, module_id};
 use crate::ast;
-use crate::check::types::{FnId, ModuleId, StructId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::ValueDef;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
@@ -13,7 +13,8 @@ use crate::compiler_control::materialize::{
     append_prepaid_text, copy_prepaid_text, format_prepaid_text, next_len, push_admitting_shell,
     reserve_set, text_eq, u64_len,
 };
-use crate::span::Span;
+use wizir::ids::{FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::texts::append_and_retire_text;
 use super::{

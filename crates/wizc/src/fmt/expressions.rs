@@ -72,7 +72,7 @@ impl Builder<'_> {
             let commented = self.has_comments(first, last)?;
             if multiline || commented {
                 let leading = self.gap_doc(first)?;
-                let span = crate::span::Span::new(
+                let span = wizir::span::Span::new(
                     self.lexed.tokens[first].span.start,
                     self.lexed.tokens[last].span.end,
                 );

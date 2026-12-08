@@ -8,16 +8,16 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::Launch;
-use wizc::execution::ExecutionProfile;
 use wizc::project::{self, ModuleData};
-use wizc::runtime::files::HostPath;
-use wizc::runtime::host::{HostOp, HostSignal, signals};
-use wizc::runtime::{
-    ProductionDriver, RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver,
-};
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::files::HostPath;
+use wizexec::runtime::host::{HostOp, HostSignal, signals};
+use wizexec::runtime::{
+    ProductionDriver, RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver,
+};
 
 mod support;
 
@@ -204,7 +204,7 @@ struct Run {
     closes: usize,
 }
 
-fn closes(trace: &[wizc::runtime::EffectEvent]) -> usize {
+fn closes(trace: &[wizexec::runtime::EffectEvent]) -> usize {
     trace
         .iter()
         .filter(|event| event.operation.as_str().starts_with("fs.close:#"))

@@ -509,9 +509,9 @@ fn dependency_paths(doc: &wizc::package::Doc) -> Vec<&str> {
         .filter(|section| section.name == "dependencies" && !section.array)
         .flat_map(|section| &section.entries)
         .filter_map(|entry| match &entry.value {
-            wizc::package::Value::Inline(fields) => {
+            wizir::toml::Value::Inline(fields) => {
                 fields.iter().find_map(|field| match &field.value {
-                    wizc::package::Value::Str(path) if field.key == "path" => Some(path.as_str()),
+                    wizir::toml::Value::Str(path) if field.key == "path" => Some(path.as_str()),
                     _ => None,
                 })
             }

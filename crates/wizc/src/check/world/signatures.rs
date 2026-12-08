@@ -4,11 +4,12 @@ use crate::ast;
 use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
 use crate::check::transaction::retire::TransferredVec;
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
-use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
 
 use super::conformances::{ConformanceUpdate, InterfaceBounds, InterfaceUpdate};
 use super::materialize;

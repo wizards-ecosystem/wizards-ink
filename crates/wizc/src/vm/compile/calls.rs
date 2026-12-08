@@ -1,12 +1,14 @@
-use crate::ast::{self, ExprId, ExprKind, Site};
-use crate::check::types::{FnId, InterfaceId, ModuleId, Ty};
+use crate::ast::{self, ExprKind};
+use crate::check::types::{InterfaceId, Ty};
 use crate::check::world::{CleanupHold, Evidence};
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
-use crate::span::Span;
-use crate::vm::code::{
+use wizir::code::{
     BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op,
     Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
 };
+use wizir::ids::{ExprId, Site};
+use wizir::ids::{FnId, ModuleId};
+use wizir::span::Span;
 
 use super::{At, Compiler, moved_or_copied, param_mode, scalar_type};
 

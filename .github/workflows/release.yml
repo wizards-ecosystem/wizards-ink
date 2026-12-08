@@ -526,7 +526,9 @@ jobs:
           publish_once wizrt
           publish_once wizir
           publish_once wizexec
+          publish_once wizcomp
           publish_once wizgen
+          publish_once wizvm
           publish_once wizc
           publish_once wizrun
           cargo package -p wzi --locked

@@ -7,12 +7,12 @@ use std::sync::Arc;
 use crate::RootDatabase;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 use crate::db::SourceFile;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{NodeId, SyntaxTree};
+use wizir::span::Span;
 
 struct Clause {
     name: String,

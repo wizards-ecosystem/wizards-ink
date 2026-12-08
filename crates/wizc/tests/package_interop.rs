@@ -11,15 +11,15 @@ use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
 use wit_parser::Resolve;
 
 use wizc::api::Session;
-use wizc::authority::audit::{AuditLog, EventKind, Mode, audited};
-use wizc::authority::{Enforcer, Launch};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-use wizc::execution::ExecutionProfile;
-use wizc::foreign::sources::Sources;
-use wizc::interp::RunOutcome;
 use wizc::package::{self, Project};
-use wizc::runtime::{ProductionDriver, ScriptedFault, SimulationDriver};
 use wizc::vm;
+use wizexec::authority::audit::{AuditLog, EventKind, Mode, audited};
+use wizexec::authority::{Enforcer, Launch};
+use wizexec::execution::ExecutionProfile;
+use wizexec::foreign::sources::Sources;
+use wizexec::interp::RunOutcome;
+use wizexec::runtime::{ProductionDriver, ScriptedFault, SimulationDriver};
 
 mod support;
 
@@ -174,7 +174,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn key(text: &str) -> String {
-    hex(&wizc::sha256::sha256(text.as_bytes()))
+    hex(&wizexec::sha256::sha256(text.as_bytes()))
 }
 
 // What `wzi run` hands a launch: the lock's libraries and component digests, with the cached artifact swapped for `variant` when a test needs another plugin.
@@ -191,7 +191,7 @@ fn locked(world: &World, variant: Option<&[u8]>) -> Sources {
         .expect("the lock holds the formatter");
     std::fs::write(world.app.join(&row.path), &artifact).unwrap();
     if variant.is_some() {
-        row.sha256 = wizc::sha256::sha256(&artifact);
+        row.sha256 = wizexec::sha256::sha256(&artifact);
     }
     held
 }

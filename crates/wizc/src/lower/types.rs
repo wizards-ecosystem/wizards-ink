@@ -3,10 +3,10 @@ use TokenKind as T;
 
 use crate::ast::{TypeId, TypeRefKind};
 use crate::compiler_control::CompilerError;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
+use wizir::span::Span;
 
 use super::build::{push, split};
 use super::{Lowerer, is_type_kind};

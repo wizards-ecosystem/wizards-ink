@@ -171,13 +171,13 @@ impl WorldReuse<'_> {
         };
         if self.previous_modules.len() != self.modules.len()
             || bound.len() != self.modules.len() + usize::from(self.fallback.is_some())
-            || self.checked.entry.0 as usize != entry + super::world::std_modules()
+            || self.checked.entry.0 as usize != entry + wizir::language::std_modules()
             || self
                 .checked
                 .world
                 .prelude_module
                 .map(|module| module.0 as usize)
-                != Some(prelude + super::world::std_modules())
+                != Some(prelude + wizir::language::std_modules())
             || self
                 .checked
                 .world
@@ -186,7 +186,7 @@ impl WorldReuse<'_> {
                 .zip(standard.modules)
                 .any(|(held, at)| {
                     held.map(|module| module.0 as usize)
-                        != at.map(|at| at + super::world::std_modules())
+                        != at.map(|at| at + wizir::language::std_modules())
                 })
             || self.checked.world.packages.as_ref() != standard.packages
         {
@@ -300,7 +300,7 @@ impl WorldReuse<'_> {
             if end < start || end > current.source.len() || !text_eq(budget, before, after)? {
                 return Ok(false);
             }
-            let module = super::types::ModuleId((index + super::world::std_modules()) as u32);
+            let module = wizir::ids::ModuleId((index + wizir::language::std_modules()) as u32);
             budget.lookup(1)?;
             let info = self
                 .checked
@@ -462,7 +462,7 @@ impl InferenceArchive {
         &mut self,
         budget: &dyn Budget,
         body: Arc<body::StoredBody>,
-        span: crate::span::Span,
+        span: wizir::span::Span,
         capacities: &mut ArchiveCapacities,
     ) -> Result<(), CompilerError> {
         let fingerprint = body.key().fingerprint;
@@ -599,7 +599,7 @@ impl Retirement for InferenceArchive {
 
 struct BodyEntry {
     result: Arc<body::StoredBody>,
-    span: crate::span::Span,
+    span: wizir::span::Span,
     linearity: Option<Arc<globals::StoredLinear>>,
     effects: Option<Arc<globals::StoredEffects>>,
 }
@@ -637,7 +637,7 @@ pub struct InferenceResult {
     pub module: String,
     pub name: String,
     pub kind: InferenceKind,
-    pub declaration: crate::span::Span,
+    pub declaration: wizir::span::Span,
     pub identity: InferenceResultIdentity,
     pub linearity_identity: Option<LinearityResultIdentity>,
     pub effect_identity: Option<EffectResultIdentity>,
@@ -741,7 +741,7 @@ impl<'world> InferencePass<'world> {
             key,
             span,
         } = site;
-        let source = self.request.sources[module - crate::check::world::std_modules()].text;
+        let source = self.request.sources[module - wizir::language::std_modules()].text;
         if let Some(previous) = self.request.previous
             && let Some(stored) = previous.find(budget, key)?
             && let Some(assembly) = stored.reuse(budget, context, source, span, target, storage)?
@@ -796,7 +796,7 @@ impl super::Checked {
             };
             for (index, key) in keys.functions.iter().enumerate() {
                 budget.work(1)?;
-                if matches!(self.world.fns[index].site, crate::ast::ItemId::Main) {
+                if matches!(self.world.fns[index].site, wizir::ids::ItemId::Main) {
                     continue;
                 }
                 append(

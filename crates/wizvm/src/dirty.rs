@@ -1,10 +1,12 @@
 use std::rc::Rc;
 
-use crate::execution::{CallAdmission, FailureCause};
-use crate::interp::StackEntry;
-use crate::interp::value::Value;
-use crate::runtime::RuntimeDriver;
-use crate::runtime::observations::{Boundary, ForeignOutcome, Kind, Observation, SourceSite, Task};
+use wizexec::execution::{CallAdmission, FailureCause};
+use wizexec::interp::StackEntry;
+use wizexec::interp::value::Value;
+use wizexec::runtime::RuntimeDriver;
+use wizexec::runtime::observations::{
+    Boundary, ForeignOutcome, Kind, Observation, SourceSite, Task,
+};
 
 use super::{Ret, Site, Trap, Vm};
 

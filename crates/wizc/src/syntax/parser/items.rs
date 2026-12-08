@@ -1,12 +1,12 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
     ConformItem, ConformTarget, ConstItem, EffectItem, EnumItem, ErrorTree, FieldDef,
     ImportBinding, ImportItem, InterfaceItem, Module, RequirementItem, StructItem, TestItem,
     VariantDef,
 };
+use wizir::span::Span;
 
 use super::driver::Rule;
 use super::{Parser, T};

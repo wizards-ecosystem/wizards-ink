@@ -223,8 +223,8 @@ pub fn compare_parties(source: &str) -> Result<(), String> {
 
 /// Decoding an image never panics or overreaches, and an image that decodes and verifies is the one encoding of its program.
 pub fn check_image(data: &[u8]) {
-    if let Ok(program) = vm::image::decode(data) {
-        let encoded = vm::image::encode(&program).expect("a decoded program encodes");
+    if let Ok(program) = wizir::image::decode(data) {
+        let encoded = wizir::image::encode(&program).expect("a decoded program encodes");
         assert_eq!(
             encoded, data,
             "an accepted image re-encodes to the same bytes"
@@ -475,7 +475,7 @@ pub fn check_package_resolution(data: &[u8]) {
             name: id.name.clone(),
             version: *chosen_version,
             source: LockSource::Registry(id.registry.clone()),
-            tree: wizc::sha256::sha256_hex(format!("{} {chosen_version}", id.name).as_bytes()),
+            tree: wizexec::sha256::sha256_hex(format!("{} {chosen_version}", id.name).as_bytes()),
             dependencies: Vec::new(),
             declared: Vec::new(),
             inferred: Vec::new(),

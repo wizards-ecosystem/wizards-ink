@@ -1,8 +1,9 @@
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::types::{Ty, display};
 use crate::check::{IndexKind, NameRes};
-use crate::numeric::IntKind;
-use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, Proj, Reg, Root};
+use wizir::code::{Callee, Mode as OperandMode, Op, Operand, Proj, Reg, Root};
+use wizir::ids::ExprId;
+use wizir::numeric::IntKind;
 
 use super::walk::Continuation;
 use super::{At, Compiler};
@@ -149,7 +150,7 @@ impl<'checked> Compiler<'checked> {
         let slot = self.temp();
         self.declare_value(slot, module, &Ty::Int);
         let span = self.ast(module).expr(base).span;
-        let unit = &self.units[module.0 as usize - crate::check::world::std_modules()];
+        let unit = &self.units[module.0 as usize - wizir::language::std_modules()];
         let written = unit
             .source
             .get(span.start as usize..span.end as usize)

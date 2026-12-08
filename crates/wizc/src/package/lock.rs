@@ -4,11 +4,12 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::digest::is_digest;
 use super::fields::{Fields, LOCK_CODES};
-use super::file::{Doc, Entry, Pos, Section, Value, emit};
+use super::file::{Doc, Section, emit};
 use super::policy::Fact;
 use super::schema::Version;
 use super::sign;
 use super::{parse_doc, refuse};
+use wizir::toml::{Entry, Pos, Value};
 
 const HEADER: &str = "wizzy.lock-v1";
 

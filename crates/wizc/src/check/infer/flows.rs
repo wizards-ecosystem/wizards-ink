@@ -1,14 +1,14 @@
 //! Function values flowing into typed positions
 //! ([ADR-0037] section 4).
 
-use crate::ast::ExprId;
 use crate::check::transaction::copy::{BeforeImage, charge_before_image};
 use crate::check::transaction::retire;
 use crate::check::types::{Row, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::{CheckResult, Checker, finalize, materialize};
 

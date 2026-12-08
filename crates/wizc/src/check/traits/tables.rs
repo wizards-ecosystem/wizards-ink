@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Materializer, Ordinary, Producer, ordinary};
 use crate::check::world::World;
+use wizir::ids::ModuleId;
 
 use super::{ALL, Table, Trait};
 

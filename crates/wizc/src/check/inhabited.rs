@@ -8,14 +8,15 @@ use crate::compiler_control::diagnostics::new_edits;
 use crate::compiler_control::materialize::reserve_vec;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::ModuleTables;
 use super::infer::TableStorage;
 use super::plan_walk::user_module_index;
 use super::transaction::retire::{admit, prepare_diagnostic, push_diagnostic_fixit};
-use super::world::{World, std_modules};
+use super::world::World;
 use table::{Seed, Table};
+use wizir::language::std_modules;
 
 /// The argument patterns one declaration's inhabitation may reach, a program limit (spec chapter 9).
 pub const MAX_INHABITATION_POINTS: usize = 1_024;

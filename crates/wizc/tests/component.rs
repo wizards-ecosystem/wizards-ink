@@ -7,13 +7,13 @@ use wizc::authority::CheckedLaunch;
 use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
 use wit_parser::Resolve;
 
-use wizc::authority::Launch;
-use wizc::execution::{Budget, ExecutionProfile, FailureCause};
-use wizc::foreign::sources::{LockedComponent, Sources};
-use wizc::interp::RunOutcome;
 use wizc::project;
-use wizc::runtime::ProductionDriver;
 use wizc::vm::{self, NativeTier};
+use wizexec::authority::Launch;
+use wizexec::execution::{Budget, ExecutionProfile, FailureCause};
+use wizexec::foreign::sources::{LockedComponent, Sources};
+use wizexec::interp::RunOutcome;
+use wizexec::runtime::ProductionDriver;
 
 const FORMATTER_WIT: &str = include_str!("fixtures/component/formatter.wit");
 const FORMATTER_WAT: &str = include_str!("fixtures/component/formatter.wat");
@@ -86,7 +86,7 @@ fn artifacts(files: &[(&str, &[u8])]) -> Artifacts {
     let mut digests = BTreeMap::new();
     for (name, bytes) in files {
         std::fs::write(root.join(name), bytes).unwrap();
-        digests.insert((*name).to_string(), wizc::sha256::sha256(bytes));
+        digests.insert((*name).to_string(), wizexec::sha256::sha256(bytes));
     }
     Artifacts { root, digests }
 }
@@ -133,7 +133,7 @@ fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
         let tier = native.then(|| {
             let program = vm::compile(&checked, &units).unwrap();
-            let native = wizc::native::compile(&program).unwrap();
+            let native = wizgen::compile(&program).unwrap();
             (program, native)
         });
         let outcome = vm::run_main_on(

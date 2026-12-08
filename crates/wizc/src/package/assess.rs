@@ -5,13 +5,15 @@ use crate::ast::{ForeignDef, ForeignKind, Item};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::RootDatabase;
 
-use crate::foreign::evidence::{EvidenceClass, binding_class};
+use crate::foreign::evidence::binding_class;
+use wizir::foreign::evidence::EvidenceClass;
 
 use super::activation::{self, Reach};
 use super::operations::{finish, sources_of};
+use super::refuse;
 use super::resolution::{Member, Resolution};
 use super::store::Project;
-use super::{owner_of, refuse};
+use wizir::run_world::owner_of;
 
 /// What the checked source of one package declares, exercises and reaches natively.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]

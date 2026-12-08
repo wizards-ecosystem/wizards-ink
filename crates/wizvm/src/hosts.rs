@@ -1,7 +1,7 @@
-use crate::interp::builtins::{Host, Outcome, Prepared, WaitKind};
-use crate::interp::value::Value;
-use crate::runtime::host::{Completion, Reply};
-use crate::runtime::{NetRequest, RuntimeDriver};
+use wizexec::interp::builtins::{Host, Outcome, Prepared, WaitKind};
+use wizexec::interp::value::Value;
+use wizexec::runtime::host::{Completion, Reply};
+use wizexec::runtime::{NetRequest, RuntimeDriver};
 
 use super::tasks::{TaskResume, WaitReason, WaitToken};
 use super::{Site, Trap, Vm};

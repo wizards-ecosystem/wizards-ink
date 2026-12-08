@@ -4,14 +4,15 @@ use TokenKind as T;
 use crate::ast::{
     Block, ClauseWord, ConformDef, ConstDef, EffectDef, EffectPath, EnumDef, ExprKind, Field,
     FnDef, ForeignClause, ForeignDef, ForeignKind, ForeignMember, GenericParam, Import,
-    InterfaceDef, Item, ItemId, MemberKind, Name, Param, Requirement, Stmt, StmtKind, StrPart,
-    StructDef, TestDef, TypeId, TypeRefKind, UsesClause, Variant,
+    InterfaceDef, Item, MemberKind, Name, Param, Requirement, Stmt, StmtKind, StrPart, StructDef,
+    TestDef, TypeId, TypeRefKind, UsesClause, Variant,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
+use wizir::ids::ItemId;
 
 use super::build::push;
 

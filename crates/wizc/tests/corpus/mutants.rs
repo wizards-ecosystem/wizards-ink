@@ -63,7 +63,7 @@ fn mutants(source: &str, module: &ast::Module) -> Vec<Mutant> {
         .exprs
         .iter()
         .enumerate()
-        .filter(|(at, _)| !module.is_generated_expr(ast::ExprId(*at as u32)))
+        .filter(|(at, _)| !module.is_generated_expr(wizir::ids::ExprId(*at as u32)))
         .map(|(_, expr)| expr)
     {
         let (ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. }) = &expr.kind else {

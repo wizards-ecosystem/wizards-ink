@@ -3,7 +3,7 @@ use std::fmt;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::PhaseMeter;
 

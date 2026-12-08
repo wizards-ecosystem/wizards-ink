@@ -136,22 +136,19 @@ struct KeyNames<'names> {
 impl<'names> KeyNames<'names> {
     fn source(
         &self,
-        module: crate::check::types::ModuleId,
+        module: wizir::ids::ModuleId,
     ) -> Result<&'names SourceModule<'names>, CompilerError> {
         let budget = self.budget;
         budget.lookup(1)?;
         let index = (module.0 as usize)
-            .checked_sub(crate::check::world::std_modules())
+            .checked_sub(wizir::language::std_modules())
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         self.sources
             .get(index)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
-    fn module_name(
-        &self,
-        module: crate::check::types::ModuleId,
-    ) -> Result<&'names str, CompilerError> {
+    fn module_name(&self, module: wizir::ids::ModuleId) -> Result<&'names str, CompilerError> {
         let budget = self.budget;
         budget.lookup(1)?;
         self.world
@@ -181,7 +178,7 @@ impl<'names> KeyNames<'names> {
     fn named(
         &self,
         kind: Kind,
-        module: crate::check::types::ModuleId,
+        module: wizir::ids::ModuleId,
         name: &str,
     ) -> Result<Arc<Identity>, CompilerError> {
         Identity::new_in(self.budget, kind, self.module_name(module)?, name, "", "")
@@ -510,7 +507,7 @@ pub(super) fn owned_text(budget: &dyn Budget, value: &str) -> Result<String, Com
 pub(super) fn source_slice<'text>(
     budget: &dyn Budget,
     text: &'text str,
-    span: crate::span::Span,
+    span: wizir::span::Span,
 ) -> Result<&'text str, CompilerError> {
     budget.work(1)?;
     text.get(span.start as usize..span.end as usize)

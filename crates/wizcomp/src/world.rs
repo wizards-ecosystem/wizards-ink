@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use wasmtime::component::types::{ComponentFunc, ComponentItem, Type};
 use wasmtime::component::{Component, ComponentExportIndex, ResourceType};
 
-use crate::foreign::contract::Reason;
-use crate::foreign::declaration::{Declaration, Function, Wit, kebab};
-use crate::numeric::IntKind;
+use wizir::foreign::Reason;
+use wizir::foreign::declaration::{Declaration, Function, Wit};
+use wizir::numeric::IntKind;
 
 /// Why an artifact cannot be instantiated for its declaration, before any guest code runs.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -293,4 +293,21 @@ fn optional(wit: &Wit, ty: Option<&Type>, resources: &BTreeMap<String, ResourceT
         (wit, Some(ty)) => agrees(wit, ty, resources),
         _ => false,
     }
+}
+
+pub(crate) fn kebab(name: &str) -> String {
+    let mut text = String::new();
+    for (index, character) in name.chars().enumerate() {
+        if character == '_' {
+            text.push('-');
+        } else if character.is_ascii_uppercase() {
+            if index > 0 {
+                text.push('-');
+            }
+            text.push(character.to_ascii_lowercase());
+        } else {
+            text.push(character);
+        }
+    }
+    text
 }

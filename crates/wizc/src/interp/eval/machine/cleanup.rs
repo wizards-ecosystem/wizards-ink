@@ -1,11 +1,11 @@
 use std::collections::VecDeque;
 
-use crate::ast::Site;
-use crate::check::types::ModuleId;
-use crate::check::world::Close;
-use crate::execution::CallAdmission;
 use crate::interp::eval::Signal;
-use crate::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, owned_plan};
+use wizexec::execution::CallAdmission;
+use wizexec::interp::value::{Value, argument_plan, cleanup_plan, cleanup_values, owned_plan};
+use wizir::ids::Close;
+use wizir::ids::ModuleId;
+use wizir::ids::Site;
 
 use super::{Action, AfterCleanup, Cleanup, Cont, Machine, NamedCall, OwnedDrop};
 

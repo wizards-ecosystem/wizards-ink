@@ -1,6 +1,7 @@
-use crate::ast::{self, ExprId, ExprKind, Site};
+use crate::ast::{self, ExprKind};
 use crate::compiler_control::CompilerError;
-use crate::span::Span;
+use wizir::ids::{ExprId, Site};
+use wizir::span::Span;
 
 use super::driver::{BlockState, ClosureState, Frame, Use, Work};
 use super::storage::{Ownership, Path, Result, State};
@@ -497,7 +498,7 @@ impl<'budget> Walk<'budget> {
 
 fn start_binary(
     expr: ExprId,
-    op: ast::BinOp,
+    op: wizir::expr::BinOp,
     lhs: ExprId,
     rhs: ExprId,
     work: &mut Work<'_>,
@@ -510,7 +511,10 @@ fn start_binary(
     } else {
         work.push(|| Frame::Consume(rhs))?;
         work.push(|| Frame::Consume(lhs))?;
-        if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
+        if matches!(
+            op,
+            wizir::expr::BinOp::And | wizir::expr::BinOp::Or | wizir::expr::BinOp::OrElse
+        ) {
             work.push(|| Frame::Maybe(rhs, Use::Value))?;
         } else {
             work.push(|| Frame::Expr(rhs, Use::Value))?;

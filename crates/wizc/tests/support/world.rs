@@ -1,6 +1,6 @@
 use std::io;
 
-use wizc::runtime::{RuntimeDriver, SimulationDriver};
+use wizexec::runtime::{RuntimeDriver, SimulationDriver};
 
 /// The oracle's host: a simulated world built from the same inputs the VM's run was given, answering the
 /// requests of `[P-DRIVER]` that the oracle issues. Its host occurrences are the requests in order.

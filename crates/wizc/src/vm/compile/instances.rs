@@ -2,12 +2,12 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::ast::{ExprId, ItemId};
-use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::Evidence;
 use crate::interp::run_fn;
 use crate::mono::{Discovery, InstanceId, Unit};
-use crate::vm::code::{Rep, ScalarType};
+use wizir::code::{Rep, ScalarType};
+use wizir::ids::{ExprId, FnId, ItemId, ModuleId};
 
 use super::bodies::Pending;
 use super::{Compiler, rep_of, scalar_type};

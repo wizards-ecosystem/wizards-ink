@@ -33,8 +33,8 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 use wizc::api::{RetireWithRequest, Session};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::project;
+use wizexec::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 
 use authority::{authority_transition, capabilities, effects};
 use check::{Analyzed, analyze, check, render_diagnostics_into_with_request, units};

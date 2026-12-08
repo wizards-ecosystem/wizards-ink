@@ -1,6 +1,5 @@
 use crate::api::{CallableFacts, Hover, Location};
-use crate::ast::ExprId;
-use crate::check::types::{EnumId, FnId, InterfaceId, StructId, Ty};
+use crate::check::types::{InterfaceId, Ty};
 use crate::check::world::RequirementNames;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
@@ -8,7 +7,9 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text,
 };
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::{EnumId, FnId, StructId};
+use wizir::span::Span;
 
 use super::{Projection, admit_ty_container_owner, retire_scalar_collection, retire_ty};
 

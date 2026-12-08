@@ -4,8 +4,8 @@ use crate::compiler_control::materialize::next_len;
 use crate::db::phase::scan;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::level::Level;
-use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind, keyword_at};
+use wizir::span::Span;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Lexed {

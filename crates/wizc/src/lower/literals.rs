@@ -2,9 +2,9 @@ use TokenKind as T;
 
 use crate::ast::{ExprKind, FloatLit};
 use crate::compiler_control::CompilerError;
-use crate::numeric::{Exact, LiteralError};
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::NodeId;
+use wizir::numeric::{Exact, LiteralError};
 
 use super::{Lowerer, text};
 

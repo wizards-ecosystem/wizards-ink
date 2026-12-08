@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use wizc::runtime::observations::Collector;
+use wizexec::runtime::observations::Collector;
 
 pub(super) enum Error {
     Destination(&'static str),
@@ -13,7 +13,7 @@ impl fmt::Display for Error {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Destination(message) => formatter.write_str(message),
-            Self::Io(error) => wizc::diagnostics::io_reason(error).fmt(formatter),
+            Self::Io(error) => wizexec::io::io_reason(error).fmt(formatter),
             Self::Publication(failure) => super::FailureMessage(failure).fmt(formatter),
         }
     }
@@ -69,7 +69,7 @@ impl Destination {
         for (path, contents) in [(&self.json, json), (&self.summary, summary)] {
             self.verify()?;
             if collector.drew_secrets() {
-                wizc::runtime::files::publish_private(path, &contents).map_err(Error::Io)?;
+                wizexec::runtime::files::publish_private(path, &contents).map_err(Error::Io)?;
             } else {
                 super::edit::publish_new(path, &contents).map_err(Error::Publication)?;
             }

@@ -1,10 +1,10 @@
 use crate::level::Level;
-use crate::span::Span;
+use wizir::span::Span;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Token {
     pub kind: TokenKind,
-    #[serde(with = "crate::span::SpanFields")]
+    #[serde(with = "wizexec::span::SpanFields")]
     pub span: Span,
 }
 

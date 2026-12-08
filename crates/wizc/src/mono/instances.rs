@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::check::types::{ConformanceId, FnId, Ty};
+use crate::check::types::{ConformanceId, Ty};
 use crate::check::world::World;
+use wizir::ids::FnId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct InstanceId(pub u32);

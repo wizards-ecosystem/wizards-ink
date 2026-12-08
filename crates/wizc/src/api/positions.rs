@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{PositionColumns, SourceIndex};
 use crate::project::{self, ModuleData};
-use crate::span::{At, Span};
+use wizir::span::{At, Span};
 
 /// Source coordinates prepared and projected under one compiler request.
 #[must_use = "retire source positions with retire_with_request before publishing the request"]
@@ -221,7 +221,7 @@ impl ModuleIndex {
         let expressions = Ranges::new(
             budget,
             ast.exprs.iter().enumerate().map(|(index, expr)| {
-                if ast.is_generated_expr(crate::ast::ExprId(index as u32)) {
+                if ast.is_generated_expr(wizir::ids::ExprId(index as u32)) {
                     Span::new(0, 0)
                 } else {
                     expr.span
@@ -232,7 +232,7 @@ impl ModuleIndex {
         let patterns = Ranges::new(
             budget,
             ast.pats.iter().enumerate().map(|(index, pat)| {
-                if ast.is_generated_pat(crate::ast::PatId(index as u32)) {
+                if ast.is_generated_pat(wizir::ids::PatId(index as u32)) {
                     Span::new(0, 0)
                 } else {
                     pat.span

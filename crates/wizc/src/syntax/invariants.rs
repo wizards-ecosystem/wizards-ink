@@ -1,7 +1,7 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::lexer::Lexed;
 use super::token::TokenKind;

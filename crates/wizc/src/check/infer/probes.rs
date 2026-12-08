@@ -1,19 +1,20 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::ExprId;
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire::{Retirement, add};
 use crate::check::transaction::{
     Append, Appended, ControlledSnapshot, Journal, JournalCheckpoint, JournalStorage, MapStorage,
     Snapshot,
 };
-use crate::check::types::{ModuleId, Ty, Unifier, UnifierStorage};
+use crate::check::types::{Ty, Unifier, UnifierStorage};
 use crate::check::world::{BoundWitness, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::ModuleId;
+use wizir::span::Span;
 
 use super::Declared;
 use super::obligations::{self, Obligations, Phase};

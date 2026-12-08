@@ -6,10 +6,11 @@ use wizir::prelude::{
 
 use crate::check::effects::Effects;
 use crate::check::traits::{self, TraitSet};
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
-use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::{BuiltinId, EnumId, FnId, ModuleId, StructId};
 
 use super::builtins::PRELUDE_ENUMS;
 use super::functions::FunctionSet;
@@ -17,7 +18,8 @@ use super::language::{self, FunctionEntry, functions};
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::shapes::{Reach, Shapes, UnboundedShapes};
 use super::storage::{MapStorage, ModuleStorage, WorldStorage};
-use super::{Close, Domains, EnumInfo, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
+use super::{Domains, EnumInfo, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
+use wizir::ids::Close;
 
 impl World {
     pub fn new() -> Self {

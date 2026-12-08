@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use crate::api::{FileDiagnostic, ProgramView, RetireWithRequest, Session, SourcePositions};
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::span::At;
+use wizir::span::At;
 
 use crate::admission::{
     charge_collection_retirement_walk, checked_capacity, checked_sum, request_size,

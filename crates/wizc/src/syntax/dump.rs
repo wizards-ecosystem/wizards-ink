@@ -8,15 +8,15 @@ use crate::check;
 use crate::check::effects::EffectSet;
 use crate::check::traits::TraitSet;
 use crate::check::types::{self, TypeNames, WithParams};
-use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{self, BoundWitness, ParamSig, TypeDef, World};
 use crate::compiler_control::{CompilerError, publish_default};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::package::Packages;
 use crate::project::{LoadError, ModuleData};
-use crate::span::Span;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree};
+use wizir::ids::{EnumId, ModuleId, StructId};
+use wizir::span::Span;
 
 /// The lexer's tokens, its diagnostics, and which of them were made inside which interpolation hole.
 pub fn lexed(lexed: &Lexed) -> String {
@@ -92,7 +92,8 @@ pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerErr
                 write_item(&mut text, item);
             }
         }
-        let id = ModuleId(u32::try_from(index + world::std_modules()).expect("a module id"));
+        let id =
+            ModuleId(u32::try_from(index + wizir::language::std_modules()).expect("a module id"));
         write_bindings(&mut text, &world, id);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.append(&mut outlined);
@@ -113,7 +114,8 @@ pub fn signatures(modules: &[ModuleData]) -> Result<String, CompilerError> {
             continue;
         }
         line(&mut text, format_args!("module {}", module.name));
-        let id = ModuleId(u32::try_from(index + world::std_modules()).expect("a module id"));
+        let id =
+            ModuleId(u32::try_from(index + wizir::language::std_modules()).expect("a module id"));
         write_signatures(&mut text, &world, id);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.append(&mut found);
@@ -131,7 +133,7 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
     let checked = crate::project::check_modules(modules, entry)?;
     let world = checked.world();
     let program_order = checked.const_order().iter().filter(|id| {
-        let module = world.const_info(**id).module.0 as usize - world::std_modules();
+        let module = world.const_info(**id).module.0 as usize - wizir::language::std_modules();
         !modules[module].is_standard()
     });
     let mut places = vec![None; world.consts.len()];
@@ -144,7 +146,8 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
             continue;
         }
         line(&mut text, format_args!("module {}", module.name));
-        let id = ModuleId(u32::try_from(index + world::std_modules()).expect("a module id"));
+        let id =
+            ModuleId(u32::try_from(index + wizir::language::std_modules()).expect("a module id"));
         let ast = module.ast();
         let tables = checked.tables(id);
         let functions: Vec<&world::FnInfo> =
@@ -195,8 +198,8 @@ fn write_checked(
     }
     if holds_entry && let Some(main) = checked.main_entry() {
         let abi = match main.abi {
-            check::MainAbi::Ambient => "ambient",
-            check::MainAbi::RootCaps => "caps",
+            wizir::ids::MainAbi::Ambient => "ambient",
+            wizir::ids::MainAbi::RootCaps => "caps",
         };
         line(text, format_args!("main {abi}"));
     }
@@ -251,7 +254,7 @@ fn name_text(world: &World, name: check::NameRes) -> String {
     }
 }
 
-fn variant_text(world: &World, id: types::EnumId, variant: u32) -> String {
+fn variant_text(world: &World, id: wizir::ids::EnumId, variant: u32) -> String {
     let info = world.enum_info(id);
     format!(
         "variant {}.{}",
@@ -291,7 +294,7 @@ fn body_lines(
     tables: &check::ModuleTables,
     shown: &dyn Fn(&'static str, Span, &types::Ty) -> BodyLine,
 ) -> Vec<BodyLine> {
-    let spanned = |kind: &'static str, expr: &ast::ExprId, text: String| {
+    let spanned = |kind: &'static str, expr: &wizir::ids::ExprId, text: String| {
         let span = ast.expr(*expr).span;
         (span.start, span.end, kind, text)
     };
@@ -375,7 +378,7 @@ fn body_lines(
 /// float operation, each `?.` that flattens and each hole that owes a value.
 fn mark_lines(ast: &ast::Module, tables: &check::ModuleTables) -> Vec<BodyLine> {
     let marked = |kind: &'static str, span: Span| (span.start, span.end, kind, String::new());
-    let shown = |expr: &ast::ExprId| !ast.is_generated_expr(*expr);
+    let shown = |expr: &wizir::ids::ExprId| !ast.is_generated_expr(*expr);
     let linear = tables.linear_exprs.keys().copied().filter(shown);
     let patterns = tables
         .linear_pats
@@ -565,7 +568,7 @@ fn write_holds(
     world: &World,
     instance: impl Fn(Vec<types::Ty>) -> types::Ty,
     generic_names: &[String],
-    close: Option<world::Close>,
+    close: Option<wizir::ids::Close>,
 ) {
     let count = u32::try_from(generic_names.len()).expect("a parameter count");
     let ground = instance(vec![types::Ty::Int; generic_names.len()]);
@@ -590,11 +593,11 @@ fn write_holds(
         world::CleanupHold::Lexical => line(text, format_args!("  release lexical")),
     }
     match close {
-        Some(world::Close::Fn(id)) => {
+        Some(wizir::ids::Close::Fn(id)) => {
             let span = world.fns[id.0 as usize].span;
             line(text, format_args!("  close {} {}", span.start, span.end));
         }
-        Some(world::Close::Builtin(_)) => line(text, format_args!("  close built-in")),
+        Some(wizir::ids::Close::Builtin(_)) => line(text, format_args!("  close built-in")),
         None => {}
     }
 }

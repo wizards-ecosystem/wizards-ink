@@ -2,15 +2,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use wizc::api::Session;
-use wizc::authority::AuditLog;
 use wizc::check::Checked;
-use wizc::execution::ExecutionProfile;
 use wizc::interp;
 use wizc::interp::{ModuleUnit, TestOutcome};
-use wizc::vm::fault_matrix::{
-    AggregatePhase, AggregateRefusal, CaseReport, MatrixOptions, SimulationWorld,
-};
+use wizc::vm::fault_matrix::{AggregatePhase, AggregateRefusal, CaseReport, SimulationWorld};
 use wizc::vm::{ObservedTestOutcome, TestMatrix};
+use wizexec::authority::AuditLog;
+use wizexec::execution::ExecutionProfile;
+use wizvm::matrix::MatrixOptions;
 
 use super::console::{WriteFailure, out, outln};
 use super::{
@@ -92,7 +91,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let world = simulation_world(run)?;
     let profile = run.execution.profile()?;
     let filter = run.filter.as_deref();
-    let seed = run.seed.unwrap_or_else(wizc::runtime::fresh_seed);
+    let seed = run.seed.unwrap_or_else(wizexec::runtime::fresh_seed);
     let format = Format::of(run.json);
     let (session, manifest) = match analyze(
         run.file.as_deref(),
@@ -222,14 +221,8 @@ fn simulation_world(run: &TestRun) -> Result<SimulationWorld, Failure> {
         return Ok(SimulationWorld::default());
     };
     std::fs::read(path)
-        .and_then(wizc::diagnostics::utf8)
-        .map_err(|error| {
-            format!(
-                "{}: {}",
-                path.display(),
-                wizc::diagnostics::io_reason(&error)
-            )
-        })
+        .and_then(wizexec::io::utf8)
+        .map_err(|error| format!("{}: {}", path.display(), wizexec::io::io_reason(&error)))
         .and_then(|text| SimulationWorld::from_json(&text))
         .map_err(|message| Failure::Message {
             code: "simulation-configuration",
@@ -315,7 +308,7 @@ fn print_results_json(
                 "passed": test.failure.is_none(),
                 "output": test.output,
                 "report": test.failure,
-                "failure_detail": test.failure_detail.as_ref().map(interp::Panic::to_json),
+                "failure_detail": test.failure_detail.as_ref().map(wizexec::interp::Panic::to_json),
                 "seed": seed,
             })
         })
@@ -426,7 +419,7 @@ fn print_indented(text: &str) -> Result<(), WriteFailure> {
     Ok(())
 }
 
-fn print_coverage(report: &wizc::vm::coverage::Report, seed: u64) -> Result<(), WriteFailure> {
+fn print_coverage(report: &wizvm::coverage::Report, seed: u64) -> Result<(), WriteFailure> {
     outln!(
         "coverage: {}/{} instructions; {}/{} branch outcomes",
         report.executed_instructions,
@@ -526,8 +519,8 @@ fn print_matrix(entry: &TestMatrix, units: &[ModuleUnit<'_>]) -> Result<(), Writ
     Ok(())
 }
 
-fn unexercised_sites(report: &wizc::vm::coverage::Report, kind: &str) -> Result<(), WriteFailure> {
-    let wizc::vm::coverage::UnexercisedSites { lines, elsewhere } = report.unexercised_sites(kind);
+fn unexercised_sites(report: &wizvm::coverage::Report, kind: &str) -> Result<(), WriteFailure> {
+    let wizvm::coverage::UnexercisedSites { lines, elsewhere } = report.unexercised_sites(kind);
     if lines.is_empty() && elsewhere == 0 {
         return Ok(());
     }

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/wizbin",
     "crates/wizc",
+    "crates/wizcomp",
     "crates/wizcore",
     "crates/wizexec",
     "crates/wizgen",
@@ -10,6 +11,7 @@ members = [
     "crates/wzi",
     "crates/wizrt",
     "crates/wizrun",
+    "crates/wizvm",
     "crates/wizrt-target-witness",
     "fuzz",
     "fuzz/mutator",
@@ -69,10 +71,12 @@ fn_params_excessive_bools = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.3.0" }
+wizcomp = { path = "crates/wizcomp", version = "0.3.0" }
 wizexec = { path = "crates/wizexec", version = "0.3.0" }
 wizgen = { path = "crates/wizgen", version = "0.3.0" }
 wizir = { path = "crates/wizir", version = "0.3.0" }
 wizrt = { path = "crates/wizrt", version = "0.3.0" }
+wizvm = { path = "crates/wizvm", version = "0.3.0" }
 serde ={ version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }

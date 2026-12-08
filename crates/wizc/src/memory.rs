@@ -1,22 +1,24 @@
 //! `wzi explain-memory`: what the memory engine decided, and where.
 //! Decisions are read back out of the emitted code, never predicted from the source.
 
-pub use crate::interp::heap::{Instructions, RuntimeCounters};
+use wizexec::interp::heap::RuntimeCounters;
 
 use std::fmt::{self, Write as _};
 
 use crate::api::{Location, Session};
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::NameRes;
-use crate::check::world::Builtin;
 use crate::compiler_control::CompilerError;
-use crate::interp::{ExecutionError, ModuleUnit};
-use crate::numeric::FloatKind;
-use crate::span::Span;
-use crate::vm::code::{
+use crate::interp::ModuleUnit;
+use wizexec::interp::ExecutionError;
+use wizir::builtin::Builtin;
+use wizir::code::{
     Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Program,
     Proj, Root, ScalarType,
 };
+use wizir::ids::ExprId;
+use wizir::numeric::FloatKind;
+use wizir::span::Span;
 
 const EMPTY_REPORT: &str = "nothing here owns anything long enough to decide about.\n\n\
                 WIR-M still makes ownership explicit: it borrows read-only arguments,\n\
@@ -260,17 +262,17 @@ impl BodyScan<'_> {
 
 /// Reference-count and reuse events on the calling OS thread since the last reset.
 pub fn runtime_counters() -> RuntimeCounters {
-    crate::interp::heap::counters()
+    wizexec::interp::heap::counters()
 }
 
 /// A fresh counter interval; live objects and reuse pools are unchanged.
 pub fn reset_runtime_counters() {
-    crate::interp::heap::reset_counters();
+    wizexec::interp::heap::reset_counters();
 }
 
 /// Event collection stops; ownership and reclamation continue unchanged.
 pub fn stop_runtime_counters() {
-    crate::interp::heap::stop_counters();
+    wizexec::interp::heap::stop_counters();
 }
 
 /// The engine's decisions, read back out of the compiled program.

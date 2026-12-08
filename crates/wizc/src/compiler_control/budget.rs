@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::diagnostics::{Applicability, Diagnostic, FixIt, Severity, TextEdit};
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::{CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, canonical_sort_work};
 

@@ -6,14 +6,15 @@ use std::process::Command;
 use std::sync::OnceLock;
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::{Allowance, Launch};
-use wizc::execution::{ExecutionProfile, FailureCause};
-use wizc::foreign::native::libraries::host_triple;
-use wizc::foreign::sources::{LockedLibrary, Sources};
-use wizc::interp::RunOutcome;
+use wizc::authority::Allowance;
 use wizc::project;
-use wizc::runtime::ProductionDriver;
 use wizc::vm;
+use wizexec::authority::Launch;
+use wizexec::execution::{ExecutionProfile, FailureCause};
+use wizexec::foreign::native::libraries::host_triple;
+use wizexec::foreign::sources::{LockedLibrary, Sources};
+use wizexec::interp::RunOutcome;
+use wizexec::runtime::ProductionDriver;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/native");
 
@@ -84,7 +85,7 @@ fn locked(library: &str, path: &Path) -> LockedLibrary {
     LockedLibrary {
         library: library.to_string(),
         triple: host_triple(),
-        sha256: wizc::sha256::sha256(&std::fs::read(path).unwrap()),
+        sha256: wizexec::sha256::sha256(&std::fs::read(path).unwrap()),
         path: path.strip_prefix(scratch()).unwrap().to_path_buf(),
     }
 }

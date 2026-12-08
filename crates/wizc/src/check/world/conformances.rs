@@ -11,23 +11,22 @@ use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
 use crate::check::traits::TraitSet;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
-use crate::check::types::{
-    ConformanceId, EnumId, FnId, InterfaceId, ModuleId, Row, StructId, Ty, TypeNames, WithParams,
-};
+use crate::check::types::{ConformanceId, InterfaceId, Row, Ty, TypeNames, WithParams};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
-use crate::numeric::{FloatKind, IntKind};
-use crate::span::Span;
+use wizir::ids::{EnumId, FnId, ModuleId, StructId};
+use wizir::numeric::{FloatKind, IntKind};
+use wizir::span::Span;
 
 use super::materialize;
 use super::overlap::overlaps_with;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
-use super::std_modules;
 use super::{
     FnInfo, ParamSig, TypeDef, World, prepare_bounds_drop, prepare_texts_drop, prepare_ty_drop,
     prepare_ty_vector_drop,
 };
+use wizir::language::std_modules;
 
 /// Its own type parameters are `Param(0..generics)`; inside a requirement `Self` is `Param(generics)`.
 #[derive(Debug)]
@@ -339,7 +338,7 @@ impl World {
         let package_of = |id: ModuleId| {
             self.modules
                 .get(id.0 as usize)
-                .map_or("", |info| crate::package::owner_of(&info.name))
+                .map_or("", |info| wizir::run_world::owner_of(&info.name))
         };
         self.declared_by_program(module) && package_of(module) == package_of(conforming)
     }

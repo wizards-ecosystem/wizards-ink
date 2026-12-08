@@ -37,17 +37,17 @@ fn settings_agree(case: &Case) -> Vec<String> {
         (
             "unoptimized native code",
             &built.program,
-            wizc::native::compile_unoptimized(&built.program),
+            wizgen::compile_unoptimized(&built.program),
         ),
         (
             "native code without frame reuse",
             &unpooled,
-            wizc::native::compile(&unpooled),
+            wizgen::compile(&unpooled),
         ),
         (
             "native code without scalar propagation",
             &unpropagated,
-            wizc::native::compile(&unpropagated),
+            wizgen::compile(&unpropagated),
         ),
     ] {
         runs.push((

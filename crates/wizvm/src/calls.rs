@@ -1,19 +1,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::check::types::BuiltinId;
-use crate::check::world::Builtin;
-use crate::execution::{CallAdmission, CallOwnership};
-use crate::interp::builtins::{Host, RetainMask, WaitKind, scheduling, wait_kind};
-use crate::interp::value::{
+use crate::coverage::{Outcome, Phase};
+use wizexec::execution::{CallAdmission, CallOwnership};
+use wizexec::interp::builtins::{Host, RetainMask, WaitKind, scheduling, wait_kind};
+use wizexec::interp::value::{
     BLOCK_ENUM, BLOCK_STRUCT, Block, Capture, ClosureValue, Heap, Value, cleanup_plan,
     cleanup_values,
 };
-use crate::interp::{Panic, StackEntry};
-use crate::vm::code::{
+use wizexec::interp::{Panic, StackEntry};
+use wizir::builtin::Builtin;
+use wizir::code::{
     BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Reg, Root, Writeback,
 };
-use crate::vm::coverage::{Outcome, Phase};
+use wizir::ids::BuiltinId;
 
 use super::tasks::WaitReason;
 use super::unwind::{Cleanup, CleanupAfter};
@@ -50,7 +50,7 @@ impl Vm<'_> {
         let shield_depth = self.task(self.current).open.len();
         let observations = self.cleanup_observations(
             self.frames[target.frame].observed_anchor,
-            crate::vm::coverage::CleanupMode::Delivery,
+            crate::coverage::CleanupMode::Delivery,
             &leaves,
         );
         self.frames[target.frame].cleanup = Some(Cleanup {
@@ -279,7 +279,7 @@ impl Vm<'_> {
             {
                 collector.observe(
                     anchor,
-                    crate::vm::code::FailureSiteKind::TryPropagation,
+                    wizir::code::FailureSiteKind::TryPropagation,
                     Phase::Signal,
                     Outcome::Failed,
                 );
@@ -400,7 +400,7 @@ impl Vm<'_> {
         args: Vec<Value>,
         retain: &[bool],
         site: Site,
-    ) -> crate::interp::builtins::Outcome {
+    ) -> wizexec::interp::builtins::Outcome {
         #[cfg(not(target_family = "wasm"))]
         if matches!(
             kind,
@@ -545,7 +545,7 @@ impl Vm<'_> {
         dst: Reg,
         writebacks: u32,
         site: Site,
-        outcome: crate::interp::builtins::Outcome,
+        outcome: wizexec::interp::builtins::Outcome,
     ) -> Trap<Option<Value>> {
         let program = self.program;
         let entries = &program.writebacks[writebacks as usize];
@@ -567,7 +567,7 @@ impl Vm<'_> {
                     ) {
                         self.frames[frame].plan = entry.return_plan;
                         primary = Some(failure.panic);
-                        success.owned.push(crate::interp::builtins::OwnedValue {
+                        success.owned.push(wizexec::interp::builtins::OwnedValue {
                             param: entry.param as usize,
                             value: failure.value,
                         });

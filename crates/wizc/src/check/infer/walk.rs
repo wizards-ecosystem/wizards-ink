@@ -12,11 +12,12 @@ mod probes;
 
 pub(super) use expressions::numeric_literal;
 
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::types::Ty;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::transactions::Transaction;
 use super::{CheckResult, Checker};

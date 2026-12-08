@@ -4,7 +4,7 @@ use crate::api::retirement::retire_symbol;
 use crate::api::{Symbol, SymbolKind, module_id};
 use crate::check::CallTarget;
 use crate::check::effects::EffectSet;
-use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
+use crate::check::types::{Ty, TypeNames, WithParams};
 use crate::check::world::{FnInfo, RequirementNames, TypeDef, ValueDef};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -13,6 +13,7 @@ use crate::compiler_control::materialize::{
     reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+use wizir::ids::{EnumId, FnId, ModuleId};
 
 use super::texts::{
     append_and_retire_text, copy_selected_texts, dedup_sorted_texts, retire_string_set,

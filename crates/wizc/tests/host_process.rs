@@ -7,12 +7,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::Launch;
-use wizc::execution::ExecutionProfile;
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{EffectEvent, ProductionDriver, RuntimeDriver, SimulationDriver};
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::{EffectEvent, ProductionDriver, RuntimeDriver, SimulationDriver};
 
 const MODE: &str = "WZ_CHILD";
 
@@ -508,7 +508,7 @@ fn main(caps: Caps) uses io, process {
 
 const WORLD: &str = r#"{"processes":[{"exe":"./emit","stdout":["abcd","efg"],"stderr":["warning"],"code":3,"delayMs":5}]}"#;
 
-fn simulate(world: &str) -> (SimulationDriver, interp::RunOutcome) {
+fn simulate(world: &str) -> (SimulationDriver, wizexec::interp::RunOutcome) {
     let world = SimulationWorld::from_json(world).unwrap();
     let (modules, checked) = checked(EMIT);
     let units = units(&modules);

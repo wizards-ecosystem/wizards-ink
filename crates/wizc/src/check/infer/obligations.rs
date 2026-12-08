@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprKind};
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{
@@ -6,15 +6,16 @@ use crate::check::transaction::retire::{
 };
 use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
 use crate::check::types::materialize::Controlled;
-use crate::check::types::{
-    BuiltinId, EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
-};
-use crate::check::world::{BoundScope, BoundWitness, Entailment, SECRET, TypeLoweringScope, World};
+use crate::check::types::{InterfaceId, Ty, Unifier, WithParams, display_prepaid_in};
+use crate::check::world::{BoundScope, BoundWitness, Entailment, TypeLoweringScope, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_text, copy_text, format_text, text_eq};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::{BuiltinId, EnumId, ModuleId, StructId};
+use wizir::prelude::SECRET;
+use wizir::span::Span;
 
 use super::finalize::retire_ty;
 use super::primitives::push;
@@ -34,7 +35,7 @@ pub(super) struct CallParam {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Demand {
     Discarded,
-    Interpolation(Option<ast::FormatSpec>),
+    Interpolation(Option<wizir::expr::FormatSpec>),
     MapKey,
     SetElement,
     Bound {
@@ -226,7 +227,7 @@ impl Obligations {
         &mut self,
         ty: Ty,
         span: Span,
-        format: Option<ast::FormatSpec>,
+        format: Option<wizir::expr::FormatSpec>,
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
@@ -636,7 +637,7 @@ impl Context<'_> {
     fn interpolation(
         &self,
         ty: &Ty,
-        format: Option<&ast::FormatSpec>,
+        format: Option<&wizir::expr::FormatSpec>,
         span: Span,
         diagnostics: &mut TransferredVec<Diagnostic>,
     ) -> Result<(), CompilerError> {
@@ -1185,7 +1186,7 @@ impl Context<'_> {
     fn check_format(
         &self,
         ty: &Ty,
-        spec: &ast::FormatSpec,
+        spec: &wizir::expr::FormatSpec,
         span: Span,
     ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
         self.budget.work(1)?;
@@ -1202,26 +1203,30 @@ impl Context<'_> {
         let shown = display_prepaid_in(ty, &named, self.budget)?;
         shown.retire_in(self.budget, |shown| {
             let wrong = match spec.kind {
-                Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
-                    if !is_int =>
+                Some(
+                    wizir::expr::FmtKind::HexLower
+                    | wizir::expr::FmtKind::HexUpper
+                    | wizir::expr::FmtKind::Binary,
+                ) if !is_int => format_text(
+                    self.budget,
+                    format_args!("hex and binary formats need an integer: this is {shown}"),
+                )?,
+                Some(wizir::expr::FmtKind::Scientific | wizir::expr::FmtKind::Percent)
+                    if !is_float =>
                 {
                     format_text(
                         self.budget,
-                        format_args!("hex and binary formats need an integer: this is {shown}"),
+                        format_args!("`e` and `%` formats need Float: this is {shown}"),
                     )?
                 }
-                Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) if !is_float => format_text(
-                    self.budget,
-                    format_args!("`e` and `%` formats need Float: this is {shown}"),
-                )?,
                 Some(kind)
                     if spec.comma
                         && matches!(
                             kind,
-                            ast::FmtKind::HexLower
-                                | ast::FmtKind::HexUpper
-                                | ast::FmtKind::Binary
-                                | ast::FmtKind::Scientific
+                            wizir::expr::FmtKind::HexLower
+                                | wizir::expr::FmtKind::HexUpper
+                                | wizir::expr::FmtKind::Binary
+                                | wizir::expr::FmtKind::Scientific
                         ) =>
                 {
                     copy_text(
@@ -1579,7 +1584,7 @@ pub(super) fn widenable<'info>(
     world: &World,
     info: &'info crate::check::world::FnInfo,
 ) -> Option<&'info [String]> {
-    (info.module.0 as usize >= crate::check::world::std_modules()
+    (info.module.0 as usize >= wizir::language::std_modules()
         && !world.is_standard_module(info.module))
     .then_some(info.generic_names.as_slice())
 }

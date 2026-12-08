@@ -1,16 +1,18 @@
+use crate::authority::Allowance;
 use crate::authority::CheckedLaunch;
-use crate::authority::audit::audited;
-use crate::authority::{Allowance, AuditLog, Launch};
 use crate::check::Checked;
 use crate::interp::{ModuleUnit, TestOutcome, TestRun};
+use wizexec::authority::audit::audited;
+use wizexec::authority::{AuditLog, Launch};
 
-use super::fault_matrix::{self, MatrixOptions, MatrixProgram, SimulationWorld, bounds};
-use super::{Vm, compile};
+use super::compile;
+use super::fault_matrix::{self, MatrixProgram, SimulationWorld, bounds};
+use wizvm::matrix::MatrixOptions;
 
 #[derive(Debug)]
 pub struct ObservedTestOutcome {
     pub outcome: TestOutcome,
-    pub coverage: super::coverage::Report,
+    pub coverage: wizvm::coverage::Report,
     pub matrices: Vec<TestMatrix>,
     pub matrix_refusal: Option<fault_matrix::AggregateRefusal>,
     pub matrix_interrupted: Option<fault_matrix::CaseFacts>,
@@ -37,13 +39,13 @@ pub fn run_tests(
     units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
-) -> Result<TestOutcome, crate::interp::ExecutionError> {
+) -> Result<TestOutcome, wizexec::interp::ExecutionError> {
     run_tests_launched(
         checked,
         units,
         seed,
         filter,
-        crate::execution::ExecutionProfile::default(),
+        wizexec::execution::ExecutionProfile::default(),
         &Allowance::default(),
         None,
     )
@@ -62,10 +64,10 @@ pub fn run_tests_launched(
     units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
-    profile: crate::execution::ExecutionProfile,
+    profile: wizexec::execution::ExecutionProfile,
     allowance: &Allowance,
     mut audit: Option<&mut AuditLog>,
-) -> Result<TestOutcome, crate::interp::ExecutionError> {
+) -> Result<TestOutcome, wizexec::interp::ExecutionError> {
     let program = compile(checked, units)?;
     let mut tests = Vec::new();
     for index in crate::interp::selected(checked, filter) {
@@ -73,18 +75,18 @@ pub fn run_tests_launched(
         let mut captured = Vec::new();
         let mut stderr = Vec::new();
         let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
+            wizexec::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
         let launch = Launch::for_test(checked, units, index, allowance);
         begin_block(audit.as_deref_mut(), checked, index, &launch);
         let prepared = audited(&mut driver, audit.as_deref_mut(), |driver| {
-            Vm::new_with_profile(&program, checked, driver, profile).map(|mut vm| {
+            super::machine(&program, checked, driver, profile).map(|mut vm| {
                 vm.call_test_launched(index, &launch)
                     .err()
                     .map(|failure| *failure)
             })
         });
         // A test's output is captured in memory, whose flush cannot fail.
-        let _ = crate::runtime::RuntimeDriver::finish(&mut driver);
+        let _ = wizexec::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = prepared?;
         tests.push(test_run(
@@ -103,7 +105,7 @@ pub fn run_tests_observed_launched(
     units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
-    profile: crate::execution::ExecutionProfile,
+    profile: wizexec::execution::ExecutionProfile,
     matrix: Option<(&SimulationWorld, MatrixOptions)>,
     allowance: &Allowance,
     mut audit: Option<&mut AuditLog>,
@@ -115,18 +117,18 @@ pub fn run_tests_observed_launched(
     // Coverage counts every function, so what no test reaches still shows as unexercised.
     let program = super::compile_every(checked, units).map_err(|error| error.to_string())?;
     let selected = crate::interp::selected(checked, filter);
-    let mut coverage = super::coverage::Collector::new(&program).report(&program, units);
+    let mut coverage = wizvm::coverage::Report::empty(&program, units);
     let mut tests = Vec::new();
     for &index in &selected {
         let name = checked.world.tests[index].name.clone();
         let mut captured = Vec::new();
         let mut stderr = Vec::new();
         let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
+            wizexec::runtime::ProductionDriver::new(Vec::new(), seed, &mut captured, &mut stderr);
         let launch = Launch::for_test(checked, units, index, allowance);
         begin_block(audit.as_deref_mut(), checked, index, &launch);
         let (failure_detail, report) = audited(&mut driver, audit.as_deref_mut(), |driver| {
-            let mut vm = Vm::new_with_profile(&program, checked, driver, profile)
+            let mut vm = super::machine(&program, checked, driver, profile)
                 .map_err(|error| error.to_string())?;
             vm.enable_coverage()?;
             let failure = vm
@@ -135,13 +137,13 @@ pub fn run_tests_observed_launched(
                 .map(|failure| *failure);
             Ok::<_, String>((
                 failure,
-                vm.take_coverage(checked, units)
+                super::take_coverage(&mut vm, checked, units)
                     .map_err(|error| error.to_string())?
                     .expect("enabled coverage"),
             ))
         })?;
         // A test's output is captured in memory, whose flush cannot fail.
-        let _ = crate::runtime::RuntimeDriver::finish(&mut driver);
+        let _ = wizexec::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         coverage.merge(report);
         tests.push(test_run(
@@ -173,8 +175,8 @@ pub fn run_tests_observed_launched(
 fn test_run(
     name: String,
     captured: &[u8],
-    failure_detail: Option<crate::interp::Panic>,
-    locations: &crate::interp::Locations,
+    failure_detail: Option<wizexec::interp::Panic>,
+    locations: &wizir::run_world::Locations,
 ) -> TestRun {
     let failure = failure_detail
         .as_ref()
@@ -190,7 +192,7 @@ fn test_run(
 fn run_matrices(
     subject: MatrixProgram<'_>,
     selected: &[usize],
-    (seed, profile, allowance): (u64, crate::execution::ExecutionProfile, &Allowance),
+    (seed, profile, allowance): (u64, wizexec::execution::ExecutionProfile, &Allowance),
     (world, options): (&SimulationWorld, MatrixOptions),
 ) -> Result<MatrixRuns, String> {
     let mut runs = MatrixRuns::default();

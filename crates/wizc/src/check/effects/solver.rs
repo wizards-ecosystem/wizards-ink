@@ -9,12 +9,12 @@ use crate::check::transaction::retire::{
     self, Retirement, Transferred, TransferredVec, admit, record,
 };
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{FnId, ModuleId};
-use crate::check::world::{self, World};
+use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_next, reserve_vec};
 use crate::diagnostics::Diagnostic;
+use wizir::ids::{FnId, ModuleId};
 
 use super::summary::OrderedSet;
 use super::walker::{Outcome, Position, Walk, WalkInputs};
@@ -466,7 +466,7 @@ fn validate(
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    let end = world::std_modules()
+    let end = wizir::language::std_modules()
         .checked_add(modules.len())
         .ok_or_else(|| budget.overflow_error())?;
     if modules.len() != tables.len() || modules.len() != storage.len() || world.modules.len() != end
@@ -482,7 +482,7 @@ fn validate(
     {
         budget.work(1)?;
         let module = usize::try_from(module.0).map_err(|_| budget.overflow_error())?;
-        if !(world::std_modules()..end).contains(&module) {
+        if !(wizir::language::std_modules()..end).contains(&module) {
             return Err(budget.stop_error(CompilerError::Invalidated));
         }
     }
@@ -888,7 +888,7 @@ fn append_diagnostics(
     if let Err(error) = budget.work(2) {
         return diagnostics.finish_in(budget, Err(error));
     }
-    storage[module.0 as usize - world::std_modules()]
+    storage[module.0 as usize - wizir::language::std_modules()]
         .prepare_diagnostic_batch(
             budget,
             &mut tables_mut(tables, module).diagnostics,

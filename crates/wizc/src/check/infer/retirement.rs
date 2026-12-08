@@ -221,19 +221,19 @@ impl Publication for Ty {
     const ADMISSION_WORK: u64 = 1;
 }
 
-impl Publication for (crate::span::Span, Ty) {
+impl Publication for (wizir::span::Span, Ty) {
     const ADMISSION_WORK: u64 = 2;
 }
 
-impl Publication for (crate::ast::ExprId, Ty) {
+impl Publication for (wizir::ids::ExprId, Ty) {
     const ADMISSION_WORK: u64 = 2;
 }
 
-impl Publication for (crate::ast::PatId, Ty) {
+impl Publication for (wizir::ids::PatId, Ty) {
     const ADMISSION_WORK: u64 = 2;
 }
 
-impl Publication for (crate::ast::ExprId, Vec<Ty>) {
+impl Publication for (wizir::ids::ExprId, Vec<Ty>) {
     const ADMISSION_WORK: u64 = 2;
 }
 

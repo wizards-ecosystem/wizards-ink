@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use cap_std::fs::Dir;
 
 use crate::api::Session;
-use crate::authority::{Allowance, Launch};
-use crate::check::MainAbi;
+use crate::authority::Allowance;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Severity;
-use crate::execution::ExecutionProfile;
-use crate::runtime::ProductionDriver;
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::ProductionDriver;
+use wizir::ids::MainAbi;
 
 use super::super::refuse;
 use super::super::store::{self, Files, Project};

@@ -6,15 +6,15 @@ use std::fmt::Write;
 use crate::api::Session;
 use crate::check::effects::{EffectSet, FnEffects};
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::{
-    ConstId, EnumId, FnId, InterfaceId, ModuleId, Row, StructId, Ty, TypeNames, WithParams, display,
-};
+use crate::check::types::{InterfaceId, Row, Ty, TypeNames, WithParams, display};
 use crate::check::world::{
     BoundWitness, EnumInfo, FnInfo, InterfaceInfo, ParamSig, RequirementInfo, RequirementNames,
-    StructInfo, World, std_modules,
+    StructInfo, World,
 };
 use crate::project::ModuleData;
-use crate::span::Span;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::language::std_modules;
+use wizir::span::Span;
 
 const HEAD: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">

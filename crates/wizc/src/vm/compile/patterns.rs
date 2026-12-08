@@ -1,10 +1,12 @@
-use crate::ast::{self, PatId, Site};
+use crate::ast;
 use crate::check::PatRes;
-use crate::check::types::{EnumId, StructId, Ty};
-use crate::numeric::Exact;
-use crate::vm::code::{
+use crate::check::types::Ty;
+use wizir::code::{
     Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg, Root, local_place,
 };
+use wizir::ids::{EnumId, StructId};
+use wizir::ids::{PatId, Site};
+use wizir::numeric::Exact;
 
 use super::{At, Compiler, moved_or_copied};
 
@@ -115,7 +117,7 @@ impl<'checked> Compiler<'checked> {
             {
                 self.frame_mut()
                     .acquisitions
-                    .push(crate::vm::memory::Acquisition {
+                    .push(wizir::memory::Acquisition {
                         pc,
                         reg,
                         binding: true,

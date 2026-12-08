@@ -1,9 +1,10 @@
-use crate::ast::{PatId, PatKind};
+use crate::ast::PatKind;
 use crate::check::PatRes;
 use crate::check::transaction::retire;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::numeric::Exact;
+use wizir::ids::PatId;
+use wizir::numeric::Exact;
 
 use super::{Constructor, Context, Pattern, PatternId, Segment, Workspace};
 

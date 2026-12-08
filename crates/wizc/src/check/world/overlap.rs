@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::check::infer::TableStorage;
+use crate::check::types::Ty;
 use crate::check::types::materialize::Controlled;
 use crate::check::types::materialize::Producer;
-use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
+use wizir::ids::ModuleId;
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};

@@ -30,7 +30,7 @@ PORTABLE = (
     "crates/wizc/tests/fixtures/embedded/programs/artifact/"
     "compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi"
 )
-PUBLISHED = ("wizrt", "wizir", "wizc", "wizrun", "wzi")
+PUBLISHED = ("wizrt", "wizir", "wizexec", "wizcomp", "wizgen", "wizvm", "wizc", "wizrun", "wzi")
 LICENCE_FILES = ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE")
 WRANGLER = "wrangler@4.129.0"
 
@@ -185,11 +185,23 @@ JOBS: dict[str, tuple[Step, ...]] = {
     "package": (
         ("cargo", "package", "-p", "wizrt", "--locked"),
         ("cargo", "package", "-p", "wizir", "--locked"),
-        ("cargo", "package", "-p", "wizc", "--locked", *patch("wizir", ROOT), *patch("wizrt", ROOT)),
+        ("cargo", "package", "-p", "wizexec", "--locked", *patch("wizir", ROOT)),
+        ("cargo", "package", "-p", "wizcomp", "--locked", *patch("wizir", ROOT), *patch("wizexec", ROOT)),
+        ("cargo", "package", "-p", "wizgen", "--locked", *patch("wizir", ROOT), *patch("wizexec", ROOT)),
+        (
+            "cargo", "package", "-p", "wizvm", "--locked",
+            *patch("wizir", ROOT), *patch("wizexec", ROOT), *patch("wizcomp", ROOT),
+        ),
+        (
+            "cargo", "package", "-p", "wizc", "--locked",
+            *patch("wizir", ROOT), *patch("wizrt", ROOT), *patch("wizexec", ROOT),
+            *patch("wizcomp", ROOT), *patch("wizgen", ROOT), *patch("wizvm", ROOT),
+        ),
         ("cargo", "package", "-p", "wizrun", "--locked", *patch("wizrt", ROOT)),
         (
             "cargo", "package", "-p", "wzi", "--locked",
-            *patch("wizc", ROOT), *patch("wizir", ROOT), *patch("wizrt", ROOT),
+            *patch("wizc", ROOT), *patch("wizir", ROOT), *patch("wizrt", ROOT), *patch("wizexec", ROOT),
+            *patch("wizcomp", ROOT), *patch("wizgen", ROOT), *patch("wizvm", ROOT),
         ),
         licence_texts,
     ),

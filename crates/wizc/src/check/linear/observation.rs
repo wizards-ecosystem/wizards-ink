@@ -3,7 +3,7 @@ use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_next;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::storage::{Ownership, Result};
 use super::{Definition, Walk, analyze_observing, owned_vec};

@@ -1,11 +1,12 @@
-use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::ast::{self, ExprKind, StmtKind};
 use crate::check::ModuleTables;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit};
-use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
+use wizir::ids::ExprId;
+use wizir::ids::ModuleId;
 
 use super::is_published_closure_body;
 use super::storage::{ModuleOutput, Result};
@@ -124,8 +125,8 @@ pub(super) fn allocate_temps(
 pub(super) fn pattern_nodes(
     budget: &dyn Budget,
     ast: &ast::Module,
-    root: ast::PatId,
-) -> Result<Vec<ast::PatId>> {
+    root: wizir::ids::PatId,
+) -> Result<Vec<wizir::ids::PatId>> {
     budget.nodes(1)?;
     let mut found = admit(budget, 1, Vec::new)?;
     let mut found_capacity = 0;

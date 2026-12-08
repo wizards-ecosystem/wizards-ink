@@ -4,22 +4,19 @@ use crate::authority::CheckedLaunch;
 use std::io::Write;
 
 use crate::ast;
-use crate::authority::Launch;
 use crate::check::Checked;
-use crate::check::types::{BuiltinId, ModuleId};
 use crate::check::world::World;
-use crate::execution::ExecutionProfile;
-use crate::span::Span;
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizir::ids::{BuiltinId, ModuleId};
+use wizir::span::Span;
 
 use eval::{Interp, Signal};
-pub(super) use wizexec::interp::heap;
 use wizexec::interp::report::{Locate, entry_args, finished, main_outcome, position, render_with};
-pub use wizexec::interp::{
-    COMPONENT_VM_ONLY, DOMAIN_VM_ONLY, ExecutionError, NATIVE_VM_ONLY, Panic, RunOutcome,
-    StackEntry, VM_ONLY, builtins, value,
+use wizexec::interp::{ExecutionError, Panic, RunOutcome};
+use wizir::run_world::{
+    BuiltinDeclaration, Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld,
 };
-pub(crate) use wizir::run_world::BuiltinDeclaration;
-pub use wizir::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 
 /// One loaded module: name, on-disk path, source, and lowered AST.
 #[derive(Debug)]
@@ -100,7 +97,7 @@ pub fn run_main(
 ) -> Result<(), String> {
     let mut stderr = Vec::new();
     let launch = Launch::unflagged(checked);
-    let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
+    let mut driver = wizexec::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
     let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
     drop(driver);
     production_result(outcome, &stderr)
@@ -120,7 +117,7 @@ pub fn run_main_with_driver(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     launch: &Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
 ) -> RunOutcome {
     run_main_with_profile(checked, units, launch, driver, ExecutionProfile::default())
 }
@@ -129,7 +126,7 @@ pub fn run_main_with_profile(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
     launch: &Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
     profile: ExecutionProfile,
 ) -> RunOutcome {
     if let Err(error) = validate_execution(checked, units) {
@@ -199,7 +196,7 @@ pub(super) fn validate_execution(
         }
     }
     let Some(entry) = (checked.entry.0 as usize)
-        .checked_sub(crate::check::world::std_modules())
+        .checked_sub(wizir::language::std_modules())
         .and_then(|index| expected.get(index))
     else {
         return Err(ExecutionError::InvalidEntry);
@@ -223,7 +220,7 @@ pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
     let world = &checked.world;
     (0..world.tests.len())
         .filter(|&index| {
-            crate::package::owner_of(&world.module(world.tests[index].module).name).is_empty()
+            wizir::run_world::owner_of(&world.module(world.tests[index].module).name).is_empty()
         })
         .filter(|&index| match filter {
             Some(text) => checked.world.tests[index].name.contains(text),
@@ -364,25 +361,11 @@ pub(crate) fn run_fn(info: &crate::check::world::FnInfo) -> RunFn {
     }
 }
 
-pub(crate) fn domain_layout(world: &RunWorld) -> Option<heap::DomainLayout> {
-    let arena = world.domains?.arena;
-    let values = world
-        .structs
-        .get(arena.0 as usize)?
-        .fields
-        .iter()
-        .position(|field| field == "values")?;
-    Some(heap::DomainLayout {
-        arena: arena.0,
-        values,
-    })
-}
-
 fn unit_of<'units>(
     units: &'units [ModuleUnit<'units>],
     module: ModuleId,
 ) -> &'units ModuleUnit<'units> {
-    let index = module.0 as usize - crate::check::world::std_modules();
+    let index = module.0 as usize - wizir::language::std_modules();
     units.get(index).unwrap_or_else(|| {
         panic!(
             "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"

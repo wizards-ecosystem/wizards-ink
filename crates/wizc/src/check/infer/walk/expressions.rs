@@ -1,4 +1,4 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, StrPart, UnOp};
+use crate::ast::{self, ExprKind, StrPart, UnOp};
 use crate::check::infer::obligations::Operator;
 use crate::check::infer::primitives::const_allowed;
 use crate::check::infer::{CheckResult, Checker, MethodSyntax, materialize};
@@ -6,7 +6,9 @@ use crate::check::traits::Trait;
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::reserve_vec;
-use crate::span::Span;
+use wizir::expr::BinOp;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::Walk;
 

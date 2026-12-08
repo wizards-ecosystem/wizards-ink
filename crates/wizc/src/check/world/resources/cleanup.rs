@@ -1,11 +1,13 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Materializer, Producer, finish_owner};
-use crate::check::types::{EnumId, StructId, Ty};
-use crate::check::world::{Close, World};
+use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::Close;
+use wizir::ids::{EnumId, StructId};
 
 pub(in crate::check::world) struct PrepaidSequence<T> {
     pub(in crate::check::world) values: Vec<T>,

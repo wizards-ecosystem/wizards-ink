@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::file::{Entry, Pos, Value};
 use super::refuse;
+use wizir::toml::{Entry, Pos, Value};
 
 #[derive(Clone, Copy)]
 pub(super) struct Codes {

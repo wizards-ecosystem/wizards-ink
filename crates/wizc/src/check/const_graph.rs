@@ -6,7 +6,7 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics::new_edits;
 use crate::compiler_control::materialize::{format_text, reserve_next, reserve_vec};
 use crate::diagnostics::{Applicability, Severity};
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::ModuleTables;
 use super::infer::TableStorage;
@@ -14,8 +14,9 @@ use super::transaction::retire::{
     FixedRetirement, Retirement, add, admit, admit_fixed, prepare_diagnostic,
     push_diagnostic_fixit, scalars,
 };
-use super::types::ConstId;
-use super::world::{World, std_modules};
+use super::world::World;
+use wizir::ids::ConstId;
+use wizir::language::std_modules;
 
 const OWNER_RETIREMENT: u64 = 1;
 const EMPTY_DFS_RETIREMENT: u64 = 5;

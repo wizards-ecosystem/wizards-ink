@@ -1,9 +1,11 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, Site};
+use crate::ast::{self, ExprKind};
 use crate::check::types::Ty;
-use crate::vm::code::{
+use wizir::code::{
     FailureProbePhase, FailureSiteKind, Mode as OperandMode, Numeric, Op, Operand, OwnershipClass,
     Place, Proj, Reg, Root,
 };
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, Site};
 
 use super::{At, Compiler};
 

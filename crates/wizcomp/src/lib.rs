@@ -1,4 +1,4 @@
-//! The component boundary: wasmtime 48 without WASI, instantiated with Wizzy callables and nothing else ([ADR-0196]).
+//! The component boundary: wasmtime without WASI, instantiated with Wizzy callables and nothing else ([ADR-0196]).
 
 pub mod link;
 pub mod resources;
@@ -10,14 +10,15 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use wasmtime::component::{Instance, ResourceAny, Val};
+pub use wasmtime::component::Val;
+use wasmtime::component::{Instance, ResourceAny};
 use wasmtime::{Engine, Store};
 
-use crate::execution::ComponentFault;
-use crate::foreign::declaration::Declaration;
-use crate::foreign::sources::{Digest32, Sources, hex};
-use crate::interp::Panic;
-use crate::interp::value::Value;
+use wizexec::execution::ComponentFault;
+use wizexec::foreign::sources::{Digest32, Sources, hex};
+use wizexec::interp::Panic;
+use wizexec::interp::value::Value;
+use wizir::foreign::declaration::Declaration;
 
 use link::{Driven, Link, Prepared, Serve, drive};
 use resources::Resources;
@@ -130,10 +131,10 @@ impl Components {
             message: format!(
                 "cannot read `{}`: {}",
                 declaration.artifact,
-                crate::diagnostics::io_reason(&error)
+                wizexec::io::io_reason(&error)
             ),
         })?;
-        let found = crate::sha256::sha256(&bytes);
+        let found = wizexec::sha256::sha256(&bytes);
         if found != locked.sha256 {
             return Err(Failure::Artifact {
                 code: "component-digest-mismatch",

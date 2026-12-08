@@ -1,0 +1,27 @@
+[package]
+name = "wizvm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Wizzy's bytecode VM: runs a verified WIR-M program on the wizexec runtime"
+readme = "README.md"
+keywords = ["wizzy", "vm", "interpreter", "runtime"]
+categories = ["compilers"]
+
+[lints]
+workspace = true
+
+[features]
+serde = ["dep:serde", "wizexec/serde"]
+
+[dependencies]
+wizexec.workspace = true
+wizir.workspace = true
+serde = { workspace = true, optional = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+wizcomp.workspace = true

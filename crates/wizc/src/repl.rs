@@ -8,10 +8,7 @@ use std::io::Write;
 
 use crate::RootDatabase;
 use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
-use crate::authority::{
-    Allowance, AllowanceError, AuditDriver, AuditLog, AuditReport, Launch, Withheld,
-};
-use crate::check::types::FnId;
+use crate::authority::{Allowance, AllowanceError, AuditReport, Withheld};
 use crate::check::world::ValueDef;
 use crate::check::{Binding, Checked, PreparedTemporaryChecked};
 use crate::compiler_control::budget::Budget;
@@ -22,13 +19,18 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest, CompilerUsage};
 use crate::db::SourceFile;
 use crate::diagnostics::{Diagnostic, Severity, TextEdit};
-use crate::execution::ExecutionProfile;
-use crate::interp::{ExecutionError, ModuleUnit, Panic, render_panic};
+use crate::interp::{ModuleUnit, render_panic};
 use crate::project::{self, ModuleData};
-use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind};
-use crate::vm::code::Body as CompiledBody;
-use crate::vm::{self, Program, exec::MainState};
+use crate::vm;
+use wizexec::authority::{AuditDriver, AuditLog, Launch};
+use wizexec::execution::ExecutionProfile;
+use wizexec::interp::{ExecutionError, Panic};
+use wizir::code::Body as CompiledBody;
+use wizir::code::Program;
+use wizir::ids::FnId;
+use wizir::span::Span;
+use wizvm::MainState;
 
 /// One accumulating program, plus the machine state its statements have built.
 pub struct Repl {
@@ -583,7 +585,7 @@ impl Repl {
         audit: Option<&mut AuditLog>,
     ) -> Result<Result<MainState, Box<Panic>>, ExecutionError> {
         let (mut stdout, mut stderr) = (transcript, transcript);
-        let mut driver = crate::runtime::ProductionDriver::new(
+        let mut driver = wizexec::runtime::ProductionDriver::new(
             vec!["repl".to_string()],
             self.seed,
             &mut stdout,
@@ -591,19 +593,19 @@ impl Repl {
         );
         // Hydration gives the entry its own runtime cells: a failed one leaves the session as it was.
         let mut audited;
-        let observed: &mut dyn crate::runtime::RuntimeDriver = match audit {
+        let observed: &mut dyn wizexec::runtime::RuntimeDriver = match audit {
             Some(log) => {
                 audited = AuditDriver::new(&mut driver, log);
                 &mut audited
             }
             None => &mut driver,
         };
-        let outcome = match vm::Vm::new_with_profile(program, checked, observed, self.profile) {
-            Ok(mut machine) => Ok(machine.resume_main(checked, from, &self.state)),
+        let outcome = match vm::machine(program, checked, observed, self.profile) {
+            Ok(mut machine) => Ok(vm::resume_main(&mut machine, checked, from, &self.state)),
             Err(error) => Err(error),
         };
         // The transcript is in memory, whose flush cannot fail.
-        let _ = crate::runtime::RuntimeDriver::finish(&mut driver);
+        let _ = wizexec::runtime::RuntimeDriver::finish(&mut driver);
         outcome
     }
 
@@ -835,9 +837,9 @@ impl Write for &Transcript {
 
 #[derive(Debug)]
 struct RetainedClosureDeclaration {
-    site: (crate::check::types::ModuleId, crate::ast::ClosureId),
-    params: Vec<crate::vm::code::ParamDecl>,
-    captures: Vec<crate::vm::code::CaptureDecl>,
+    site: (wizir::ids::ModuleId, wizir::ids::ClosureId),
+    params: Vec<wizir::code::ParamDecl>,
+    captures: Vec<wizir::code::CaptureDecl>,
 }
 
 /// Why an entry was refused: the code the session decides on, and the prose a person reads.
@@ -1775,7 +1777,7 @@ fn refuse_changed_declarations(
 
 fn retained_declaration(
     meter: &(impl Budget + ?Sized),
-    site: (crate::check::types::ModuleId, crate::ast::ClosureId),
+    site: (wizir::ids::ModuleId, wizir::ids::ClosureId),
     body: &CompiledBody,
 ) -> Result<RetainedClosureDeclaration, CompilerError> {
     meter.nodes(3)?;

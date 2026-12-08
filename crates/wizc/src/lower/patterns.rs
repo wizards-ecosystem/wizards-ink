@@ -1,13 +1,14 @@
 use NodeKind as N;
 use TokenKind as T;
 
-use crate::ast::{PatArg, PatArgs, PatId, PatKind};
+use crate::ast::{PatArg, PatArgs, PatKind};
 use crate::compiler_control::CompilerError;
-use crate::numeric::Exact;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
+use wizir::ids::PatId;
+use wizir::numeric::Exact;
+use wizir::span::Span;
 
 use super::Lowerer;
 use super::build::{collect, push};

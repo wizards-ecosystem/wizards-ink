@@ -100,6 +100,9 @@ The owner confirmed items 1 and 5 as written on 2026-12-07.
    Amended 2026-12-07: `wizexec` has an optional `serde` feature (serde and serde_json, for reports,
    replay and driver scripts) that `wizc` enables and no executable links; its default build stays
    inside this budget.
+   Amended 2026-12-07: `wizvm` has the same optional `serde` feature for its coverage and fault-matrix
+   reports. Until the VM reaches components through an interface in `wizexec`, `wizvm` depends on
+   `wizcomp` off `wasm32`, the one edge outside its budget.
 7. **One CPU baseline per target.** It is the one rustc assumes by default: x86-64 with SSE2 and nothing
    later, and AArch64 Armv8.0-A. Cranelift's flags name it; no build detects the host's CPU.
 8. **Launch authority.** An executable's launch is computed at build by the Rust substrate from the

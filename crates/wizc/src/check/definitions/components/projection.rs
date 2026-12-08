@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
-use crate::ast::{ExprId, PatId};
 use crate::check::definitions::identity::{DefinitionKeys, Identity, Kind};
 use crate::check::definitions::outline::Catalog;
 use crate::check::definitions::rebind::{
@@ -10,12 +9,15 @@ use crate::check::definitions::rebind::{
     SpanBinding, insert_binding,
 };
 use crate::check::transaction::retire::{self, Retirement};
-use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, StructId};
-use crate::check::world::{World, std_modules};
+use crate::check::types::{ConformanceId, InterfaceId};
+use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_set, reserve_vec};
-use crate::span::Span;
+use wizir::ids::{ConstId, EnumId, FnId, StructId};
+use wizir::ids::{ExprId, PatId};
+use wizir::language::std_modules;
+use wizir::span::Span;
 
 use super::{CoordinateData, Coordinates, Node};
 

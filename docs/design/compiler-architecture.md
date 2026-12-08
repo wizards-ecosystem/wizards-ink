@@ -41,9 +41,14 @@ the program and its tables, the memory passes, the verifier, the image codec, `R
 verified without the compiler. The runtime the engines share (values, the heap, the builtins,
 the host drivers, launch data and its audit, native libraries, and the state and helpers native code
 runs on) is `crates/wizexec`, which depends on `wizir` and the host crates, and serializes only under
-its optional `serde` feature. The Cranelift lowering is `crates/wizgen`, which depends on `wizir`,
-`wizexec` and Cranelift; the compiled program it returns owns its code. The start of every
-executable is `crates/wizbin`, on `wizir` and `wizexec` alone. This page says
+its optional `serde` feature. The VM, its coverage collector and the fault matrix's step control
+are `crates/wizvm`, which depends on `wizir`, `wizexec` and, off `wasm32`, the component runtime
+`crates/wizcomp` (`wizir`, `wizexec`, wasmtime); a decoded image runs on it with no compiler linked. The
+Cranelift lowering is `crates/wizgen`, which depends on `wizir`, `wizexec` and Cranelift; the compiled
+program it returns owns its code. The start of every executable is `crates/wizbin`, on `wizir` and
+`wizexec` alone. `crates/wizc` is the frontend: syntax, checking, lowering to WIR-M, monomorphization,
+launch authorization, and the checked entry points over `wizvm::Vm::start`.
+`scripts/os_handoff_gate.py` holds each crate to its dependency budget. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
 and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).
@@ -317,12 +322,12 @@ assumptions
 
 ### Wasm components run; Wasm is not emitted
 
-A `component` declaration runs a Wasm component under wasmtime 48 without WASI
+A `component` declaration runs a Wasm component under wasmtime without WASI
 ([ADR-0196](../decisions/0196-a-component-is-instantiated-with-wizzy-callables-and-nothing-else.md)),
 and nothing in the toolchain emits Wasm. The declaration is lowered, beside the codecs, into
 ordinary Wizzy items that call three primitives (`component_instantiate`, `component_call`,
 `component_close`), so linearity, effects and dot calls are the checker's. The VM runs a
-primitive in `vm/exec/component.rs`: `foreign/component/values.rs` converts the values,
+primitive in `wizvm`'s `component.rs`: `wizcomp`'s `values.rs` converts the values,
 `world.rs` checks the artifact against the declaration (imports, exports, the asynchronous
 canonical ABI), and `link.rs` runs the guest on a scoped thread of its own while the
 program's thread answers each import by entering the handed callable through the dirty

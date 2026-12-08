@@ -1,17 +1,18 @@
 //! Which task handles outlive the scope that started their task.
 //! Every value carries a region: the depth of the innermost scope whose tasks it may hold.
 
-use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
+use crate::ast::{self, Block, ExprKind, PatKind, StmtKind};
 use crate::check::traits::{self, Trait};
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
-use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::check::{ArgSource, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ModuleId;
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::Pending;
 

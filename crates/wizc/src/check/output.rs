@@ -6,7 +6,7 @@ use crate::compiler_control::materialize::{Prepaid, RetirementPermit, copy_text,
 use crate::compiler_control::{CompilerError, CompilerRequest, LOGICAL_SLOT_BYTES};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::project::ModuleData;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::const_graph::ConstGraph;
 use super::effects::EffectAnalysis;
@@ -17,9 +17,11 @@ use super::transaction::retire::{
     prepare_diagnostic, prepare_transfer, prepare_transfer_with, record, remap,
 };
 use super::types::materialize::Controlled;
-use super::types::{FnId, ModuleId, PrepaidTy, Ty};
+use super::types::{PrepaidTy, Ty};
 use super::world::World;
-use super::{AstIdentity, Checked, ExecutionModule, MainAbi, MainEntry, ModuleTables, replacement};
+use super::{AstIdentity, Checked, ExecutionModule, ModuleTables, replacement};
+use wizir::ids::{FnId, ModuleId};
+use wizir::ids::{MainAbi, MainEntry};
 
 const MODULE_TABLE_RETIREMENT_WORK: u64 = 29;
 const EXECUTION_MODULE_RETIREMENT_WORK: u64 = 8;

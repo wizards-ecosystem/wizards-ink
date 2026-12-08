@@ -1,14 +1,16 @@
 use std::rc::Rc;
 
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprKind};
 use crate::check::infer::primitives::named;
 use crate::check::infer::{CheckResult, Checker, materialize};
-use crate::check::types::{EnumId, StructId, Ty};
+use crate::check::types::Ty;
 use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::materialize::{
     append_format, append_text, copy_text, format_text, reserve_next,
 };
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::{EnumId, StructId};
+use wizir::span::Span;
 
 use super::direct::DirectCall;
 use super::{Walk, calls};

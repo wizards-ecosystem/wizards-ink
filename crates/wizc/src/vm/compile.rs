@@ -16,20 +16,23 @@ mod walk;
 
 use std::collections::HashMap;
 
-use crate::ast::{self, ExprId, ExprKind, PatId, Site};
+use crate::ast::{self, ExprKind};
 use crate::check::traits::TraitSet;
-use crate::check::types::{BuiltinId, ConstId, FnId, ModuleId, Ty};
-use crate::check::world::Close;
+use crate::check::types::Ty;
 use crate::check::{Checked, ModuleTables, NameRes};
-use crate::interp::{ExecutionError, ModuleUnit};
+use crate::interp::ModuleUnit;
 use crate::mono::Unit;
-use crate::numeric::{IntKind, NumKind, NumOp};
-use crate::span::Span;
-use crate::vm::code::{
+use wizexec::interp::ExecutionError;
+use wizir::code::{
     BodyId, BuiltinDeclaration, CaptureDecl, CleanupDrop, CleanupPlan, FailureMetadata,
     Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program, Proj, Reg, Rep,
     Root, ScalarType, Type,
 };
+use wizir::ids::Close;
+use wizir::ids::{BuiltinId, ConstId, FnId, ModuleId};
+use wizir::ids::{ExprId, PatId, Site};
+use wizir::numeric::{IntKind, NumKind, NumOp};
+use wizir::span::Span;
 
 struct LoopContext {
     /// Open scopes when the loop started, which `break` closes down to.
@@ -79,7 +82,7 @@ struct FrameBuilder {
 
     unwind: Vec<u32>,
     site_plans: HashMap<Site, u32>,
-    acquisitions: Vec<crate::vm::memory::Acquisition>,
+    acquisitions: Vec<wizir::memory::Acquisition>,
     result_contexts: HashMap<Reg, u32>,
     /// Temporaries being evaluated whose value may reach a channel, so an unwind releases them
     /// in its sequence ([ADR-0209]).
@@ -135,7 +138,7 @@ struct Compiler<'checked> {
     closures: HashMap<(u32, u32, Option<Unit>), BodyId>,
     defaults: HashMap<(u32, u32, Option<Unit>), BodyId>,
     /// How many closure bodies each closure site has so far.
-    closure_instances: HashMap<(u32, crate::ast::ClosureId), u32>,
+    closure_instances: HashMap<(u32, wizir::ids::ClosureId), u32>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
     /// Each checked function and constant something reached, to its id in the program.
     functions: HashMap<FnId, FnId>,
@@ -180,7 +183,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
-        self.units[module.0 as usize - crate::check::world::std_modules()].ast
+        self.units[module.0 as usize - wizir::language::std_modules()].ast
     }
 
     fn at(&self, site: Site) -> At {
@@ -595,17 +598,17 @@ fn compile_validated(
     }
     validate_enum_variant_arities(checked, &program)?;
     wizir::types::settle(&mut program);
-    crate::vm::verify::verify(&program)?;
-    crate::vm::memory::optimize(&mut program);
+    wizir::verify::verify(&program)?;
+    wizir::memory::optimize(&mut program);
     if build != Build::Unpropagated {
-        crate::vm::memory::propagate(&mut program);
+        wizir::memory::propagate(&mut program);
     }
     wizir::types::settle(&mut program);
     validate_enum_variant_arities(checked, &program)?;
-    let image = crate::vm::image::encode(&program)
-        .map_err(|error| ExecutionError::Image(error.to_string()))?;
-    let mut program = crate::vm::image::decode(&image).map_err(|error| match error {
-        crate::vm::image::ImageError::Unverified(error) => error.into(),
+    let image =
+        wizir::image::encode(&program).map_err(|error| ExecutionError::Image(error.to_string()))?;
+    let mut program = wizir::image::decode(&image).map_err(|error| match error {
+        wizir::image::ImageError::Unverified(error) => error.into(),
         error => ExecutionError::Image(error.to_string()),
     })?;
     program.checked_identity = Some(std::sync::Arc::clone(checked.execution_identity()));
@@ -672,7 +675,7 @@ fn lower(
         compiler.program.world.index_sites(),
         "the checker gives every function its own site"
     );
-    crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
+    wizir::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
     compiler.program.complete_failure_metadata();
     Ok(compiler.program)
 }
@@ -759,15 +762,15 @@ fn new_compiler<'checked>(
 pub(super) fn source_locations(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-) -> crate::interp::Locations {
+) -> wizir::run_world::Locations {
     crate::interp::locations(
         units,
-        checked.entry.0 as usize - crate::check::world::std_modules(),
+        checked.entry.0 as usize - wizir::language::std_modules(),
     )
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::ComponentSite> {
+pub(super) fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<wizir::code::ComponentSite> {
     let mut sites = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         for (item, def) in unit.ast.items.iter().enumerate() {
@@ -775,10 +778,8 @@ pub(super) fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::Comp
                 continue;
             };
             if let Some(declaration) = crate::foreign::declaration::read(def, unit.ast) {
-                sites.push(super::code::ComponentSite {
-                    module: crate::check::types::ModuleId(
-                        (index + crate::check::world::std_modules()) as u32,
-                    ),
+                sites.push(wizir::code::ComponentSite {
+                    module: wizir::ids::ModuleId((index + wizir::language::std_modules()) as u32),
                     item: item as u32,
                     declaration: std::sync::Arc::new(declaration),
                 });
@@ -789,7 +790,7 @@ pub(super) fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::Comp
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::BindingSite> {
+pub(super) fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<wizir::code::BindingSite> {
     let mut sites = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         for (item, def) in unit.ast.items.iter().enumerate() {
@@ -797,10 +798,8 @@ pub(super) fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::Bindin
                 continue;
             };
             if let Some(binding) = crate::foreign::binding::read(def, unit.ast) {
-                sites.push(super::code::BindingSite {
-                    module: crate::check::types::ModuleId(
-                        (index + crate::check::world::std_modules()) as u32,
-                    ),
+                sites.push(wizir::code::BindingSite {
+                    module: wizir::ids::ModuleId((index + wizir::language::std_modules()) as u32),
                     item: item as u32,
                     binding: std::sync::Arc::new(binding),
                 });

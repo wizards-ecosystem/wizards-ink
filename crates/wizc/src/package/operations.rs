@@ -3,8 +3,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::foreign::sources::{LockedComponent, LockedLibrary, Sources};
 use crate::level::Level;
+use wizexec::foreign::sources::{LockedComponent, LockedLibrary, Sources};
 
 use super::activation::{self, Graph, Reach};
 use super::assess::assess;
@@ -22,12 +22,12 @@ use super::schema::{
 };
 use super::store::{self, Files, Project};
 use super::{LOCK_FILE, PACKAGE_FILE, parse_doc, refuse};
-use crate::sha256::sha256_hex;
+use wizexec::sha256::sha256_hex;
 
 pub(super) use super::schema::TOOLCHAIN;
 
 fn read_text(project: &Project, name: &str) -> Result<Option<String>, CompilerError> {
-    match project.dir.read(name).and_then(crate::diagnostics::utf8) {
+    match project.dir.read(name).and_then(wizexec::io::utf8) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(store::unreadable_package(&project.root.join(name), &error)),

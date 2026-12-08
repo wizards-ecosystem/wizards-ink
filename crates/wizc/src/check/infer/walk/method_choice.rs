@@ -1,4 +1,3 @@
-use crate::ast::ExprId;
 use crate::check::CallTarget;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{CheckResult, Checker, MethodReceiver, MethodSyntax, materialize};
@@ -6,7 +5,8 @@ use crate::check::types::Ty;
 use crate::compiler_control::diagnostics::{new_edits, push_edit, push_fixit};
 use crate::compiler_control::materialize::{append_format, append_text, copy_text};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::methods::{Method, MethodInput};
 use super::{Walk, calls};

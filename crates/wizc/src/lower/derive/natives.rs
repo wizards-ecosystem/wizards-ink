@@ -1,12 +1,15 @@
 //! The wrappers of every `binding` declaration, as tree nodes: each function is one guarded primitive call and the mapping of its result ([ADR-0195], [ADR-0229]).
 
 use crate::ast::{
-    BinOp, ExprId, ForeignCall, ForeignDef, ForeignKind, ForeignMember, Item, Module, Param, Stmt,
-    TypeId, TypeRefKind, UsesClause,
+    ForeignCall, ForeignDef, ForeignKind, ForeignMember, Item, Module, Param, Stmt, TypeId,
+    TypeRefKind, UsesClause,
 };
 use crate::compiler_control::CompilerError;
-use crate::foreign::binding::{self, Binding, Function as Contract, Returns};
+use crate::foreign::binding;
 use crate::foreign::contract::{Spliced, SplicedMember, param_name};
+use wizir::expr::BinOp;
+use wizir::foreign::binding::{Binding, Function as Contract, Returns};
+use wizir::ids::ExprId;
 
 use super::tree::{Function, Tree};
 

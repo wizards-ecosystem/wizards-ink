@@ -1,11 +1,11 @@
 //! The image seeds of the `wirm_image` fuzz target, which `examples/image_seeds.rs` writes.
 
-use crate::check::MainAbi;
-use crate::check::world::Close;
 use crate::project;
-use crate::vm::code::{Body, Callee, Op, Reg};
+use wizir::code::{Body, Callee, Op, Reg};
+use wizir::ids::Close;
+use wizir::ids::MainAbi;
 
-use super::Program;
+use wizir::code::Program;
 
 /// A one-module program from source, compiled as `wzi run` compiles it; panics on source that does not check.
 pub fn compile_source(source: &str) -> Program {
@@ -119,7 +119,7 @@ pub fn malformed_image_seeds() -> Vec<(&'static str, Vec<u8>, Option<&'static st
             wizir::types::settle(&mut program);
             (
                 name,
-                crate::vm::image::encode(&program).expect("a changed program still encodes"),
+                wizir::image::encode(&program).expect("a changed program still encodes"),
                 trap,
             )
         })
@@ -209,7 +209,7 @@ fn policy_as(program: &mut Program, policy: Policy) {
             .iter()
             .position(|body| &*body.name == "five")
             .expect("the seed program has the shape its change reads");
-        let five = crate::check::types::FnId(
+        let five = wizir::ids::FnId(
             program
                 .fns
                 .iter()

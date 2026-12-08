@@ -1,11 +1,10 @@
 //! The items the compiler builds after a module's written ones ([ADR-0229]): the wrappers of its components and
 //! bindings, then the JSON codec of every struct and enum of a module that imports `std.json` ([ADR-0161]).
 
-use crate::ast::{
-    EnumDef, ExprId, Generated, GenericParam, Item, Module, Name, Stmt, StructDef, TypeId,
-};
+use crate::ast::{EnumDef, Generated, GenericParam, Item, Module, Name, Stmt, StructDef, TypeId};
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
+use wizir::ids::ExprId;
 
 use super::Lowerer;
 use super::build::push;

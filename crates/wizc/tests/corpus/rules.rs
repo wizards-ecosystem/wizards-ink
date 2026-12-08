@@ -150,7 +150,7 @@ pub(super) fn rules_written(module: &ast::Module) -> BTreeSet<Rule> {
         .exprs
         .iter()
         .enumerate()
-        .filter(|(at, _)| !module.is_generated_expr(ast::ExprId(*at as u32)))
+        .filter(|(at, _)| !module.is_generated_expr(wizir::ids::ExprId(*at as u32)))
         .map(|(_, expr)| expr)
     {
         rules.extend(expr_rules(&expr.kind));
@@ -186,7 +186,7 @@ pub(super) fn rules_written(module: &ast::Module) -> BTreeSet<Rule> {
         .pats
         .iter()
         .enumerate()
-        .filter(|(at, _)| !module.is_generated_pat(ast::PatId(*at as u32)))
+        .filter(|(at, _)| !module.is_generated_pat(wizir::ids::PatId(*at as u32)))
         .map(|(_, pat)| pat)
     {
         rules.extend(pat_rules(&pat.kind));

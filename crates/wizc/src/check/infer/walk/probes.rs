@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::CallTarget;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::transactions::PreparedTransaction;
@@ -12,7 +12,8 @@ use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::{Walk, calls};
 

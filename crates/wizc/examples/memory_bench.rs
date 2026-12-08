@@ -10,7 +10,7 @@ use wizc::interp::ModuleUnit;
 #[cfg(not(target_family = "wasm"))]
 use wizc::project;
 #[cfg(not(target_family = "wasm"))]
-use wizc::runtime::ProductionDriver;
+use wizexec::runtime::ProductionDriver;
 
 #[cfg(not(target_family = "wasm"))]
 #[derive(serde::Serialize)]
@@ -19,7 +19,7 @@ struct Report {
     elapsed_ns: u128,
     iterations: u64,
     output: String,
-    counters: wizc::memory::RuntimeCounters,
+    counters: wizexec::interp::heap::RuntimeCounters,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
     }
     let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|module| module.unit()).collect();
     let program = wizc::vm::compile(&session.checked, &units).map_err(|error| error.to_string())?;
-    let native = wizc::native::compile(&program)?;
+    let native = wizgen::compile(&program)?;
     if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {
         dump_bodies(&program, &native);
     }
@@ -50,7 +50,7 @@ fn main() -> Result<(), String> {
     let main_body = program
         .fn_body(main)
         .ok_or_else(|| "benchmark main has no compiled body".to_string())?;
-    wizc::native::require_native_hot_paths(&native, &program, main_body)
+    wizgen::require_native_hot_paths(&native, &program, main_body)
         .map_err(|error| format!("benchmark hot path is not fully native: {error}"))?;
 
     run(&program, &native, &session, main)?;
@@ -92,12 +92,12 @@ fn main() -> Result<(), String> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn dump_bodies(program: &wizc::vm::Program, native: &wizc::native::NativeProgram) {
+fn dump_bodies(program: &wizir::code::Program, native: &wizexec::native::CompiledProgram) {
     for (body_id, body) in program.bodies().iter().enumerate() {
         eprintln!(
             "body {body_id} {} native={}",
             body.name,
-            native.supports(wizc::vm::code::BodyId(body_id as u32))
+            native.supports(wizir::code::BodyId(body_id as u32))
         );
         eprintln!("register representations: {:?}", body.typing.reps);
         for (pc, op) in body.code.iter().enumerate() {
@@ -108,17 +108,23 @@ fn dump_bodies(program: &wizc::vm::Program, native: &wizc::native::NativeProgram
 
 #[cfg(not(target_family = "wasm"))]
 fn run(
-    program: &wizc::vm::Program,
-    native: &wizc::native::NativeProgram,
+    program: &wizir::code::Program,
+    native: &wizexec::native::CompiledProgram,
     session: &Session,
-    main: wizc::check::types::FnId,
+    main: wizir::ids::FnId,
 ) -> Result<String, String> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
     let result = {
-        let mut vm = wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native)
-            .map_err(|error| error.to_string())?;
+        let mut vm = wizc::vm::native_machine(
+            program,
+            &session.checked,
+            &mut driver,
+            native,
+            wizexec::execution::ExecutionProfile::default(),
+        )
+        .map_err(|error| error.to_string())?;
         vm.call_named_fn(main)
     };
     if result.is_err() {

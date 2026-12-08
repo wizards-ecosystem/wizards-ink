@@ -1,10 +1,11 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprKind};
 use crate::check::infer::{CheckResult, Checker, Resolved, materialize};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::check::{CallRes, CallTarget, NameRes};
 use crate::compiler_control::materialize::{copy_text, format_text};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::{Walk, calls};
 

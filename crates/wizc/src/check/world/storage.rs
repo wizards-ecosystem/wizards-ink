@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::check::types::materialize::{Materializer, Producer};
 
-use super::{EnumId, FnId, FunctionSet, InterfaceId, ModuleId, TypeDef, ValueDef, ast};
+use super::{EnumId, FnId, FunctionSet, InterfaceId, ModuleId, TypeDef, ValueDef};
 
 #[derive(Default)]
 pub(super) struct WorldStorage {
@@ -156,8 +156,8 @@ impl SiteStorage {
     pub(super) fn prepare<M: Producer>(
         &self,
         meter: &M,
-        sites: &mut HashMap<(ModuleId, ast::ItemId), FnId>,
-        staged: &[((ModuleId, ast::ItemId), FnId)],
+        sites: &mut HashMap<(ModuleId, wizir::ids::ItemId), FnId>,
+        staged: &[((ModuleId, wizir::ids::ItemId), FnId)],
     ) -> Result<Self, M::Error> {
         let mut prepared = *self;
         let required = meter.add(sites.len(), staged.len())?;
@@ -168,8 +168,8 @@ impl SiteStorage {
         for (key, _) in staged {
             meter.work(1)?;
             let key_work = match key.1 {
-                ast::ItemId::Main => 5,
-                ast::ItemId::Item(_) => 9,
+                wizir::ids::ItemId::Main => 5,
+                wizir::ids::ItemId::Item(_) => 9,
             };
             meter.work(key_work + 1)?;
             assert!(!sites.contains_key(key), "a new function site");
@@ -177,8 +177,8 @@ impl SiteStorage {
             prepared.key_work = meter.add(prepared.key_work, key_work)?;
             meter.work(key_work + 2)?;
             let retirement = match key.1 {
-                ast::ItemId::Main => 5,
-                ast::ItemId::Item(_) => 6,
+                wizir::ids::ItemId::Main => 5,
+                wizir::ids::ItemId::Item(_) => 6,
             };
             meter.prepay_retirement(retirement)?;
         }
@@ -188,8 +188,8 @@ impl SiteStorage {
 
     pub(super) fn commit(
         &mut self,
-        sites: &mut HashMap<(ModuleId, ast::ItemId), FnId>,
-        staged: &mut Vec<((ModuleId, ast::ItemId), FnId)>,
+        sites: &mut HashMap<(ModuleId, wizir::ids::ItemId), FnId>,
+        staged: &mut Vec<((ModuleId, wizir::ids::ItemId), FnId)>,
         prepared: Self,
     ) {
         for (key, id) in staged.drain(..) {
@@ -200,13 +200,13 @@ impl SiteStorage {
 
     pub(super) fn prepare_drop<M: Materializer>(
         meter: &M,
-        sites: &HashMap<(ModuleId, ast::ItemId), FnId>,
+        sites: &HashMap<(ModuleId, wizir::ids::ItemId), FnId>,
     ) -> Result<(), M::Error> {
         meter.work(1)?;
         for (_, site) in sites.keys() {
             meter.work(match site {
-                ast::ItemId::Main => 5,
-                ast::ItemId::Item(_) => 6,
+                wizir::ids::ItemId::Main => 5,
+                wizir::ids::ItemId::Item(_) => 6,
             })?;
         }
         meter.poll()

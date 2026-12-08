@@ -4,12 +4,13 @@ pub(super) use bindings::Bindings;
 
 use std::collections::HashSet;
 
-use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::ast::{self, ExprKind};
 use crate::check::definitions::LookupRecorder;
-use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{copy_text, reserve_set};
+use wizir::ids::ModuleId;
+use wizir::ids::{ExprId, PatId};
 
 use super::primitives::push_node;
 use super::{CheckResult, Declared};

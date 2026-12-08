@@ -1,12 +1,14 @@
 //! The `large-send` lint ([ADR-0132]) on channel sends that may copy an unbounded value.
 
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::traits::Trait;
 use crate::check::transaction::retire;
 use crate::check::types::{Ty, with_display_in};
-use crate::check::world::{Builtin, Reach};
+use crate::check::world::Reach;
 use crate::check::{ArgSource, CallTarget};
 use crate::diagnostics::Severity;
+use wizir::builtin::Builtin;
+use wizir::ids::ExprId;
 
 use super::Walk;
 use super::delegation::Crossing;

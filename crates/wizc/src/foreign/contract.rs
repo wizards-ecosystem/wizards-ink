@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
+use wizir::foreign::MAX_ARGUMENTS;
 
 use wizir::language::{ForeignClass, foreign};
 
@@ -10,30 +11,9 @@ use crate::ast::{
 use crate::check::world::{BuiltinType, builtin_type, reserved_type_names};
 use crate::diagnostics::Diagnostic;
 use crate::level::Level;
-use crate::span::Span;
 use crate::syntax::word::{Suffix, Word};
-
-/// Why a boundary is outside what the compiler can call through, from ADR-0195 and ADR-0196.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Reason {
-    Shape,
-    AggregateByValue,
-    CallbackContext,
-    AsyncCanonicalAbi,
-    ImportKind,
-}
-
-impl Reason {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Shape => "shape",
-            Self::AggregateByValue => "aggregate-by-value",
-            Self::CallbackContext => "callback-context",
-            Self::AsyncCanonicalAbi => "async-canonical-abi",
-            Self::ImportKind => "import-kind",
-        }
-    }
-}
+use wizir::foreign::Reason;
+use wizir::span::Span;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding {
@@ -64,7 +44,6 @@ impl Finding {
     }
 }
 
-pub use wizir::foreign::MAX_ARGUMENTS;
 pub const MAX_FLOATS: usize = 2;
 
 pub fn validate(def: &ForeignDef, module: &Module) -> Vec<Finding> {

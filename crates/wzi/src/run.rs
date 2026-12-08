@@ -2,9 +2,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::audit::{Mode, audited};
-use wizc::authority::{AuditLog, Launch};
-use wizc::interp::RunOutcome;
+use wizexec::authority::audit::{Mode, audited};
+use wizexec::authority::{AuditLog, Launch};
+use wizexec::interp::RunOutcome;
 
 use super::console::{self, WriteFailure, eout, eoutln, outln};
 use super::{
@@ -39,7 +39,7 @@ pub(super) fn run(
         Err(error) => return fail(Format::Human, error),
     };
     // Every run has a seed ([ADR-0030]).
-    let seed = seed.unwrap_or_else(wizc::runtime::fresh_seed);
+    let seed = seed.unwrap_or_else(wizexec::runtime::fresh_seed);
     let session = match open_clean_session(file, Format::Human, offline) {
         Ok((session, _)) => session,
         Err(code) => return code,
@@ -90,12 +90,9 @@ pub(super) fn run(
             );
         }
     };
-    if let Err(error) = wizc::runtime::host::signals::install() {
+    if let Err(error) = wizexec::runtime::host::signals::install() {
         return console::exit(
-            eoutln!(
-                "error: signal handlers: {}",
-                wizc::diagnostics::io_reason(&error)
-            ),
+            eoutln!("error: signal handlers: {}", wizexec::io::io_reason(&error)),
             ExitCode::FAILURE,
         );
     }
@@ -109,9 +106,11 @@ pub(super) fn run(
     let mut stderr = console::Guest::new(std::io::stderr());
     let outcome = {
         let mut driver =
-            wizc::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
+            wizexec::runtime::ProductionDriver::new(program_args, seed, &mut stdout, &mut stderr);
         if let Some(destination) = &destination {
-            use wizc::runtime::observations::{Backend, Collector, Limits, ObservedDriver, Timing};
+            use wizexec::runtime::observations::{
+                Backend, Collector, Limits, ObservedDriver, Timing,
+            };
             let collector = Collector::new(
                 &units,
                 Backend::Vm,
@@ -232,7 +231,7 @@ pub(super) fn warn_unconfined_child(mode: Mode, grants_process: bool) -> Result<
 
 /// A launch that grants a native binding it reaches says so before anything runs ([ADR-0208], [ADR-0212]).
 pub(super) fn warn_unconfined_native(
-    natives: &[wizc::authority::NativeReach],
+    natives: &[wizexec::authority::NativeReach],
 ) -> Result<(), WriteFailure> {
     for reach in natives {
         eoutln!(

@@ -5,11 +5,12 @@
 mod backends;
 
 use wizc::authority::CheckedLaunch;
-use wizc::authority::Launch;
-use wizc::execution::ExecutionProfile;
-use wizc::interp::{self, RunOutcome};
-use wizc::runtime::{ProductionDriver, RuntimeDriver, SimulationDriver};
+use wizc::interp;
 use wizc::vm;
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::interp::RunOutcome;
+use wizexec::runtime::{ProductionDriver, RuntimeDriver, SimulationDriver};
 
 const MINTED: [&str; 2] = [
     include_str!(
@@ -74,7 +75,7 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
         let outcome = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode);
         runs.push(finished("VM", &bytecode, outcome));
         let program = vm::compile(&checked, &units).expect("an executable program");
-        let native = wizc::native::compile(&program).expect("a native program");
+        let native = wizgen::compile(&program).expect("a native program");
         let mut machine = SimulationDriver::new(seed);
         let outcome = vm::run_main_on(
             &checked,
@@ -100,7 +101,7 @@ fn printed_everywhere(source: &str, seed: u64) -> Vec<String> {
     runs.retain(|run| {
         !run.failure
             .as_deref()
-            .is_some_and(|failure| failure.contains(interp::VM_ONLY))
+            .is_some_and(|failure| failure.contains(wizexec::interp::VM_ONLY))
     });
     for run in &runs {
         assert_eq!(run.failure, None, "{}", run.backend);

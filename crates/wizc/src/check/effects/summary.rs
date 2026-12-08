@@ -5,13 +5,13 @@ mod ordered;
 pub use evidence::EvidenceSet;
 pub(in crate::check) use ordered::OrderedSet;
 
-use crate::ast::ExprId;
 use crate::check::definitions::rebind::Rebinding;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::linear::Refusal;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::ExprId;
 
 use facets::FacetSet;
 use ordered::{origin_compare, scalar_compare};

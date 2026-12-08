@@ -9,12 +9,13 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
 use crate::naming::NameClass;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::builtins::is_reserved_type_name;
 use super::materialize::record;
 use super::policy::DeclarationPolicy;
-use super::{InterfaceId, ModuleId, ModuleInfo, TypeDef, World, std_modules};
+use super::{InterfaceId, ModuleId, ModuleInfo, TypeDef, World};
+use wizir::language::std_modules;
 
 /// Every module `import std.<module>` can name: the built-in ones, then the ones written in Wizzy by
 /// name, as a compiler that only lists the standard sources' directory also writes them.
@@ -154,7 +155,8 @@ impl World {
         bank: &M::Diagnostics,
     ) -> Result<(), M::Error> {
         let mut declared = Declared::new(meter)?;
-        let owner = crate::package::owner_of(&self.modules[module_id.0 as usize].name).to_string();
+        let owner =
+            wizir::run_world::owner_of(&self.modules[module_id.0 as usize].name).to_string();
         let packages = self.packages.clone();
         for item in module.written_items() {
             meter.work(1)?;

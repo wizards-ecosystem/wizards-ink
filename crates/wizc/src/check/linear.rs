@@ -21,18 +21,20 @@ pub(super) use storage::ModuleOutput;
 
 use std::collections::HashMap;
 
-use crate::ast::{self, ExprId, ExprKind, Site};
+use crate::ast::{self, ExprKind};
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire::{self, TransferredVec, admit};
-use crate::check::types::{FnId, ModuleId, StructId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::{ExprId, Site};
+use wizir::ids::{FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use publish::publish;
 use storage::{PlanMap, Result, State, TempPlan};
@@ -306,7 +308,7 @@ impl<'budget> Walk<'budget> {
         self.tables.linear_exprs.get(&expr)
     }
 
-    fn linear_pat(&self, pat: ast::PatId) -> Option<&'budget Ty> {
+    fn linear_pat(&self, pat: wizir::ids::PatId) -> Option<&'budget Ty> {
         self.tables.linear_pats.get(&pat)
     }
 
@@ -493,7 +495,7 @@ fn required_table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Res
     budget.work(1)?;
     let id = usize::try_from(id.0).map_err(|_| budget.overflow_error())?;
     let index = id
-        .checked_sub(crate::check::world::std_modules())
+        .checked_sub(wizir::language::std_modules())
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     if index >= tables {
         return Err(budget.stop_error(CompilerError::Invalidated));

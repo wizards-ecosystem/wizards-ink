@@ -1,10 +1,10 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
+use wizir::span::Span;
 
 use super::{Event, next_len};
 

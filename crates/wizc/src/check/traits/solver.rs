@@ -1,6 +1,7 @@
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Materializer, Producer};
-use crate::check::types::{ModuleId, Ty};
 use crate::check::world::{EnumInfo, StructInfo, World};
+use wizir::ids::ModuleId;
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};

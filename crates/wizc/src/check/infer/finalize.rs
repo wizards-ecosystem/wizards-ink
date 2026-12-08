@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::ast::ExprId;
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::{MapStorage, retire};
 use crate::check::types::{Row, Ty, with_display_in};
@@ -11,7 +10,8 @@ use crate::check::{CallTarget, InoutMode, InoutSource, ModuleTables};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{copy_text, format_text, reserve_set, reserve_vec};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::obligations::Phase;
 use super::primitives::push;

@@ -5,14 +5,15 @@ mod native {
     use std::sync::mpsc;
     use std::time::Instant;
 
-    use wizc::authority::{CheckedLaunch, Launch};
-    use wizc::execution::ExecutionProfile;
-    use wizc::foreign::native::libraries::host_triple;
-    use wizc::foreign::sources::{LockedLibrary, Sources};
+    use wizc::authority::CheckedLaunch;
     use wizc::interp::ModuleUnit;
     use wizc::project::{self, ModuleData};
-    use wizc::runtime::ProductionDriver;
     use wizc::vm;
+    use wizexec::authority::Launch;
+    use wizexec::execution::ExecutionProfile;
+    use wizexec::foreign::native::libraries::host_triple;
+    use wizexec::foreign::sources::{LockedLibrary, Sources};
+    use wizexec::runtime::ProductionDriver;
 
     const USAGE: &str = "usage: runtime_bench vm <main.wzi> [<module.wzi>...] [--library name=path]... [--warmups N] [--samples N]\n       runtime_bench count|count-native <main.wzi> [<module.wzi>...]|<project> [--library name=path]... [-- <argument>...]\n       runtime_bench rust <workload> [--warmups N] [--samples N]";
 
@@ -103,7 +104,7 @@ mod native {
         workload: String,
         output: String,
         image_bytes: usize,
-        counters: wizc::memory::RuntimeCounters,
+        counters: wizexec::interp::heap::RuntimeCounters,
     }
 
     /// One run's counters; on the native tier, the instructions counted are those the VM ran for
@@ -122,11 +123,11 @@ mod native {
         }
         let sources = sources(&options.libraries)?;
         let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
-        let image_bytes = vm::image::encode(&program)
+        let image_bytes = wizir::image::encode(&program)
             .map_err(|error| error.to_string())?
             .len();
         let lowered = if native {
-            Some(wizc::native::compile(&program)?)
+            Some(wizgen::compile(&program)?)
         } else {
             None
         };
@@ -276,7 +277,7 @@ mod native {
             locked.push(LockedLibrary {
                 library: name.clone(),
                 triple: host_triple(),
-                sha256: wizc::sha256::sha256(&bytes),
+                sha256: wizexec::sha256::sha256(&bytes),
                 path: relative.to_path_buf(),
             });
         }

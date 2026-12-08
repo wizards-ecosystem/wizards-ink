@@ -1,13 +1,15 @@
-use crate::ast::{self, ExprId, PatId, Site};
-use crate::check::types::{BuiltinId, ConformanceId, ModuleId};
+use crate::ast;
+use crate::check::types::ConformanceId;
 use crate::check::world::Evidence;
 use crate::check::{ArgSource, CallTarget, InoutMode};
-use crate::execution::{
+use crate::interp::eval::{Frame, Signal};
+use wizexec::execution::{
     CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureSite, TaskKey,
 };
-use crate::interp::eval::{Frame, Signal};
-use crate::interp::value::{ClosureValue, Value, cleanup_plan, cleanup_values};
-use crate::interp::{Panic, StackEntry};
+use wizexec::interp::value::{ClosureValue, Value, cleanup_plan, cleanup_values};
+use wizexec::interp::{Panic, StackEntry};
+use wizir::ids::{BuiltinId, ModuleId};
+use wizir::ids::{ExprId, PatId, Site};
 
 use super::{
     Action, AfterCleanup, Bound, CallBoundary, Cleanup, Cont, Machine, NamedCall, OwnedDrop,
@@ -482,7 +484,7 @@ impl Machine<'_, '_> {
                     let (param, place) =
                         state.writebacks.first().expect("inout builtin has a place");
                     if let Err((signal, value)) = self.write_place(place, value) {
-                        success.owned.push(crate::interp::builtins::OwnedValue {
+                        success.owned.push(wizexec::interp::builtins::OwnedValue {
                             param: *param,
                             value,
                         });
@@ -665,7 +667,7 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
+    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> wizexec::interp::builtins::RetainMask {
         let sig = self.interp.world().builtin(id);
         let bounds = self.frame().body.map_or(&[][..], |key| {
             self.interp.tables(self.module()).bodies[&key]
@@ -679,7 +681,7 @@ impl Machine<'_, '_> {
             .get(&expr)
             .cloned()
             .unwrap_or_default();
-        let mut retain = crate::interp::builtins::RetainMask::default();
+        let mut retain = wizexec::interp::builtins::RetainMask::default();
         for (index, ty) in sig.params.iter().enumerate() {
             let kept = (index == 0 && sig.written.first_inout)
                 || !(index == 0 && sig.written.first_read)

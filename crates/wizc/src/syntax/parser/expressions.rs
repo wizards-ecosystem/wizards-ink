@@ -1,13 +1,13 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::kind::NodeKind::{
     BinaryExpr, CallExpr, ErrorTree, FieldExpr, HoleExpr, IndexExpr, LiteralExpr, NameExpr,
     RangeExpr, ScopeExpr, SpawnExpr, SuperviseExpr, TryExpr, UnaryExpr,
 };
 use crate::syntax::token::TokenKind;
+use wizir::span::Span;
 
 use super::driver::{Rule, Step, Work};
 use super::{

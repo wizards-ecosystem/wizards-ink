@@ -52,7 +52,6 @@ use std::sync::Arc;
 use crate::RootDatabase;
 use crate::ast;
 use crate::check::Checked;
-use crate::check::types::ModuleId;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     PrepaidTextBuffer, RetirementPermit, copy_prepaid_text, format_prepaid_text, retire_owned_text,
@@ -64,7 +63,8 @@ use crate::compiler_control::{
 use crate::db::{AnalysisPurpose, AnalysisRole, ModuleFile, QueryCounts, Versions};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
-use crate::span::{At, Span};
+use wizir::ids::ModuleId;
+use wizir::span::{At, Span};
 
 const HOLE: &str = "???";
 
@@ -658,20 +658,20 @@ pub struct RetainedInputUsage {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Location {
     pub file: String,
-    #[serde(with = "crate::span::SpanFields")]
+    #[serde(with = "wizexec::span::SpanFields")]
     pub span: Span,
-    #[serde(with = "crate::span::AtFields")]
+    #[serde(with = "wizexec::span::AtFields")]
     pub start: At,
-    #[serde(with = "crate::span::AtFields")]
+    #[serde(with = "wizexec::span::AtFields")]
     pub end: At,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct FileDiagnostic {
     pub file: String,
-    #[serde(with = "crate::span::AtFields")]
+    #[serde(with = "wizexec::span::AtFields")]
     pub start: At,
-    #[serde(with = "crate::span::AtFields")]
+    #[serde(with = "wizexec::span::AtFields")]
     pub end: At,
     #[serde(flatten)]
     pub diagnostic: Diagnostic,
@@ -981,5 +981,5 @@ fn copy_prepaid_source_inputs(
 
 /// A source file's module id: the world numbers the std modules first.
 fn module_id(index: usize) -> ModuleId {
-    ModuleId((index + crate::check::world::std_modules()) as u32)
+    ModuleId((index + wizir::language::std_modules()) as u32)
 }

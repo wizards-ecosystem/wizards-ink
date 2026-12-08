@@ -1,12 +1,13 @@
 use crate::ast;
-use crate::check::types::{ModuleId, Ty};
-use crate::numeric::{Exact, FixedInt, FloatKind, IntKind, RawFloat};
-use crate::span::Span;
-use crate::vm::code::{
+use crate::check::types::Ty;
+use wizir::code::{
     Callee, CleanupPlan, FailureProbe, FailureProbePhase, FailureSiteId, FailureSiteKind,
     Mode as OperandMode, Number, Op, Operand, OwnershipClass, Place, Reg, Rep, Root, ScalarType,
     local_operand, local_place, operand,
 };
+use wizir::ids::ModuleId;
+use wizir::numeric::{Exact, FixedInt, FloatKind, IntKind, RawFloat};
+use wizir::span::Span;
 
 use super::{At, Compiler};
 
@@ -65,7 +66,7 @@ impl Compiler<'_> {
             && let Some(reg) = assigned
             && frame.result_contexts.contains_key(&reg)
         {
-            frame.acquisitions.push(crate::vm::memory::Acquisition {
+            frame.acquisitions.push(wizir::memory::Acquisition {
                 pc: frame.code.len() - 1,
                 reg,
                 binding: false,

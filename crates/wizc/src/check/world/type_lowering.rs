@@ -5,12 +5,13 @@ use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
-use crate::check::types::{EffectRow, ModuleId, Row, Ty, WithParams};
+use crate::check::types::{EffectRow, Row, Ty, WithParams};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, text_eq};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ModuleId;
+use wizir::span::Span;
 
 use super::capabilities::standard_nominal;
 use super::conformances::{BoundWitness, InterfaceBounds};

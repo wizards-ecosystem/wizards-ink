@@ -2,12 +2,13 @@ use crate::ast;
 use crate::check::PatRes;
 use crate::check::infer::{CheckResult, materialize};
 use crate::check::transaction::retire;
-use crate::check::types::{EnumId, StructId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::TypeDef;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_format, copy_text, format_text, text_eq};
 use crate::db::phase::scan::character;
-use crate::span::Span;
+use wizir::ids::{EnumId, StructId};
+use wizir::span::Span;
 
 use super::{
     FieldOwner, Mode, PatternInput, Patterns, SharedBindings, StructPattern, named, push_node,

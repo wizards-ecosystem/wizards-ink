@@ -2,16 +2,16 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use crate::execution::{CallDepth, CallOwnership};
-use crate::interp::heap::{TaskActivation, TaskContext};
-use crate::interp::value::{
+use crate::coverage::{Outcome, Phase};
+use wizexec::execution::{CallDepth, CallOwnership};
+use wizexec::interp::heap::{TaskActivation, TaskContext};
+use wizexec::interp::value::{
     Capture, ChanState, ClosureValue, Heap, TaskKey, TaskResult, Value, drain_deferred,
 };
-use crate::interp::{Panic, StackEntry, heap};
-use crate::runtime::host::{Completion, OpId};
-use crate::runtime::observations::CrossingSite;
-use crate::vm::code::{BodyId, Reg};
-use crate::vm::coverage::{Outcome, Phase};
+use wizexec::interp::{Panic, StackEntry, heap};
+use wizexec::runtime::host::{Completion, OpId};
+use wizexec::runtime::observations::CrossingSite;
+use wizir::code::{BodyId, Reg};
 
 use super::unwind::{Unwind, attach_failure};
 use super::{DEFERRED_DROP_BUDGET, Frame, Ret, Site, Slot, Trap, Vm};
@@ -38,7 +38,7 @@ pub(super) struct PendingTask {
 #[cfg(not(target_family = "wasm"))]
 pub(super) struct PendingNativeTask {
     pub(super) body: BodyId,
-    pub(super) captures: Vec<crate::native::NativeValue>,
+    pub(super) captures: Vec<wizexec::native::NativeValue>,
     pub(super) site: Site,
     pub(super) stack: Rc<Vec<StackEntry>>,
 }
@@ -65,8 +65,8 @@ pub(super) enum WaitToken {
 }
 
 impl WaitToken {
-    pub(super) fn observation(self) -> crate::runtime::observations::Wait {
-        use crate::runtime::observations::{Task, Wait};
+    pub(super) fn observation(self) -> wizexec::runtime::observations::Wait {
+        use wizexec::runtime::observations::{Task, Wait};
         match self {
             Self::Join(task) => Wait::Join {
                 task: Task {
@@ -171,7 +171,7 @@ pub(super) struct PreparedTask {
 pub(super) enum SchedulerTaskHandle {
     Heap(Heap<RefCell<TaskResult>>),
     #[cfg(not(target_family = "wasm"))]
-    Compact(crate::native::NativeScalarTask),
+    Compact(wizexec::native::NativeScalarTask),
 }
 
 impl SchedulerTaskHandle {
@@ -196,7 +196,7 @@ impl SchedulerTaskHandle {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
             #[cfg(not(target_family = "wasm"))]
             Self::Compact(handle) => handle.set_done(
-                crate::native::NativeValue::of_guest(&value)
+                wizexec::native::NativeValue::of_guest(&value)
                     .unwrap_or_else(|| unreachable!("a compact scalar task returned {value:?}")),
             ),
         }
@@ -232,7 +232,7 @@ impl SchedulerTaskHandle {
             Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
             #[cfg(not(target_family = "wasm"))]
             Self::Compact(handle) => {
-                matches!(handle.status(), crate::native::NativeTaskStatus::Done(_))
+                matches!(handle.status(), wizexec::native::NativeTaskStatus::Done(_))
             }
         }
     }
@@ -370,7 +370,7 @@ impl Vm<'_> {
         ) {
             collector.observe(
                 anchor,
-                crate::vm::code::FailureSiteKind::ResourceLimit,
+                wizir::code::FailureSiteKind::ResourceLimit,
                 Phase::Boundary,
                 if admission.is_err() {
                     Outcome::Failed
@@ -590,15 +590,15 @@ impl Vm<'_> {
         else {
             self.observe_transition(
                 self.current_key(),
-                crate::runtime::observations::Kind::ScopeFailureCheckpoint {
-                    outcome: crate::runtime::observations::Checkpoint::Clear,
+                wizexec::runtime::observations::Kind::ScopeFailureCheckpoint {
+                    outcome: wizexec::runtime::observations::Checkpoint::Clear,
                 },
                 Some(site),
             );
             if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
                 collector.observe(
                     anchor,
-                    crate::vm::code::FailureSiteKind::ChildTaskFailure,
+                    wizir::code::FailureSiteKind::ChildTaskFailure,
                     Phase::Boundary,
                     Outcome::Clear,
                 );
@@ -617,11 +617,11 @@ impl Vm<'_> {
             .any(|scope| self.scope(*scope).live > 0);
         self.observe_transition(
             self.current_key(),
-            crate::runtime::observations::Kind::ScopeFailureCheckpoint {
+            wizexec::runtime::observations::Kind::ScopeFailureCheckpoint {
                 outcome: if deferred {
-                    crate::runtime::observations::Checkpoint::Deferred
+                    wizexec::runtime::observations::Checkpoint::Deferred
                 } else {
-                    crate::runtime::observations::Checkpoint::Delivered
+                    wizexec::runtime::observations::Checkpoint::Delivered
                 },
             },
             Some(site),
@@ -629,7 +629,7 @@ impl Vm<'_> {
         if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
             collector.observe(
                 anchor,
-                crate::vm::code::FailureSiteKind::ChildTaskFailure,
+                wizir::code::FailureSiteKind::ChildTaskFailure,
                 Phase::Boundary,
                 if deferred {
                     Outcome::Deferred
@@ -913,7 +913,7 @@ impl Vm<'_> {
         debug_assert!(!self.ready_queued[id]);
         self.observe_transition(
             self.task(id).key,
-            crate::runtime::observations::Kind::Retired,
+            wizexec::runtime::observations::Kind::Retired,
             None,
         );
         let mut task = self.tasks[id].take().expect("a live task");
@@ -996,8 +996,8 @@ impl Vm<'_> {
             let instance = self.begin_observed_wait(key);
             self.observe_transition(
                 key,
-                crate::runtime::observations::Kind::Parked {
-                    wait: crate::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
+                wizexec::runtime::observations::Kind::Parked {
+                    wait: wizexec::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
                     instance,
                 },
                 None,
@@ -1009,7 +1009,7 @@ impl Vm<'_> {
         self.unlink_wait(key, reason);
         self.observe_transition(
             key,
-            crate::runtime::observations::Kind::WaitAbandoned {
+            wizexec::runtime::observations::Kind::WaitAbandoned {
                 wait: reason.token().observation(),
                 instance: self
                     .task_by_key(key)

@@ -4,13 +4,14 @@ use std::hash::{DefaultHasher, Hasher};
 use std::sync::Arc;
 
 use crate::check::transaction::retire::{self, Retirement};
-use crate::check::types::{ConstId, InterfaceId, ModuleId};
+use crate::check::types::InterfaceId;
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     RetirementPermit, append_text, hash_text, reserve_map, reserve_next, reserve_vec, text_eq,
 };
+use wizir::ids::{ConstId, ModuleId};
 
 use super::identity::{DefinitionKeys, Identity, owned_text};
 use super::outline::Outline;

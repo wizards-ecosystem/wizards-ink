@@ -1,10 +1,11 @@
-use crate::ast::{self, ExprId, ExprKind, Site};
+use crate::ast::{self, ExprKind};
 use crate::check::transaction::retire::admit;
-use crate::check::types::StructId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
-use crate::span::Span;
+use wizir::ids::StructId;
+use wizir::ids::{ExprId, Site};
+use wizir::span::Span;
 
 use super::moves::merge;
 use super::storage::{Path, Result, State};
@@ -98,7 +99,7 @@ pub(super) enum Frame<'state> {
     Guard {
         outer: bool,
         scrutinee: ExprId,
-        pat: ast::PatId,
+        pat: wizir::ids::PatId,
     },
     BlockNext(BlockState<'state>),
     LeaveBlock(ExprId),
@@ -111,7 +112,7 @@ pub(super) enum Frame<'state> {
     SuperviseBody(ExprId, bool),
     Statement(Site, &'state ast::Stmt),
     Let {
-        target: ast::PatId,
+        target: wizir::ids::PatId,
         value: ExprId,
         site: Site,
     },
@@ -546,7 +547,12 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn finish_guard(&mut self, outer: bool, scrutinee: ExprId, pat: ast::PatId) -> Result<()> {
+    fn finish_guard(
+        &mut self,
+        outer: bool,
+        scrutinee: ExprId,
+        pat: wizir::ids::PatId,
+    ) -> Result<()> {
         self.in_guard = outer;
         self.bind_arm(scrutinee, pat)
     }
@@ -587,7 +593,7 @@ impl<'budget> Walk<'budget> {
         self.restore_outer(outer)
     }
 
-    fn finish_let(&mut self, target: ast::PatId, value: ExprId, site: Site) -> Result<()> {
+    fn finish_let(&mut self, target: wizir::ids::PatId, value: ExprId, site: Site) -> Result<()> {
         self.bind_pattern(target)?;
         self.consume_result(value)?;
         self.discard_pattern(target, site)?;

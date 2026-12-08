@@ -1,8 +1,8 @@
-use crate::execution::FailureSite;
-use crate::interp::ModuleUnit;
-use crate::span::Span;
+use wizexec::execution::FailureSite;
+use wizexec::interp::LoadedModule;
+use wizir::span::Span;
 
-use super::code::{
+use wizir::code::{
     Body, BodyId, FailureDeclaration, FailureProbePhase, FailureSiteKind, Op, Program,
 };
 
@@ -47,8 +47,9 @@ impl Outcome {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Counts {
     pub executions: u64,
     pub taken: u64,
@@ -63,20 +64,22 @@ impl Counts {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct InstructionSite {
     pub program: u32,
     pub body: u32,
     pub pc: u32,
     pub module: u32,
-    #[serde(with = "crate::span::SpanFields")]
+    #[cfg_attr(feature = "serde", serde(with = "wizexec::span::SpanFields"))]
     pub span: Span,
     pub branch: bool,
     pub counts: Counts,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct SourceIdentity {
     pub module: u32,
     pub name: String,
@@ -84,14 +87,16 @@ pub struct SourceIdentity {
     pub source: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct CodeAnchor {
     pub body: u32,
     pub pc: Option<u32>,
 }
 
-#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct SemanticCounts {
     pub attempts: u64,
     pub signals: u64,
@@ -120,22 +125,24 @@ impl SemanticCounts {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct SemanticSite {
     pub program: u32,
     pub body: u32,
     pub site: u32,
     pub kind: String,
     pub module: Option<u32>,
-    #[serde(serialize_with = "crate::span::optional")]
+    #[cfg_attr(feature = "serde", serde(serialize_with = "wizexec::span::optional"))]
     pub span: Option<Span>,
     pub bindings: Vec<Option<u32>>,
     pub counts: SemanticCounts,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct SemanticObservation {
     pub sequence: u64,
     pub anchor: CodeAnchor,
@@ -145,7 +152,8 @@ pub struct SemanticObservation {
     pub failure_kind: Option<&'static str>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct FailureSummary {
     pub kind: String,
     pub declared: usize,
@@ -153,16 +161,18 @@ pub struct FailureSummary {
     pub failed: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum CleanupMode {
     Normal,
     Unwind,
     Delivery,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct CleanupObservation {
     pub id: u64,
     pub anchor: CodeAnchor,
@@ -173,11 +183,15 @@ pub struct CleanupObservation {
     pub failed: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(
-    tag = "kind",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase"
+    )
 )]
 pub enum HostResult {
     Unit,
@@ -188,7 +202,7 @@ pub enum HostResult {
         value: Vec<u8>,
     },
     Line {
-        value: Option<crate::runtime::StdinLine>,
+        value: Option<wizexec::runtime::StdinLine>,
     },
     Directory {
         entries: Vec<String>,
@@ -200,15 +214,17 @@ pub enum HostResult {
     },
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct HostObservation {
     pub anchor: CodeAnchor,
-    pub request: crate::runtime::HostRequest,
+    pub request: wizexec::runtime::HostRequest,
     pub result: HostResult,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Report {
     pub program: u32,
     pub sources: Vec<SourceIdentity>,
@@ -235,6 +251,11 @@ pub struct UnexercisedSites {
 }
 
 impl Report {
+    /// The report of a program no run has entered: every site unexercised.
+    pub fn empty(program: &Program, units: &[impl LoadedModule]) -> Self {
+        Collector::new(program).report(program, units)
+    }
+
     pub fn unexercised_sites(&self, kind: &str) -> UnexercisedSites {
         let mut unexercised = UnexercisedSites::default();
         for site in self
@@ -263,7 +284,7 @@ impl Report {
         unexercised
     }
 
-    pub(super) fn merge(&mut self, other: Self) {
+    pub fn merge(&mut self, other: Self) {
         for (site, other) in self.sites.iter_mut().zip(other.sites) {
             site.counts.add(&other.counts);
         }
@@ -297,8 +318,8 @@ pub(super) struct Collector {
     failures: Vec<Vec<SemanticSite>>,
     site_kinds: Vec<Vec<FailureSiteKind>>,
     bindings: Vec<(
-        Vec<super::code::FailureProbe>,
-        Vec<Vec<super::code::FailureProbe>>,
+        Vec<wizir::code::FailureProbe>,
+        Vec<Vec<wizir::code::FailureProbe>>,
     )>,
     observations: Vec<SemanticObservation>,
     cleanups: Vec<CleanupObservation>,
@@ -390,12 +411,13 @@ impl Collector {
         &mut self,
         anchor: CodeAnchor,
         phase: Phase,
-        cause: Option<&crate::execution::FailureCause>,
+        cause: Option<&wizexec::execution::FailureCause>,
     ) {
         let outcome = match cause {
             None => Outcome::Clear,
             Some(
-                crate::execution::FailureCause::Panic | crate::execution::FailureCause::Deadlock,
+                wizexec::execution::FailureCause::Panic
+                | wizexec::execution::FailureCause::Deadlock,
             ) => Outcome::Failed,
             Some(_) => Outcome::Aborted,
         };
@@ -404,7 +426,7 @@ impl Collector {
             FailureSiteKind::Panic,
             phase,
             outcome,
-            cause.map(crate::execution::FailureCause::kind),
+            cause.map(wizexec::execution::FailureCause::kind),
         );
     }
 
@@ -482,7 +504,7 @@ impl Collector {
         );
     }
 
-    pub(super) fn report(self, program: &Program, units: &[ModuleUnit<'_>]) -> Report {
+    pub(super) fn report(self, program: &Program, units: &[impl LoadedModule]) -> Report {
         let mut sites = Vec::new();
         for (body_index, (body, counts)) in program.bodies().iter().zip(self.counts).enumerate() {
             for (pc, counts) in counts.into_iter().enumerate() {
@@ -506,10 +528,10 @@ impl Collector {
                 .iter()
                 .enumerate()
                 .map(|(index, unit)| SourceIdentity {
-                    module: (index + crate::check::world::std_modules()) as u32,
-                    name: unit.name.clone(),
-                    path: unit.path.clone(),
-                    source: unit.source.to_string(),
+                    module: (index + wizir::language::std_modules()) as u32,
+                    name: unit.name().to_string(),
+                    path: unit.path().to_string(),
+                    source: unit.source().to_string(),
                 })
                 .collect(),
             executed_instructions: executed_instructions(&sites),
@@ -597,13 +619,13 @@ impl Collector {
 }
 
 pub(super) struct Driver<'inner> {
-    inner: &'inner mut dyn crate::runtime::RuntimeDriver,
+    inner: &'inner mut dyn wizexec::runtime::RuntimeDriver,
     pub(super) anchor: Option<CodeAnchor>,
     pub(super) outcomes: Vec<HostObservation>,
 }
 
 impl<'inner> Driver<'inner> {
-    pub(super) fn new(inner: &'inner mut dyn crate::runtime::RuntimeDriver) -> Self {
+    pub(super) fn new(inner: &'inner mut dyn wizexec::runtime::RuntimeDriver) -> Self {
         Self {
             inner,
             anchor: None,
@@ -613,7 +635,7 @@ impl<'inner> Driver<'inner> {
 
     fn observed<T>(
         &mut self,
-        request: impl FnOnce() -> crate::runtime::HostRequest,
+        request: impl FnOnce() -> wizexec::runtime::HostRequest,
         result: &std::io::Result<T>,
         success: impl FnOnce(&T) -> HostResult,
     ) {
@@ -635,29 +657,29 @@ impl<'inner> Driver<'inner> {
     }
 }
 
-impl crate::runtime::RuntimeDriver for Driver<'_> {
+impl wizexec::runtime::RuntimeDriver for Driver<'_> {
     fn observing(&self) -> bool {
         self.inner.observing()
     }
-    fn observe(&mut self, event: crate::runtime::observations::Observation) {
+    fn observe(&mut self, event: wizexec::runtime::observations::Observation) {
         self.inner.observe(event);
     }
-    fn observation_site(&mut self, site: Option<crate::runtime::observations::SourceSite>) {
+    fn observation_site(&mut self, site: Option<wizexec::runtime::observations::SourceSite>) {
         self.inner.observation_site(site);
     }
-    fn observation_task(&mut self, task: Option<crate::runtime::observations::Task>) {
+    fn observation_task(&mut self, task: Option<wizexec::runtime::observations::Task>) {
         self.inner.observation_task(task);
     }
     fn begin_execution(
         &mut self,
-        profile: crate::execution::ExecutionProfile,
-    ) -> Result<(), crate::execution::ConfigurationError> {
+        profile: wizexec::execution::ExecutionProfile,
+    ) -> Result<(), wizexec::execution::ConfigurationError> {
         self.inner.begin_execution(profile)
     }
     fn stdout(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         let result = self.inner.stdout(bytes);
         self.observed(
-            || crate::runtime::stdout_request(bytes),
+            || wizexec::runtime::stdout_request(bytes),
             &result,
             |()| HostResult::Unit,
         );
@@ -666,7 +688,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn flush(&mut self) -> std::io::Result<()> {
         let result = self.inner.flush();
         self.observed(
-            || crate::runtime::HostRequest::StdoutFlush,
+            || wizexec::runtime::HostRequest::StdoutFlush,
             &result,
             |()| HostResult::Unit,
         );
@@ -675,7 +697,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn read_bytes(&mut self, count: usize) -> std::io::Result<Option<Vec<u8>>> {
         let result = self.inner.read_bytes(count);
         self.observed(
-            || crate::runtime::HostRequest::ReadStdin {
+            || wizexec::runtime::HostRequest::ReadStdin {
                 count: count as u64,
             },
             &result,
@@ -688,7 +710,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn stderr(&mut self, text: &str) -> std::io::Result<()> {
         let result = self.inner.stderr(text);
         self.observed(
-            || crate::runtime::HostRequest::Stderr {
+            || wizexec::runtime::HostRequest::Stderr {
                 text: text.to_string(),
             },
             &result,
@@ -699,10 +721,10 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn read_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
         let result = self.inner.read_line();
         self.observed(
-            || crate::runtime::HostRequest::ReadLine,
+            || wizexec::runtime::HostRequest::ReadLine,
             &result,
             |value| HostResult::Line {
-                value: value.clone().map(crate::runtime::StdinLine),
+                value: value.clone().map(wizexec::runtime::StdinLine),
             },
         );
         result
@@ -715,8 +737,8 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     }
     fn fs(
         &mut self,
-        request: crate::runtime::files::FsRequest,
-    ) -> crate::runtime::files::FsOutcome {
+        request: wizexec::runtime::files::FsRequest,
+    ) -> wizexec::runtime::files::FsOutcome {
         self.inner.fs(request)
     }
     fn revoked(&mut self, revoker: i64) {
@@ -731,15 +753,15 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn native(
         &mut self,
         call: &str,
-        class: crate::foreign::evidence::EvidenceClass,
+        class: wizir::foreign::evidence::EvidenceClass,
         digest: &dyn Fn() -> String,
-    ) -> std::io::Result<crate::runtime::NativeAnswer> {
+    ) -> std::io::Result<wizexec::runtime::NativeAnswer> {
         self.inner.native(call, class, digest)
     }
     fn release_directory(&mut self, handle: u64) {
         self.inner.release_directory(handle);
     }
-    fn capability(&mut self, event: crate::authority::audit::CapabilityEvent) {
+    fn capability(&mut self, event: wizexec::authority::audit::CapabilityEvent) {
         self.inner.capability(event);
     }
     fn through(&mut self, capability: &'static str) {
@@ -748,10 +770,13 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn env_var(&mut self, name: &str) -> Option<String> {
         self.inner.env_var(name)
     }
-    fn fs_read_text(&mut self, path: &crate::runtime::files::HostPath) -> std::io::Result<String> {
+    fn fs_read_text(
+        &mut self,
+        path: &wizexec::runtime::files::HostPath,
+    ) -> std::io::Result<String> {
         let result = self.inner.fs_read_text(path);
         self.observed(
-            || crate::runtime::HostRequest::ReadText {
+            || wizexec::runtime::HostRequest::ReadText {
                 path: path.to_string_lossy(),
             },
             &result,
@@ -763,12 +788,12 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     }
     fn fs_write_text(
         &mut self,
-        path: &crate::runtime::files::HostPath,
+        path: &wizexec::runtime::files::HostPath,
         text: &str,
     ) -> std::io::Result<()> {
         let result = self.inner.fs_write_text(path, text);
         self.observed(
-            || crate::runtime::HostRequest::WriteText {
+            || wizexec::runtime::HostRequest::WriteText {
                 path: path.to_string_lossy(),
                 text: text.to_string(),
             },
@@ -779,11 +804,11 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     }
     fn fs_read_bytes(
         &mut self,
-        path: &crate::runtime::files::HostPath,
+        path: &wizexec::runtime::files::HostPath,
     ) -> std::io::Result<Vec<u8>> {
         let result = self.inner.fs_read_bytes(path);
         self.observed(
-            || crate::runtime::HostRequest::ReadBytes {
+            || wizexec::runtime::HostRequest::ReadBytes {
                 path: path.to_string_lossy(),
             },
             &result,
@@ -795,12 +820,12 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     }
     fn fs_write_bytes(
         &mut self,
-        path: &crate::runtime::files::HostPath,
+        path: &wizexec::runtime::files::HostPath,
         bytes: &[u8],
     ) -> std::io::Result<()> {
         let result = self.inner.fs_write_bytes(path, bytes);
         self.observed(
-            || crate::runtime::HostRequest::WriteBytes {
+            || wizexec::runtime::HostRequest::WriteBytes {
                 path: path.to_string_lossy(),
                 bytes: bytes.to_vec(),
             },
@@ -809,16 +834,16 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn fs_exists(&mut self, path: &crate::runtime::files::HostPath) -> bool {
+    fn fs_exists(&mut self, path: &wizexec::runtime::files::HostPath) -> bool {
         self.inner.fs_exists(path)
     }
     fn fs_list_dir(
         &mut self,
-        path: &crate::runtime::files::HostPath,
+        path: &wizexec::runtime::files::HostPath,
     ) -> std::io::Result<Vec<String>> {
         let result = self.inner.fs_list_dir(path);
         self.observed(
-            || crate::runtime::HostRequest::ListDirectory {
+            || wizexec::runtime::HostRequest::ListDirectory {
                 path: path.to_string_lossy(),
             },
             &result,
@@ -834,25 +859,25 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     fn monotonic_ms(&mut self) -> i64 {
         self.inner.monotonic_ms()
     }
-    fn signal(&mut self) -> Option<crate::runtime::host::HostSignal> {
+    fn signal(&mut self) -> Option<wizexec::runtime::host::HostSignal> {
         self.inner.signal()
     }
-    fn submit(&mut self, op: crate::runtime::host::HostOp) -> crate::runtime::host::OpId {
+    fn submit(&mut self, op: wizexec::runtime::host::HostOp) -> wizexec::runtime::host::OpId {
         self.inner.submit(op)
     }
-    fn complete(&mut self, block: bool) -> Vec<crate::runtime::host::Completion> {
+    fn complete(&mut self, block: bool) -> Vec<wizexec::runtime::host::Completion> {
         self.inner.complete(block)
     }
-    fn abandon(&mut self, op: crate::runtime::host::OpId) {
+    fn abandon(&mut self, op: wizexec::runtime::host::OpId) {
         self.inner.abandon(op);
     }
     fn process(
         &mut self,
-        request: crate::runtime::host::ProcRequest,
-    ) -> crate::runtime::host::ProcOutcome {
+        request: wizexec::runtime::host::ProcRequest,
+    ) -> wizexec::runtime::host::ProcOutcome {
         self.inner.process(request)
     }
-    fn network(&mut self, request: crate::runtime::NetRequest) -> crate::runtime::NetOutcome {
+    fn network(&mut self, request: wizexec::runtime::NetRequest) -> wizexec::runtime::NetOutcome {
         self.inner.network(request)
     }
     fn entropy(&mut self) -> u64 {
@@ -874,7 +899,7 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
     ) -> usize {
         self.inner.choose_queued_task(runnable, event)
     }
-    fn effect_trace(&self) -> &[crate::runtime::EffectEvent] {
+    fn effect_trace(&self) -> &[wizexec::runtime::EffectEvent] {
         self.inner.effect_trace()
     }
     fn requested_exits(&self) -> &[u8] {

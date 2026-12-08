@@ -42,8 +42,8 @@ pub(super) struct Transition {
     offline: bool,
 }
 
-fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
-    wizc::span::At {
+fn zero_based_at(line: u32, column: u32) -> wizir::span::At {
+    wizir::span::At {
         line: line - 1,
         column: column - 1,
     }
@@ -292,7 +292,7 @@ fn opaque_reaches<'category>(
     for row in &category.declarations {
         for fact in &row.callable.evidence {
             request.work(1)?;
-            if fact.class == wizc::foreign::evidence::EvidenceClass::OpaqueNative.name()
+            if fact.class == wizir::foreign::evidence::EvidenceClass::OpaqueNative.name()
                 && !opaque.contains(&fact.via.as_str())
             {
                 opaque.push(&fact.via);

@@ -1,11 +1,13 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
+use crate::ast::{self, ExprKind};
 use crate::check::exhaust;
 use crate::check::infer::obligations::{self, Operator};
 use crate::check::infer::{CheckResult, Checker, is_plain_name, materialize, primitives, rejected};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::{format_text, reserve_vec};
-use crate::span::Span;
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::Walk;
 

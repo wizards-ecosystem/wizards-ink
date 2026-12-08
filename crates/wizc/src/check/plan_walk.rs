@@ -1,22 +1,23 @@
 //! The walk over a checked body and the admission test that the plan passes share.
 
-use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
+use crate::ast::{self, ExprKind, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Severity;
 use crate::project::ModuleData;
+use wizir::ids::{ExprId, Site};
 
 use super::ModuleTables;
 use super::transaction::retire::{self, FixedRetirement, Retirement, TransferredVec};
-use super::types::ModuleId;
-use super::world::std_modules;
+use wizir::ids::ModuleId;
+use wizir::language::std_modules;
 
 type Result<T> = std::result::Result<T, CompilerError>;
 
 #[derive(Clone, Copy)]
 pub(super) enum Node<'statement> {
     Expr(ExprId),
-    Pat(ast::PatId),
+    Pat(wizir::ids::PatId),
     Stmt(Site, &'statement ast::Stmt),
 }
 
@@ -190,7 +191,7 @@ fn push_pat_children<'ast>(
     budget: &dyn Budget,
     ast: &'ast ast::Module,
     pending: &mut TransferredVec<Node<'ast>>,
-    pat: ast::PatId,
+    pat: wizir::ids::PatId,
 ) -> Result<()> {
     let Some(pattern) = ast.pats.get(pat.0 as usize) else {
         return Ok(());

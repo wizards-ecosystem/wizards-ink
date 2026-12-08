@@ -37,7 +37,7 @@ impl ConfinedSourceRoot {
         {
             return Err(LoadError::unreadable(
                 root,
-                &crate::diagnostics::raised(
+                &wizexec::io::raised(
                     std::io::ErrorKind::NotADirectory,
                     "the confinement root is not a directory",
                 ),

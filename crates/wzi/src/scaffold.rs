@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use wizc::diagnostics::{io_reason, raised};
+use wizexec::io::{io_reason, raised};
 
 use super::console::{self, outln};
 use super::edit::{exact_contents, parent_directory};

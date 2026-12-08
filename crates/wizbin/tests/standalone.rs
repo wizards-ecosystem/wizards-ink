@@ -6,9 +6,10 @@ use std::io::Write;
 use std::path::Path;
 
 use wizbin::layout::Embedded;
-use wizc::authority::{CheckedLaunch, Launch};
+use wizc::authority::CheckedLaunch;
 use wizc::interp::ModuleUnit;
 use wizc::project;
+use wizexec::authority::Launch;
 use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
 use wizexec::native::{CompiledProgram, facts};

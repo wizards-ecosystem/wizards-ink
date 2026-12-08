@@ -14,15 +14,17 @@ pub use public::{lower, lower_with_request};
 use NodeKind as N;
 use TokenKind as T;
 
-use crate::ast::{BinOp, ExprId, ExprKind, ItemId, Module, Name, StrPart};
+use crate::ast::{ExprKind, Module, Name, StrPart};
 use crate::compiler_control::CompilerError;
 use crate::db::phase::{PhaseMeter, scan};
 use crate::diagnostics::Diagnostic;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{NodeId, SyntaxTree};
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, ItemId};
+use wizir::span::Span;
 
 use build::push;
 

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use crate::api::Session;
 use crate::api::member_access::innermost_binding;
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::effects::EffectId;
-use crate::check::types::{ConstId, FnId, InterfaceId, ModuleId, StructId, Ty};
+use crate::check::types::{InterfaceId, Ty};
 use crate::check::world::{TypeDef, ValueDef};
 use crate::check::{CallTarget, NameRes};
 use crate::compiler_control::CompilerError;
@@ -14,7 +14,9 @@ use crate::compiler_control::materialize::{
     text_eq, u64_len,
 };
 use crate::naming::{NameClass, is_canonical_in};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::{ConstId, FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::edits::insert_change;
 use super::occurrences::checked_module_id;
@@ -783,7 +785,7 @@ fn import_binding_class(
 }
 
 /// The name a parameter pattern binds when it is a plain name.
-pub(super) fn plain_name(module: &ast::Module, pat: ast::PatId) -> Option<&ast::Name> {
+pub(super) fn plain_name(module: &ast::Module, pat: wizir::ids::PatId) -> Option<&ast::Name> {
     let ast::PatKind::Path {
         segments,
         args: None,
@@ -864,7 +866,7 @@ pub(super) fn imported_effect(
     target: ModuleId,
     relative: &str,
 ) -> Result<Option<EffectId>, CompilerError> {
-    if target.0 < crate::check::world::std_modules() as u32 {
+    if target.0 < wizir::language::std_modules() as u32 {
         let standard = format_prepaid_text(
             budget,
             format_args!("{}.{}", world.module(target).name, relative),

@@ -1,0 +1,22 @@
+[package]
+name = "wizcomp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Wizzy's component runtime: WebAssembly components run through wasmtime with Wizzy callables as their only imports"
+readme = "README.md"
+keywords = ["wizzy", "runtime", "wasm", "component-model"]
+categories = ["compilers", "wasm"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wizexec.workspace = true
+wizir.workspace = true
+wasmparser.workspace = true
+wasmtime.workspace = true

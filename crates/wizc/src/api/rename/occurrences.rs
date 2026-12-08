@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 
 use crate::api::Session;
 use crate::api::retirement::charge_collection_retirement_walk;
-use crate::ast::{self, ExprId, PatId, TypeId};
-use crate::check::types::{EnumId, InterfaceId, ModuleId, StructId};
+use crate::ast::{self, TypeId};
+use crate::check::types::InterfaceId;
 use crate::check::world::TypeDef;
 use crate::check::{ArgSource, CallRes, CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
@@ -12,7 +12,9 @@ use crate::compiler_control::materialize::{
     COLLECTION_ELEMENT_RETIREMENT_WORK, append_prepaid_text, copy_prepaid_text, finish_owned,
     retire_text, u64_len,
 };
-use crate::span::Span;
+use wizir::ids::{EnumId, ModuleId, StructId};
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::identities::{
     dotted_path, effect_lookup, identity_key, imported_effect, map_get, origin_member, plain_name,
@@ -1272,7 +1274,7 @@ pub(super) fn checked_module_id(
     index: usize,
 ) -> Result<ModuleId, CompilerError> {
     let index = index
-        .checked_add(crate::check::world::std_modules())
+        .checked_add(wizir::language::std_modules())
         .ok_or_else(|| budget.overflow_error())?;
     Ok(ModuleId(
         u32::try_from(index).map_err(|_| budget.overflow_error())?,

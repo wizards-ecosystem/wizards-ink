@@ -1,6 +1,6 @@
 use super::*;
 
-use wizc::execution::FailureCause;
+use wizexec::execution::FailureCause;
 
 const PCT_DEPTH: u32 = 3;
 

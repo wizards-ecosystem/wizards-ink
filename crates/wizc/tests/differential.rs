@@ -8,7 +8,7 @@ mod shrink;
 use wizc::RootDatabase;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::project::{self, ModuleData};
-use wizc::span::Span;
+use wizir::span::Span;
 
 #[cfg(not(target_family = "wasm"))]
 use generated::{

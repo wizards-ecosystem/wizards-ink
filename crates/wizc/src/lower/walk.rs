@@ -2,15 +2,16 @@ use NodeKind as N;
 use TokenKind as T;
 
 use crate::ast::{
-    Arg, BinOp, Block, ClosureParam, ExprId, MatchArm, Param, PatId, PatKind, Stmt, StrPart,
-    TypeId, TypeRefKind,
+    Arg, Block, ClosureParam, MatchArm, Param, PatKind, Stmt, StrPart, TypeId, TypeRefKind,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::PhaseMeter;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::build::push;
 use super::{Lowerer, is_expr_kind, is_pat_kind, is_type_kind};

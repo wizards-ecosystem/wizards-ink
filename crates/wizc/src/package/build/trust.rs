@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::foreign::native::libraries::host_triple;
-use crate::sha256::sha256_hex;
+use wizexec::foreign::native::libraries::host_triple;
+use wizexec::sha256::sha256_hex;
 
 use super::super::activation::member_of;
 use super::super::digest::tree_digest;

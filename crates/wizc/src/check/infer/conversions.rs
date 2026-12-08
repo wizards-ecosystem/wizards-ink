@@ -1,7 +1,6 @@
 //! `try` across two error types, converted through the prelude's `ConvertsTo`
 //! ([ADR-0158]).
 
-use crate::ast::ExprId;
 use crate::check::transaction::copy::{BeforeImage, charge_before_image};
 use crate::check::transaction::retire;
 use crate::check::types::materialize::Controlled;
@@ -11,7 +10,8 @@ use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_vec};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::{CheckResult, Checker, materialize};
 

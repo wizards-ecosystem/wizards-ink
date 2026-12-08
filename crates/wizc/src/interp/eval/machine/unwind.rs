@@ -1,6 +1,6 @@
-use crate::interp::Panic;
 use crate::interp::eval::{Flow, Signal, Slot};
-use crate::interp::value::{Value, cleanup_plan};
+use wizexec::interp::Panic;
+use wizexec::interp::value::{Value, cleanup_plan};
 
 use super::{Action, AfterCleanup, Cleanup, Cont, LoopState, Machine, OwnedDrop, ResolvedCall};
 

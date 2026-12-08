@@ -3,11 +3,12 @@
 
 use wizc::authority::CheckedLaunch;
 use wizc::check::Checked;
-use wizc::execution::{ExecutionOptions, ExecutionProfile};
-use wizc::interp::{self, ModuleUnit, RunOutcome};
+use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
-use wizc::runtime::ProductionDriver;
 use wizc::vm;
+use wizexec::execution::{ExecutionOptions, ExecutionProfile};
+use wizexec::interp::RunOutcome;
+use wizexec::runtime::ProductionDriver;
 
 const PLUGIN: [&str; 2] = [
     include_str!("fixtures/embedded/programs/supervise/a_plugin_panic_is_contained-01.wzi"),
@@ -55,7 +56,7 @@ fn run(source: &str, max_call_depth: Option<u32>) -> Run {
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units = units(&modules);
-        let launch = wizc::authority::Launch::unflagged(&checked);
+        let launch = wizexec::authority::Launch::unflagged(&checked);
         let profile = max_call_depth.map_or_else(ExecutionProfile::default, |max_call_depth| {
             ExecutionOptions { max_call_depth }.validate().unwrap()
         });

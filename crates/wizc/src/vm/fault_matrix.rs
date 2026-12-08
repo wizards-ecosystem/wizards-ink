@@ -6,70 +6,11 @@ use crate::authority::CheckedLaunch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use crate::authority::{Allowance, Launch};
-use crate::execution::ExecutionProfile;
-use crate::runtime::{Recording, SimulationDriver};
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MatrixOptions {
-    pub steps_per_phase: u64,
-    pub max_fault_cases: u64,
-    pub aggregate_steps_per_phase: u64,
-    pub max_report_bytes: usize,
-}
-
-impl MatrixOptions {
-    pub const DEFAULT_STEPS_PER_PHASE: u64 = 1_000_000;
-    pub const MAX_SUPPORTED_STEPS: u64 = 100_000_000;
-    pub const DEFAULT_MAX_FAULT_CASES: u64 = 256;
-    pub const MAX_SUPPORTED_FAULT_CASES: u64 = 4_096;
-    pub const DEFAULT_AGGREGATE_STEPS: u64 = 64_000_000;
-    pub const MAX_SUPPORTED_AGGREGATE_STEPS: u64 = 1_000_000_000;
-    pub const DEFAULT_REPORT_BYTES: usize = 67_108_864;
-    pub const MAX_SUPPORTED_REPORT_BYTES: usize = 268_435_456;
-
-    pub fn validate(self) -> Result<Self, String> {
-        if self.steps_per_phase == 0 || self.steps_per_phase > Self::MAX_SUPPORTED_STEPS {
-            return Err(format!(
-                "matrix per-phase step quota must be between 1 and {}",
-                Self::MAX_SUPPORTED_STEPS
-            ));
-        }
-        if self.max_fault_cases > Self::MAX_SUPPORTED_FAULT_CASES {
-            return Err(format!(
-                "matrix case quota must be at most {}",
-                Self::MAX_SUPPORTED_FAULT_CASES
-            ));
-        }
-        if self.aggregate_steps_per_phase == 0
-            || self.aggregate_steps_per_phase > Self::MAX_SUPPORTED_AGGREGATE_STEPS
-        {
-            return Err(format!(
-                "matrix aggregate per-phase step quota must be between 1 and {}",
-                Self::MAX_SUPPORTED_AGGREGATE_STEPS
-            ));
-        }
-        if self.max_report_bytes == 0 || self.max_report_bytes > Self::MAX_SUPPORTED_REPORT_BYTES {
-            return Err(format!(
-                "matrix retained report byte quota must be between 1 and {}",
-                Self::MAX_SUPPORTED_REPORT_BYTES
-            ));
-        }
-        Ok(self)
-    }
-}
-
-impl Default for MatrixOptions {
-    fn default() -> Self {
-        Self {
-            steps_per_phase: Self::DEFAULT_STEPS_PER_PHASE,
-            max_fault_cases: Self::DEFAULT_MAX_FAULT_CASES,
-            aggregate_steps_per_phase: Self::DEFAULT_AGGREGATE_STEPS,
-            max_report_bytes: Self::DEFAULT_REPORT_BYTES,
-        }
-    }
-}
+use crate::authority::Allowance;
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::{Recording, SimulationDriver};
+use wizvm::matrix::{MatrixLimit, MatrixOptions, MatrixUsage};
 
 #[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -86,11 +27,11 @@ pub struct SimulationWorld {
     #[serde(deserialize_with = "unique_text_map")]
     pub env: BTreeMap<String, String>,
     pub args: Vec<String>,
-    pub processes: Vec<crate::runtime::ScriptedProcess>,
-    pub network: crate::runtime::ScriptedNetwork,
+    pub processes: Vec<wizexec::runtime::ScriptedProcess>,
+    pub network: wizexec::runtime::ScriptedNetwork,
     pub now_ms: i64,
     /// Signals the host sends, each when virtual time reaches its first field.
-    pub signals: Vec<(i64, crate::runtime::host::HostSignal)>,
+    pub signals: Vec<(i64, wizexec::runtime::host::HostSignal)>,
 }
 
 impl SimulationWorld {
@@ -384,116 +325,6 @@ impl<'text> PathView<'text> {
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MatrixUsage {
-    pub ordinary_steps: u64,
-    pub cleanup_steps: u64,
-    pub maximum_total_steps: u64,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MatrixLimit {
-    pub code: &'static str,
-    pub limit: u64,
-    pub cleanup_incomplete: bool,
-    pub unfinished_bodies: Vec<u32>,
-}
-
-pub(super) struct Control {
-    remaining: u64,
-    cleanup_remaining: u64,
-    limit: u64,
-    ordinary_limit: u64,
-    cleanup_limit: u64,
-    aggregate_limit: Option<u64>,
-    refusal: Option<MatrixLimit>,
-}
-
-impl Control {
-    pub(super) fn new(options: MatrixOptions) -> Result<Self, String> {
-        let options = options.validate()?;
-        Ok(Self {
-            remaining: options.steps_per_phase,
-            cleanup_remaining: options.steps_per_phase,
-            limit: options.steps_per_phase,
-            ordinary_limit: options.steps_per_phase,
-            cleanup_limit: options.steps_per_phase,
-            aggregate_limit: None,
-            refusal: None,
-        })
-    }
-
-    pub(super) fn aggregate(
-        options: MatrixOptions,
-        ordinary: u64,
-        cleanup: u64,
-    ) -> Result<Self, String> {
-        let mut control = Self::new(options)?;
-        control.ordinary_limit = options.steps_per_phase.min(ordinary);
-        control.cleanup_limit = options.steps_per_phase.min(cleanup);
-        control.remaining = control.ordinary_limit;
-        control.cleanup_remaining = control.cleanup_limit;
-        control.aggregate_limit = Some(options.aggregate_steps_per_phase);
-        Ok(control)
-    }
-
-    pub(super) fn spend(&mut self) -> bool {
-        let ordinary = self.refusal.is_none() && self.remaining > 0;
-        if ordinary {
-            self.remaining -= 1;
-        }
-        ordinary
-    }
-
-    /// A step past the ordinary allowance runs only while cleanup shields it.
-    pub(super) fn admit_beyond(&mut self, shielded: bool) -> bool {
-        let aggregate = self
-            .aggregate_limit
-            .filter(|_| self.ordinary_limit < self.limit);
-        let refusal = self.refusal.get_or_insert(MatrixLimit {
-            code: if aggregate.is_some() {
-                "matrix-aggregate-ordinary-limit"
-            } else {
-                "matrix-execution-limit"
-            },
-            limit: aggregate.unwrap_or(self.limit),
-            cleanup_incomplete: false,
-            unfinished_bodies: Vec::new(),
-        });
-        if shielded && self.cleanup_remaining > 0 {
-            self.cleanup_remaining -= 1;
-            true
-        } else {
-            refusal.cleanup_incomplete |= shielded;
-            if shielded && self.cleanup_limit < self.limit {
-                refusal.code = "matrix-aggregate-cleanup-limit";
-                refusal.limit = self.aggregate_limit.expect("aggregate cleanup allowance");
-            }
-            false
-        }
-    }
-
-    pub(super) fn usage(&self) -> MatrixUsage {
-        MatrixUsage {
-            ordinary_steps: self.ordinary_limit - self.remaining,
-            cleanup_steps: self.cleanup_limit - self.cleanup_remaining,
-            maximum_total_steps: self.limit.checked_mul(2).expect("validated matrix quota"),
-        }
-    }
-
-    pub(super) fn unfinished(&mut self, bodies: Vec<u32>) {
-        if let Some(refusal) = &mut self.refusal {
-            refusal.unfinished_bodies = bodies;
-        }
-    }
-
-    pub(super) fn refusal(&self) -> Option<&MatrixLimit> {
-        self.refusal.as_ref()
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct PublicationAssessment {
     pub assessed: bool,
     pub violations: Vec<String>,
@@ -511,10 +342,10 @@ pub struct FileChange {
 #[serde(rename_all = "camelCase")]
 pub struct CaseFacts {
     #[serde(serialize_with = "serialize_failure")]
-    pub failure: Option<crate::interp::Panic>,
+    pub failure: Option<wizexec::interp::Panic>,
     pub stdout: String,
     pub stderr: String,
-    pub host_occurrences: Vec<crate::runtime::HostOccurrence>,
+    pub host_occurrences: Vec<wizexec::runtime::HostOccurrence>,
     pub files: BTreeMap<String, String>,
     pub fault_files: Option<BTreeMap<String, String>>,
     /// The input left unread, and what was left when the fault fired, as text.
@@ -524,18 +355,18 @@ pub struct CaseFacts {
     pub fault_now_ms: Option<i64>,
     pub post_fault_file_changes: Vec<FileChange>,
     pub decisions: Vec<usize>,
-    pub effects: Vec<crate::runtime::EffectEvent>,
+    pub effects: Vec<wizexec::runtime::EffectEvent>,
     pub requested_exits: Vec<u8>,
     pub applied_faults: usize,
     pub quota: MatrixUsage,
     pub refusal: Option<MatrixLimit>,
-    pub coverage: super::coverage::Report,
+    pub coverage: wizvm::coverage::Report,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseReport {
-    pub target: Option<crate::runtime::HostOccurrence>,
+    pub target: Option<wizexec::runtime::HostOccurrence>,
     pub facts: CaseFacts,
     pub replay: CaseFacts,
     pub replay_divergence: Option<String>,
@@ -605,10 +436,10 @@ impl Stop {
 }
 
 struct VmRun {
-    failure: Option<crate::interp::Panic>,
+    failure: Option<wizexec::interp::Panic>,
     quota: MatrixUsage,
     refusal: Result<Option<(MatrixLimit, usize)>, AggregateReason>,
-    coverage: super::coverage::Report,
+    coverage: wizvm::coverage::Report,
 }
 
 struct CaseParts {
@@ -616,7 +447,7 @@ struct CaseParts {
     publication_assessment: PublicationAssessment,
     execution_replay_complete: bool,
     incomplete_reasons: Vec<String>,
-    target: Option<crate::runtime::HostOccurrence>,
+    target: Option<wizexec::runtime::HostOccurrence>,
 }
 
 enum CaseOutcome {
@@ -647,13 +478,13 @@ impl CaseOutcome {
 
 #[derive(Clone, Copy)]
 pub(super) struct MatrixProgram<'run> {
-    pub(super) program: &'run super::code::Program,
+    pub(super) program: &'run wizir::code::Program,
     pub(super) checked: &'run crate::check::Checked,
     pub(super) units: &'run [crate::interp::ModuleUnit<'run>],
 }
 
 pub fn run(
-    program: &super::code::Program,
+    program: &wizir::code::Program,
     checked: &crate::check::Checked,
     units: &[crate::interp::ModuleUnit<'_>],
     request: MatrixRequest<'_>,
@@ -771,7 +602,7 @@ fn replay_divergence<'driver>(
 }
 
 fn execution_replay_complete(
-    target: Option<&crate::runtime::HostOccurrence>,
+    target: Option<&wizexec::runtime::HostOccurrence>,
     facts: &CaseFacts,
     replay: &CaseFacts,
     diverged: bool,
@@ -807,7 +638,7 @@ fn recording(
     let mut effects = Vec::new();
     bounds::reserve(&mut effects, facts.effects.len())?;
     for event in &facts.effects {
-        effects.push(crate::runtime::EffectEvent {
+        effects.push(wizexec::runtime::EffectEvent {
             index: event.index,
             operation: bounds::text(event.operation.as_str())?.into(),
         });
@@ -926,7 +757,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
             }
             Ok(copied)
         };
-        copy.processes.push(crate::runtime::ScriptedProcess {
+        copy.processes.push(wizexec::runtime::ScriptedProcess {
             exe: bounds::text(&process.exe)?,
             stdout: chunks(&process.stdout)?,
             stderr: chunks(&process.stderr)?,
@@ -943,7 +774,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
 fn run_case(
     subject: MatrixProgram<'_>,
     request: MatrixRequest<'_>,
-    target: Option<&crate::runtime::HostOccurrence>,
+    target: Option<&wizexec::runtime::HostOccurrence>,
     ledger: &mut bounds::Ledger,
 ) -> Result<CaseOutcome, String> {
     let phase = if target.is_some() {
@@ -1103,7 +934,7 @@ fn run_fault_cases(
 }
 
 fn applied_fault_matches(
-    target: Option<&crate::runtime::HostOccurrence>,
+    target: Option<&wizexec::runtime::HostOccurrence>,
     facts: &CaseFacts,
 ) -> bool {
     facts.applied_faults == usize::from(target.is_some())
@@ -1120,10 +951,10 @@ fn applied_fault_matches(
 
 fn inject(
     driver: &mut SimulationDriver,
-    target: Option<&crate::runtime::HostOccurrence>,
+    target: Option<&wizexec::runtime::HostOccurrence>,
 ) -> Result<(), String> {
     if let Some(target) = target {
-        driver.script_fault(crate::runtime::ScriptedFault::for_occurrence(target)?);
+        driver.script_fault(wizexec::runtime::ScriptedFault::for_occurrence(target)?);
     }
     Ok(())
 }
@@ -1134,7 +965,7 @@ fn execute(
     driver: &mut SimulationDriver,
     ledger: &mut bounds::Ledger,
 ) -> Result<Result<(CaseFacts, usize), AggregateReason>, String> {
-    use crate::runtime::RuntimeDriver;
+    use wizexec::runtime::RuntimeDriver;
     let run = run_in_vm(subject, request, driver, ledger)?;
     driver.finish().map_err(|error| error.to_string())?;
     ledger.cleanup_incomplete = !run.coverage.cleanup_complete;
@@ -1161,7 +992,7 @@ fn admit_recording(
 
 fn case_parts(
     request: MatrixRequest<'_>,
-    target: Option<&crate::runtime::HostOccurrence>,
+    target: Option<&wizexec::runtime::HostOccurrence>,
     facts: &CaseFacts,
     replay: &CaseFacts,
     divergence: Option<&str>,
@@ -1212,9 +1043,8 @@ fn run_in_vm(
     ledger: &mut bounds::Ledger,
 ) -> Result<VmRun, String> {
     let (ordinary, cleanup) = ledger.allowances();
-    let mut vm =
-        super::Vm::new_with_profile(subject.program, subject.checked, driver, request.profile)
-            .map_err(|error| error.to_string())?;
+    let mut vm = super::machine(subject.program, subject.checked, driver, request.profile)
+        .map_err(|error| error.to_string())?;
     vm.enable_coverage()?;
     vm.bound_matrix_aggregate(request.options, ordinary, cleanup)?;
     let launch = Launch::for_test(
@@ -1233,8 +1063,7 @@ fn run_in_vm(
         .matrix_refusal()
         .map(|refusal| admit_refusal(refusal, ledger))
         .transpose();
-    let coverage = vm
-        .take_coverage(subject.checked, subject.units)
+    let coverage = super::take_coverage(&mut vm, subject.checked, subject.units)
         .map_err(|error| error.to_string())?
         .expect("enabled coverage");
     Ok(VmRun {
@@ -1306,7 +1135,7 @@ fn collect_facts(
 }
 
 fn case_reasons(
-    target: Option<&crate::runtime::HostOccurrence>,
+    target: Option<&wizexec::runtime::HostOccurrence>,
     facts: &CaseFacts,
     replay: &CaseFacts,
     diverged: bool,
@@ -1353,9 +1182,9 @@ fn admit_incomplete_reasons(
 }
 
 fn copy_target(
-    target: &crate::runtime::HostOccurrence,
-) -> Result<crate::runtime::HostOccurrence, AggregateReason> {
-    use crate::runtime::HostRequest;
+    target: &wizexec::runtime::HostOccurrence,
+) -> Result<wizexec::runtime::HostOccurrence, AggregateReason> {
+    use wizexec::runtime::HostRequest;
     let request = match &target.request {
         HostRequest::Stdout { text } => HostRequest::Stdout {
             text: bounds::text(text)?,
@@ -1394,7 +1223,7 @@ fn copy_target(
         HostRequest::Op(op) => HostRequest::Op(bounds::host_op(op)?),
         HostRequest::Process(request) => HostRequest::Process(bounds::proc_request(request)?),
     };
-    Ok(crate::runtime::HostOccurrence {
+    Ok(wizexec::runtime::HostOccurrence {
         index: target.index,
         operation: bounds::text(&target.operation)?,
         request,
@@ -1505,7 +1334,7 @@ where
     reason = "serialize_with hands the field over by reference"
 )]
 fn serialize_failure<S>(
-    failure: &Option<crate::interp::Panic>,
+    failure: &Option<wizexec::interp::Panic>,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
@@ -1515,6 +1344,6 @@ where
 
     failure
         .as_ref()
-        .map(crate::interp::Panic::to_json)
+        .map(wizexec::interp::Panic::to_json)
         .serialize(serializer)
 }

@@ -32,9 +32,9 @@ use crate::project::LoadError;
 pub use build::{BuildStep, Determinism, PluginDecl};
 pub use diff::{Change, Delta, Report, fact_digest, package_diff};
 pub use digest::{is_digest, tree_digest};
-pub use file::{Doc, Entry, EntryLine, Line, Pos, Section, Syntax, Value, emit, read_line};
+pub use file::{Doc, Section, emit};
+pub(crate) use graph::qualify;
 pub use graph::{Loaded, Member, PackageScope, Packages};
-pub(crate) use graph::{owner_of, qualify};
 pub use lock::{
     Acknowledgment, Lock, LockSource, LockedPackage, Provenance, Trust, TrustedLibrary,
 };
@@ -56,6 +56,7 @@ pub use schema::{
 pub use sign::{Signer, seed_text};
 #[cfg(not(target_family = "wasm"))]
 pub use store::Project;
+use wizir::toml::Pos;
 
 pub const PACKAGE_FILE: &str = "wzi.toml";
 pub const LOCK_FILE: &str = "wzi.lock";

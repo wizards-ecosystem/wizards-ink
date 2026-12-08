@@ -1,4 +1,4 @@
-use crate::sha256::sha256_hex;
+use wizexec::sha256::sha256_hex;
 
 pub fn is_digest(text: &str) -> bool {
     text.len() == 64

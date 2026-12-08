@@ -9,15 +9,15 @@ mod walk;
 pub(super) use materialize::PrepaidText;
 pub(super) use unifier::UnifierStorage;
 pub(super) use walk::PrepaidTy;
-pub use wizir::ids::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
 
 use std::fmt;
+use wizir::ids::{EnumId, StructId};
 
 use crate::check::effects::EffectId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::RetirementPermit;
-use crate::numeric::{FloatKind, IntKind};
+use wizir::numeric::{FloatKind, IntKind};
 
 use materialize::{Controlled, Ordinary, Producer, ordinary};
 

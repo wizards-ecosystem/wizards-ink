@@ -5,16 +5,18 @@ use std::fmt;
 
 use crate::check::infer::TableStorage;
 use crate::check::traits::{self, Trait, TraitSet};
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
-use crate::check::types::{FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
+use wizir::ids::{FnId, ModuleId, StructId};
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
 use super::shapes::{Reach, Shapes, UnboundedShapes};
-use super::{Close, FnInfo, StructInfo, ValueDef, World};
+use super::{FnInfo, StructInfo, ValueDef, World};
+use wizir::ids::Close;
 
 impl World {
     pub(in crate::check) fn refresh_shapes_and_trait_tables_in(

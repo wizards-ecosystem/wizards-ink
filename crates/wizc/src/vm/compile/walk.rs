@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::world::CleanupHold;
-use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use wizir::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use wizir::ids::ExprId;
 
 use super::{At, Compiler};
 

@@ -23,7 +23,7 @@ mod visibility;
 
 pub(crate) use builtins::{BuiltinType, ContainerKind, ContainerType, builtin_type};
 pub use builtins::{PRELUDE_ENUMS, reserved_type_names};
-pub use capabilities::{CAPABILITIES, Capability, Sealed, capability, holds_authority};
+pub use capabilities::Sealed;
 pub(super) use conformances::{BoundScope, Entailment};
 pub use conformances::{
     BoundWitness, ConformanceInfo, Evidence, Head, InterfaceInfo, RequirementInfo, RequirementNames,
@@ -34,32 +34,24 @@ pub use language::{FunctionEntry, FunctionRow, functions};
 pub(super) use receiver::{UfcsCandidates, UfcsSelection};
 pub(super) use shapes::Reach;
 pub(super) use type_lowering::TypeLoweringScope;
-pub use wizir::builtin::{Builtin, CapOp};
-pub use wizir::ids::Close;
-pub use wizir::language::{AMBIENT, BuiltinBehavior, carriable_effects, std_modules};
-pub use wizir::prelude::{
-    CHILD, CLOCK, COMMAND, CONSOLE, DELEGATED, DENIAL, DIR, ENFORCER, FILE, FS_KIND, HOST,
-    IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR, REVOKER, RUNNER,
-    SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
-};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use wizir::ids::Close;
 
-use crate::ast;
 use crate::check::CallTarget;
 use crate::check::effects::{self, EffectSet, Effects};
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::retire;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{
-    BuiltinId, ConformanceId, ConstId, EffectRow, EnumId, FnId, InterfaceId, ModuleId, PrepaidTy,
-    Row, StructId, Ty, TypeNames, with_display_in,
+    ConformanceId, EffectRow, InterfaceId, PrepaidTy, Row, Ty, TypeNames, with_display_in,
 };
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_next};
-use crate::span::Span;
+use wizir::ids::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use materialize::prepare_ty_drop;
 use shapes::{Shapes, UnboundedShapes};
@@ -94,7 +86,7 @@ pub struct World {
     pub structs: Vec<StructInfo>,
     pub enums: Vec<EnumInfo>,
     pub fns: Vec<FnInfo>,
-    fn_sites: HashMap<(ModuleId, ast::ItemId), FnId>,
+    fn_sites: HashMap<(ModuleId, wizir::ids::ItemId), FnId>,
     pub consts: Vec<ConstInfo>,
     pub tests: Vec<TestInfo>,
     pub interfaces: Vec<InterfaceInfo>,
@@ -300,7 +292,7 @@ impl World {
         &self.fns[id.0 as usize]
     }
 
-    pub fn fn_id(&self, module: ModuleId, site: ast::ItemId) -> FnId {
+    pub fn fn_id(&self, module: ModuleId, site: wizir::ids::ItemId) -> FnId {
         self.fn_sites[&(module, site)]
     }
 
@@ -838,7 +830,7 @@ impl EnumInfo {
 #[derive(Debug)]
 pub struct FnInfo {
     pub module: ModuleId,
-    pub site: ast::ItemId,
+    pub site: wizir::ids::ItemId,
     pub name: String,
     pub name_span: Span,
     pub docs: String,
@@ -858,7 +850,7 @@ pub struct FnInfo {
     pub signature_end: u32,
     /// Parameters of function type: bare `fn` in parameter position is effect-polymorphic.
     pub effect_params: Vec<u32>,
-    pub body: ast::ExprId,
+    pub body: wizir::ids::ExprId,
     pub public: bool,
     pub span: Span,
 }
@@ -883,11 +875,11 @@ impl FnInfo {
 #[derive(Debug)]
 pub struct ParamSig {
     pub label: Option<String>,
-    pub pattern: ast::PatId,
+    pub pattern: wizir::ids::PatId,
     pub inout: bool,
     pub read: bool,
     pub ty: Ty,
-    pub default: Option<ast::ExprId>,
+    pub default: Option<wizir::ids::ExprId>,
     pub span: Span,
     /// Only a `fn`-typed parameter is ever asked ([escape](super::escape)).
     pub nonescaping: bool,
@@ -915,7 +907,7 @@ pub struct ConstInfo {
     pub name_span: Span,
     pub docs: String,
     pub annotation: Option<Ty>,
-    pub value: ast::ExprId,
+    pub value: wizir::ids::ExprId,
     pub public: bool,
     pub span: Span,
     /// The item of its module that declares it.
@@ -936,7 +928,7 @@ impl ConstInfo {
 pub struct TestInfo {
     pub module: ModuleId,
     pub name: String,
-    pub body: ast::ExprId,
+    pub body: wizir::ids::ExprId,
     pub span: Span,
 }
 

@@ -25,29 +25,13 @@ pub mod memory;
 pub mod merge;
 pub mod mono;
 pub mod naming;
-#[cfg(not(target_family = "wasm"))]
-pub mod native {
-    pub use wizexec::native::{
-        CompiledProgram as NativeProgram, NativeTransitions, NativeTrap, NativeTrapKind,
-        NativeValue, reset_transitions, transitions,
-    };
-    pub(crate) use wizexec::native::{
-        NativeChunk, NativeHost, NativeObject, NativePendingHandle, NativeScalarTask, NativeSlot,
-        NativeState, NativeTaskStatus,
-    };
-    pub use wizgen::{compile, compile_unoptimized, require_native_hot_paths};
-}
 pub mod package;
 pub mod project;
 pub mod repl;
 #[cfg(not(target_family = "wasm"))]
 pub mod service;
-pub mod span;
 mod standard;
 pub mod syntax;
 pub mod vm;
-
-pub use wizexec::{execution, runtime, sha256};
-pub use wizir::{bytes, numeric};
 
 pub use db::{QueryCounts, RootDatabase, SemanticQueryCounts};

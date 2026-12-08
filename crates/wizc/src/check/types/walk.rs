@@ -163,8 +163,8 @@ pub(super) fn copy_row<E>(row: &Row) -> Result<Row, E> {
 pub(super) fn copy_rebinding(
     ty: &Ty,
     budget: &dyn Budget,
-    structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
-    enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+    structs: impl FnMut(wizir::ids::StructId) -> Result<wizir::ids::StructId, CompilerError>,
+    enums: impl FnMut(wizir::ids::EnumId) -> Result<wizir::ids::EnumId, CompilerError>,
     rows: impl FnMut(&Row) -> Result<Row, CompilerError>,
 ) -> Result<Ty, CompilerError> {
     copy_rebinding_prepaid(ty, budget, structs, enums, rows).map(PrepaidTy::transfer)
@@ -173,8 +173,8 @@ pub(super) fn copy_rebinding(
 pub(super) fn copy_rebinding_prepaid(
     ty: &Ty,
     budget: &dyn Budget,
-    structs: impl FnMut(super::StructId) -> Result<super::StructId, CompilerError>,
-    enums: impl FnMut(super::EnumId) -> Result<super::EnumId, CompilerError>,
+    structs: impl FnMut(wizir::ids::StructId) -> Result<wizir::ids::StructId, CompilerError>,
+    enums: impl FnMut(wizir::ids::EnumId) -> Result<wizir::ids::EnumId, CompilerError>,
     mut rows: impl FnMut(&Row) -> Result<Row, CompilerError>,
 ) -> Result<PrepaidTy, CompilerError> {
     let value = rebuild_nominals(
@@ -194,8 +194,8 @@ pub(super) fn rebuild_nominals<'ty, M: Producer>(
     ty: &'ty Ty,
     meter: &M,
     mut rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,
-    mut structs: impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
-    mut enums: impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
+    mut structs: impl FnMut(wizir::ids::StructId) -> Result<wizir::ids::StructId, M::Error>,
+    mut enums: impl FnMut(wizir::ids::EnumId) -> Result<wizir::ids::EnumId, M::Error>,
     mut rows: impl FnMut(&Row) -> Result<Row, M::Error>,
     mut finish: impl FnMut(PrepaidTy) -> Result<PrepaidTy, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
@@ -473,8 +473,8 @@ fn rebuilt_composite<M: Producer>(
     start: usize,
     meter: &M,
     completed: &mut PrepaidWorkspace<PrepaidTy>,
-    structs: &mut impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
-    enums: &mut impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
+    structs: &mut impl FnMut(wizir::ids::StructId) -> Result<wizir::ids::StructId, M::Error>,
+    enums: &mut impl FnMut(wizir::ids::EnumId) -> Result<wizir::ids::EnumId, M::Error>,
     rows: &mut impl FnMut(&Row) -> Result<Row, M::Error>,
 ) -> Result<Ty, M::Error> {
     Ok(match original {

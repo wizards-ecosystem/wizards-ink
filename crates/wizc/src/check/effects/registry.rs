@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::ModuleId;
 
 use super::{EffectId, EffectInfo, Effects};
 

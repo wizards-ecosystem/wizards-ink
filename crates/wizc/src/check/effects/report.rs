@@ -1,6 +1,6 @@
 pub(super) use crate::compiler_control::materialize::retire_owned_text as retire_text;
 
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::linear::Refusal;
 use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::EffectRow;
@@ -11,7 +11,8 @@ use crate::compiler_control::materialize::{
     retire_collection,
 };
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::walker::Walk;
 use super::{EffectSet, FnEffects};

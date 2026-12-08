@@ -6,11 +6,12 @@ use crate::check::infer::TableStorage;
 use crate::check::traits::{RESERVED_NAME, TraitSet};
 use crate::check::transaction::TransferredVec;
 use crate::check::types::materialize::Controlled;
-use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
+use crate::check::types::{ConformanceId, InterfaceId};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
-use crate::span::Span;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::bootstrap;
 use super::builtins::is_reserved_type_name;
@@ -31,9 +32,9 @@ struct FunctionRegistration<'conformance, D> {
     info: &'conformance mut ModuleInfo,
     functions: &'conformance mut Vec<FnInfo>,
     function_capacity: &'conformance mut u64,
-    sites: &'conformance mut Vec<((ModuleId, ast::ItemId), FnId)>,
+    sites: &'conformance mut Vec<((ModuleId, wizir::ids::ItemId), FnId)>,
     site_capacity: &'conformance mut u64,
-    site_ids: &'conformance mut HashSet<ast::ItemId>,
+    site_ids: &'conformance mut HashSet<wizir::ids::ItemId>,
     site_id_capacity: &'conformance mut u64,
     site_id_hash_work: &'conformance mut usize,
     diagnostics: &'conformance mut D,
@@ -49,10 +50,10 @@ struct StagedModule {
     tests_capacity: u64,
     consts: Vec<ConstInfo>,
     consts_capacity: u64,
-    site_ids: HashSet<ast::ItemId>,
+    site_ids: HashSet<wizir::ids::ItemId>,
     site_ids_capacity: u64,
     site_ids_hash_work: usize,
-    fn_sites: Vec<((ModuleId, ast::ItemId), FnId)>,
+    fn_sites: Vec<((ModuleId, wizir::ids::ItemId), FnId)>,
     fn_sites_capacity: u64,
     fns: Vec<FnInfo>,
     fns_capacity: u64,
@@ -964,15 +965,15 @@ fn unsigned_fn_info<M: DeclarationPolicy>(
 
 fn insert_staged_site<M: DeclarationPolicy>(
     meter: &M,
-    sites: &mut HashSet<ast::ItemId>,
+    sites: &mut HashSet<wizir::ids::ItemId>,
     capacity: &mut u64,
     hash_work: &mut usize,
-    site: ast::ItemId,
+    site: wizir::ids::ItemId,
 ) -> Result<(), M::Error> {
     meter.work(1)?;
     let key_work = match site {
-        ast::ItemId::Main => 1,
-        ast::ItemId::Item(_) => 5,
+        wizir::ids::ItemId::Main => 1,
+        wizir::ids::ItemId::Item(_) => 5,
     };
     meter.work(meter.add(key_work, 1)?)?;
     meter.nodes(1)?;

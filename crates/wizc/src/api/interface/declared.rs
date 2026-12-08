@@ -5,16 +5,18 @@ use crate::RootDatabase;
 use crate::ast;
 use crate::check::effects::EffectId;
 use crate::check::traits::TraitSet;
-use crate::check::types::{ConformanceId, ModuleId, Row, Ty, TypeNames, display};
-use crate::check::world::{BoundWitness, Head, World, std_modules};
+use crate::check::types::{ConformanceId, Row, Ty, TypeNames, display};
+use crate::check::world::{BoundWitness, Head, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Severity;
 use crate::docgen::{self, Entry, Origin, Visibility};
 use crate::fmt::FormatError;
 use crate::project::ModuleData;
-use crate::sha256::sha256_hex;
-use crate::span::Span;
+use wizexec::sha256::sha256_hex;
+use wizir::ids::ModuleId;
+use wizir::language::std_modules;
+use wizir::span::Span;
 
 use super::super::authority_transition::nominal_authorities;
 use super::{
@@ -221,11 +223,11 @@ struct Unnamed;
     reason = "the trait lends a name from its owner, and a leaf type has none"
 )]
 impl TypeNames for Unnamed {
-    fn struct_name(&self, _: crate::check::types::StructId) -> &str {
+    fn struct_name(&self, _: wizir::ids::StructId) -> &str {
         ""
     }
 
-    fn enum_name(&self, _: crate::check::types::EnumId) -> &str {
+    fn enum_name(&self, _: wizir::ids::EnumId) -> &str {
         ""
     }
 
@@ -799,10 +801,10 @@ impl Reader<'_> {
         let ast = self.session.modules[module.0 as usize - std_modules()].ast();
         let tables = self.session.checked.tables(module);
         let meter = self.request.control();
-        let mut owners: HashMap<ast::ExprId, u32> = HashMap::new();
+        let mut owners: HashMap<wizir::ids::ExprId, u32> = HashMap::new();
         for &position in functions {
             let info = &self.world.fns[position as usize];
-            let mut pending: Vec<ast::ExprId> = info
+            let mut pending: Vec<wizir::ids::ExprId> = info
                 .params
                 .iter()
                 .filter_map(|param| param.default)
@@ -815,9 +817,9 @@ impl Reader<'_> {
             }
         }
         meter.work((tables.call_resolutions.len() + tables.name_resolutions.len()) as u64 + 1)?;
-        let owner = |expr: ast::ExprId| owners.get(&expr).copied();
+        let owner = |expr: wizir::ids::ExprId| owners.get(&expr).copied();
         let mut found: HashMap<u32, BTreeSet<Nominal>> = HashMap::new();
-        let mut note = |expr: ast::ExprId, target: Option<Nominal>| {
+        let mut note = |expr: wizir::ids::ExprId, target: Option<Nominal>| {
             if let (Some(position), Some(target)) = (owner(expr), target) {
                 found.entry(position).or_default().insert(target);
             }

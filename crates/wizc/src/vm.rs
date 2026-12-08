@@ -2,26 +2,17 @@
 
 mod checked_image;
 mod compile;
-pub mod coverage;
-pub mod exec;
 pub mod fault_matrix;
 mod seeds;
 mod testing;
+#[cfg(test)]
 mod verify {
-    pub(crate) use wizir::verify::*;
-
-    #[cfg(test)]
     mod tests;
 }
 
-pub(super) use wizir::memory;
-pub use wizir::{code, image};
-
 pub use checked_image::{CheckedImageError, decode_for};
-pub use code::Program;
 pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
-pub use exec::Vm;
 pub use seeds::{compile_source, malformed_image_seeds};
 pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,
@@ -30,16 +21,21 @@ pub use testing::{
 use crate::authority::CheckedLaunch;
 use std::io::Write;
 use wizexec::interp::report::{entry_args, finished, main_outcome};
+use wizir::code::{self, Program};
 
 use crate::check::Checked;
 use crate::interp::ModuleUnit;
+use wizexec::execution::ExecutionProfile;
+use wizexec::interp::ExecutionError;
+use wizvm::matrix::MatrixOptions;
+use wizvm::{MainState, Vm};
 
 /// A program and its native lowering: the tier [`run_main_on`] runs it on.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug)]
 pub struct NativeTier<'program> {
     pub program: &'program Program,
-    pub native: &'program crate::native::NativeProgram,
+    pub native: &'program wizexec::native::CompiledProgram,
 }
 
 /// `fn main()` on the VM with guest stdout in `out`; `seed` fixes every `std.random` draw
@@ -52,8 +48,8 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let mut stderr = Vec::new();
-    let launch = crate::authority::Launch::unflagged(checked);
-    let mut driver = crate::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
+    let launch = wizexec::authority::Launch::unflagged(checked);
+    let mut driver = wizexec::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
     let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
     drop(driver);
     crate::interp::production_result(outcome, &stderr)
@@ -62,25 +58,25 @@ pub fn run_main(
 pub fn run_main_with_driver(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-) -> crate::interp::RunOutcome {
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+) -> wizexec::interp::RunOutcome {
     run_main_with_profile(
         checked,
         units,
         launch,
         driver,
-        crate::execution::ExecutionProfile::default(),
+        wizexec::execution::ExecutionProfile::default(),
     )
 }
 
 pub fn run_main_with_profile(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    profile: crate::execution::ExecutionProfile,
-) -> crate::interp::RunOutcome {
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+    profile: wizexec::execution::ExecutionProfile,
+) -> wizexec::interp::RunOutcome {
     run_main_on(checked, units, launch, driver, profile, None)
 }
 
@@ -88,24 +84,24 @@ pub fn run_main_with_profile(
 pub fn run_main_on(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    profile: crate::execution::ExecutionProfile,
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+    profile: wizexec::execution::ExecutionProfile,
     #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
     #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
-) -> crate::interp::RunOutcome {
+) -> wizexec::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
         return finished(
             driver,
-            crate::interp::RunOutcome::failed(format!("error: {error}")),
+            wizexec::interp::RunOutcome::failed(format!("error: {error}")),
         );
     }
     if checked.main_entry().is_none() {
         return finished(
             driver,
-            crate::interp::RunOutcome::failed(format!(
+            wizexec::interp::RunOutcome::failed(format!(
                 "error: `{}` has no `fn main()`",
-                units[checked.entry.0 as usize - crate::check::world::std_modules()].path
+                units[checked.entry.0 as usize - wizir::language::std_modules()].path
             )),
         );
     }
@@ -123,7 +119,7 @@ pub fn run_main_on(
             Err(error) => {
                 return finished(
                     driver,
-                    crate::interp::RunOutcome::failed(format!("error: {error}")),
+                    wizexec::interp::RunOutcome::failed(format!("error: {error}")),
                 );
             }
         },
@@ -131,13 +127,73 @@ pub fn run_main_on(
     if !belongs_to(program, checked) {
         return finished(
             driver,
-            crate::interp::RunOutcome::failed(format!(
+            wizexec::interp::RunOutcome::failed(format!(
                 "error: {}",
-                crate::interp::ExecutionError::ProgramMismatch
+                wizexec::interp::ExecutionError::ProgramMismatch
             )),
         );
     }
     launch_main(program, launch, driver, profile, native, None).0
+}
+
+/// A machine for `program`, which must have been compiled from this check.
+pub fn machine<'program>(
+    program: &'program Program,
+    checked: &'program Checked,
+    driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
+    profile: ExecutionProfile,
+) -> Result<Vm<'program>, ExecutionError> {
+    if !belongs_to(program, checked) {
+        return Err(ExecutionError::ProgramMismatch);
+    }
+    Vm::start(program, driver, profile)
+}
+
+/// [`machine`] on the native tier lowered from the same program.
+#[cfg(not(target_family = "wasm"))]
+pub fn native_machine<'program>(
+    program: &'program Program,
+    checked: &'program Checked,
+    driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
+    native: &'program wizexec::native::CompiledProgram,
+    profile: ExecutionProfile,
+) -> Result<Vm<'program>, ExecutionError> {
+    if !belongs_to(program, checked) {
+        return Err(ExecutionError::ProgramMismatch);
+    }
+    Vm::start_native(program, driver, native, profile)
+}
+
+/// The coverage `vm` collected, once its program is shown to be compiled from this check and these units.
+pub fn take_coverage(
+    vm: &mut Vm<'_>,
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Option<wizvm::coverage::Report>, ExecutionError> {
+    if !belongs_to(vm.program(), checked) {
+        return Err(ExecutionError::ProgramMismatch);
+    }
+    crate::interp::validate_execution(checked, units)?;
+    Ok(vm.take_coverage(units))
+}
+
+/// One session entry of the checked `main` from instruction `from`.
+pub(crate) fn resume_main(
+    vm: &mut Vm<'_>,
+    checked: &Checked,
+    from: usize,
+    state: &MainState,
+) -> Result<MainState, Box<wizexec::interp::Panic>> {
+    let Some(main) = checked.main_fn() else {
+        unreachable!("a session compiles a `main`")
+    };
+    let info = checked.world.fn_info(main);
+    let slots = checked.tables(info.module).bodies[&info.body].slots as usize;
+    assert!(
+        info.params.is_empty(),
+        "a session renders its own ambient `main`, so nothing is passed to resume"
+    );
+    vm.resume_main(from, state, slots, info.module, info.span)
 }
 
 /// Whether `program` was compiled from this check.
@@ -161,14 +217,16 @@ impl From<&crate::check::linear::Drop> for code::CleanupDrop {
 /// `fn main()` of a program already compiled, which a caller runs on many inputs without compiling it again.
 pub fn run_compiled_main(
     program: &Program,
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    profile: crate::execution::ExecutionProfile,
-) -> crate::interp::RunOutcome {
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+    profile: wizexec::execution::ExecutionProfile,
+) -> wizexec::interp::RunOutcome {
     if program.main.is_none() {
         return finished(
             driver,
-            crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
+            wizexec::interp::RunOutcome::failed(
+                "error: the program has no `fn main()`".to_string(),
+            ),
         );
     }
     launch_main(program, launch, driver, profile, None, None).0
@@ -178,16 +236,16 @@ pub fn run_compiled_main(
 /// fuel an image nobody vouches for runs under.
 pub fn run_compiled_main_within(
     program: &Program,
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    profile: crate::execution::ExecutionProfile,
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+    profile: wizexec::execution::ExecutionProfile,
     steps: u64,
-) -> (crate::interp::RunOutcome, bool) {
+) -> (wizexec::interp::RunOutcome, bool) {
     if program.main.is_none() {
         return (
             finished(
                 driver,
-                crate::interp::RunOutcome::failed(
+                wizexec::interp::RunOutcome::failed(
                     "error: the program has no `fn main()`".to_string(),
                 ),
             ),
@@ -201,15 +259,17 @@ pub fn run_compiled_main_within(
 #[cfg(not(target_family = "wasm"))]
 pub fn run_compiled_main_native(
     program: &Program,
-    native: &crate::native::NativeProgram,
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    profile: crate::execution::ExecutionProfile,
-) -> crate::interp::RunOutcome {
+    native: &wizexec::native::CompiledProgram,
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+    profile: wizexec::execution::ExecutionProfile,
+) -> wizexec::interp::RunOutcome {
     if program.main.is_none() {
         return finished(
             driver,
-            crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
+            wizexec::interp::RunOutcome::failed(
+                "error: the program has no `fn main()`".to_string(),
+            ),
         );
     }
     launch_main(
@@ -225,13 +285,13 @@ pub fn run_compiled_main_native(
 
 fn launch_main(
     program: &Program,
-    launch: &crate::authority::Launch,
-    driver: &mut dyn crate::runtime::RuntimeDriver,
-    profile: crate::execution::ExecutionProfile,
+    launch: &wizexec::authority::Launch,
+    driver: &mut dyn wizexec::runtime::RuntimeDriver,
+    profile: wizexec::execution::ExecutionProfile,
     #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
     #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
     steps: Option<u64>,
-) -> (crate::interp::RunOutcome, bool) {
+) -> (wizexec::interp::RunOutcome, bool) {
     let main = program.main.expect("a launched program has a `main`");
     let machine = match native {
         #[cfg(not(target_family = "wasm"))]
@@ -242,11 +302,11 @@ fn launch_main(
     };
     let prepared = machine.map(|mut vm| -> Result<_, String> {
         if let Some(steps) = steps {
-            vm.bound_matrix(fault_matrix::MatrixOptions {
+            vm.bound_matrix(MatrixOptions {
                 steps_per_phase: steps,
-                max_fault_cases: fault_matrix::MatrixOptions::DEFAULT_MAX_FAULT_CASES,
-                aggregate_steps_per_phase: fault_matrix::MatrixOptions::DEFAULT_AGGREGATE_STEPS,
-                max_report_bytes: fault_matrix::MatrixOptions::DEFAULT_REPORT_BYTES,
+                max_fault_cases: MatrixOptions::DEFAULT_MAX_FAULT_CASES,
+                aggregate_steps_per_phase: MatrixOptions::DEFAULT_AGGREGATE_STEPS,
+                max_report_bytes: MatrixOptions::DEFAULT_REPORT_BYTES,
             })?;
         }
         #[cfg(not(target_family = "wasm"))]
@@ -268,15 +328,15 @@ fn launch_main(
             exhausted,
         ),
         Ok(Err(refusal)) => (
-            finished(driver, crate::interp::RunOutcome::failed(refusal)),
+            finished(driver, wizexec::interp::RunOutcome::failed(refusal)),
             false,
         ),
         Err(error) => {
             let outcome = match error {
-                crate::interp::ExecutionError::Configuration(error) => {
-                    crate::interp::RunOutcome::configuration_refusal(error)
+                wizexec::interp::ExecutionError::Configuration(error) => {
+                    wizexec::interp::RunOutcome::configuration_refusal(error)
                 }
-                error => crate::interp::RunOutcome::failed(format!("error: {error}")),
+                error => wizexec::interp::RunOutcome::failed(format!("error: {error}")),
             };
             (finished(driver, outcome), false)
         }

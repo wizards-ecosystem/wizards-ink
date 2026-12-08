@@ -116,7 +116,7 @@ pub(super) fn read_stream(
         bytes.extend_from_slice(&chunk[..count]);
     }
     meter.charge_work(bytes.len() as u64)?;
-    crate::diagnostics::utf8(bytes).map_err(|error| unreadable(meter, path, &error, failure))
+    wizexec::io::utf8(bytes).map_err(|error| unreadable(meter, path, &error, failure))
 }
 
 fn unreadable(

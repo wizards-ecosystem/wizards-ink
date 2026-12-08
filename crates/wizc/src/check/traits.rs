@@ -11,11 +11,12 @@ mod tables;
 pub use bounds::TraitSet;
 pub(super) use tables::{OpaqueOwners, TableCache};
 
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
-use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::ModuleId;
 
 use policy::TypeProducer;
 use solver::Table;

@@ -5,14 +5,15 @@ use crate::api::{
     AuthorityInScope, BindingOwnership, CleanupInScope, CleanupKind, CleanupObligation, FactState,
     OwnedBinding, OwnershipInScope, ProgramView, SuspensionAt, SuspensionState, module_id,
 };
-use crate::ast::ExprId;
 use crate::check::linear::{self, ObservedOwnership};
-use crate::check::types::{FnId, Ty};
+use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::push_admitting_shell;
 use crate::compiler_control::materialize::{admit_aggregate_owner, copy_prepaid_text};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::FnId;
+use wizir::span::Span;
 
 use super::Projection;
 

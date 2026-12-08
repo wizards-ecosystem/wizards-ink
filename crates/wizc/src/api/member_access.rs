@@ -1,6 +1,6 @@
 use crate::RootDatabase;
-use crate::ast::{self, ExprId};
-use crate::check::types::{EnumId, ModuleId, Ty};
+use crate::ast;
+use crate::check::types::Ty;
 use crate::check::world::{ReceiverUse, TypeDef};
 use crate::check::{Binding, CaptureSource, NameRes};
 use crate::compiler_control::budget::Budget;
@@ -11,8 +11,10 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use crate::db::{AnalysisRole, SourceFile};
 use crate::project::ModuleData;
-use crate::span::Span;
 use crate::syntax::token::TokenKind;
+use wizir::ids::ExprId;
+use wizir::ids::{EnumId, ModuleId};
+use wizir::span::Span;
 
 use super::{
     ProgramView, Session, Symbol, copy_prepaid_source_inputs, module_id, projection,

@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
-
-pub use wizir::toml::{Entry, EntryLine, Line, Pos, Syntax, Value, read_line};
+use wizir::toml::{Entry, Line, Pos, Syntax, Value, read_line};
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 

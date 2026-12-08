@@ -1,16 +1,18 @@
-use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
+use crate::ast::{self, ExprKind, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::project::ModuleData;
+use wizir::ids::{ExprId, Site};
 
 use super::plan_walk::{Node, admits_plans, pop, push, user_module_id, walk_body};
 use super::traits::{Trait, TraitSet};
 use super::transaction::retire::{self, Retirement, Transferred, TransferredVec};
-use super::types::{ModuleId, Ty};
+use super::types::Ty;
 use super::world::World;
 use super::{
     ArgSource, BodyInfo, CallTarget, CaptureSource, ModuleTables, NameRes, PatRes, StorageRoot,
 };
+use wizir::ids::ModuleId;
 
 #[derive(Debug)]
 pub(super) struct Plan {

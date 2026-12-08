@@ -1,8 +1,8 @@
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::foreign::evidence::EvidenceClass;
+use wizir::foreign::evidence::EvidenceClass;
 
 use super::fields::{Fields, PACKAGE_FILE_CODES};
-use super::file::{Entry, Pos};
+use wizir::toml::{Entry, Pos};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]

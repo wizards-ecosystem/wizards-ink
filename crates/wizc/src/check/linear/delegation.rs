@@ -1,12 +1,14 @@
 //! A capability crosses into another task only as `delegate(...)` ([ADR-0184], [ADR-0211]).
 
-use crate::ast::{self, ExprId, ExprKind, StmtKind};
+use crate::ast::{self, ExprKind, StmtKind};
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire;
 use crate::check::types::{Row, Ty};
-use crate::check::world::{Builtin, CapOp, Reach, World};
+use crate::check::world::{Reach, World};
 use crate::check::{CallTarget, CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::budget::Budget;
+use wizir::builtin::{Builtin, CapOp};
+use wizir::ids::ExprId;
 
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};

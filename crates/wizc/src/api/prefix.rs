@@ -12,8 +12,8 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerError, CompilerRequest, CompilerUsage};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};
 use crate::project::ModuleData;
-use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind};
+use wizir::span::Span;
 
 use super::load::CandidateModule;
 use super::{

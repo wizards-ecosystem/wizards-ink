@@ -2,12 +2,11 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::hash::Hash;
 
-use crate::ast::{ExprId, PatId, Site};
 use crate::check::infer::TableStorage;
 use crate::check::transaction::MapStorage;
 use crate::check::transaction::retire;
 use crate::check::transaction::retire::Retirement;
-use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, StructId, Ty};
+use crate::check::types::{ConformanceId, InterfaceId, Ty};
 use crate::check::{ArgSource, CallTarget, NameRes, PatRes, world::Evidence};
 use crate::check::{
     Binding, BodyInfo, CallRes, ClosureInfo, Hole, ModuleTables, StorageRoot, linear,
@@ -17,7 +16,9 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_map, reserve_vec};
 use crate::compiler_control::materialize::{copy_text, reserve_set};
 use crate::diagnostics::{Diagnostic, FixIt, Label, TextEdit};
-use crate::span::Span;
+use wizir::ids::{ConstId, EnumId, FnId, StructId};
+use wizir::ids::{ExprId, PatId, Site};
+use wizir::span::Span;
 
 use super::identity::Kind;
 

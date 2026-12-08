@@ -1,14 +1,16 @@
 //! The wrappers of every `component` declaration, as tree nodes: the instance and each resource are linear, and each call is one primitive ([ADR-0196], [ADR-0229]).
 
 use crate::ast::{
-    ExprId, ForeignCall, ForeignDef, ForeignKind, ForeignMember, Item, MemberKind, Module, Param,
-    TypeId, TypeRefKind,
+    ForeignCall, ForeignDef, ForeignKind, ForeignMember, Item, MemberKind, Module, Param, TypeId,
+    TypeRefKind,
 };
 use crate::compiler_control::CompilerError;
 use crate::diagnostics::Diagnostic;
 use crate::foreign::contract::{Spliced, param_name};
-use crate::foreign::declaration::{self, Declaration, Wit};
+use crate::foreign::declaration;
 use crate::syntax::word::Word;
+use wizir::foreign::declaration::{Declaration, Wit};
+use wizir::ids::ExprId;
 
 use super::tree::{Function, Tree};
 

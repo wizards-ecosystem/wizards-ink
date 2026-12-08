@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::diagnostics::{Applicability, Diagnostic, FixIt, Label, Severity, TextEdit};
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::budget::Budget;
 use super::materialize::{

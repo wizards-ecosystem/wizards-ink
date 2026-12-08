@@ -6,10 +6,11 @@ use crate::level::Level;
 
 use super::build::{BuildStep, PluginDecl, read_plugin, read_step};
 use super::fields::{Fields, PACKAGE_FILE_CODES};
-use super::file::{Entry, Pos, Section, Value};
+use super::file::Section;
 use super::policy::Policy;
 use super::sign;
 use super::{parse_doc, refuse};
+use wizir::toml::{Entry, Pos, Value};
 
 pub const DEFAULT_REGISTRY: &str = "main";
 pub(super) const TOOLCHAIN: &str = env!("CARGO_PKG_VERSION");

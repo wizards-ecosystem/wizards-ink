@@ -1,7 +1,9 @@
-use crate::ast::{self, ExprId, PatId, Site};
-use crate::check::types::{ModuleId, StructId, Ty};
+use crate::ast;
+use crate::check::types::Ty;
 use crate::interp::eval::Slot;
-use crate::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
+use wizexec::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
+use wizir::ids::{ExprId, PatId, Site};
+use wizir::ids::{ModuleId, StructId};
 
 use super::{Action, AfterCleanup, Bound, Cont, LoopState, Machine, Resume};
 
@@ -285,7 +287,7 @@ impl Machine<'_, '_> {
                         )
                     });
                     if domain {
-                        let refusal = crate::interp::DOMAIN_VM_ONLY;
+                        let refusal = wizexec::interp::DOMAIN_VM_ONLY;
                         return Action::Signal(*self.interp.panic_at(module, site, refusal));
                     }
                     let slot = self.interp.tables(module).iter_slots[&iterable];

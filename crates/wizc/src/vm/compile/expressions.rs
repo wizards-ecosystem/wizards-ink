@@ -1,11 +1,14 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, Site, UnOp};
-use crate::check::types::{ModuleId, Ty};
+use crate::ast::{self, ExprKind, UnOp};
+use crate::check::types::Ty;
 use crate::check::{CallTarget, CaptureSource, IndexKind};
-use crate::numeric::NumOp;
-use crate::vm::code::{
+use wizir::code::{
     Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupDrop, CleanupPlan, FailureProbePhase,
     FailureSiteKind, Mode as OperandMode, Numeric, Op, Operand, OwnershipClass, Proj, Reg, Root,
 };
+use wizir::expr::BinOp;
+use wizir::ids::ModuleId;
+use wizir::ids::{ExprId, Site};
+use wizir::numeric::NumOp;
 
 use super::values::Chain;
 use super::{At, Compiler, moved_or_copied};

@@ -30,6 +30,7 @@ harness = false
 wizexec = { workspace = true, features = ["serde"] }
 wizir.workspace = true
 wizrt.workspace = true
+wizvm = { workspace = true, features = ["serde"] }
 serde.workspace = true
 serde_json.workspace = true
 ct-codecs.workspace = true
@@ -44,9 +45,8 @@ wit-parser.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
-wasmtime.workspace = true
+wizcomp.workspace = true
 wizgen.workspace = true
-wasmparser.workspace = true
 
 [target.'cfg(all(not(target_family = "wasm"), unix))'.dependencies]
 libc.workspace = true

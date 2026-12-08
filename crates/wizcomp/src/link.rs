@@ -6,11 +6,11 @@ use std::time::Duration;
 use wasmtime::component::{Component, Linker, Val};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder};
 
-use crate::interp::Panic;
+use wizexec::interp::Panic;
 
-use crate::foreign::declaration::{Declaration, kebab};
+use wizir::foreign::declaration::Declaration;
 
-use super::world::Resolved;
+use super::world::{Resolved, kebab};
 
 const GUEST_STACK: usize = 8 << 20;
 /// The most one linear memory of an instance may hold; growing past it traps.

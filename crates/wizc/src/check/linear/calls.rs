@@ -1,7 +1,8 @@
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::transaction::retire;
 use crate::check::{CallRes, CallTarget, InoutMode, InoutSource};
 use crate::compiler_control::CompilerError;
+use wizir::ids::ExprId;
 
 use super::storage::{Ownership, Path, Result};
 use super::{PlaceRoot, Walk, owned_vec, push_scalar};

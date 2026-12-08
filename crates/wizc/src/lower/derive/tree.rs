@@ -1,14 +1,16 @@
 //! The nodes of the items the compiler builds, each placed at the name that caused it ([ADR-0229]).
 
 use crate::ast::{
-    Arg, BinOp, Block, ConstDef, EffectPath, ExprId, ExprKind, Field, FnDef, ForeignCall, Item,
-    ItemId, MatchArm, MatchSource, Module, Name, Param, PatArg, PatArgs, PatId, PatKind, Stmt,
-    StmtKind, StrPart, StructDef, TypeId, TypeRefKind, UsesClause,
+    Arg, Block, ConstDef, EffectPath, ExprKind, Field, FnDef, ForeignCall, Item, MatchArm,
+    MatchSource, Module, Name, Param, PatArg, PatArgs, PatKind, Stmt, StmtKind, StrPart, StructDef,
+    TypeId, TypeRefKind, UsesClause,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::PhaseMeter;
-use crate::numeric::Exact;
-use crate::span::Span;
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, ItemId, PatId};
+use wizir::numeric::Exact;
+use wizir::span::Span;
 
 use super::super::Lowerer;
 use super::super::build::push;

@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
-use crate::ast::{ExprId, ExprKind, PatId};
+use crate::ast::ExprKind;
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{self, Retirement, add, finish};
-use crate::check::types::{PrepaidText, StructId, Ty, display_prepaid_in};
+use crate::check::types::{PrepaidText, Ty, display_prepaid_in};
 use crate::check::{
     Binding, BodyInfo, CaptureSource, ClosureInfo, MarkedName, NameRes, StorageRoot,
 };
@@ -13,7 +13,9 @@ use crate::compiler_control::materialize::{
     Prepaid, RetirementPermit, copy_text, format_text, reserve_vec, text_eq,
 };
 use crate::diagnostics::Severity;
-use crate::span::Span;
+use wizir::ids::StructId;
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::resources::{self, ScopeBindings};
 use super::{

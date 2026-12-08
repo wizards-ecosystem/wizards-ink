@@ -4,8 +4,9 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::PACKAGE_FILE;
 use super::fields::{Fields, PACKAGE_FILE_CODES};
-use super::file::{Pos, Section, Value};
+use super::file::Section;
 use super::schema::Dependency;
+use wizir::toml::{Pos, Value};
 
 #[cfg(not(target_family = "wasm"))]
 mod inputs;

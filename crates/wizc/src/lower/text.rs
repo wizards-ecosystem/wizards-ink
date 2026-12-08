@@ -1,6 +1,7 @@
-use crate::ast::{Align, FmtKind, FormatSpec, MAX_FORMAT_COUNT};
+use crate::ast::MAX_FORMAT_COUNT;
 use crate::compiler_control::CompilerError;
 use crate::db::phase::{PhaseMeter, scan};
+use wizir::expr::{Align, FmtKind, FormatSpec};
 
 struct Cursor<'text, 'meter, 'db> {
     text: &'text str,

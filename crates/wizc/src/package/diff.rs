@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 
-use crate::sha256::sha256_hex;
+use wizexec::sha256::sha256_hex;
 
 #[cfg(not(target_family = "wasm"))]
 use super::lock::Acknowledgment;

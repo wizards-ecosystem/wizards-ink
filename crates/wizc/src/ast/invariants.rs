@@ -1,12 +1,13 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::{
-    Arg, Block, EnumDef, Expr, ExprId, ExprKind, ForeignClause, ForeignDef, ForeignMember,
-    GenericParam, InterfaceDef, Item, ItemId, LoopKind, Module, Name, Param, Pat, PatId, PatKind,
-    StmtKind, StructDef, TypeId, TypeRef, TypeRefKind, UsesClause,
+    Arg, Block, EnumDef, Expr, ExprKind, ForeignClause, ForeignDef, ForeignMember, GenericParam,
+    InterfaceDef, Item, LoopKind, Module, Name, Param, Pat, PatKind, StmtKind, StructDef, TypeId,
+    TypeRef, TypeRefKind, UsesClause,
 };
+use wizir::ids::{ExprId, ItemId, PatId};
 
 struct ArenaCheck<'source> {
     source: &'source str,

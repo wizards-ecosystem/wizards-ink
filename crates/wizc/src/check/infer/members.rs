@@ -1,11 +1,13 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprKind};
 use crate::check::NameRes;
 use crate::check::transaction::retire;
-use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty, Unifier};
+use crate::check::types::{Row, Ty, Unifier};
 use crate::check::world::{TypeDef, ValueDef, World};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{append_format, append_text, format_text, text_eq};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::{EnumId, FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::obligations::UNKNOWN_HERE;
 use super::primitives::{absent_value_in, contains_nominal_in, named, reserved_in};
@@ -657,7 +659,7 @@ impl Checker<'_> {
             let mut ambient = set.iter().copied().filter(|id| {
                 !matches!(
                     world.builtin(*id).written.kind,
-                    crate::check::world::Builtin::Cap(_)
+                    wizir::builtin::Builtin::Cap(_)
                 )
             });
             if let (Some(only), None) = (ambient.next(), ambient.next()) {

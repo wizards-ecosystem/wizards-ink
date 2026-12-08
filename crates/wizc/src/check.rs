@@ -33,12 +33,12 @@ pub(super) use definitions::{
 pub(super) use output::{
     FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
 };
-pub use wizir::ids::{MainAbi, MainEntry};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
+use wizir::ids::MainEntry;
 
 use crate::ast;
 use crate::compiler_control::budget::Budget;
@@ -52,10 +52,11 @@ use definitions::outline::Catalog;
 use definitions::rebind::Bindings;
 use definitions::{BodyResult, LookupRecorder};
 use transaction::retire::Transferred;
-use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
+use types::Ty;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
 use world::World;
 
-static BYTE: Ty = Ty::Fixed(crate::numeric::IntKind::U8);
+static BYTE: Ty = Ty::Fixed(wizir::numeric::IntKind::U8);
 
 /// A whole checked program: the entry module plus everything it imports.
 #[derive(Debug)]
@@ -123,8 +124,8 @@ impl Checked {
     pub(super) fn replacement_read(
         &self,
         module: ModuleId,
-        body: ast::ExprId,
-        read: ast::ExprId,
+        body: wizir::ids::ExprId,
+        read: wizir::ids::ExprId,
         slot: u32,
     ) -> bool {
         self.replacement_plan
@@ -183,78 +184,86 @@ impl fmt::Debug for AstIdentity {
 #[derive(PartialEq, Default, Debug)]
 pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
-    pub name_resolutions: HashMap<ast::ExprId, NameRes>,
-    pub marked_names: HashMap<ast::ExprId, MarkedName>,
-    storage_roots: HashMap<ast::ExprId, StorageRoot>,
-    pub call_resolutions: HashMap<ast::ExprId, CallRes>,
-    pub call_type_args: HashMap<ast::ExprId, Vec<types::Ty>>,
+    pub name_resolutions: HashMap<wizir::ids::ExprId, NameRes>,
+    pub marked_names: HashMap<wizir::ids::ExprId, MarkedName>,
+    storage_roots: HashMap<wizir::ids::ExprId, StorageRoot>,
+    pub call_resolutions: HashMap<wizir::ids::ExprId, CallRes>,
+    pub call_type_args: HashMap<wizir::ids::ExprId, Vec<types::Ty>>,
     /// For a call to a function with interface bounds, how its types meet each bound, in order.
-    pub dictionaries: HashMap<ast::ExprId, Vec<world::Evidence>>,
-    pub field_resolutions: HashMap<ast::ExprId, u32>,
-    pub index_kind: HashMap<ast::ExprId, IndexKind>,
-    pub pattern_resolutions: HashMap<ast::PatId, PatRes>,
-    pub iter_slots: HashMap<ast::ExprId, u32>,
-    pub bodies: HashMap<ast::ExprId, BodyInfo>,
-    pub closures: HashMap<ast::ExprId, ClosureInfo>,
+    pub dictionaries: HashMap<wizir::ids::ExprId, Vec<world::Evidence>>,
+    pub field_resolutions: HashMap<wizir::ids::ExprId, u32>,
+    pub index_kind: HashMap<wizir::ids::ExprId, IndexKind>,
+    pub pattern_resolutions: HashMap<wizir::ids::PatId, PatRes>,
+    pub iter_slots: HashMap<wizir::ids::ExprId, u32>,
+    pub bodies: HashMap<wizir::ids::ExprId, BodyInfo>,
+    pub closures: HashMap<wizir::ids::ExprId, ClosureInfo>,
     /// For `?.` members that already produce an Option, so the chain is not wrapped again.
-    pub opt_flatten: HashMap<ast::ExprId, bool>,
+    pub opt_flatten: HashMap<wizir::ids::ExprId, bool>,
     /// Expressions of type `Float`: arithmetic opcodes are chosen by static type.
-    pub float_exprs: HashSet<ast::ExprId>,
+    pub float_exprs: HashSet<wizir::ids::ExprId>,
     /// Expressions typed `Never` only because settling a hole's type made them so.
-    pub hole_owed: HashSet<ast::ExprId>,
+    pub hole_owed: HashSet<wizir::ids::ExprId>,
     /// Expressions whose type lacks `Copy`.
-    pub linear_exprs: HashMap<ast::ExprId, types::Ty>,
+    pub linear_exprs: HashMap<wizir::ids::ExprId, types::Ty>,
     /// Frame slots that own linear results while an enclosing expression evaluates.
-    pub linear_temps: HashMap<ast::ExprId, u32>,
+    pub linear_temps: HashMap<wizir::ids::ExprId, u32>,
     /// Pattern positions whose type lacks `Copy`.
-    pub linear_pats: HashMap<ast::PatId, types::Ty>,
+    pub linear_pats: HashMap<wizir::ids::PatId, types::Ty>,
     /// What each scope exit closes on its way out ([`linear::Drops`]).
     pub drops: linear::Drops,
     /// What a panic at each node leaves live in its current frame.
     pub unwind_drops: linear::Drops,
     /// Caller ownership after argument evaluation, before transfer, and on entry to a `scope`.
-    pub pre_call_drops: HashMap<ast::ExprId, Vec<linear::Drop>>,
+    pub pre_call_drops: HashMap<wizir::ids::ExprId, Vec<linear::Drop>>,
     /// Caller cleanup at each failed writeback in resolved parameter order.
-    pub writeback_drops: HashMap<(ast::ExprId, u32), Vec<linear::Drop>>,
+    pub writeback_drops: HashMap<(wizir::ids::ExprId, u32), Vec<linear::Drop>>,
     /// Every binding the module introduces, with the range it is visible over.
     pub bindings: Vec<Binding>,
     /// Every `???` in the module, and the type that belongs there.
     pub holes: Vec<Hole>,
     /// For each function value flowing into a typed position, the row its authority must fit.
-    pub fn_flows: HashMap<ast::ExprId, types::Row>,
+    pub fn_flows: HashMap<wizir::ids::ExprId, types::Row>,
     /// The resolved type of every expression.
-    pub expr_tys: HashMap<ast::ExprId, types::Ty>,
-    pub pat_tys: HashMap<ast::PatId, types::Ty>,
+    pub expr_tys: HashMap<wizir::ids::ExprId, types::Ty>,
+    pub pat_tys: HashMap<wizir::ids::PatId, types::Ty>,
 }
 
 impl ModuleTables {
-    pub(crate) fn linear_expr(&self, expr: ast::ExprId) -> bool {
+    pub(crate) fn linear_expr(&self, expr: wizir::ids::ExprId) -> bool {
         self.linear_exprs.contains_key(&expr)
     }
 
-    pub(crate) fn linear_pat(&self, pat: ast::PatId) -> bool {
+    pub(crate) fn linear_pat(&self, pat: wizir::ids::PatId) -> bool {
         self.linear_pats.contains_key(&pat)
     }
 
-    pub(crate) fn linear_temp(&self, expr: ast::ExprId) -> Option<u32> {
+    pub(crate) fn linear_temp(&self, expr: wizir::ids::ExprId) -> Option<u32> {
         self.linear_temps.get(&expr).copied()
     }
 
-    pub(crate) fn drops(&self, body: ast::ExprId, at: ast::Site) -> Option<&[linear::Drop]> {
+    pub(crate) fn drops(
+        &self,
+        body: wizir::ids::ExprId,
+        at: wizir::ids::Site,
+    ) -> Option<&[linear::Drop]> {
         self.drops.get(&(body, at)).map(Vec::as_slice)
     }
 
-    pub(crate) fn unwind_drops(&self, body: ast::ExprId, at: ast::Site) -> Option<&[linear::Drop]> {
+    pub(crate) fn unwind_drops(
+        &self,
+        body: wizir::ids::ExprId,
+        at: wizir::ids::Site,
+    ) -> Option<&[linear::Drop]> {
         self.unwind_drops.get(&(body, at)).map(Vec::as_slice)
     }
 
-    pub(crate) fn pre_call_drops(&self, call: ast::ExprId) -> Option<&[linear::Drop]> {
+    pub(crate) fn pre_call_drops(&self, call: wizir::ids::ExprId) -> Option<&[linear::Drop]> {
         self.pre_call_drops.get(&call).map(Vec::as_slice)
     }
 
     pub(crate) fn writeback_drops(
         &self,
-        call: ast::ExprId,
+        call: wizir::ids::ExprId,
         ordinal: u32,
     ) -> Option<&[linear::Drop]> {
         self.writeback_drops
@@ -265,15 +274,15 @@ impl ModuleTables {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct StorageRoot {
-    pub body: ast::ExprId,
+    pub body: wizir::ids::ExprId,
     pub slot: u32,
 }
 
 /// A `???`: a place the program does not fill in yet ([docs/design/compiler-architecture.md]).
 #[derive(Clone, PartialEq, Debug)]
 pub struct Hole {
-    pub expr: ast::ExprId,
-    pub span: crate::span::Span,
+    pub expr: wizir::ids::ExprId,
+    pub span: wizir::span::Span,
     pub ty: types::Ty,
     /// The type text its warning and its run-time panic both say, when anything pinned it down.
     pub expected: Option<String>,
@@ -285,11 +294,11 @@ pub struct Binding {
     pub name: String,
     pub ty: types::Ty,
     /// Where the name itself is written.
-    pub declaration: crate::span::Span,
+    pub declaration: wizir::span::Span,
     /// Where it becomes nameable: after its own `let`, not inside its initializer.
     pub visible_from: u32,
     /// The scope it belongs to: a block, a match arm, a loop body, a whole function.
-    pub over: crate::span::Span,
+    pub over: wizir::span::Span,
     /// Whether it can be assigned: a `var`, or an `inout` parameter.
     pub assignable: bool,
     pub parameter: bool,
@@ -301,15 +310,15 @@ pub enum NameRes {
     Capture(u32),
     Const(ConstId),
     Fn(FnId),
-    Builtin(types::BuiltinId),
+    Builtin(wizir::ids::BuiltinId),
     Variant(EnumId, u32),
     StructCtor(StructId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MarkedName {
-    pub declaration: crate::span::Span,
-    pub boundary: crate::span::Span,
+    pub declaration: wizir::span::Span,
+    pub boundary: wizir::span::Span,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -336,7 +345,7 @@ pub struct InoutSource {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CallTarget {
     Fn(FnId),
-    Builtin(types::BuiltinId),
+    Builtin(wizir::ids::BuiltinId),
     StructCtor(StructId),
     /// `Type(..base, field: value)`: fields sourced `Given(0)` come from the base it writes into.
     StructUpdate(StructId),
@@ -355,7 +364,7 @@ pub enum CallTarget {
 pub enum ArgSource {
     Receiver,
     Given(u32),
-    Default(ast::ExprId),
+    Default(wizir::ids::ExprId),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -386,11 +395,11 @@ pub enum PatRes {
     Variant {
         enumeration: EnumId,
         variant: u32,
-        fields: Vec<(u32, ast::PatId)>,
+        fields: Vec<(u32, wizir::ids::PatId)>,
     },
     Struct {
         id: StructId,
-        fields: Vec<(u32, ast::PatId)>,
+        fields: Vec<(u32, wizir::ids::PatId)>,
     },
 }
 
@@ -828,8 +837,8 @@ impl Phase<'_> {
 pub(super) fn diverging_operands(
     tables: &ModuleTables,
     ast: &ast::Module,
-    expr: ast::ExprId,
-) -> Option<Vec<ast::ExprId>> {
+    expr: wizir::ids::ExprId,
+) -> Option<Vec<wizir::ids::ExprId>> {
     let mut operands = operands(tables, ast, expr)?;
     let last = operands
         .iter()
@@ -838,7 +847,11 @@ pub(super) fn diverging_operands(
     Some(operands)
 }
 
-pub(super) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+pub(super) fn never_yields(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    expr: wizir::ids::ExprId,
+) -> bool {
     matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
         || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
 }
@@ -886,7 +899,7 @@ pub(super) fn check_loaded_program_recording(
 }
 
 fn table_index(id: ModuleId) -> usize {
-    id.0 as usize - world::std_modules()
+    id.0 as usize - wizir::language::std_modules()
 }
 
 /// The functions and constants a constant's initializer names, in the order it writes them.
@@ -894,7 +907,7 @@ fn held_names(
     budget: &dyn Budget,
     ast: &ast::Module,
     tables: &ModuleTables,
-    value: ast::ExprId,
+    value: wizir::ids::ExprId,
 ) -> Result<Vec<NameRes>, CompilerError> {
     let mut held = Vec::new();
     let mut pending = vec![value];
@@ -929,9 +942,10 @@ fn check_recorded<R>(
 fn operands(
     tables: &ModuleTables,
     ast: &ast::Module,
-    expr: ast::ExprId,
-) -> Option<Vec<ast::ExprId>> {
-    use ast::{BinOp, ExprKind};
+    expr: wizir::ids::ExprId,
+) -> Option<Vec<wizir::ids::ExprId>> {
+    use ast::ExprKind;
+    use wizir::expr::BinOp;
     Some(match &ast.expr(expr).kind {
         ExprKind::Field { base, .. } if !tables.name_resolutions.contains_key(&expr) => vec![*base],
         ExprKind::Index { base, index } => vec![*base, *index],
@@ -964,7 +978,7 @@ fn operands(
 }
 
 /// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
-fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: wizir::ids::ExprId) -> bool {
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         if never_yields(tables, ast, expr) {
@@ -1100,8 +1114,8 @@ fn reused_declarations(
         slots
             .table_storage
             .push(budget, output::table_storage(budget)?)?;
-        let id =
-            u32::try_from(index + world::std_modules()).map_err(|_| budget.overflow_error())?;
+        let id = u32::try_from(index + wizir::language::std_modules())
+            .map_err(|_| budget.overflow_error())?;
         slots.ids.push(
             budget,
             output::module_id(output::prepare_module_id(budget)?, ModuleId(id))?,
@@ -1175,7 +1189,7 @@ fn outlined(
     for (held, at) in world.standard_modules.iter_mut().zip(standard.modules) {
         *held = at
             .map(|at| {
-                u32::try_from(at + world::std_modules())
+                u32::try_from(at + wizir::language::std_modules())
                     .map(ModuleId)
                     .map_err(|_| budget.overflow_error())
             })

@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind, Site};
+use crate::ast::{self, ExprKind};
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
@@ -6,7 +6,8 @@ use crate::check::{NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
-use crate::span::Span;
+use wizir::ids::{ExprId, Site};
+use wizir::span::Span;
 
 use super::storage::{
     Move, MovedPaths, Ownership, Path, Result, State, Status, empty_drop_list, push_drop,
@@ -24,7 +25,7 @@ impl<'budget> Walk<'budget> {
     pub(super) fn destructuring_use(
         &self,
         value: ExprId,
-        pats: impl Iterator<Item = ast::PatId>,
+        pats: impl Iterator<Item = wizir::ids::PatId>,
     ) -> Result<driver::Use> {
         let Some(closing) = self.closing else {
             return Ok(driver::Use::Value);
@@ -257,7 +258,7 @@ impl<'budget> Walk<'budget> {
         }
     }
 
-    pub(super) fn bind_pattern(&mut self, pat: ast::PatId) -> Result<()> {
+    pub(super) fn bind_pattern(&mut self, pat: wizir::ids::PatId) -> Result<()> {
         let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
         let result = (|| {
             for pat in &nodes {
@@ -277,7 +278,7 @@ impl<'budget> Walk<'budget> {
         retire::finish(self.budget, nodes, result)
     }
 
-    fn hold_binding(&mut self, pat: ast::PatId) -> Result<()> {
+    fn hold_binding(&mut self, pat: wizir::ids::PatId) -> Result<()> {
         self.budget.lookup(4)?;
         if !matches!(self.ast.pat(pat).kind, ast::PatKind::Wildcard(_))
             && let Some(PatRes::Binding(slot)) = self.tables.pattern_resolutions.get(&pat)
@@ -290,7 +291,7 @@ impl<'budget> Walk<'budget> {
     }
 
     /// The scrutinee owns its value until an arm takes it, after the arm's guard if it has one.
-    pub(super) fn bind_arm(&mut self, scrutinee: ExprId, pat: ast::PatId) -> Result<()> {
+    pub(super) fn bind_arm(&mut self, scrutinee: ExprId, pat: wizir::ids::PatId) -> Result<()> {
         self.consume_result(scrutinee)?;
         let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
         let result = (|| {
@@ -329,7 +330,7 @@ impl<'budget> Walk<'budget> {
     }
 
     /// A guard reads the arm's bindings as views of the scrutinee it has not taken yet.
-    pub(super) fn bind_guard_views(&mut self, pat: ast::PatId) -> Result<()> {
+    pub(super) fn bind_guard_views(&mut self, pat: wizir::ids::PatId) -> Result<()> {
         let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
         let result = (|| {
             for pat in &nodes {

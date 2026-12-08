@@ -1,9 +1,9 @@
 use std::fmt;
 
 use crate::diagnostics::TextEdit;
-use crate::span::Span;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
+use wizir::span::Span;
 
 /// The language level a package's source is read at (ADR-0217); at most two are supported at once.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default, serde::Serialize)]

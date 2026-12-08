@@ -3,8 +3,8 @@ use std::io::{ErrorKind, Write};
 
 use serde_json::{Value, json};
 use wizc::compiler_control::CompilerRequest;
-use wizc::diagnostics::raised;
 use wizc::service::{QueryError, prepare_json, prepare_query_error, publish_when_prepared};
+use wizexec::io::raised;
 
 use crate::wire::write_line;
 

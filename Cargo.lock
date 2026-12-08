@@ -1722,6 +1722,9 @@ version = "0.0.0"
 dependencies = [
  "wizc",
  "wizcore",
+ "wizexec",
+ "wizgen",
+ "wizir",
  "wizrt",
 ]
 
@@ -1754,17 +1757,27 @@ dependencies = [
  "serde",
  "serde_json",
  "unicode-width",
- "wasmparser 0.261.0",
- "wasmtime",
  "wat",
  "windows-sys 0.61.2",
  "wit-component",
  "wit-parser",
+ "wizcomp",
  "wizcore",
  "wizexec",
  "wizgen",
  "wizir",
  "wizrt",
+ "wizvm",
+]
+
+[[package]]
+name = "wizcomp"
+version = "0.3.0"
+dependencies = [
+ "wasmparser 0.261.0",
+ "wasmtime",
+ "wizexec",
+ "wizir",
 ]
 
 [[package]]
@@ -1820,6 +1833,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wizvm"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "wizcomp",
+ "wizexec",
+ "wizir",
+]
+
+[[package]]
 name = "wzi"
 version = "0.3.0"
 dependencies = [
@@ -1830,7 +1853,10 @@ dependencies = [
  "serde",
  "serde_json",
  "wizc",
+ "wizexec",
+ "wizir",
  "wizrt",
+ "wizvm",
 ]
 
 [[package]]

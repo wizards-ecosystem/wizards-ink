@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use wizc::diagnostics::io_reason;
+use wizexec::io::io_reason;
 
 use super::console::{self, out, outln};
 use super::{Failure, Format, edit, fail};

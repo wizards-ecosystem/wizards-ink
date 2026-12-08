@@ -1,7 +1,7 @@
-use crate::interp::value::{
+use wizexec::interp::value::{
     Capture, MapKey, Value, ValueProjection, WzBytes, WzList, range_slice_bounds, slice_sequence,
 };
-use crate::vm::code::{Place, Proj, Reg, Root};
+use wizir::code::{Place, Proj, Reg, Root};
 
 use super::{Site, Slot, Trap, Vm, WriteFailure};
 

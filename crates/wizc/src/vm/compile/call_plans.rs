@@ -1,7 +1,7 @@
-use crate::ast::{ExprId, Site};
 use crate::check::world::CleanupHold;
-use crate::vm::code::{CleanupDrop, CleanupPlan, Op, Operand, OwnershipClass, Reg};
-use crate::vm::memory::register_holds_resource;
+use wizir::code::{CleanupDrop, CleanupPlan, Op, Operand, OwnershipClass, Reg};
+use wizir::ids::{ExprId, Site};
+use wizir::memory::register_holds_resource;
 
 use super::{At, Compiler, moved_or_copied};
 

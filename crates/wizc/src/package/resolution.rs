@@ -14,7 +14,7 @@ use super::schema::{PackageFile, Requirement, Version, confusable_key, parse_pac
 use super::sign;
 use super::store::{self, Files, Project};
 use super::{LOCK_FILE, PACKAGE_FILE, refuse};
-use crate::foreign::evidence::EvidenceClass;
+use wizir::foreign::evidence::EvidenceClass;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Fetched {
@@ -52,7 +52,10 @@ impl Member {
                     .files
                     .iter()
                     .find(|(path, _)| path.strip_prefix("src/") == Some(artifact.as_str()))?;
-                Some(format!("{artifact}:{}", crate::sha256::sha256_hex(content)))
+                Some(format!(
+                    "{artifact}:{}",
+                    wizexec::sha256::sha256_hex(content)
+                ))
             })
             .collect();
         held.sort();

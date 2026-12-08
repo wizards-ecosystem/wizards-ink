@@ -196,7 +196,7 @@ fn refuse_new_errors(
         )?;
         if let Some((code, offset)) = introduced {
             let at = session
-                .location_of_with_request(request, index, crate::span::Span::new(offset, offset))?
+                .location_of_with_request(request, index, wizir::span::Span::new(offset, offset))?
                 .start;
             return Err(FixError::refused(
                 request,

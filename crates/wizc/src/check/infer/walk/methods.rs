@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprKind};
 use crate::check::CallTarget;
 use crate::check::infer::bindings::FnField;
 use crate::check::infer::obligations::UnresolvedCall;
@@ -6,11 +6,13 @@ use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{
     CallReceiver, CheckResult, Checker, MethodSyntax, Resolved, materialize,
 };
-use crate::check::types::{EnumId, ModuleId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::copy_text;
+use wizir::ids::ExprId;
+use wizir::ids::{EnumId, ModuleId};
 
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
 use super::{Walk, calls};

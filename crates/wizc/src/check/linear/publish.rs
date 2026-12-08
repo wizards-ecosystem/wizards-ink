@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{ExprId, Site};
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
 use crate::check::transaction::PreparedMapCapacity;
@@ -8,6 +7,7 @@ use crate::check::transaction::retire::{self, PreparedDiagnosticBatch, add, admi
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_set, reserve_vec};
+use wizir::ids::{ExprId, Site};
 
 use super::storage::{ModuleOutput, PlanMap, Result, TempPlan};
 use super::{CallDrops, Drops, WritebackDrops, owned_vec, storage};

@@ -68,7 +68,7 @@ fn admit(
             }
             let owner = modules
                 .get(index)
-                .map_or("", |(name, _)| crate::package::owner_of(name));
+                .map_or("", |(name, _)| wizir::run_world::owner_of(name));
             ModuleImports::of(request, module, owner, None, edges, index >= modules.len())
         },
     )?;

@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
-use crate::ast::{ExprId, Site};
 use crate::check::transaction::retire::{
     self, FixedRetirement, Retirement, TransferredVec, add, admit,
 };
@@ -12,7 +11,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_map, reserve_vec};
 use crate::diagnostics::Diagnostic;
-use crate::span::Span;
+use wizir::ids::{ExprId, Site};
+use wizir::span::Span;
 
 use super::Drop;
 

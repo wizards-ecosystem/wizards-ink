@@ -777,7 +777,7 @@ fn whole_file(
     let Some(positions) = session.view().positions_with_request(request, path)? else {
         return Ok(None);
     };
-    let (start, end) = positions.utf16_span(wizc::span::Span::new(0, length))?;
+    let (start, end) = positions.utf16_span(wizir::span::Span::new(0, length))?;
     positions.retire_with_request(request)?;
     request.nodes(1)?;
     Ok(Some(Range::from_points(start, end)))

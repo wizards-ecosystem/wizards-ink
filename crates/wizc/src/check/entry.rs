@@ -3,15 +3,17 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::format_text;
 use crate::diagnostics::Severity;
-use crate::span::Span;
+use wizir::span::Span;
 
+use super::ModuleTables;
 use super::infer::TableStorage;
 use super::output;
 use super::traits::{self, Trait};
 use super::transaction::retire::Transferred;
-use super::types::{ModuleId, Ty};
+use super::types::Ty;
 use super::world::{FnInfo, World};
-use super::{MainAbi, MainEntry, ModuleTables};
+use wizir::ids::ModuleId;
+use wizir::ids::{MainAbi, MainEntry};
 
 pub(super) fn validate(
     budget: &dyn Budget,

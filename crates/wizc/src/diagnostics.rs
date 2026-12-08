@@ -9,9 +9,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;
-use crate::span::{At, Span};
-
-pub use wizexec::io::{IoReason, Raised, fs_reason, io_reason, raised, utf8};
+use wizir::span::{At, Span};
 
 const EXCERPT_WIDTH: usize = 100;
 
@@ -31,7 +29,7 @@ pub enum Applicability {
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct TextEdit {
-    #[serde(with = "crate::span::SpanFields")]
+    #[serde(with = "wizexec::span::SpanFields")]
     pub span: Span,
     pub replacement: String,
 }
@@ -87,7 +85,7 @@ pub struct FixIt {
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Label {
-    #[serde(with = "crate::span::SpanFields")]
+    #[serde(with = "wizexec::span::SpanFields")]
     pub span: Span,
     pub message: String,
 }
@@ -96,7 +94,7 @@ pub struct Label {
 pub struct Diagnostic {
     pub code: &'static str,
     pub severity: Severity,
-    #[serde(with = "crate::span::SpanFields")]
+    #[serde(with = "wizexec::span::SpanFields")]
     pub span: Span,
     pub message: String,
     pub labels: Vec<Label>,

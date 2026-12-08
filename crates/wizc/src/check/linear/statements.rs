@@ -1,4 +1,5 @@
-use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
+use crate::ast::{self, ExprKind, StmtKind};
+use wizir::ids::{ExprId, Site};
 
 use super::driver::{Frame, Use, Work};
 use super::storage::{Path, Result};

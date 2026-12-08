@@ -1,9 +1,9 @@
 use crate::ast;
 use crate::check::transaction::retire::Retirement;
-use crate::check::types::{ConstId, ModuleId};
 use crate::check::world::{ValueDef, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::{ConstId, ModuleId};
 
 use super::{owned_vec, push_scalar};
 
@@ -12,7 +12,7 @@ pub(super) fn collect(
     world: &World,
     module_id: ModuleId,
     ast: &ast::Module,
-    expr: ast::ExprId,
+    expr: wizir::ids::ExprId,
 ) -> Result<Vec<ConstId>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
@@ -111,7 +111,7 @@ fn imported_value<'world>(
     world: &'world World,
     module_id: ModuleId,
     ast: &ast::Module,
-    base: ast::ExprId,
+    base: wizir::ids::ExprId,
     name: &str,
 ) -> Result<Option<&'world ValueDef>, CompilerError> {
     let ast::ExprKind::Name(module) = &ast.expr(base).kind else {

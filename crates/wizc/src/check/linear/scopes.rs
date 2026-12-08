@@ -1,10 +1,11 @@
 use crate::ast;
-use crate::ast::{ExprId, Site};
 use crate::check::PatRes;
 use crate::check::transaction::retire::{self, admit};
-use crate::check::types::{FnId, Ty};
+use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
-use crate::span::Span;
+use wizir::ids::FnId;
+use wizir::ids::{ExprId, Site};
+use wizir::span::Span;
 
 use super::driver::ClosureState;
 use super::storage::{
@@ -207,7 +208,7 @@ impl<'budget> Walk<'budget> {
         self.discard_slots(&[slot], at)
     }
 
-    pub(super) fn discard_pattern(&mut self, pat: ast::PatId, at: Site) -> Result<()> {
+    pub(super) fn discard_pattern(&mut self, pat: wizir::ids::PatId, at: Site) -> Result<()> {
         let slots = self.pattern_wildcards(pat)?;
         let result = self.discard_slots(&slots, at);
         retire::finish(self.budget, slots, result)
@@ -345,7 +346,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    fn pattern_wildcards(&self, pat: ast::PatId) -> Result<Vec<u32>> {
+    fn pattern_wildcards(&self, pat: wizir::ids::PatId) -> Result<Vec<u32>> {
         let nodes = collect::pattern_nodes(self.budget, self.ast, pat)?;
         let mut slots = owned_vec(self.budget)?;
         let mut capacity = 0;

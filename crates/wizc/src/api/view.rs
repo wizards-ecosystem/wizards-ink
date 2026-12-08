@@ -41,9 +41,9 @@ impl<'modules> ProgramView<'modules> {
         }
     }
 
-    pub(super) fn index_of_module(&self, id: crate::check::types::ModuleId) -> Option<usize> {
+    pub(super) fn index_of_module(&self, id: wizir::ids::ModuleId) -> Option<usize> {
         (id.0 as usize)
-            .checked_sub(crate::check::world::std_modules())
+            .checked_sub(wizir::language::std_modules())
             .filter(|index| *index < self.modules.len())
     }
 

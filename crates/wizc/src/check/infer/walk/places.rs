@@ -1,11 +1,12 @@
-use crate::ast::{ExprId, ExprKind};
+use crate::ast::ExprKind;
 use crate::check::IndexKind;
 use crate::check::infer::obligations::UNKNOWN_HERE;
 use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::check::world::Domains;
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::Walk;
 
@@ -218,7 +219,7 @@ impl<'input> Walk<'input> {
         checker.insert_index_kind(expr, IndexKind::ListIndex)?;
         let element = match &mut container {
             Ty::List(element) => element.take(),
-            _ => materialize::integer_type(budget, crate::numeric::IntKind::U8)?,
+            _ => materialize::integer_type(budget, wizir::numeric::IntKind::U8)?,
         };
         self.result(element)
     }

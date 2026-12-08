@@ -1,15 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::check::types::ConstId;
-use crate::execution::{
+use crate::coverage::{Outcome, Phase};
+use wizexec::execution::{
     CallAdmission, CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite,
 };
-use crate::interp::heap::FrameContext;
-use crate::interp::value::{Capture, Heap, TaskKey, Value};
-use crate::interp::{Panic, heap};
-use crate::vm::code::{BodyId, Reg, Root};
-use crate::vm::coverage::{Outcome, Phase};
+use wizexec::interp::heap::FrameContext;
+use wizexec::interp::value::{Capture, Heap, TaskKey, Value};
+use wizexec::interp::{Panic, heap};
+use wizir::code::{BodyId, Reg, Root};
+use wizir::ids::ConstId;
 
 use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};
 
@@ -70,7 +70,7 @@ impl Vm<'_> {
         };
         if admission == CallAdmission::Guest {
             let anchor = if ret.caller_base == usize::MAX {
-                Some(crate::vm::coverage::CodeAnchor {
+                Some(crate::coverage::CodeAnchor {
                     body: body.0,
                     pc: None,
                 })
@@ -80,7 +80,7 @@ impl Vm<'_> {
             if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
                 collector.observe(
                     anchor,
-                    crate::vm::code::FailureSiteKind::ResourceLimit,
+                    wizir::code::FailureSiteKind::ResourceLimit,
                     Phase::Boundary,
                     if refusal.is_some() {
                         Outcome::Failed
@@ -257,7 +257,7 @@ impl Vm<'_> {
     pub(super) fn read_borrowed_place(
         &self,
         owner: usize,
-        path: &[crate::interp::value::ValueProjection],
+        path: &[wizexec::interp::value::ValueProjection],
     ) -> Value {
         match self.resolved_slot(owner) {
             Slot::Direct(value) => value.copy_selected(path),
@@ -410,7 +410,7 @@ impl Vm<'_> {
         right: Reg,
     ) -> Option<bool> {
         #[cfg(not(target_family = "wasm"))]
-        fn tag(slot: &Slot) -> Option<(crate::check::types::EnumId, u32)> {
+        fn tag(slot: &Slot) -> Option<(wizir::ids::EnumId, u32)> {
             match slot {
                 Slot::Native(value) => value.enum_tag(),
                 Slot::Direct(value) => value.variant_of(),
@@ -539,7 +539,7 @@ impl Vm<'_> {
         let Some(shadow) = self.program.body(self.frames[index].body).shadow_of(reg) else {
             return;
         };
-        if !crate::interp::value::channels_live() {
+        if !wizexec::interp::value::channels_live() {
             return;
         }
         let at = base + reg as usize;

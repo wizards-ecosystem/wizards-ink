@@ -5,12 +5,13 @@ use std::sync::{Arc, Weak};
 use crate::check::NameRes;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::Ty;
-use crate::check::world::{Close, Head};
+use crate::check::world::Head;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     RetirementPermit, reserve_map, reserve_next, reserve_set, reserve_vec, text_eq,
 };
+use wizir::ids::Close;
 
 use super::identity::{DefinitionKeys, Identity, SourceModule, owned_text, source_slice};
 
@@ -1308,10 +1309,10 @@ fn ty_tag(ty: &Ty) -> u64 {
 fn source_of<'sources, 'text>(
     budget: &dyn Budget,
     sources: &'sources [SourceModule<'text>],
-    module: crate::check::types::ModuleId,
+    module: wizir::ids::ModuleId,
 ) -> Result<&'sources SourceModule<'text>, CompilerError> {
     let index = (module.0 as usize)
-        .checked_sub(crate::check::world::std_modules())
+        .checked_sub(wizir::language::std_modules())
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     budget.lookup(1)?;
     sources

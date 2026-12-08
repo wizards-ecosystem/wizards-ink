@@ -4,8 +4,8 @@ use std::fmt;
 
 use crate::check::Checked;
 use crate::interp::ModuleUnit;
-use crate::vm::code::Program;
-use crate::vm::image::{ImageError, decode};
+use wizir::code::Program;
+use wizir::image::{ImageError, decode};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum CheckedImageError {

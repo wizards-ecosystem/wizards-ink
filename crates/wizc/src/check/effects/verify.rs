@@ -4,7 +4,6 @@ use crate::check::infer::TableStorage;
 use crate::check::transaction::retire::{
     Transferred, prepare_diagnostic, prepare_optional_diagnostic,
 };
-use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::world::{self, World};
 use crate::check::{CallTarget, ModuleTables, NameRes};
@@ -13,7 +12,8 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::diagnostics;
 use crate::compiler_control::materialize::{format_text, reserve_next, text_eq};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::ModuleId;
+use wizir::span::Span;
 
 use super::report::{join_names, retire_names, retire_text};
 use super::{EffectAnalysis, tables_of};
@@ -47,7 +47,7 @@ pub(super) fn clauses(
     effects_erased: bool,
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    let carriable = world::carriable_effects();
+    let carriable = wizir::language::carriable_effects();
     for index in 0..world.fns.len() {
         budget.work(1)?;
         let info = &world.fns[index];
@@ -55,7 +55,7 @@ pub(super) fn clauses(
             continue;
         }
         let wrapper = modules
-            .get((info.module.0 as usize).wrapping_sub(world::std_modules()))
+            .get((info.module.0 as usize).wrapping_sub(wizir::language::std_modules()))
             .is_some_and(|(_, ast)| ast.is_wrapper_expr(info.body));
         if wrapper {
             continue;
@@ -79,7 +79,7 @@ pub(super) fn clauses(
             discard_set(budget, actual)?;
             discard_set(budget, declared_set)
         })?;
-        let table = info.module.0 as usize - world::std_modules();
+        let table = info.module.0 as usize - wizir::language::std_modules();
         storage[table].publish_optional_diagnostic(
             budget,
             &mut tables[table].diagnostics,
@@ -126,7 +126,7 @@ pub(super) fn ceilings(
             }
             let canonical = world.effects.canonical_in(budget, &missing)?;
             discard_set(budget, missing)?;
-            let table = info.module.0 as usize - world::std_modules();
+            let table = info.module.0 as usize - wizir::language::std_modules();
             let prepared =
                 storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
             let diagnostic =
@@ -148,7 +148,7 @@ pub(super) fn reserved_primitives(
     let mut refusals: Vec<(ModuleId, Diagnostic)> = Vec::new();
     for (index, (_, ast)) in modules.iter().enumerate() {
         budget.work(1)?;
-        let id = ModuleId((index + world::std_modules()) as u32);
+        let id = ModuleId((index + wizir::language::std_modules()) as u32);
         let names = tables[index]
             .name_resolutions
             .iter()
@@ -180,7 +180,7 @@ pub(super) fn reserved_primitives(
         .sort_by_key(|(module, diagnostic)| (module.0, diagnostic.span.start, diagnostic.span.end));
     refusals.dedup_by_key(|(module, diagnostic)| (*module, diagnostic.span));
     for (at, diagnostic) in refusals {
-        let table = at.0 as usize - world::std_modules();
+        let table = at.0 as usize - wizir::language::std_modules();
         let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
         let message = format_text(budget, format_args!("{}", diagnostic.message))?;
         let diagnostic =
@@ -191,10 +191,10 @@ pub(super) fn reserved_primitives(
     budget.poll()
 }
 
-fn reserved(kind: world::Builtin, name: &str, span: crate::span::Span) -> Diagnostic {
+fn reserved(kind: wizir::builtin::Builtin, name: &str, span: wizir::span::Span) -> Diagnostic {
     let (code, declaration) = if matches!(
         kind,
-        world::Builtin::NativeCall | world::Builtin::NativeTwin
+        wizir::builtin::Builtin::NativeCall | wizir::builtin::Builtin::NativeTwin
     ) {
         ("native-primitive", "binding")
     } else {

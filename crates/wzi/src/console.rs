@@ -2,7 +2,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use wizc::diagnostics::io_reason;
+use wizexec::io::io_reason;
 
 pub(super) use wizrt::closed::Guest;
 use wizrt::closed::exit_for as ended;

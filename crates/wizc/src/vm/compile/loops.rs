@@ -1,8 +1,10 @@
-use crate::ast::{self, ExprId, ExprKind, PatId, Site};
+use crate::ast::{self, ExprKind};
 use crate::check::CallTarget;
-use crate::check::types::{FnId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
-use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use wizir::ids::FnId;
+use wizir::ids::{ExprId, PatId, Site};
 
 use super::{At, Compiler, LoopContext, LoopLimit};
 

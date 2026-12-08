@@ -2,103 +2,54 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
-use crate::authority::Launch;
-use crate::check::Checked;
-use crate::check::types::FnId;
-use crate::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
+use wizexec::authority::Launch;
+use wizexec::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
 #[cfg(not(target_family = "wasm"))]
-use crate::foreign::native::libraries::Refusal;
-use crate::interp::StackEntry;
-use crate::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
-use crate::interp::value::{Heap, TaskKey, TaskResult, Value};
-use crate::vm::code::Program;
+use wizexec::foreign::native::libraries::Refusal;
+use wizexec::interp::LoadedModule;
+use wizexec::interp::StackEntry;
+use wizexec::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
+use wizexec::interp::value::{Heap, TaskKey, TaskResult, Value};
+use wizir::code::Program;
+use wizir::ids::{FnId, ModuleId};
+use wizir::run_world::RunWorld;
+use wizir::span::Span;
 
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
 use super::{FUEL, Frame, MainState, Site, Slot, Teardown, Trap, Vm};
 
 impl<'program> Vm<'program> {
-    pub fn new(
-        program: &'program Program,
-        checked: &'program Checked,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
-    ) -> Result<Self, crate::interp::ExecutionError> {
-        Self::new_with_profile(program, checked, driver, ExecutionProfile::default())
-    }
-
-    pub fn new_with_profile(
-        program: &'program Program,
-        checked: &'program Checked,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
-        profile: ExecutionProfile,
-    ) -> Result<Self, crate::interp::ExecutionError> {
-        if !crate::vm::belongs_to(program, checked) {
-            return Err(crate::interp::ExecutionError::ProgramMismatch);
-        }
-        Self::start(program, driver, profile)
-    }
-
     /// A machine for a program that stands alone: one decoded and verified from an image.
-    pub(crate) fn start(
+    pub fn start(
         program: &'program Program,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
         profile: ExecutionProfile,
-    ) -> Result<Self, crate::interp::ExecutionError> {
+    ) -> Result<Self, wizexec::interp::ExecutionError> {
         driver.begin_execution(profile)?;
         Ok(Self::new_validated_with_profile(program, driver, profile))
     }
 
-    #[cfg(not(target_family = "wasm"))]
-    pub fn new_native(
-        program: &'program Program,
-        checked: &'program Checked,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
-        native: &'program crate::native::NativeProgram,
-    ) -> Result<Self, crate::interp::ExecutionError> {
-        Self::new_native_with_profile(
-            program,
-            checked,
-            driver,
-            native,
-            ExecutionProfile::default(),
-        )
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub fn new_native_with_profile(
-        program: &'program Program,
-        checked: &'program Checked,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
-        native: &'program crate::native::NativeProgram,
-        profile: ExecutionProfile,
-    ) -> Result<Self, crate::interp::ExecutionError> {
-        if !native.belongs_to(program) {
-            return Err(crate::interp::ExecutionError::ProgramMismatch);
-        }
-        let mut vm = Self::new_with_profile(program, checked, driver, profile)?;
-        vm.native = Some(native);
-        Ok(vm)
-    }
-
     /// [`Self::start`] on the native tier lowered from the same program.
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn start_native(
+    pub fn start_native(
         program: &'program Program,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
-        native: &'program crate::native::NativeProgram,
+        driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
+        native: &'program wizexec::native::CompiledProgram,
         profile: ExecutionProfile,
-    ) -> Result<Self, crate::interp::ExecutionError> {
+    ) -> Result<Self, wizexec::interp::ExecutionError> {
         if !native.belongs_to(program) {
-            return Err(crate::interp::ExecutionError::ProgramMismatch);
+            return Err(wizexec::interp::ExecutionError::ProgramMismatch);
         }
         let mut vm = Self::start(program, driver, profile)?;
         vm.native = Some(native);
         Ok(vm)
     }
 
-    pub fn bound_matrix(
-        &mut self,
-        options: crate::vm::fault_matrix::MatrixOptions,
-    ) -> Result<(), String> {
+    pub fn program(&self) -> &'program Program {
+        self.program
+    }
+
+    pub fn bound_matrix(&mut self, options: crate::matrix::MatrixOptions) -> Result<(), String> {
         #[cfg(not(target_family = "wasm"))]
         if self.native.is_some() {
             return Err("native execution does not provide matrix step accounting".to_string());
@@ -106,34 +57,34 @@ impl<'program> Vm<'program> {
         if self.matrix_control.is_some() {
             return Err("matrix quota is already configured".to_string());
         }
-        self.matrix_control = Some(crate::vm::fault_matrix::Control::new(options)?);
+        self.matrix_control = Some(crate::matrix::Control::new(options)?);
         self.instrumented = true;
         Ok(())
     }
 
-    pub(in crate::vm) fn bound_matrix_aggregate(
+    pub fn bound_matrix_aggregate(
         &mut self,
-        options: crate::vm::fault_matrix::MatrixOptions,
+        options: crate::matrix::MatrixOptions,
         ordinary: u64,
         cleanup: u64,
     ) -> Result<(), String> {
         self.bound_matrix(options)?;
-        self.matrix_control = Some(crate::vm::fault_matrix::Control::aggregate(
+        self.matrix_control = Some(crate::matrix::Control::aggregate(
             options, ordinary, cleanup,
         )?);
         Ok(())
     }
 
-    pub fn matrix_usage(&self) -> Option<crate::vm::fault_matrix::MatrixUsage> {
+    pub fn matrix_usage(&self) -> Option<crate::matrix::MatrixUsage> {
         self.matrix_control
             .as_ref()
-            .map(crate::vm::fault_matrix::Control::usage)
+            .map(crate::matrix::Control::usage)
     }
 
-    pub fn matrix_refusal(&self) -> Option<&crate::vm::fault_matrix::MatrixLimit> {
+    pub fn matrix_refusal(&self) -> Option<&crate::matrix::MatrixLimit> {
         self.matrix_control
             .as_ref()
-            .and_then(crate::vm::fault_matrix::Control::refusal)
+            .and_then(crate::matrix::Control::refusal)
     }
 
     pub fn enable_coverage(&mut self) -> Result<(), String> {
@@ -144,51 +95,42 @@ impl<'program> Vm<'program> {
         if !self.program.has_failure_metadata() {
             return Err("compiler failure metadata is unavailable for coverage".to_string());
         }
-        crate::vm::verify::verify(self.program).map_err(|error| error.to_string())?;
+        wizir::verify::verify(self.program).map_err(|error| error.to_string())?;
         if self.coverage.is_some() {
             return Err("coverage is already enabled".to_string());
         }
         if !self.unfinished_bodies().is_empty() {
             return Err("coverage requires quiescent execution before a new session".to_string());
         }
-        self.coverage = Some(crate::vm::coverage::Collector::new(self.program));
+        self.coverage = Some(crate::coverage::Collector::new(self.program));
         self.instrumented = true;
         Ok(())
     }
 
     pub fn take_coverage(
         &mut self,
-        checked: &Checked,
-        units: &[crate::interp::ModuleUnit<'_>],
-    ) -> Result<Option<crate::vm::coverage::Report>, crate::interp::ExecutionError> {
-        if self.coverage.is_none() {
-            return Ok(None);
-        }
-        if !crate::vm::belongs_to(self.program, checked) {
-            return Err(crate::interp::ExecutionError::ProgramMismatch);
-        }
-        crate::interp::validate_execution(checked, units)?;
-        if let Some(collector) = &mut self.coverage {
-            for outcome in std::mem::take(&mut self.driver.outcomes) {
-                collector.host(outcome);
-            }
+        units: &[impl LoadedModule],
+    ) -> Option<crate::coverage::Report> {
+        let collector = self.coverage.as_mut()?;
+        for outcome in std::mem::take(&mut self.driver.outcomes) {
+            collector.host(outcome);
         }
         self.driver.anchor = None;
         let unfinished_bodies = self.unfinished_bodies();
         self.instrumented = self.separations.is_some() || self.matrix_control.is_some();
-        Ok(self.coverage.take().map(|collector| {
+        self.coverage.take().map(|collector| {
             let mut report = collector.report(self.program, units);
             report.cleanup_complete &= unfinished_bodies.is_empty();
             report.unfinished_bodies = unfinished_bodies;
             report
-        }))
+        })
     }
 
     pub fn call_named_fn(&mut self, id: FnId) -> Trap<Value> {
         self.call_named_fn_with(id, Vec::new())
     }
 
-    pub(crate) fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Trap<Value> {
+    pub fn call_named_fn_with(&mut self, id: FnId, args: Vec<Value>) -> Trap<Value> {
         let name = self.fn_name(id);
         let info = self.program.world.fn_info(id);
         let (module, span) = (info.module, info.span);
@@ -201,26 +143,21 @@ impl<'program> Vm<'program> {
 
     /// One session entry: a session's `main` only grows at the end and slots follow
     /// declaration order, so the new instructions are a suffix run on the locals the last entry
-    /// left.
-    pub(crate) fn resume_main(
+    /// left; `slots` is how many locals the checked `main` declares.
+    pub fn resume_main(
         &mut self,
-        checked: &Checked,
         from: usize,
         state: &MainState,
+        slots: usize,
+        module: ModuleId,
+        span: Span,
     ) -> Trap<MainState> {
-        let (Some(main), Some(lowered)) = (checked.main_fn(), self.program.main_fn()) else {
+        let Some(lowered) = self.program.main_fn() else {
             unreachable!("a session compiles a `main`")
         };
         let name = self.fn_name(lowered);
-        let info = checked.world.fn_info(main);
-        let (module, span) = (info.module, info.span);
         let body = self.program.fns[lowered.0 as usize];
         let registers = self.program.body(body).registers as usize;
-        let slots = checked.tables(module).bodies[&info.body].slots as usize;
-        assert!(
-            info.params.is_empty(),
-            "a session renders its own ambient `main`, so nothing is passed to resume"
-        );
         assert!(
             state.slots.len() <= slots,
             "a resumed main cannot lose locals while its source only grows"
@@ -346,20 +283,20 @@ impl<'program> Vm<'program> {
 
     fn new_validated_with_profile(
         program: &'program Program,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Self {
         let root_heap = TaskContext::new(TaskActivation::Active);
         let observing = driver.observing();
         Self {
-            _running: heap::RunningMachine::new(crate::interp::domain_layout(&program.world)),
+            _running: heap::RunningMachine::new(domain_layout(&program.world)),
             linear: program
                 .bodies
                 .iter()
-                .map(|body| crate::vm::memory::LinearRegisters::of(program, body))
+                .map(|body| wizir::memory::LinearRegisters::of(program, body))
                 .collect(),
             program,
-            driver: crate::vm::coverage::Driver::new(driver),
+            driver: crate::coverage::Driver::new(driver),
             coverage: None,
             observed_dispatch: None,
             separations: observing.then(heap::SeparationWatch::new),
@@ -371,7 +308,7 @@ impl<'program> Vm<'program> {
             spare_args: Vec::new(),
             dispatched: heap::tracking().then(heap::Instructions::default),
             matrix_control: None,
-            capability_state: crate::interp::builtins::CapabilityState::default(),
+            capability_state: wizexec::interp::builtins::CapabilityState::default(),
             root: None,
             consts: vec![None; program.consts.len()],
             literals: vec![None; program.strings.len()],
@@ -423,7 +360,7 @@ impl<'program> Vm<'program> {
             unwind: None,
             dirty: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
-            components: crate::foreign::component::Components::default(),
+            components: wizcomp::Components::default(),
             #[cfg(not(target_family = "wasm"))]
             natives: super::binding::Natives::default(),
             root_failure: None,
@@ -466,4 +403,18 @@ fn session_cell(held: Slot) -> Slot {
             unreachable!("session state stores values, not runtime borrows")
         }
     }
+}
+
+fn domain_layout(world: &RunWorld) -> Option<heap::DomainLayout> {
+    let arena = world.domains?.arena;
+    let values = world
+        .structs
+        .get(arena.0 as usize)?
+        .fields
+        .iter()
+        .position(|field| field == "values")?;
+    Some(heap::DomainLayout {
+        arena: arena.0,
+        values,
+    })
 }

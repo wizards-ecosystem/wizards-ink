@@ -1,11 +1,11 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Applicability;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind::{
     Arg, ArgList, ErrorTree, ListExpr, MapEntry, MapExpr, ParenExpr, RefExpr, RejectedStringExpr,
     RejectedStringHole, StringExpr, StringHole, TupleExpr,
 };
+use wizir::span::Span;
 
 use super::driver::{Rule, Step, Work};
 use super::{

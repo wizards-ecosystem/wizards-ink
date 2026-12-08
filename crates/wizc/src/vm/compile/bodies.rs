@@ -1,15 +1,17 @@
 use std::collections::HashMap;
 
-use crate::ast::{self, ExprId, ExprKind, PatId};
-use crate::check::MainEntry;
-use crate::check::types::{ConstId, FnId, ModuleId};
-use crate::check::world::{CleanupHold, Close};
+use crate::ast::{self, ExprKind};
+use crate::check::world::CleanupHold;
 use crate::interp::run_fn;
-use crate::span::Span;
-use crate::vm::code::{
+use wizir::code::{
     Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
     ParamDecl, ParamMode, Reg, Rep, Root, Type, Typing,
 };
+use wizir::ids::Close;
+use wizir::ids::MainEntry;
+use wizir::ids::{ConstId, FnId, ModuleId};
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::instances::Instancing;
 use super::{At, Compiler, FrameBuilder, param_mode};
@@ -663,12 +665,12 @@ impl Compiler<'_> {
                 .closure_bodies
                 .insert((module.0, site, site_instance), id);
         }
-        crate::vm::memory::strengthen_inout_seating(
+        wizir::memory::strengthen_inout_seating(
             &mut self.program,
             id,
             (&frame.closed_places, &frame.channel_places),
         );
-        crate::vm::memory::annotate_disposition(
+        wizir::memory::annotate_disposition(
             &mut self.program,
             id,
             &frame.acquisitions,

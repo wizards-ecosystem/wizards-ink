@@ -5,20 +5,24 @@ use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::fmt;
 
-use crate::ast::{self, BinOp, ExprId, PatId, Site};
-use crate::check::types::{ConstId, FnId, ModuleId, Ty};
-use crate::check::world::Close;
+use crate::ast;
+use crate::check::types::Ty;
 use crate::check::{CaptureSource, Checked, ModuleTables, NameRes, PatRes};
-use crate::execution::{
+use crate::interp::ModuleUnit;
+use wizexec::execution::{
     CallAdmission, CallDepth, CallOwnership, CallableIdentity, ExecutionProfile, FailureCause,
     FailureSite, TaskKey,
 };
-use crate::interp::value::{
+use wizexec::interp::value::{
     Block, Capture, ClosureValue, Heap, MapKey, Value, WzBytes, WzList, cleanup_plan,
     compare_values, float_binary, numeric_binary, range_slice_bounds, values_equal,
 };
-use crate::interp::{ModuleUnit, Panic, StackEntry};
-use crate::span::Span;
+use wizexec::interp::{Panic, StackEntry};
+use wizir::expr::BinOp;
+use wizir::ids::Close;
+use wizir::ids::{ConstId, FnId, ModuleId};
+use wizir::ids::{ExprId, PatId, Site};
+use wizir::span::Span;
 
 /// The seed a test runs on ([ADR-0030]).
 pub const TEST_SEED: u64 = 0x5EED_0000_0000_0001;
@@ -37,26 +41,26 @@ pub enum Signal {
 
 pub struct Interp<'checked> {
     checked: &'checked Checked,
-    run_world: crate::interp::RunWorld,
+    run_world: wizir::run_world::RunWorld,
     units: &'checked [ModuleUnit<'checked>],
     consts: Vec<Option<Value>>,
     const_failures: Vec<Option<ConstFailure>>,
     driving_const: bool,
     stack: Vec<StackEntry>,
     depth: CallDepth,
-    driver: &'checked mut dyn crate::runtime::RuntimeDriver,
-    capability_state: crate::interp::builtins::CapabilityState,
+    driver: &'checked mut dyn wizexec::runtime::RuntimeDriver,
+    capability_state: wizexec::interp::builtins::CapabilityState,
     root: Option<Value>,
-    _separation_pause: crate::interp::heap::SeparationPause,
+    _separation_pause: wizexec::interp::heap::SeparationPause,
 }
 
 impl<'checked> Interp<'checked> {
     pub(super) fn with_profile(
         checked: &'checked Checked,
         units: &'checked [ModuleUnit<'checked>],
-        driver: &'checked mut dyn crate::runtime::RuntimeDriver,
+        driver: &'checked mut dyn wizexec::runtime::RuntimeDriver,
         profile: ExecutionProfile,
-    ) -> Result<Self, crate::interp::ExecutionError> {
+    ) -> Result<Self, wizexec::interp::ExecutionError> {
         driver.begin_execution(profile)?;
         Ok(Self {
             checked,
@@ -68,9 +72,9 @@ impl<'checked> Interp<'checked> {
             stack: Vec::new(),
             depth: CallDepth::new(profile),
             driver,
-            capability_state: crate::interp::builtins::CapabilityState::default(),
+            capability_state: wizexec::interp::builtins::CapabilityState::default(),
             root: None,
-            _separation_pause: crate::interp::heap::SeparationPause::new(),
+            _separation_pause: wizexec::interp::heap::SeparationPause::new(),
         })
     }
 
@@ -78,7 +82,7 @@ impl<'checked> Interp<'checked> {
         &self.checked.world
     }
 
-    pub(crate) fn run_world(&self) -> &crate::interp::RunWorld {
+    pub(crate) fn run_world(&self) -> &wizir::run_world::RunWorld {
         &self.run_world
     }
 
@@ -210,7 +214,7 @@ impl<'checked> Interp<'checked> {
     }
 
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
-        self.units[module.0 as usize - crate::check::world::std_modules()].ast
+        self.units[module.0 as usize - wizir::language::std_modules()].ast
     }
 
     /// The resources inside fields a terminal `..` omits, abandoned when the pattern binds.
@@ -493,13 +497,13 @@ impl<'checked> Interp<'checked> {
 
     fn run_builtin(
         &mut self,
-        kind: crate::check::world::Builtin,
+        kind: wizir::builtin::Builtin,
         args: Vec<Value>,
         retain: &[bool],
         module: ModuleId,
         span: Span,
-    ) -> crate::interp::builtins::Outcome {
-        let host: &mut dyn crate::interp::builtins::Host = self;
+    ) -> wizexec::interp::builtins::Outcome {
+        let host: &mut dyn wizexec::interp::builtins::Host = self;
         host.builtin(kind, args, retain, module, span)
     }
 
@@ -593,7 +597,7 @@ impl<'checked> Interp<'checked> {
             }),
             NameRes::Fn(id) => {
                 let info = self.world().fn_info(id);
-                Ok(Value::Fn(crate::interp::value::FnValue {
+                Ok(Value::Fn(wizexec::interp::value::FnValue {
                     module: info.module,
                     site: info.site,
                     instance: 0,
@@ -1088,16 +1092,16 @@ impl fmt::Debug for Interp<'_> {
     }
 }
 
-impl crate::interp::builtins::Host for Interp<'_> {
-    fn world(&self) -> &crate::interp::RunWorld {
+impl wizexec::interp::builtins::Host for Interp<'_> {
+    fn world(&self) -> &wizir::run_world::RunWorld {
         &self.run_world
     }
 
-    fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
+    fn driver(&mut self) -> &mut dyn wizexec::runtime::RuntimeDriver {
         self.driver
     }
 
-    fn capability_state(&mut self) -> &mut crate::interp::builtins::CapabilityState {
+    fn capability_state(&mut self) -> &mut wizexec::interp::builtins::CapabilityState {
         &mut self.capability_state
     }
 

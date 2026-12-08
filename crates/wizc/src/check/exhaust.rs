@@ -6,18 +6,20 @@ mod useful;
 
 use std::collections::HashMap;
 
-use crate::ast::{self, PatId};
+use crate::ast;
 use crate::check::PatRes;
 use crate::check::arena::{Arena, Segment};
 use crate::check::transaction::{TransferredVec, retire};
-use crate::check::types::{ModuleId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{self};
 use crate::diagnostics::{Diagnostic, Severity};
-use crate::numeric::{Exact, IntKind};
-use crate::span::Span;
+use wizir::ids::ModuleId;
+use wizir::ids::PatId;
+use wizir::numeric::{Exact, IntKind};
+use wizir::span::Span;
 
 use useful::{UsefulSearch, UsefulTask};
 

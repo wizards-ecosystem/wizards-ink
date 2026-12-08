@@ -1,16 +1,21 @@
 //! The machine: one dispatch loop over an explicit frame stack.
 //! A call pushes a window onto one register stack, so a context switch only returns to the loop.
 
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+#![warn(clippy::unwrap_used)]
+
 #[cfg(not(target_family = "wasm"))]
 mod binding;
 mod calls;
 mod channels;
 #[cfg(not(target_family = "wasm"))]
 mod component;
+pub mod coverage;
 mod dirty;
 mod entry;
 mod frames;
 mod hosts;
+pub mod matrix;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 mod places;
@@ -24,25 +29,25 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 
-use crate::ast::BinOp;
-use crate::check::types::{ConstId, ModuleId};
-use crate::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite};
-use crate::interp::builtins::Host;
-use crate::interp::heap::{self, FrameContext, TaskContext};
-use crate::interp::value::{
+use crate::coverage::{Outcome, Phase};
+use wizexec::execution::{CallAdmission, CallOwnership, FailureCause, FailureSite};
+use wizexec::interp::builtins::Host;
+use wizexec::interp::heap::{self, FrameContext, TaskContext};
+use wizexec::interp::value::{
     BLOCK_TUPLE, Capture, Heap, MapKey, TaskKey, Value, WzList, WzMap, WzSet, checked_float,
     compare_values, drain_deferred, float_binary, format_value, iter_advance, iter_element,
     iter_len, render_display, take_iter_element, values_equal,
 };
-use crate::interp::{Panic, StackEntry};
-use crate::runtime::RuntimeDriver;
-use crate::span::Span;
-use crate::vm::code::{
+use wizexec::interp::{Panic, StackEntry};
+use wizexec::runtime::RuntimeDriver;
+use wizir::code::{
     BodyId, Callee, CleanupDrop, Op, OwnershipClass, ParamDecl, PlanKind, Program, Proj, Reg, Root,
     Writeback,
 };
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-use crate::vm::coverage::{Outcome, Phase};
+use wizir::code::{Mode as OperandMode, Operand, Place};
+use wizir::expr::BinOp;
+use wizir::ids::{ConstId, ModuleId};
+use wizir::span::Span;
 
 use tasks::{Scope, Task};
 use unwind::{Cleanup, CleanupAfter, Unwind};
@@ -103,12 +108,12 @@ enum Slot {
     Unit,
     Direct(Value),
     #[cfg(not(target_family = "wasm"))]
-    Native(crate::native::NativeObject),
+    Native(wizexec::native::NativeObject),
     Cell(Heap<RefCell<Value>>),
     Borrowed(usize),
     BorrowedPlace {
         owner: usize,
-        path: Vec<crate::interp::value::ValueProjection>,
+        path: Vec<wizexec::interp::value::ValueProjection>,
     },
 }
 
@@ -125,8 +130,8 @@ impl Slot {
 }
 
 /// The locals left by one REPL entry; only non-escaping closures share cells, so none outlives it.
-#[derive(Default)]
-pub(crate) struct MainState {
+#[derive(Default, Debug)]
+pub struct MainState {
     slots: Vec<Option<Value>>,
 }
 
@@ -134,8 +139,8 @@ struct Frame {
     heap: FrameContext,
     ownership: CallOwnership,
     body: BodyId,
-    observed_anchor: Option<super::coverage::CodeAnchor>,
-    observed_call: Option<super::coverage::CodeAnchor>,
+    observed_anchor: Option<crate::coverage::CodeAnchor>,
+    observed_call: Option<crate::coverage::CodeAnchor>,
     cleanup_observation: Option<u64>,
     base: usize,
     pc: usize,
@@ -160,7 +165,7 @@ struct Frame {
     taken: Vec<CleanupDrop>,
     call_site: Site,
     #[cfg(not(target_family = "wasm"))]
-    native: Option<Box<crate::native::NativeState>>,
+    native: Option<Box<wizexec::native::NativeState>>,
     #[cfg(not(target_family = "wasm"))]
     native_resident: bool,
     #[cfg(not(target_family = "wasm"))]
@@ -172,7 +177,7 @@ struct Frame {
     /// A chunk the scheduler ran before the frame existed, which the frame's
     /// next step takes as its result.
     #[cfg(not(target_family = "wasm"))]
-    native_chunk: Option<(crate::native::NativeChunk, u32)>,
+    native_chunk: Option<(wizexec::native::NativeChunk, u32)>,
 }
 
 struct WriteFailure {
@@ -184,13 +189,13 @@ pub struct Vm<'program> {
     /// Drops first: what the fields retire afterwards is freed, since no instruction runs again.
     _running: heap::RunningMachine,
     program: &'program Program,
-    linear: Vec<super::memory::LinearRegisters>,
-    coverage: Option<super::coverage::Collector>,
-    observed_dispatch: Option<super::coverage::CodeAnchor>,
+    linear: Vec<wizir::memory::LinearRegisters>,
+    coverage: Option<crate::coverage::Collector>,
+    observed_dispatch: Option<crate::coverage::CodeAnchor>,
     separations: Option<heap::SeparationWatch>,
     _separation_pause: heap::SeparationPause,
     /// The instruction a separation recorded now is attributed to.
-    separation_origin: Option<(TaskKey, crate::runtime::observations::SourceSite)>,
+    separation_origin: Option<(TaskKey, wizexec::runtime::observations::SourceSite)>,
     /// Coverage, separations or a matrix quota need one instruction per step.
     instrumented: bool,
     /// Each function's name on the reported call stack, made once per machine.
@@ -200,10 +205,10 @@ pub struct Vm<'program> {
     spare_args: Vec<Slot>,
     /// Counted only when the runtime counters ran as the machine was made.
     dispatched: Option<heap::Instructions>,
-    matrix_control: Option<super::fault_matrix::Control>,
-    capability_state: crate::interp::builtins::CapabilityState,
+    matrix_control: Option<crate::matrix::Control>,
+    capability_state: wizexec::interp::builtins::CapabilityState,
     root: Option<Value>,
-    driver: super::coverage::Driver<'program>,
+    driver: crate::coverage::Driver<'program>,
     consts: Vec<Option<Value>>,
     /// Each program string's rooted literal, resolved by its first load.
     literals: Vec<Option<Value>>,
@@ -220,7 +225,7 @@ pub struct Vm<'program> {
     /// Whether any shadow was ever filled; until then every shadow-only cleanup is a no-op.
     shadows_kept: bool,
     /// The host operations parked tasks wait on, by the task that submitted each.
-    host_ops: BTreeMap<crate::runtime::host::OpId, TaskKey>,
+    host_ops: BTreeMap<wizexec::runtime::host::OpId, TaskKey>,
     current: usize,
     ready: VecDeque<usize>,
     ready_queued: Vec<bool>,
@@ -235,7 +240,7 @@ pub struct Vm<'program> {
     /// The frame count under each live `[R-DIRTY]` entry, innermost last.
     dirty: Vec<usize>,
     #[cfg(not(target_family = "wasm"))]
-    components: crate::foreign::component::Components,
+    components: wizcomp::Components,
     #[cfg(not(target_family = "wasm"))]
     natives: binding::Natives,
     root_failure: Option<Box<Panic>>,
@@ -246,7 +251,7 @@ pub struct Vm<'program> {
     global_exit: Option<Box<Panic>>,
     global_suppressed: Vec<Panic>,
     #[cfg(not(target_family = "wasm"))]
-    native: Option<&'program crate::native::NativeProgram>,
+    native: Option<&'program wizexec::native::CompiledProgram>,
     /// Drops last: every other field drops under this active heap task and defers into its queue.
     teardown: Teardown,
 }
@@ -289,7 +294,7 @@ impl Vm<'_> {
         let info = self.program.body(body);
         self.separation_origin = Some((
             self.current_key(),
-            crate::runtime::observations::SourceSite {
+            wizexec::runtime::observations::SourceSite {
                 module: info.module.0,
                 span: info.spans.get(pc).copied().unwrap_or(info.span),
                 body: Some(body.0),
@@ -307,7 +312,7 @@ impl Vm<'_> {
         result
     }
 
-    fn fn_name(&mut self, id: crate::check::types::FnId) -> std::sync::Arc<str> {
+    fn fn_name(&mut self, id: wizir::ids::FnId) -> std::sync::Arc<str> {
         let program = self.program;
         std::sync::Arc::clone(
             self.fn_names[id.0 as usize]
@@ -340,7 +345,7 @@ impl Vm<'_> {
         index: usize,
         body: BodyId,
         base: usize,
-        info: &super::code::Body,
+        info: &wizir::code::Body,
     ) -> Trap<Step> {
         let frame = &mut self.frames[index];
         let pc = frame.pc;
@@ -359,7 +364,7 @@ impl Vm<'_> {
         }
         if self.instrumented {
             if self.coverage.is_some() {
-                frame.observed_anchor = Some(super::coverage::CodeAnchor {
+                frame.observed_anchor = Some(crate::coverage::CodeAnchor {
                     body: body.0,
                     pc: Some(pc as u32),
                 });
@@ -408,7 +413,7 @@ impl Vm<'_> {
         if let Some(native) = self.native
             && !continuing_cleanup
         {
-            if info.holds_copies && crate::interp::value::channels_live() {
+            if info.holds_copies && wizexec::interp::value::channels_live() {
                 if resident {
                     self.export_native(index);
                     return Ok(Step::Leave(None));
@@ -433,7 +438,7 @@ impl Vm<'_> {
         frame.pc += 1;
         if let Some(collector) = &mut self.coverage {
             collector.instruction(body, pc);
-            let anchor = Some(super::coverage::CodeAnchor {
+            let anchor = Some(crate::coverage::CodeAnchor {
                 body: body.0,
                 pc: Some(pc as u32),
             });
@@ -453,14 +458,14 @@ impl Vm<'_> {
             ),
             Op::Number(dst, index) => {
                 let value = match self.program.numbers[index as usize] {
-                    super::code::Number::Fixed(value) => Value::Fixed(value),
-                    super::code::Number::Raw(value) => Value::Raw(value),
+                    wizir::code::Number::Fixed(value) => Value::Fixed(value),
+                    wizir::code::Number::Raw(value) => Value::Raw(value),
                 };
                 self.set_reg(base, dst, value);
             }
             Op::Bool(dst, value) => self.set_bool(base, dst, value),
             Op::Str(dst, index) => {
-                let text = crate::interp::value::load_literal(
+                let text = wizexec::interp::value::load_literal(
                     &mut self.literals[index as usize],
                     &self.program.strings[index as usize],
                 );
@@ -511,7 +516,7 @@ impl Vm<'_> {
                 self.set_reg(
                     base,
                     dst,
-                    Value::Fn(crate::interp::value::FnValue {
+                    Value::Fn(wizexec::interp::value::FnValue {
                         module: info.module,
                         site: info.site,
                         instance: info.instance,
@@ -801,7 +806,7 @@ impl Vm<'_> {
                 );
             }
             Op::Numeric(dst, left, right, numeric) => {
-                let value = crate::interp::value::numeric_binary(
+                let value = wizexec::interp::value::numeric_binary(
                     numeric.op,
                     &self.read_reg(base, left),
                     &self.read_reg(base, right),
@@ -811,7 +816,7 @@ impl Vm<'_> {
             }
             Op::NumericUnary(dst, src, numeric) => {
                 let value =
-                    crate::interp::value::numeric_unary(numeric.op, &self.read_reg(base, src))
+                    wizexec::interp::value::numeric_unary(numeric.op, &self.read_reg(base, src))
                         .map_err(|message| self.raise_boxed(module, span, message))?;
                 self.set_reg(base, dst, value);
             }
@@ -908,7 +913,7 @@ impl Vm<'_> {
                     .body(body)
                     .params
                     .get(src as usize)
-                    .is_some_and(|param| param.mode == super::code::ParamMode::Inout);
+                    .is_some_and(|param| param.mode == wizir::code::ParamMode::Inout);
                 let mut value = if writeback {
                     self.clone_absolute_slot(base + src as usize)
                 } else {
@@ -1251,7 +1256,9 @@ impl Vm<'_> {
             Op::IterLen(dst, src) => {
                 let len = match self.resolved_slot(base + src as usize) {
                     #[cfg(not(target_family = "wasm"))]
-                    Slot::Native(crate::native::NativeObject::IntList(list)) => list.values().len(),
+                    Slot::Native(wizexec::native::NativeObject::IntList(list)) => {
+                        list.values().len()
+                    }
                     _ => iter_len(&self.read_reg(base, src)),
                 };
                 self.set_int(base, dst, len as i64);
@@ -1279,7 +1286,7 @@ impl Vm<'_> {
                 let at = self.read_int(base, at);
                 let value = match self.resolved_slot(base + src as usize) {
                     #[cfg(not(target_family = "wasm"))]
-                    Slot::Native(crate::native::NativeObject::IntList(list)) => {
+                    Slot::Native(wizexec::native::NativeObject::IntList(list)) => {
                         Value::Int(list.values()[at as usize])
                     }
                     _ => iter_element(&self.read_reg(base, src), at as usize),
@@ -1384,7 +1391,7 @@ impl Vm<'_> {
             {
                 self.coverage.as_mut().expect("collector").observe(
                     anchor,
-                    super::code::FailureSiteKind::Assertion,
+                    wizir::code::FailureSiteKind::Assertion,
                     Phase::Signal,
                     Outcome::Failed,
                 );
@@ -1403,7 +1410,7 @@ impl Vm<'_> {
     }
 
     /// The report of each copy-on-write separation the span recorded, at `native` or the instruction.
-    fn observe_separations(&mut self, native: Option<crate::runtime::observations::SourceSite>) {
+    fn observe_separations(&mut self, native: Option<wizexec::runtime::observations::SourceSite>) {
         if self.separations.is_none() {
             return;
         }
@@ -1418,7 +1425,7 @@ impl Vm<'_> {
                 None,
             ),
         };
-        let task = task.map(|task| crate::runtime::observations::Task {
+        let task = task.map(|task| wizexec::runtime::observations::Task {
             slot: task.slot,
             generation: task.generation,
         });
@@ -1426,10 +1433,10 @@ impl Vm<'_> {
         let (separated, refused) = watch.take();
         for &elements in separated {
             self.driver
-                .observe(crate::runtime::observations::Observation {
+                .observe(wizexec::runtime::observations::Observation {
                     task,
                     site,
-                    kind: crate::runtime::observations::Kind::CopyOnWrite {
+                    kind: wizexec::runtime::observations::Kind::CopyOnWrite {
                         elements,
                         native: native.is_some(),
                     },
@@ -1437,11 +1444,11 @@ impl Vm<'_> {
         }
         if refused {
             self.driver
-                .observe(crate::runtime::observations::Observation {
+                .observe(wizexec::runtime::observations::Observation {
                     task,
                     site,
-                    kind: crate::runtime::observations::Kind::Refused {
-                        reason: crate::runtime::observations::Refusal::Allocation,
+                    kind: wizexec::runtime::observations::Kind::Refused {
+                        reason: wizexec::runtime::observations::Refusal::Allocation,
                     },
                 });
         }
@@ -1647,14 +1654,14 @@ impl Drop for Vm<'_> {
 }
 
 impl Host for Vm<'_> {
-    fn world(&self) -> &crate::interp::RunWorld {
+    fn world(&self) -> &wizir::run_world::RunWorld {
         &self.program.world
     }
 
-    fn driver(&mut self) -> &mut dyn crate::runtime::RuntimeDriver {
+    fn driver(&mut self) -> &mut dyn wizexec::runtime::RuntimeDriver {
         let key = self.current_key();
         self.driver
-            .observation_task(Some(crate::runtime::observations::Task {
+            .observation_task(Some(wizexec::runtime::observations::Task {
                 slot: key.slot,
                 generation: key.generation,
             }));
@@ -1665,7 +1672,7 @@ impl Host for Vm<'_> {
         self.raise_boxed(module, span, message)
     }
 
-    fn capability_state(&mut self) -> &mut crate::interp::builtins::CapabilityState {
+    fn capability_state(&mut self) -> &mut wizexec::interp::builtins::CapabilityState {
         &mut self.capability_state
     }
 
@@ -1675,19 +1682,19 @@ impl Host for Vm<'_> {
 }
 
 #[cfg(not(target_family = "wasm"))]
-impl crate::native::NativeHost for Vm<'_> {
+impl wizexec::native::NativeHost for Vm<'_> {
     fn program(&self) -> &Program {
         self.program
     }
 
     fn literal(&mut self, index: u32) -> Value {
-        crate::interp::value::load_literal(
+        wizexec::interp::value::load_literal(
             &mut self.literals[index as usize],
             &self.program.strings[index as usize],
         )
     }
 
-    fn depth(&mut self) -> &mut crate::execution::CallDepth {
+    fn depth(&mut self) -> &mut wizexec::execution::CallDepth {
         &mut self.task_mut(self.current).depth
     }
 }

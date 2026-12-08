@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::check::effects::EffectId;
-use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
+use crate::check::types::InterfaceId;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, copy_prepaid_text, finish_owned,
@@ -26,7 +26,8 @@ use crate::db::{AnalysisPurpose, AnalysisRole};
 use crate::diagnostics::TextEdit;
 use crate::naming::{NameClass, canonicalize_in, is_canonical_in};
 use crate::project;
-use crate::span::Span;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::Session;
 use edits::{
@@ -736,7 +737,7 @@ impl Session {
                         format_args!(
                             "cannot inspect rename destination {}: {}",
                             new.display(),
-                            crate::diagnostics::io_reason(&error)
+                            wizexec::io::io_reason(&error)
                         ),
                     )?;
                     let failure = failure_owned(meter, "rename-destination-unreadable", message);

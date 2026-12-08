@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let seeds = repo.join("fuzz/corpus/wirm_image");
     for name in PROGRAMS {
         let source = std::fs::read_to_string(repo.join(format!("examples/v0.1/{name}.wzi")))?;
-        let image = wizc::vm::image::encode(&wizc::vm::compile_source(&source))?;
+        let image = wizir::image::encode(&wizc::vm::compile_source(&source))?;
         std::fs::write(seeds.join(format!("{name}.wzm")), image)?;
     }
     for (name, image, _) in wizc::vm::malformed_image_seeds() {

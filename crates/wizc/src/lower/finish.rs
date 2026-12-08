@@ -2,15 +2,17 @@ use NodeKind as N;
 use TokenKind as T;
 
 use crate::ast::{
-    Arg, BinOp, Block, ClosureParam, ExprId, ExprKind, LoopKind, MatchArm, MatchSource, Param,
-    PatId, PatKind, RejectedFunction, Stmt, StmtKind, StrPart, UnOp,
+    Arg, Block, ClosureParam, ExprKind, LoopKind, MatchArm, MatchSource, Param, PatKind,
+    RejectedFunction, Stmt, StmtKind, StrPart, UnOp,
 };
 use crate::compiler_control::CompilerError;
 use crate::db::phase::scan;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{Child, NodeId};
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::build::{collect, push};
 use super::walk::{Built, Input, Role};

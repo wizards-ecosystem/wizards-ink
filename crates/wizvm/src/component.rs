@@ -1,23 +1,23 @@
 use std::sync::Arc;
 
-use wasmtime::component::Val;
+use wizcomp::Val;
 
-use crate::authority::Enforcer;
-use crate::authority::audit::{CapabilityEvent, EventKind};
-use crate::check::world::Builtin;
-use crate::execution::{Budget, CallableIdentity, FailureCause, FailureSite, ResourceLimit};
-use crate::foreign::component::link::{Driven, GUEST_FUEL};
-use crate::foreign::component::resources::Resources;
-use crate::foreign::component::values::{Crossing, Enums, lift, lower};
-use crate::foreign::component::world::{Refusal, Slot};
-use crate::foreign::component::{Failure, Live, instantiate};
-use crate::foreign::declaration::{Declaration, Wit};
-use crate::foreign::sources::Sources;
-use crate::interp::Panic;
-use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
-use crate::interp::value::Value;
-use crate::runtime::RuntimeDriver as _;
-use crate::runtime::observations::{Boundary, ForeignOutcome, Kind};
+use wizcomp::link::{Driven, GUEST_FUEL};
+use wizcomp::resources::Resources;
+use wizcomp::values::{Crossing, Enums, lift, lower};
+use wizcomp::world::{Refusal, Slot};
+use wizcomp::{Failure, Live, instantiate};
+use wizexec::authority::Enforcer;
+use wizexec::authority::audit::{CapabilityEvent, EventKind};
+use wizexec::execution::{Budget, CallableIdentity, FailureCause, FailureSite, ResourceLimit};
+use wizexec::foreign::sources::Sources;
+use wizexec::interp::Panic;
+use wizexec::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
+use wizexec::interp::value::Value;
+use wizexec::runtime::RuntimeDriver as _;
+use wizexec::runtime::observations::{Boundary, ForeignOutcome, Kind};
+use wizir::builtin::Builtin;
+use wizir::foreign::declaration::{Declaration, Wit};
 
 use super::binding::operand;
 use super::{Site, Vm};
@@ -100,7 +100,7 @@ impl Vm<'_> {
                 "an import is satisfied by a Wizzy function or closure, one for each declared import",
             ));
         }
-        let package = crate::package::owner_of(self.program.world.module(site.module));
+        let package = wizir::run_world::owner_of(self.program.world.module(site.module));
         let prepared = self
             .components
             .prepare(package, declaration)
@@ -357,7 +357,7 @@ impl Vm<'_> {
     /// What ends a running guest call from outside: a pending host signal, on a driver that takes them; never under simulation, so a seeded run replays.
     fn component_interrupt(&self) -> impl Fn() -> bool + use<> {
         let watched = self.driver.takes_host_signals();
-        move || watched && crate::runtime::host::signals::pending()
+        move || watched && wizexec::runtime::host::signals::pending()
     }
 
     fn component_enums(&self) -> Enums {
@@ -435,7 +435,7 @@ impl Vm<'_> {
             target: Some(declaration.name.clone()),
             operation: format!("{}.{operation}", declaration.name),
             enforcer,
-            boundary: Some(crate::authority::audit::Boundary::Component),
+            boundary: Some(wizexec::authority::audit::Boundary::Component),
         });
     }
 

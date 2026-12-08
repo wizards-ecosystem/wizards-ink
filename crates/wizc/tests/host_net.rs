@@ -7,15 +7,16 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::{Allowance, Launch};
+use wizc::authority::Allowance;
 use wizc::check::Checked;
-use wizc::execution::ExecutionProfile;
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{
-    EffectEvent, ProductionDriver, RuntimeDriver, ScheduleStrategy, SimulationDriver,
-};
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::{
+    EffectEvent, ProductionDriver, RuntimeDriver, ScheduleStrategy, SimulationDriver,
+};
 
 fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
     modules.iter().map(ModuleData::unit).collect()
@@ -308,7 +309,7 @@ fn a_socket_from_a_revoked_host_refuses_every_later_operation() {
     assert!(peer.join().unwrap(), "the peer saw the connection end");
 }
 
-fn simulate(source: &str) -> (SimulationDriver, wizc::interp::RunOutcome) {
+fn simulate(source: &str) -> (SimulationDriver, wizexec::interp::RunOutcome) {
     let (modules, checked) = checked(source);
     let units = units(&modules);
     let launch = launch(&checked, &modules, &[]);
@@ -436,7 +437,7 @@ fn a_name_whose_address_embeds_an_internal_one_is_denied_and_a_public_translatio
         world
             .network
             .names
-            .push(wizc::runtime::network::ScriptedName {
+            .push(wizexec::runtime::network::ScriptedName {
                 name: format!("{label}.example"),
                 answers: vec![vec![address.to_string()]],
                 delay_ms: 0,

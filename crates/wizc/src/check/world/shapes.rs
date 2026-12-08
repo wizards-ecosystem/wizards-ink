@@ -5,13 +5,15 @@ mod formula;
 use std::collections::HashMap;
 
 use crate::check::linear::written_empty;
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
-use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
+use wizir::ids::{EnumId, ModuleId, StructId};
 
-use super::{DELEGATED, World, holds_authority};
+use super::World;
 use formula::Formula;
+use wizir::prelude::{DELEGATED, holds_authority};
 
 /// What a value is asked to hold, looking through every collection, tuple and nominal field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

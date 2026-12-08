@@ -1,16 +1,17 @@
 use crate::ast;
 use crate::check::effects::{self, EffectSet};
 use crate::check::transaction::TransferredVec;
-use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::Diagnostic;
+use wizir::ids::ModuleId;
 
 use super::World;
 use super::materialize;
 use super::type_lowering::report_error;
-use super::{dotted_text, joined_text, std_modules};
+use super::{dotted_text, joined_text};
+use wizir::language::std_modules;
 
 impl World {
     /// A written `uses` clause, resolved against the declared effect forest.

@@ -1,12 +1,12 @@
-use crate::check::world::Builtin;
-use crate::execution::CallAdmission;
-use crate::interp::heap;
-use crate::interp::value::{TaskKey, Value, drain_deferred};
-use crate::runtime::RuntimeDriver;
-use crate::runtime::host::{HostSignal, signals};
-use crate::runtime::observations::CrossingSite;
-use crate::vm::code::{BodyId, Callee, Op};
-use crate::vm::coverage::{Outcome, Phase};
+use crate::coverage::{Outcome, Phase};
+use wizexec::execution::CallAdmission;
+use wizexec::interp::heap;
+use wizexec::interp::value::{TaskKey, Value, drain_deferred};
+use wizexec::runtime::RuntimeDriver;
+use wizexec::runtime::host::{HostSignal, signals};
+use wizexec::runtime::observations::CrossingSite;
+use wizir::builtin::Builtin;
+use wizir::code::{BodyId, Callee, Op};
 
 use super::tasks::{Saved, Scope, Task, TaskExit, TaskResume, TaskState, WaitReason, WaitToken};
 use super::{DEFERRED_DROP_BUDGET, FUEL, Ret, Site, Trap, Vm};
@@ -168,10 +168,10 @@ impl Vm<'_> {
         }
         self.ready.push_back(id);
         let key = self.task(id).key;
-        self.observe_transition(key, crate::runtime::observations::Kind::Queued, None);
+        self.observe_transition(key, wizexec::runtime::observations::Kind::Queued, None);
     }
 
-    pub(super) fn observed_site(&self, site: Site) -> crate::runtime::observations::SourceSite {
+    pub(super) fn observed_site(&self, site: Site) -> wizexec::runtime::observations::SourceSite {
         let anchor = self.frames.last().and_then(|frame| {
             let body = self.program.body(frame.body);
             if body.module != site.module {
@@ -182,7 +182,7 @@ impl Vm<'_> {
                 .find(|pc| body.spans.get(*pc) == Some(&site.span))
                 .map(|pc| (frame.body.0, pc as u32))
         });
-        crate::runtime::observations::SourceSite {
+        wizexec::runtime::observations::SourceSite {
             module: site.module.0,
             span: site.span,
             body: anchor.map(|(body, _)| body),
@@ -195,7 +195,7 @@ impl Vm<'_> {
         heap::record_crossing(mode);
         self.observe_transition(
             self.current_key(),
-            crate::runtime::observations::Kind::Crossed { site, mode },
+            wizexec::runtime::observations::Kind::Crossed { site, mode },
             None,
         );
     }
@@ -203,7 +203,7 @@ impl Vm<'_> {
     pub(super) fn observe_transition(
         &mut self,
         key: TaskKey,
-        kind: crate::runtime::observations::Kind,
+        kind: wizexec::runtime::observations::Kind,
         site: Option<Site>,
     ) {
         let site = site.or_else(|| {
@@ -221,8 +221,8 @@ impl Vm<'_> {
         });
         let site = site.map(|site| self.observed_site(site));
         self.driver
-            .observe(crate::runtime::observations::Observation {
-                task: Some(crate::runtime::observations::Task {
+            .observe(wizexec::runtime::observations::Observation {
+                task: Some(wizexec::runtime::observations::Task {
                     slot: key.slot,
                     generation: key.generation,
                 }),
@@ -243,7 +243,7 @@ impl Vm<'_> {
         self.ready.remove(at);
         self.observe_transition(
             self.task(id).key,
-            crate::runtime::observations::Kind::QueueAbandoned,
+            wizexec::runtime::observations::Kind::QueueAbandoned,
             None,
         );
     }
@@ -254,8 +254,8 @@ impl Vm<'_> {
         } else {
             self.observe_transition(
                 key,
-                crate::runtime::observations::Kind::Refused {
-                    reason: crate::runtime::observations::Refusal::IdentityExhausted,
+                wizexec::runtime::observations::Kind::Refused {
+                    reason: wizexec::runtime::observations::Refusal::IdentityExhausted,
                 },
                 None,
             );
@@ -298,11 +298,11 @@ impl Vm<'_> {
             return Err(self.deadlock(site));
         }
         let kind = match &reason {
-            Some(reason) => crate::runtime::observations::Kind::Parked {
+            Some(reason) => wizexec::runtime::observations::Kind::Parked {
                 wait: reason.token().observation(),
                 instance: self.begin_observed_wait(self.current_key()),
             },
-            None => crate::runtime::observations::Kind::QuantumYield,
+            None => wizexec::runtime::observations::Kind::QuantumYield,
         };
         self.observe_transition(self.current_key(), kind, Some(site));
         drain_deferred(DEFERRED_DROP_BUDGET);
@@ -403,7 +403,7 @@ impl Vm<'_> {
             }
             .map(|(body_id, pc)| {
                 let body = self.program.body(body_id);
-                crate::runtime::observations::SourceSite {
+                wizexec::runtime::observations::SourceSite {
                     module: body.module.0,
                     span: body.spans.get(pc).copied().unwrap_or(body.span),
                     body: Some(body_id.0),
@@ -411,13 +411,13 @@ impl Vm<'_> {
                 }
             });
             self.driver
-                .observe(crate::runtime::observations::Observation {
-                    task: Some(crate::runtime::observations::Task {
+                .observe(wizexec::runtime::observations::Observation {
+                    task: Some(wizexec::runtime::observations::Task {
                         slot: key.slot,
                         generation: key.generation,
                     }),
                     site: resumed,
-                    kind: crate::runtime::observations::Kind::Resumed,
+                    kind: wizexec::runtime::observations::Kind::Resumed,
                 });
             if !self.run_ready(id, task_state) {
                 continue;
@@ -432,7 +432,7 @@ impl Vm<'_> {
             if let (Some(_), Some(frame)) = (&self.coverage, self.frames.last_mut())
                 && frame.pc < self.program.body(frame.body).code.len()
             {
-                frame.observed_anchor = Some(crate::vm::coverage::CodeAnchor {
+                frame.observed_anchor = Some(crate::coverage::CodeAnchor {
                     body: frame.body.0,
                     pc: Some(frame.pc as u32),
                 });
@@ -487,19 +487,19 @@ impl Vm<'_> {
     pub(super) fn cancellation_checkpoint(
         &mut self,
         site: Site,
-        anchor: Option<crate::vm::coverage::CodeAnchor>,
+        anchor: Option<crate::coverage::CodeAnchor>,
     ) -> bool {
         let cancelling = self.task(self.current).cancelling;
         let shielded = cancelling && self.cancellation_held();
         self.observe_transition(
             self.current_key(),
-            crate::runtime::observations::Kind::CancellationCheckpoint {
+            wizexec::runtime::observations::Kind::CancellationCheckpoint {
                 outcome: if !cancelling {
-                    crate::runtime::observations::Checkpoint::Clear
+                    wizexec::runtime::observations::Checkpoint::Clear
                 } else if shielded {
-                    crate::runtime::observations::Checkpoint::Deferred
+                    wizexec::runtime::observations::Checkpoint::Deferred
                 } else {
-                    crate::runtime::observations::Checkpoint::Delivered
+                    wizexec::runtime::observations::Checkpoint::Delivered
                 },
             },
             Some(site),
@@ -507,7 +507,7 @@ impl Vm<'_> {
         if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
             collector.observe(
                 anchor,
-                crate::vm::code::FailureSiteKind::Cancellation,
+                wizir::code::FailureSiteKind::Cancellation,
                 Phase::Boundary,
                 if !cancelling {
                     Outcome::Clear
@@ -556,7 +556,7 @@ impl Vm<'_> {
         }
         self.observe_transition(
             key,
-            crate::runtime::observations::Kind::Woken {
+            wizexec::runtime::observations::Kind::Woken {
                 wait: token.observation(),
                 instance: self
                     .task_by_key(key)
@@ -740,7 +740,7 @@ impl Vm<'_> {
         matches!(
             kind,
             Builtin::TaskJoin | Builtin::ChanSend | Builtin::ChanReceive
-        ) || crate::interp::builtins::wait_kind(kind).is_some()
+        ) || wizexec::interp::builtins::wait_kind(kind).is_some()
     }
 
     fn install(&mut self, saved: Saved) {

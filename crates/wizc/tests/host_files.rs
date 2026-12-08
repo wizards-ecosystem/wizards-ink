@@ -3,10 +3,10 @@
 use std::path::Path;
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::Launch;
-use wizc::execution::ExecutionProfile;
-use wizc::runtime::{ProductionDriver, RuntimeDriver};
 use wizc::{interp, vm};
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::{ProductionDriver, RuntimeDriver};
 
 use wizc::project::{self, ModuleData};
 
@@ -47,7 +47,7 @@ fn text(path: &Path) -> String {
     path.to_str().unwrap().replace('\\', "/")
 }
 
-fn closes(trace: &[wizc::runtime::EffectEvent]) -> usize {
+fn closes(trace: &[wizexec::runtime::EffectEvent]) -> usize {
     trace
         .iter()
         .filter(|event| event.operation.as_str().starts_with("fs.close:#"))
@@ -189,7 +189,7 @@ fn failed_with(run: &Run, text: &str) -> bool {
 
 #[test]
 fn a_live_file_closes_once_however_the_function_ends() {
-    let limited = wizc::execution::ExecutionOptions { max_call_depth: 8 }
+    let limited = wizexec::execution::ExecutionOptions { max_call_depth: 8 }
         .validate()
         .unwrap();
     let default = ExecutionProfile::default();

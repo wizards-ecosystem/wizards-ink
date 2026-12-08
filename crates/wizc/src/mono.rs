@@ -8,11 +8,15 @@ use std::collections::{HashMap, HashSet};
 pub use instances::{Instance, InstanceId, Instances};
 use instances::{bind, closed};
 
-use crate::ast::{self, ExprId, ExprKind, LoopKind, StmtKind};
-use crate::check::types::{ConformanceId, ConstId, FnId, ModuleId, Ty};
-use crate::check::world::{Close, Evidence, World};
+use crate::ast::{self, ExprKind, LoopKind, StmtKind};
+use crate::check::types::{ConformanceId, Ty};
+use crate::check::world::{Evidence, World};
 use crate::check::{CallTarget, Checked, IndexKind, ModuleTables, NameRes};
-use crate::interp::{ExecutionError, ModuleUnit};
+use crate::interp::ModuleUnit;
+use wizexec::interp::ExecutionError;
+use wizir::ids::Close;
+use wizir::ids::ExprId;
+use wizir::ids::{ConstId, FnId, ModuleId};
 
 /// A body discovery walks: a function instance, a test or a constant.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -131,7 +135,7 @@ struct Context {
 
 impl<'checked> Walk<'checked> {
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
-        self.units[module.0 as usize - crate::check::world::std_modules()].ast
+        self.units[module.0 as usize - wizir::language::std_modules()].ast
     }
 
     fn instance(&mut self, id: InstanceId) -> Result<(), ExecutionError> {

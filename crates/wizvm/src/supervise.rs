@@ -1,11 +1,11 @@
 use std::cell::RefCell;
 
-use crate::execution::FailureCause;
-use crate::interp::Panic;
-use crate::interp::value::{ClosureValue, Fault, Heap, TaskResult, Value};
-use crate::runtime::observations::{Kind, Supervision};
-use crate::vm::code::Reg;
+use wizexec::execution::FailureCause;
+use wizexec::interp::Panic;
 use wizexec::interp::report::{failure_location, render_with};
+use wizexec::interp::value::{ClosureValue, Fault, Heap, TaskResult, Value};
+use wizexec::runtime::observations::{Kind, Supervision};
+use wizir::code::Reg;
 
 use super::tasks::{Domain, WaitReason};
 use super::{Site, Slot, Trap, Vm};

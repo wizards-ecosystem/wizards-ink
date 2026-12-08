@@ -12,9 +12,9 @@ pub(super) use members::{finish_members, finish_qualifier_members, sort_member_n
 pub(super) use symbols::append_symbol;
 
 use crate::api::{FnEffects, HoleAt, HoleContext, Hover, Location, ProgramView, Session, Symbol};
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::CallTarget;
-use crate::check::types::{StructId, Ty, TypeNames, display_for_parent_in as materialize_display};
+use crate::check::types::{Ty, TypeNames, display_for_parent_in as materialize_display};
 use crate::check::world::ReceiverUse;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -24,7 +24,9 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{PositionColumns, SourceIndex};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::StructId;
+use wizir::span::Span;
 
 pub(super) struct Projection<'session, 'request> {
     view: ProgramView<'session>,
@@ -131,7 +133,11 @@ impl<'session, 'request> Projection<'session, 'request> {
         Ok(())
     }
 
-    fn pat_at(&self, index: usize, offset: u32) -> Result<Option<ast::PatId>, CompilerError> {
+    fn pat_at(
+        &self,
+        index: usize,
+        offset: u32,
+    ) -> Result<Option<wizir::ids::PatId>, CompilerError> {
         let meter = self.meter();
         let module = &self.view.modules[index].lowered.module;
         if let Some(indices) = self.view.indices {
@@ -142,14 +148,14 @@ impl<'session, 'request> Projection<'session, 'request> {
             return admitted
                 .patterns
                 .at(meter, offset)
-                .map(|item| item.map(ast::PatId));
+                .map(|item| item.map(wizir::ids::PatId));
         }
         let item = narrowest_at(
             meter,
             module.written_pats().iter().map(|pat| pat.span),
             offset,
         )?;
-        Ok(item.map(ast::PatId))
+        Ok(item.map(wizir::ids::PatId))
     }
 
     fn callee_at(&self, index: usize, offset: u32) -> Result<Option<CallTarget>, CompilerError> {

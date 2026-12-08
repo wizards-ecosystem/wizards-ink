@@ -24,11 +24,9 @@ pub(super) use resources::{PreparedDiagnosticCapacity, TableStorage};
 
 use std::collections::HashSet;
 
-use crate::ast::{self, ExprId, PatId};
+use crate::ast;
 use crate::check::traits::TraitSet;
-use crate::check::types::{
-    ConstId, EnumId, FnId, ModuleId, PrepaidTy, StructId, Ty, Unifier, UnifierCheckpoint,
-};
+use crate::check::types::{PrepaidTy, Ty, Unifier, UnifierCheckpoint};
 use crate::check::world::{BoundWitness, ParamSig, ReceiverUse, World};
 use crate::check::{CallTarget, CaptureSource, MarkedName, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
@@ -36,7 +34,9 @@ use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     RetirementPermit, copy_text, reserve_next, reserve_vec, text_eq,
 };
-use crate::span::Span;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::transaction::copy::BeforeImage;
 use super::transaction::{

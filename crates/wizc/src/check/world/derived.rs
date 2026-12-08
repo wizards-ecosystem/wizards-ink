@@ -5,10 +5,11 @@ use crate::ast;
 use crate::check::effects::EffectSet;
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::materialize::{Controlled, Materializer};
-use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
+use crate::check::types::{ConformanceId, InterfaceId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
-use crate::span::Span;
+use wizir::ids::{FnId, ModuleId};
+use wizir::span::Span;
 
 use super::conformances::{
     BoundScope, BoundWitness, ConformanceInfo, Entailment, Head, RequirementInfo,

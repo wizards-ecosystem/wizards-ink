@@ -5,7 +5,6 @@ use std::path::Path;
 use crate::api::load::CandidateModule;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::{ProgramView, Session};
-use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
 use crate::check::types::Ty;
 use crate::compiler_control::budget::Budget;
@@ -18,6 +17,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::AnalysisRole;
 use crate::diagnostics::{Severity, TextEdit};
 use crate::project;
+use wizir::ids::{ExprId, PatId};
 
 use super::edits::apply_edits;
 use super::retirement::push_slot;

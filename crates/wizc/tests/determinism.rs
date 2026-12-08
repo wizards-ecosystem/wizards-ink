@@ -2,11 +2,11 @@
 //! [ADR-0030].
 
 use wizc::authority::CheckedLaunch;
-use wizc::authority::Launch;
-use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
 use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{ScheduleStrategy, SimulationDriver};
+use wizexec::authority::Launch;
+use wizexec::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
+use wizexec::runtime::{ScheduleStrategy, SimulationDriver};
 
 fn analyzed(source: &str) -> Vec<ModuleData> {
     project::with_prelude(vec![

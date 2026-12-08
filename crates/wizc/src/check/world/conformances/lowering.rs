@@ -5,7 +5,7 @@ use crate::check::effects::EffectSet;
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::materialize::{Controlled, Materializer};
-use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
+use crate::check::types::{ConformanceId, InterfaceId, Ty};
 use crate::check::world::builtins::is_reserved_type_name;
 use crate::check::world::signatures::{forwarded_effect_params, param_label};
 use crate::check::world::type_lowering::{
@@ -19,7 +19,8 @@ use crate::check::world::{
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::diagnostics::{new_edits, push_edit};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
-use crate::span::Span;
+use wizir::ids::{FnId, ModuleId};
+use wizir::span::Span;
 
 use super::materialize;
 use super::{BoundWitness, Head, equal_tys};

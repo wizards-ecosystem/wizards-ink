@@ -5,9 +5,7 @@ use std::collections::HashMap;
 
 use crate::check::effects::{BehaviorFacet, FnEffects};
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::{
-    BuiltinId, EnumId, FnId, StructId, Ty, TypeNames, WithParams, with_display_in,
-};
+use crate::check::types::{Ty, TypeNames, WithParams, with_display_in};
 use crate::check::world::{self, InterfaceInfo, RequirementNames, ValueDef};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -16,6 +14,7 @@ use crate::compiler_control::materialize::{
     push_admitting_shell, reserve_map, retire_collection, retire_owned_text, retire_text, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
+use wizir::ids::{BuiltinId, EnumId, FnId, StructId};
 
 const INVENTORY_ENTRY_RETIREMENT_WORK: u64 = 1;
 const BUILTIN_ID_KEY_BYTES: u64 = 4;
@@ -301,10 +300,10 @@ fn collect_builtin_scopes(
     world: &world::World,
     builtin_scopes: &mut BuiltinScopes,
 ) -> Result<(), CompilerError> {
-    for module in 1..world::std_modules() {
+    for module in 1..wizir::language::std_modules() {
         budget.work(1)?;
         for definition in world
-            .module(crate::check::types::ModuleId(module as u32))
+            .module(wizir::ids::ModuleId(module as u32))
             .values
             .values()
         {
@@ -391,12 +390,12 @@ fn push_type_entries(
 /// The name of the std module that names `def` as `name`, when one does.
 fn std_module_naming<'world>(
     world: &'world world::World,
-    module: crate::check::types::ModuleId,
+    module: wizir::ids::ModuleId,
     name: &str,
     def: world::TypeDef,
 ) -> Option<&'world str> {
     let at = module.0 as usize;
-    if !(1..world::std_modules()).contains(&at) {
+    if !(1..wizir::language::std_modules()).contains(&at) {
         return None;
     }
     let info = &world.modules[at];

@@ -1,14 +1,14 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use crate::execution::{FailureCause, FailureSite};
-use crate::interp::heap::{TaskActivation, TaskContext};
-use crate::interp::value::{Capture, Value};
-use crate::interp::{StackEntry, heap};
-use crate::native::{NativeChunk, NativeSlot, NativeValue};
-use crate::runtime::RuntimeDriver;
-use crate::runtime::observations::{CrossingSite, NativeTransition};
-use crate::vm::code::{BodyId, Callee, Op, Reg, resume_plan};
+use wizexec::execution::{FailureCause, FailureSite};
+use wizexec::interp::heap::{TaskActivation, TaskContext};
+use wizexec::interp::value::{Capture, Value};
+use wizexec::interp::{StackEntry, heap};
+use wizexec::native::{NativeChunk, NativeSlot, NativeValue};
+use wizexec::runtime::RuntimeDriver;
+use wizexec::runtime::observations::{CrossingSite, NativeTransition};
+use wizir::code::{BodyId, Callee, Op, Reg, resume_plan};
 
 use super::tasks::{PendingNativeTask, PreparedTask, SchedulerTaskHandle, TaskState};
 use super::{FUEL, Ret, Site, Slot, Trap, Vm};
@@ -144,7 +144,7 @@ impl Vm<'_> {
                 state.write_object(reg as Reg, value);
                 continue;
             }
-            if matches!(&self.regs[at], Slot::Direct(value) if crate::native::NativeState::can_own(value))
+            if matches!(&self.regs[at], Slot::Direct(value) if wizexec::native::NativeState::can_own(value))
             {
                 let Slot::Direct(value) = std::mem::replace(&mut self.regs[at], Slot::Uninit)
                 else {
@@ -158,8 +158,8 @@ impl Vm<'_> {
                 Slot::Float(value) => Some(NativeValue::Float(*value)),
                 Slot::Bool(value) => Some(NativeValue::Bool(*value)),
                 Slot::Unit => Some(NativeValue::Unit),
-                Slot::Direct(value) if crate::native::NativeValue::of_guest(value).is_some() => {
-                    crate::native::NativeValue::of_guest(value)
+                Slot::Direct(value) if wizexec::native::NativeValue::of_guest(value).is_some() => {
+                    wizexec::native::NativeValue::of_guest(value)
                 }
                 Slot::Native(_) => unreachable!("native slots were imported first"),
                 Slot::BorrowedPlace { .. } => {
@@ -193,11 +193,11 @@ impl Vm<'_> {
                     continue;
                 } else {
                     state.read(owner_reg).or_else(|| {
-                        crate::native::NativeValue::of_guest(&self.read_absolute(owner))
+                        wizexec::native::NativeValue::of_guest(&self.read_absolute(owner))
                     })
                 }
             } else {
-                crate::native::NativeValue::of_guest(&self.read_absolute(owner))
+                wizexec::native::NativeValue::of_guest(&self.read_absolute(owner))
             };
             match value {
                 Some(value) => state.write(reg as Reg, value),
@@ -364,8 +364,8 @@ impl Vm<'_> {
             {
                 self.observe_transition(
                     self.current_key(),
-                    crate::runtime::observations::Kind::Native {
-                        transition: crate::runtime::observations::NativeTransition::Returned,
+                    wizexec::runtime::observations::Kind::Native {
+                        transition: wizexec::runtime::observations::NativeTransition::Returned,
                     },
                     Some(pending.site),
                 );
@@ -406,7 +406,7 @@ impl Vm<'_> {
     }
 
     /// Registers the tasks a chunk started, in order, before the VM acts on the chunk.
-    fn register_started_tasks(&mut self, state: &mut crate::native::NativeState) {
+    fn register_started_tasks(&mut self, state: &mut wizexec::native::NativeState) {
         for task in state.take_started_tasks() {
             let caller = self.program.body(task.caller_body);
             let site = Site {
@@ -432,7 +432,7 @@ impl Vm<'_> {
 
     fn observe_native_transition(
         &mut self,
-        state: &crate::native::NativeState,
+        state: &wizexec::native::NativeState,
         chunk: &NativeChunk,
     ) {
         let transition = match chunk {
@@ -448,20 +448,20 @@ impl Vm<'_> {
         self.observe_separations(Some(site));
         let key = self.current_key();
         self.driver
-            .observe(crate::runtime::observations::Observation {
-                task: Some(crate::runtime::observations::Task {
+            .observe(wizexec::runtime::observations::Observation {
+                task: Some(wizexec::runtime::observations::Task {
                     slot: key.slot,
                     generation: key.generation,
                 }),
                 site: Some(site),
-                kind: crate::runtime::observations::Kind::Native { transition },
+                kind: wizexec::runtime::observations::Kind::Native { transition },
             });
     }
 
     fn spawn_from_native(
         &mut self,
         index: usize,
-        mut state: Box<crate::native::NativeState>,
+        mut state: Box<wizexec::native::NativeState>,
         dst: Reg,
         src: Reg,
     ) -> Trap<Option<Value>> {
@@ -491,13 +491,13 @@ impl Vm<'_> {
         Ok(None)
     }
 
-    fn export_state(&mut self, index: usize, state: Box<crate::native::NativeState>) -> usize {
+    fn export_state(&mut self, index: usize, state: Box<wizexec::native::NativeState>) -> usize {
         self.frames[index].native = Some(state);
         self.export_native(index)
     }
 
     /// Keeps a continuation that will resume natively on its frame across the scheduler's turn.
-    fn keep_native(&mut self, index: usize, state: Box<crate::native::NativeState>) {
+    fn keep_native(&mut self, index: usize, state: Box<wizexec::native::NativeState>) {
         let frame = &mut self.frames[index];
         frame.pc = state.root_pc() as usize;
         frame.native = Some(state);
@@ -511,8 +511,8 @@ impl Vm<'_> {
     fn native_resource_limit(
         &mut self,
         index: usize,
-        state: Box<crate::native::NativeState>,
-        cause: crate::execution::ResourceLimit,
+        state: Box<wizexec::native::NativeState>,
+        cause: wizexec::execution::ResourceLimit,
     ) -> Trap<Option<Value>> {
         let active = self.export_state(index, state);
         let frame = &self.frames[active];
@@ -575,11 +575,11 @@ impl Vm<'_> {
 
     fn native_site(
         &self,
-        state: &crate::native::NativeState,
-    ) -> crate::runtime::observations::SourceSite {
+        state: &wizexec::native::NativeState,
+    ) -> wizexec::runtime::observations::SourceSite {
         let (body, pc) = state.current();
         let info = self.program.body(body);
-        crate::runtime::observations::SourceSite {
+        wizexec::runtime::observations::SourceSite {
             module: info.module.0,
             span: info.spans.get(pc as usize).copied().unwrap_or(info.span),
             body: Some(body.0),
@@ -592,7 +592,7 @@ impl Vm<'_> {
         prepared: PreparedTask,
         body: BodyId,
         captures: Vec<NativeValue>,
-        handle: crate::native::NativePendingHandle,
+        handle: wizexec::native::NativePendingHandle,
         linear: bool,
         site: Site,
     ) {
@@ -610,8 +610,8 @@ impl Vm<'_> {
             stack: Rc::clone(&self.stack),
         });
         let handle = match handle {
-            crate::native::NativePendingHandle::Heap(handle) => SchedulerTaskHandle::Heap(handle),
-            crate::native::NativePendingHandle::Compact(handle) => {
+            wizexec::native::NativePendingHandle::Heap(handle) => SchedulerTaskHandle::Heap(handle),
+            wizexec::native::NativePendingHandle::Compact(handle) => {
                 SchedulerTaskHandle::Compact(handle)
             }
         };

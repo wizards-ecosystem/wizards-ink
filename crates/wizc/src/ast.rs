@@ -3,12 +3,11 @@ pub(super) mod invariants;
 mod walk;
 
 use std::collections::HashMap;
+use wizir::expr::{BinOp, FormatSpec};
+use wizir::ids::{ClosureId, ExprId, ItemId, PatId, Site};
 
-use crate::numeric::Exact;
-use crate::span::Span;
-
-pub use wizir::expr::{Align, BinOp, FmtKind, FormatSpec};
-pub use wizir::ids::{ClosureId, ExprId, ItemId, PatId, Site};
+use wizir::numeric::Exact;
+use wizir::span::Span;
 
 pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 

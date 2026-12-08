@@ -5,10 +5,11 @@ mod tasks;
 
 pub(super) use tasks::check_body as check_task_handles;
 
-use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
+use crate::ast::{self, Block, ExprKind, PatKind, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::text_eq;
+use wizir::ids::{ExprId, PatId};
 
 use super::transaction::TransferredVec;
 use super::transaction::retire::{Publication, Transferred, prepare_transfer, scalars};

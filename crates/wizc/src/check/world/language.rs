@@ -5,15 +5,16 @@ use wizir::language::{Function, defect};
 use wizir::prelude::OPTION;
 
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::{EnumId, ModuleId, StructId, Ty};
+use crate::check::types::Ty;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile};
 use crate::level::Level;
-use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::{Lexed, lex_with};
 use crate::syntax::parser::{Fragment, Parsed, parse_fragment, parse_with};
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::NodeId;
+use wizir::ids::{EnumId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::{BuiltinType, EnumInfo, Sealed, StructInfo, TypeDef, builtin_type};
 

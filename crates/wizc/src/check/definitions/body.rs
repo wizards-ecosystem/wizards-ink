@@ -226,7 +226,7 @@ impl StoredBody {
         budget: &dyn Budget,
         context: BindingContext<'_>,
         source: &str,
-        span: crate::span::Span,
+        span: wizir::span::Span,
         target: &mut ModuleTables,
         storage: &TableStorage,
     ) -> Result<Option<Option<crate::check::types::PrepaidTy>>, CompilerError> {

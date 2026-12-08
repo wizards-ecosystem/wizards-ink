@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::ast::ExprKind;
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{Transferred, finish, reject_owner};
 use crate::check::types::{InterfaceId, PrepaidTy, Row, Ty};
@@ -7,7 +7,8 @@ use crate::check::{BodyInfo, CallRes, ClosureInfo, IndexKind, InoutSource, PatRe
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{format_text, reserve_next, reserve_vec, text_eq};
 use crate::diagnostics::Diagnostic;
-use crate::span::Span;
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::obligations::CallParam;
 
@@ -321,7 +322,7 @@ impl Checker<'_> {
         &mut self,
         ty: Ty,
         span: Span,
-        format: Option<ast::FormatSpec>,
+        format: Option<wizir::expr::FormatSpec>,
     ) -> CheckResult<()> {
         self.obligations.push_interpolation(
             ty,

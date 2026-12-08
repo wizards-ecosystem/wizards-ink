@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use wizc::authority::audit::AuditLog;
 use wizc::authority::{AuditReport, Manifest};
+use wizexec::authority::audit::AuditLog;
 
 use super::console::{WriteFailure, eoutln};
 use super::{Failure, edit};

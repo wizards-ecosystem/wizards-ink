@@ -2,21 +2,20 @@
 //! A flag is enforced entirely before `main`, since the effects a run can have are the ones its clause proves.
 
 use std::collections::BTreeSet;
+use wizexec::authority::{Bound, Launch, NativeReach, RootGrant, audit, net_target};
 
 use wizir::language::{self, Target};
 
 use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::{EffectSet, FnEffects};
-use crate::check::types::ModuleId;
-use crate::check::world::{World, std_modules};
+use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
-use crate::foreign::evidence::{EvidenceClass, ForeignId};
+use crate::foreign::evidence::ForeignId;
 use crate::project::ModuleData;
-
-pub use wizexec::authority::{
-    AuditDriver, AuditLog, Bound, Enforcer, Launch, NativeReach, RootGrant, audit, net_target,
-};
+use wizir::foreign::evidence::EvidenceClass;
+use wizir::ids::ModuleId;
+use wizir::language::std_modules;
 
 /// A run's audit beside the static manifest of the program it ran.
 pub type AuditReport = audit::AuditReport<Manifest>;
@@ -65,7 +64,7 @@ pub struct Allowance {
     /// The native bindings `--allow native:<module>.<binding>` names, which nothing else grants.
     natives: Vec<String>,
     #[cfg(not(target_family = "wasm"))]
-    components: Option<crate::foreign::sources::Sources>,
+    components: Option<wizexec::foreign::sources::Sources>,
 }
 
 /// The grant form of a native binding, which is no effect: no grant confines native code ([ADR-0208], [ADR-0212]).
@@ -75,7 +74,7 @@ impl Allowance {
     /// Where the program's locked libraries and components are read from; a test launch hands them on.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
-    pub fn with_locked(mut self, sources: Option<crate::foreign::sources::Sources>) -> Self {
+    pub fn with_locked(mut self, sources: Option<wizexec::foreign::sources::Sources>) -> Self {
         self.components = sources;
         self
     }
@@ -624,7 +623,7 @@ pub fn manifest_with_request(
 }
 
 pub(super) fn is_ambient(path: &str) -> bool {
-    path == crate::check::world::AMBIENT
+    path == wizir::language::AMBIENT
 }
 
 /// Whether holding `path` is holding every authority, so a manifest says so instead of listing it as a peer.

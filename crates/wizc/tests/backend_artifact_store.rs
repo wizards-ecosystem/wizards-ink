@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
-use wizc::execution::ExecutionProfile;
 use wizc::project;
-use wizc::runtime::HostRequest;
 use wizc::vm;
-use wizc::vm::fault_matrix::{self, CaseFacts, MatrixOptions, MatrixRequest, SimulationWorld};
+use wizc::vm::fault_matrix::{self, CaseFacts, MatrixRequest, SimulationWorld};
+use wizexec::execution::ExecutionProfile;
+use wizexec::runtime::HostRequest;
+use wizvm::matrix::MatrixOptions;
 
 const APPLICATION: &str = include_str!("../../../evals/backend-artifact-store/main.wzi");
 const SEED: u64 = 41;

@@ -1,5 +1,3 @@
-pub use wizir::prelude::{CAPABILITIES, Capability, capability, holds_authority};
-
 use super::TypeDef;
 
 /// What an opaque compiler-owned nominal answers outside its module, where a declared one answers from its fields.

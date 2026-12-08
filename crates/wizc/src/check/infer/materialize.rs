@@ -4,13 +4,14 @@ mod patterns;
 pub(super) use expressions::{copy_arg, copy_args, copy_arms, copy_expr_kind, copy_name};
 pub(super) use patterns::{copy_pat_args, copy_pat_kind};
 
-use crate::check::types::{EnumId, Row, StructId, Ty};
+use crate::check::types::{Row, Ty};
 use crate::check::world::{ValueDef, World};
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{Prepaid, RetirementPermit, reserve_vec};
-use crate::numeric::{FloatKind, IntKind};
+use wizir::ids::{EnumId, StructId};
+use wizir::numeric::{FloatKind, IntKind};
 
 use super::CheckResult;
 

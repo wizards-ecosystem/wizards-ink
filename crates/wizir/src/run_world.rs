@@ -191,3 +191,8 @@ impl Locations {
             .is_some_and(|(_, source)| source.is_char_boundary(span.start as usize))
     }
 }
+
+/// The package a module belongs to, from its qualified name; `""` for the root package.
+pub fn owner_of(name: &str) -> &str {
+    name.rsplit_once('.').map_or("", |(package, _)| package)
+}

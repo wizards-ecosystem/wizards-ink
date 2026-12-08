@@ -42,7 +42,7 @@ pub(super) fn verify(
             budget,
             crate::diagnostics::Severity::Error,
             "fmt-unstable",
-            crate::span::Span::new(0, 0),
+            wizir::span::Span::new(0, 0),
             format_args!(
                 "`wzi fmt` refused to rewrite this file: {reason}. This is a formatter bug: please report it with the file."
             ),

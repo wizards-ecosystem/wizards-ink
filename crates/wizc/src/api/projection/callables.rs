@@ -2,7 +2,7 @@ use crate::api::retirement::retire_text_collection;
 use crate::api::{CallableFacts, CaptureOrigin, EvidenceFact, module_id};
 use crate::ast;
 use crate::check::effects::BehaviorFacet;
-use crate::check::types::{FnId, Row, Ty};
+use crate::check::types::{Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -10,6 +10,7 @@ use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell, text_eq,
     u64_len,
 };
+use wizir::ids::FnId;
 
 use super::texts::{add_len, copy_selected_texts, copy_sorted_texts};
 use super::{Projection, push_node};
@@ -18,7 +19,7 @@ impl Projection<'_, '_> {
     pub(super) fn expression_callable(
         &self,
         index: usize,
-        expression: ast::ExprId,
+        expression: wizir::ids::ExprId,
         offset: u32,
     ) -> Result<Option<CallableFacts>, CompilerError> {
         let meter = self.meter();
@@ -128,7 +129,7 @@ impl Projection<'_, '_> {
 
     pub(super) fn builtin_facts(
         &self,
-        id: crate::check::types::BuiltinId,
+        id: wizir::ids::BuiltinId,
     ) -> Result<CallableFacts, CompilerError> {
         let meter = self.meter();
         let world = &self.view.checked.world;
@@ -316,7 +317,7 @@ impl Projection<'_, '_> {
             meter.work(1)?;
             let via = entry.via;
             let reach = (via.module as usize)
-                .checked_sub(crate::check::world::std_modules())
+                .checked_sub(wizir::language::std_modules())
                 .and_then(|at| self.view.modules.get(at))
                 .and_then(|module| module.lowered.module.items.get(via.item as usize))
                 .and_then(|item| match item {

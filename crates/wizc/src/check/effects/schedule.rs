@@ -1,10 +1,12 @@
-use crate::ast::{self, ExprId, ExprKind, Site, StmtKind};
+use crate::ast::{self, ExprKind, StmtKind};
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{FnId, Row, Ty};
+use crate::check::types::{Row, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget, IndexKind, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{reserve_next, reserve_vec};
+use wizir::ids::FnId;
+use wizir::ids::{ExprId, Site};
 
 use super::solver::retire_effects;
 use super::walker::{Position, Walk};
@@ -13,7 +15,7 @@ use super::{BehaviorFacet, FnEffects};
 enum Step<'statement> {
     Expr(ExprId, Position),
     Stmt(Site, &'statement ast::Stmt),
-    Pattern(ast::PatId),
+    Pattern(wizir::ids::PatId),
     Abandon(Site),
     /// An assignment target and, when the source pairs them, the value that reaches it.
     Assign(ExprId, Option<ExprId>),
@@ -337,7 +339,7 @@ impl<'budget> Walk<'budget> {
 
     fn schedule_pattern(
         &mut self,
-        pat: ast::PatId,
+        pat: wizir::ids::PatId,
         pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;

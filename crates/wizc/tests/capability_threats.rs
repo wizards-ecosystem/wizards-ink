@@ -1,8 +1,9 @@
 use wizc::authority::CheckedLaunch;
-use wizc::authority::{Allowance, Launch, LaunchRefusal, NativeReach, Withheld};
-use wizc::foreign::evidence::EvidenceClass;
+use wizc::authority::{Allowance, LaunchRefusal, Withheld};
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{RuntimeDriver, SimulationDriver};
+use wizexec::authority::{Launch, NativeReach};
+use wizexec::runtime::{RuntimeDriver, SimulationDriver};
+use wizir::foreign::evidence::EvidenceClass;
 
 const DEPUTY: &str =
     include_str!("fixtures/embedded/programs/capability_threats/higher_order_deputy.wzi");
@@ -281,7 +282,7 @@ fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Sim
     let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
     let mut driver = world.driver(
         wizc::interp::eval::TEST_SEED,
-        wizc::execution::ExecutionProfile::default(),
+        wizexec::execution::ExecutionProfile::default(),
     );
     let result = if vm {
         wizc::vm::run_main_with_driver(&checked, &units, launch, &mut driver)

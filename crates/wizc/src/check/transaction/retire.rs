@@ -25,18 +25,17 @@ use std::hash::Hash;
 use std::marker::PhantomData;
 use std::sync::Weak;
 
-use crate::ast::{ExprId, PatId};
 use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::{
-    BuiltinId, ConformanceId, ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty,
-};
+use crate::check::types::{ConformanceId, InterfaceId, Ty};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{Prepaid, RetirementPermit, format_text, reserve_vec};
 use crate::compiler_control::{
     CompilerError, CompilerUsage, LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES,
 };
 use crate::diagnostics::{Applicability, Diagnostic, FixIt, Label, Severity, TextEdit};
-use crate::span::Span;
+use wizir::ids::{BuiltinId, ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::ids::{ExprId, PatId};
+use wizir::span::Span;
 
 use super::Append;
 
@@ -606,7 +605,7 @@ scalars!(
     crate::check::effects::EffectId,
     ExprId,
     PatId,
-    crate::ast::Site,
+    wizir::ids::Site,
     crate::check::infer::Declared,
     Trait,
     String

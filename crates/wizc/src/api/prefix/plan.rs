@@ -1,5 +1,5 @@
 use crate::api::member_access::innermost_binding;
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::ModuleTables;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -8,7 +8,8 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerRequest};
 use crate::db::AnalysisRole;
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::{
     ARM, Fit, HOLE, Open, Plan, ProgramView, RetireWithRequest, Session, Shape, Slot, Uses,

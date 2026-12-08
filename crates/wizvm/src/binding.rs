@@ -3,21 +3,21 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
-use crate::authority::Launch;
-use crate::check::world::Builtin;
-use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
-use crate::foreign::native::call::{
+use wizexec::authority::Launch;
+use wizexec::foreign::native::call::{
     Prepared, callback_abort, callback_classes, callback_reach, callback_values, callback_word,
     prepare,
 };
-use crate::foreign::native::callbacks::{new_owner, take_misuse, thunk, with_context};
-use crate::foreign::native::libraries::{Linked, Refusal, link};
-use crate::foreign::native::shapes::{Arg, Value as Word};
-use crate::interp::Panic;
-use crate::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
-use crate::interp::value::Value;
-use crate::runtime::observations::{Boundary, Kind};
-use crate::runtime::{NativeAnswer, RuntimeDriver};
+use wizexec::foreign::native::callbacks::{new_owner, take_misuse, thunk, with_context};
+use wizexec::foreign::native::libraries::{Linked, Refusal, link};
+use wizexec::foreign::native::shapes::{Arg, Value as Word};
+use wizexec::interp::Panic;
+use wizexec::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
+use wizexec::interp::value::Value;
+use wizexec::runtime::observations::{Boundary, Kind};
+use wizexec::runtime::{NativeAnswer, RuntimeDriver};
+use wizir::builtin::Builtin;
+use wizir::foreign::binding::{Affinity, Binding, Callback, Cross, Function, Returns};
 
 use super::dirty::foreign_outcome;
 use super::{Site, Vm};
@@ -320,5 +320,5 @@ fn digest(args: &[Value]) -> String {
             }
         }
     }
-    crate::sha256::sha256_hex(text.as_bytes())[..32].to_string()
+    wizexec::sha256::sha256_hex(text.as_bytes())[..32].to_string()
 }

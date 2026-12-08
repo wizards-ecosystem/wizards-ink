@@ -1,5 +1,6 @@
-use crate::ast::{ExprId, ExprKind};
-use crate::span::Span;
+use crate::ast::ExprKind;
+use wizir::ids::ExprId;
+use wizir::span::Span;
 
 use super::storage::Result;
 use super::{PlaceRoot, Walk, storage};

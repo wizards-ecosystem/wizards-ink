@@ -26,12 +26,11 @@ use crate::ast;
 use crate::check::ModuleTables;
 use crate::check::definitions::rebind::Rebinding;
 use crate::check::transaction::retire::{Retirement, TransferredVec, record};
-use crate::check::types::{FnId, ModuleId};
-use crate::check::world;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::RetirementPermit;
 use crate::diagnostics::Diagnostic;
+use wizir::ids::{FnId, ModuleId};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EffectId(pub u32);
@@ -178,13 +177,13 @@ fn module_ast<'modules>(
     modules: &'modules [(String, &'modules ast::Module)],
     module: ModuleId,
 ) -> &'modules ast::Module {
-    modules[module.0 as usize - world::std_modules()].1
+    modules[module.0 as usize - wizir::language::std_modules()].1
 }
 
 fn tables_of(tables: &[ModuleTables], module: ModuleId) -> &ModuleTables {
-    &tables[module.0 as usize - world::std_modules()]
+    &tables[module.0 as usize - wizir::language::std_modules()]
 }
 
 fn tables_mut(tables: &mut [ModuleTables], module: ModuleId) -> &mut ModuleTables {
-    &mut tables[module.0 as usize - world::std_modules()]
+    &mut tables[module.0 as usize - wizir::language::std_modules()]
 }

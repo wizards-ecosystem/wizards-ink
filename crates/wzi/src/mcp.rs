@@ -179,7 +179,7 @@ struct Workspaces {
 impl Workspaces {
     fn confined(root: &Path) -> std::io::Result<Self> {
         let root = wizc::project::ConfinedSourceRoot::open(root).map_err(|error| {
-            wizc::diagnostics::raised(
+            wizexec::io::raised(
                 std::io::ErrorKind::Other,
                 format!("cannot confine to `{}`: {error}", root.display()),
             )

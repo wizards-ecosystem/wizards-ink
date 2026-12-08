@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
     retire_collection, retire_owned_text, retire_text, text_eq, u64_len,
 };
 use crate::diagnostics::TextEdit;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::{Bucket, IDENTITY_KEY_BYTES, Identity, Occurrence, RenameError, Role, failure};
 

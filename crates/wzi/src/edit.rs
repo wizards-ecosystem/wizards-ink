@@ -4,7 +4,7 @@
 // WSL's drvfs cannot reopen an open file under its new name.
 use std::path::{Path, PathBuf};
 
-use wizc::diagnostics::io_reason;
+use wizexec::io::io_reason;
 
 use super::Failure;
 
@@ -31,7 +31,7 @@ struct DirectoryClaim {
 impl DirectoryClaim {
     fn open(path: &Path) -> std::io::Result<Self> {
         if path.file_name().is_none() {
-            return Err(wizc::diagnostics::raised(
+            return Err(wizexec::io::raised(
                 std::io::ErrorKind::InvalidInput,
                 "transaction path has no filename",
             ));
@@ -39,7 +39,7 @@ impl DirectoryClaim {
         let parent = parent_directory(path);
         let identity = same_file::Handle::from_path(parent)?;
         if !identity.as_file().metadata()?.is_dir() {
-            return Err(wizc::diagnostics::raised(
+            return Err(wizexec::io::raised(
                 std::io::ErrorKind::NotADirectory,
                 format!("{} is not a directory", parent.display()),
             ));
@@ -55,7 +55,7 @@ impl DirectoryClaim {
         if current == self.identity && current.as_file().metadata()?.is_dir() {
             Ok(())
         } else {
-            Err(wizc::diagnostics::raised(
+            Err(wizexec::io::raised(
                 std::io::ErrorKind::AlreadyExists,
                 format!("directory {} changed identity", self.path.display()),
             ))
@@ -113,10 +113,8 @@ pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<(), Failure> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Ok(_) => {
-            let exists = wizc::diagnostics::raised(
-                std::io::ErrorKind::AlreadyExists,
-                "the path already exists",
-            );
+            let exists =
+                wizexec::io::raised(std::io::ErrorKind::AlreadyExists, "the path already exists");
             return Err(write_failure(path, &exists, &[]));
         }
         Err(error) => return Err(write_failure(path, &error, &[])),
@@ -224,7 +222,7 @@ fn validate_destinations(changes: &[CommitChange]) -> Result<(), (PathBuf, std::
         {
             return Err((
                 change.new_path.clone(),
-                wizc::diagnostics::raised(
+                wizexec::io::raised(
                     std::io::ErrorKind::AlreadyExists,
                     "more than one edit names this destination",
                 ),
@@ -239,7 +237,7 @@ fn validate_destinations(changes: &[CommitChange]) -> Result<(), (PathBuf, std::
             Ok(_) => {
                 return Err((
                     change.new_path.clone(),
-                    wizc::diagnostics::raised(
+                    wizexec::io::raised(
                         std::io::ErrorKind::AlreadyExists,
                         "destination already exists",
                     ),
@@ -593,7 +591,7 @@ fn stage(
         Ok(()) => Ok(staged),
         Err(error) => match std::fs::remove_file(&staged) {
             Ok(()) => Err(error),
-            Err(cleanup) => Err(wizc::diagnostics::raised(
+            Err(cleanup) => Err(wizexec::io::raised(
                 error.kind(),
                 format!(
                     "{}; cleanup retained {}: {}",
@@ -620,7 +618,7 @@ fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<(PathBuf, std::f
             Err(error) => return Err(error),
         }
     }
-    Err(wizc::diagnostics::raised(
+    Err(wizexec::io::raised(
         std::io::ErrorKind::AlreadyExists,
         "cannot reserve a transaction filename",
     ))
@@ -634,7 +632,7 @@ fn link_sibling(path: &Path, purpose: &str) -> std::io::Result<PathBuf> {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => {
-                return Err(wizc::diagnostics::raised(
+                return Err(wizexec::io::raised(
                     error.kind(),
                     format!(
                         "this filesystem cannot hard-link, which a safe replacement needs: {}",
@@ -644,7 +642,7 @@ fn link_sibling(path: &Path, purpose: &str) -> std::io::Result<PathBuf> {
             }
         }
     }
-    Err(wizc::diagnostics::raised(
+    Err(wizexec::io::raised(
         std::io::ErrorKind::AlreadyExists,
         "cannot reserve a transaction filename",
     ))
@@ -653,7 +651,7 @@ fn link_sibling(path: &Path, purpose: &str) -> std::io::Result<PathBuf> {
 fn sibling_name(path: &Path, purpose: &str) -> std::io::Result<PathBuf> {
     let mut random = [0; 16];
     getrandom::fill(&mut random).map_err(|_| {
-        wizc::diagnostics::raised(
+        wizexec::io::raised(
             std::io::ErrorKind::Other,
             "the system's random source failed",
         )
@@ -675,7 +673,7 @@ fn require_file(path: &Path, expected: &[u8], name: &str) -> std::io::Result<()>
     if exact_contents(&file, expected)? {
         Ok(())
     } else {
-        Err(wizc::diagnostics::raised(
+        Err(wizexec::io::raised(
             std::io::ErrorKind::Other,
             format!("{name} {} does not hold the bytes written", path.display()),
         ))
@@ -773,7 +771,7 @@ mod tests {
     }
 
     fn fail(_: &Path) -> std::io::Result<()> {
-        Err(wizc::diagnostics::raised(
+        Err(wizexec::io::raised(
             std::io::ErrorKind::Other,
             "a fault injected before this file was installed",
         ))

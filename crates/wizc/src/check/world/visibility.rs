@@ -1,11 +1,12 @@
 use crate::check::infer::TableStorage;
 use crate::check::traits::{Trait, TraitSet};
+use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
-use crate::span::Span;
+use wizir::ids::{EnumId, ModuleId, StructId};
+use wizir::span::Span;
 
 use super::materialize;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};

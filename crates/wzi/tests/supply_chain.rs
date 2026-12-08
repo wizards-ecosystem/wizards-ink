@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use wizc::compiler_control::{CompilerLimits, CompilerProfile, CompilerRequest};
-use wizc::package::{Keys, Signer, Value, Version};
+use wizc::package::{Keys, Signer, Version};
+use wizir::toml::Value;
 
 mod support;
 

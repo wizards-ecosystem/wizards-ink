@@ -106,7 +106,7 @@ impl<'output> Server<'output> {
                 return if self.shutting_down {
                     Ok(ControlFlow::Break(()))
                 } else {
-                    Err(wizc::diagnostics::raised(
+                    Err(wizexec::io::raised(
                         std::io::ErrorKind::Other,
                         "exit without shutdown",
                     ))
@@ -569,15 +569,12 @@ pub(crate) fn run_with_profile(
             }
             Frame::Unrecoverable(why) => {
                 reply_error(server.output, &Value::Null, PARSE_ERROR, &why)?;
-                return Err(wizc::diagnostics::raised(std::io::ErrorKind::Other, why));
+                return Err(wizexec::io::raised(std::io::ErrorKind::Other, why));
             }
             Frame::Overloaded => {
                 const OVERLOADED: &str = "the LSP request backlog limit was exceeded";
                 reply_error(server.output, &Value::Null, BACKLOG_EXCEEDED, OVERLOADED)?;
-                return Err(wizc::diagnostics::raised(
-                    std::io::ErrorKind::Other,
-                    OVERLOADED,
-                ));
+                return Err(wizexec::io::raised(std::io::ErrorKind::Other, OVERLOADED));
             }
             Frame::Io(error) => return Err(error),
         };

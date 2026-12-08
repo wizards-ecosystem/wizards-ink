@@ -10,7 +10,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::digest::is_digest;
 use super::fields::{Fields, REGISTRY_CODES};
-use super::file::{Doc, Entry, Pos, Section, Value, emit};
+use super::file::{Doc, Section, emit};
 use super::lock::Provenance;
 use super::schema::{
     PackageFile, Registry as Definition, Version, near_name, parse_package_file, valid_name,
@@ -21,6 +21,7 @@ use super::store::{
     unreadable, write_atomic,
 };
 use super::{PACKAGE_FILE, parse_doc, refuse};
+use wizir::toml::{Entry, Pos, Value};
 
 const PROTOCOL: &str = "wizzy.registry-v1";
 const REGISTRY_FILE: &str = "registry.toml";
@@ -170,7 +171,7 @@ impl Registry {
     ) -> Result<Self, CompilerError> {
         let text = dir
             .read(REGISTRY_FILE)
-            .and_then(crate::diagnostics::utf8)
+            .and_then(wizexec::io::utf8)
             .map_err(|error| unreadable(&Path::new(&label).join(REGISTRY_FILE), &error))?;
         let path = format!("{label}/{REGISTRY_FILE}");
         let doc = parse_doc(request, &path, &text)?;
@@ -313,7 +314,7 @@ impl Registry {
         Self::check_name(package)?;
         let relative = Self::index_path(package);
         let path = format!("{}/{relative}", self.label);
-        let text = match self.dir.read(&relative).and_then(crate::diagnostics::utf8) {
+        let text = match self.dir.read(&relative).and_then(wizexec::io::utf8) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(unreadable(Path::new(&path), &error)),
@@ -470,7 +471,7 @@ impl Registry {
     ) -> Result<Option<Owners>, CompilerError> {
         let relative = format!("index/{package}/{OWNERS_FILE}");
         let path = format!("{}/{relative}", self.label);
-        let text = match self.dir.read(&relative).and_then(crate::diagnostics::utf8) {
+        let text = match self.dir.read(&relative).and_then(wizexec::io::utf8) {
             Ok(text) => text,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(unreadable(Path::new(&path), &error)),
@@ -864,7 +865,7 @@ pub(super) fn publish(
     let text = project
         .dir
         .read(PACKAGE_FILE)
-        .and_then(crate::diagnostics::utf8)
+        .and_then(wizexec::io::utf8)
         .map_err(|error| unreadable(Path::new(&label), &error))?;
     let file = parse_package_file(request, &label, &text, false)?;
     let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;

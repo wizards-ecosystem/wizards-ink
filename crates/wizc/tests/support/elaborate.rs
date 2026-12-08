@@ -7,19 +7,14 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
 use std::rc::Rc;
 
-use wizc::ast::{self, ExprId, ExprKind, PatId, PatKind, StmtKind, StrPart};
-use wizc::authority::RootGrant;
-use wizc::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
-use wizc::check::world::{
-    BoundWitness, Builtin, CapOp, Close, ConformanceInfo, DELEGATED, ParamSig, World, std_modules,
-};
+use wizc::ast::{self, ExprKind, PatKind, StmtKind, StrPart};
+use wizc::check::types::{InterfaceId, Ty};
+use wizc::check::world::{BoundWitness, ConformanceInfo, ParamSig, World};
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
     PatRes,
 };
-use wizc::numeric::{self, IntKind, Target};
 use wizc::project::ModuleData;
-use wizc::span::Span;
 use wizcore::Rule;
 use wizcore::term::{
     Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Family, Format,
@@ -27,6 +22,16 @@ use wizcore::term::{
     T, Term, UnOp,
 };
 use wizcore::value::{Value, Width};
+use wizexec::authority::RootGrant;
+use wizir::builtin::{Builtin, CapOp};
+use wizir::ids::Close;
+use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
+use wizir::ids::{ExprId, PatId};
+use wizir::language::std_modules;
+use wizir::numeric;
+use wizir::numeric::{IntKind, Target};
+use wizir::prelude::DELEGATED;
+use wizir::span::Span;
 
 /// Why a checked program has no Core terms here: a construct or primitive the oracle does not cover yet,
 /// or a rule of section 4 that has no answer for a program the checker accepted, a counterexample.
@@ -323,25 +328,27 @@ fn integer(ty: Option<&Ty>, value: numeric::Exact) -> Done<Value> {
     })
 }
 
-fn binop(op: ast::BinOp) -> Option<BinOp> {
+fn binop(op: wizir::expr::BinOp) -> Option<BinOp> {
     Some(match op {
-        ast::BinOp::Add => BinOp::Add,
-        ast::BinOp::Sub => BinOp::Sub,
-        ast::BinOp::Mul => BinOp::Mul,
-        ast::BinOp::Div => BinOp::Div,
-        ast::BinOp::Rem => BinOp::Rem,
-        ast::BinOp::BitAnd => BinOp::BitAnd,
-        ast::BinOp::BitOr => BinOp::BitOr,
-        ast::BinOp::BitXor => BinOp::BitXor,
-        ast::BinOp::Shl => BinOp::Shl,
-        ast::BinOp::Shr => BinOp::Shr,
-        ast::BinOp::Eq => BinOp::Eq,
-        ast::BinOp::Ne => BinOp::Ne,
-        ast::BinOp::Lt => BinOp::Lt,
-        ast::BinOp::Le => BinOp::Le,
-        ast::BinOp::Gt => BinOp::Gt,
-        ast::BinOp::Ge => BinOp::Ge,
-        ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse => return None,
+        wizir::expr::BinOp::Add => BinOp::Add,
+        wizir::expr::BinOp::Sub => BinOp::Sub,
+        wizir::expr::BinOp::Mul => BinOp::Mul,
+        wizir::expr::BinOp::Div => BinOp::Div,
+        wizir::expr::BinOp::Rem => BinOp::Rem,
+        wizir::expr::BinOp::BitAnd => BinOp::BitAnd,
+        wizir::expr::BinOp::BitOr => BinOp::BitOr,
+        wizir::expr::BinOp::BitXor => BinOp::BitXor,
+        wizir::expr::BinOp::Shl => BinOp::Shl,
+        wizir::expr::BinOp::Shr => BinOp::Shr,
+        wizir::expr::BinOp::Eq => BinOp::Eq,
+        wizir::expr::BinOp::Ne => BinOp::Ne,
+        wizir::expr::BinOp::Lt => BinOp::Lt,
+        wizir::expr::BinOp::Le => BinOp::Le,
+        wizir::expr::BinOp::Gt => BinOp::Gt,
+        wizir::expr::BinOp::Ge => BinOp::Ge,
+        wizir::expr::BinOp::And | wizir::expr::BinOp::Or | wizir::expr::BinOp::OrElse => {
+            return None;
+        }
     })
 }
 
@@ -1631,22 +1638,22 @@ impl<'checked> Elaborator<'checked> {
         Ok(term(Term::Primitive(Prim::Concat, args, site)))
     }
 
-    fn format(&mut self, spec: &ast::FormatSpec) -> Done<Format> {
+    fn format(&mut self, spec: &wizir::expr::FormatSpec) -> Done<Format> {
         self.fire(Rule::ESugar);
         let radix = match spec.kind {
             None => None,
-            Some(ast::FmtKind::HexLower) => Some(Radix::HexLower),
-            Some(ast::FmtKind::HexUpper) => Some(Radix::HexUpper),
-            Some(ast::FmtKind::Binary) => Some(Radix::Binary),
-            Some(ast::FmtKind::Scientific | ast::FmtKind::Percent) => {
+            Some(wizir::expr::FmtKind::HexLower) => Some(Radix::HexLower),
+            Some(wizir::expr::FmtKind::HexUpper) => Some(Radix::HexUpper),
+            Some(wizir::expr::FmtKind::Binary) => Some(Radix::Binary),
+            Some(wizir::expr::FmtKind::Scientific | wizir::expr::FmtKind::Percent) => {
                 return outside("a scientific or percent format");
             }
         };
         Ok(Format {
             align: spec.align.map(|align| match align {
-                ast::Align::Left => Align::Left,
-                ast::Align::Right => Align::Right,
-                ast::Align::Center => Align::Center,
+                wizir::expr::Align::Left => Align::Left,
+                wizir::expr::Align::Right => Align::Right,
+                wizir::expr::Align::Center => Align::Center,
             }),
             plus: spec.plus,
             zero: spec.zero,
@@ -1661,7 +1668,7 @@ impl<'checked> Elaborator<'checked> {
         &mut self,
         body: &mut Body<'checked>,
         id: ExprId,
-        op: ast::BinOp,
+        op: wizir::expr::BinOp,
         lhs: ExprId,
         rhs: ExprId,
         site: Site,
@@ -1669,9 +1676,13 @@ impl<'checked> Elaborator<'checked> {
         let left = self.operand(body, lhs)?;
         let right = self.operand(body, rhs)?;
         Ok(match op {
-            ast::BinOp::And => term(Term::If(left, right, term(Term::Value(Value::Bool(false))))),
-            ast::BinOp::Or => term(Term::If(left, term(Term::Value(Value::Bool(true))), right)),
-            ast::BinOp::OrElse => {
+            wizir::expr::BinOp::And => {
+                term(Term::If(left, right, term(Term::Value(Value::Bool(false)))))
+            }
+            wizir::expr::BinOp::Or => {
+                term(Term::If(left, term(Term::Value(Value::Bool(true))), right))
+            }
+            wizir::expr::BinOp::OrElse => {
                 let option = self.data_enum(self.world.option);
                 let slot = body.fresh();
                 let payload = Place {
@@ -1712,7 +1723,7 @@ impl<'checked> Elaborator<'checked> {
         &mut self,
         body: &mut Body<'checked>,
         operands: &[ExprId],
-        ops: &[ast::BinOp],
+        ops: &[wizir::expr::BinOp],
         site: Site,
     ) -> Done<T> {
         let mut slots = Vec::with_capacity(operands.len());

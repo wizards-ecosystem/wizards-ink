@@ -54,10 +54,6 @@ pub(crate) fn qualify(label: &str, module: &str) -> String {
 }
 
 /// The package a module name belongs to: the part before its last `.`, empty for the root's modules.
-pub(crate) fn owner_of(name: &str) -> &str {
-    name.rsplit_once('.').map_or("", |(package, _)| package)
-}
-
 #[derive(Clone, Debug)]
 pub struct Member {
     pub name: String,

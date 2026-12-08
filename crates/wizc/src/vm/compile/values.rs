@@ -1,6 +1,8 @@
-use crate::ast::{self, BinOp, ExprId, ExprKind, Site, StrPart};
+use crate::ast::{self, ExprKind, StrPart};
 use crate::check::types::Ty;
-use crate::vm::code::{Mode as OperandMode, Numeric, Op, Reg};
+use wizir::code::{Mode as OperandMode, Numeric, Op, Reg};
+use wizir::expr::BinOp;
+use wizir::ids::{ExprId, Site};
 
 use super::{At, Compiler};
 

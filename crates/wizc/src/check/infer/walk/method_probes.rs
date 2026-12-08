@@ -1,4 +1,4 @@
-use crate::ast::{self, ExprId, ExprKind};
+use crate::ast::{self, ExprKind};
 use crate::check::infer::{CheckResult, Checker};
 use crate::check::types::Ty;
 use crate::check::world::ReceiverUse;
@@ -6,6 +6,7 @@ use crate::check::{CallTarget, IndexKind};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{copy_text, reserve_next};
 use crate::diagnostics::Severity;
+use wizir::ids::ExprId;
 
 use super::methods::MethodInput;
 use super::probes::CandidateInput;

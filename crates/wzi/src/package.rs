@@ -426,8 +426,8 @@ fn signer(file: &Path) -> Result<Signer, Failure> {
         message: format!("invalid-key: {}: {why}", file.display()),
     };
     let text = std::fs::read(file)
-        .and_then(wizc::diagnostics::utf8)
-        .map_err(|error| invalid(&wizc::diagnostics::io_reason(&error).to_string()))?;
+        .and_then(wizexec::io::utf8)
+        .map_err(|error| invalid(&wizexec::io::io_reason(&error).to_string()))?;
     Signer::parse(&text)
         .ok_or_else(|| invalid("a key file holds `ed25519-seed:` and the base64 of a 32-byte seed"))
 }
@@ -448,7 +448,7 @@ fn new_key(file: &Path) -> Result<String, Failure> {
     options
         .open(file)
         .and_then(|mut out| out.write_all(text.as_bytes()))
-        .map_err(|error| failed(wizc::diagnostics::io_reason(&error).to_string()))?;
+        .map_err(|error| failed(wizexec::io::io_reason(&error).to_string()))?;
     let signer = Signer::parse(&text).expect("a generated seed parses");
     Ok(signer.public())
 }

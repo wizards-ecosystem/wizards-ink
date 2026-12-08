@@ -5,11 +5,10 @@ use crate::check::types::Ty;
 use crate::check::world::{BuiltinType, builtin_type};
 use crate::foreign::contract::{param_name, validate};
 use crate::foreign::evidence::binding_class;
-use crate::numeric::{FloatKind, IntKind};
-
-pub use wizir::foreign::binding::{
+use wizir::foreign::binding::{
     Affinity, Binding, Callback, Cross, Function, Resource, Returns, Scalar,
 };
+use wizir::numeric::{FloatKind, IntKind};
 
 /// A `resource Name cleanup "symbol"` header clause, optionally ending `transfer yes`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -1,12 +1,14 @@
-use crate::ast::{self, ExprId};
+use crate::ast;
 use crate::check::infer::names::FirstLabel;
 use crate::check::infer::obligations::UnresolvedCall;
 use crate::check::infer::{CheckResult, Checker, materialize};
-use crate::check::types::{BuiltinId, FnId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::{ReceiverUse, UfcsSelection};
 use crate::check::{CallRes, CallTarget};
 use crate::compiler_control::materialize::{copy_text, format_text, reserve_next, text_eq};
-use crate::span::Span;
+use wizir::ids::ExprId;
+use wizir::ids::{BuiltinId, FnId};
+use wizir::span::Span;
 
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
 use super::{Walk, calls};

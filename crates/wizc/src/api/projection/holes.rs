@@ -3,13 +3,14 @@ use std::collections::HashSet;
 use crate::api::retirement::charge_collection_retirement_walk;
 use crate::api::retirement::retire_definition;
 use crate::api::{Fit, HoleAt, HoleContext, Symbol, SymbolKind, module_id};
-use crate::check::types::{FnId, Row, Ty};
+use crate::check::types::{Row, Ty};
 use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, push_admitting_shell, u64_len,
 };
+use wizir::ids::FnId;
 
 use super::callables::copy_callable_facts;
 use super::texts::{copy_selected_texts, fit_name, insert_text, retire_string_set};

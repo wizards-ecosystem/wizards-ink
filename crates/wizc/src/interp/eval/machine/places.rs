@@ -1,6 +1,7 @@
-use crate::ast::{self, ExprId, Site};
+use crate::ast;
 use crate::interp::eval::{Flow, Place, Proj, Signal};
-use crate::interp::value::Value;
+use wizexec::interp::value::Value;
+use wizir::ids::{ExprId, Site};
 
 use super::{Action, AfterCleanup, Cont, Machine, PlaceState, PlaceStep, TupleTarget};
 
@@ -157,7 +158,7 @@ impl Machine<'_, '_> {
                     let (kind, expr) = (*kind, *expr);
                     if kind.is_domain() {
                         let module = self.module();
-                        let refusal = crate::interp::DOMAIN_VM_ONLY;
+                        let refusal = wizexec::interp::DOMAIN_VM_ONLY;
                         return Action::Signal(*self.interp.panic_at(module, state.site, refusal));
                     }
                     self.conts.push(Cont::PlaceStep(state, kind));

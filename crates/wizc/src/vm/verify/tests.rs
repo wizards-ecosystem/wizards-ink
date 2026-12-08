@@ -1,11 +1,11 @@
-use super::{InvalidBytecode, verify};
+use wizir::verify::{InvalidBytecode, verify};
 
-use crate::check::types::ModuleId;
-use crate::span::Span;
-use crate::vm::code::{
+use wizir::code::{
     Body, BodyId, Callee, CleanupDrop, CleanupPlan, Op, OwnershipClass, PlanKind, Program, Reg,
     Rep, Type, Typing,
 };
+use wizir::ids::ModuleId;
+use wizir::span::Span;
 
 const DEFAULTS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
      let count = fn(ys: List<T>) -> Int { ys.len() }\n\
@@ -23,9 +23,9 @@ fn program(code: Vec<Op>) -> Program {
             span: Span::new(0, 0),
             site: None,
             params: vec![
-                crate::vm::code::ParamDecl {
-                    mode: crate::vm::code::ParamMode::ByValue,
-                    ownership: crate::vm::code::OwnershipClass::Counted
+                wizir::code::ParamDecl {
+                    mode: wizir::code::ParamMode::ByValue,
+                    ownership: wizir::code::OwnershipClass::Counted
                 };
                 0
             ],
@@ -167,9 +167,9 @@ fn refuses_misaligned_body_metadata_without_execution() {
             |body| {
                 body.params.resize(
                     2,
-                    crate::vm::code::ParamDecl {
-                        mode: crate::vm::code::ParamMode::ByValue,
-                        ownership: crate::vm::code::OwnershipClass::Counted,
+                    wizir::code::ParamDecl {
+                        mode: wizir::code::ParamMode::ByValue,
+                        ownership: wizir::code::OwnershipClass::Counted,
                     },
                 );
             },
@@ -197,7 +197,7 @@ fn refuses_misaligned_body_metadata_without_execution() {
             None,
         ),
         (
-            |body| body.result_ownership[1] = crate::vm::code::OwnershipClass::Linear,
+            |body| body.result_ownership[1] = wizir::code::OwnershipClass::Linear,
             "non-results and scalar results have no ownership",
             Some(1),
         ),
@@ -248,22 +248,22 @@ fn a_call_window_past_the_register_range_is_refused() {
 #[test]
 fn a_malformed_image_is_refused_or_traps() {
     for (name, image, trap) in crate::vm::malformed_image_seeds() {
-        let decoded = crate::vm::image::decode(&image);
+        let decoded = wizir::image::decode(&image);
         let Some(trap) = trap else {
             assert!(decoded.is_err(), "{name} verifies");
             continue;
         };
         let program = decoded.unwrap_or_else(|error| panic!("{name} is refused: {error:?}"));
-        let launch = crate::authority::Launch::unflagged_for(&program);
-        let mut driver = crate::runtime::SimulationDriver::with_profile(
+        let launch = wizexec::authority::Launch::unflagged_for(&program);
+        let mut driver = wizexec::runtime::SimulationDriver::with_profile(
             crate::interp::eval::TEST_SEED,
-            crate::execution::ExecutionProfile::default(),
+            wizexec::execution::ExecutionProfile::default(),
         );
         let outcome = crate::vm::run_compiled_main(
             &program,
             &launch,
             &mut driver,
-            crate::execution::ExecutionProfile::default(),
+            wizexec::execution::ExecutionProfile::default(),
         );
         assert!(outcome.failure.unwrap_or_default().contains(trap), "{name}");
     }

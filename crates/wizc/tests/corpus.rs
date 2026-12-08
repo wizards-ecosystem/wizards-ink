@@ -49,23 +49,27 @@ use serde_json::Value;
 use wizc::api::{FixError, Session};
 use wizc::ast::ForeignKind::{Binding, Component};
 use wizc::ast::{
-    self, Align, BinOp, ExprKind, FmtKind, ForeignDef, Item, LoopKind, MatchSource, MemberKind,
-    PatKind, StmtKind, StrPart, TypeRefKind, UnOp,
+    self, ExprKind, ForeignDef, Item, LoopKind, MatchSource, MemberKind, PatKind, StmtKind,
+    StrPart, TypeRefKind, UnOp,
 };
-use wizc::authority::{Allowance, Launch};
+use wizc::authority::Allowance;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
-use wizc::execution::ExecutionProfile;
 use wizc::interp;
 use wizc::level::Level;
-use wizc::native::NativeProgram;
 use wizc::project::{self, ModuleData};
-use wizc::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
 use wizc::syntax;
 use wizc::vm::fault_matrix::SimulationWorld;
-use wizc::vm::{self, NativeTier, Program, image};
+use wizc::vm::{self, NativeTier};
 use wizcore::{IMPLEMENTED, Rule};
+use wizexec::authority::Launch;
+use wizexec::execution::ExecutionProfile;
+use wizexec::native::CompiledProgram;
+use wizexec::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
+use wizir::code::Program;
+use wizir::expr::{Align, BinOp, FmtKind};
+use wizir::image;
 
 #[path = "corpus/emi.rs"]
 mod emi;
@@ -237,7 +241,7 @@ fn simulated(json: &str) -> SimulationWorld {
         SimulationWorld::from_json(json).unwrap_or_else(|error| panic!("`// world:` {error}"));
     let rest = SimulationWorld {
         processes: Vec::new(),
-        network: wizc::runtime::ScriptedNetwork::default(),
+        network: wizexec::runtime::ScriptedNetwork::default(),
         ..world.clone()
     };
     assert_eq!(
@@ -809,7 +813,7 @@ enum Engine<'program> {
     Vm,
     /// The VM on a program compiled already, which a sweep may have altered.
     Compiled(&'program Program),
-    Native(&'program Program, &'program NativeProgram),
+    Native(&'program Program, &'program CompiledProgram),
 }
 
 /// A simulated host with the case's arguments, files, input, processes and network.
@@ -1040,7 +1044,7 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         Err(error) => failures.push(format!("mono image does not compile: {error}")),
     }
     drop(units);
-    match wizc::native::compile(&built.program) {
+    match wizgen::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
             let native = observe(built, case, Engine::Native(&built.program, &native));

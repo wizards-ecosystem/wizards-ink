@@ -1,7 +1,6 @@
 use crate::api::retirement::RetireWithRequest;
 use crate::api::{CallableFacts, FnEffects};
 use crate::check::effects::EffectSet;
-use crate::check::types::FnId;
 use crate::check::world::{ValueDef, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -9,7 +8,8 @@ use crate::compiler_control::materialize::{
     admit_aggregate_owner, copy_prepaid_text, format_prepaid_text, push_admitting_shell,
     retire_aggregate_owner, retire_text, text_eq, u64_len,
 };
-use crate::foreign::evidence::EvidenceClass;
+use wizir::foreign::evidence::EvidenceClass;
+use wizir::ids::FnId;
 
 use super::texts::add_len;
 use super::{Projection, push_node};

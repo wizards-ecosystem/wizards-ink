@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Diagnostic;
 use crate::project;
-use crate::span::Span;
+use wizir::span::Span;
 
 use super::retirement::retire_file_diagnostic;
 use super::{At, FileDiagnostic, ProgramView};

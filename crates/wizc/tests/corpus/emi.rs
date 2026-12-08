@@ -25,12 +25,12 @@ fn built_from(case: &Case, source: String) -> Result<Built, String> {
 }
 
 /// The statements a single-file program writes, by span, outermost first.
-fn statements(module: &ast::Module) -> Vec<wizc::span::Span> {
+fn statements(module: &ast::Module) -> Vec<wizir::span::Span> {
     let mut spans: Vec<_> = module
         .exprs
         .iter()
         .enumerate()
-        .filter(|(at, _)| !module.is_generated_expr(ast::ExprId(*at as u32)))
+        .filter(|(at, _)| !module.is_generated_expr(wizir::ids::ExprId(*at as u32)))
         .map(|(_, expr)| expr)
         .filter_map(|expr| match &expr.kind {
             ExprKind::Block(block) => Some(block.statements.iter().map(|statement| statement.span)),
@@ -90,7 +90,7 @@ fn equivalent_modulo_inputs(case: &Case) -> Vec<String> {
                 "deleting the unreached `{deleted}` at byte {start} changed the VM's run\n  recorded: {recorded:?}\n  variant:  {vm:?}"
             ));
         }
-        match wizc::native::compile(&variant.program) {
+        match wizgen::compile(&variant.program) {
             Ok(native) => {
                 let native = observe(&variant, case, Engine::Native(&variant.program, &native));
                 if native != recorded {

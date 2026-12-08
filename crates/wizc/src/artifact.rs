@@ -3,15 +3,18 @@ use std::fmt;
 
 use wizrt::{Body, Builtin, Callee, EncodeError, Image, Instruction, ValidationError, ValueType};
 
+use crate::check::Checked;
 use crate::check::types::Ty;
-use crate::check::world::{Builtin as CompilerBuiltin, FnInfo};
-use crate::check::{Checked, MainAbi};
-use crate::interp::{ExecutionError, ModuleUnit};
-use crate::vm::Program;
-use crate::vm::code::{
+use crate::check::world::FnInfo;
+use crate::interp::ModuleUnit;
+use wizexec::interp::ExecutionError;
+use wizir::builtin::Builtin as CompilerBuiltin;
+use wizir::code::Program;
+use wizir::code::{
     Body as CompilerBody, BodyId, Callee as CompilerCallee, Mode as OperandMode, Op, Operand,
     Place, Rep, Root,
 };
+use wizir::ids::MainAbi;
 
 struct PortableSignature {
     parameters: Vec<ValueType>,
@@ -481,7 +484,7 @@ fn refuse_domains(
         }
         let info = checked_function(checked, program, function)?;
         let Some(unit) = (info.module.0 as usize)
-            .checked_sub(crate::check::world::std_modules())
+            .checked_sub(wizir::language::std_modules())
             .and_then(|index| units.get(index))
         else {
             continue;

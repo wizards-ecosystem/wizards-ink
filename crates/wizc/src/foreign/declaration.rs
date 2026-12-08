@@ -1,9 +1,9 @@
 use crate::ast::{
     ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Param, TypeId, TypeRefKind,
 };
-use crate::foreign::binding::{Scalar, scalar_named};
-
-pub use wizir::foreign::declaration::{Declaration, Function, Resource, Wit};
+use crate::foreign::binding::scalar_named;
+use wizir::foreign::binding::Scalar;
+use wizir::foreign::declaration::{Declaration, Function, Resource, Wit};
 
 /// `None` for a binding, and for a declaration with a type that has no canonical form, which the checker already refused.
 pub fn read(def: &ForeignDef, module: &Module) -> Option<Declaration> {
@@ -124,21 +124,4 @@ fn wit(ty: TypeId, module: &Module, resources: &[&str], top: bool) -> Option<Wit
         TypeRefKind::Optional(inner) => Some(Wit::Option(Box::new(nested(*inner)?))),
         TypeRefKind::Fn { .. } | TypeRefKind::Missing => None,
     }
-}
-
-pub fn kebab(name: &str) -> String {
-    let mut text = String::new();
-    for (index, character) in name.chars().enumerate() {
-        if character == '_' {
-            text.push('-');
-        } else if character.is_ascii_uppercase() {
-            if index > 0 {
-                text.push('-');
-            }
-            text.push(character.to_ascii_lowercase());
-        } else {
-            text.push(character);
-        }
-    }
-    text
 }

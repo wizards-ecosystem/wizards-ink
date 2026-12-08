@@ -4,11 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::check::effects::{BodyEffects, FnEffects};
 use crate::check::linear::{self, Definition};
 use crate::check::transaction::retire::{self, Retirement};
-use crate::check::types::FnId;
 use crate::check::world::World;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
+use wizir::ids::FnId;
 
 use super::components::{BindingContext, BodySite, Projection};
 use super::{

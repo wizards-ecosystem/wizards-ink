@@ -1410,13 +1410,13 @@ fn native_runs(
     units: &[ModuleUnit<'_>],
 ) -> Result<(NativeRan, Admission), String> {
     let program = vm::compile(checked, units).map_err(|error| error.to_string())?;
-    let native = wizc::native::compile(&program)?;
+    let native = wizgen::compile(&program)?;
     // The scalar helper is in the image only when `main` reaches it.
     let twice = program
         .bodies()
         .iter()
         .position(|body| body.name == "twice")
-        .map(|index| vm::code::BodyId(index as u32));
+        .map(|index| wizir::code::BodyId(index as u32));
     if twice.is_some_and(|twice| !native.supports(twice)) {
         return Err("generated scalar helper has no complete native lowering".to_string());
     }
@@ -1429,7 +1429,7 @@ fn native_runs(
 
     let bytecode = run_engine(&program, checked, units, None)?;
     let native_run = run_engine(&program, checked, units, Some(&native))?;
-    let transitions = wizc::native::transitions();
+    let transitions = wizexec::native::transitions();
     let admission = if entered && transitions.vm_fallbacks == 0 {
         Admission::Complete
     } else if transitions.region_starts > 0 {
@@ -1443,10 +1443,10 @@ fn native_runs(
 /// `main` on the VM, or with `native` code, under the production driver: its stdout, stderr and panic.
 #[cfg(not(target_family = "wasm"))]
 fn run_engine(
-    program: &vm::Program,
+    program: &wizir::code::Program,
     checked: &wizc::check::Checked,
     units: &[ModuleUnit<'_>],
-    native: Option<&wizc::native::NativeProgram>,
+    native: Option<&wizexec::native::CompiledProgram>,
 ) -> Result<NativeObserved, String> {
     let main = program
         .main_fn()
@@ -1454,21 +1454,32 @@ fn run_engine(
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let panic = {
-        let mut driver = wizc::runtime::ProductionDriver::new(
+        let mut driver = wizexec::runtime::ProductionDriver::new(
             vec!["main.wzi".to_string()],
             interp::eval::TEST_SEED,
             &mut stdout,
             &mut stderr,
         );
         let result = if let Some(native) = native {
-            let mut machine = vm::Vm::new_native(program, checked, &mut driver, native)
-                .map_err(|error| error.to_string())?;
-            wizc::native::reset_transitions();
+            let mut machine = vm::native_machine(
+                program,
+                checked,
+                &mut driver,
+                native,
+                wizexec::execution::ExecutionProfile::default(),
+            )
+            .map_err(|error| error.to_string())?;
+            wizexec::native::reset_transitions();
             // A host panic under native execution is an answer the shrinker can compare.
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| machine.call_named_fn(main)))
         } else {
-            let mut machine =
-                vm::Vm::new(program, checked, &mut driver).map_err(|error| error.to_string())?;
+            let mut machine = vm::machine(
+                program,
+                checked,
+                &mut driver,
+                wizexec::execution::ExecutionProfile::default(),
+            )
+            .map_err(|error| error.to_string())?;
             Ok(machine.call_named_fn(main))
         };
         match result {
@@ -1495,7 +1506,7 @@ pub(super) struct Front<'program> {
     pub modules: &'program [project::ModuleData],
     pub checked: &'program wizc::check::Checked,
     pub units: &'program [ModuleUnit<'program>],
-    pub program: &'program vm::Program,
+    pub program: &'program wizir::code::Program,
 }
 
 /// What a party made of `main`: stdout, stderr with any failure, and the exit code, as the corpus observes a run.
@@ -1510,23 +1521,23 @@ type Party = fn(&Front<'_>) -> Result<Option<Seen>, String>;
 pub(super) const PARTIES: &[(&str, Party)] = &[
     ("the VM", |front| Ok(Some(seen_on(front, None)))),
     ("native code", |front| {
-        let native = wizc::native::compile(front.program)?;
+        let native = wizgen::compile(front.program)?;
         Ok(Some(seen_on(front, Some(&native))))
     }),
     ("unoptimized native code", |front| {
-        let native = wizc::native::compile_unoptimized(front.program)?;
+        let native = wizgen::compile_unoptimized(front.program)?;
         Ok(Some(seen_on(front, Some(&native))))
     }),
     ("the reference oracle", |front| Ok(oracle_seen(front))),
 ];
 
 #[cfg(not(target_family = "wasm"))]
-fn seen_on(front: &Front<'_>, native: Option<&wizc::native::NativeProgram>) -> Seen {
-    let launch = wizc::authority::Launch::unflagged_for(front.program);
-    let profile = wizc::execution::ExecutionProfile::default();
+fn seen_on(front: &Front<'_>, native: Option<&wizexec::native::CompiledProgram>) -> Seen {
+    let launch = wizexec::authority::Launch::unflagged_for(front.program);
+    let profile = wizexec::execution::ExecutionProfile::default();
     let mut driver =
-        wizc::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
-    driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+        wizexec::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+    driver.strategy = wizexec::runtime::ScheduleStrategy::Fifo;
     driver.args = vec!["main.wzi".to_string()];
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         vm::run_main_on(
@@ -1563,7 +1574,7 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
     let elaborated = match elaborate::elaborate(
         front.checked,
         front.modules,
-        wizc::authority::Launch::unflagged_for(front.program).root(),
+        wizexec::authority::Launch::unflagged_for(front.program).root(),
     ) {
         Ok(elaborated) => elaborated,
         Err(elaborate::Refusal::Outside(_)) => return None,
@@ -1571,13 +1582,13 @@ fn oracle_seen(front: &Front<'_>) -> Option<Seen> {
             return failed(format!("the oracle's elaboration is stuck: {why}"));
         }
     };
-    let profile = wizc::execution::ExecutionProfile::default();
+    let profile = wizexec::execution::ExecutionProfile::default();
     let input = wizcore::Input {
         limit: profile.max_call_depth(),
         schedule: wizcore::Schedule::Fifo,
     };
     let mut simulated =
-        wizc::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
+        wizexec::runtime::SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     simulated.args = vec!["main.wzi".to_string()];
     let mut world = world::World(simulated);
     let budget = wizcore::Budget {

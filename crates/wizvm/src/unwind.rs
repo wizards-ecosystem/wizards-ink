@@ -1,14 +1,14 @@
 use std::collections::VecDeque;
 
-use crate::check::types::FnId;
-use crate::check::world::Close;
-use crate::execution::{CallAdmission, CallOwnership, FailureCause};
-use crate::interp::value::{
+use crate::coverage::{Outcome, Phase};
+use wizexec::execution::{CallAdmission, CallOwnership, FailureCause};
+use wizexec::interp::value::{
     Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred, owned_plan,
 };
-use crate::interp::{Panic, heap};
-use crate::vm::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
-use crate::vm::coverage::{Outcome, Phase};
+use wizexec::interp::{Panic, heap};
+use wizir::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
+use wizir::ids::Close;
+use wizir::ids::FnId;
 
 use super::supervise::is_contained;
 use super::tasks::WaitReason;
@@ -19,8 +19,8 @@ pub(super) struct Cleanup {
     pub(super) pc: usize,
     pub(super) leaves: VecDeque<(Close, Value)>,
     pub(super) observations: VecDeque<Option<u64>>,
-    pub(super) pending_call: Option<crate::vm::coverage::CodeAnchor>,
-    pub(super) pending_signal: Option<crate::vm::coverage::CodeAnchor>,
+    pub(super) pending_call: Option<crate::coverage::CodeAnchor>,
+    pub(super) pending_signal: Option<crate::coverage::CodeAnchor>,
     pub(super) shield_depth: usize,
     pub(super) site: Site,
     pub(super) arg: Reg,
@@ -79,7 +79,7 @@ enum UnwindResume {
 
 struct FrameUnwind {
     site: Site,
-    anchor: Option<crate::vm::coverage::CodeAnchor>,
+    anchor: Option<crate::coverage::CodeAnchor>,
     vacancies: Vec<Place>,
     drops: Vec<CleanupDrop>,
     next: usize,
@@ -157,8 +157,8 @@ impl Vm<'_> {
 
     pub(super) fn cleanup_observations(
         &mut self,
-        anchor: Option<crate::vm::coverage::CodeAnchor>,
-        mode: crate::vm::coverage::CleanupMode,
+        anchor: Option<crate::coverage::CodeAnchor>,
+        mode: crate::coverage::CleanupMode,
         leaves: &VecDeque<(Close, Value)>,
     ) -> VecDeque<Option<u64>> {
         if self.coverage.is_none() {
@@ -315,7 +315,7 @@ impl Vm<'_> {
         let shield_depth = self.task(self.current).open.len();
         let observations = self.cleanup_observations(
             self.frames[index].observed_anchor,
-            crate::vm::coverage::CleanupMode::Normal,
+            crate::coverage::CleanupMode::Normal,
             &leaves,
         );
         self.frames[index].cleanup = Some(Cleanup {
@@ -376,7 +376,7 @@ impl Vm<'_> {
         self.regs.push(Slot::Uninit);
         let observations = self.cleanup_observations(
             self.frames[index].observed_anchor,
-            crate::vm::coverage::CleanupMode::Normal,
+            crate::coverage::CleanupMode::Normal,
             &leaves,
         );
         let shield_depth = self.task(self.current).open.len();
@@ -407,16 +407,14 @@ impl Vm<'_> {
         let leaves = self.entry_capture_leaves();
         let anchor = self.frames.last().and_then(|frame| {
             frame.observed_call.or_else(|| {
-                self.coverage
-                    .as_ref()
-                    .map(|_| crate::vm::coverage::CodeAnchor {
-                        body: frame.body.0,
-                        pc: None,
-                    })
+                self.coverage.as_ref().map(|_| crate::coverage::CodeAnchor {
+                    body: frame.body.0,
+                    pc: None,
+                })
             })
         });
         let observations =
-            self.cleanup_observations(anchor, crate::vm::coverage::CleanupMode::Unwind, &leaves);
+            self.cleanup_observations(anchor, crate::coverage::CleanupMode::Unwind, &leaves);
         FrameUnwind {
             site,
             anchor,
@@ -724,7 +722,7 @@ impl Vm<'_> {
         }
         let observations = self.cleanup_observations(
             self.frames[index].observed_anchor,
-            crate::vm::coverage::CleanupMode::Delivery,
+            crate::coverage::CleanupMode::Delivery,
             &leaves,
         );
         let cleanup = self.frames[index]
@@ -754,7 +752,7 @@ impl Vm<'_> {
         if !failed && let Some(anchor) = cleanup.pending_signal {
             collector.observe(
                 anchor,
-                crate::vm::code::FailureSiteKind::TryPropagation,
+                wizir::code::FailureSiteKind::TryPropagation,
                 Phase::Signal,
                 Outcome::Failed,
             );
@@ -828,12 +826,10 @@ impl Vm<'_> {
         FrameUnwind {
             site,
             anchor: frame.observed_anchor.or(frame.observed_call).or_else(|| {
-                self.coverage
-                    .as_ref()
-                    .map(|_| crate::vm::coverage::CodeAnchor {
-                        body: frame.body.0,
-                        pc: None,
-                    })
+                self.coverage.as_ref().map(|_| crate::coverage::CodeAnchor {
+                    body: frame.body.0,
+                    pc: None,
+                })
             }),
             observations: VecDeque::new(),
             vacancies: self.program.cleanups[frame.plan as usize].vacancies.clone(),
@@ -938,7 +934,7 @@ impl Vm<'_> {
     fn queue_unwind_leaves(&mut self, leaves: VecDeque<(Close, Value)>, arg: Reg) {
         let anchor = self.active_cursor().anchor;
         let observations =
-            self.cleanup_observations(anchor, crate::vm::coverage::CleanupMode::Unwind, &leaves);
+            self.cleanup_observations(anchor, crate::coverage::CleanupMode::Unwind, &leaves);
         let cursor = self.active_cursor_mut();
         cursor.observations = observations;
         cursor.leaves = leaves;
@@ -998,7 +994,7 @@ impl Vm<'_> {
             let undelivered = cleanup_values(value.into_iter().collect(), &self.program.world);
             observations.extend(self.cleanup_observations(
                 self.active_cursor().anchor,
-                crate::vm::coverage::CleanupMode::Delivery,
+                crate::coverage::CleanupMode::Delivery,
                 &undelivered,
             ));
             leaves.extend(undelivered);

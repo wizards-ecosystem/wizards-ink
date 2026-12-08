@@ -5,15 +5,16 @@ pub(in crate::check) use projection::{BindingContext, BodySite, Projection};
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use crate::ast::{ExprId, PatId};
 use crate::check::transaction::retire::{self, Retirement};
-use crate::check::world::{World, std_modules};
+use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
     RetirementPermit, reserve_map, reserve_next, reserve_vec,
 };
-use crate::span::Span;
+use wizir::ids::{ExprId, PatId};
+use wizir::language::std_modules;
+use wizir::span::Span;
 
 use super::identity::{DefinitionKeys, Identity, SourceModule};
 
@@ -467,13 +468,13 @@ impl Coordinates {
         sources: &[SourceModule<'_>],
         modules: &mut [ModuleCoordinates],
     ) -> Result<(), CompilerError> {
-        let generated = |module: crate::check::types::ModuleId, expr| {
+        let generated = |module: wizir::ids::ModuleId, expr| {
             (module.0 as usize)
                 .checked_sub(std_modules())
                 .and_then(|index| sources.get(index))
                 .is_some_and(|source| source.ast.is_generated_expr(expr))
         };
-        let mut add = |module: crate::check::types::ModuleId, key, span| {
+        let mut add = |module: wizir::ids::ModuleId, key, span| {
             budget.work(1)?;
             if let Some(index) = (module.0 as usize).checked_sub(std_modules()) {
                 budget.lookup(1)?;

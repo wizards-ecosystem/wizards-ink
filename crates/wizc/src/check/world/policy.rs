@@ -9,7 +9,7 @@ use crate::check::types::materialize::{Controlled, Ordinary};
 use crate::check::types::{Ty, TypeNames};
 use crate::diagnostics::{Applicability, Diagnostic, Label, Severity};
 use crate::naming::{self, NameClass};
-use crate::span::Span;
+use wizir::span::Span;
 
 pub(super) struct OrdinaryDiagnosticBatch<'diagnostics> {
     diagnostics: &'diagnostics mut Vec<Diagnostic>,
@@ -101,7 +101,7 @@ pub(super) trait DeclarationPolicy: Producer {
     fn holds_trait(
         &self,
         world: &super::World,
-        from: crate::check::types::ModuleId,
+        from: wizir::ids::ModuleId,
         ty: &Ty,
         wanted: Trait,
         bounds: &[TraitSet],
@@ -259,7 +259,7 @@ impl DeclarationPolicy for Controlled<'_> {
     fn holds_trait(
         &self,
         world: &super::World,
-        from: crate::check::types::ModuleId,
+        from: wizir::ids::ModuleId,
         ty: &Ty,
         wanted: Trait,
         bounds: &[TraitSet],
@@ -410,7 +410,7 @@ impl DeclarationPolicy for Ordinary {
     fn holds_trait(
         &self,
         world: &super::World,
-        from: crate::check::types::ModuleId,
+        from: wizir::ids::ModuleId,
         ty: &Ty,
         wanted: Trait,
         bounds: &[TraitSet],

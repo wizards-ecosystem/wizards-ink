@@ -1,11 +1,12 @@
-use crate::ast::{self, ExprId, Site};
+use crate::ast;
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::reserve_vec;
-use crate::span::Span;
+use wizir::ids::{ExprId, Site};
+use wizir::span::Span;
 
 use super::driver::{Frame, Use, Work};
 use super::moves::merge;

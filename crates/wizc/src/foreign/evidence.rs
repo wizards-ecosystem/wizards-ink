@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
+use wizir::foreign::evidence::EvidenceClass;
 
 use crate::ast::{ForeignDef, ForeignKind, Item, MemberKind};
 use crate::project::ModuleData;
-
-pub use wizir::foreign::evidence::EvidenceClass;
 
 /// A binding function, a component export or a method of a component resource, named by where its declaration is written.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
