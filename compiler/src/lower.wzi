@@ -360,9 +360,6 @@ fn closure_body(
     let found =
         typed_body.closures[at] ?? return not_yet(&l, "a closure the check left unread")
     begin(&l, typed_body, module, types, bounds)
-    if view.kind(l.s, node) == ClosureExpr {
-        return not_yet(&l, "a closure's body")
-    }
     l.typed.slots = found.slots
     l.typed.cells = found.cells
     l.steady = found.slots.map(fn(_) { false })
@@ -380,14 +377,31 @@ fn closure_body(
     let site = wirm.Definition.ClosureDef(module, node.index)
     let instance = l.instances[site] ?? 0
     l.instances[site] = instance + 1
+    var params = List<wirm.Param>()
+    var entry = List<wirm.Type>()
+    if let Some(list) = view.child(l.s, node, ParamList) {
+        for slot in 0..view.children_of(l.s, list, Param).len() {
+            let ty = found.slots[slot]
+            params.push(wirm.Param(mode: wirm.ParamMode.ByValue, class: class(&l, ty)))
+            entry.push(wirm.Type.Owned(rep(&l, ty)))
+        }
+    }
     let span = span(l, node)
-    l.b = wirm.body(l.program.table, "fn(..)", module, span, [], found.slots.len())
+    l.b = wirm.body(l.program.table, "fn(..)", module, span, params, found.slots.len())
     l.b.site = Some(
         wirm.Site(module, item, ordinal: ordinal(l, typed_body, node), instance),
     )
     l.b.captures = declared
-    l.b.cells = found.cells.sorted()
-    frame(&l, node, [])
+    l.b.entry = entry
+    if view.kind(l.s, node) == ClosureExpr {
+        let block =
+            view.child(l.s, node, Block)
+                ?? return not_yet(&l, "a closure without a block")
+        let result =
+            type_of(l, block) ?? return not_yet(&l, "a closure's body no check typed")
+        l.b.result = rep(&l, result)
+    }
+    frame(&l, node, entry.map(fn(_) { Passing.ByValue }))
     finish(&l, id)
 }
 
@@ -468,10 +482,11 @@ fn begin(
     l.captured = []
 }
 
-/// A frame's parameters bound, a task body's linear captures moved in and its result typed, its
-/// body lowered into the result, its scope left, and `Return`.
+/// A frame's slots shared through cells, its parameters bound, a task body's linear captures moved
+/// in and its result typed, its body lowered into the result, its scope left, and `Return`.
 fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let at = span(l, root)
+    l.b.cells = l.typed.cells.sorted()
     lower_cleanup.open(&l, root)
     if let Some(list) = view.child(l.s, root, ParamList) {
         let params = view.children_of(l.s, list, Param)
@@ -683,13 +698,33 @@ pub fn type_of(l: Lowering, node: NodeId) -> TypeId? {
 
 /// Marks a slot nothing writes while it is in scope; a slot shared through a cell never is.
 pub fn settle(l: inout Lowering, slot: Int) {
-    if !l.typed.cells.contains(slot) {
+    if !is_cell(l, slot) {
         l.steady[slot] = true
     }
 }
 
 pub fn is_steady(l: Lowering, slot: Int) -> Bool {
     l.steady[slot]
+}
+
+/// Whether a slot is shared with a lent closure through a reference cell, which only a `Store`
+/// makes, so no value is written into it directly.
+pub fn is_cell(l: Lowering, slot: Int) -> Bool {
+    l.typed.cells.contains(slot)
+}
+
+/// Binds a slot shared through a cell to the value in temporary `from`, moved in; the
+/// instruction that binds it.
+pub fn store_cell(l: inout Lowering, slot: Int, from: Register, at: wirm.Span) -> Int {
+    let into = wirm.Place(
+        root: wirm.Root.Local(Register(index: slot)),
+        path: wirm.PathId(index: 0),
+    )
+    let source = wirm.Operand(
+        place: wirm.Place(root: wirm.Root.Local(from), path: wirm.PathId(index: 0)),
+        mode: wirm.Mode.Moved,
+    )
+    l.b.store(into, source, at)
 }
 
 /// A function instance's id, its body requested.

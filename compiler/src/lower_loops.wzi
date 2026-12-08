@@ -505,9 +505,10 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     lower_cleanup.open(&l, pattern)
     let binder = lower_patterns.slot_of(l, pattern)
     if binder.is_some() || !ignores(l, pattern) {
+        let mark = l.b.mark()
         let into = match binder {
-            Some(slot) => Register(index: slot)
-            None => l.b.temp()
+            Some(slot) if !lower.is_cell(l, slot) => Register(index: slot)
+            _ => l.b.temp()
         }
         if let Positions(_) = walk {
             let ty =
@@ -524,6 +525,10 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
         }
         match binder {
             Some(slot) => {
+                if lower.is_cell(l, slot) {
+                    let _ = lower.store_cell(&l, slot, into, at)
+                    l.b.free_to(mark)
+                }
                 lower.settle(&l, slot)
                 lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
             }

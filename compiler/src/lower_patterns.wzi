@@ -86,10 +86,13 @@ fn let_statement(l: inout Lowering, step: Step) {
         while let Some(next) = lower.next_sibling(l, value) {
             value = next
         }
-        if let Some(slot) = slot_of(l, pattern) {
-            lower.save(&l, slot)
-            lower.resume(&l, step, 1)
-            return lower.schedule(&l, value, Into(Register(index: slot)))
+        match slot_of(l, pattern) {
+            Some(slot) if !lower.is_cell(l, slot) => {
+                lower.save(&l, slot)
+                lower.resume(&l, step, 1)
+                return lower.schedule(&l, value, Into(Register(index: slot)))
+            }
+            _ => {}
         }
         lower.save(&l, l.b.mark())
         lower.resume(&l, step, 2)
@@ -678,10 +681,18 @@ fn load_binding(
         Kept => Moved
     }
     let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
-    let pc = l
-        .b
-        .load(Register(index: slot), wirm.Operand(place, mode), lower.span(l, node))
+    let at = lower.span(l, node)
+    let cell = lower.is_cell(l, slot)
+    if cell && taking == Lent {
+        lower.not_yet(&l, "a guard's binding a lent closure shares")
+        return None
+    }
+    let into = if cell { l.b.temp() } else { Register(index: slot) }
+    let pc = l.b.load(into, wirm.Operand(place, mode), at)
     lower.writes(&l, pc, ty)
+    if cell {
+        return Some(lower.store_cell(&l, slot, into, at))
+    }
     Some(pc)
 }
 
