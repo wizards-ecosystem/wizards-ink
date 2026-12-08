@@ -38,8 +38,7 @@ runs are what an executable must agree with the VM on.
 **`wzi build` writes a standalone executable: the monomorphized WIR-M program compiled by Cranelift into
 an object, linked against a runtime that does not depend on the checker, carrying its image as metadata
 and a launch computed from the checked source. Every instruction is compiled or the build is refused.**
-Items 1 and 5 are open to the owner at the weekly sitting; each stands as written until answered, and
-an answer changes that item alone.
+The owner confirmed items 1 and 5 as written on 2026-12-07.
 
 1. **How an output is requested.** `wzi build [file] --output <path>` writes an executable.
    `--emit exe|image` names the output, and `exe` is the default; `image` is the portable image of
