@@ -385,7 +385,7 @@ fn mark_lines(ast: &ast::Module, tables: &check::ModuleTables) -> Vec<BodyLine> 
     let flattens = tables
         .opt_flatten
         .iter()
-        .filter(|(expr, flattens)| **flattens && shown(*expr))
+        .filter(|(expr, flattens)| **flattens && shown(expr))
         .map(|(expr, _)| *expr);
     let owed = tables.hole_owed.iter().copied().filter(shown);
     linear
