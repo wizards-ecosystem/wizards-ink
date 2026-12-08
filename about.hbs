@@ -1,0 +1,16 @@
+Wizzy third-party notices
+
+The Rust crates linked into the wzi and wizrun binaries and into the runtime archive (wizbin) that every
+Wizzy executable carries, on the release targets: Linux (gnu and musl, x86_64 and aarch64), macOS
+(x86_64 and aarch64) and Windows (x86_64). A crate offered under several licences is used under the one
+named in its section below. None of them ships a NOTICE file.
+
+{{#each crates}}{{#if package.source}}{{package.name}} {{package.version}} | {{package.license}} | {{#if package.repository}}{{{package.repository}}}{{else}}https://crates.io/crates/{{package.name}}{{/if}}
+{{/if}}{{/each}}
+{{#each licenses}}
+--------------------------------------------------------------------------------
+{{{name}}} ({{id}}), used by:
+{{#each used_by}}{{#if crate.source}}  {{crate.name}} {{crate.version}}
+{{/if}}{{/each}}
+{{{text}}}
+{{/each}}

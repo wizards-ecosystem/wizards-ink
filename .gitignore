@@ -9,6 +9,7 @@ __pycache__/
 /build/
 .wzi/
 *.wzb
+/third-party-notices.txt
 
 # Editors & IDEs
 .vscode/

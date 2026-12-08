@@ -3,8 +3,9 @@
 
 The archive a binary user downloads is the only copy of Wizzy some of them will
 ever hold, so both licence texts, the NOTICE, the trademark policy the NOTICE
-points at, and the README must be inside it and identical to the repository
-copies. This reads the final archive, not the directory it was packaged from.
+points at, the third-party inventory and notices, and the README must be inside
+it and identical to the repository copies. This reads the final archive, not the
+directory it was packaged from.
 """
 
 from __future__ import annotations
@@ -15,7 +16,15 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-REQUIRED = ("README.md", "LICENSE-MIT", "LICENSE-APACHE", "NOTICE", "TRADEMARK.md")
+REQUIRED = (
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "NOTICE",
+    "TRADEMARK.md",
+    "THIRD-PARTY.md",
+    "third-party-notices.txt",
+)
 
 
 class VerificationError(Exception):

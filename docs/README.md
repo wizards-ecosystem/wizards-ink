@@ -27,6 +27,7 @@ Use links for shared background. The root files serve these different needs:
 | [README.md](../README.md) | The gateway: the thesis sentence, one tested program, install and run, and links; its status lines point at STATUS.md |
 | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE) | The two license choices; keep both full texts unchanged |
 | [NOTICE](../NOTICE) | Distribution attribution; ADR-0141 requires it and both license texts in every crate, byte-identical to the root copies |
+| [THIRD-PARTY.md](../THIRD-PARTY.md) | What is copied or derived from others and its licences, what a built program must carry, and how the release notices file is generated |
 | [TRADEMARK.md](../TRADEMARK.md) | Permissions for names and logo, separate from copyright licensing |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, submission, review, decision-record mechanics, and DCO sign-off |
 | [GOVERNANCE.md](../GOVERNANCE.md) | Who decides, delegates, resolves conflicts, and releases |
