@@ -1,0 +1,445 @@
+"""Run a benchmark suite and write one JSON record per commit outside the tree (see README.md).
+
+Counters the toolchain reports (VM instructions, allocations, retains, copy-on-write clones, image
+bytes, the compiler's work units) do not depend on the machine's load: they are the regression
+signal, and `compare` flags any that moved by more than half a percent. Wall time, peak RSS and
+binary size are information, measured only with `--time` on a quiet host (ADR-0171, ADR-0176).
+"""
+
+from __future__ import annotations
+
+import argparse
+import codecs
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+EXE = ".exe" if os.name == "nt" else ""
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release"
+DEFAULT_OUT = Path.home() / "wizzy-bench"
+FLAG = 0.005
+QUIET_LOAD = 0.3
+COMPARED = ("instructions", "allocations", "retains", "cow_clones", "image_bytes", "work", "storage", "user_instructions")
+
+# The runtime workloads: files (the first is main), their Rust baseline, and whether they bind libzstd.
+WORKLOADS = {
+    "json": (["json.wzi"], "json", False),
+    "strings": (["strings.wzi"], "strings", False),
+    "maps": (["maps.wzi"], "maps", False),
+    "interfaces": (["interfaces.wzi"], "interfaces", False),
+    "channels": (["channels.wzi"], "channels", False),
+    "graph": (["graph.wzi"], "graph", False),
+    "http": (["http.wzi"], None, False),
+    "crawl": (["crawl.wzi"], None, False),
+    "zstd_control": (["zstd_control.wzi"], "zstd_control", False),
+    "zstd_pure": (["zstd_pure.wzi"], "zstd_pure", False),
+    "zstd_binding": (["zstd_binding.wzi", "zstd_errors.wzi"], None, True),
+}
+MEMORY = ("alloc_churn", "cow_unique", "cow_shared", "green_fanout", "deep_drop", "frame_reuse", "list_map_churn")
+SHAPES = ("regular", "irregular", "holes")
+ZSTD_SOURCES = ROOT / "crates/wizc/tests/fixtures/native/zstd/lib"
+
+
+class BenchError(Exception):
+    """A benchmark could not run or gave a wrong answer: the record would measure nothing."""
+
+
+def capture(argv: list[str], stdin: bytes = b"", cwd: Path = ROOT) -> str:
+    done = subprocess.run(argv, input=stdin, capture_output=True, cwd=cwd)
+    if done.returncode != 0:
+        raise BenchError(f"{' '.join(argv)} exited {done.returncode}: {done.stderr.decode(errors='replace')[-2000:]}")
+    return done.stdout.decode()
+
+
+def binary(name: str) -> Path:
+    return TARGET / f"{name}{EXE}"
+
+
+def build() -> None:
+    capture(["cargo", "build", "--release", "--locked", "-p", "wzi"])
+    capture(["cargo", "build", "--release", "--locked", "-p", "wizc", "--example", "runtime_bench", "--example", "memory_bench", "--example", "scale_bench"])
+
+
+def bench() -> Path:
+    return TARGET / "examples" / f"runtime_bench{EXE}"
+
+
+def stdin_of(source: Path) -> bytes:
+    lines = [line.removeprefix("// stdin: ") for line in source.read_text(encoding="utf-8").splitlines() if line.startswith("// stdin: ")]
+    return codecs.decode("".join(lines), "unicode_escape").encode("latin-1")
+
+
+def counted(arguments: list[str], stdin: bytes = b"", native: bool = False) -> dict:
+    report = json.loads(capture([str(bench()), "count-native" if native else "count", *arguments], stdin))
+    counters = report["counters"]
+    return {
+        "output": report["output"],
+        "instructions": counters["instructions"]["total"],
+        "allocations": counters["allocations"],
+        "retains": counters["retains"],
+        "releases": counters["releases"],
+        "cow_clones": counters["cow_clones"],
+        "image_bytes": report["image_bytes"],
+        "counters": counters,
+    }
+
+
+def golden(row: dict, expected: Path) -> None:
+    if expected.is_file() and row["output"] != expected.read_text(encoding="utf-8"):
+        raise BenchError(f"{expected.with_suffix('.wzi').name} printed what {expected.name} does not hold")
+
+
+def build_zstd(directory: Path) -> Path | None:
+    if sys.platform != "linux" or shutil.which("cc") is None:
+        return None
+    sources = [str(path) for part in ("common", "compress", "decompress") for path in sorted((ZSTD_SOURCES / part).glob("*.c"))]
+    includes = [f"-I{ZSTD_SOURCES / part}" for part in ("common", "compress", "decompress", ".")]
+    library = directory / "libzstd.so"
+    capture(["cc", "-shared", "-fPIC", "-w", "-O2", "-DZSTD_DISABLE_ASM", "-DXXH_NAMESPACE=ZSTD_", *includes, *sources, "-o", str(library)])
+    return library
+
+
+def quiet() -> str | None:
+    """Why the host is not quiet enough to time, or None."""
+    if not hasattr(os, "getloadavg"):
+        return "this host reports no load average"
+    load = os.getloadavg()[0]
+    return None if load < QUIET_LOAD else f"one-minute load {load:.2f}, not under {QUIET_LOAD}"
+
+
+def spread(samples: list[float]) -> dict:
+    return {"median": statistics.median(samples), "min": min(samples), "max": max(samples), "n": len(samples)}
+
+
+def timed_vm(arguments: list[str], args: argparse.Namespace) -> dict:
+    runs = [
+        json.loads(capture([str(bench()), "vm", *arguments, "--warmups", str(args.warmups), "--samples", str(args.samples)]))
+        for _ in range(args.processes)
+    ]
+    return {
+        "ns": spread([sample for run in runs for sample in run["samples_ns"]]),
+        "peak_rss": max((run["peak_rss"] or 0) for run in runs) or None,
+        "peak_rss_before_samples": max((run["peak_rss_before_samples"] or 0) for run in runs) or None,
+        "latency": [line for run in runs for line in run["latency"]],
+        "checksums": sorted({run["checksum"] for run in runs}),
+    }
+
+
+def timed_rust(name: str, args: argparse.Namespace) -> dict:
+    runs = [
+        json.loads(capture([str(bench()), "rust", name, "--warmups", str(args.warmups), "--samples", str(args.samples)]))
+        for _ in range(args.processes)
+    ]
+    return {"ns": spread([sample for run in runs for sample in run["samples_ns"]]), "checksums": sorted({run["checksum"] for run in runs})}
+
+
+def perf_usable() -> str | None:
+    """Why `perf stat` cannot count user instructions here, or None."""
+    if shutil.which("perf") is None:
+        return "perf is not installed"
+    done = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u", "true"], capture_output=True, text=True)
+    if done.returncode != 0 or not re.match(r"^\d+,", done.stderr.strip().splitlines()[-1] if done.stderr.strip() else ""):
+        return "perf stat cannot count instructions:u (perf_event_paranoid?)"
+    return None
+
+
+def user_instructions(argv: list[str]) -> int:
+    done = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u", *argv], capture_output=True, text=True, cwd=ROOT)
+    if done.returncode != 0:
+        raise BenchError(f"{' '.join(argv)} exited {done.returncode} under perf: {done.stderr[-2000:]}")
+    return int(done.stderr.strip().splitlines()[-1].split(",")[0])
+
+
+def runtime(args: argparse.Namespace) -> list[dict]:
+    rows = []
+    with tempfile.TemporaryDirectory() as scratch:
+        library = build_zstd(Path(scratch))
+        for directory in ("are-we-fast-yet", "benchmarks-game"):
+            for source in sorted((HERE / directory).glob("*.wzi")):
+                name = f"{directory}/{source.stem}"
+                if args.only and source.stem not in args.only:
+                    continue
+                row = {"name": name, **counted([str(source)], stdin_of(source))}
+                golden(row, source.with_suffix(".stdout"))
+                if args.timing:
+                    row["time"] = {"vm": timed_vm([str(source)], args)}
+                rows.append(row)
+                print(describe(row), flush=True)
+        for name, (files, baseline, needs_library) in WORKLOADS.items():
+            if args.only and name not in args.only:
+                continue
+            arguments = [str(HERE / "runtime" / file) for file in files]
+            if needs_library:
+                if library is None:
+                    rows.append({"name": f"runtime/{name}", "skipped": "libzstd builds on Linux with `cc` only"})
+                    continue
+                arguments += ["--library", f"libzstd={library}"]
+            row = {"name": f"runtime/{name}"}
+            # A program that talks to the host network is scheduled by its I/O, so its counts are not deterministic.
+            if "std.http" not in (HERE / "runtime" / files[0]).read_text(encoding="utf-8"):
+                row.update(counted(arguments))
+            if args.timing:
+                row["time"] = {"vm": timed_vm(arguments, args)}
+                if baseline:
+                    row["time"]["rust"] = timed_rust(baseline, args)
+                    if row["time"]["rust"]["checksums"] != row["time"]["vm"]["checksums"]:
+                        raise BenchError(f"{name}: the VM and Rust checksums differ")
+            rows.append(row)
+            print(describe(row), flush=True)
+    if args.timing:
+        hello = [str(binary("wzi")), "run", str(ROOT / "examples/v0.1/hello.wzi")]
+        capture(hello)
+        samples = []
+        for _ in range(args.samples * args.processes):
+            begin = time.perf_counter_ns()
+            capture(hello)
+            samples.append(time.perf_counter_ns() - begin)
+        rows.append({"name": "startup/wzi run hello", "time": {"process": {"ns": spread(samples)}}})
+        print(describe(rows[-1]), flush=True)
+    return rows
+
+
+def memory(args: argparse.Namespace) -> list[dict]:
+    go = None
+    if args.timing and args.go:
+        go = TARGET.parent / "memory-bench" / f"go-reference{EXE}"
+        go.parent.mkdir(parents=True, exist_ok=True)
+        capture([args.go, "build", "-trimpath", "-ldflags=-s -w", "-o", str(go), str(HERE / "memory" / "reference.go")])
+    rows = []
+    for case in MEMORY:
+        if args.only and case not in args.only:
+            continue
+        source = HERE / "memory" / f"{case}.wzi"
+        row = {"name": f"memory/{case}", **counted([str(source)], native=True)}
+        if args.timing:
+            memory_bench = TARGET / "examples" / f"memory_bench{EXE}"
+            wizzy = [json.loads(capture([str(memory_bench), str(source)])) for _ in range(args.samples)]
+            row["time"] = {"native": {"ns": spread([run["elapsed_ns"] for run in wizzy])}}
+            if go is not None:
+                reference = [json.loads(capture([str(go), case])) for _ in range(args.samples)]
+                if {run["output"] for run in reference} != {row["output"]}:
+                    raise BenchError(f"{case}: Go printed {reference[0]['output']!r}, Wizzy {row['output']!r}")
+                row["time"]["go"] = {"ns": spread([run["elapsed_ns"] for run in reference])}
+        rows.append(row)
+        print(describe(row), flush=True)
+    return rows
+
+
+def standard(directory: Path) -> Path:
+    """The `/std` the Wizzy compiler reads: the standard modules, the prelude and the language tables."""
+    source = ROOT / "crates/wizc/src"
+    for path in [*sorted((source / "standard").glob("*.wzi")), source / "prelude.wzi", ROOT / "crates/wizir/src/language.toml"]:
+        shutil.copy(path, directory / path.name)
+    return directory
+
+
+def compiler(args: argparse.Namespace) -> list[dict]:
+    wzi = binary("wzi")
+    version = capture([str(wzi), "--version"]).split()[-1]
+    levels = ",".join(json.loads(capture([str(wzi), "levels", "--json"]))["supported"])
+    rows = []
+    with tempfile.TemporaryDirectory() as scratch:
+        std = str(standard(Path(scratch)))
+        root = str(ROOT / "compiler").lstrip("/")
+        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", "project-bodies", root, std, version, levels])}
+        if not row["output"] or row["output"].startswith(("not-yet", "error ")):
+            raise BenchError(f"the Wizzy compiler did not check itself: {row['output'][:300]}")
+        rows.append(row)
+        print(describe(row), flush=True)
+        for source in sorted((ROOT / "examples").glob("v0.*/*.wzi")):
+            name = f"wizzy/bodies {source.relative_to(ROOT).as_posix()}"
+            if args.only and source.stem not in args.only:
+                continue
+            row = {"name": name, **counted([str(ROOT / "compiler"), "--", "bodies", std], source.read_bytes())}
+            rows.append(row)
+    print(f"wizzy/bodies over {len(rows) - 1} examples: {sum(row['instructions'] for row in rows[1:]):,} instructions", flush=True)
+    scale = TARGET / "examples" / f"scale_bench{EXE}"
+    for shape in SHAPES:
+        lines = args.lines if args.timing else 10_000
+        repeats = ["--repeats", "8", "--clients", "4"] if args.timing else ["--repeats", "1", "--clients", "1"]
+        report = json.loads(capture([str(scale), "--lines", str(lines), "--shape", shape, *repeats]))
+        if report.get("status") != "measured":
+            raise BenchError(f"scale {shape}: {report.get('status')}: {report.get('message') or report.get('cold_open')}")
+        usage = report["cold_compiler_usage"]
+        row = {"name": f"stage0/cold open {shape} {report['lines']} lines", "work": usage["work"], "storage": usage["storage"], "report": report}
+        if args.timing:
+            row["time"] = {"cold_open": {"ns": spread([report["cold_open_ns"]])}}
+        rows.append(row)
+        print(describe(row), flush=True)
+    why = perf_usable()
+    check = [str(wzi), "check", "compiler"]
+    row = {"name": "stage0/wzi check compiler", "user_instructions": user_instructions(check) if why is None else f"unavailable: {why}"}
+    rows.append(row)
+    print(describe(row), flush=True)
+    return rows
+
+
+def describe(row: dict) -> str:
+    if "skipped" in row:
+        return f"{row['name']:<44} skipped: {row['skipped']}"
+    parts = [f"{key} {row[key]:,}" for key in COMPARED if isinstance(row.get(key), int)]
+    parts += [f"{key} {row[key]}" for key in COMPARED if isinstance(row.get(key), str)]
+    for party, measured in row.get("time", {}).items():
+        parts.append(f"{party} {measured['ns']['median'] / 1e6:.2f} ms")
+    return f"{row['name']:<44} " + ", ".join(parts)
+
+
+def file_record(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    return {"bytes": path.stat().st_size, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def git(*args: str) -> str:
+    return capture(["git", *args]).strip()
+
+
+def record(args: argparse.Namespace) -> int:
+    out_base = args.out.resolve()
+    if out_base == ROOT or ROOT in out_base.parents:
+        raise BenchError("records are kept outside the tree")
+    if not args.no_build:
+        build()
+    noisy = quiet() if args.time else "not asked for (--time)"
+    args.timing = noisy is None
+    commit = git("rev-parse", "HEAD")
+    clean = not git("status", "--porcelain")
+    started = time.time()
+    rows = {"runtime": runtime, "memory": memory, "compiler": compiler}[args.suite](args)
+    run = {
+        "schema": 1,
+        "suite": args.suite,
+        "commit": commit,
+        "clean": clean,
+        "started_unix": started,
+        "finished_unix": time.time(),
+        "host": {
+            "platform": platform.platform(),
+            "node": platform.node(),
+            "logical_cpus": os.cpu_count(),
+            "load_average": os.getloadavg() if hasattr(os, "getloadavg") else None,
+        },
+        "toolchain": capture(["rustc", "--version"]).strip(),
+        "time": "measured" if args.timing else f"skipped: {noisy}",
+        "go": args.go or "unavailable: no go on PATH and no --go",
+        "parameters": {"samples": args.samples, "warmups": args.warmups, "processes": args.processes, "lines": args.lines},
+        "binaries": {name: file_record(path) for name, path in (("wzi", binary("wzi")), ("runtime_bench", bench()))},
+        "rows": rows,
+    }
+    out = out_base / (commit if clean else f"{commit}-dirty") / f"{args.suite}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(run, indent=1) + "\n", encoding="utf-8")
+    print(f"{args.suite}: {len(rows)} rows, time {run['time']}; record {out}")
+    return 0
+
+
+def changes(before: dict, after: dict) -> tuple[list[str], int]:
+    old = {row["name"]: row for row in before["rows"]}
+    lines, flagged = [], 0
+    for row in after["rows"]:
+        previous = old.get(row["name"])
+        if previous is None:
+            lines.append(f"| {row['name']} | new | | | |")
+            continue
+        for key in COMPARED:
+            a, b = previous.get(key), row.get(key)
+            if not (isinstance(a, int) and isinstance(b, int)) or a == b:
+                continue
+            delta = (b - a) / a if a else float("inf")
+            mark = "**flag**" if abs(delta) > FLAG else ""
+            flagged += bool(mark)
+            lines.append(f"| {row['name']} | {key} | {a:,} | {b:,} | {delta:+.2%} {mark} |")
+        for party, measured in row.get("time", {}).items():
+            then = previous.get("time", {}).get(party)
+            if then is None:
+                continue
+            a, b = then["ns"], measured["ns"]
+            overlap = a["min"] <= b["max"] and b["min"] <= a["max"]
+            change = "~" if overlap else f"{(b['median'] - a['median']) / a['median']:+.1%}"
+            lines.append(f"| {row['name']} | {party} median ms | {a['median'] / 1e6:.3f} | {b['median'] / 1e6:.3f} | {change} |")
+    lines += [f"| {name} | gone | | | |" for name in old.keys() - {row["name"] for row in after["rows"]}]
+    return lines, flagged
+
+
+def compare(args: argparse.Namespace) -> int:
+    before, after = (json.loads(Path(path).read_text(encoding="utf-8")) for path in (args.a, args.b))
+    if before["suite"] != after["suite"]:
+        raise BenchError(f"{args.a} is a {before['suite']} run and {args.b} a {after['suite']} run")
+    lines, flagged = changes(before, after)
+    print(f"{after['suite']}: {before['commit'][:12]} -> {after['commit'][:12]}; {flagged} counter(s) moved more than {FLAG:.1%}")
+    if lines:
+        print("\n| row | measure | before | after | change |\n| --- | --- | ---: | ---: | --- |")
+        print("\n".join(lines))
+    return 0
+
+
+def results(args: argparse.Namespace) -> int:
+    run = json.loads(Path(args.record).read_text(encoding="utf-8"))
+    target = HERE / {"runtime": "runtime", "memory": "memory", "compiler": "scale"}[run["suite"]] / "RESULTS.md"
+    when = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(run["started_unix"]))
+    lines = [
+        f"# {run['suite'].capitalize()} results",
+        "",
+        f"Generated by `benchmarks/run.py results` from the run of `{run['commit'][:12]}`{'' if run['clean'] else ' (dirty tree)'}"
+        f" on {run['host']['node']} ({run['host']['platform']}, {run['toolchain']}), {when}. Do not edit by hand.",
+        f"Wall time: {run['time']}. Counters are exact; times are the median of {run['parameters']['samples']} samples"
+        f" in {run['parameters']['processes']} processes, with the range. Numbers are information (ADR-0176).",
+        "",
+        "| row | instructions | allocations | retains | COW clones | image bytes | work | time (ms, median and range) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for row in run["rows"]:
+        cells = [f"{row[key]:,}" if isinstance(row.get(key), int) else "" for key in ("instructions", "allocations", "retains", "cow_clones", "image_bytes", "work")]
+        times = "; ".join(
+            f"{party} {m['ns']['median'] / 1e6:.3f} ({m['ns']['min'] / 1e6:.3f} to {m['ns']['max'] / 1e6:.3f})"
+            for party, m in row.get("time", {}).items()
+        )
+        lines.append(f"| {row['name']} | {' | '.join(cells)} | {row.get('skipped', times)} |")
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    print(f"wrote {target.relative_to(ROOT)}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for suite in ("runtime", "compiler", "memory"):
+        one = commands.add_parser(suite, help=f"run the {suite} suite")
+        one.set_defaults(run=record, suite=suite)
+        one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="record root, outside the tree")
+        one.add_argument("--time", action="store_true", help="also time, when the host is quiet")
+        one.add_argument("--only", action="append", help="only this program (repeatable)")
+        one.add_argument("--samples", type=int, default=7)
+        one.add_argument("--warmups", type=int, default=2)
+        one.add_argument("--processes", type=int, default=2)
+        one.add_argument("--lines", type=int, default=100_000, help="scale project size when timing")
+        one.add_argument("--go", default=shutil.which("go"), help="the Go compiler for the memory suite's reference (default: go on PATH)")
+        one.add_argument("--no-build", action="store_true", help="use the release binaries already built")
+    one = commands.add_parser("compare", help="what moved between two runs of one suite")
+    one.add_argument("a")
+    one.add_argument("b")
+    one.set_defaults(run=compare)
+    one = commands.add_parser("results", help="write a suite's RESULTS.md from a run")
+    one.add_argument("record")
+    one.set_defaults(run=results)
+    args = parser.parse_args(argv)
+    try:
+        return args.run(args)
+    except BenchError as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

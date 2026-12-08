@@ -110,13 +110,12 @@ jobs:
           go-version: "1.27.0"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: retained five-sample memory record
-        shell: pwsh
-        run: ./benchmarks/memory/run.ps1 -Samples 5 -Out memory-record.json
+        run: python benchmarks/run.py memory --time --samples 5 --go go --out "${{ runner.temp }}/bench"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: memory-record
-          path: memory-record.json
+          path: ${{ runner.temp }}/bench/
           if-no-files-found: warn
 
   agent-rehearsal:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -28,6 +29,8 @@ import check
 ROOT = check.ROOT
 PY = sys.executable
 DEFAULT_OUT = Path.home() / "wizzy-nightly"
+BENCH_OUT = Path.home() / "wizzy-bench"
+SUITES = ("runtime", "memory", "compiler")
 
 Command = tuple[str, ...]
 
@@ -165,6 +168,7 @@ NIGHT: dict[str, tuple[Command, ...]] = {
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
+    "bench": tuple((PY, "benchmarks/run.py", suite, "--time", "--out", str(BENCH_OUT)) for suite in SUITES),
 }
 
 RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -180,6 +184,7 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
+RAN = re.compile(r"^running (\d+) tests?$", re.MULTILINE)
 FAILURE_LINE = re.compile(r"panicked|FAILED|^failures:|^error|^test result: FAILED|timed out|AddressSanitizer|Undefined Behavior")
 
 
@@ -221,6 +226,51 @@ def deep_checks(paths: list[str]) -> dict[str, list[str]]:
     return {name: sorted(set(reasons[name])) for name in DEEP if name in reasons}
 
 
+def runs_tests(step: check.Step) -> bool:
+    return isinstance(step, tuple) and "cargo" in step and "test" in step
+
+
+def tests_ran(output: str) -> int:
+    return sum(int(count) for count in RAN.findall(output))
+
+
+def run_step(step: check.Step) -> int:
+    """A cargo test step that ran no test fails: a check that selects nothing has checked nothing."""
+    if not runs_tests(step):
+        return check.run_step(step, ROOT)
+    resolved = shutil.which(step[0]) or step[0]
+    child = subprocess.Popen(
+        [resolved, *step[1:]], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+    )
+    seen = []
+    for line in child.stdout:
+        print(line, end="", flush=True)
+        seen.append(line)
+    code = child.wait()
+    if code == 0 and tests_ran("".join(seen)) == 0:
+        print("ran no test", file=sys.stderr)
+        return 1
+    return code
+
+
+def execute(label: str, plan: tuple[check.Step, ...]) -> int:
+    failed = 0
+    for step in plan:
+        print(f"$ {check.shown(step)}", flush=True)
+        try:
+            code = run_step(step)
+        except KeyboardInterrupt:
+            print(f"{label}: interrupted", file=sys.stderr)
+            return 130
+        if code != 0:
+            failed += 1
+            print(f"{label}: failed ({code}): {check.shown(step)}", file=sys.stderr)
+    if failed:
+        return 1
+    print(f"{label}: pass ({len(plan)} checks)")
+    return 0
+
+
 def changed(args: argparse.Namespace) -> int:
     paths = args.paths or changed_paths(args.since)
     needed = deep_checks(paths)
@@ -233,7 +283,7 @@ def changed(args: argparse.Namespace) -> int:
         for step in plan:
             print(check.shown(step))
         return 0
-    return check.execute("changed", plan, ROOT, keep_going=True)
+    return execute("changed", plan)
 
 
 def land(args: argparse.Namespace) -> int:
@@ -241,7 +291,7 @@ def land(args: argparse.Namespace) -> int:
         for step in LAND:
             print(check.shown(step))
         return 0
-    return check.execute("land", LAND, ROOT, keep_going=True)
+    return execute("land", LAND)
 
 
 def version(argv: Command) -> str:
@@ -289,7 +339,13 @@ def retained(job: str) -> list[Path]:
     return [path for pattern in patterns for path in sorted((ROOT / source).glob(pattern)) if path.is_file()]
 
 
-def retain(job: str, out: Path) -> None:
+def retain(job: str, out: Path, revision: str) -> None:
+    if job == "bench":
+        for suite in SUITES:
+            record = BENCH_OUT / revision / f"{suite}.json"
+            if record.is_file():
+                (out / "bench").mkdir(exist_ok=True)
+                shutil.copyfile(record, out / "bench" / record.name)
     if job not in RETAIN:
         return
     base = ROOT / RETAIN[job][0]
@@ -309,15 +365,36 @@ def write_manifest(out: Path, manifest: dict) -> None:
         file.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
 
 
-def previous_night(out_base: Path, label: str) -> dict | None:
+def previous_night(out_base: Path, label: str) -> Path | None:
     nights = []
     for path in out_base.glob("*/manifest.json"):
         if path.parent.name == label:
             continue
         manifest = json.loads(path.read_text(encoding="utf-8"))
         if manifest.get("kind") == "night" and "finished" in manifest:
-            nights.append(manifest)
-    return max(nights, key=lambda manifest: manifest["finished"], default=None)
+            nights.append((manifest["finished"], path.parent))
+    return max(nights, default=(None, None))[1]
+
+
+def bench_table(out: Path, previous: Path | None) -> list[str]:
+    if previous is None or not (out / "bench").is_dir():
+        return []
+    spec = importlib.util.spec_from_file_location("bench_run", ROOT / "benchmarks" / "run.py")
+    bench = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bench)
+    rows = []
+    for record in sorted((out / "bench").glob("*.json")):
+        before = previous / "bench" / record.name
+        if not before.is_file():
+            continue
+        lines, flagged = bench.changes(json.loads(before.read_text(encoding="utf-8")), json.loads(record.read_text(encoding="utf-8")))
+        rows.append(f"{record.stem}: {flagged} counter(s) moved more than {bench.FLAG:.1%}")
+        rows += [line for line in lines if "flag" in line or " new " in line or " gone " in line]
+    if not rows:
+        return []
+    return ["", "## Benchmarks against the previous night", "", "| row | measure | before | after | change |", "| --- | --- | ---: | ---: | --- |"] + [
+        row if row.startswith("|") else f"| {row} | | | | |" for row in rows
+    ]
 
 
 def failure_lines(log: Path, limit: int = 20) -> list[str]:
@@ -340,7 +417,8 @@ def fuzz_table(out: Path) -> list[str]:
     return rows
 
 
-def write_findings(out: Path, manifest: dict, previous: dict | None) -> None:
+def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None:
+    previous = json.loads((previous_dir / "manifest.json").read_text(encoding="utf-8")) if previous_dir else None
     before = {job["name"]: job["status"] for job in previous["jobs"]} if previous else {}
     lines = [f"# Night {manifest['revision'][:12]}: {manifest['status']}", ""]
     lines.append(f"{manifest['host']}, {manifest['started']} to {manifest['finished']}.")
@@ -351,6 +429,7 @@ def write_findings(out: Path, manifest: dict, previous: dict | None) -> None:
         minutes = sum(command["seconds"] for command in job["commands"]) / 60
         lines.append(f"| {job['name']} | {job['status']} | {minutes:.0f} | {before.get(job['name'], '-')} |")
     lines += fuzz_table(out)
+    lines += bench_table(out, previous_dir)
     for job in manifest["jobs"]:
         for command in job["commands"]:
             if command["exit"] != 0:
@@ -408,6 +487,8 @@ def night(args: argparse.Namespace) -> int:
                 log = out / "logs" / f"{job}-{index}.log"
                 started = time.monotonic()
                 result = run_command(argv, log, args.timeout_hours * 3600)
+                if result == 0 and runs_tests(argv) and tests_ran(log.read_text(encoding="utf-8", errors="replace")) == 0:
+                    result = "ran no test"
                 record["commands"].append(
                     {
                         "argv": list(argv),
@@ -420,7 +501,7 @@ def night(args: argparse.Namespace) -> int:
                     record["status"] = "fail"
                     status = "fail"
                     break
-            retain(job, out)
+            retain(job, out, revision)
             print(f"night: {job} {record['status']}", flush=True)
         if git("rev-parse", "HEAD") != revision or git("status", "--porcelain"):
             status = "unstable"

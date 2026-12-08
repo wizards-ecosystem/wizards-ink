@@ -14,7 +14,7 @@ mod native {
     use wizc::runtime::ProductionDriver;
     use wizc::vm;
 
-    const USAGE: &str = "usage: runtime_bench vm <main.wzi> [<module.wzi>...] [--library name=path]... [--warmups N] [--samples N]\n       runtime_bench count|count-native <main.wzi> [<module.wzi>...] [--library name=path]...\n       runtime_bench rust <workload> [--warmups N] [--samples N]";
+    const USAGE: &str = "usage: runtime_bench vm <main.wzi> [<module.wzi>...] [--library name=path]... [--warmups N] [--samples N]\n       runtime_bench count|count-native <main.wzi> [<module.wzi>...]|<project> [--library name=path]... [-- <argument>...]\n       runtime_bench rust <workload> [--warmups N] [--samples N]";
 
     #[derive(serde::Serialize)]
     struct Setup {
@@ -40,6 +40,7 @@ mod native {
     struct Options {
         positional: Vec<String>,
         libraries: Vec<(String, PathBuf)>,
+        arguments: Vec<String>,
         warmups: usize,
         samples: usize,
     }
@@ -63,6 +64,7 @@ mod native {
         let mut options = Options {
             positional: Vec::new(),
             libraries: Vec::new(),
+            arguments: Vec::new(),
             warmups: 2,
             samples: 7,
         };
@@ -86,6 +88,7 @@ mod native {
                         .libraries
                         .push((name.to_string(), PathBuf::from(path)));
                 }
+                "--" => options.arguments.extend(args.by_ref()),
                 _ => options.positional.push(arg),
             }
         }
@@ -99,6 +102,7 @@ mod native {
     struct Counted {
         workload: String,
         output: String,
+        image_bytes: usize,
         counters: wizc::memory::RuntimeCounters,
     }
 
@@ -117,23 +121,27 @@ mod native {
             }
         }
         let sources = sources(&options.libraries)?;
-        let compiled = if native {
-            let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
-            let lowered = wizc::native::compile(&program)?;
-            Some((program, lowered))
+        let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
+        let image_bytes = vm::image::encode(&program)
+            .map_err(|error| error.to_string())?
+            .len();
+        let lowered = if native {
+            Some(wizc::native::compile(&program)?)
         } else {
             None
         };
-        let tier = compiled
-            .as_ref()
-            .map(|(program, native)| vm::NativeTier { program, native });
+        let tier = lowered.as_ref().map(|native| vm::NativeTier {
+            program: &program,
+            native,
+        });
         wizc::memory::reset_runtime_counters();
-        let output = run_vm(&checked, &units, sources.as_ref(), tier);
+        let output = run_vm(&checked, &units, sources.as_ref(), tier, options);
         let counters = wizc::memory::runtime_counters();
         wizc::memory::stop_runtime_counters();
         Ok(Counted {
             workload: options.positional[0].clone(),
             output: output?,
+            image_bytes,
             counters,
         })
     }
@@ -143,6 +151,7 @@ mod native {
         units: &[ModuleUnit<'_>],
         sources: Option<&Sources>,
         tier: Option<vm::NativeTier<'_>>,
+        options: &Options,
     ) -> Result<String, String> {
         let mut launch = Launch::unflagged(checked);
         if let Some(sources) = sources {
@@ -150,7 +159,10 @@ mod native {
         }
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
-        let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr);
+        let arguments = std::iter::once(options.positional[0].clone())
+            .chain(options.arguments.iter().cloned())
+            .collect();
+        let mut driver = ProductionDriver::new(arguments, 7, &mut stdout, &mut stderr);
         let outcome = vm::run_main_on(
             checked,
             units,
@@ -171,6 +183,16 @@ mod native {
 
     fn checked_workload(options: &Options) -> Result<Workload, String> {
         let started = Instant::now();
+        let root = Path::new(&options.positional[0]);
+        if root.is_dir() {
+            let (modules, entry) =
+                project::load_project(root).map_err(|error| error.to_string())?;
+            let parse_ns = nanos(started);
+            let started = Instant::now();
+            let checked =
+                project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
+            return Ok((modules, checked, (parse_ns, nanos(started))));
+        }
         let mut modules = Vec::new();
         for (index, file) in options.positional.iter().enumerate() {
             let source =
@@ -224,7 +246,7 @@ mod native {
         let compile_ns = nanos(started);
 
         let sources = sources(&options.libraries)?;
-        let run = || run_vm(&checked, &units, sources.as_ref(), None);
+        let run = || run_vm(&checked, &units, sources.as_ref(), None, options);
         let mut report = measure("wizzy-vm", &options.positional[0], options, run)?;
         report.setup = Some(Setup {
             parse: parse_ns,

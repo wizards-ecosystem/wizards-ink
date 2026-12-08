@@ -23,35 +23,10 @@ list/map churn. Every pair must print the same checksum. `cow_clones`, balanced
 allocation/free totals, deferred queue peaks and drain batches are evidence from the
 untimed run.
 
-Run under PowerShell 7 on Windows or Linux, with Go on `PATH` or named by `-GoExe`, or name a
-portable compiler directly:
-
-```powershell
-./benchmarks/memory/run.ps1 -Samples 3
-./benchmarks/memory/run.ps1 -GoExe C:/toolchains/go/bin/go.exe -Out result.json
-./benchmarks/memory/run.ps1 -Samples 5 -Out result.json
-```
-
-When a Go compiler is unavailable, an existing reference executable may be used only when
-its identity and toolchain are explicit:
-
-```powershell
-./benchmarks/memory/run.ps1 -PrebuiltGoRunner C:/artifacts/go-reference.exe `
-    -PrebuiltGoSha256 <expected-sha256> `
-    -PrebuiltGoVersion "go version go1.26.4 windows/amd64" -Out result.json
-```
-
-The script verifies the supplied SHA-256 before execution. Schema-4 output, which is what
-the runner emits, retains every raw runner response, the computed medians and ratios, toolchain
-versions, executable hashes, and the hashes of `reference.go`, this script, and every
-workload, with the commit and tree the measurement was taken
-from and whether that source was clean, because a number nobody can trace to reachable source
-is not evidence. Schema 4 removes schema 3's `gate_1_5x` and `gate_held`. Counter sets
-may grow within a schema; a removed or renamed field bumps it.
-The script exits zero at any ratio and nonzero when a pair disagrees or a run fails. Preserve the
-JSON outside the tree with any claim from it; a slow row is a result
-rather than something to normalize away. [RESULTS.md](RESULTS.md) records the current run
-and states what it does and does not establish.
+`python3 benchmarks/run.py memory --time --go <go>` runs them ([benchmarks/README.md](../README.md)):
+it counts each workload on native code, then, on a quiet host, builds the Go reference and times both,
+refusing a pair that prints different output. A slow row is a result rather than something to
+normalize away. [RESULTS.md](RESULTS.md) records the current run.
 
 Nim ARC/ORC, Swift ARC, shared-atomic stress, and the executable Wasm smoke remain separate
 rows because this Windows host has none of those toolchains and `Shared` is not in the

@@ -1,0 +1,30 @@
+# Benchmarks
+
+`benchmarks/run.py` is the one entry point. It builds the release `wzi` and the benchmark examples,
+runs a suite and writes one JSON record to `<out>/<commit>/<suite>.json`, outside the tree
+(`~/wizzy-bench` by default; a dirty tree's commit gets `-dirty`).
+
+```sh
+python3 benchmarks/run.py runtime            # counters only
+python3 benchmarks/run.py memory --time --go ~/opt/go1.27.0/bin/go
+python3 benchmarks/run.py compiler --time
+python3 benchmarks/run.py compare A.json B.json
+python3 benchmarks/run.py results RUN.json   # rewrites that suite's RESULTS.md
+```
+
+| Suite | Programs | Counters | Information (`--time`) |
+| --- | --- | --- | --- |
+| `runtime` | [Are We Fast Yet](are-we-fast-yet/README.md) and [Benchmarks Game](benchmarks-game/README.md) programs at their verified size, each checked against its `.stdout`, and the [runtime workloads](runtime/README.md) | On the VM: instructions dispatched, allocations, retains, releases, copy-on-write clones, image bytes | VM time beside the Rust baseline where one exists (their checksums must agree), peak RSS |
+| `memory` | The [memory-engine workloads](memory/README.md) | The same, on native code | Native time beside the [Go reference](memory/reference.go), which must print the same output |
+| `compiler` | The Wizzy compiler (`compiler/`) checking its own project and typing the bodies of every example; stage 0 opening the generated [scale](scale/README.md) projects | The Wizzy compiler's VM counters; stage 0's work and storage units for a cold open; `perf stat` user instructions for `wzi check compiler` when `perf` can count them, otherwise the record says why it could not | Cold open and the editor operations at `--lines` (100,000 by default) |
+
+Counters do not depend on the machine or its load, so they are the regression signal: `compare`
+flags any that moved by more than half a percent. A program whose result depends on host network
+timing (`http`, `crawl`) is timed but not counted. Wall time, peak RSS and binary size are information
+([ADR-0176](../docs/decisions/0176-performance-numbers-are-information-not-doors.md)): `--time` measures
+them only when the one-minute load average is under 0.3, otherwise the record says it skipped them,
+and a published number comes from the quiet-host procedure of
+[ADR-0171](../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md). Times are
+reported as the median and range of `--samples` runs in each of `--processes` processes; `compare`
+shows `~` where the two ranges overlap. A `RESULTS.md` is generated from a named run and is never
+edited by hand.

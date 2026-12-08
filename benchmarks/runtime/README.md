@@ -33,59 +33,23 @@ order, so the order is deterministic) and adds the body bytes, and the program r
 reached all 120 pages.
 
 Latency is the `http` workload's per-request wall time from `std.time`'s monotonic clock around each
-`http.get`, printed as `latency min_ms=.. median_ms=.. p99_ms=..`. The runner keeps `latency` lines out
-of the checksum comparison (they differ by run) and records one object per sample under
-`rows[].vm.latency_ms`. The clock reads whole milliseconds, so a loopback request that takes less than a
+`http.get`, printed as `latency min_ms=.. median_ms=.. p99_ms=..`. `run.py` keeps the `latency` lines
+of every sample under `rows[].time.vm.latency`. The clock reads whole milliseconds, so a loopback request that takes less than a
 millisecond reads 0 and the figures are coarse; a microsecond figure needs a finer clock than `std.time`
 has.
 
 Startup is `wzi run examples/v0.1/hello.wzi` by wall clock. Binary size is the release `wzi` and
-`runtime_bench`. Peak RSS is the process's `ru_maxrss` after the samples, with the figure before the
+`runtime_bench` in every record. Peak RSS is the process's `ru_maxrss` after the samples, with the figure before the
 samples beside it, so the cost of parsing, checking and compiling is visible.
-
-## Discipline
-
-- Warm-ups are run and discarded (`--warmups`, default 2), then `--samples` timed runs (default 7).
-- Every workload prints `checksum N` and the VM and Rust checksums must be equal; `run.py` exits
-  nonzero on a disagreement and marks the row.
-- Each row is measured in at least two separate processes, alternating which implementation goes
-  first. The noise floor is the relative difference between those processes' medians, reported per row
-  and as the largest over the record. A difference between two numbers smaller than the noise floor is
-  not a difference.
-- A row where Wizzy loses is published with its cause, never dropped or normalised. The VM is the
-  product column. A VM sample is one `wzi run` launch minus parse and check: it includes compiling the
-  program to bytecode (`setup.compile`, in nanoseconds in the record), and the Rust sample has no such step.
-- The record holds host, load average at start and end of every row, revision and whether the tree was
-  clean, toolchain, parameters and the hashes of both binaries. A record taken while the machine is busy
-  says so; its numbers are noisy and are compared only within that record.
-- Raw records are retained outside the tree on the evidence tag of the declaration that cites them.
-  `run.py` refuses an output path inside the repository. Nothing here is a test and nothing asserts a
-  timing.
-
-## Not measured yet
-
-- `http` and `crawl` are written and wired but no record includes them yet.
-- Actors wait on M6.
-- macOS: unexecuted. Windows: the `zstd_binding` row is skipped, because the native binding fixtures
-  build on Linux only, and peak RSS is empty.
 
 ## Run
 
-On the machine to be recorded:
+`python3 benchmarks/run.py runtime [--time] [--only <workload>]` runs these with the rest of the runtime
+suite ([benchmarks/README.md](../README.md)). A row where Wizzy loses is published with its cause. A VM
+sample is one run minus parse and check: it includes compiling the program to bytecode, and the Rust
+sample has no such step. `zstd_binding` builds `libzstd` from the vendored sources in
+`crates/wizc/tests/fixtures/native/zstd` with `cc`, on Linux only. Actors wait on M6.
 
-```sh
-cargo build --release -p wzi
-cargo build --release -p wizc --example runtime_bench
-python3 benchmarks/runtime/run.py --out /path/outside/the/tree/record.json
-```
-
-`--only <workload>` repeats a subset, and `--samples`, `--warmups` and `--processes` change the run.
-`zstd_binding` builds `libzstd` from the vendored sources in
-`crates/wizc/tests/fixtures/native/zstd` with `cc`.
-
-## Counts
-
-`runtime_bench count <main.wzi> [<module.wzi>...]` runs a program once on the VM and prints its
-output with the runtime counters: allocations, retains and releases, and the instructions the VM
-dispatched, in total and by kind. Counts do not depend on the machine or its load, so they compare
-across hosts and revisions where times cannot.
+`runtime_bench count <main.wzi> [<module.wzi>...]|<project> [-- <argument>...]` runs one program once
+on the VM and prints its output, its image size and the runtime counters, the instructions dispatched
+in total and by kind among them.

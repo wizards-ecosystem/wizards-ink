@@ -46,7 +46,6 @@ struct Options {
     shape: Shape,
     repeats: usize,
     clients: usize,
-    input_checkpoint: bool,
 }
 
 #[derive(Default)]
@@ -112,49 +111,11 @@ fn main() {
     println!("{}", serde_json::to_string(&run(&options)).unwrap());
 }
 
-fn input_checkpoint(
-    project: &Project,
-    options: &Options,
-    output: &mut impl std::io::Write,
-    input: &mut impl std::io::Read,
-) -> std::io::Result<()> {
-    let descriptor = json!([
-        "wizzy-scale-input-ready",
-        1,
-        project.root,
-        options.shape.name(),
-        options.lines,
-        project.sources.modules,
-        project.sources.lines,
-        project.sources.bytes
-    ]);
-    serde_json::to_writer(&mut *output, &descriptor).map_err(std::io::Error::other)?;
-    output.write_all(b"\n")?;
-    output.flush()?;
-    let mut acknowledgment = [0; 7];
-    let mut count = 0;
-    while count < acknowledgment.len() {
-        let read = input.read(&mut acknowledgment[count..])?;
-        if read == 0 {
-            break;
-        }
-        count += read;
-    }
-    if &acknowledgment[..count] != b"start\n" {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "input checkpoint requires exactly start followed by LF and EOF",
-        ));
-    }
-    Ok(())
-}
-
 fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, String> {
     let mut lines = 10_000;
     let mut shape = "regular".to_string();
     let mut repeats = 8;
     let mut clients = 4;
-    let mut input_checkpoint = false;
     let mut args = arguments.into_iter().peekable();
     let mut seen = std::collections::HashSet::new();
     if args.peek().is_some_and(|arg| !arg.starts_with('-')) {
@@ -168,16 +129,12 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
     while let Some(name) = args.next() {
         if !matches!(
             name.as_str(),
-            "--lines" | "--shape" | "--repeats" | "--clients" | "--input-checkpoint"
+            "--lines" | "--shape" | "--repeats" | "--clients"
         ) {
             return Err(format!("unknown option {name}"));
         }
         if !seen.insert(name.clone()) {
             return Err(format!("duplicate option {name}"));
-        }
-        if name == "--input-checkpoint" {
-            input_checkpoint = true;
-            continue;
         }
         let value = args
             .next()
@@ -199,7 +156,6 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
         shape,
         repeats,
         clients,
-        input_checkpoint,
     })
 }
 
@@ -209,7 +165,7 @@ fn run(options: &Options) -> Value {
         Err(error) => return json!({"status":"harness-io-error","message":error.to_string()}),
     };
     let report = measure_project(&project, options);
-    retire_project(&project, options);
+    retire_project(&project);
     report
 }
 
@@ -229,26 +185,6 @@ fn write_project(options: &Options) -> std::io::Result<Project> {
 }
 
 fn measure_project(project: &Project, options: &Options) -> Value {
-    if options.input_checkpoint
-        && let Err(error) = input_checkpoint(
-            project,
-            options,
-            &mut std::io::stderr(),
-            &mut std::io::stdin(),
-        )
-    {
-        return json!({
-            "schema": 2,
-            "shape": options.shape.name(),
-            "target_lines": options.lines,
-            "root": project.root,
-            "modules": project.sources.modules,
-            "lines": project.sources.lines,
-            "source_bytes": project.sources.bytes,
-            "status": "input-checkpoint-refused",
-            "message": error.to_string(),
-        });
-    }
     let request = new_request();
     let (opened, cold_ns) = timed_published(&request, || {
         Session::open_project_with_request(&request, &project.root)
@@ -291,11 +227,8 @@ fn measure_project(project: &Project, options: &Options) -> Value {
     report
 }
 
-// A coordinator snapshots the input after the exit, so under a checkpoint the project is its to remove.
-fn retire_project(project: &Project, options: &Options) {
-    if !options.input_checkpoint
-        && let Err(error) = std::fs::remove_dir_all(&project.root)
-    {
+fn retire_project(project: &Project) {
+    if let Err(error) = std::fs::remove_dir_all(&project.root) {
         eprintln!("cannot remove {}: {error}", project.root.display());
     }
 }

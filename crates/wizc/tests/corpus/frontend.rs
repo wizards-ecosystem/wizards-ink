@@ -314,6 +314,7 @@ fn declarations_agree(sample: usize, stage: Stage) {
         .into_iter()
         .filter(|root| selected(&label_of(root)))
         .collect();
+    require_selection(inputs.len() + roots.len());
     for root in roots.iter().step_by(sample) {
         let label = label_of(root);
         let mut read = 0;

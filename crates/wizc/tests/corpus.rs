@@ -453,6 +453,13 @@ fn selected(label: &str) -> bool {
     std::env::var("WIZZY_CASES").map_or(true, |wanted| label.contains(&wanted))
 }
 
+/// A `WIZZY_CASES` that selects nothing is a mistaken filter, never a pass.
+fn require_selection(count: usize) {
+    if let Ok(wanted) = std::env::var("WIZZY_CASES") {
+        assert!(count > 0, "WIZZY_CASES={wanted} selects no case");
+    }
+}
+
 fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for dir in ["v0.1", "v0.2", "v0.3", "site"] {
@@ -1507,6 +1514,7 @@ fn every_program_behaves_as_recorded() {
         .into_iter()
         .filter(|case| selected(&case.label))
         .collect();
+    require_selection(cases.len());
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let exercised = Mutex::new(BTreeSet::new());

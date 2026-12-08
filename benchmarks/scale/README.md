@@ -43,9 +43,8 @@ public `Session` API. Four shapes keep their outcomes separate:
 | `irregular` | The regular declarations plus uneven, wide imports of earlier libraries and mutually recursive function pairs. Module imports remain acyclic; recursion belongs to definitions inside the admitted module graph. |
 | `holes` | The regular declarations plus one typed `???` function per library. These are checked and queried; guest code never executes. |
 
-The record includes actual source lines, bytes and file count. A direct example run removes
-its scratch project when it exits; under `--input-checkpoint` the project stays for the
-coordinator to hash. The generated edit changes the
+The record includes actual source lines, bytes and file count. The example removes
+its scratch project when it exits. The generated edit changes the
 first numeric literal in `step0` from `0` to `1`; this is a one-token implementation
 change with an unchanged signature. The historical runner inserted `+ 0` at the same
 site.
@@ -129,56 +128,16 @@ type and candidates; the known rename target must return actual edits.
 
 ## Running
 
-```powershell
-./benchmarks/scale/run.ps1
-./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-qualified.json
-pwsh ./benchmarks/scale/run.ps1 -Lines 10000,100000 -Out C:/scratch/scale-record.json
-./benchmarks/scale/run.ps1 -Lines 1000 -Shapes regular,irregular,holes -Repeats 2 -Clients 2 -Out C:/scratch/scale-smoke.json
-```
-
-The runner builds release with three jobs by default, runs each requested generated
-size for each shape. `-TargetDir`, `-Jobs`,
-`-TimeoutSeconds`, `-Repeats` and `-Clients` are validated and consumed; unsupported
-options are rejected. The Rust example also accepts a historical positional line count
-or `--lines`, plus `--shape`, `--repeats`, `--clients` and the flag
-`--input-checkpoint`. Repeats must be
-1 to 1000 and clients 1 to 64.
-
-Every record retains the command, release binary hash, compiler-input hashes before and
-after, commit, dirty state, declared profile, accounting version, toolchain, host and
-raw stdout/stderr hashes. The runner refuses to overwrite a retained report or its
-artifact directory. It preserves timeout and process-failure records. A 20 ms process
-poll records both the operating system's reported peak working set and the largest
-observed current working set; the measurement covers the whole compiler/session/client
-process, and polling can miss a short-lived peak. This is resident memory, separate from
-the compiler's cumulative logical-storage allowance.
-
-The PowerShell runner always enables `--input-checkpoint`. After generating every input
-and computing its totals, the child flushes one readiness tuple to stderr and waits for
-the exact `start` acknowledgment followed by LF and stdin EOF. It creates no compiler
-request and starts no cold-open timer before accepting that acknowledgment. The tuple
-has eight fields in order: `wizzy-scale-input-ready`, version `1`, absolute input root,
-shape, requested lines, actual modules, actual lines and actual source bytes.
-
-The coordinator retains raw stdout and stderr through one reader per pipe. A separate
-worker inventories every input file, retains a copy, verifies its digest and writes the
-before manifest before acknowledgment. Another snapshot must match the exact path,
-length and SHA-256 set afterward; both snapshots and the final report must agree with
-the readiness totals. Missing, extra or changed inputs, duplicate descriptors, malformed
-acknowledgments, I/O failures, worker failures and cleanup failures refuse qualification.
-Partial artifacts remain available after refusal. An independent sampler keeps the
-20 ms memory observations and one launch deadline active through generation, input
-capture, acknowledgment and measurement; worker and pipe cleanup have bounded waits.
-
-Input hashing warms the operating system's file cache before the cold-open measurement.
-The compiler session is still newly opened. Matching snapshots establish input identity
-at the two observed endpoints; they do not prove that no transient disk mutation happened
-between them. The compiler's ordinary source validation remains in force. A direct
-example run without `--input-checkpoint` supplies no before-measurement input binding.
+`python3 benchmarks/run.py compiler` opens each shape at 10,000 lines once for stage 0's work and
+storage counters; with `--time` on a quiet host it opens each at `--lines` (100,000 by default) with
+eight repeated edits and four clients and keeps the whole report ([benchmarks/README.md](../README.md)).
+The Rust example takes a line count or `--lines`, plus `--shape`, `--repeats` (1 to 1000) and
+`--clients` (1 to 64), writes its scratch project under the system temporary directory and removes it
+when it exits.
 
 ## Qualification limits
 
-The runner does not establish a quiet host. Bounded smoke runs while other work compiles
+The example does not establish a quiet host. Bounded smoke runs while other work compiles
 validate the measurement path; their timings do not establish a regression or a comparison
 with Tier A. The coordinator retains separate pre-change and final integrated release
 artifacts and schedules qualification on a quiet host. Raw samples from one machine do

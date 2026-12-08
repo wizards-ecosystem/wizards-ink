@@ -91,3 +91,5 @@ rule keeps the bar where the owner set it instead of letting a slower host lower
 
 The laptop is replaced or its toolchain unpinned, or Tier B at 1M lines needs more memory
 than it has, in which case the next reference machine is named the same way.
+
+**Amended 2026-12-07 (owner).** `benchmarks/run.py` replaces the two `run.ps1` scripts. Its counters are the regression signal on any host. Its `--time` measures only while the one-minute load average is under 0.3, and otherwise records that it skipped. Waiting for a quiet laptop and the three minutes' settle stay the operator's part of this procedure.
