@@ -269,14 +269,19 @@ impl SimulationWorld {
     }
 
     fn populate(&self, driver: &mut SimulationDriver) {
+        let rooted = |path: &String| SimulationDriver::rooted(path);
         driver.files = self
             .files
             .iter()
-            .map(|(path, text)| (path.clone(), text.as_bytes().to_vec()))
+            .map(|(path, text)| (rooted(path), text.as_bytes().to_vec()))
             .collect();
-        driver.directories.clone_from(&self.directories);
-        driver.links.clone_from(&self.links);
-        driver.roots.clone_from(&self.roots);
+        driver.directories = self.directories.iter().map(rooted).collect();
+        driver.links = self
+            .links
+            .iter()
+            .map(|(path, target)| (rooted(path), target.clone()))
+            .collect();
+        driver.roots = self.roots.iter().map(rooted).collect();
         driver.stdin = self
             .stdin
             .iter()
@@ -348,11 +353,15 @@ impl<'text> PathView<'text> {
     }
 
     fn bytes(self) -> impl Iterator<Item = u8> + 'text {
-        self.text.as_bytes()[..self.length].iter().map(
-            |byte| {
-                if *byte == b'\\' { b'/' } else { *byte }
-            },
-        )
+        let relative = !self.text.starts_with(['/', '\\']);
+        relative
+            .then_some(b'/')
+            .into_iter()
+            .chain(
+                self.text.as_bytes()[..self.length]
+                    .iter()
+                    .map(|byte| if *byte == b'\\' { b'/' } else { *byte }),
+            )
     }
 
     fn equals(self, other: Self) -> bool {

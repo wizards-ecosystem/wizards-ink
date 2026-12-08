@@ -526,7 +526,7 @@ incomplete case's reasons and any replay divergence. `--simulation <path>` suppl
 matrix's initial JSON
 world; it does not configure the ordinary run. Its supported fields are `files`,
 `directories`, `links`, `roots`, `stdin`, `env`, `args`, `processes`, `nowMs`, and `signals`. Unknown or duplicate fields are
-refused. `--matrix-steps-per-phase N` sets separate ordinary-execution and
+refused. Its working directory is `/`, so `data/a` and `/data/a` name one file. `--matrix-steps-per-phase N` sets separate ordinary-execution and
 shielded-cleanup quotas from 1 through 100,000,000; the default is 1,000,000 for each
 phase.
 

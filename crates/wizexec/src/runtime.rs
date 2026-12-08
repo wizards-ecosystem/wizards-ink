@@ -759,6 +759,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
 pub struct SimulationDriver {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// Keyed by `rooted` paths, as are `directories`, `links`, `others` and `roots`.
     pub files: BTreeMap<String, Vec<u8>>,
     pub directories: BTreeSet<String>,
     pub links: BTreeMap<String, String>,
@@ -1181,6 +1182,21 @@ impl SimulationDriver {
         Ok(names.into_iter().collect())
     }
 
+    /// The key a path names in the simulated filesystem, whose working directory is `/`.
+    pub fn rooted(path: &str) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        for part in path.split(['/', '\\']) {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                part => parts.push(part),
+            }
+        }
+        format!("/{}", parts.join("/"))
+    }
+
     fn normalized_path(path: &HostPath) -> io::Result<String> {
         let normalized = path.to_str()?.replace('\\', "/");
         let trimmed = normalized.trim_end_matches('/');
@@ -1357,7 +1373,7 @@ impl RuntimeDriver for SimulationDriver {
         let request = HostRequest::ReadText { path: path.clone() };
         let operation = request.operation();
         let result = self
-            .read_file(&operation, request, &path)
+            .read_file(&operation, request, &Self::rooted(&path))
             .and_then(|bytes| {
                 String::from_utf8(bytes).map_err(|_| {
                     io::Error::new(
@@ -1376,7 +1392,7 @@ impl RuntimeDriver for SimulationDriver {
             text: text.to_string(),
         };
         let operation = request.operation();
-        let result = self.write_file(&operation, request, path, text.as_bytes());
+        let result = self.write_file(&operation, request, Self::rooted(&path), text.as_bytes());
         self.finish_host(&operation, result)
     }
 
@@ -1384,7 +1400,7 @@ impl RuntimeDriver for SimulationDriver {
         let path = Self::normalized_path(path)?;
         let request = HostRequest::ReadBytes { path: path.clone() };
         let operation = request.operation();
-        let result = self.read_file(&operation, request, &path);
+        let result = self.read_file(&operation, request, &Self::rooted(&path));
         self.host_result(&result);
         self.event(format!("{operation}=>{}", bytes_result(&result)));
         result
@@ -1397,14 +1413,15 @@ impl RuntimeDriver for SimulationDriver {
             bytes: bytes.to_vec(),
         };
         let operation = request.operation();
-        let result = self.write_file(&operation, request, path, bytes);
+        let result = self.write_file(&operation, request, Self::rooted(&path), bytes);
         self.finish_host(&operation, result)
     }
 
     fn fs_exists(&mut self, path: &HostPath) -> bool {
         let (shown, exists) = match Self::normalized_path(path) {
             Ok(path) => {
-                let exists = self.files.contains_key(&path) || self.is_directory(&path);
+                let key = Self::rooted(&path);
+                let exists = self.files.contains_key(&key) || self.is_directory(&key);
                 (path, exists)
             }
             Err(_) => (path.to_string(), false),
@@ -1419,7 +1436,7 @@ impl RuntimeDriver for SimulationDriver {
         let operation = request.operation();
         let result = match self.record_host_request(&operation, request) {
             Some(error) => Err(error),
-            None => self.list_directory(&path),
+            None => self.list_directory(&Self::rooted(&path)),
         };
         self.finish_host(&operation, result)
     }

@@ -816,8 +816,16 @@ enum Engine<'program> {
 fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
     driver.roots.insert("/".to_string());
     driver.args.clone_from(&case.args);
-    driver.files.clone_from(&case.files);
-    driver.directories.clone_from(&case.directories);
+    driver.files = case
+        .files
+        .iter()
+        .map(|(path, bytes)| (SimulationDriver::rooted(path), bytes.clone()))
+        .collect();
+    driver.directories = case
+        .directories
+        .iter()
+        .map(|path| SimulationDriver::rooted(path))
+        .collect();
     driver.stdin = case.stdin.iter().copied().collect();
     driver.scripts.clone_from(&case.world.processes);
     driver.network.clone_from(&case.world.network);

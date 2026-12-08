@@ -26,8 +26,8 @@ const REQUESTS: [(&str, &str, &str); 3] = [
 fn violations(facts: &CaseFacts) -> Vec<String> {
     let mut found = Vec::new();
     for (id, key, body) in REQUESTS {
-        let release = facts.files.contains_key(&format!("releases/{id}"));
-        let artifact = facts.files.get(&format!("artifacts/{key}"));
+        let release = facts.files.contains_key(&format!("/releases/{id}"));
+        let artifact = facts.files.get(&format!("/artifacts/{key}"));
         if release && artifact.map(String::as_str) != Some(body) {
             found.push(format!("{id} released without its verified artifact"));
         }
@@ -126,7 +126,7 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
                 .count(),
             1
         );
-        assert_eq!(baseline.files[&format!("artifacts/{key}")], body);
+        assert_eq!(baseline.files[&format!("/artifacts/{key}")], body);
     }
     assert_eq!(report.cases.len(), baseline.host_occurrences.len());
 
@@ -158,7 +158,7 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
                 assert!(facts.stdout.contains(&format!(
                     "result {id} faulted: write to standard output failed"
                 )));
-                assert!(!facts.files.contains_key(&format!("releases/{id}")));
+                assert!(!facts.files.contains_key(&format!("/releases/{id}")));
                 for (other, key, _) in REQUESTS.iter().filter(|(other, _, _)| *other != id) {
                     assert!(
                         facts
@@ -166,7 +166,7 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
                             .contains(&format!("result {other} published\n")),
                         "{target:?}: {other} completes"
                     );
-                    assert!(facts.files.contains_key(&format!("artifacts/{key}")));
+                    assert!(facts.files.contains_key(&format!("/artifacts/{key}")));
                 }
                 contained += 1;
             }

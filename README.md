@@ -57,7 +57,7 @@ fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
 ```text
 $ wzi run examples/site/audit.wzi
 stock.txt holds 5 orders
-../../README.md: Denied(the capability you hold does not include fs.read; it holds fs.read beneath its directory)
+../../README.md: Denied(the capability you hold does not include fs.read; it holds fs.read beneath its directory, which does not hold "../../README.md")
 audit closed with 2 entries
 $ wzi run examples/site/audit.wzi --allow io
 error: this program uses fs.read, which you did not allow
