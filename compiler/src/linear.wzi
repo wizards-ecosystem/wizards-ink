@@ -1,0 +1,1131 @@
+// Linearity: each body's moves walked in evaluation order, and the refusals of a linear value
+// used after its move, moved on some paths only or moved again by a loop's next turn. A branch's arms are diffs on one undo trail (`linear_moves`)
+// and a loop is walked once, its head compared with each path back to it, so the walk is linear
+// in the body. Prior art: MIR move paths and drop elaboration, where a maybe-moved place needs a
+// drop flag; Wizzy refuses such a place instead (`resource-not-consumed`), so no flag exists.
+
+import linear_moves
+import linear_moves.Arm
+import linear_moves.Moves
+import linear_moves.Status
+import report
+import report.Diagnostic
+import storage
+import storage.Places
+import storage.Step
+import token.TokenKind
+import traits
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Callee
+import typed.Capture
+import typed.Matched
+import typed.Owner
+import typed.Resolution
+import typed.Source
+import types.Type
+import types.TypeId
+import view
+import view.Syntax
+import world
+import world.Closer
+import world.Passing
+import world.World
+
+/// A module's linearity refusals, or the first construct this pass does not check yet.
+pub struct Linear {
+    diagnostics: List<Diagnostic>
+    not_yet: String?
+}
+
+/// How a place takes part: a linear value it owns, or one a `read` or an `inout` parameter lends.
+enum Hold {
+    Untracked
+    Owned
+    Lent
+    Borrowed
+}
+
+/// How an expression's value is used: moved, read where it stands, named as an `inout` place,
+/// or, for a resource's own `close`, its argument taken apart by the resource's constructor.
+enum Use {
+    Value
+    Borrow
+    Place
+    Retire
+}
+
+/// An open loop: the trail mark at its head, the first binding its exits clean, and the state on
+/// each path that leaves it or turns back.
+struct Loop {
+    head: Int
+    floor: Int
+    breaks: List<Arm>
+    continues: List<Arm>
+}
+
+struct Walk {
+    s: Syntax
+    body: typed.Body
+    found: World
+    copy: traits.Table
+    bounds: List<Int>
+    holds: Map<Int, Hold>
+    moves: Moves
+    /// The definition frame's slots as places of the checker's one place table.
+    places: Places
+    /// The tracked places in scope, in declaration order; `scopes` holds where each scope starts.
+    live: List<Int>
+    scopes: List<Int>
+    loops: List<Loop>
+    /// The places a `read` argument lends until its call returns.
+    loans: List<Int>
+    guard: Bool
+    /// The resource whose own `close` this body is: its argument, slot 0, must be taken apart.
+    closing: Int?
+    diverged: Bool
+    diagnostics: List<Diagnostic>
+    not_yet: String?
+    linear: Map<Int, Bool>
+}
+
+/// The linearity of a module's function and test bodies, typed against `found`.
+pub fn check(
+    found: World,
+    solved: traits.Solved,
+    s: Syntax,
+    module: Int,
+    bodies: List<typed.Body>,
+) -> Linear {
+    let copy = traits.table(solved, world.Trait.Copy, module)
+    var closers = Map<Int, Int>()
+    for at in 0..found.defs.len() {
+        if let Some(ClosedBy(id)) = found.defs[at].close {
+            closers[id] = at
+        }
+    }
+    var out = Linear(diagnostics: [], not_yet: None)
+    for body in bodies {
+        let (bounds, closing) = match body.owner {
+            OfFunction(id) => (found.fns[id].generics.bounds, closers[id])
+            OfTest(_) => (List<Int>(), None)
+            OfConstant(_) => continue
+        }
+        var w = Walk(
+            s,
+            body,
+            found,
+            copy,
+            bounds,
+            holds: Map<Int, Hold>(),
+            places: storage.places(),
+            moves: linear_moves.new(0),
+            live: [],
+            scopes: [],
+            loops: [],
+            loans: [],
+            guard: false,
+            closing,
+            diverged: false,
+            diagnostics: [],
+            not_yet: None,
+            linear: Map<Int, Bool>(),
+        )
+        walk_body(&w)
+        if let Some(what) = w.not_yet {
+            out.not_yet = Some(what)
+            return out
+        }
+        out.diagnostics.extend(w.diagnostics)
+    }
+    out
+}
+
+fn not_yet(w: inout Walk, what: String) {
+    if w.not_yet.is_none() {
+        w.not_yet = Some(what)
+    }
+}
+
+fn walk_body(w: inout Walk) {
+    let block = view.child(w.s, w.body.root, Block) ?? return
+    gate(&w)
+    if w.not_yet.is_some() {
+        return
+    }
+    w.scopes.push(0)
+    if let OfFunction(id) = w.body.owner {
+        parameters(&w, id)
+    }
+    expr(&w, block, Value)
+    close_scope(&w, block)
+}
+
+/// The definition's parameters, each in the slot of its position: a by-value one bound as its
+/// pattern binds, a linear `read` or `inout` one lent.
+fn parameters(w: inout Walk, id: Int) {
+    let declared = w.found.fns[id]
+    let list = view.child(w.s, w.body.root, ParamList) ?? return
+    let nodes = view.children_of(w.s, list, Param)
+    for at in 0..nodes.len() {
+        let param = declared.signature.params.get(at) ?? return
+        let pattern = view.children(w.s, nodes[at]).get(0) ?? return
+        match param.passing {
+            ByValue => {
+                if at == 0 && w.closing.is_some() && view.text(w.s, pattern) == "_" {
+                    refuse_at(
+                        &w,
+                        "resource-close-escape",
+                        pattern,
+                        "a resource's own `close` cannot ignore its argument: `_` would hand it straight back to this `close`",
+                        "name the argument and take it apart with the resource's own constructor pattern",
+                    )
+                } else {
+                    bind(&w, pattern, pattern)
+                }
+            }
+            Read =>
+                if is_linear(&w, param.ty) {
+                    declare(&w, at, Lent)
+                }
+            Passing.Inout =>
+                if is_linear(&w, param.ty) {
+                    declare(&w, at, Borrowed)
+                }
+        }
+    }
+}
+
+fn declare(w: inout Walk, slot: Int, hold: Hold) {
+    let place = storage.intern(&w.places, -1, Root(-1, slot))
+    while w.moves.status.len() <= place {
+        let _ = w.moves.add()
+    }
+    if w.holds[place].is_some() {
+        return
+    }
+    w.holds[place] = hold
+    w.live.push(place)
+    w.moves.set(place, Live)
+}
+
+/// The place of the definition frame's `slot`, once a binding declared it.
+fn place_of(w: Walk, slot: Int) -> Int? {
+    w.places.ids[(-1, Root(-1, slot))]
+}
+
+/// The argument of a resource's own `close`, the place its walk follows.
+fn argument(w: Walk) -> Int? {
+    if w.closing.is_none() {
+        return None
+    }
+    place_of(w, 0)
+}
+
+/// The linear slots `pattern` binds, each owned; a linear `_` discards its value at `site` at once.
+fn bind(w: inout Walk, pattern: NodeId, site: NodeId) {
+    var wildcards = List<Int>()
+    for index in pattern.index - w.s.tree.size[pattern.index] + 1..=pattern.index {
+        let at = index - w.body.first
+        let slot = match w.body.matched[at] {
+            Some(BindsSlot(slot)) => slot
+            _ => continue
+        }
+        let ty = w.body.types[at] ?? continue
+        let node = NodeId(index)
+        let wildcard = view.text(w.s, node) == "_"
+        if is_linear(&w, ty) {
+            declare(&w, slot, Owned)
+            if wildcard {
+                wildcards.push(place_of(w, slot) ?? continue)
+            }
+        }
+    }
+    let site_start = view.start(w.s, site)
+    let site_end = view.end(w.s, site)
+    for place in wildcards {
+        w.moves.set(place, Moved(site_start, site_end))
+    }
+}
+
+fn is_linear(w: inout Walk, ty: TypeId) -> Bool {
+    if let Some(known) = w.linear[ty.index] {
+        return known
+    }
+    let linear = !traits.holds(w.found, w.copy, ty, w.bounds)
+    w.linear[ty.index] = linear
+    linear
+}
+
+fn tracks(w: Walk, place: Int) -> Bool {
+    match w.holds[place] ?? Untracked {
+        Owned | Lent | Borrowed => true
+        _ => false
+    }
+}
+
+fn is_linear_node(w: inout Walk, node: NodeId) -> Bool {
+    match w.body.types[row(w, node)] {
+        Some(ty) => is_linear(&w, ty)
+        None => false
+    }
+}
+
+/// A closure's frame is not walked yet: its bindings and its reads of linear values wait on
+/// the walk of closure frames.
+fn gate(w: inout Walk) {
+    for at in 0..w.body.closures.len() {
+        if w.body.closures[at].is_none() {
+            continue
+        }
+        let node = w.body.first + at
+        for index in node - w.s.tree.size[node] + 1..=node {
+            let ty = w.body.types[index - w.body.first] ?? continue
+            if is_linear(&w, ty) {
+                return not_yet(&w, "a closure's frame holding a linear value")
+            }
+        }
+    }
+}
+
+fn row(w: Walk, node: NodeId) -> Int {
+    node.index - w.body.first
+}
+
+fn each(w: inout Walk, parts: List<NodeId>, usage: Use) {
+    for part in parts {
+        expr(&w, part, usage)
+    }
+}
+
+fn expr(w: inout Walk, node: NodeId, usage: Use) {
+    if let Some(made) = w.body.closures[row(w, node)] {
+        for capture in made.captures {
+            if let CapturesSlot(slot) = capture {
+                if tracks(w, place_of(w, slot) ?? -1) {
+                    not_yet(&w, "a closure capturing a linear value")
+                }
+            }
+        }
+        return
+    }
+    let parts = view.children(w.s, node)
+    let kind = view.kind(w.s, node)
+    if usage != Value && kind != NameExpr && kind != ParenExpr
+        && is_linear_node(&w, node) {
+        return not_yet(&w, "a linear temporary a scope cleans")
+    }
+    match kind {
+        ParenExpr => each(&w, parts, usage)
+        NameExpr => name(&w, node, usage)
+        StringExpr | RejectedStringExpr => {
+            for hole in parts {
+                for part in view.children(w.s, hole) {
+                    if view.is_expression(view.kind(w.s, part)) {
+                        expr(&w, part, Value)
+                    }
+                }
+            }
+        }
+        TupleExpr | ListExpr | RangeExpr | UnaryExpr | ScopeExpr | SpawnExpr =>
+            each(&w, parts, Value)
+        MapExpr => {
+            for entry in parts {
+                each(&w, view.children(w.s, entry), Value)
+            }
+        }
+        BinaryExpr => binary(&w, node, parts)
+        CallExpr => call(&w, node, parts)
+        FieldExpr => field(&w, node, parts, usage)
+        IndexExpr => {
+            if let Some(base) = parts.get(0) {
+                expr(&w, base, if usage == Place { Place } else { Borrow })
+            }
+            if let Some(index) = parts.get(1) {
+                expr(&w, index, Value)
+            }
+        }
+        IfExpr => if_expr(&w, parts)
+        MatchExpr => match_expr(&w, node, parts)
+        Block => block(&w, node)
+        ReturnStmt => {
+            each(&w, parts, Value)
+            leaving(&w, node, 0)
+            w.diverged = true
+        }
+        BreakStmt => loop_exit(&w, node, true)
+        ContinueStmt => loop_exit(&w, node, false)
+        TryExpr | SuperviseExpr => {
+            each(&w, parts, Value)
+            leaving(&w, node, 0)
+        }
+        _ => {}
+    }
+    if !w.diverged && exits(w, node) {
+        w.diverged = true
+    }
+}
+
+/// Whether `node` leaves by control flow itself: compound forms join their own paths, and a
+/// read never leaves.
+fn exits(w: Walk, node: NodeId) -> Bool {
+    match view.kind(w.s, node) {
+        NameExpr | Block | IfExpr | MatchExpr => false
+        _ => match w.body.types[row(w, node)] {
+            Some(ty) => match w.found.types.kind(ty) {
+                Never => true
+                _ => false
+            }
+            None => false
+        }
+    }
+}
+
+fn name(w: inout Walk, node: NodeId, usage: Use) {
+    let slot = match w.body.names[row(w, node)] {
+        Some(LocalSlot(slot)) => place_of(w, slot) ?? return
+        _ => return
+    }
+    if !tracks(w, slot) {
+        return
+    }
+    match usage {
+        Value => take(&w, slot, node, false)
+        Retire => take(&w, slot, node, true)
+        Borrow => read(&w, slot, node)
+        Place => {}
+    }
+}
+
+fn take(w: inout Walk, slot: Int, node: NodeId, retires: Bool) {
+    let start = view.start(w.s, node)
+    let end = view.end(w.s, node)
+    if w.loans.contains(slot) {
+        w
+            .diagnostics
+            .push(
+                report.error(
+                    "resource-borrow-conflict",
+                    start,
+                    end,
+                    "this place is read by an argument until its call returns",
+                ),
+            )
+    }
+    let hold = w.holds[slot] ?? Untracked
+    if argument(w) == Some(slot) && !retires && hold == Owned
+        && w.moves.get(slot) == Live {
+        refuse(
+            &w,
+            "resource-close-escape",
+            start,
+            end,
+            "a resource's own `close` cannot move its argument away: wherever it went, cleanup would hand it back to this `close`",
+            "take it apart with the resource's own constructor pattern in a `match` or `let`",
+        )
+        return w.moves.set(slot, Moved(start, end))
+    }
+    if hold == Borrowed {
+        return refuse(
+            &w,
+            "resource-moved-out-of-borrow",
+            start,
+            end,
+            "an `inout` linear value belongs to the caller and cannot be given away",
+            "take it by value if this function is meant to consume it",
+        )
+    }
+    if w.guard {
+        // Stage 0 leaves the refused move's temporary live to the arm's end, in its plan.
+        return not_yet(&w, "a move a guard refuses, whose temporary the arm cleans")
+    }
+    if hold == Lent {
+        return refuse(
+            &w,
+            "read-param-moved",
+            start,
+            end,
+            "a `read` parameter belongs to the caller and cannot be given away",
+            "pass it on to another `read` parameter, or take it by value if this function is meant to consume it",
+        )
+    }
+    moved_use(&w, slot, start, end)
+    w.moves.set(slot, Moved(start, end))
+}
+
+fn read(w: inout Walk, slot: Int, node: NodeId) {
+    if w.holds[slot] == Some(Owned) {
+        moved_use(&w, slot, view.start(w.s, node), view.end(w.s, node))
+    }
+}
+
+/// A use of `slot` at `start..end` after a move on every path, or on some.
+fn moved_use(w: inout Walk, slot: Int, start: Int, end: Int) {
+    let (message, from, to) = match w.moves.get(slot) {
+        Moved(from, to) => ("this linear value was already moved", from, to)
+        Maybe(from, to) => ("this linear value may already have been moved", from, to)
+        Live => return
+    }
+    let refused = report.error("use-after-move", start, end, message)
+    let labeled = report.with_label(refused, from, to, "moved here")
+    w
+        .diagnostics
+        .push(
+            report.with_fix(
+                labeled,
+                report.suggest(
+                    "a linear value is not copyable: use it before the move, or have the callee give it back",
+                    [],
+                ),
+            ),
+        )
+}
+
+fn refuse(
+    w: inout Walk,
+    code: String,
+    start: Int,
+    end: Int,
+    message: String,
+    help: String,
+) {
+    let refused = report.error(code, start, end, message)
+    w.diagnostics.push(report.with_fix(refused, report.suggest(help, [])))
+}
+
+/// After a join, each place moved on some of its paths only: refused at the move, then counted
+/// as moved, since no cleanup could know whether to release it.
+fn refuse_maybe(w: inout Walk, places: List<Int>) {
+    for place in places {
+        if w.holds[place].is_none() {
+            continue
+        }
+        if let Maybe(start, end) = w.moves.get(place) {
+            if argument(w) == Some(place) {
+                refuse(
+                    &w,
+                    "resource-close-escape",
+                    start,
+                    end,
+                    "a resource's own `close` takes its argument apart on some paths only; on the others cleanup would hand it back to this `close`",
+                    "take it apart with the resource's own constructor pattern on every path",
+                )
+            } else {
+                refuse(
+                    &w,
+                    "resource-not-consumed",
+                    start,
+                    end,
+                    "a linear value is moved on some paths and not others",
+                    "move it on every path, or move the consuming operation outside the branch",
+                )
+            }
+            w.moves.set(place, Moved(start, end))
+        }
+    }
+}
+
+/// An exit at `node` leaving every binding from `from` on: a resource's own `close` may not leave
+/// its argument live there, as cleanup would hand it back to this `close`.
+fn leaving(w: inout Walk, node: NodeId, from: Int) {
+    let closed = argument(w) ?? return
+    if w.holds[closed] != Some(Owned) || w.moves.get(closed) != Live {
+        return
+    }
+    for at in from..w.live.len() {
+        if w.live[at] == closed {
+            return refuse_at(
+                &w,
+                "resource-close-escape",
+                node,
+                "a resource's own `close` leaves its argument live here, and cleanup would hand it back to this `close`",
+                "take it apart with the resource's own constructor pattern on every path",
+            )
+        }
+    }
+}
+
+fn refuse_at(w: inout Walk, code: String, node: NodeId, message: String, help: String) {
+    refuse(&w, code, view.start(w.s, node), view.end(w.s, node), message, help)
+}
+
+/// How a value a pattern takes apart is used: in a resource's own `close`, its argument named
+/// alone and matched only by the resource's constructor is retired, not moved.
+fn destructuring(w: Walk, value: NodeId, patterns: List<NodeId>) -> Use {
+    let closing = w.closing ?? return Value
+    if view.kind(w.s, value) != NameExpr
+        || w.body.names[row(w, value)] != Some(LocalSlot(0)) {
+        return Value
+    }
+    var pending = patterns
+    while let Some(pattern) = pending.pop() {
+        if view.kind(w.s, pattern) == OrPat {
+            pending.extend(view.children(w.s, pattern))
+            continue
+        }
+        match w.body.matched[row(w, pattern)] {
+            Some(MatchesStruct(def, _)) if def == closing => {}
+            _ => return Value
+        }
+    }
+    Retire
+}
+
+fn block(w: inout Walk, node: NodeId) {
+    w.scopes.push(w.live.len())
+    for statement in view.children(w.s, node) {
+        if w.diverged {
+            break
+        }
+        walk_statement(&w, statement)
+    }
+    close_scope(&w, node)
+}
+
+fn close_scope(w: inout Walk, node: NodeId) {
+    let start = w.scopes.pop() ?? return
+    if !w.diverged {
+        leaving(&w, node, start)
+    }
+    while w.live.len() > start {
+        let slot = w.live.pop() ?? break
+        let _ = w.holds.remove(slot)
+    }
+}
+
+fn walk_statement(w: inout Walk, node: NodeId) {
+    let parts = view.children(w.s, node)
+    match view.kind(w.s, node) {
+        ExprStmt | AssertStmt => {
+            for part in parts {
+                if is_linear_node(&w, part) {
+                    return not_yet(&w, "a linear temporary a statement discards")
+                }
+                expr(&w, part, Value)
+            }
+        }
+        BreakStmt | ContinueStmt | ReturnStmt => expr(&w, node, Value)
+        LetStmt => {
+            let pattern = parts.get(0) ?? return
+            let value = parts.get(parts.len() - 1) ?? return
+            expr(&w, value, destructuring(w, value, [pattern]))
+            bind(&w, pattern, node)
+        }
+        AssignStmt => {
+            let target = parts.get(0) ?? return
+            let value = parts.get(1) ?? return
+            if touches_linear(&w, target) {
+                return not_yet(&w, "assigning a linear place")
+            }
+            expr(&w, value, Value)
+            expr(&w, target, Place)
+        }
+        ForStmt => {
+            let iterable = parts.get(1) ?? return
+            let body = parts.get(2) ?? return
+            if let Some(ty) = w.body.types[row(w, iterable)] {
+                if is_linear(&w, ty) {
+                    return not_yet(&w, "iterating a linear value (iterations)")
+                }
+            }
+            expr(&w, iterable, Value)
+            let entered = !w.diverged
+            run_loop(&w, body, None, parts.get(0), entered)
+        }
+        WhileStmt => {
+            let condition = parts.get(0) ?? return
+            let body = parts.get(1) ?? return
+            if view.kind(w.s, condition) != LetCondition {
+                return run_loop(&w, body, Some(condition), None, false)
+            }
+            let sides = view.children(w.s, condition)
+            let pattern = sides.get(0) ?? return
+            let value = sides.get(1) ?? return
+            if is_linear_node(&w, value) {
+                return not_yet(&w, "a `while let` over a linear value")
+            }
+            run_loop(&w, body, Some(value), Some(pattern), false)
+        }
+        LoopStmt => {
+            let body = view.child(w.s, node, Block) ?? return
+            run_loop(&w, body, None, None, false)
+        }
+        _ => not_yet(&w, "an unread statement")
+    }
+}
+
+/// Whether an assignment's target names a linear place or one this walk tracks.
+fn touches_linear(w: inout Walk, target: NodeId) -> Bool {
+    for index in target.index - w.s.tree.size[target.index] + 1..=target.index {
+        let at = index - w.body.first
+        if let Some(ty) = w.body.types[at] {
+            if is_linear(&w, ty) {
+                return true
+            }
+        }
+        if let Some(LocalSlot(slot)) = w.body.names[at] {
+            if tracks(w, place_of(w, slot) ?? -1) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// A loop walked once: each place live at its head and moved on a path back to it is refused,
+/// and the state after it joins the paths that leave it.
+fn run_loop(
+    w: inout Walk,
+    body: NodeId,
+    header: NodeId?,
+    binder: NodeId?,
+    zero_run: Bool,
+) {
+    let head = w.moves.mark()
+    var breaks = List<Arm>()
+    if let Some(condition) = header {
+        expr(&w, condition, Value)
+        if !w.diverged {
+            breaks.push(w.moves.since(head))
+        }
+    }
+    w.loops.push(Loop(head, floor: w.live.len(), breaks, continues: []))
+    if let Some(pattern) = binder {
+        w.scopes.push(w.live.len())
+        bind(&w, pattern, pattern)
+        expr(&w, body, Value)
+        close_scope(&w, body)
+    } else {
+        expr(&w, body, Value)
+    }
+    let ended = w.loops.pop() ?? return
+    var passes = List<Arm>()
+    if !w.diverged {
+        passes.push(w.moves.since(head))
+    }
+    passes.extend(ended.continues)
+    let _ = w.moves.close_arm(head)
+    var touched = Set<Int>()
+    for pass in passes {
+        for (place, _) in pass.ends {
+            touched.add(place)
+        }
+    }
+    var flagged = List<(Int, Int, Int)>()
+    for place in touched.to_list().sorted() {
+        if w.holds[place].is_none() || w.moves.get(place) != Live {
+            continue
+        }
+        for pass in passes {
+            match pass.ends[place] {
+                Some(Moved(start, end)) | Some(Maybe(start, end)) => {
+                    refuse(
+                        &w,
+                        "resource-moved-in-loop",
+                        start,
+                        end,
+                        "this linear value is moved inside a loop, so the next turn would move it again",
+                        "move it after the loop, or create it inside the loop",
+                    )
+                    flagged.push((place, start, end))
+                    break
+                }
+                _ => {}
+            }
+        }
+    }
+    var arms = List<Arm>()
+    if zero_run {
+        arms.push(Arm(ends: Map<Int, Status>()))
+    }
+    var index = ended.breaks.len()
+    while index > 0 {
+        index -= 1
+        arms.push(ended.breaks[index])
+    }
+    let joined = w.moves.join(arms)
+    for (place, start, end) in flagged {
+        w.moves.set(place, Moved(start, end))
+    }
+    refuse_maybe(&w, joined)
+    w.diverged = arms.len() == 0
+}
+
+fn loop_exit(w: inout Walk, node: NodeId, breaks: Bool) {
+    if w.loops.len() == 0 {
+        w.diverged = true
+        return
+    }
+    let top = w.loops.len() - 1
+    leaving(&w, node, w.loops[top].floor)
+    let arm = w.moves.since(w.loops[top].head)
+    if breaks {
+        w.loops[top].breaks.push(arm)
+    } else {
+        w.loops[top].continues.push(arm)
+    }
+    w.diverged = true
+}
+
+fn if_expr(w: inout Walk, parts: List<NodeId>) {
+    let condition = parts.get(0) ?? return
+    var binder: NodeId? = None
+    if view.kind(w.s, condition) == LetCondition {
+        let sides = view.children(w.s, condition)
+        let value = sides.get(1) ?? return
+        if is_linear_node(&w, value) {
+            return not_yet(&w, "an `if let` over a linear value")
+        }
+        expr(&w, value, Value)
+        binder = sides.get(0)
+    } else {
+        expr(&w, condition, Value)
+    }
+    let mark = w.moves.mark()
+    let entered = w.diverged
+    var arms = List<Arm>()
+    for at in 1..3 {
+        w.diverged = entered
+        if let Some(taken) = parts.get(at) {
+            match binder {
+                Some(pattern) if at == 1 => arm(&w, pattern, taken)
+                _ => expr(&w, taken, Value)
+            }
+        }
+        let arm = w.moves.close_arm(mark)
+        if !w.diverged {
+            arms.push(arm)
+        }
+    }
+    refuse_maybe(&w, w.moves.join(arms))
+    w.diverged = arms.len() == 0
+}
+
+fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
+    let scrutinee = parts.get(0) ?? return
+    var patterns = List<NodeId>()
+    for written in view.children_of(w.s, node, MatchArm) {
+        if let Some(pattern) = view.children(w.s, written).get(0) {
+            patterns.push(pattern)
+        }
+    }
+    expr(&w, scrutinee, destructuring(w, scrutinee, patterns))
+    let mark = w.moves.mark()
+    let entered = w.diverged
+    var arms = List<Arm>()
+    for written in view.children_of(w.s, node, MatchArm) {
+        let sides = view.children(w.s, written)
+        let pattern = sides.get(0) ?? continue
+        w.diverged = entered
+        var body_at = 1
+        w.scopes.push(w.live.len())
+        if let Some(guard) = sides.get(1) {
+            if view.kind(w.s, guard) == MatchGuard {
+                body_at = 2
+                if binds_linear(&w, pattern) {
+                    return not_yet(&w, "a guard over linear bindings")
+                }
+                if let Some(condition) = view.children(w.s, guard).get(0) {
+                    let outer = w.guard
+                    w.guard = true
+                    expr(&w, condition, Value)
+                    w.guard = outer
+                }
+            }
+        }
+        bind(&w, pattern, pattern)
+        match sides.get(body_at) {
+            Some(taken) => {
+                expr(&w, taken, Value)
+                close_scope(&w, taken)
+            }
+            None => close_scope(&w, pattern)
+        }
+        let closed = w.moves.close_arm(mark)
+        if !w.diverged {
+            arms.push(closed)
+        }
+    }
+    refuse_maybe(&w, w.moves.join(arms))
+    w.diverged = arms.len() == 0
+}
+
+/// A branch taken when `pattern` matches: its bindings live to the branch's end.
+fn arm(w: inout Walk, pattern: NodeId, taken: NodeId) {
+    w.scopes.push(w.live.len())
+    bind(&w, pattern, pattern)
+    expr(&w, taken, Value)
+    close_scope(&w, taken)
+}
+
+fn binds_linear(w: inout Walk, pattern: NodeId) -> Bool {
+    for index in pattern.index - w.s.tree.size[pattern.index] + 1..=pattern.index {
+        if let Some(BindsSlot(_)) = w.body.matched[index - w.body.first] {
+            if is_linear_node(&w, NodeId(index)) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// An operand that runs on some paths only: its moves join the state it began from.
+fn maybe(w: inout Walk, node: NodeId) {
+    let mark = w.moves.mark()
+    let entered = w.diverged
+    expr(&w, node, Value)
+    rejoin(&w, mark, entered)
+}
+
+fn rejoin(w: inout Walk, mark: Int, entered: Bool) {
+    let arm = w.moves.close_arm(mark)
+    if !w.diverged {
+        refuse_maybe(&w, w.moves.join([Arm(ends: Map<Int, Status>()), arm]))
+    }
+    w.diverged = entered
+}
+
+fn binary(w: inout Walk, node: NodeId, parts: List<NodeId>) {
+    let lhs = parts.get(0) ?? return
+    let rhs = parts.get(1) ?? return
+    match operator(w, node) {
+        EqEq | BangEq | Lt | LtEq | Gt | GtEq => {
+            expr(&w, lhs, Borrow)
+            expr(&w, rhs, Borrow)
+        }
+        AmpAmp | PipePipe | QuestionQuestion => {
+            expr(&w, lhs, Value)
+            maybe(&w, rhs)
+        }
+        _ => {
+            expr(&w, lhs, Value)
+            expr(&w, rhs, Value)
+        }
+    }
+}
+
+/// A node's own operator: its first own token past any line break.
+fn operator(w: Walk, node: NodeId) -> TokenKind {
+    for token in view.tokens_of(w.s, node) {
+        if w.s.tokens.kinds[token] != Newline {
+            return w.s.tokens.kinds[token]
+        }
+    }
+    Error
+}
+
+fn field(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
+    let base = parts.get(0) ?? return
+    if usage == Place {
+        return expr(&w, base, Place)
+    }
+    if !view.has_token(w.s, node, QuestionDot) {
+        if let Some(slot) = root_slot(w, base, false) {
+            if tracks(w, slot) {
+                return not_yet(&w, "a field of a linear value (fields)")
+            }
+        }
+    }
+    expr(&w, base, Borrow)
+}
+
+/// The tracked place an expression names at its root, through fields, and indexes when
+/// `indexed`.
+fn root_slot(w: Walk, place: NodeId, indexed: Bool) -> Int? {
+    var at = place
+    loop {
+        match view.kind(w.s, at) {
+            NameExpr =>
+                return match w.body.names[row(w, at)] {
+                    Some(LocalSlot(slot)) => place_of(w, slot)
+                    _ => None
+                }
+            ParenExpr | FieldExpr => {
+                at = view.children(w.s, at).get(0) ?? return None
+            }
+            IndexExpr if indexed => {
+                at = view.children(w.s, at).get(0) ?? return None
+            }
+            _ => return None
+        }
+    }
+}
+
+/// A written argument: its value, and whether `&` passes it as an `inout` place.
+struct Argument {
+    value: NodeId
+    by_ref: Bool
+}
+
+fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
+    let callee = parts.get(0) ?? return
+    let found = match w.body.calls[row(w, node)] {
+        Some(found) => found
+        None => return not_yet(&w, "a call without its facts")
+    }
+    var args = List<Argument>()
+    if let Some(list) = view.child(w.s, node, ArgList) {
+        for arg in view.children_of(w.s, list, Arg) {
+            let value = view.children(w.s, arg).get(0) ?? continue
+            if view.kind(w.s, value) == RefExpr {
+                let inner = view.children(w.s, value).get(0) ?? continue
+                args.push(Argument(value: inner, by_ref: true))
+            } else {
+                args.push(Argument(value, by_ref: false))
+            }
+        }
+    }
+    if let Updates(_) = found.callee {
+        for arg in args {
+            if let Some(ty) = w.body.types[row(w, arg.value)] {
+                if is_linear(&w, ty) {
+                    return not_yet(&w, "updating a linear struct")
+                }
+            }
+        }
+    }
+    let passings = passings(w, found.callee)
+    var usages = args.map(
+        fn(arg) {
+            if arg.by_ref { Place } else { Value }
+        },
+    )
+    var receiver: Passing? = None
+    for param in 0..found.sources.len() {
+        let passing = passings.get(param) ?? ByValue
+        match found.sources[param] {
+            Given(index) => {
+                if passing == Read
+                    && !(args.get(index).map(fn(arg) { arg.by_ref }) ?? true) {
+                    usages[index] = Borrow
+                }
+            }
+            FromReceiver => {
+                receiver = Some(passing)
+            }
+            Defaulted => {}
+        }
+    }
+    let loans = w.loans.len()
+    let base = if view.kind(w.s, callee) == FieldExpr && receiver.is_some() {
+        view.children(w.s, callee).get(0)
+    } else {
+        None
+    }
+    match (base, receiver) {
+        (Some(taken), Some(passing)) => {
+            if passing == Passing.Inout {
+                mutation(&w, taken)
+            }
+            let usage = match passing {
+                ByValue => Value
+                Read => Borrow
+                Passing.Inout => Place
+            }
+            expr(&w, taken, usage)
+            if passing == Read {
+                lend(&w, taken)
+            }
+        }
+        _ => {
+            if view.kind(w.s, callee) != FieldExpr {
+                expr(&w, callee, Borrow)
+            }
+        }
+    }
+    for arg in args {
+        if arg.by_ref {
+            mutation(&w, arg.value)
+        }
+    }
+    let optional =
+        view.kind(w.s, callee) == FieldExpr && view.has_token(w.s, callee, QuestionDot)
+    let mark = w.moves.mark()
+    let entered = w.diverged
+    for index in 0..args.len() {
+        expr(&w, args[index].value, usages[index])
+        if usages[index] == Borrow {
+            lend(&w, args[index].value)
+        }
+    }
+    for lent in found.inouts {
+        let place = match found.sources.get(lent.param) {
+            Some(Given(index)) => args.get(index).map(fn(arg) { arg.value })
+            Some(FromReceiver) => base
+            _ => None
+        }
+        if let Some(written) = place {
+            access(&w, written, loans)
+        }
+    }
+    if optional {
+        rejoin(&w, mark, entered)
+    }
+    w.loans.truncate(loans)
+}
+
+fn passings(w: Walk, callee: Callee) -> List<Passing> {
+    let signature = match callee {
+        CallsFunction(id) => w.found.fns[id].signature
+        CallsBuiltin(id) => w.found.builtins[id].signature
+        CallsRequirement(contract, requirement, _) =>
+            w.found.interfaces[contract].requirements[requirement].signature
+        _ => return []
+    }
+    signature.params.map(fn(param) { param.passing })
+}
+
+/// A `read` argument that is a linear place stays lent until its call returns.
+fn lend(w: inout Walk, value: NodeId) {
+    var at = value
+    while view.kind(w.s, at) == ParenExpr {
+        at = view.children(w.s, at).get(0) ?? return
+    }
+    if view.kind(w.s, at) != NameExpr {
+        return
+    }
+    if let Some(LocalSlot(slot)) = w.body.names[row(w, at)] {
+        let place = place_of(w, slot) ?? return
+        if tracks(w, place) {
+            w.loans.push(place)
+        }
+    }
+}
+
+/// An `inout` place may not reach what a `read` argument still lends.
+fn mutation(w: inout Walk, place: NodeId) {
+    let slot = root_slot(w, place, true) ?? return
+    if w.loans.contains(slot) {
+        conflict(&w, place)
+    }
+}
+
+/// An `inout` argument once the call's arguments are evaluated: its place must still hold its
+/// value, and no `read` argument of this call may lend it.
+fn access(w: inout Walk, place: NodeId, own: Int) {
+    let slot = root_slot(w, place, true) ?? return
+    let start = view.start(w.s, place)
+    let end = view.end(w.s, place)
+    if w.holds[slot] == Some(Owned) {
+        moved_use(&w, slot, start, end)
+    }
+    for at in own..w.loans.len() {
+        if w.loans[at] == slot {
+            return conflict(&w, place)
+        }
+    }
+}
+
+fn conflict(w: inout Walk, place: NodeId) {
+    w
+        .diagnostics
+        .push(
+            report.error(
+                "resource-borrow-conflict",
+                view.start(w.s, place),
+                view.end(w.s, place),
+                "this place is read by an argument until its call returns",
+            ),
+        )
+}

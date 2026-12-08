@@ -1,0 +1,117 @@
+// The move state of a body's places at one program point: each place live, moved, or moved on
+// some of the paths that joined here. One column holds the current point and an undo trail the
+// changes, so a branch costs what its arms change rather than a copy of every place.
+
+/// A place's state, with the span of the move that left it moved.
+pub enum Status {
+    Live
+    Moved(Int, Int)
+    Maybe(Int, Int)
+}
+
+pub struct Change {
+    place: Int
+    before: Status
+}
+
+pub struct Moves {
+    status: List<Status>
+    trail: List<Change>
+}
+
+/// What one arm of a branch left changed: each place it touched, with its state at the arm's end.
+pub struct Arm {
+    ends: Map<Int, Status>
+}
+
+/// `count` places, every one live.
+pub fn new(count: Int) -> Moves {
+    var status = List<Status>()
+    for _ in 0..count {
+        status.push(Live)
+    }
+    Moves(status, trail: [])
+}
+
+/// A new place, live, numbered after the others.
+pub fn add(moves: inout Moves) -> Int {
+    moves.status.push(Live)
+    moves.status.len() - 1
+}
+
+pub fn get(moves: Moves, place: Int) -> Status {
+    moves.status[place]
+}
+
+pub fn set(moves: inout Moves, place: Int, status: Status) {
+    let before = moves.status[place]
+    if before != status {
+        moves.trail.push(Change(place, before))
+        moves.status[place] = status
+    }
+}
+
+/// The point an arm starts from, for `close_arm`.
+pub fn mark(moves: Moves) -> Int {
+    moves.trail.len()
+}
+
+/// The arm begun at `mark`: what it changed, as it left it, with the state put back to the mark.
+pub fn close_arm(moves: inout Moves, mark: Int) -> Arm {
+    var ends = Map<Int, Status>()
+    while moves.trail.len() > mark {
+        let change = moves.trail.pop() ?? panic("a trail longer than its mark")
+        if !ends.contains_key(change.place) {
+            ends[change.place] = moves.status[change.place]
+        }
+        moves.status[change.place] = change.before
+    }
+    Arm(ends)
+}
+
+/// What changed since `mark`, each place as it is now, with the state left as it is: a path that
+/// leaves a loop or turns back to its head.
+pub fn since(moves: Moves, mark: Int) -> Arm {
+    var ends = Map<Int, Status>()
+    for at in mark..moves.trail.len() {
+        let place = moves.trail[at].place
+        ends[place] = moves.status[place]
+    }
+    Arm(ends)
+}
+
+/// The arms that reach the join, in source order, merged into the state at the mark they began
+/// from: a place the arms disagree on is moved on some paths, so maybe moved; every other place
+/// keeps the state they agree on. Gives the places any arm touched, in order.
+pub fn join(moves: inout Moves, arms: List<Arm>) -> List<Int> {
+    if arms.len() == 0 {
+        return []
+    }
+    var touched = Set<Int>()
+    for arm in arms {
+        for (place, _) in arm.ends {
+            touched.add(place)
+        }
+    }
+    let places = touched.to_list().sorted()
+    for place in places {
+        let base = moves.status[place]
+        var joined = arms[0].ends[place] ?? base
+        for index in 1..arms.len() {
+            joined = merge(joined, arms[index].ends[place] ?? base)
+        }
+        set(&moves, place, joined)
+    }
+    places
+}
+
+/// Two paths' states of one place: moved on both stays moved where the first was; moved or maybe
+/// moved on one is maybe moved there.
+fn merge(left: Status, right: Status) -> Status {
+    match (left, right) {
+        (Moved(_, _), Moved(_, _)) => left
+        (Moved(start, end), _) | (_, Moved(start, end)) => Maybe(start, end)
+        (Live, Maybe(start, end)) => Maybe(start, end)
+        _ => left
+    }
+}
