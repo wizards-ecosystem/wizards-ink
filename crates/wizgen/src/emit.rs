@@ -25,8 +25,8 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_SUCCESS, NativeTrapKind, STATUS_FINISHED,
-    STATUS_VM_FALLBACK, ScalarType,
+    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind,
+    STATUS_FINISHED, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::emit_is_variant;
@@ -272,6 +272,30 @@ fn emit_value_op(
         Op::IsVariant(dst, src, id, variant) => {
             emit_is_variant(builder, context, pc, dst, src, id, variant);
         }
+        Op::Str(dst, index) => emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &[dst],
+            helpers.text,
+            &[i64::from(dst), i64::from(index)],
+        ),
+        Op::Concat(dst, start, count) => emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            helpers.concat,
+            &[i64::from(dst), i64::from(start), i64::from(count)],
+        ),
+        Op::Format(dst, src, spec) => emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &[dst, src],
+            helpers.format,
+            &[i64::from(dst), i64::from(src), i64::from(spec)],
+        ),
         _ => return emit_arithmetic_op(builder, op, pc, context),
     }
     Ok(())
@@ -338,6 +362,39 @@ fn emit_state_helper_call(
         context.exit,
         pc,
     );
+}
+
+/// A helper that consumes its operands may raise a panic, which leaves through the trap exit with
+/// the registers it left behind.
+pub(super) fn emit_raising_helper_call(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    affected: &[Reg],
+    helper: FuncRef,
+    operands: &[i64],
+) {
+    let EmitContext {
+        regs, exit, state, ..
+    } = context;
+    if regs.direct_entry {
+        let always = builder.ins().iconst(types::I8, 1);
+        regs.handoff_if(builder, always, exit, pc);
+        return;
+    }
+    let args = helper_args(builder, state, operands);
+    regs.spill(builder, affected.iter().copied());
+    let call = builder.ins().call(helper, &args);
+    let status = builder.inst_results(call)[0];
+    regs.reload(builder, affected.iter().copied());
+    let raised = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, status, i64::from(HELPER_RAISED));
+    exit_trapped_if(builder, context, raised, pc, TRAP_RAISED);
+    let failed = builder
+        .ins()
+        .icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_SUCCESS));
+    fallback_if(builder, regs, failed, exit, pc);
 }
 
 fn store_reg(
@@ -420,6 +477,16 @@ fn trap_if(
     pc: usize,
     kind: NativeTrapKind,
 ) {
+    exit_trapped_if(builder, context, condition, pc, kind as u32);
+}
+
+fn exit_trapped_if(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    condition: Value,
+    pc: usize,
+    trap: u32,
+) {
     let EmitContext { regs, exit, .. } = context;
     let trapped = builder.create_block();
     let continued = builder.create_block();
@@ -428,8 +495,8 @@ fn trap_if(
     regs.spill_live(builder, &regs.unwind[pc]);
     regs.spill_fuel(builder, exit);
     regs.store_trap_body(builder, exit);
-    let kind = builder.ins().iconst(types::I32, kind as i64);
-    store_exit(builder, exit, EXIT_TRAP, kind);
+    let trap = builder.ins().iconst(types::I32, i64::from(trap));
+    store_exit(builder, exit, EXIT_TRAP, trap);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
     let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));

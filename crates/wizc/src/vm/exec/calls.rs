@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::check::types::BuiltinId;
 use crate::check::world::Builtin;
 use crate::execution::{CallAdmission, CallOwnership};
-use crate::interp::builtins::{Host, RetainMask, WaitKind, wait_kind};
+use crate::interp::builtins::{Host, RetainMask, WaitKind, scheduling, wait_kind};
 use crate::interp::value::{
     BLOCK_ENUM, BLOCK_STRUCT, Block, Capture, ClosureValue, Heap, Value, cleanup_plan,
     cleanup_values,
@@ -755,17 +755,4 @@ impl Vm<'_> {
             .retire(&mut self.task_mut(self.current).depth);
         Ok((Value::Unit, None))
     }
-}
-
-/// Whether a builtin takes a failure checkpoint and may park; waking re-runs the instruction, so
-/// each is written to be restartable.
-pub(super) fn scheduling(kind: Builtin) -> bool {
-    matches!(
-        kind,
-        Builtin::TaskJoin
-            | Builtin::ChanNew
-            | Builtin::ChanSend
-            | Builtin::ChanReceive
-            | Builtin::ChanClose
-    ) || wait_kind(kind).is_some()
 }

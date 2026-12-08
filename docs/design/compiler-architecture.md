@@ -173,7 +173,12 @@ The runtime archive is `crates/wizbin`, a static library over `wizir` and `wizex
 and execution profile from `wizzy_launch` (`LaunchRecord::encode`'s bytes) and nothing from the
 image, and runs `main`'s body from its first instruction through the call trampoline on the host
 driver, rendering a trap as the VM does; an operation compiled code hands to the VM ends the run
-with a failure that says so.
+with a failure that says so. Compiled code reaches its machine through `wizexec::native::NativeHost`,
+which the VM and `wizbin` each implement: the builtins' host, the program, its string literals
+(interned once at first use from the embedded image, as the VM loads them) and the task's call
+depth. Text (`Str`, `Concat`, `Format`) and every builtin `Host::builtin` runs alone are helper
+calls; a builtin's failure is raised through the trap exit and delivered with the stack the
+runtime rebuilds from the native frames.
 
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines

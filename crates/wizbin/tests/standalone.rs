@@ -29,6 +29,7 @@ fn an_executable_runs_main_as_the_vm_does() {
         ("bounce", 0),
         ("towers", 0),
         ("overflow", 1),
+        ("text", 1),
     ] {
         let path = format!("{}/tests/programs/{name}.wzi", env!("CARGO_MANIFEST_DIR"));
         let source = std::fs::read_to_string(&path).expect("the program is readable");

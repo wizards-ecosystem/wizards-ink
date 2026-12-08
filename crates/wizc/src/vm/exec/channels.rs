@@ -9,9 +9,9 @@ use crate::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
 use crate::runtime::observations::CrossingSite;
 use crate::span::Span;
 
-use super::calls::scheduling;
 use super::tasks::{TaskResume, WaitReason, WaitToken};
 use super::{DeliveryTarget, Site, Trap, Vm};
+use crate::interp::builtins::scheduling;
 
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";

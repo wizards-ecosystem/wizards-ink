@@ -2,6 +2,7 @@ pub mod aggregates;
 pub mod continuation;
 pub mod facts;
 pub mod helpers;
+pub mod hosted;
 #[cfg(debug_assertions)]
 mod invariants;
 pub mod objects;
@@ -25,7 +26,9 @@ use std::sync::Arc;
 use wizir::code::{BodyId, Program, Reg, ScalarType};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
-use crate::execution::{CallableIdentity, ResourceLimit};
+use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
+use crate::interp::Panic;
+use crate::interp::builtins::Host;
 use crate::interp::value::Value as GuestValue;
 
 use tasks::ScalarClosurePlan;
@@ -82,6 +85,10 @@ pub const SLOT_RAW: i64 = 31;
 pub const SLOT_OPAQUE: i64 = 255;
 pub const HELPER_SUCCESS: i32 = 0;
 pub const HELPER_FALLBACK: i32 = 1;
+/// The helper consumed its operands and failed; the state holds the panic it raised.
+pub const HELPER_RAISED: i32 = 2;
+/// The exit trap of a raised panic, which the state holds; beyond every `NativeTrapKind`.
+pub const TRAP_RAISED: u32 = 255;
 /// One register window per level; a deeper call enters its callee through the trampoline.
 const NATIVE_MACHINE_DEPTH: u32 = 256;
 /// One entry's share of a large stack; the thread's own low bound keeps a small stack safe.
@@ -133,6 +140,15 @@ pub const STATUS_HANDOFF: u32 = 6;
 pub const STATUS_GUARD_FAILED: u32 = 7;
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
+
+/// The machine compiled code runs under: the builtins' host, the program it was compiled from,
+/// that program's text literals, and the running task's call depth.
+pub trait NativeHost: Host {
+    fn program(&self) -> &Program;
+    /// The literal at `index` of the program's string pool, made once and shared after.
+    fn literal(&mut self, index: u32) -> GuestValue;
+    fn depth(&mut self) -> &mut CallDepth;
+}
 
 /// Counted per OS thread since the last reset.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -288,6 +304,8 @@ pub struct NativeExit {
 pub enum NativeChunk {
     Returned(NativeValue),
     Trapped(NativeTrap),
+    /// A builtin failed; its panic's stack holds only the frames outside compiled code.
+    Raised(Box<Panic>),
     ResourceLimit(ResourceLimit),
     Yielded,
     VmFallback,

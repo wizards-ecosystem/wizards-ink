@@ -1,6 +1,7 @@
 //! The start of every Wizzy executable ([ADR-0230] items 4 and 8): the object's `main` hands over its embedded
 //! image, launch record and entry table, and `main` runs as compiled code on the wizexec runtime. No bytecode VM
-//! is linked, so an operation compiled code leaves to the VM ends the run with a failure that says so.
+//! is linked, so an operation compiled code leaves to the VM ends the run with a failure that says so. Builtins
+//! reach the host only through what the launch record grants.
 
 pub mod layout;
 
@@ -12,14 +13,16 @@ use wizexec::execution::{
     CallAdmission, CallDepth, CallableIdentity, FUEL, FailureCause, FailureSite, ResourceLimit,
     TaskKey,
 };
-use wizexec::interp::report::{entry_args, finished, main_outcome};
-use wizexec::interp::value::Value;
+use wizexec::interp::builtins::{CapabilityState, Host};
+use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
+use wizexec::interp::value::{Value, load_literal};
 use wizexec::interp::{Panic, RunOutcome, StackEntry};
-use wizexec::native::{CompiledProgram, NativeChunk, NativeState, NativeValue, facts};
+use wizexec::native::{CompiledProgram, NativeChunk, NativeHost, NativeState, facts};
 use wizexec::runtime::host::{HostSignal, signals};
 use wizexec::runtime::{ProductionDriver, RuntimeDriver, fresh_seed};
 use wizir::code::{BodyId, Program, Reg};
 use wizir::ids::{MainEntry, ModuleId};
+use wizir::run_world::RunWorld;
 use wizir::span::Span;
 
 use layout::Embedded;
@@ -168,16 +171,20 @@ fn run_main(
         .fns
         .get(main.function.0 as usize)
         .ok_or("the image's `main` has no body")?;
-    let mut root = Root {
+    let mut root = Machine {
         program,
         stack: vec![StackEntry {
             name: entry.name.as_str().into(),
             module: entry.module,
             span: entry.span,
         }],
+        driver,
+        capability_state: CapabilityState::default(),
+        root: root_value(program.world.caps, &record.launch),
+        literals: vec![None; program.strings.len()],
+        depth: CallDepth::new(record.profile),
     };
-    let mut depth = CallDepth::new(record.profile);
-    let admission = match depth.enter(CallAdmission::Guest) {
+    let admission = match root.depth.enter(CallAdmission::Guest) {
         Ok(admission) => admission,
         Err(refusal) => {
             let cause = refusal.at(TaskKey::ROOT, FailureSite::HostEntry, root.identity(body));
@@ -185,7 +192,7 @@ fn run_main(
         }
     };
     let args = entry_args(program.world.caps, main, &record.launch);
-    let Some(mut state) = start(native, body, &args) else {
+    let Some(mut state) = start(native, body, args) else {
         let info = program.body(body);
         return Ok(Err(root.panic(
             info.module,
@@ -194,18 +201,18 @@ fn run_main(
         )));
     };
     loop {
-        let (chunk, _) = native.run_chunk(&mut state, &mut depth, TaskKey::ROOT, FUEL)?;
+        let (chunk, _) = native.run_chunk(&mut state, &mut root, TaskKey::ROOT, FUEL)?;
         match chunk {
             NativeChunk::Returned(value) => {
-                admission.retire(&mut depth);
+                admission.retire(&mut root.depth);
                 return Ok(Ok(value.into_guest()));
             }
             NativeChunk::Yielded => {
-                if let Some(signal) = driver.signal() {
+                if let Some(signal) = root.driver.signal() {
                     let (module, span) = root.current(&state);
                     let failure = match signal {
                         HostSignal::Interrupt => {
-                            driver.request_exit(signals::INTERRUPT_EXIT);
+                            root.driver.request_exit(signals::INTERRUPT_EXIT);
                             let mut failure = root.panic(module, span, "interrupted".to_string());
                             failure.cause = FailureCause::Termination(signals::INTERRUPT_EXIT);
                             failure
@@ -233,6 +240,11 @@ fn run_main(
                     trap.kind.message().to_string(),
                 )));
             }
+            NativeChunk::Raised(mut panic) => {
+                root.unwound(state);
+                panic.stack.clone_from(&root.stack);
+                return Ok(Err(panic));
+            }
             NativeChunk::ResourceLimit(cause) => {
                 let (body, _) = state.current();
                 root.unwound(state);
@@ -247,25 +259,70 @@ fn run_main(
     }
 }
 
-/// `main`'s native state with its arguments in its first registers, when compiled code runs the whole body from its start.
-fn start(native: &CompiledProgram, body: BodyId, args: &[Value]) -> Option<NativeState> {
-    if !native.supports(body) {
+/// `main`'s native state with its arguments in its first registers, when compiled code enters the body at its start.
+fn start(native: &CompiledProgram, body: BodyId, args: Vec<Value>) -> Option<NativeState> {
+    if !native.supports_region(body, 0) {
         return None;
     }
     let mut state = native.start_region(body).ok()?;
-    for (reg, value) in args.iter().enumerate() {
-        state.write(reg as Reg, NativeValue::of_guest(value)?);
+    for (reg, value) in args.into_iter().enumerate() {
+        state.write_value(Reg::try_from(reg).ok()?, value);
     }
     Some(state)
 }
 
-/// The root task's view of its stack, which a failure carries as the VM's does.
-struct Root<'program> {
-    program: &'program Program,
+/// The root task's machine: its stack, which a failure carries as the VM's does, and what its
+/// builtins reach of the host, all from the launch record.
+struct Machine<'run> {
+    program: &'run Program,
     stack: Vec<StackEntry>,
+    driver: &'run mut dyn RuntimeDriver,
+    capability_state: CapabilityState,
+    root: Value,
+    literals: Vec<Option<Value>>,
+    depth: CallDepth,
 }
 
-impl Root<'_> {
+impl Host for Machine<'_> {
+    fn world(&self) -> &RunWorld {
+        &self.program.world
+    }
+
+    fn driver(&mut self) -> &mut dyn RuntimeDriver {
+        &mut *self.driver
+    }
+
+    fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
+        self.panic(module, span, self.capability_state.redact(message))
+    }
+
+    fn capability_state(&mut self) -> &mut CapabilityState {
+        &mut self.capability_state
+    }
+
+    fn root(&self) -> Value {
+        self.root.clone()
+    }
+}
+
+impl NativeHost for Machine<'_> {
+    fn program(&self) -> &Program {
+        self.program
+    }
+
+    fn literal(&mut self, index: u32) -> Value {
+        load_literal(
+            &mut self.literals[index as usize],
+            &self.program.strings[index as usize],
+        )
+    }
+
+    fn depth(&mut self) -> &mut CallDepth {
+        &mut self.depth
+    }
+}
+
+impl Machine<'_> {
     fn identity(&self, body: BodyId) -> CallableIdentity {
         let info = self.program.body(body);
         CallableIdentity {

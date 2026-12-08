@@ -32,8 +32,8 @@ pub mod native {
         NativeValue, reset_transitions, transitions,
     };
     pub(crate) use wizexec::native::{
-        NativeChunk, NativeObject, NativePendingHandle, NativeScalarTask, NativeSlot, NativeState,
-        NativeTaskStatus,
+        NativeChunk, NativeHost, NativeObject, NativePendingHandle, NativeScalarTask, NativeSlot,
+        NativeState, NativeTaskStatus,
     };
     pub use wizgen::{compile, compile_unoptimized, require_native_hot_paths};
 }

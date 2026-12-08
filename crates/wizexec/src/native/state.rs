@@ -4,6 +4,7 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 
 use crate::execution::{CallOwnership, ExecutionProfile};
+use crate::interp::Panic;
 use crate::interp::value::{BLOCK_ENUM, Block, Scalar, Value as GuestValue};
 use crate::native::SlotTag;
 use wizir::code::{BodyId, Reg};
@@ -12,7 +13,7 @@ use wizir::ids::EnumId;
 use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
-    NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
+    NativeHost, NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
     SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
@@ -149,6 +150,10 @@ pub struct NativeState {
     /// The profile each task this entry starts receives.
     pub(super) task_profile: ExecutionProfile,
     pub(super) started: Vec<NativeStartedTask>,
+    /// The host of the machine entry that is running, installed only for that entry.
+    pub(super) host: Option<NonNull<dyn NativeHost>>,
+    /// The panic a helper raised, which ends the chunk.
+    pub(super) raised: Option<Box<Panic>>,
 }
 
 impl NativeState {
@@ -189,6 +194,8 @@ impl NativeState {
             staging_failed: false,
             task_profile: ExecutionProfile::default(),
             started: Vec::new(),
+            host: None,
+            raised: None,
         }
     }
 
@@ -561,6 +568,64 @@ impl NativeState {
         // SAFETY: a block register points at a live block; this view is never dropped.
         let block = std::mem::ManuallyDrop::new(unsafe { Block::from_raw(self.registers[at]) });
         (block.kind() == BLOCK_ENUM).then(|| (EnumId(block.id()), block.variant()))
+    }
+
+    /// Whether `reg` holds a value a builtin can take: a scalar, or an object it owns or borrows.
+    pub(super) fn holds_value(&self, reg: Reg) -> bool {
+        self.read(reg).is_some() || self.owned(reg) || self.borrowed(reg)
+    }
+
+    /// `read` applied to the value in `reg` as the VM holds it, which stays in `reg`.
+    pub(super) fn with_value<R>(
+        &mut self,
+        reg: Reg,
+        read: impl FnOnce(&GuestValue) -> R,
+    ) -> Option<R> {
+        if let Some(value) = self.read(reg) {
+            return Some(read(&value.into_guest()));
+        }
+        let at = reg as usize * 2;
+        if is_block_tag(self.registers[at + 1]) {
+            // SAFETY: a block register points at a live block; this view is never dropped, so
+            // the block keeps the count its holder owns.
+            let value = std::mem::ManuallyDrop::new(GuestValue::of_block(unsafe {
+                Block::from_raw(self.registers[at])
+            }));
+            return Some(read(&value));
+        }
+        let handle = self.object_handle(reg)?;
+        if !self.sync_object(handle) {
+            return None;
+        }
+        let result = match self.objects[handle].as_ref()? {
+            NativeObject::Guest(value) => read(value),
+            object => read(&object.clone().into_value()),
+        };
+        self.retag_int_list(handle);
+        self.retag_int_map(handle);
+        Some(result)
+    }
+
+    /// The value in `reg` moved out as the VM takes an argument: a borrowed register gives a copy.
+    pub(super) fn take_value(&mut self, reg: Reg) -> Option<GuestValue> {
+        if let Some(value) = self.read(reg) {
+            self.clear_scalar(reg);
+            return Some(value.into_guest());
+        }
+        if self.owned(reg) {
+            return self.take_owned(reg);
+        }
+        let value = self.with_value(reg, GuestValue::clone)?;
+        self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+        Some(value)
+    }
+
+    /// `value` into `reg`, a scalar as a scalar and anything else as an object.
+    pub fn write_value(&mut self, reg: Reg, value: GuestValue) {
+        match NativeOwned::from_value(value) {
+            NativeOwned::Scalar(value) => self.write(reg, value),
+            NativeOwned::Object(object) => self.write_object(reg, object),
+        }
     }
 
     fn take_object(&mut self, reg: Reg) -> Option<(NativeObject, NativeView)> {

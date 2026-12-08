@@ -26,12 +26,7 @@ impl Vm<'_> {
             let key = self.current_key();
             let fuel = self.fuel;
             native
-                .run_chunk(
-                    &mut state,
-                    &mut self.task_mut(self.current).depth,
-                    key,
-                    fuel,
-                )
+                .run_chunk(&mut state, self, key, fuel)
                 .expect("native eligibility and saved state agree")
         };
         self.fuel = fuel;
@@ -103,6 +98,11 @@ impl Vm<'_> {
                     body.spans[trap.pc as usize],
                     trap.kind.message().to_string(),
                 ))
+            }
+            NativeChunk::Raised(mut panic) => {
+                self.export_state(index, state);
+                panic.stack.clone_from(self.stack.as_ref());
+                Err(panic)
             }
             NativeChunk::ResourceLimit(cause) => self.native_resource_limit(index, state, cause),
         }
@@ -346,7 +346,7 @@ impl Vm<'_> {
             let fuel = self.fuel.saturating_sub(1);
             let span = self.separations.is_some().then(heap::SeparationSpan::begin);
             let chunk = native
-                .run_chunk(&mut state, &mut self.task_mut(id).depth, key, fuel)
+                .run_chunk(&mut state, self, key, fuel)
                 .expect("native closure eligibility and execution agree");
             let returned = matches!(chunk, (NativeChunk::Returned(_), _))
                 && state.owns_nothing()
@@ -441,7 +441,7 @@ impl Vm<'_> {
             NativeChunk::VmFallback => NativeTransition::Fallback,
             NativeChunk::GuardFailed => NativeTransition::GuardFailed,
             NativeChunk::Returned(_) => NativeTransition::Returned,
-            NativeChunk::Trapped(_) => NativeTransition::Trapped,
+            NativeChunk::Trapped(_) | NativeChunk::Raised(_) => NativeTransition::Trapped,
             NativeChunk::ResourceLimit(_) => NativeTransition::ResourceLimit,
         };
         let site = self.native_site(state);

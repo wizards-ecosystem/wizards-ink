@@ -1,0 +1,10 @@
+// Text and builtins run as compiled code, and a builtin's panic carries its stack as the VM renders it.
+
+fn main() uses io {
+    let name = "Wizzy"
+    let price = 19.994
+    print("Hello {name}, {price:.2} each, {name:>8}|")
+    print("loud".to_upper())
+    print("{"héllo".len()} bytes")
+    print("héllo".byte_slice(1..2))
+}

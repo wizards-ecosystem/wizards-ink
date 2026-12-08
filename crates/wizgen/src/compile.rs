@@ -28,7 +28,7 @@ use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native
 use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters};
 use super::sign::{RangeGuards, SignFacts};
 use super::{EXIT_PC, EXIT_STATUS, NATIVE_FRAME_SETUP, STATUS_INVALID_PC, ScalarType};
-use super::{continuation, helpers};
+use super::{continuation, helpers, hosted};
 
 pub(super) struct BodyCompile<'direct_functions> {
     pub(super) id: BodyId,
@@ -147,6 +147,10 @@ native_helpers! {
     block_release: helpers::wizzy_native_block_release as fn(_);
     stage_call: continuation::wizzy_native_stage_call as fn(_, _, _, _, _, _, _, _, _, _, _, _);
     spawn: continuation::wizzy_native_spawn as fn(_, _, _, _) -> _;
+    text: hosted::wizzy_native_text as fn(_, _, _) -> _;
+    concat: hosted::wizzy_native_concat as fn(_, _, _, _) -> _;
+    format: hosted::wizzy_native_format as fn(_, _, _, _) -> _;
+    builtin: hosted::wizzy_native_builtin as fn(_, _, _, _, _, _) -> _;
 }
 
 /// A helper's import, whose signature is derived from the Rust function's own type.

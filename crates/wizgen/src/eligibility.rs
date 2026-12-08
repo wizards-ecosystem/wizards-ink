@@ -1,3 +1,4 @@
+use wizexec::interp::builtins::runs_on_host;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -243,7 +244,8 @@ pub(super) fn op_is_native(
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
-        | Op::List(dst, _, 0) => local(dst),
+        | Op::List(dst, _, 0)
+        | Op::Str(dst, _) => local(dst),
         Op::CheckPlace(Root::Local(root), path) => {
             local(root)
                 && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
@@ -264,9 +266,10 @@ pub(super) fn op_is_native(
         Op::Closure(dst, closure, captures) => {
             local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
         }
-        Op::Spawn(dst, src) | Op::IterLen(dst, src) | Op::IsVariant(dst, src, _, _) => {
-            local(dst) && local(src)
-        }
+        Op::Spawn(dst, src)
+        | Op::IterLen(dst, src)
+        | Op::IsVariant(dst, src, _, _)
+        | Op::Format(dst, src, _) => local(dst) && local(src),
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), index) => {
             local(dst) && local(src) && local(index)
         }
@@ -286,6 +289,7 @@ pub(super) fn op_is_native(
         Op::Call(_, Callee::Builtin(_), _, _, _) => {
             builtin_call_is_native(op, body, kinds, program)
         }
+        Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
         Op::Return(reg) => direct_body || kinds.get(reg as usize).is_some_and(Option::is_some),
         _ => false,
     }
@@ -639,31 +643,47 @@ fn builtin_call_is_native(
 ) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
-        Op::Call(dst, Callee::Builtin(id), start, 2, writebacks) => {
-            local(dst)
-                && start.checked_add(1).is_some_and(local)
-                && is_builtin(program, id, Builtin::ListPush)
-                && list_push_writeback(program, writebacks).is_some_and(local)
-        }
-        Op::Call(dst, Callee::Builtin(id), _, 0, 0) => {
-            local(dst) && is_builtin(program, id, Builtin::MapNew)
-        }
-        Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if is_builtin(program, id, Builtin::CountOnes) =>
+        Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
+            if is_builtin(program, id, Builtin::ListPush) =>
         {
             local(dst)
-                && local(start)
-                && kinds.get(dst as usize) == Some(&Some(ScalarType::Int))
-                && matches!(
-                    kinds.get(start as usize),
-                    Some(Some(ScalarType::Int | ScalarType::Fixed(_)))
-                )
+                && start.checked_add(1).is_some_and(local)
+                && list_push_writeback(program, writebacks).is_some_and(local)
         }
-        Op::Call(dst, Callee::Builtin(id), start, 1, 0) => {
-            local(dst) && local(start) && is_builtin(program, id, Builtin::TaskJoin)
+        Op::Call(dst, Callee::Builtin(id), _, 0, 0) if is_builtin(program, id, Builtin::MapNew) => {
+            local(dst)
+        }
+        Op::Call(dst, Callee::Builtin(id), start, 1, 0)
+            if is_builtin(program, id, Builtin::CountOnes)
+                && inline_count_ones(kinds, dst, start) =>
+        {
+            local(dst) && local(start)
+        }
+        Op::Call(dst, Callee::Builtin(id), start, 1, 0)
+            if is_builtin(program, id, Builtin::TaskJoin) =>
+        {
+            local(dst) && local(start)
+        }
+        Op::Call(dst, Callee::Builtin(id), start, count, 0) => {
+            local(dst)
+                && window_is_local(body, start, count)
+                && program
+                    .world
+                    .builtins
+                    .get(id.0 as usize)
+                    .is_some_and(|builtin| runs_on_host(builtin.row.kind))
         }
         _ => false,
     }
+}
+
+/// `count_ones` of a machine integer into an `Int`, which compiled code counts in place.
+pub(super) fn inline_count_ones(kinds: &[Option<ScalarType>], dst: Reg, src: Reg) -> bool {
+    kinds.get(dst as usize) == Some(&Some(ScalarType::Int))
+        && matches!(
+            kinds.get(src as usize),
+            Some(Some(ScalarType::Int | ScalarType::Fixed(_)))
+        )
 }
 
 /// Which registers hold a block: compiled code still checks each block it relies on.

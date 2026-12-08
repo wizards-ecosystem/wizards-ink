@@ -1674,6 +1674,24 @@ impl Host for Vm<'_> {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+impl crate::native::NativeHost for Vm<'_> {
+    fn program(&self) -> &Program {
+        self.program
+    }
+
+    fn literal(&mut self, index: u32) -> Value {
+        crate::interp::value::load_literal(
+            &mut self.literals[index as usize],
+            &self.program.strings[index as usize],
+        )
+    }
+
+    fn depth(&mut self) -> &mut crate::execution::CallDepth {
+        &mut self.task_mut(self.current).depth
+    }
+}
+
 /// The heap task teardown runs under, taking synthetic turns until orphans drain ([ADR-0140]).
 struct Teardown(TaskContext);
 

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ptr::NonNull;
 
 use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FailureSite, TaskKey};
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
@@ -14,13 +15,13 @@ use super::state::{NativeState, is_owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
     CompiledBody, CompiledProgram, HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH,
-    NativeChunk, NativeExit, NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT,
-    SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
-    SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
-    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
-    count_transition, direct_stack_floor, stack,
+    NativeChunk, NativeExit, NativeHost, NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED,
+    SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
+    SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED,
+    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED,
+    ScalarType, TRAP_RAISED, count_transition, direct_stack_floor, stack,
 };
 
 struct ExportedWindow {
@@ -35,11 +36,11 @@ impl CompiledProgram {
     pub fn run_chunk(
         &self,
         state: &mut NativeState,
-        depth: &mut CallDepth,
+        host: &mut dyn NativeHost,
         task: TaskKey,
         fuel: u32,
     ) -> Result<(NativeChunk, u32), String> {
-        let chunk = self.drive_chunk(state, depth, task, fuel);
+        let chunk = self.drive_chunk(state, host, task, fuel);
         match chunk {
             Ok((NativeChunk::VmFallback | NativeChunk::GuardFailed, _)) => {
                 count_transition(|count| count.vm_fallbacks += 1);
@@ -53,7 +54,7 @@ impl CompiledProgram {
     fn drive_chunk(
         &self,
         state: &mut NativeState,
-        depth: &mut CallDepth,
+        host: &mut dyn NativeHost,
         task: TaskKey,
         fuel: u32,
     ) -> Result<(NativeChunk, u32), String> {
@@ -71,7 +72,7 @@ impl CompiledProgram {
                     ..NativeExit::default()
                 }
             } else {
-                self.enter_machine(compiled, state, depth, remaining)?
+                self.enter_machine(compiled, state, host, remaining)?
             };
             let active = state.body;
             let compiled = self.compiled(active)?;
@@ -81,7 +82,7 @@ impl CompiledProgram {
                 STATUS_CALL => {
                     count_transition(|count| count.call_exits += 1);
                     if let Some(refused) =
-                        self.enter_call_exit(state, depth, task, active, &exit)?
+                        self.enter_call_exit(state, host.depth(), task, active, &exit)?
                     {
                         return Ok((refused, remaining));
                     }
@@ -116,18 +117,19 @@ impl CompiledProgram {
                     ));
                 }
             }
-            if let Some(chunk) = Self::finished_chunk(compiled, state, depth, active, &exit)? {
+            if let Some(chunk) = Self::finished_chunk(compiled, state, host.depth(), active, &exit)?
+            {
                 return Ok((chunk, remaining));
             }
         }
     }
 
     #[inline]
-    fn enter_machine(
+    fn enter_machine<'host>(
         &self,
         compiled: &CompiledBody,
         state: &mut NativeState,
-        depth: &mut CallDepth,
+        host: &mut (dyn NativeHost + 'host),
         fuel: u32,
     ) -> Result<NativeExit, String> {
         let mut exit = NativeExit {
@@ -135,6 +137,7 @@ impl CompiledProgram {
             fuel,
             ..NativeExit::default()
         };
+        let depth = host.depth();
         state.task_profile = depth.profile();
         let mut windows = self.machine_windows.borrow_mut();
         if windows.is_empty() {
@@ -156,6 +159,20 @@ impl CompiledProgram {
         // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
         state.machine_end = unsafe { state.machine_base.add(windows.len()) };
         state.machine_stride = self.machine_stride;
+        let shared = std::ptr::from_mut(&mut *host);
+        #[expect(
+            clippy::transmute_ptr_to_ptr,
+            reason = "only the trait object's lifetime changes, which no pointer cast may do"
+        )]
+        // SAFETY: only the trait object's lifetime is erased. Helpers reach the host through this
+        // pointer only during the entry call below, while `host` stays reborrowed and unused, and
+        // the pointer is cleared before `host` is used again.
+        let erased = unsafe {
+            std::mem::transmute::<*mut (dyn NativeHost + 'host), *mut (dyn NativeHost + 'static)>(
+                shared,
+            )
+        };
+        state.host = NonNull::new(erased);
         let registers = state.registers.as_mut_ptr();
         let state_ptr = std::ptr::from_mut(&mut *state);
         // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable
@@ -163,6 +180,7 @@ impl CompiledProgram {
         // exclusively accessed storage for this call, and the window
         // buffer stays borrowed until it returns.
         unsafe { (compiled.entry)(state_ptr, registers, &raw mut exit) };
+        state.host = None;
         #[cfg(debug_assertions)]
         assert!(
             super::invariants::unique_tags_hold(state),
@@ -172,7 +190,7 @@ impl CompiledProgram {
         state.machine_base = std::ptr::null_mut();
         state.machine_end = std::ptr::null_mut();
         drop(windows);
-        state.admit_staged_calls(depth)?;
+        state.admit_staged_calls(host.depth())?;
         Ok(exit)
     }
 
@@ -210,6 +228,13 @@ impl CompiledProgram {
         active: BodyId,
         exit: &NativeExit,
     ) -> Result<Option<NativeChunk>, String> {
+        if exit.trap == TRAP_RAISED {
+            return state
+                .raised
+                .take()
+                .map(|panic| Some(NativeChunk::Raised(panic)))
+                .ok_or_else(|| format!("body {} raised no panic", active.0));
+        }
         if let Some(kind) = NativeTrapKind::from_raw(exit.trap) {
             return Ok(Some(NativeChunk::Trapped(NativeTrap {
                 body: BodyId(exit.trap_body),

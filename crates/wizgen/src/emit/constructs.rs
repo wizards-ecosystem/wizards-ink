@@ -2,8 +2,9 @@ use cranelift::prelude::FunctionBuilder;
 
 use crate::aggregates::Shape;
 use crate::calls::{NativeCall, emit_call};
+use crate::eligibility::inline_count_ones;
 use crate::fusion::FusedStruct;
-use crate::registers::{is_builtin, list_push_writeback};
+use crate::registers::{is_builtin, list_push_writeback, native_regs};
 use wizir::builtin::Builtin;
 use wizir::code::{Callee, Op, Reg};
 use wizir::ids::{EnumId, StructId};
@@ -12,7 +13,9 @@ use super::arithmetic::emit_count_ones;
 use super::blocks::emit_block_construct;
 use super::collections::emit_int_list_push;
 use super::places::emit_scalar_shuffle;
-use super::{EmitContext, Targets, emit_state_helper_call, lost_scalar_eligibility};
+use super::{
+    EmitContext, Targets, emit_raising_helper_call, emit_state_helper_call, lost_scalar_eligibility,
+};
 
 #[derive(Clone, Copy)]
 struct StructCall {
@@ -103,7 +106,8 @@ pub(super) fn emit_call_op(
             );
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if is_builtin(program, id, Builtin::CountOnes) =>
+            if is_builtin(program, id, Builtin::CountOnes)
+                && inline_count_ones(context.kinds, dst, start) =>
         {
             emit_count_ones(builder, context, dst, start);
         }
@@ -119,6 +123,20 @@ pub(super) fn emit_call_op(
                 &[i64::from(dst), i64::from(start)],
             );
         }
+        Op::Call(dst, Callee::Builtin(id), start, count, 0) => emit_raising_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            helpers.builtin,
+            &[
+                i64::from(dst),
+                i64::from(id.0),
+                i64::from(start),
+                i64::from(count),
+                pc as i64,
+            ],
+        ),
         _ => return Err(lost_scalar_eligibility(pc)),
     }
     targets.next(builder, pc)

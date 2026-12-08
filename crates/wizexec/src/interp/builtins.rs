@@ -44,6 +44,33 @@ pub trait Host {
     fn root(&self) -> Value;
 }
 
+/// Whether a builtin takes a failure checkpoint and may park; waking re-runs the instruction, so
+/// each is written to be restartable.
+pub fn scheduling(kind: Builtin) -> bool {
+    matches!(
+        kind,
+        Builtin::TaskJoin
+            | Builtin::ChanNew
+            | Builtin::ChanSend
+            | Builtin::ChanReceive
+            | Builtin::ChanClose
+    ) || wait_kind(kind).is_some()
+}
+
+/// Whether [`Host::builtin`] runs the builtin to its end by itself: it neither parks nor reaches a
+/// component or a foreign library, which the machine running it dispatches.
+pub fn runs_on_host(kind: Builtin) -> bool {
+    !scheduling(kind)
+        && !matches!(
+            kind,
+            Builtin::ComponentInstantiate
+                | Builtin::ComponentCall
+                | Builtin::ComponentClose
+                | Builtin::NativeCall
+                | Builtin::NativeTwin
+        )
+}
+
 #[derive(Debug)]
 pub struct BuiltinFailure {
     pub panic: Box<Panic>,

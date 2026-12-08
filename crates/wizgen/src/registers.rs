@@ -307,7 +307,9 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::JumpIfFalse(reg, _)
         | Op::JumpIfTrue(reg, _)
         | Op::IncrementInt(reg, _)
+        | Op::Str(reg, _)
         | Op::Return(reg) => vec![reg],
+        Op::Concat(dst, start, count) => std::iter::once(dst).chain(start..start + count).collect(),
         #[expect(
             clippy::unnested_or_patterns,
             reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
@@ -315,7 +317,8 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         unary!(dst, src)
         | Op::Spawn(dst, src)
         | Op::IterLen(dst, src)
-        | Op::IsVariant(dst, src, _, _) => vec![dst, src],
+        | Op::IsVariant(dst, src, _, _)
+        | Op::Format(dst, src, _) => vec![dst, src],
         Op::Closure(dst, _, captures) => std::iter::once(dst)
             .chain(closure_snapshot_regs(program, captures))
             .collect(),
