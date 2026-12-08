@@ -1,9 +1,8 @@
 name: ci
 
-# A landing on main is checked before it lands (scripts/verify.py land) and the night job runs the deep
-# checks, so a push starts nothing here: this workflow serves pull requests and runs on request.
+# The owner's self-hosted runner runs these jobs, so a pull request never starts this workflow: pull
+# requests run pr.yml on GitHub-hosted runners. It runs on request and from the release workflow.
 on:
-  pull_request:
   workflow_dispatch:
   workflow_call:
     inputs:

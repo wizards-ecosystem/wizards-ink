@@ -1,0 +1,25 @@
+name: Language or library proposal
+description: A change to the language, the standard library or the tools
+labels: [proposal]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you cannot write or cannot say today, with a small program.
+    validations:
+      required: true
+  - type: textarea
+    id: prior-art
+    attributes:
+      label: Prior art
+      description: How other languages, libraries or papers handle it.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: The smallest design
+      description: What would you add, and what would it let you remove?
+    validations:
+      required: true

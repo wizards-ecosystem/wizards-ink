@@ -1,0 +1,31 @@
+name: Bug
+description: Wizzy did something other than what it should
+labels: [bug]
+body:
+  - type: textarea
+    id: ran
+    attributes:
+      label: What you ran
+      description: The smallest program and the command.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The output or diagnostic, in full.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of `wzi --version`
+    validations:
+      required: true

@@ -1,22 +1,30 @@
 # Reporting a security concern
 
-Report a suspected vulnerability to the owner through the private channel by which
-repository access was granted. **Do not put sensitive vulnerability details in a
-public issue.** This is the reporting route under
-[governance](GOVERNANCE.md#releases-and-publication).
+Report a suspected vulnerability privately through GitHub: open the repository's
+**Security** tab and choose **Report a vulnerability**. **Do not put vulnerability details
+in a public issue or discussion.**
 
-Include the affected commit or toolchain, platform, observed behavior, expected security
-boundary, and a minimal reproducer or evidence. Remove credentials, private source, and
-personal data. Security reports do not wait for roadmap priority.
+## In scope
 
-[STATUS.md](STATUS.md) identifies the current implementation and its limits, among them three
-known gaps in the trust boundaries: registry metadata has no freshness, a supervisor bounds no
-memory or time, and an image carries no native evidence. The
-[authority design](docs/design/authority.md) distinguishes compiler reports, launch grants,
-and the planned runtime and package boundaries; a report is not an operating-system
-sandbox.
+A flaw that lets a program or a package cross a boundary Wizzy says it holds, in the
+compiler, the runtime, the standard library, the capability and effect checks, or the
+package tooling (lockfiles, registry and archive handling, the supply-chain checks).
 
-The public-preview reporting route, supported versions, disclosure process, response
-owner, and acknowledgement expectation must be recorded before
-[Gate 2](docs/launch/readiness.md#contributor-and-community-readiness). This document does
-not establish those public support commitments.
+Out of scope: a crash or wrong answer that crosses no boundary (open an ordinary issue), a
+vulnerability in a dependency that Wizzy does not make reachable (report it upstream), and
+anything that assumes Wizzy is an operating-system sandbox. It is not one: the
+[authority design](docs/design/authority.md) says what compiler reports and launch grants
+promise, and [STATUS.md](STATUS.md) lists the known limits.
+
+## What to include
+
+The commit or version, platform, what you observed, which boundary you expected to hold,
+and a minimal reproducer. Remove credentials, private source and personal data.
+
+## What to expect
+
+Reports are read by the maintainer, who answers in the report's own thread, says whether
+it is accepted, and fixes it on `main`. An accepted report is disclosed through a GitHub
+security advisory once a fix exists, crediting the reporter if they wish. The project is
+pre-1.0 and run by one maintainer, so it makes no promise about timing; only `main` and
+the latest release are fixed.

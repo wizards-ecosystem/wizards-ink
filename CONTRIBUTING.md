@@ -318,8 +318,8 @@ Signed-off-by: Jane Q. Contributor <jane@example.com>
 
 `git commit -s` adds it. Sign-off says you wrote the change, or that you have the right to
 submit it under this project's license; it transfers nothing beyond that. A contribution
-without one is not merged, and that includes machine-assisted work, where the submitter is
-the one certifying.
+without one is not merged: a pull request check fails on any commit lacking one, machine-assisted
+work included, where the submitter is the one certifying.
 
 The rule binds every contribution the repository owner did not write, and any commit the
 owner submits carrying someone else's work. The owner's own commits, machine-assisted work
