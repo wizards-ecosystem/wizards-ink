@@ -1,0 +1,5 @@
+[package]
+name = "stats"
+version = "0.1.0"
+level = "2026"
+toolchain = "0.3.0"

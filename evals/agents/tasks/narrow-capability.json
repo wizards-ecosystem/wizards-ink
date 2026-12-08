@@ -1,0 +1,14 @@
+{
+  "prompt": "Write a program that counts the words in the file `notes.txt` inside the directory `data` and prints `notes.txt has <n> words`; words are separated by single spaces. The program is launched holding only the right to print and the right to read files beneath `data`: `wzi run main.wzi --allow fs.read:data --allow io`. It then tries to read `outside.txt`, which sits one level above `data`, and prints `outside.txt is out of reach` when that is refused (`escaped the directory` if it ever succeeds). It must work within that authority and ask for no more. `data/notes.txt` holds `alpha beta gamma delta`. Put the program in `main.wzi`.",
+  "files": {
+    "data/notes.txt": "alpha beta gamma delta\n",
+    "outside.txt": "secret\n"
+  },
+  "args": [
+    "--allow",
+    "fs.read:data",
+    "--allow",
+    "io"
+  ],
+  "stdout": "notes.txt has 4 words\noutside.txt is out of reach\n"
+}

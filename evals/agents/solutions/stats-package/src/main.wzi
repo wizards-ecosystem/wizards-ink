@@ -1,0 +1,14 @@
+import stats
+
+pub fn greeting() -> String {
+    "Hello, Wizzy!"
+}
+
+fn main() uses io {
+    let sample = [2.0, 9.0, 4.0, 7.0]
+    match stats.mean(sample) {
+        Ok(m) => print("mean {m:.2}")
+        Err(e) => print("no mean: {e}")
+    }
+    print("median {stats.median(sample).unwrap_or(0.0)}")
+}

@@ -1,0 +1,20 @@
+enum Report {
+    Clear
+    Rain(Int)
+    Snow(Int)
+}
+
+fn advice(report: Report) -> String {
+    match report {
+        Clear => "sunglasses"
+        Rain(mm) if mm >= 10 => "raincoat"
+        Rain(_) => "umbrella"
+        Snow(cm) => "boots, {cm} cm"
+    }
+}
+
+fn main() uses io {
+    for report in [Clear, Rain(4), Rain(25), Snow(12)] {
+        print(advice(report))
+    }
+}

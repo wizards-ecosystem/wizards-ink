@@ -47,9 +47,10 @@ def project(value: dict, evidence: Evidence) -> dict:
     return {name: evidence.use(payload) for name, payload in value.items()}
 
 
-def case_config(cases: dict, levels: list[str]) -> tuple[dict, dict]:
+def case_config(cases: dict, levels: list[str], tasks: Path) -> tuple[dict, dict]:
     require(type(cases.get("schemaVersion")) is int and cases["schemaVersion"] == 1, "unsupported case schema")
-    correctness = cases.get("correctnessCases", [])
+    correctness = [{"id": path.stem, "requiredModes": ["mcp", "cli"]}
+                   for path in sorted(tasks.glob("*.json")) if "waiting" not in read_json(path)]
     conditional = cases.get("conditionalCases", [])
     triggers = cases.get("triggerCases", [])
     require(correctness and triggers and len(conditional) == 1, "incomplete trusted case configuration")
@@ -80,7 +81,7 @@ def validate_record(record_path: Path, version: str, commit: str, cases_path: Pa
     require(release.get("skillSha") == commit, "skill SHA does not match release commit")
     require(release.get("languageLevels") == levels, "language levels do not match release inputs")
     require(record.get("casesSha256") == digest(cases_path), "trusted cases digest mismatch")
-    correctness_config, trigger_config = case_config(read_json(cases_path), levels)
+    correctness_config, trigger_config = case_config(read_json(cases_path), levels, cases_path.parent / "tasks")
     evidence = Evidence(record_path.parent, record.get("files"))
     candidate = retained_candidate(record, evidence, version, commit, levels, repository, skill_sha256)
     hosts = record.get("hosts", [])

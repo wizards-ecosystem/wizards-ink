@@ -1,0 +1,4 @@
+{
+  "prompt": "Write a program with two concurrent tasks that cooperate. One produces the whole numbers 1 to 10 and hands them over one at a time through a channel that buffers at most four numbers; the other receives them as they arrive and adds them up. Both must finish on their own: the consumer stops because the producer is done, nothing is left running and nothing panics. Print `sum of first 10: 55`. Put the program in `main.wzi`.",
+  "stdout": "sum of first 10: 55\n"
+}

@@ -1,0 +1,60 @@
+interface Priced {
+    fn cents(item: Self) -> Int
+}
+
+struct Book {
+    title: String
+    price: Int
+}
+
+enum Size {
+    Small
+    Large
+}
+
+struct Coffee {
+    size: Size
+}
+
+conform Book to Priced {
+    fn cents(book: Book) -> Int {
+        book.price
+    }
+}
+
+conform Coffee to Priced {
+    fn cents(coffee: Coffee) -> Int {
+        match coffee.size {
+            Small => 250
+            Large => 400
+        }
+    }
+}
+
+struct Cart<T> {
+    items: List<T>
+}
+
+fn add<T: Priced>(cart: inout Cart<T>, item: T) {
+    cart.items.push(item)
+}
+
+fn total<T: Priced>(cart: Cart<T>) -> Int {
+    var sum = 0
+    for item in cart.items {
+        sum += item.cents()
+    }
+    sum
+}
+
+fn main() uses io {
+    var books = Cart<Book>(items: [])
+    books.add(Book(title: "Dune", price: 1200))
+    books.add(Book(title: "Emma", price: 800))
+    var coffees = Cart<Coffee>(items: [])
+    coffees.add(Coffee(size: Small))
+    coffees.add(Coffee(size: Large))
+    coffees.add(Coffee(size: Large))
+    print("books: {books.items.len()} items, {books.total()} cents")
+    print("coffees: {coffees.items.len()} items, {coffees.total()} cents")
+}

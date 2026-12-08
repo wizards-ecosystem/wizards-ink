@@ -1,4 +1,27 @@
-# Retained Wizzy agent rehearsal
+# Agent eval
+
+A cheap, offline measure of whether the Wizzy skill makes an agent write correct Wizzy.
+Each file in `tasks/` is one task: `prompt`, `command` (`run` or `test`), `entry` (default
+`main.wzi`, null for a package), `files` laid over the attempt, `stdin`, `args`, expected
+`stdout` and `exit`. A `waiting` key leaves a task unrun until a missing feature exists.
+`solutions/` holds a reference solution per task; `python evals/agents/run.py
+evals/agents/solutions --out <dir>` must pass them all. Run the eval by hand when the
+skill or the diagnostics change; no automatic check runs it.
+
+1. Start a fresh agent session with only `skills/wizzy-language`, one task's `prompt`, an
+   empty directory and the real `wzi` on its path. Repeat per task and per agent.
+2. Gather the directories as `<attempts>/<task id>/`: the program, or the package (its
+   `wzi.toml` in it or one level down), and `checks.log`: one line per `wzi check` the
+   agent ran, its exit status. A `wzi` wrapper on `PATH` that appends `$?` to it makes the
+   log exact.
+3. `python evals/agents/run.py <attempts> --out <directory outside the repository> [--wzi
+   'bash $HOME/wzk-ink/wzi.sh']` runs `wzi check --deny-warnings`, then `wzi run` or `wzi
+   test`, compares stdout and exit status, and prints one line per task: passed, and the
+   repair turns (failed checks before the first green one). The summary line gives tasks
+   passed and total repair turns. `<out>/<attempts name>.json` keeps the result; retain it
+   outside the tree.
+
+## Release rehearsal gate
 
 This is a release gate run by hand, outside CI. The tested source commit **C** is the exact prospective
 release tag commit. The evidence commit **E** is created afterward on a separate evidence
@@ -13,7 +36,7 @@ different retention arrangement before publication; this workflow does not confi
 
 ## Run and retain
 
-1. Freeze C, including the compiler, skill, this validator, `cases.json`, and the advertised
+1. Freeze C, including the compiler, skill, this validator, `tasks/`, `cases.json`, and the advertised
    current and optional immediately previous language level. Use a clean checkout of C.
 2. Run the official release workflow manually at C, without `evidence_commit` and without
    deploying a preview, to prepare the candidate archives. Download its
@@ -27,7 +50,7 @@ different retention arrangement before publication; this workflow does not confi
    The validator independently reproduces the small skill archive from C and checks its
    digest against the retained candidate manifest.
 3. Derive prompts and temporary projects from the checked acceptance corpus using the
-   trusted cases in `cases.json`. For every correctness case and host, run three fresh
+   trusted cases: every task in `tasks/` without `waiting`, plus `cases.json`'s conditional and trigger cases. For every correctness case and host, run three fresh
    sessions with the skill and three without it, on both Codex and Claude Code. Do not reuse
    conversations or compiler caches. Pair each skilled and baseline attempt by identical
    prompt bytes, initial project bytes, compiler identity, and compiler mode. Exercise both
@@ -79,7 +102,7 @@ skill digests, source C, and host identity. Attempts are integers 1 through 3.
 ## Record structure and trust boundary
 
 `record.json` declares `schemaVersion: 2`, release version/source SHAs/levels, the SHA-256
-of the trusted `cases.json`, both host identities, toolchains, runs, candidate metadata,
+of the trusted `cases.json` (the tasks come from `tasks/` at C), both host identities, toolchains, runs, candidate metadata,
 and a `files` mapping
 from relative payload paths to SHA-256. Each toolchain names its compiler and packaged
 skill digests, its `candidateArchive` filename in the retained manifest, and a build

@@ -1,0 +1,8 @@
+{
+  "prompt": "Create a new Wizzy package, a project directory with its own manifest and not a single file, named `stats`, using the toolchain's own command to make it. It has a library module `stats` offering `mean` and `median`: each takes a list of Floats and returns a Result holding the Float, with an error when the list is empty; the median of an even count is the average of the two middle values. Add tests for both to the package and make the package's tests pass.",
+  "command": "test",
+  "entry": null,
+  "files": {
+    "tests/grader_test.wzi": "import stats\n\ntest \"mean and median of small samples\" {\n    assert stats.mean([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([4.0, 1.0, 3.0, 2.0]) == Ok(2.5)\n    assert stats.median([5.0, 1.0, 3.0]) == Ok(3.0)\n}\n\ntest \"an empty sample is an error\" {\n    assert stats.mean([]).is_err()\n    assert stats.median([]).is_err()\n}\n"
+  }
+}

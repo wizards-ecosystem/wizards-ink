@@ -1,0 +1,63 @@
+interface Shape {
+    fn area(value: Self) -> Float
+    fn label(value: Self) -> String
+}
+
+struct Circle {
+    radius: Float
+}
+
+struct Square {
+    side: Float
+}
+
+conform Circle to Shape {
+    fn area(circle: Circle) -> Float {
+        3.14159 * circle.radius * circle.radius
+    }
+
+    fn label(circle: Circle) -> String {
+        "circle r={circle.radius}"
+    }
+}
+
+conform Square to Shape {
+    fn area(square: Square) -> Float {
+        square.side * square.side
+    }
+
+    fn label(square: Square) -> String {
+        "square s={square.side}"
+    }
+}
+
+fn total_area<T: Shape>(shapes: List<T>) -> Float {
+    var total = 0.0
+    for shape in shapes {
+        total += shape.area()
+    }
+    total
+}
+
+fn biggest<T: Shape>(shapes: List<T>) -> String {
+    var best = ""
+    var best_area = -1.0
+    for shape in shapes {
+        if shape.area() > best_area {
+            best_area = shape.area()
+            best = shape.label()
+        }
+    }
+    best
+}
+
+fn main() uses io {
+    let circles = [Circle(radius: 1.0), Circle(radius: 2.0)]
+    let squares = [Square(side: 3.0), Square(side: 1.5)]
+    print("circles: {total_area(circles):.2}, biggest {biggest(circles)}")
+    print("squares: {total_area(squares):.2}, biggest {biggest(squares)}")
+}
+
+test "a square's total area" {
+    assert total_area([Square(side: 2.0), Square(side: 1.0)]) == 5.0
+}

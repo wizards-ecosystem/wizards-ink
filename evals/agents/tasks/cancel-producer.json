@@ -1,0 +1,5 @@
+{
+  "prompt": "Write a program with two concurrent tasks. One produces the whole numbers 1, 2, 3 and on without end; the other wants only the first 10 of them and adds them up. When the consumer has its sum the program must explicitly stop the producer, wait for it, and finish cleanly. Print `sum of first 10: 55`. Put the program in `main.wzi`.",
+  "waiting": "explicit task cancellation is being designed; give it a reference solution and drop this key when it lands",
+  "stdout": "sum of first 10: 55\n"
+}

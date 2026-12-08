@@ -1,0 +1,47 @@
+import std.io
+
+struct Entry {
+    word: String
+    count: Int
+}
+
+fn count_words(lines: List<String>) -> Map<String, Int> {
+    var counts = Map<String, Int>()
+    for line in lines {
+        for word in line.split(" ") {
+            let w = word.trim().to_lower()
+            if w.len() > 0 {
+                counts[w] = (counts[w] ?? 0) + 1
+            }
+        }
+    }
+    counts
+}
+
+fn ranked(counts: Map<String, Int>) -> List<Entry> {
+    var entries: List<Entry> = []
+    for (word, count) in counts {
+        entries.push(Entry(word, count))
+    }
+    entries.sort_by_key(fn(e) { (-e.count, e.word) })
+    entries
+}
+
+fn main() uses io {
+    var lines: List<String> = []
+    loop {
+        match io.read_line() {
+            Some(line) => lines.push(line)
+            None => break
+        }
+    }
+    for entry in ranked(count_words(lines)) {
+        print("{entry.word} {entry.count}")
+    }
+}
+
+test "words are counted and ranked" {
+    let entries = ranked(count_words(["b a b", "c b a"]))
+    assert entries[0] == Entry(word: "b", count: 3)
+    assert entries[1] == Entry(word: "a", count: 2)
+}

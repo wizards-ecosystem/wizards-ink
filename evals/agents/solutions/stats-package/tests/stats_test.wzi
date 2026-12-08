@@ -1,0 +1,13 @@
+import stats
+
+test "mean, median and spread of a small sample" {
+    let xs = [4.0, 1.0, 3.0, 2.0]
+    assert stats.mean(xs) == Ok(2.5)
+    assert stats.median(xs) == Ok(2.5)
+    assert stats.spread(xs) == Ok(3.0)
+}
+
+test "an empty sample is an error" {
+    assert stats.mean([]) == Err(stats.StatsError.Empty)
+    assert stats.median([]).is_err()
+}

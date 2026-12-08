@@ -1,0 +1,5 @@
+import main
+
+test "the greeting names the language" {
+    assert main.greeting() == "Hello, Wizzy!"
+}

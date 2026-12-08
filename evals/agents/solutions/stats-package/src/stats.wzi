@@ -1,0 +1,33 @@
+pub enum StatsError {
+    Empty
+}
+
+pub fn mean(xs: List<Float>) -> Result<Float, StatsError> {
+    if xs.len() == 0 {
+        return Err(Empty)
+    }
+    var total = 0.0
+    for x in xs {
+        total += x
+    }
+    Ok(total / Float(xs.len()))
+}
+
+pub fn median(xs: List<Float>) -> Result<Float, StatsError> {
+    if xs.len() == 0 {
+        return Err(Empty)
+    }
+    let sorted = xs.sorted()
+    let mid = sorted.len() / 2
+    if sorted.len() % 2 == 0 {
+        Ok((sorted[mid - 1] + sorted[mid]) / 2.0)
+    } else {
+        Ok(sorted[mid])
+    }
+}
+
+pub fn spread(xs: List<Float>) -> Result<Float, StatsError> {
+    let low = xs.min() ?? return Err(Empty)
+    let high = xs.max() ?? return Err(Empty)
+    Ok(high - low)
+}
