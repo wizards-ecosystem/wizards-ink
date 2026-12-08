@@ -687,6 +687,11 @@ impl<'checked> Compiler<'checked> {
         let seated = self.seat_arguments(&state, &mut pending);
         let writebacks = std::mem::take(&mut state.writebacks);
         let writebacks = self.writeback_table(&state, writebacks, &pending);
+        // An optional call writes its payload, whose type is not the optional result's.
+        let payload = self.optional_payload(&state);
+        if let Some(payload) = payload {
+            state.dst = payload;
+        }
         self.emit_call(&state, writebacks, &pending);
         for &reg in state.lent.iter().chain(&seated.lent) {
             self.note_ownership(reg, OwnershipClass::None);
@@ -698,10 +703,11 @@ impl<'checked> Compiler<'checked> {
                 .rev()
                 .map(|reg| self.owner(reg))
                 .collect();
-            self.complete_expr_with_owners(expr, dst, Site::Expr(expr), false, owners);
+            self.complete_expr_with_owners(expr, state.dst, Site::Expr(expr), false, owners);
         }
+        state.dst = dst;
         if state.optional {
-            self.finish_optional_call(&state);
+            self.finish_optional_call(&state, payload.unwrap_or(dst));
         }
         self.release(mark);
     }
@@ -1036,7 +1042,20 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn finish_optional_call(&mut self, state: &CallState) {
+    /// A register of the payload's type for an optional call that wraps its result.
+    fn optional_payload(&mut self, state: &CallState) -> Option<Reg> {
+        if !state.optional || self.flattens(state.expr) {
+            return None;
+        }
+        let Some(Ty::Enum(_, parts)) = self.expr_ty(state.expr) else {
+            unreachable!("a checked optional call is an Option")
+        };
+        let payload = self.temp();
+        self.declare_value(payload, state.module, &parts[0]);
+        Some(payload)
+    }
+
+    fn finish_optional_call(&mut self, state: &CallState, payload: Reg) {
         let (expr, dst, at, none_jump, read_temps) = (
             state.expr,
             state.dst,
@@ -1044,7 +1063,7 @@ impl<'checked> Compiler<'checked> {
             state.none_jump,
             state.read_temps,
         );
-        self.rewrap_optional(expr, dst, at);
+        self.rewrap_optional(expr, dst, payload, at);
         let jump_end = self.emit(Op::Jump(0), at);
         if let Some((jump, owner)) = none_jump {
             let none_at = self.here();

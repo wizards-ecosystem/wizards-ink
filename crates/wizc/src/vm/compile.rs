@@ -309,7 +309,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn join_optional(&mut self, expr: ExprId, dst: Reg, none_jump: usize, at: At) {
-        self.rewrap_optional(expr, dst, at);
+        self.rewrap_optional(expr, dst, dst, at);
         let to_end = self.emit(Op::Jump(0), at);
         let none_at = self.here();
         self.patch(none_jump, none_at);
@@ -318,17 +318,19 @@ impl<'checked> Compiler<'checked> {
         self.patch(to_end, end);
     }
 
-    fn rewrap_optional(&mut self, expr: ExprId, dst: Reg, at: At) {
-        let module = self.module();
-        let flatten = self
-            .tables(module)
+    /// Whether an optional access's result is its payload as it stands, already optional.
+    fn flattens(&self, expr: ExprId) -> bool {
+        self.tables(self.module())
             .opt_flatten
             .get(&expr)
             .copied()
-            .unwrap_or(false);
-        if !flatten {
+            .unwrap_or(false)
+    }
+
+    fn rewrap_optional(&mut self, expr: ExprId, dst: Reg, payload: Reg, at: At) {
+        if !self.flattens(expr) {
             self.emit(
-                Op::Some(dst, Operand::new(Root::Local(dst), OperandMode::Move)),
+                Op::Some(dst, Operand::new(Root::Local(payload), OperandMode::Move)),
                 at,
             );
         }
