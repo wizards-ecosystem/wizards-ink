@@ -595,7 +595,13 @@ fn the_wirm_self_test_image_decodes_and_verifies() {
 
 /// Run programs the Wizzy compiler's images must run, by label, whether or not the sample reaches them: a sample
 /// whose every program is outside the compared subset would otherwise pass comparing nothing.
-const RUN_FROM_WIZZY_IMAGES: &[&str] = &["examples/v0.1/hello.wzi"];
+const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
+    "examples/site/query_target.wzi",
+    "examples/v0.1/errors.wzi",
+    "examples/v0.1/hello.wzi",
+    "examples/v0.1/structs.wzi",
+    "examples/v0.3/root_capability.wzi",
+];
 
 /// What the Wizzy compiler answers for a run program or project: its image, or `not-yet` and the construct it does
 /// not lower yet.

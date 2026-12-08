@@ -12,6 +12,7 @@ import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
 import typed
+import typed.Capture
 import typed.IndexKind
 import typed.Resolution
 import types.TypeId
@@ -258,6 +259,14 @@ fn assign(l: inout Lowering, step: Step) {
     }
     match step.phase {
         0 => {
+            let ty =
+                lower.type_of(l, target) ?? return lower.not_yet(&l, "an untyped place")
+            if !copyable(&l, ty) {
+                return lower.not_yet(
+                    &l,
+                    "an assignment over a linear value, whose residue the linear pass disposes",
+                )
+            }
             lower.save(&l, l.b.mark())
             let (root, steps) = steps_of(l, target)
             if op.is_some() {
@@ -265,10 +274,7 @@ fn assign(l: inout Lowering, step: Step) {
                 return lower.schedule(&l, target, Located)
             }
             if let InSlot(slot) = base_of(l, root) {
-                if steps.len() == 0 {
-                    if !copyable(&l, l.typed.slots[slot]) {
-                        return lower.not_yet(&l, "an assignment over a linear binding")
-                    }
+                if steps.len() == 0 && !reaches(l, value, slot) {
                     lower.resume(&l, step, 1)
                     return lower.schedule(&l, value, Into(Register(index: slot)))
                 }
@@ -320,6 +326,26 @@ fn assign(l: inout Lowering, step: Step) {
             finish(&l)
         }
     }
+}
+
+/// Whether evaluating `value` may read `slot`, so the value cannot be written into the slot as it
+/// is computed: the slot is shared through a cell, or a name or closure within the value reaches it.
+fn reaches(l: Lowering, value: NodeId, slot: Int) -> Bool {
+    if l.typed.cells.contains(slot) {
+        return true
+    }
+    let last = typed.row(l.typed, value) ?? return true
+    for at in last - l.s.tree.size[value.index] + 1..=last {
+        if l.typed.names[at] == Some(LocalSlot(slot)) {
+            return true
+        }
+        if let Some(made) = l.typed.closures[at] {
+            if made.captures.contains(CapturesSlot(slot)) {
+                return true
+            }
+        }
+    }
+    false
 }
 
 fn finish(l: inout Lowering) {
@@ -453,6 +479,12 @@ fn tuple_assign(l: inout Lowering, step: Step, target: NodeId, value: NodeId) {
     lower.save(&l, whole.index)
     lower.save(&l, left)
     let ty = lower.type_of(l, node) ?? return lower.not_yet(&l, "an untyped place")
+    if !copyable(&l, ty) {
+        return lower.not_yet(
+            &l,
+            "an assignment over a linear value, whose residue the linear pass disposes",
+        )
+    }
     let class = lower.class(&l, ty)
     let source = wirm.path(&l.program, parts)
     let at = lower.span(l, node)
