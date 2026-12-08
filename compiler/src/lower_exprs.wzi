@@ -56,6 +56,7 @@ pub fn expression(l: inout Lowering, step: Step) {
         Block => block(&l, step)
         ExprStmt => expression_statement(&l, step)
         ReturnStmt => return_expression(&l, step)
+        AssertStmt => assertion(&l, step)
         kind => lower.not_yet(&l, "{kind}")
     }
 }
@@ -544,6 +545,18 @@ fn is_comparison(l: Lowering, node: NodeId) -> Bool {
     }
 }
 
+/// A comparison operator's instruction and its spelling.
+fn comparison(op: TokenKind) -> (String, String) {
+    match op {
+        EqEq => ("Eq", "==")
+        BangEq => ("Ne", "!=")
+        Lt => ("Lt", "<")
+        LtEq => ("Le", "<=")
+        Gt => ("Gt", ">")
+        _ => ("Ge", ">=")
+    }
+}
+
 /// The operator's instruction on operands of `rep`, with `Int` and `Float` arithmetic in their
 /// dedicated forms and everything else in its numeric domain.
 fn arithmetic_op(op: NumOp, rep: Rep) -> String? {
@@ -713,14 +726,7 @@ fn chain(l: inout Lowering, step: Step) {
     let remaining = lower.restore(&l)
     let right = lower.value(&l)
     let left = lower.value(&l)
-    let name = match operator(l, current) {
-        EqEq => "Eq"
-        BangEq => "Ne"
-        Lt => "Lt"
-        LtEq => "Le"
-        Gt => "Gt"
-        _ => "Ge"
-    }
+    let (name, _) = comparison(operator(l, current))
     let _ = l.b.binary(name, dst, lower.read(l, left), lower.read(l, right), at)
     if remaining == 0 {
         l.b.bind(exit)
@@ -1055,6 +1061,139 @@ fn expression_statement(l: inout Lowering, step: Step) {
         Some(inner) => lower.schedule(&l, inner, ForEffect)
         None => lower.answer(&l, Unwanted)
     }
+}
+
+/// `assert`: the condition, a `JumpIfTrue` past the failure, and a `Panic` with the message, the
+/// written one evaluated only on failure. A lone comparison with no message keeps both operands
+/// in a run between the texts that render them, so the failure names the values compared.
+fn assertion(l: inout Lowering, step: Step) {
+    let parts = view.children(l.s, step.node)
+    let condition =
+        parts.get(0) ?? return lower.not_yet(&l, "an `assert` without a condition")
+    let at = lower.span(l, step.node)
+    match step.phase {
+        0 => {
+            lower.save(&l, l.b.mark())
+            let compared = if parts.len() == 1 {
+                comparison_in(l, condition)
+            } else {
+                None
+            }
+            match compared {
+                Some(node) => {
+                    let operands = view.children(l.s, node)
+                    let lhs = operands.get(0) ?? return lower.not_yet(&l, "a comparison")
+                    let ty =
+                        lower.type_of(l, lhs)
+                            ?? return lower.not_yet(&l, "an untyped operand")
+                    if !copied(&l, ty) {
+                        return lower.not_yet(
+                            &l,
+                            "an `assert` comparing values that are not copied",
+                        )
+                    }
+                    let start = l.b.window(4)
+                    text(&l, start, "assertion failed: ", at)
+                    lower.save(&l, node.index)
+                    lower.save(&l, start.index)
+                    lower.resume(&l, step, 1)
+                    lower.schedule(&l, lhs, Into(Register(index: start.index + 1)))
+                }
+                None => {
+                    lower.resume(&l, step, 3)
+                    lower.schedule(&l, condition, Anywhere)
+                }
+            }
+        }
+        1 => {
+            let _ = lower.value(&l)
+            let start = Register(index: lower.restore(&l))
+            let node = NodeId(index: lower.restore(&l))
+            let rhs =
+                view.children(l.s, node).get(1)
+                    ?? return lower.not_yet(&l, "a comparison")
+            let (_, spelling) = comparison(operator(l, node))
+            text(&l, Register(index: start.index + 2), " {spelling} ", at)
+            lower.save(&l, node.index)
+            lower.save(&l, start.index)
+            lower.resume(&l, step, 2)
+            lower.schedule(&l, rhs, Into(Register(index: start.index + 3)))
+        }
+        2 => {
+            let _ = lower.value(&l)
+            let start = Register(index: lower.restore(&l))
+            let node = NodeId(index: lower.restore(&l))
+            let (name, _) = comparison(operator(l, node))
+            let held = l.b.temp()
+            let _ = l
+                .b
+                .binary(
+                    name,
+                    held,
+                    Register(index: start.index + 1),
+                    Register(index: start.index + 3),
+                    at,
+                )
+            let pass = l.b.label()
+            let _ = l.b.branch("JumpIfTrue", held, pass, at)
+            let message = l.b.temp()
+            let pc = l.b.gather("Concat", message, start, 4, at)
+            l.b.set_class(pc, Counted)
+            fail(&l, message, pass, at)
+        }
+        3 => {
+            let held = lower.read(l, lower.value(&l))
+            let pass = l.b.label()
+            let _ = l.b.branch("JumpIfTrue", held, pass, at)
+            let message = l.b.temp()
+            match parts.get(1) {
+                Some(written) => {
+                    lower.save(&l, message.index)
+                    lower.save(&l, pass.index)
+                    lower.resume(&l, step, 4)
+                    lower.schedule(&l, written, Into(message))
+                }
+                None => {
+                    text(&l, message, "assertion failed", at)
+                    fail(&l, message, pass, at)
+                }
+            }
+        }
+        _ => {
+            let _ = lower.value(&l)
+            let pass = Label(index: lower.restore(&l))
+            let message = Register(index: lower.restore(&l))
+            fail(&l, message, pass, at)
+        }
+    }
+}
+
+/// The comparison an `assert` condition is, through parentheses, unless it chains.
+fn comparison_in(l: Lowering, condition: NodeId) -> NodeId? {
+    var node = condition
+    while view.kind(l.s, node) == ParenExpr {
+        node = lower.first_child(l, node) ?? return None
+    }
+    if !is_comparison(l, node) {
+        return None
+    }
+    let lhs = lower.first_child(l, node) ?? return None
+    if is_comparison(l, lhs) { None } else { Some(node) }
+}
+
+fn text(l: inout Lowering, dst: Register, written: String, at: wirm.Span) {
+    let pc = l.b.str(dst, wirm.string(&l.program, written), at)
+    l.b.set_class(pc, Counted)
+}
+
+/// The failure's `Panic` with `message`, the passing branch's landing after it, and the
+/// statement's temporaries freed.
+fn fail(l: inout Lowering, message: Register, pass: Label, at: wirm.Span) {
+    let _ = l.b.panic(message, at)
+    l.b.bind(pass)
+    let mark = lower.restore(&l)
+    l.b.free_to(mark)
+    lower.answer(&l, Unwanted)
 }
 
 /// `return`: its value into a temporary, the scopes it leaves cleaned, then `Return`; it never

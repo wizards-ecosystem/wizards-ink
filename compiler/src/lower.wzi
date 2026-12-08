@@ -77,6 +77,7 @@ pub struct Lowering {
     units: List<Unit>
     typed_functions: Map<Int, typed.Body>
     typed_tests: Map<Int, typed.Body>
+    typed_constants: Map<Int, typed.Body>
     b: wirm.Body
     typed: typed.Body
     s: Syntax
@@ -112,6 +113,7 @@ pub fn lower(
     let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
     var typed_tests = Map<Int, typed.Body>()
+    var typed_constants = Map<Int, typed.Body>()
     for body in checked {
         match body.owner {
             OfFunction(index) => {
@@ -120,7 +122,9 @@ pub fn lower(
             OfTest(index) => {
                 typed_tests[index] = body
             }
-            OfConstant(_) => {}
+            OfConstant(index) => {
+                typed_constants[index] = body
+            }
         }
     }
     let empty = typed.empty(OfTest(0), found.hosts, 0, NodeId(index: -1))
@@ -134,6 +138,7 @@ pub fn lower(
         units,
         typed_functions,
         typed_tests,
+        typed_constants,
         b: wirm.body(table, "", -1, wirm.Span(start: 0, end: 0), [], 0),
         typed: empty,
         s: first.syntax,
@@ -164,7 +169,7 @@ fn lower_body(l: inout Lowering, id: wirm.BodyId) {
     match request.definition {
         FunctionDef(index) => function_body(&l, id, index, request.types)
         TestDef(index) => test_body(&l, id, index)
-        ConstantDef(_) => not_yet(&l, "a constant's body")
+        ConstantDef(index) => constant_body(&l, id, index)
         ClosureDef(_, _) => not_yet(&l, "a closure's body")
         DefaultDef(index, param) => default_body(&l, id, index, param, request.types)
     }
@@ -246,6 +251,40 @@ fn default_body(
     }
     let _ = value(&l)
     let _ = l.b.ret(result, at)
+    wirm.complete(&l.program, id, l.b)
+}
+
+/// A constant's initialiser, lowered once in its own module and `Return`ed.
+fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
+    let declared = l.world.consts[index]
+    let t =
+        l.typed_constants[index]
+            ?? return not_yet(&l, "`{declared.name}`, a constant no check typed")
+    begin(&l, t, declared.module, [], [])
+    let node =
+        view.constant_value(l.s, t.root)
+            ?? return not_yet(&l, "`{declared.name}` without its value")
+    let ty =
+        type_of(l, node)
+            ?? return not_yet(&l, "`{declared.name}`, a value no check typed")
+    let span = wirm.Span(start: declared.start, end: declared.end)
+    l.b = wirm.body(
+        l.program.table,
+        declared.name,
+        declared.module,
+        span,
+        [],
+        t.slots.len(),
+    )
+    l.b.result = rep(&l, ty)
+    let result = l.b.temp()
+    schedule(&l, node, Into(result))
+    run(&l)
+    if l.missing.is_some() {
+        return
+    }
+    let _ = value(&l)
+    let _ = l.b.ret(result, span)
     wirm.complete(&l.program, id, l.b)
 }
 
