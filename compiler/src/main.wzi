@@ -15,7 +15,6 @@ import format_check
 import format_check.Reading
 import holds
 import image
-import instructions
 import language
 import lexer
 import loader
@@ -84,6 +83,21 @@ fn main(caps: Caps) uses env, fs.read, io {
         }
         Ok(_) if args.len() == 5 && mode == "project-bodies" => {
             write_lines(bodies_project(caps, args), "the workspace")
+        }
+        Ok(text) if args.len() == 2 && mode == "wirm-sample" => {
+            match try_sample(caps, args[1], text) {
+                Ok(program) => write_lines(Ok(wirm.dump(program)), "the standard sources")
+                Err(why) => io.eprint("{why}\n")
+            }
+        }
+        Ok(text) if args.len() == 2 && mode == "wirm-sample-image" => {
+            match try_sample(caps, args[1], text) {
+                Ok(program) => {
+                    io.write_bytes(image.encode(program))
+                    io.flush()
+                }
+                Err(why) => io.eprint("{why}\n")
+            }
         }
         Ok(text) if args.len() == 3 && mode == "image" => {
             write_image(
@@ -588,7 +602,7 @@ fn image_project(caps: Caps, args: List<String>) -> Result<Imaged, fs.Error>
 fn table_of(sources: fs.Dir) -> Result<Result<wirm.Instructions, String>, fs.Error>
     uses fs.read
 {
-    match instructions.table(try fs.read_text(sources, "instructions.toml")) {
+    match wirm.table(try fs.read_text(sources, "instructions.toml")) {
         Ok(table) => Ok(Ok(table))
         Err(why) => Ok(Err("instructions.toml:{why}"))
     }
@@ -697,4 +711,79 @@ fn sound(d: Declaration, program: bodies.Program) -> Bool {
         }
     }
     true
+}
+
+fn try_sample(caps: Caps, standard: String, text: String) -> Result<wirm.Program, String>
+    uses fs.read
+{
+    match sample(caps, standard, text) {
+        Ok(found) => found
+        Err(error) => Err("cannot read the standard sources: {error}")
+    }
+}
+
+/// The WIR-M self-test: a source whose only function is `fn main()`, its world lowered, and
+/// `main`'s body written by hand as three instructions: an `Int`, a `Unit`, and its `Return`.
+fn sample(
+    caps: Caps,
+    standard: String,
+    text: String,
+) -> Result<Result<wirm.Program, String>, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(line) => return Ok(Err(line))
+    }
+    let table = match try table_of(sources) {
+        Ok(table) => table
+        Err(line) => return Ok(Err(line))
+    }
+    let (modules, program) = try source_program(sources, text, found.names, true)
+    let d = declared_units(modules, program, found)
+    var checked = d.declared.world
+    if let Err(why) = language.read(found, &checked) {
+        return Ok(Err("language.toml:{why}"))
+    }
+    holds.builtin_closes(&checked)
+    let main = match sample_main(checked) {
+        Some(main) => main
+        None => return Ok(Err("the sample's root module has no `fn main()`"))
+    }
+    checked.main = Some(world.MainEntry(function: main, abi: world.MainAbi.Ambient))
+    var lowered = wirm.new(table)
+    match lower_world.lower_world(&lowered, checked, modules, None) {
+        Ok(()) => {}
+        Err(Unlowered.Broken(why)) => return Ok(Err("defect {why}"))
+        Err(Unlowered.NotYet(what)) => return Ok(Err("not-yet {what}"))
+    }
+    let function = checked.fns[main]
+    while let Some(id) = wirm.next(&lowered) {
+        if lowered.requests[id.index].definition != wirm.Definition.FunctionDef(main) {
+            return Ok(Err("the sample requests a body besides `main`"))
+        }
+        let span = wirm.Span(start: function.start, end: function.end)
+        var b = wirm.body(lowered.table, function.name, function.module, span, [], 0)
+        let value = b.temp()
+        let unit = b.temp()
+        let _ = b.int(value, 7, span)
+        let _ = b.nullary("Unit", unit, span)
+        let _ = b.ret(unit, span)
+        wirm.complete(&lowered, id, b)
+    }
+    Ok(Ok(lowered))
+}
+
+/// The root module's `fn main()` taking nothing: the sample's entry, found without the body pass
+/// the entry pass follows.
+fn sample_main(checked: world.World) -> Int? {
+    for at in 0..checked.fns.len() {
+        let function = checked.fns[at]
+        let alone = function.signature.params.len() == 0
+        if function.module == checked.hosts && function.name == "main" && alone {
+            return Some(at)
+        }
+    }
+    None
 }

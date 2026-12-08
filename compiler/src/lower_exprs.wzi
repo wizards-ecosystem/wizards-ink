@@ -984,7 +984,7 @@ fn closure(l: inout Lowering, step: Step) {
         sources.push(source)
     }
     let definition = wirm.Definition.ClosureDef(l.typed.module, step.node.index)
-    let body = wirm.request(&l.program, wirm.Request(definition, types: l.subst))
+    let body = wirm.request(&l.program, wirm.Request(definition, types: Some(l.subst)))
     let captures = wirm.capture_list(&l.program, sources)
     let dst = lower.target(&l, step.want)
     let pc = l.b.closure(dst, body, captures, lower.span(l, step.node))

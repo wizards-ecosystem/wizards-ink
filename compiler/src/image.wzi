@@ -2,6 +2,7 @@
 // (`wizir::image`, ADR-0214): fixed-width little-endian fields in one buffer appended in place.
 
 import std.bytes
+import instructions.Kind
 import wirm
 import wirm.Affinity
 import wirm.Align
@@ -16,7 +17,6 @@ import wirm.Failures
 import wirm.FailureKind
 import wirm.FloatKind
 import wirm.FmtKind
-import wirm.Kind
 import wirm.Number
 import wirm.NumKind
 import wirm.Operand
@@ -312,9 +312,10 @@ fn frames(out: inout Bytes, b: Body) {
 /// Instruction `pc`: its opcode, then each operand its row names, read from the body's words.
 fn instruction(out: inout Bytes, b: Body, pc: Int, builtins: List<Int>) {
     let row = b.table.rows[b.ops[pc]]
-    u8(&out, row.code)
+    u8(&out, b.ops[pc])
     var at = b.starts[pc]
-    for kind in row.kinds {
+    for operand in row.operands {
+        let kind = operand.kind
         let word = b.words[at]
         match kind {
             IntArg => bytes.push_int64_le(&out, word)

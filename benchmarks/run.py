@@ -237,7 +237,7 @@ def memory(args: argparse.Namespace) -> list[dict]:
 
 
 def standard(directory: Path) -> Path:
-    """The `/std` the Wizzy compiler reads: the standard modules, the prelude and the language tables."""
+    """The `/std` the Wizzy compiler reads: the standard modules, the prelude, the language tables and the instruction rows."""
     source = ROOT / "crates/wizc/src"
     tables = [ROOT / "crates/wizir/src/language.toml", ROOT / "crates/wizir/src/instructions.toml"]
     for path in [*sorted((source / "standard").glob("*.wzi")), source / "prelude.wzi", *tables]:

@@ -170,8 +170,14 @@ fn lower_body(l: inout Lowering, id: wirm.BodyId) {
     }
 }
 
-fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, types: List<TypeId>) {
+fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<TypeId>?) {
     let f = l.world.fns[index]
+    let types =
+        wanted
+            ?? return not_yet(
+                &l,
+                "`{f.name}`'s erased instance, which takes dictionaries",
+            )
     let t =
         l.typed_functions[index]
             ?? return not_yet(&l, "`{f.name}`, a body no check typed")
@@ -219,9 +225,10 @@ fn default_body(
     id: wirm.BodyId,
     index: Int,
     param: Int,
-    types: List<TypeId>,
+    wanted: List<TypeId>?,
 ) {
     let f = l.world.fns[index]
+    let types = wanted ?? return not_yet(&l, "a default of `{f.name}`'s erased instance")
     let t =
         l.typed_functions[index]
             ?? return not_yet(&l, "`{f.name}`, a body no check typed")
@@ -476,7 +483,7 @@ pub fn function_id(
     index: Int,
     types: List<TypeId>,
 ) -> wirm.FunctionId {
-    wirm.function(&l.program, index, types, l.world.fns[index].item)
+    wirm.function(&l.program, index, Some(types), l.world.fns[index].item)
 }
 
 /// A built-in by the signature the language table writes for it.

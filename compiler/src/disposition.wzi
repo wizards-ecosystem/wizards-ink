@@ -11,7 +11,7 @@ import instructions.Access
 import instructions.Effect
 import wirm
 import wirm.Body
-import wirm.Kind
+import instructions.Kind
 import wirm.Ownership
 import wirm.Place
 import wirm.Plan
@@ -313,7 +313,7 @@ fn transfer(
     pc: Int,
     state: inout State,
 ) -> State? {
-    let kinds = b.table.rows[b.ops[pc]].kinds
+    let kinds = b.table.rows[b.ops[pc]].operands.map(fn(operand) { operand.kind })
     let class = wirm.class_of(b.classes[pc])
     var resume: State? = None
     var pending = false
@@ -791,7 +791,7 @@ fn starts_with(path: List<Int>, prefix: List<Int>) -> Bool {
 
 /// The word holding instruction `pc`'s operand `index`.
 fn word_of(b: Body, pc: Int, index: Int) -> Int {
-    let kinds = b.table.rows[b.ops[pc]].kinds
+    let kinds = b.table.rows[b.ops[pc]].operands.map(fn(operand) { operand.kind })
     var word = b.starts[pc]
     for at in 0..index {
         word += wirm.width(kinds[at])
@@ -801,7 +801,7 @@ fn word_of(b: Body, pc: Int, index: Int) -> Int {
 
 /// The word holding instruction `pc`'s first operand of `kind`.
 fn operand_word(b: Body, pc: Int, kind: Kind) -> Int {
-    let kinds = b.table.rows[b.ops[pc]].kinds
+    let kinds = b.table.rows[b.ops[pc]].operands.map(fn(operand) { operand.kind })
     var word = b.starts[pc]
     for at in kinds {
         if at == kind {

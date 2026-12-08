@@ -4,6 +4,9 @@
 // each operand checked against the row's kind as it is placed.
 
 import std.num
+import instructions
+import instructions.Instruction
+import instructions.Kind
 import types.TypeId
 import world.MainAbi
 
@@ -86,48 +89,9 @@ pub struct Span {
     end: Int
 }
 
-/// What one operand of an instruction is, and so how many words it takes.
-pub enum Kind {
-    RegArg
-    IntArg
-    FloatArg
-    FlagArg
-    CountArg
-    TargetArg
-    VariantArg
-    StringArg
-    NumberArg
-    SpecArg
-    PathArg
-    CapturesArg
-    WritebacksArg
-    PlanArg
-    DecompositionArg
-    FunctionArg
-    BuiltinArg
-    StructArg
-    EnumArg
-    ConstantArg
-    BodyArg
-    RootArg
-    PlaceArg
-    OperandArg
-    CalleeArg
-    NumericArg
-    ClassArg
-    MaybeRegArg
-}
-
-/// One instruction of the table both compilers read: its opcode, name and operand kinds in
-/// encoding order.
-pub struct Row {
-    code: Int
-    name: String
-    kinds: List<Kind>
-}
-
+/// The instruction rows with what the builder looks up in them.
 pub struct Instructions {
-    rows: List<Row>
+    rows: List<Instruction>
     /// Each row's words: the sum of its operands' widths.
     widths: List<Int>
     by_name: Map<String, Int>
@@ -365,6 +329,7 @@ pub struct CaptureDecl {
 /// and which instance of that item's closure it is.
 pub struct Site {
     module: Int
+    /// -1 is the module's `main`.
     item: Int
     ordinal: Int
     instance: Int
@@ -480,11 +445,13 @@ pub enum Definition {
 
 pub struct Request {
     definition: Definition
-    types: List<TypeId>
+    /// The closed type arguments, or none for the erased instance that takes dictionaries.
+    types: List<TypeId>?
 }
 
 pub struct Function {
     body: BodyId
+    /// -1 is the module's `main`.
     item: Int
     /// Which instance of its item it is: a generic function's instances share its site.
     instance: Int
@@ -724,22 +691,16 @@ pub fn width(kind: Kind) -> Int {
     }
 }
 
-/// The table from its rows, which must be in opcode order with distinct names.
-pub fn instructions(rows: List<Row>) -> Result<Instructions, String> {
+/// The table from the text of `instructions.toml`.
+pub fn table(written: String) -> Result<Instructions, String> {
+    let rows = try instructions.read(written)
     var widths = List<Int>()
     var by_name = Map<String, Int>()
     for at in 0..rows.len() {
-        let row = rows[at]
-        if row.code != at {
-            return Err("instruction `{row.name}` has opcode {row.code} at row {at}")
-        }
-        if by_name.contains_key(row.name) {
-            return Err("instruction `{row.name}` has two rows")
-        }
-        by_name[row.name] = at
+        by_name[rows[at].name] = at
         var words = 0
-        for kind in row.kinds {
-            words += width(kind)
+        for operand in rows[at].operands {
+            words += width(operand.kind)
         }
         widths.push(words)
     }
@@ -829,7 +790,7 @@ pub fn request(program: inout Program, wanted: Request) -> BodyId {
 pub fn function(
     program: inout Program,
     index: Int,
-    types: List<TypeId>,
+    types: List<TypeId>?,
     item: Int,
 ) -> FunctionId {
     let wanted = Request(definition: FunctionDef(index), types)
@@ -850,14 +811,14 @@ pub fn constant(program: inout Program, index: Int) -> ConstantId {
         return found
     }
     let id = ConstantId(index: program.constants.len())
-    let body = request(&program, Request(definition: ConstantDef(index), types: []))
+    let body = request(&program, Request(definition: ConstantDef(index), types: Some([])))
     program.constants.push(body)
     program.constant_ids[index] = id
     id
 }
 
 pub fn test_body(program: inout Program, index: Int) -> BodyId {
-    let body = request(&program, Request(definition: TestDef(index), types: []))
+    let body = request(&program, Request(definition: TestDef(index), types: Some([])))
     program.tests.push(body)
     body
 }
@@ -1124,9 +1085,9 @@ fn finished(b: Body) {
         return
     }
     let row = b.table.rows[b.ops[b.ops.len() - 1]]
-    if b.placed != row.kinds.len() {
+    if b.placed != row.operands.len() {
         panic(
-            "`{row.name}` in `{b.name}` has {b.placed} of its {row.kinds.len()} operands",
+            "`{row.name}` in `{b.name}` has {b.placed} of its {row.operands.len()} operands",
         )
     }
 }
@@ -1143,11 +1104,12 @@ pub fn seal(b: Body) {
 
 fn expect(b: inout Body, kind: Kind) {
     let row = b.table.rows[b.ops[b.ops.len() - 1]]
-    if b.placed >= row.kinds.len() {
-        panic("`{row.name}` takes {row.kinds.len()} operands, not {b.placed + 1}")
+    if b.placed >= row.operands.len() {
+        panic("`{row.name}` takes {row.operands.len()} operands, not {b.placed + 1}")
     }
-    if row.kinds[b.placed] != kind {
-        panic("operand {b.placed} of `{row.name}` is {row.kinds[b.placed]}, not {kind}")
+    let wanted = row.operands[b.placed]
+    if wanted.kind != kind {
+        panic("operand `{wanted.name}` of `{row.name}` is {wanted.kind}, not {kind}")
     }
     b.placed += 1
 }
@@ -1361,45 +1323,38 @@ pub fn put_callee(b: inout Body, callee: Callee) {
     }
 }
 
+/// The integer kinds in their image order.
+let int_kinds = [I8, I16, I32, I64, I128, U8, U16, U32, U64, U128]
+
+let num_ops = [Add, Sub, Mul, Div, Rem, BitAnd, BitOr, BitXor, Shl, Shr, Neg, BitNot]
+
+/// A numeric domain's word: the integer kinds 0 to 9, then `F32` and `F64`.
+let num_kinds =
+    [
+        IntDomain(I8),
+        IntDomain(I16),
+        IntDomain(I32),
+        IntDomain(I64),
+        IntDomain(I128),
+        IntDomain(U8),
+        IntDomain(U16),
+        IntDomain(U32),
+        IntDomain(U64),
+        IntDomain(U128),
+        RawDomain(F32),
+        RawDomain(F64),
+    ]
+
 pub fn int_kind_code(kind: IntKind) -> Int {
-    match kind {
-        I8 => 0
-        I16 => 1
-        I32 => 2
-        I64 => 3
-        I128 => 4
-        U8 => 5
-        U16 => 6
-        U32 => 7
-        U64 => 8
-        U128 => 9
-    }
+    int_kinds.index_of(kind) ?? panic("{kind} is no integer kind")
 }
 
 pub fn num_op_code(op: NumOp) -> Int {
-    match op {
-        Add => 0
-        Sub => 1
-        Mul => 2
-        Div => 3
-        Rem => 4
-        BitAnd => 5
-        BitOr => 6
-        BitXor => 7
-        Shl => 8
-        Shr => 9
-        Neg => 10
-        BitNot => 11
-    }
+    num_ops.index_of(op) ?? panic("{op} is no numeric operator")
 }
 
-/// A numeric domain as one word: the integer kinds 0 to 9, then `F32` and `F64`.
 pub fn num_kind_code(kind: NumKind) -> Int {
-    match kind {
-        IntDomain(width) => int_kind_code(width)
-        RawDomain(F32) => 10
-        RawDomain(F64) => 11
-    }
+    num_kinds.index_of(kind) ?? panic("{kind} is no numeric domain")
 }
 
 pub fn put_numeric(b: inout Body, numeric: Numeric) {
@@ -1908,4 +1863,164 @@ pub fn back_edge(b: inout Body, target: Label, span: Span) -> Int {
     let pc = instruction(&b, "BackEdge", span)
     put_target(&b, target)
     pc
+}
+
+/// The program as text: the roots and tables, each pool entry, then each body with one line
+/// per instruction, all in table order, so two programs built alike dump alike.
+pub fn dump(program: Program) -> List<String> {
+    var lines = List<String>()
+    for at in 0..program.modules.len() {
+        lines.push("module {at} {program.modules[at]}")
+    }
+    for at in 0..program.structs.len() {
+        let decl = program.structs[at]
+        lines.push("struct {at} {decl.name} {decl.fields} {decl.close}")
+    }
+    for at in 0..program.enums.len() {
+        let decl = program.enums[at]
+        lines.push("enum {at} {decl.name} {decl.variants} {decl.arities} {decl.labels}")
+    }
+    lines.push("prelude {program.prelude}")
+    lines.push("domains {program.domains}")
+    lines.push("conformance slots {program.conformance_slots}")
+    for location in program.locations {
+        lines.push("location {location.path} {location.source.byte_count()} bytes")
+    }
+    for site in program.components {
+        lines.push("component {site.module} {site.item} {site.declaration}")
+    }
+    for site in program.bindings {
+        lines.push("binding {site.module} {site.item} {site.binding}")
+    }
+    for at in 0..program.functions.len() {
+        let function = program.functions[at]
+        lines.push(
+            "function {at} body {function.body.index} item {function.item} instance {function.instance}",
+        )
+    }
+    for at in 0..program.constants.len() {
+        lines.push("constant {at} body {program.constants[at].index}")
+    }
+    for body in program.tests {
+        lines.push("test body {body.index}")
+    }
+    if let Some(entry) = program.main {
+        lines.push("main function {entry.function.index} {entry.abi}")
+    }
+    for granted in program.entry_effects {
+        lines.push("entry effect {granted}")
+    }
+    pool_lines(&lines, "builtin", program.builtins)
+    pool_lines(&lines, "string", program.strings)
+    pool_lines(&lines, "number", program.numbers)
+    pool_lines(&lines, "spec", program.specs)
+    pool_lines(&lines, "path", program.paths)
+    pool_lines(&lines, "captures", program.captures)
+    pool_lines(&lines, "writebacks", program.writebacks)
+    pool_lines(&lines, "plan", program.plans)
+    pool_lines(&lines, "decomposition", program.decompositions)
+    pool_lines(&lines, "dictionary call", program.dictionary_calls)
+    pool_lines(&lines, "bound call", program.bound_calls)
+    for at in 0..program.bodies.len() {
+        let request = program.requests[at]
+        let built = if program.built[at] { "built" } else { "pending" }
+        lines.push("body {at} {built} {request.definition} {request.types}")
+        if program.built[at] {
+            body_lines(&lines, program.bodies[at])
+        }
+    }
+    lines
+}
+
+fn pool_lines<T: Hash + Show>(lines: inout List<String>, name: String, pool: Pool<T>) {
+    for at in 0..pool.items.len() {
+        lines.push("{name} {at} {pool.items[at]}")
+    }
+}
+
+fn body_lines(lines: inout List<String>, b: Body) {
+    lines.push(
+        "  {b.name} module {b.module} at {b.span.start}..{b.span.end} slots {b.slots} registers {b.registers} result {b.result}",
+    )
+    if let Some(site) = b.site {
+        lines.push("  site {site.module} {site.item} {site.ordinal} {site.instance}")
+    }
+    lines.push("  params {b.params}")
+    lines.push("  captures {b.captures}")
+    lines.push("  entry {b.entry}")
+    lines.push("  cells {b.cells}")
+    for pc in 0..b.ops.len() {
+        lines.push("  {instruction_text(b, pc)}")
+    }
+    for at in 0..b.narrow_pcs.len() {
+        lines.push("  narrow {b.narrow_pcs[at]} {b.narrow_reps[at]}")
+    }
+    for f in 0..b.frame_pcs.len() {
+        let end = if f + 1 < b.frame_pcs.len() {
+            b.frame_starts[f + 1]
+        } else {
+            b.frame_registers.len()
+        }
+        var parts = List<String>()
+        for at in b.frame_starts[f]..end {
+            parts.push("r{b.frame_registers[at]} {b.frame_types[at]}")
+        }
+        lines.push("  frame {b.frame_pcs[f]} {parts.join(", ")}")
+    }
+    if let Some(failures) = b.failures {
+        lines.push("  failures {failures}")
+    }
+    lines.push(
+        "  retires argument {b.retires_argument} shadows {b.shadows} {b.shadow_start}..{b.shadow_end} {b.shadow_cleanups} holds copies {b.holds_copies} channels {b.holds_channels}",
+    )
+}
+
+/// One instruction: its place, name, each operand by name, its span, unwind plan and result class.
+pub fn instruction_text(b: Body, pc: Int) -> String {
+    let row = b.table.rows[b.ops[pc]]
+    var parts = ["{pc}", row.name]
+    var at = b.starts[pc]
+    for operand in row.operands {
+        parts.push("{operand.name}={operand_text(operand.kind, b.words, at)}")
+        at += width(operand.kind)
+    }
+    parts.push("at {b.span_starts[pc]}..{b.span_ends[pc]}")
+    parts.push("unwind {b.unwind[pc]}")
+    parts.push("{class_of(b.classes[pc])}")
+    parts.join(" ")
+}
+
+fn operand_text(kind: Kind, words: List<Int>, at: Int) -> String {
+    match kind {
+        RegArg => "r{words[at]}"
+        MaybeRegArg => if words[at] < 0 { "none" } else { "r{words[at]}" }
+        FloatArg => "{float_at(words, at)}"
+        FlagArg => if words[at] == 1 { "true" } else { "false" }
+        TargetArg => "@{words[at]}"
+        RootArg => root_text(root_at(words, at))
+        PlaceArg => place_text(place_at(words, at))
+        OperandArg => {
+            let operand = operand_at(words, at)
+            "{operand.mode} {place_text(operand.place)}"
+        }
+        CalleeArg => "{callee_at(words, at)}"
+        NumericArg => "{num_ops[words[at]]} {num_kinds[words[at + 1]]}"
+        ClassArg => "{class_of(words[at])}"
+        _ => "{words[at]}"
+    }
+}
+
+fn root_text(root: Root) -> String {
+    match root {
+        Local(reg) => "r{reg.index}"
+        Captured(index) => "capture {index}"
+    }
+}
+
+fn place_text(place: Place) -> String {
+    if place.path.index == 0 {
+        root_text(place.root)
+    } else {
+        "{root_text(place.root)} path {place.path.index}"
+    }
 }

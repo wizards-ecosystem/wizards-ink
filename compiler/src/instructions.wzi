@@ -4,8 +4,38 @@
 import toml
 import toml.Entry
 import toml.Value
-import wirm
-import wirm.Kind
+
+/// What one operand of an instruction is, and so how many words it takes.
+pub enum Kind {
+    RegArg
+    IntArg
+    FloatArg
+    FlagArg
+    CountArg
+    TargetArg
+    VariantArg
+    StringArg
+    NumberArg
+    SpecArg
+    PathArg
+    CapturesArg
+    WritebacksArg
+    PlanArg
+    DecompositionArg
+    FunctionArg
+    BuiltinArg
+    StructArg
+    EnumArg
+    ConstantArg
+    BodyArg
+    RootArg
+    PlaceArg
+    OperandArg
+    CalleeArg
+    NumericArg
+    ClassArg
+    MaybeRegArg
+}
 
 /// One instruction; its opcode is its place among the rows.
 pub struct Instruction {
@@ -83,17 +113,6 @@ pub fn read(written: String) -> Result<List<Instruction>, String> {
         return Err("an opcode is one byte, so there are at most 256 instructions")
     }
     Ok(rows)
-}
-
-/// The table the lowering emits from, its rows numbered by place.
-pub fn table(written: String) -> Result<wirm.Instructions, String> {
-    let rows = try read(written)
-    var numbered = List<wirm.Row>()
-    for at in 0..rows.len() {
-        let kinds = rows[at].operands.map(fn(operand) { operand.kind })
-        numbered.push(wirm.Row(code: at, name: rows[at].name, kinds))
-    }
-    wirm.instructions(numbered)
 }
 
 fn row(entries: List<Entry>, before: List<Instruction>) -> Result<Instruction, String> {

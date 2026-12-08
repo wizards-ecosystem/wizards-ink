@@ -578,6 +578,21 @@ fn every_input_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Bodies);
 }
 
+/// The image the Wizzy compiler builds by hand for `fn main() {}`, a body of three instructions,
+/// decodes and verifies in stage 0.
+#[test]
+fn the_wirm_self_test_image_decodes_and_verifies() {
+    let bytes = frontend_output(
+        &["wirm-sample-image", "/std"],
+        &standard_files(),
+        b"fn main() {}\n",
+    )
+    .expect("the self-test writes an image");
+    if let Err(error) = wizir::image::decode(&bytes) {
+        panic!("stage 0 refuses the Wizzy-written image: {error}");
+    }
+}
+
 /// Run programs the Wizzy compiler's images must run, by label, whether or not the sample reaches them: a sample
 /// whose every program is outside the compared subset would otherwise pass comparing nothing.
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &["examples/v0.1/hello.wzi"];

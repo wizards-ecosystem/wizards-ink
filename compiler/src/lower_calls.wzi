@@ -484,7 +484,7 @@ fn fill_defaults(l: inout Lowering, found: typed.Call, window: Register, at: wir
         }
         let wanted = wirm.Request(
             definition: Definition.DefaultDef(index, param),
-            types: args,
+            types: Some(args),
         )
         let body = wirm.request(&l.program, wanted)
         let pc = l.b.call_default(Register(index: window.index + param), body, at)
