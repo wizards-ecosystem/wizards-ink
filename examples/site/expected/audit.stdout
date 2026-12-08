@@ -1,0 +1,3 @@
+stock.txt holds 5 orders
+../../README.md: Denied(the capability you hold does not include fs.read; it holds fs.read beneath its directory)
+audit closed with 2 entries

@@ -2,7 +2,8 @@
 
 These files are the only source for complete Wizzy programs rendered by the website.
 `site/scripts/verify-examples.mjs` formats and checks them through `wzi`, runs their test
-blocks, executes deterministic programs, and compares stdout with `expected/`.
+blocks, executes deterministic programs, and compares stdout with `expected/`. The repository
+README quotes `audit.wzi` and its output: change them together.
 
 `diagnostics/typed_hole.wzi` is intentionally incomplete. Its typed-hole warning is
 captured from this command and checked for drift:

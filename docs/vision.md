@@ -1,21 +1,75 @@
-# Wizzy Vision
+# Wizzy vision
 
-<!-- thesis:start -->
-Wizzy is a frontier-first, human-first, evidence-bound programming language. Its job is to turn the strongest applicable results from modern programming-language research into practical leverage: more power, speed, safety, correctness, security, concurrency, and toolability, without making ordinary programmers carry the full complexity of those guarantees by hand. It is broadly applicable, with a center of gravity in durable backend and userland software: long-lived services, command-line tools, compilers, build and package tools, automation, local applications, data systems, and the userland of an operating system.
+This page says why Wizzy exists: one thesis, why its parts belong together, what would prove
+it wrong and where it expects to lose. The sections after the bet are the reference the design
+is judged by: the identity register, goals, non-goals and the subtraction rubric.
 
-Readability is not the reason to choose Wizzy. It is a non-negotiable constraint on how Wizzy delivers technical power: the compiler carries the difficult, mechanically checkable reasoning while the programmer-facing model stays small, useful, and predictable. Human engineers receive the complete language, tooling, diagnostics, and documentation without any AI system; rich compiler facts also give coding agents less room to guess. Every claim about what the language guarantees names its evidence, and public wording never outruns the strongest retained evidence.
-<!-- thesis:end -->
+## The thesis
 
-Wizzy is experimental and pre-release. Its design philosophy is **Simple source.
-Sophisticated compiler.** It explores one connected contract:
+**Value semantics with no ownership syntax, compiler-optimized reuse, effects that follow what
+code captures, capabilities as values, structured concurrency and a queryable compiler, designed
+as one system, give a language that is safe by construction, simple to read and fast enough for
+long-lived software.**
 
-- value semantics make ownership the ordinary case without lifetime syntax;
-- structured concurrency keeps task lifetime and cancellation inside visible scopes;
-- effects make important behavior available to compiler tools;
-- authority is reported, narrowed at the whole-program launch boundary, and attenuated
-  below the root into capability values, with scoped grants and package approval; that
-  work is held with M2 on one Linux host ([declaration](declarations/m2.md)), and
-  [STATUS.md](../STATUS.md) says where it stops.
+None of the six is new, and the [research inspirations](#research-inspirations) name where each
+comes from. The claim is about the combination: each mechanism removes a burden that another
+would otherwise put in the source, so the whole asks less of the programmer than any part does
+alone. That is what [ADR-0125](decisions/0125-wizzy-is-frontier-first-human-first-and-evidence-bound.md)
+means by frontier-first, human-first and evidence-bound: the compiler carries the difficult,
+mechanically checkable reasoning, the programmer-facing model stays small, and no claim goes
+past its evidence. The proving ground is durable backend and userland software: services,
+command-line tools, compilers, build and package tools, and the userland of an operating system.
+
+## Why the parts belong together
+
+**Values keep the heap simple.** Assigning or passing a value gives the receiver its own copy,
+so no change is ever visible through another name, and there are no references whose lifetimes
+someone must annotate. With no aliasing the ordinary heap is acyclic, so reference counting
+reclaims it without a cycle collector. Structures with identity, such as a graph with back
+edges, live in an arena that hands out checked handles.
+
+**Reuse makes values affordable.** A copy is shared until one side writes, and a value with one
+owner is updated in place, so passing a large list costs a count, not a copy. This is the
+Perceus and Lean 4 engine under Swift's value surface. Value semantics without it copies too
+much; the engine without value semantics needs ownership annotations to be sound.
+
+**Exact counts give cleanup a place.** A `resource`, such as a file or a socket, has one owner.
+Its type declares one `close`, and whatever is still live when its binding's block ends is
+closed there, newest first, on every exit: a return, a failing `try`, a panic or cancellation.
+No exit path carries cleanup code, and a second use of a moved resource is a compile error.
+
+**Scopes give tasks a place.** A task starts inside a `scope` and ends before the scope does.
+It captures copies and moves its resources in, so it shares no mutable state with its parent,
+and the scope is where its cancellation is delivered and its leftovers are closed. No `async`
+colors a function, because the compiler infers where one can suspend.
+
+**Effects follow captures, so authority is computed.** An effect is a kind of authority a
+function may exercise: `io` for the console, `fs.read` for files, `net.connect` for the network.
+A function's effects are what its body reaches directly, through its calls and through what it
+captures, and a stored function's type carries them, so authority cannot hide in a closure. The
+compiler checks each `uses` clause against the body, `wzi fix` writes the clauses, and the sum
+is the program's authority: a launch that grants less is refused before `main` runs.
+
+**Capabilities make authority a value.** A permitted launch hands `main` a root capability that
+no program can construct, and the standard library narrows it into values that carry less, such
+as a read-only view of one directory. Because values cannot be forged or shared by reference, a
+narrowed capability reaches only what it carries, and a task receives one only through
+`delegate`. The ambient forms of the standard operations remain beside the capability-taking
+ones, so a program that takes no `Caps` is still ambient, though a dependency's public functions
+are refused ambient authority. None of this is an operating-system sandbox.
+
+**The queryable compiler shows what it inferred.** Simple source means the compiler knows more
+than the text says: types, effects, authority, where a value is copied, what is cleaned up and
+where a task can suspend. One query engine answers those questions for the command line, the
+editor and any other tool, so a reader checks a fact instead of guessing it. Inference that
+could not be inspected would make the source unpredictable.
+
+Take one part away and another needs syntax. Without value semantics, effects, capabilities and
+tasks need ownership annotations to be sound. Without reuse, value semantics is too slow to keep.
+Without scopes, cleanup and cancellation lose their place. Without the query engine, everything
+the compiler inferred is invisible. [STATUS.md](../STATUS.md) says how much of this runs today
+and at which evidence class; the safety arguments are `argued` on paper, and none is
+`mechanized`.
 
 ## The bet
 
@@ -23,36 +77,39 @@ Wizzy bets that value semantics with no ownership syntax is enough: a durable se
 written without annotating lifetimes, run fast enough that its authors never need them, and be
 read by someone who can predict where it copies.
 
-We expect to lose: `wzi run` to anything compiled, because it is a VM; compiled Wizzy to Rust and
-C++ on peak speed and memory, because reference counts and copy-on-write cost something; to Go on
-compile speed and library breadth; and on graph-heavy code until graph domains land. These losses
-are published beside the wins, as comparisons on a named machine.
+The bet is wrong if any of these is shown:
 
-The bet is wrong if representative programs need ownership annotations to run acceptably, or if
-readers cannot predict where copies happen.
+- representative programs need ownership annotations to run acceptably;
+- readers cannot predict where a program copies, moves, suspends or cleans up;
+- a program exercises authority its launch did not grant, other than through a native binding,
+  a child process or an ambient operation the design admits;
+- tasks, values, moved resources and actors cannot express a representative service without
+  shared mutable memory;
+- a tool asks a question the one query engine cannot answer at the precision it needs.
 
-The second bet is about coding agents. Because the compiler answers what can appear at a position,
-what authority code holds and what a failed check means, an agent writing Wizzy reaches a correct
-program that stays inside its authority more often, and in fewer repair turns, than the same agent
-writing Python, TypeScript, Go or Rust. We expect to lose where a task leans on library knowledge,
-because models have seen far less Wizzy. G-137 measures three areas on named hosts and models:
-first-run check and test results, repair turns to a green run, and authority violations. The bet is
-wrong if Wizzy leads the best of those languages in none of them.
+Each is a kind of evidence the [identity register](#identity-register) accepts: a failing
+representative program, a security finding, a proof conflict or a reproducible measurement.
 
-## What the compiler carries
+We expect to lose: `wzi run` to anything compiled, because it is a VM; compiled Wizzy to Rust
+and C++ on peak speed and memory, because reference counts and copy-on-write cost something; to
+Go on compile speed and library breadth; and on graph-heavy code, where identity lives behind
+arena handles rather than pointers. These losses are published beside the wins, as comparisons
+on a named machine
+([ADR-0176](decisions/0176-performance-numbers-are-information-not-doors.md)).
 
-The compiler should understand types, side effects, resource ownership,
-capabilities/authority, concurrency, mutation, failure, and data dependencies, while the
-programmer writes almost none of that down.
+### Agents, as a consequence
 
-> Humans should not have to prove mundane things the compiler can infer, and machines
-> should not be trusted with things the compiler can prove.
+Wizzy is complete without any AI: no model is needed to parse, check or run a program. The
+compiler's answers exist for people, and they also leave a coding agent less to guess: what can
+appear at a position, what authority code holds, what a failed check means. Generated and human
+edits face the same contracts, and passing them proves neither edit correct.
 
-The programmer sees a small program while the compiler sees
-a richer, mechanically checkable model. Query answers such as "what can legally appear here?"
-and "what authority can this function exercise?" serve human tools and generated edits
-without making AI a dependency. Generated and human edits face the same contracts; passing
-those contracts is not proof that either edit is correct.
+The second bet follows: an agent writing Wizzy reaches a correct program that stays inside its
+authority more often, and in fewer repair turns, than the same agent writing Python, TypeScript,
+Go or Rust. We expect to lose where a task leans on library knowledge, because models have seen
+far less Wizzy. G-137 measures three areas on named hosts and models: first-run check and test
+results, repair turns to a green run, and authority violations. The bet is wrong if Wizzy leads
+the best of those languages in none of them.
 
 ## Identity register
 

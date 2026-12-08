@@ -6,26 +6,12 @@ parallel definitions.
 
 ## The answer to "why care?"
 
-<!-- thesis:start -->
-Wizzy is a frontier-first, human-first, evidence-bound programming language. Its job is to turn the strongest applicable results from modern programming-language research into practical leverage: more power, speed, safety, correctness, security, concurrency, and toolability, without making ordinary programmers carry the full complexity of those guarantees by hand. It is broadly applicable, with a center of gravity in durable backend and userland software: long-lived services, command-line tools, compilers, build and package tools, automation, local applications, data systems, and the userland of an operating system.
-
-Readability is not the reason to choose Wizzy. It is a non-negotiable constraint on how Wizzy delivers technical power: the compiler carries the difficult, mechanically checkable reasoning while the programmer-facing model stays small, useful, and predictable. Human engineers receive the complete language, tooling, diagnostics, and documentation without any AI system; rich compiler facts also give coding agents less room to guess. Every claim about what the language guarantees names its evidence, and public wording never outruns the strongest retained evidence.
-<!-- thesis:end -->
-
-The story is one contract that connects five mechanisms:
-
-1. value semantics make ownership the normal case without lifetime syntax;
-2. structured concurrency keeps task lifetime and cancellation inside visible scopes;
-3. effects make important behavior available to compiler tools;
-4. authority can be reported and narrowed at the program boundary; and
-5. the planned package boundary can turn newly acquired authority into a reviewable
-   dependency change and enforce that approval at runtime.
-
-The current tree substantially implements the first four at its present scope. The
-fifth is M2 work, not a current claim. If Wizzy completes that path,
-it offers a useful systems-language answer to modern software supply-chain review:
-behavior in source, compiler inference, package approval, and runtime enforcement can
-be one auditable chain.
+The answer is the thesis in [vision.md](../vision.md#the-thesis): six known mechanisms, designed
+as one system, give a language that is safe by construction, simple to read and fast enough.
+Public copy quotes that sentence or links it, and never writes a second version. The useful
+supply-chain consequence is that behavior in source, compiler inference, package approval and
+launch narrowing form one auditable chain; it is `tested` on one Linux host against a directory
+registry, held with M2 ([declaration](../declarations/m2.md)).
 
 ## Release boundary
 
@@ -73,8 +59,8 @@ benchmark number in the title.
 | Value semantics and memory safety | Value semantics, inout exclusivity, structural linear resources, optimized reference-counted heap, interpreter/VM/native tests, and adversarial cleanup work. | Say "designed and checked for memory safety at the language boundary" while experimental. Do not imply a `mechanized` soundness proof or audit. | Close all known soundness issues, publish adversarial tests and model status. |
 | Structured concurrency | Scope-owned tasks, cancellation and resource cleanup are `specified` and exercised on the VM runtime. | Say "structured concurrency on the current VM." Do not promise deterministic schedules or OS-thread race safety. | Capability-aware runtime tests, broader scheduler work, external evaluation. |
 | Effect inference | Rank-1 inference and enforcement, diagnostics, `wzi effects`, compiler queries, and effect rows on stored and returned function types exist. | Do not imply every function type carries a row: by-value and `read` parameter callbacks stay capture-polymorphic, and `wzi fix` does not write rows. | Package manifests and native callbacks consuming those rows at M2. |
-| Authority | Declared and inferred summaries, launch checking, scoped `--allow effect:target` grants, the root `Caps` handed to `fn main(caps: Caps)`, and standard-library capability values that narrow it exist at current scope. | Do not call this a complete sandbox: there is no OS sandbox and a child process runs with host authority. Package approval flows remain work. | End-to-end capability and package gate. |
-| Supply-chain review | Design and compiler pieces show how authority can become reviewable. | Install-time dependency authority diffs and approval flows are future. The launch story is unavailable until they run end to end. | Signed package fixture with authority diff, approval, denial, and attenuated execution. |
+| Authority | Declared and inferred summaries, launch checking, scoped `--allow effect:target` grants, the root `Caps` handed to `fn main(caps: Caps)`, and standard-library capability values that narrow it exist at current scope. | Do not call this a complete sandbox: there is no OS sandbox, the ambient forms of the operations remain, and a child process runs with host authority. | An OS sandbox for a program and its child processes. |
+| Supply-chain review | An install shows each dependency's authority diff under `allow`, `warn` and `deny` policy, `tested` on one Linux host against a directory registry and held with M2. | Say "directory registry": nothing fetches over a network. An empty diff does not mean a release is benign. Never "solves supply-chain security." | A network registry with signed, fresh metadata. |
 | Native performance | Native performance is measured and reported as comparisons on a named machine, with no pass mark ([ADR-0176](../decisions/0176-performance-numbers-are-information-not-doors.md)). It describes the native tier, which only tests and benchmark runners reach; `wzi run` executes on the VM ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). The latest retained records, measured on 2026-10-29 at `80cf76c` on the laptop reference machine, put `cow_unique` and `green_fanout` above 1.5x Go in both samples and the other five rows below it ([results](../../benchmarks/memory/RESULTS.md#candidate-80cf76c-on-the-laptop-reference-machine)). Retained schema-3, five-sample Windows records at earlier commits, on another machine, have all seven rows at or below 1.5x on 2026-08-31, 2026-09-01, 2026-09-02, 2026-09-27 and 2026-09-28 and four above it on 2026-09-23. | State the 2026-09-23 and 2026-10-29 rows above 1.5x whenever a Windows record with none above it is quoted. Quote individual ratios only with environment, sample count, scope, SHA, and slower rows. Never say "faster than Go" generally. | The ranked post-M1 fixes in the results, a repeat on supported release platforms, and preserved raw records. |
 | Compiler as service | Typed holes, queries, LSP, MCP, service protocols, editor-buffer handling, and persistent query-spine routing exist at the tested protocol scope. | Supporting demo only. State exact commands and schema at the release SHA. Per-definition checker results are reused while their dependencies stay valid, which is `implemented` and `tested`; that is not a latency claim. | A reported measurement at 1M lines, finer checker invalidation, interoperability transcripts, and retained project-scale measurements. |
 | Portable execution | A versioned, verified portable-bytecode contract exists for its implemented subset; a type-check of the compiler for a WebAssembly target is not a component backend. | Do not claim full-language portable bytecode, WASI components, or broad OS portability. | Close the bytecode surface and land v0.4 WebAssembly output. |

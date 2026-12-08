@@ -24,7 +24,7 @@ Use links for shared background. The root files serve these different needs:
 
 | Files | Purpose and retention |
 | --- | --- |
-| [README.md](../README.md) | Repository introduction and first run; its thesis block is a copy of the vision's, and its status paragraph points at STATUS.md |
+| [README.md](../README.md) | The gateway: the thesis sentence, one tested program, install and run, and links; its status lines point at STATUS.md |
 | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE) | The two license choices; keep both full texts unchanged |
 | [NOTICE](../NOTICE) | Distribution attribution; ADR-0141 requires it and both license texts in every crate, byte-identical to the root copies |
 | [TRADEMARK.md](../TRADEMARK.md) | Permissions for names and logo, separate from copyright licensing |
@@ -53,7 +53,7 @@ or teaches around it without restating it.
 
 | Fact | Owner | Everyone else |
 | --- | --- | --- |
-| Identity, goals, non-goals, the identity register, the subtraction rubric | [vision.md](vision.md) | The thesis paragraph is copied byte for byte into the README and positioning |
+| The thesis, why its parts belong together, the bet, identity, goals, non-goals, the identity register, the subtraction rubric | [vision.md](vision.md) | The README quotes the thesis sentence byte for byte; positioning and the site link it |
 | What a program means | [spec/](spec/README.md) | Design pages give rationale and yield to the chapter where they differ |
 | How to write Wizzy correctly and idiomatically | [wizzy.md](wizzy.md) | It yields to the spec where they differ, and includes its samples from corpus files by path; the skill's `language.md`, the site's Writing Wizzy page, its Markdown twin and `llms-small.txt` are generated from it |
 | Why a choice was made, what it rejected, what would reopen it | [decisions/](decisions/README.md) | A record is never edited into a contradictory meaning; a new record supersedes it |
