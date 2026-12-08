@@ -1,0 +1,21 @@
+// run
+// stdin: the cat\nsat on the mat\nthe end\n
+import std.io
+
+fn main() uses io {
+    var counts = Map<String, Int>()
+    while let Some(line) = io.read_line() {
+        for word in line.split(" ") {
+            counts[word] = (counts[word] ?? 0) + 1
+        }
+    }
+    var ranked: List<(String, Int)> = []
+    for (word, count) in counts {
+        ranked.push((word, count))
+    }
+    ranked.sort_by_key(fn((word, count)) { (-count, word) })
+    for (word, count) in ranked {
+        print("{word} {count}")
+    }
+    print("{counts.values().sum()} words")
+}

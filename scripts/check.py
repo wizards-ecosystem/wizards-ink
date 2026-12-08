@@ -37,6 +37,7 @@ WRANGLER = "wrangler@4.129.0"
 Step = tuple[str, ...] | Callable[[Path], str | None]
 
 RELEASE_WZI = ("cargo", "build", "--release", "--locked", "-p", "wzi")
+AGENT_REFERENCE = ("node", "scripts/generate_agent_reference.mjs", "--check")
 
 
 def patch(crate: str, root: Path) -> tuple[str, str]:
@@ -196,6 +197,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
         ("cargo", "audit", "--deny", "warnings"),
     ),
     "site": (
+        AGENT_REFERENCE,
         RELEASE_WZI,
         ("pnpm", "--dir", "site", "install", "--frozen-lockfile"),
         ("pnpm", "--dir", "site", "format:check"),

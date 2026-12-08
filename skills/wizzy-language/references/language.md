@@ -2,6 +2,27 @@
 
 This copy tracks the repository head; `wzi --version` names its toolchain.
 
+Sections, by the line of this file each starts on:
+
+- 47: A complete program
+- 145: Bindings and values
+- 250: Functions and uniform call syntax
+- 273: Text and interpolation
+- 438: Structs, enums and `match`
+- 543: Collections
+- 666: Errors: `Result`, `Option` and `try`
+- 723: Closures
+- 752: Interfaces and generics
+- 810: Effects and `uses`
+- 849: Capabilities and `main(caps: Caps)`
+- 944: Resources and cleanup
+- 1019: Tasks: `scope`, `spawn`, channels and `supervise`
+- 1137: Tests
+- 1178: Modules and packages
+- 1239: The standard library
+- 1297: The command line
+- 1312: Habits from other languages
+
 # Writing Wizzy
 
 This page teaches how to write correct, idiomatic Wizzy (`.wzi`) programs. Where it and
@@ -575,9 +596,72 @@ alan is 41
 ada: 36
 ```
 
+`Arena<T>()` owns values that name one another by `Handle<T>`, so a structure with cycles,
+parents or back edges needs no integer ids: `let h = a.insert(v)`, then `a[h]` reads and
+writes like `xs[i]`, `a.remove(h)` moves the value out, and a removed handle is stale, so
+`a.get(h)` is `None` and `a[h]` panics. `Graph<N, E>()` adds links: `add_node`, `connect`,
+`outgoing`, `incoming`, `target`, `remove_node`, with `g[n]` and `g[l]`. Traverse with a
+`List` as the stack. To save one, `json.write(g.snapshot())`; to load, parse a
+`GraphSnapshot<N, E>` and call `restore()`, which answers `Err` for a malformed one.
+
+```wzi title="crates/wizc/tests/programs/graph/a_symbol_graph_holds_parent_and_back_edges.wzi"
+struct Symbol {
+    name: String
+    parent: Handle<Symbol>?
+    callers: List<Handle<Symbol>>
+}
+
+fn record_call(
+    symbols: inout Arena<Symbol>,
+    caller: Handle<Symbol>,
+    callee: Handle<Symbol>,
+) {
+    symbols[callee].callers.push(caller)
+}
+
+fn rename(symbol: inout Symbol, name: String) {
+    symbol.name = name
+}
+
+fn qualified(symbols: Arena<Symbol>, at: Handle<Symbol>) -> String {
+    var parts = List<String>()
+    var cursor = Some(at)
+    while let Some(here) = cursor {
+        parts.push(symbols[here].name)
+        cursor = symbols[here].parent
+    }
+    parts.reversed().join(".")
+}
+
+fn main() uses io {
+    var symbols = Arena<Symbol>(tag: 1)
+    let module = symbols.insert(Symbol(name: "main", parent: None, callers: []))
+    let f = symbols.insert(Symbol(name: "f", parent: Some(module), callers: []))
+    let helper = symbols.insert(Symbol(name: "helper", parent: Some(f), callers: []))
+    record_call(&symbols, f, f)
+    record_call(&symbols, helper, f)
+    record_call(&symbols, f, helper)
+    print("{symbols[f].name} has {symbols[f].callers.len()} callers")
+    symbols[module].callers.push(f)
+    rename(&symbols[f], "g")
+    print(
+        "{symbols[f].name} {symbols[module].callers.len()} {qualified(symbols, helper)}",
+    )
+    for (at, symbol) in symbols {
+        var names = List<String>()
+        for caller in symbol.callers {
+            names.push(symbols[caller].name)
+        }
+        print("{at} {symbol.name} <- {names}")
+    }
+}
+```
+
 Lists also have `pop`, `remove`, `truncate`, `extend`, `contains`, `index_of`, `sort` and `sort_by_key` (in
-place), `sorted`, `reversed`, `sum`, `min`, `max`, `count`, `any`, `all` and `concat`; maps
-have `keys`, `values`, `contains_key`, `remove` and `insert_if_absent`.
+place), `sorted`, `reversed`, `sum` (of a `List<Int>`), `min`, `max`, `count`, `any`, `all` and `concat`; maps
+have `keys`, `values`, `contains_key`, `remove` and `insert_if_absent`. Tuples compare field by field, so a
+tuple is a sort key with its ties broken in order: `sort_by_key(fn((word, count)) { (-count, word) })` sorts
+by count, highest first, then by word.
 
 ## Errors: `Result`, `Option` and `try`
 
@@ -771,7 +855,10 @@ carry less, and a function handed one holds exactly that. `fs.read_only(caps, pa
 `std.fs` operations with paths relative to it: `dir.read_text(name)`, `write_text`,
 `read_bytes`, `write_bytes`, `exists` (a `Result<Bool, fs.Error>`), `list_dir`, `stat`,
 `mkdir_all`, `remove_file`, `open_read` and `open_write`, each refused with
-`fs.Error.Denied` outside it or beyond its grant. `env.vars(caps)`, `time.clock(caps)`,
+`fs.Error.Denied` outside it or beyond its grant. `stat` follows a link and describes what it leads
+to: its `kind` is `fs.Kind.File`, `Dir` or `Other` (a pipe or a device), beside its `size`. `lstat`
+describes the entry itself without following a link, and is the one call whose `kind` can be `Link`
+(a symbolic link, or a Windows junction). `env.vars(caps)`, `time.clock(caps)`,
 `random.source(caps)`, `io.console(caps)`, `process.runner(caps)`, `net.host(caps, name)`
 and `secrets.source(caps)` narrow the others. A capability enters a spawned task only as
 `delegate(value)`, which the task opens with `receive`.
@@ -844,6 +931,9 @@ the worker stays inside: HostEnforcement
 before revoking: readable, found false
 after revoking: denied, it holds nothing: it was revoked
 ```
+
+A relative path, in `fs.read_only(caps, "data")` or in `--allow fs.read:data`, resolves from the
+directory `wzi run` is started in, not from the program's file.
 
 A closure stored in a function type with no `uses` may not capture a capability. Pass the
 capability in as a parameter, type the function with the `uses` it needs, or delegate it
@@ -959,43 +1049,53 @@ It prints `[36, 49]`. A task captures copies of what it uses and moves in the re
 uses, so it never shares mutable state with its parent. The first child to panic cancels
 its siblings and the panic leaves the `scope`; an `Err` a task returns is just its value.
 Tasks talk through a `Channel<T>` from `channel(capacity)`: `send`, `receive` (an `Option`,
-`None` once closed and drained) and `close`. Capacity 0 is a rendezvous.
+`None` once closed and drained) and `close`. Capacity 0 is a rendezvous. Sending on a closed
+channel panics, so the producer closes the channel after its last `send`, and the consumer
+reads with `while let` until `None`:
 
-```wzi title="examples/v0.2/concurrency.wzi"
-// A channel with capacity 0 is a rendezvous: a send finishes only once a
-// receiver is waiting for it. `receive` reads `None` once the channel is closed
-// and drained, which is what ends the consumer's loop.
-fn produce(out: Channel<Int>, upto: Int) {
-    for n in 1..=upto {
-        out.send(n * n)
+```wzi title="crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi"
+fn produce(out: Channel<Int>, count: Int) {
+    for n in 1..=count {
+        out.send(n)
     }
     out.close()
 }
 
-fn sum_squares(upto: Int) -> Int {
-    let ch: Channel<Int> = channel(0)
+fn consume(input: Channel<Int>) -> Int {
     var total = 0
-    scope {
-        let producer = spawn produce(ch, upto)
-        loop {
-            match ch.receive() {
-                Some(n) => {
-                    total += n
-                }
-                None => {
-                    break
-                }
-            }
-        }
-        producer.join()
+    while let Some(n) = input.receive() {
+        total += n
     }
     total
 }
+
+fn first_sum(count: Int) -> Int {
+    let numbers: Channel<Int> = channel(4)
+    scope {
+        let producer = spawn produce(numbers, count)
+        let consumer = spawn consume(numbers)
+        producer.join()
+        consumer.join()
+    }
+}
+
+fn main() uses io {
+    print("sum of first 10: {first_sum(10)}")
+}
+
+test "the consumer reads until the producer closes" {
+    assert first_sum(4) == 10
+}
 ```
+
+It prints `sum of first 10: 55`. A task cannot be stopped from outside yet, except by a
+sibling's panic; explicit cancellation is being designed. Until it lands, tell a producer how
+many items to send.
 
 `supervise { body }` runs the body as its own task and is a `Result<T, Fault>`: a panic in
 the body comes back as `Err(fault)` after the body has cleaned up, and the rest of the
-program goes on. `fault.message()` describes it.
+program goes on. `fault.message()` describes it. A body that gives no value, such as one that
+ends in `panic`, fixes no `T`: annotate the binding, `let r: Result<(), Fault> = supervise { }`.
 
 ```wzi title="crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi"
 struct Request {
@@ -1139,13 +1239,48 @@ toolchain = "0.0.1"
 ## The standard library
 
 The prelude needs no import. A host module is imported as `import std.name`, and a
-function that calls it declares the module's effect.
+function that calls it declares the module's effect. `io.read_line()` is the next line of
+standard input without its line break, or `None` at the end, so `while let` reads it all:
+
+```wzi title="crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.wzi"
+import std.io
+
+fn main() uses io {
+    var counts = Map<String, Int>()
+    while let Some(line) = io.read_line() {
+        for word in line.split(" ") {
+            counts[word] = (counts[word] ?? 0) + 1
+        }
+    }
+    var ranked: List<(String, Int)> = []
+    for (word, count) in counts {
+        ranked.push((word, count))
+    }
+    ranked.sort_by_key(fn((word, count)) { (-count, word) })
+    for (word, count) in ranked {
+        print("{word} {count}")
+    }
+    print("{counts.values().sum()} words")
+}
+```
+
+Given `the cat`, `sat on the mat` and `the end` on standard input, it prints:
+
+```text title="crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.stdout"
+the 3
+cat 1
+end 1
+mat 1
+on 1
+sat 1
+8 words
+```
 
 | Module | What it holds | Effect |
 | --- | --- | --- |
-| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
-| `std.io` | `io.print(console, text)`, `eprint`, `read_line`, `console(caps)` | `io` |
-| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
+| prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
+| `std.io` | `io.print(console, text)`, `eprint`, `read_line()` (a `String?`), `console(caps)` | `io` |
+| `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
 | `std.random` | `int(low, high)`, `float()`, `source(caps)`; `wzi run --seed n` replays | `random` |

@@ -182,8 +182,10 @@ writes like `xs[i]`, `a.remove(h)` moves the value out, and a removed handle is 
 [crates/wizc/tests/programs/graph/a_symbol_graph_holds_parent_and_back_edges.wzi](../crates/wizc/tests/programs/graph/a_symbol_graph_holds_parent_and_back_edges.wzi)
 
 Lists also have `pop`, `remove`, `truncate`, `extend`, `contains`, `index_of`, `sort` and `sort_by_key` (in
-place), `sorted`, `reversed`, `sum`, `min`, `max`, `count`, `any`, `all` and `concat`; maps
-have `keys`, `values`, `contains_key`, `remove` and `insert_if_absent`.
+place), `sorted`, `reversed`, `sum` (of a `List<Int>`), `min`, `max`, `count`, `any`, `all` and `concat`; maps
+have `keys`, `values`, `contains_key`, `remove` and `insert_if_absent`. Tuples compare field by field, so a
+tuple is a sort key with its ties broken in order: `sort_by_key(fn((word, count)) { (-count, word) })` sorts
+by count, highest first, then by word.
 
 ## Errors: `Result`, `Option` and `try`
 
@@ -283,6 +285,9 @@ and `secrets.source(caps)` narrow the others. A capability enters a spawned task
 
 [examples/v0.3/capabilities.stdout](../examples/v0.3/capabilities.stdout)
 
+A relative path, in `fs.read_only(caps, "data")` or in `--allow fs.read:data`, resolves from the
+directory `wzi run` is started in, not from the program's file.
+
 A closure stored in a function type with no `uses` may not capture a capability. Pass the
 capability in as a parameter, type the function with the `uses` it needs, or delegate it
 first and store the `Delegated` value. The ambient forms such as `fs.read_text(path)`
@@ -329,13 +334,20 @@ It prints `[36, 49]`. A task captures copies of what it uses and moves in the re
 uses, so it never shares mutable state with its parent. The first child to panic cancels
 its siblings and the panic leaves the `scope`; an `Err` a task returns is just its value.
 Tasks talk through a `Channel<T>` from `channel(capacity)`: `send`, `receive` (an `Option`,
-`None` once closed and drained) and `close`. Capacity 0 is a rendezvous.
+`None` once closed and drained) and `close`. Capacity 0 is a rendezvous. Sending on a closed
+channel panics, so the producer closes the channel after its last `send`, and the consumer
+reads with `while let` until `None`:
 
-[examples/v0.2/concurrency.wzi](../examples/v0.2/concurrency.wzi#produce,sum_squares)
+[crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi](../crates/wizc/tests/programs/concurrency/a_bounded_producer_closes_its_channel_and_the_consumer_drains_it.wzi)
+
+It prints `sum of first 10: 55`. A task cannot be stopped from outside yet, except by a
+sibling's panic; explicit cancellation is being designed. Until it lands, tell a producer how
+many items to send.
 
 `supervise { body }` runs the body as its own task and is a `Result<T, Fault>`: a panic in
 the body comes back as `Err(fault)` after the body has cleaned up, and the rest of the
-program goes on. `fault.message()` describes it.
+program goes on. `fault.message()` describes it. A body that gives no value, such as one that
+ends in `panic`, fixes no `T`: annotate the binding, `let r: Result<(), Fault> = supervise { }`.
 
 [crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi](../crates/wizc/tests/programs/supervise/one_requests_bug_ends_that_request_only.wzi)
 
@@ -385,12 +397,19 @@ anything compiles. `wzi new` writes both keys. `wzi add name` adds a dependency 
 ## The standard library
 
 The prelude needs no import. A host module is imported as `import std.name`, and a
-function that calls it declares the module's effect.
+function that calls it declares the module's effect. `io.read_line()` is the next line of
+standard input without its line break, or `None` at the end, so `while let` reads it all:
+
+[crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.wzi](../crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.wzi)
+
+Given `the cat`, `sat on the mat` and `the end` on standard input, it prints:
+
+[crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.stdout](../crates/wizc/tests/programs/stdio/words_are_read_until_input_ends.stdout)
 
 | Module | What it holds | Effect |
 | --- | --- | --- |
 | prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
-| `std.io` | `io.print(console, text)`, `eprint`, `read_line`, `console(caps)` | `io` |
+| `std.io` | `io.print(console, text)`, `eprint`, `read_line()` (a `String?`), `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read` and the `File` resource | `fs.read`, `fs.write` |
 | `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |

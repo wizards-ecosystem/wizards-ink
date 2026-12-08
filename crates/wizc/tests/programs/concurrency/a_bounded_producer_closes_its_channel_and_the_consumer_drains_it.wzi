@@ -1,0 +1,33 @@
+// run
+fn produce(out: Channel<Int>, count: Int) {
+    for n in 1..=count {
+        out.send(n)
+    }
+    out.close()
+}
+
+fn consume(input: Channel<Int>) -> Int {
+    var total = 0
+    while let Some(n) = input.receive() {
+        total += n
+    }
+    total
+}
+
+fn first_sum(count: Int) -> Int {
+    let numbers: Channel<Int> = channel(4)
+    scope {
+        let producer = spawn produce(numbers, count)
+        let consumer = spawn consume(numbers)
+        producer.join()
+        consumer.join()
+    }
+}
+
+fn main() uses io {
+    print("sum of first 10: {first_sum(10)}")
+}
+
+test "the consumer reads until the producer closes" {
+    assert first_sum(4) == 10
+}

@@ -129,14 +129,27 @@ export async function generatedReference() {
     (_, target) =>
       `](${blob}${path.posix.normalize(path.posix.join(path.posix.dirname(reference), target))})`,
   );
-  return [
+  const body = linked.trim();
+  const head = [
     `<!-- Generated from ${reference} by scripts/generate_agent_reference.mjs; do not edit. -->`,
     "",
     "This copy tracks the repository head; `wzi --version` names its toolchain.",
     "",
-    linked.trim(),
+  ];
+  const sections = [];
+  let fenced = false;
+  body.split("\n").forEach((line, at) => {
+    if (line.startsWith("```")) fenced = !fenced;
+    else if (!fenced && line.startsWith("## ")) sections.push([line.slice(3), at]);
+  });
+  const start = head.length + sections.length + 4;
+  const index = [
+    "Sections, by the line of this file each starts on:",
     "",
-  ].join("\n");
+    ...sections.map(([title, at]) => `- ${start + at}: ${title}`),
+    "",
+  ];
+  return [...head, ...index, body, ""].join("\n");
 }
 
 const isMain =

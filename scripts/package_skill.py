@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -42,7 +43,10 @@ def build_skill_archive(
         staged = Path(temporary) / "wizzy-language"
         shutil.copytree(source, staged)
         language_path = staged / "references" / "language.md"
-        language = language_path.read_text(encoding="utf-8")
+        generator = source.resolve().parents[1] / "scripts" / "generate_agent_reference.mjs"
+        language = subprocess.run(
+            ["node", str(generator), "--stdout"], check=True, capture_output=True, encoding="utf-8"
+        ).stdout
         language_scope = "This copy tracks the repository head; `wzi --version` names its toolchain."
         if language_scope not in language:
             raise ValueError("current language reference has no release scope marker")

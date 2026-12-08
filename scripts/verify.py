@@ -155,6 +155,7 @@ LAND: tuple[check.Step, ...] = (
     *check.JOBS["format"],
     *check.JOBS["lint"],
     *check.JOBS["wasm"],
+    check.AGENT_REFERENCE,
     (*TEST, "--workspace"),
 )
 
