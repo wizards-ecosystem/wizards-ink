@@ -622,13 +622,34 @@ enum ImageRun {
     Outside(String),
 }
 
+/// The construct an answer of `not-yet` names, as a case outside the subset.
+fn not_yet(answer: &[u8]) -> Option<ImageRun> {
+    let what = answer.strip_prefix(b"not-yet ")?;
+    Some(ImageRun::Outside(format!(
+        "not yet: {}",
+        String::from_utf8_lossy(what).trim_end()
+    )))
+}
+
+/// A case stage 0 refuses to build has no image to run: the Wizzy compiler refuses it too.
+fn refused_alike(case: &Case, refusal: &str) -> ImageRun {
+    match wizzy_image(case) {
+        Err(_) => ImageRun::Compared(Vec::new()),
+        Ok(answer) => not_yet(&answer).unwrap_or_else(|| {
+            ImageRun::Compared(vec![format!(
+                "stage 0 refuses it and the Wizzy compiler writes an image: {refusal}"
+            )])
+        }),
+    }
+}
+
 /// A case's image from the Wizzy compiler, presented with its checked source and run under the launch computed from
 /// that source, runs as the VM runs the source: the same output and exit code, and the counter laws optimisation
 /// does not change.
 fn runs_alike_from_its_image(case: &Case) -> ImageRun {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
-        Err(error) => return ImageRun::Compared(vec![error]),
+        Err(refusal) => return refused_alike(case, &refusal),
     };
     if built.checked.main_entry().is_none() {
         return ImageRun::Outside("no main".to_string());
@@ -637,11 +658,8 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
         Ok(bytes) => bytes,
         Err(error) => return ImageRun::Compared(vec![error]),
     };
-    if let Some(what) = bytes.strip_prefix(b"not-yet ") {
-        return ImageRun::Outside(format!(
-            "not yet: {}",
-            String::from_utf8_lossy(what).trim_end()
-        ));
+    if let Some(outside) = not_yet(&bytes) {
+        return outside;
     }
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let program = match vm::decode_for(&bytes, &built.checked, &units) {
