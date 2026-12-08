@@ -255,6 +255,8 @@ plugins, `supervise` and graph domains.
   and the load is then excluded only by NTFS refusing to rename a directory that holds an open file
   (`assumed`; no test exercises it). A junction above the project root is outside the check.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
+- `wzi reduce` stops a test run that passes its timeout by killing the run's process group on Unix; on
+  Windows it kills only the test's own process, so a child the test started can outlive the run.
 - The WIR-M verifier does not yet check register types: it checks an operand's representation only where it can
   derive it, so an image from an untrusted source can reach an engine panic or a crash. ADR-0225's gate (its
   mutate-then-run item) needs this; ADR-0228 is to add a type for every register.

@@ -89,7 +89,9 @@ when all of that holds. The report lists each target's requested and actual run 
 executions and executions per second, corpus count, new paths and coverage, the kept corpus, crashes and hangs. AFL's output is under
 `target/fuzz-matrix/targets/<target>/afl-output/default/`.
 
-When a run finds a crash or hang, reproduce it from that directory, reduce it with `cargo afl
+A crash of `backend_differential` or `engine_parties` is written beside itself as the program it
+generates (`<crash>.wzi`) and reduced by `wzi reduce` to `<crash>_reduced.wzi`, judged by
+`fuzz/examples/triage.rs` to fail with the same first line. When a run finds any other crash or hang, reproduce it from that directory, reduce it with `cargo afl
 tmin`, then add one stable reproducer to `fuzz/regressions/<target>/`. The crate's seed test
 (part of `cargo test --workspace`, the commit tier) replays every seed and regression of every target
 against the target's invariant in `src/lib.rs`, so the fix is held on every change. Keep a separate fixture only for a distinct root cause or

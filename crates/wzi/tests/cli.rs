@@ -468,3 +468,30 @@ fn a_second_skill_install_changes_nothing_and_a_changed_file_needs_force() {
     assert_eq!(tree(&skill), written);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_program_reduces_to_the_lines_that_keep_its_diagnostic() {
+    let program = "// A report with one missing effect.\nstruct Point {\n    x: Int\n    y: Int\n}\n\nfn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\nfn show(p: Point) {\n    let total = add(p.x, p.y)\n    print(\"total {total}\")\n}\n\nfn main() uses io {\n    let p = Point(x: 1, y: 2)\n    show(p)\n    print(\"done\")\n}\n";
+    let root = scratch("reduce", &[("bug.wzi", program)]);
+    let still = format!(
+        "{} check \"$1\" | grep -q missing-effect",
+        env!("CARGO_BIN_EXE_wzi")
+    );
+    let reduced = wzi(
+        &root,
+        &["reduce", "bug.wzi", "--", "sh", "-c", &still, "sh", "{}"],
+    );
+    assert!(reduced.status.success(), "{}", text(&reduced));
+    assert_eq!(
+        std::fs::read_to_string(root.join("bug_reduced.wzi")).expect("the result is written"),
+        "fn show() {\n    print(\"\")\n}\n",
+        "{}",
+        text(&reduced)
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("bug.wzi")).expect("the input stays"),
+        program
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

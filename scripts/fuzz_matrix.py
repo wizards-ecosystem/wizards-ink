@@ -3,7 +3,8 @@
 Each campaign starts from the target's tracked seeds and regressions and the corpus kept between runs under
 `--corpus`, outside the tree; after it, the queue is minimised with `cargo afl cmin` and kept there, as OSS-Fuzz
 keeps and prunes its corpora. Targets run side by side, `--jobs` at a time. `engine_parties` mutates through the
-generator (`fuzz/mutator`) instead of AFL's byte havoc. The fuzz crate's seed test replays every seed and
+generator (`fuzz/mutator`) instead of AFL's byte havoc. A crash of a target whose input is the generator's choices is
+written out as its program and reduced by `wzi reduce` beside it. The fuzz crate's seed test replays every seed and
 regression on every change; this script only runs campaigns.
 """
 
@@ -27,7 +28,11 @@ KILL_SLACK_SECONDS = 120
 CMIN_SECONDS = 1800
 # The targets whose input is the generator's choices, and the mutator that edits them as choices.
 MUTATORS = {"engine_parties": "wizards-ink-fuzz-mutator"}
-MUTATOR_BUILD = ROOT / "target" / "fuzz-mutator"
+# The targets whose input names a generated program, which `fuzz/examples/triage.rs` writes out and judges.
+GENERATED = ("backend_differential", "engine_parties")
+# Built without AFL's instrumentation: the mutators, and the reducer with its judge.
+PLAIN_BUILD = ROOT / "target" / "fuzz-plain"
+REDUCE_SECONDS = 3600
 ENV = {
     **os.environ,
     "AFL_NO_UI": "1",
@@ -95,7 +100,33 @@ def afl_stats(path):
 
 def mutator_library(target):
     crate = MUTATORS[target]
-    return MUTATOR_BUILD / "fuzz" / f"lib{crate.replace('-', '_')}.so"
+    return PLAIN_BUILD / "fuzz" / f"lib{crate.replace('-', '_')}.so"
+
+
+def plain_build(argv, log):
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("AFL_", "RUSTC_WRAPPER"))}
+    env["CARGO_TARGET_DIR"] = str(PLAIN_BUILD)
+    return run(["cargo", "build", "--locked", "--offline", "--profile", "fuzz", *argv], log, BUILD_SECONDS, env)
+
+
+def reduce_crashes(target, result):
+    """Write each crash's program and reduce it against the same failure; the report counts the reductions."""
+    crashes = OUT / "targets" / target / "afl-output" / "default" / "crashes"
+    triage = PLAIN_BUILD / "fuzz" / "examples" / "triage"
+    reduced = 0
+    for crash in sorted(crashes.glob("id*")):
+        program = crash.with_name(f"{crash.name}.wzi")
+        found = subprocess.run(
+            [str(triage), "program", target, str(crash), str(program)], cwd=ROOT, capture_output=True, text=True
+        )
+        if found.returncode != 0:
+            continue
+        log = crashes / f"{crash.name}.reduce.log"
+        judge = [str(triage), "judge", target, found.stdout.strip(), "{}"]
+        argv = [str(PLAIN_BUILD / "fuzz" / "wzi"), "reduce", str(program), "--timeout", "120", "--", *judge]
+        if run(argv, log, REDUCE_SECONDS) is None:
+            reduced += 1
+    result["reduced"] = reduced
 
 
 def keep(target, queue, kept, binary, log):
@@ -210,12 +241,7 @@ def main():
     reason = run(build, OUT / "build.log", BUILD_SECONDS)
     mutators = sorted({MUTATORS[target] for target in chosen if target in MUTATORS})
     if not reason and mutators:
-        plain = {key: value for key, value in os.environ.items() if not key.startswith(("AFL_", "RUSTC_WRAPPER"))}
-        plain["CARGO_TARGET_DIR"] = str(MUTATOR_BUILD)
-        argv = ["cargo", "build", "--locked", "--offline", "--profile", "fuzz"]
-        for crate in mutators:
-            argv += ["-p", crate]
-        reason = run(argv, OUT / "mutator-build.log", BUILD_SECONDS, plain)
+        reason = plain_build([arg for crate in mutators for arg in ("-p", crate)], OUT / "mutator-build.log")
     if reason:
         report["failure"] = f"build {reason}"
     else:
@@ -224,6 +250,16 @@ def main():
             for target, result in results:
                 report["targets"][target] = result
                 print(f"{target}: {result['status']}", flush=True)
+        crashed = [name for name in GENERATED if report["targets"].get(name, {}).get("crashes")]
+        if crashed:
+            failure = plain_build(["-p", "wzi", "--bin", "wzi"], OUT / "reducer-build.log") or plain_build(
+                ["-p", "wizards-ink-fuzz", "--example", "triage"], OUT / "triage-build.log"
+            )
+            for target in crashed:
+                if failure:
+                    report["targets"][target]["reduced"] = f"build {failure}"
+                else:
+                    reduce_crashes(target, report["targets"][target])
         failed = [name for name, result in report["targets"].items() if result["status"] != "pass"]
         if failed:
             report["failure"] = f"{failed[0]}: {report['targets'][failed[0]]['failure']}"

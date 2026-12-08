@@ -135,11 +135,37 @@ pub fn check_parties(data: &[u8]) {
     if data.len() > 4096 {
         return;
     }
-    compare_parties(data).unwrap_or_else(|error| panic!("{error}"));
+    compare_parties(&party_source(data)).unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// The program a choice target generates from `data`: what one of its crashes reproduces from source.
+pub fn generated_program(name: &str, data: &[u8]) -> Option<String> {
+    Some(match name {
+        "backend_differential" => generated_source(data),
+        "engine_parties" => party_source(data),
+        _ => return None,
+    })
+}
+
+pub type SourceCheck = fn(&str) -> Result<(), String>;
+
+/// The check a choice target's invariant holds a generated program to, so a reduced program is judged the same way.
+pub fn source_check(name: &str) -> Option<SourceCheck> {
+    Some(match name {
+        "backend_differential" => compare_backends,
+        "engine_parties" => compare_parties,
+        _ => return None,
+    })
 }
 
 fn generated_source(data: &[u8]) -> String {
     generated::assemble(&generated::program(&mut choices(data)))
+}
+
+fn party_source(data: &[u8]) -> String {
+    generated::assemble(&generated::probed(&generated::rich_program(&mut choices(
+        data,
+    ))))
 }
 
 pub fn compare_backends(source: &str) -> Result<(), String> {
@@ -181,11 +207,8 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
 /// A rich generated program, probed after every statement of `main`, gives the same output and exit to every party
 /// that covers it: the VM, native code, unoptimized native code and the reference oracle, compared at each probe
 /// as JIT-Picking compares its state hashes (Bernhard et al., CCS 2022).
-pub fn compare_parties(data: &[u8]) -> Result<(), String> {
-    let source = generated::assemble(&generated::probed(&generated::rich_program(&mut choices(
-        data,
-    ))));
-    let outcomes = generated::parties_outcome(&source)
+pub fn compare_parties(source: &str) -> Result<(), String> {
+    let outcomes = generated::parties_outcome(source)
         .map_err(|why| format!("the generator wrote a program that {why}\n{source}"))?;
     for ((party, _), outcome) in generated::PARTIES.iter().zip(&outcomes).skip(1) {
         if outcome.is_some() && *outcome != outcomes[0] {

@@ -1825,6 +1825,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "getrandom",
+ "rustix",
  "same-file",
  "serde",
  "serde_json",

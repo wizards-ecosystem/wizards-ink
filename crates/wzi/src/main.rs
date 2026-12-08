@@ -18,6 +18,7 @@ mod mcp;
 mod merge;
 mod observations;
 mod package;
+mod reduce;
 mod repl;
 mod run;
 mod scaffold;
@@ -497,6 +498,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Shrink a program to the smallest one a test still finds interesting
+    Reduce {
+        #[command(flatten)]
+        reduce: reduce::Reduction,
+    },
 }
 
 #[expect(clippy::too_many_lines, reason = "one arm for each command")]
@@ -650,6 +656,7 @@ fn main() -> ExitCode {
         Command::Mcp { compiler, root } => stdio(|mut input, output| {
             mcp::run_with_profile(compiler.profile(), &root, &mut input, output)
         }),
+        Command::Reduce { reduce } => reduce::reduce(&reduce),
     }
 }
 
