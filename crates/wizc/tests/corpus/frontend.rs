@@ -623,7 +623,7 @@ enum ImageRun {
 }
 
 /// The construct an answer of `not-yet` names, as a case outside the subset.
-fn not_yet(answer: &[u8]) -> Option<ImageRun> {
+fn outside_subset(answer: &[u8]) -> Option<ImageRun> {
     let what = answer.strip_prefix(b"not-yet ")?;
     Some(ImageRun::Outside(format!(
         "not yet: {}",
@@ -635,7 +635,7 @@ fn not_yet(answer: &[u8]) -> Option<ImageRun> {
 fn refused_alike(case: &Case, refusal: &str) -> ImageRun {
     match wizzy_image(case) {
         Err(_) => ImageRun::Compared(Vec::new()),
-        Ok(answer) => not_yet(&answer).unwrap_or_else(|| {
+        Ok(answer) => outside_subset(&answer).unwrap_or_else(|| {
             ImageRun::Compared(vec![format!(
                 "stage 0 refuses it and the Wizzy compiler writes an image: {refusal}"
             )])
@@ -658,7 +658,7 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
         Ok(bytes) => bytes,
         Err(error) => return ImageRun::Compared(vec![error]),
     };
-    if let Some(outside) = not_yet(&bytes) {
+    if let Some(outside) = outside_subset(&bytes) {
         return outside;
     }
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
