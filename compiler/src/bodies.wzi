@@ -173,6 +173,15 @@ struct Checker {
     flattens: Map<Int, Bool>
     /// In an or-pattern's later alternatives, the names its first one bound.
     sharing: Map<String, Held>?
+    binding: Binding
+}
+
+/// What the pattern being bound belongs to: a `match` arm or a condition, or a binder (a `let`,
+/// a `for` or a parameter), which accepts only names, `_`, tuples and structs, refused once.
+enum Binding {
+    Matching
+    Binder
+    RefusedBinder
 }
 
 /// The definition a body belongs to, and its node.
@@ -291,6 +300,7 @@ pub fn check_program(
         iterations: Map<Int, (Int, TypeId)>(),
         flattens: Map<Int, Bool>(),
         sharing: None,
+        binding: Binding.Matching,
     )
     var written = units.map(
         fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
@@ -598,6 +608,16 @@ fn finish(c: inout Checker) {
     }
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
+        // A parenthesised expression carries the facts of the one inside, which typing writes once.
+        if view.kind(c.s, node) == ParenExpr {
+            if let Some(inner) = view.children(c.s, node).get(0) {
+                if let Some(from) = typed.row(body, inner) {
+                    body.types[at] = body.types[from]
+                    body.linear[at] = body.linear[from]
+                    body.floats[at] = body.floats[from]
+                }
+            }
+        }
         if let Some(found) = body.names[at] {
             let text = name_text(c, found)
             c.lines.push((view.start(c.s, node), view.end(c.s, node), "name", text))
@@ -1503,7 +1523,7 @@ fn let_statement(c: inout Checker, parts: List<NodeId>) -> Bool {
     let value = parts.get(parts.len() - 1) ?? return false
     let value_ty = infer_expr(&c, value, annotation)
     let bound = annotation ?? infer.flowing(&c.infer, &c.world.types, value_ty)
-    bind_pattern(&c, target, bound)
+    bind_binder(&c, target, bound)
     is_never(&c, value_ty)
 }
 
@@ -1600,7 +1620,7 @@ fn for_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     }
     c.iterations[statement.index] = (new_slot(&c, held), held)
     let depth = c.locals.names.len()
-    bind_pattern(&c, pattern, element)
+    bind_binder(&c, pattern, element)
     let _ = infer_expr(&c, body, None)
     leave(&c.locals, depth)
 }
@@ -1983,7 +2003,7 @@ fn bind_param(c: inout Checker, node: NodeId, ty: TypeId) {
             && words[0].text != "_"
             && !names.is_capitalised(words[0].text)
     if !plain {
-        bind_pattern(&c, node, ty)
+        bind_binder(&c, node, ty)
         return
     }
     record(&c, node, true, ty)
@@ -4122,6 +4142,9 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     c.matchings[node.index] = typed.Matched.BindsSlot(slot)
                     return
                 }
+                if c.binding != Binding.Matching && names.is_capitalised(written) {
+                    return refutable(&c, node)
+                }
                 if let Some((def, variant)) = pattern_variant(&c, written, ty) {
                     let _ = variant_pattern(&c, node, def, variant, ty, [])
                     return
@@ -4160,6 +4183,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             }
         }
         OrPat => {
+            refutable(&c, node)
             if c.sharing.is_some() {
                 for part in parts {
                     bind_pattern(&c, part, ty)
@@ -4183,6 +4207,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             c.sharing = None
         }
         LiteralPat => {
+            refutable(&c, node)
             // A string pattern with holes is refused, and stage 0 still types it as a failed expression.
             var refused = false
             for string in parts {
@@ -4206,11 +4231,38 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             }
         }
         RangePat => {
+            refutable(&c, node)
             let found = scalar(&c, integer_kind(&c, ty) ?? "Int")
             expect(&c, node, found, ty, "a range pattern")
         }
         _ => not_yet(&c, "an unread pattern")
     }
+}
+
+/// Binds a binder's pattern, which may not fail to match.
+fn bind_binder(c: inout Checker, node: NodeId, ty: TypeId) {
+    let outer = c.binding
+    c.binding = Binding.Binder
+    bind_pattern(&c, node, ty)
+    c.binding = outer
+}
+
+/// `refutable-binder` at a pattern that can fail to match, once per binder, as stage 0 reports it.
+fn refutable(c: inout Checker, node: NodeId) {
+    if c.binding != Binding.Binder {
+        return
+    }
+    c.binding = Binding.RefusedBinder
+    c
+        .diagnostics
+        .push(
+            report.error(
+                "refutable-binder",
+                view.start(c.s, node),
+                view.end(c.s, node),
+                "this pattern can fail to match: binders accept only names, `_`, tuples, and structs",
+            ),
+        )
 }
 
 /// Binds a name a pattern writes: in a slot of its own, or in a later or-pattern alternative, in
@@ -4405,6 +4457,7 @@ fn variant_pattern(
     ty: TypeId,
     arguments: List<NodeId>,
 ) {
+    refutable(&c, node)
     let name = c.world.defs[def].name
     let words = view.words(c.s, node)
     let written = words[words.len() - 1]

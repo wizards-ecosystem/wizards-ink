@@ -354,9 +354,6 @@ fn enter_for(
     iterable: NodeId,
     walk: Walk,
 ) {
-    if lower_patterns.slot_of(l, pattern).is_none() && !ignores(l, pattern) {
-        return lower.not_yet(&l, "a `for` binder written as a pattern")
-    }
     let base = l.b.mark()
     let _ = l.b.window(registers(walk))
     let index = Register(index: base + index_at)
@@ -477,8 +474,12 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     }
     let depth = l.scopes.len()
     lower_cleanup.open(&l, pattern)
-    if let Some(binder) = lower_patterns.slot_of(l, pattern) {
-        let into = Register(index: binder)
+    let binder = lower_patterns.slot_of(l, pattern)
+    if binder.is_some() || !ignores(l, pattern) {
+        let into = match binder {
+            Some(slot) => Register(index: slot)
+            None => l.b.temp()
+        }
         if let Positions(_) = walk {
             let ty =
                 lower.type_of(l, pattern) ?? return lower.not_yet(&l, "an untyped binder")
@@ -492,8 +493,17 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
         } else {
             let _ = l.b.assign(into, wirm.Operand(place: whole(index), mode: Copied), at)
         }
-        lower.settle(&l, binder)
-        lower_cleanup.own(&l, binder, l.b.ops.len() - 1)
+        match binder {
+            Some(slot) => {
+                lower.settle(&l, slot)
+                lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
+            }
+            None => {
+                if !lower_patterns.bind(&l, pattern, into) {
+                    return
+                }
+            }
+        }
     }
     let next = l.b.label()
     begin(&l, step, body, Loop(depth, top, next, exit, latch, base))
