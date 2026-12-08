@@ -447,15 +447,11 @@ fn empty(w: Walk, b: Body, at: Int, touch: Touch, state: inout List<Int>) {
         }
         TakesWindow(callee, start, count) => {
             let first = words[at + start]
-            var window = words[at + count]
-            if let ToBound(_, id) = wirm.callee_at(words, at + callee) {
-                for arm in w.program.bound_calls.items[id.index].arms {
-                    let params = w.program.dictionary_calls.items[arm.index].params.len()
-                    if params > window {
-                        window = params
-                    }
-                }
-            }
+            let window = wirm.call_window(
+                w.program,
+                wirm.callee_at(words, at + callee),
+                words[at + count],
+            )
             for reg in first..first + window {
                 set(&state, reg, 0)
             }

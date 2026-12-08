@@ -16,6 +16,7 @@ import lower_loops
 import lower_patterns
 import lower_places
 import lower_world
+import seating
 import traits
 import tree.NodeId
 import tree.NodeKind
@@ -96,6 +97,10 @@ pub struct Lowering {
     steady: List<Bool>
     scopes: List<lower_cleanup.Scope>
     loops: List<lower_loops.Loop>
+    /// The places a call's writeback keeps copied whatever liveness says: one inside a resource,
+    /// which its `close` would see after a failure, and one that may reach a channel under a root
+    /// held to its block's end (ADR-0209).
+    pinned: List<wirm.Place>
     /// The first construct no piece lowers yet.
     missing: String?
 }
@@ -153,6 +158,7 @@ pub fn lower(
         steady: [],
         scopes: [],
         loops: [],
+        pinned: [],
         missing: None,
     )
     while l.missing.is_none() {
@@ -301,11 +307,13 @@ fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     finish(&l, id)
 }
 
-/// A lowered body's plans written from its code, then the body handed to the program.
+/// A lowered body's writebacks seated and its plans written from its code, then the body handed
+/// to the program.
 fn finish(l: inout Lowering, id: wirm.BodyId) {
     if l.missing.is_some() {
         return
     }
+    seating.seat(&l.program, &l.b, l.pinned)
     disposition.annotate(&l.program, &l.b)
     wirm.complete(&l.program, id, l.b)
 }
@@ -330,6 +338,7 @@ fn begin(
     l.steady = t.slots.map(fn(_) { false })
     l.scopes = []
     l.loops = []
+    l.pinned = []
 }
 
 /// A frame's parameters bound, its block lowered into the result, its scope left, and `Return`.

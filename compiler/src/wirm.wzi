@@ -1413,6 +1413,21 @@ pub fn callee_at(words: List<Int>, at: Int) -> Callee {
     }
 }
 
+/// The registers a call of `count` arguments occupies from its window's start: a bound call's
+/// widest arm may take more.
+pub fn call_window(program: Program, callee: Callee, count: Int) -> Int {
+    var window = count
+    if let ToBound(_, id) = callee {
+        for arm in program.bound_calls.items[id.index].arms {
+            let params = program.dictionary_calls.items[arm.index].params.len()
+            if params > window {
+                window = params
+            }
+        }
+    }
+    window
+}
+
 pub fn numeric_at(words: List<Int>, at: Int) -> Numeric {
     Numeric(op: num_ops[words[at]], kind: num_kinds[words[at + 1]])
 }

@@ -15,6 +15,8 @@ import typed
 import typed.Capture
 import typed.IndexKind
 import typed.Resolution
+import types
+import types.Type
 import types.TypeId
 import view
 import wirm
@@ -26,6 +28,7 @@ import wirm.Proj
 import wirm.Register
 import wirm.Rep
 import wirm.Root
+import world.DefKind
 
 /// What a place's path starts from: a frame slot, a capture of the enclosing closure, or a value
 /// computed into a temporary.
@@ -182,6 +185,21 @@ fn steps_of(l: Lowering, node: NodeId) -> (NodeId, List<NodeId>) {
         at = lower.first_child(l, at) ?? break
     }
     (at, steps.reversed())
+}
+
+/// Whether a step of the place `node` projects out of a resource.
+pub fn inside_resource(l: inout Lowering, node: NodeId) -> Bool {
+    let (_, steps) = steps_of(l, node)
+    for step in steps {
+        let base = lower.first_child(l, step) ?? continue
+        let ty = lower.type_of(l, base) ?? continue
+        if let Nominal(def, _) = types.kind(l.world.types, lower.closed(&l, ty)) {
+            if l.world.defs[def].kind == ResourceDef {
+                return true
+            }
+        }
+    }
+    false
 }
 
 /// Whether a field expression reads a field: not a qualified name, not `?.`.

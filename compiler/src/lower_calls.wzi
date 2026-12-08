@@ -2,11 +2,13 @@
 // writebacks, and the plans a call holds while it runs.
 
 import entail
+import holds
 import lower
 import lower.Lowering
 import lower.Step
 import lower.Want
 import lower_cleanup
+import lower_places
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
@@ -445,6 +447,9 @@ fn writebacks_of(
         if written.path.index != 0 {
             let _ = l.b.check_place(written.root, written.path, span)
         }
+        if pinned(&l, written, node, passed.ty) && !l.pinned.contains(written) {
+            l.pinned.push(written)
+        }
         let mode = match passed.passed {
             CopiedBack => Mode.Copied
             MovedBack => Mode.Moved
@@ -460,6 +465,25 @@ fn writebacks_of(
         )
     }
     wirm.writeback_list(&l.program, list)
+}
+
+/// Whether seating must keep the `inout` place `written` copied: a resource's `close` would see it
+/// after a failure, or its value may reach a channel and its root is held to its block's end.
+fn pinned(l: inout Lowering, written: wirm.Place, node: NodeId, ty: TypeId) -> Bool {
+    if lower_places.inside_resource(&l, node) {
+        return true
+    }
+    let held = match written.root {
+        Captured(_) => true
+        Local(reg) =>
+            l.b.cells.contains(reg.index)
+                || l
+                    .b
+                    .bindings
+                    .any(fn(binding) { binding.slot == reg.index && binding.held })
+    }
+    held
+        && holds.release(l.world, l.held, lower.closed(&l, ty)) != holds.Release.Unordered
 }
 
 /// Each defaulted parameter in parameter order: its default's own body, requested at the callee's

@@ -1,0 +1,318 @@
+// Seating (stage 0's `strengthen_inout_seating`): an `inout` place the check copies into a call
+// and back is moved there and back wherever nothing else can see it while the call runs, so the
+// callee holds the only reference and updates it in place rather than cloning it on write. It stays
+// copied when its path slices, when the lowering pinned it, and while a borrow of its root is live.
+// Swift's `inout` writeback under the law of exclusivity, with Perceus's proof of uniqueness.
+
+import disposition
+import instructions.Access
+import instructions.Effect
+import instructions.Kind
+import wirm
+import wirm.Body
+import wirm.Callee
+import wirm.CaptureSource
+import wirm.Mode
+import wirm.Place
+import wirm.Proj
+import wirm.Root
+
+/// The registers one instruction reads, and those whose value it may change.
+struct Flow {
+    reads: List<Int>
+    changes: List<Int>
+}
+
+/// Moves each copied writeback of the lowered body `b` that no one else can see during its call;
+/// `pinned` are the places the lowering keeps copied.
+pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
+    var calls = List<Int>()
+    var seated = List<Root>()
+    for pc in 0..b.ops.len() {
+        for writeback in writebacks_at(program, b, pc) {
+            if writeback.source.mode == Copied {
+                if !calls.contains(pc) {
+                    calls.push(pc)
+                }
+                seated.push(writeback.source.place.root)
+            }
+        }
+    }
+    if calls.len() == 0 {
+        return
+    }
+    let views = borrowed_values(b)
+    var flows = List<Flow>()
+    var live = Map<Int, List<Bool>>()
+    for (view, roots) in views {
+        if roots.any(fn(root) { seated.contains(root) }) {
+            if flows.len() == 0 {
+                flows = (0..b.ops.len()).map(fn(pc) { flow(program, b, pc) })
+            }
+            live[view] = live_in(b, flows, view)
+        }
+    }
+    for pc in calls {
+        let operands = disposition.derived(b, pc, "call") ?? continue
+        let at = disposition.word_of(b, pc, operands[3])
+        var updated = List<wirm.Writeback>()
+        for writeback in program.writebacks.items[b.words[at]] {
+            let place = writeback.source.place
+            var lent = false
+            for (view, holds) in live {
+                lent = lent || (holds[pc] && (views[view] ?? []).contains(place.root))
+            }
+            if writeback.source.mode == Copied && !slices(program, place)
+                && !pinned.contains(place)
+                && !lent {
+                updated.push(
+                    wirm.Writeback(..writeback, source: wirm.Operand(place, mode: Moved)),
+                )
+            } else {
+                updated.push(writeback)
+            }
+        }
+        b.words[at] = wirm.writeback_list(&program, updated).index
+    }
+}
+
+fn writebacks_at(program: wirm.Program, b: Body, pc: Int) -> List<wirm.Writeback> {
+    let operands = disposition.derived(b, pc, "call") ?? return []
+    program.writebacks.items[b.words[disposition.word_of(b, pc, operands[3])]]
+}
+
+fn slices(program: wirm.Program, place: Place) -> Bool {
+    program
+        .paths
+        .items[place.path.index]
+        .any(
+            fn(step) {
+                match step {
+                    AtSlice(_) => true
+                    _ => false
+                }
+            },
+        )
+}
+
+/// Per register, the roots it holds a borrow of, followed through whole moves and copies.
+fn borrowed_values(b: Body) -> Map<Int, List<Root>> {
+    var pending = List<(Int, Root)>()
+    var transfers = Map<Int, List<Int>>()
+    for pc in 0..b.ops.len() {
+        let name = b.table.rows[b.ops[pc]].name
+        if name != "Load" && name != "Assign" && name != "Store" {
+            continue
+        }
+        let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
+        let target = wirm.place_at(b.words, b.starts[pc])
+        let dst = match (name, target.root) {
+            ("Store", Local(reg)) if target.path.index == 0 => reg.index
+            ("Store", _) => continue
+            _ => b.words[b.starts[pc]]
+        }
+        if name == "Load" && source.mode == Borrowed {
+            pending.push((dst, source.place.root))
+            continue
+        }
+        let whole =
+            source.place.path.index == 0 && (name == "Assign" || source.mode == Moved)
+        if let Local(src) = source.place.root {
+            if whole {
+                var into = transfers[src.index] ?? []
+                into.push(dst)
+                transfers[src.index] = into
+            }
+        }
+    }
+    var values = Map<Int, List<Root>>()
+    while let Some((reg, root)) = pending.pop() {
+        var roots = values[reg] ?? []
+        if roots.contains(root) {
+            continue
+        }
+        roots.push(root)
+        values[reg] = roots
+        for dst in transfers[reg] ?? [] {
+            pending.push((dst, root))
+        }
+    }
+    values
+}
+
+/// Before each instruction, whether `reg`'s value is read on some path from it before it changes.
+fn live_in(b: Body, flows: List<Flow>, reg: Int) -> List<Bool> {
+    let count = b.ops.len()
+    var live = (0..count).map(fn(_) { false })
+    var changed = true
+    while changed {
+        changed = false
+        var pc = count - 1
+        while pc >= 0 {
+            var before = flows[pc].reads.contains(reg)
+            if !before && !flows[pc].changes.contains(reg) {
+                before = disposition
+                    .successors(b, pc)
+                    .any(fn(next) { next < count && live[next] })
+            }
+            if before != live[pc] {
+                live[pc] = before
+                changed = true
+            }
+            pc -= 1
+        }
+    }
+    live
+}
+
+/// What instruction `pc` reads and may change, as stage 0's `Op::effects` derives it from its row.
+fn flow(program: wirm.Program, b: Body, pc: Int) -> Flow {
+    var f = Flow(reads: [], changes: [])
+    let row = b.table.rows[b.ops[pc]]
+    for written in row.effects {
+        match written {
+            Plain(at, access) => {
+                let word = disposition.word_of(b, pc, at)
+                match row.operands[at].kind {
+                    RegArg => touch(&f, b.words[word], access)
+                    MaybeRegArg if b.words[word] >= 0 => touch(&f, b.words[word], access)
+                    PlaceArg | RootArg => {
+                        if let Local(reg) = wirm.root_at(b.words, word) {
+                            touch(&f, reg.index, access)
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Derived(name, operands) => {
+                let words = operands.map(fn(at) { disposition.word_of(b, pc, at) })
+                derive(program, b, name, words, &f)
+            }
+        }
+    }
+    f
+}
+
+fn derive(program: wirm.Program, b: Body, name: String, words: List<Int>, f: inout Flow) {
+    let first = words[0]
+    match name {
+        "operand" => operand(program, wirm.operand_at(b.words, first), &f)
+        "selectors" => selectors(program, b.words[first], &f)
+        "update-place" => {
+            let place = wirm.place_at(b.words, first)
+            root(place.root, true, &f)
+            selectors(program, place.path.index, &f)
+        }
+        "assign-place" | "check-place" => {
+            let path = b.words[words[1]]
+            let empty = program.paths.items[path].len() == 0
+            if name == "assign-place" || !empty {
+                let reached = wirm.root_at(b.words, first)
+                if name == "check-place" {
+                    root(reached, false, &f)
+                } else if empty {
+                    if let Local(reg) = reached {
+                        f.changes.push(reg.index)
+                    }
+                } else {
+                    root(reached, true, &f)
+                }
+                selectors(program, path, &f)
+            }
+        }
+        "number" | "number-or-shift" => f.reads.push(b.words[first])
+        "element" => {
+            let source = wirm.operand_at(b.words, first)
+            root(source.place.root, source.mode == Moved, &f)
+        }
+        "cleanup" => {
+            for entry in program.plans.items[b.words[first]].entries {
+                touch(&f, entry.slot.index, Drop)
+            }
+        }
+        "take-run" | "take-pairs" | "read-run" => {
+            let start = b.words[first]
+            let width = if name == "take-pairs" { 2 } else { 1 }
+            for reg in start..start + width * b.words[words[1]] {
+                if name == "read-run" {
+                    f.reads.push(reg)
+                } else {
+                    touch(&f, reg, Drop)
+                }
+            }
+        }
+        "captures" => {
+            for source in program.captures.items[b.words[first]] {
+                match source {
+                    Shared(reached) | Boxed(reached) => root(reached, false, &f)
+                    Snapshot(taken) => operand(program, taken, &f)
+                }
+            }
+        }
+        "call" => call(program, b, words, &f)
+        _ => panic("`{name}` is a derivation seating does not know")
+    }
+}
+
+fn call(program: wirm.Program, b: Body, words: List<Int>, f: inout Flow) {
+    let callee = wirm.callee_at(b.words, words[0])
+    let start = b.words[words[1]]
+    let count = b.words[words[2]]
+    let list = program.writebacks.items[b.words[words[3]]]
+    match callee {
+        ToValue(reg) => f.reads.push(reg.index)
+        ToBound(reg, _) => f.reads.push(reg.index)
+        _ => {}
+    }
+    for param in 0..count {
+        if !list.any(fn(writeback) { writeback.param == param }) {
+            touch(&f, start + param, Drop)
+        }
+    }
+    for writeback in list {
+        root(writeback.source.place.root, true, &f)
+        selectors(program, writeback.source.place.path.index, &f)
+    }
+    for writeback in list {
+        f.changes.push(start + writeback.param)
+    }
+    for reg in start + count..start + wirm.call_window(program, callee, count) {
+        f.changes.push(reg)
+    }
+}
+
+/// A whole value moved out, a part moved out of a value that stays, or a read.
+fn operand(program: wirm.Program, source: wirm.Operand, f: inout Flow) {
+    root(source.place.root, source.mode == Moved, &f)
+    selectors(program, source.place.path.index, &f)
+}
+
+fn selectors(program: wirm.Program, path: Int, f: inout Flow) {
+    for step in program.paths.items[path] {
+        match step {
+            AtIndex(reg) | AtKey(reg) | AtSlice(reg) => f.reads.push(reg.index)
+            ToField(_) => {}
+        }
+    }
+}
+
+/// A local root read, and changed too when `changes`.
+fn root(reached: Root, changes: Bool, f: inout Flow) {
+    if let Local(reg) = reached {
+        f.reads.push(reg.index)
+        if changes {
+            f.changes.push(reg.index)
+        }
+    }
+}
+
+fn touch(f: inout Flow, reg: Int, access: Access) {
+    match access {
+        Read(_) | Inspect => f.reads.push(reg)
+        Take(_) | Update(_) | Drop => {
+            f.reads.push(reg)
+            f.changes.push(reg)
+        }
+        Write | Clobber => f.changes.push(reg)
+    }
+}
