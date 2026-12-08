@@ -262,6 +262,7 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
+ "cranelift-object",
 ]
 
 [[package]]
@@ -435,6 +436,22 @@ dependencies = [
  "cranelift-codegen",
  "libc",
  "mach2 0.6.0",
+ "target-lexicon",
+]
+
+[[package]]
+name = "cranelift-object"
+version = "0.137.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff802e19c2c1cd66961fd0e3e2e934efc266cd269e8c7b2718febc5e1f6457e4"
+dependencies = [
+ "anyhow",
+ "cranelift-codegen",
+ "cranelift-control",
+ "cranelift-module",
+ "gimli",
+ "log",
+ "object",
  "target-lexicon",
 ]
 
@@ -1763,6 +1780,8 @@ name = "wizgen"
 version = "0.3.0"
 dependencies = [
  "cranelift",
+ "object",
+ "wizc",
  "wizexec",
  "wizir",
 ]

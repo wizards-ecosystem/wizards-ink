@@ -17,7 +17,8 @@ use super::{
 };
 
 /// A block built from `count` registers at `start` of a register window, into `dst` ([ADR-0216]).
-pub unsafe extern "C" fn construct_block_at(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_block_construct(
     state: *mut NativeState,
     registers: *mut i64,
     register_count: u32,
@@ -147,13 +148,15 @@ unsafe fn direct_field(value: i64, tag: i64) -> Option<GuestValue> {
 }
 
 /// The last release of a block compiled code held, which drains it like any other value.
-pub unsafe extern "C" fn release_block(raw: i64) {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_block_release(raw: i64) {
     // SAFETY: compiled code calls this only with the pointer of a live block whose
     // count it held as the last one.
     drop(unsafe { Block::from_raw(raw) });
 }
 
-pub unsafe extern "C" fn construct_project_struct(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_construct_project_struct(
     state: *mut NativeState,
     project: u32,
     construct: u32,
@@ -193,7 +196,8 @@ pub unsafe extern "C" fn construct_project_struct(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn select_field_object(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_field(
     state: *mut NativeState,
     dst: u32,
     src: u32,
@@ -251,7 +255,8 @@ pub unsafe extern "C" fn select_field_object(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn list_push(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_list_push(
     state: *mut NativeState,
     dst: u32,
     list: u32,
@@ -297,7 +302,12 @@ pub unsafe extern "C" fn list_push(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn clone_object(state: *mut NativeState, dst: u32, src: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_clone_object(
+    state: *mut NativeState,
+    dst: u32,
+    src: u32,
+) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -313,7 +323,8 @@ pub unsafe extern "C" fn clone_object(state: *mut NativeState, dst: u32, src: u3
     }
 }
 
-pub unsafe extern "C" fn list_read(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_list_read(
     state: *mut NativeState,
     dst: u32,
     src: u32,
@@ -350,7 +361,8 @@ pub unsafe extern "C" fn list_read(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn list_write(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_list_write(
     state: *mut NativeState,
     root: u32,
     index: u32,
@@ -398,7 +410,8 @@ pub unsafe extern "C" fn list_write(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn list_new(state: *mut NativeState, dst: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_list_new(state: *mut NativeState, dst: u32) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -411,7 +424,8 @@ pub unsafe extern "C" fn list_new(state: *mut NativeState, dst: u32) -> i32 {
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn map_new(state: *mut NativeState, dst: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_map_new(state: *mut NativeState, dst: u32) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -424,7 +438,8 @@ pub unsafe extern "C" fn map_new(state: *mut NativeState, dst: u32) -> i32 {
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn map_write(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_map_write(
     state: *mut NativeState,
     root: u32,
     key: u32,
@@ -466,7 +481,8 @@ pub unsafe extern "C" fn map_write(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn map_read(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_map_read(
     state: *mut NativeState,
     dst: u32,
     src: u32,
@@ -509,7 +525,8 @@ pub unsafe extern "C" fn map_read(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn is_variant(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_is_variant(
     state: *mut NativeState,
     dst: u32,
     src: u32,
@@ -541,7 +558,8 @@ pub unsafe extern "C" fn is_variant(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_release(state: *mut NativeState, reg: u32) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -556,7 +574,8 @@ pub unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i3
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn construct_closure(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_closure(
     state: *mut NativeState,
     dst: u32,
     body: u32,
@@ -593,7 +612,8 @@ pub unsafe extern "C" fn construct_closure(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_iter_len(state: *mut NativeState, dst: u32, src: u32) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -618,7 +638,8 @@ pub unsafe extern "C" fn iter_len(state: *mut NativeState, dst: u32, src: u32) -
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn iter_element(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_iter_element(
     state: *mut NativeState,
     dst: u32,
     src: u32,
@@ -656,7 +677,12 @@ pub unsafe extern "C" fn iter_element(
     HELPER_SUCCESS
 }
 
-pub unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_task_join(
+    state: *mut NativeState,
+    dst: u32,
+    src: u32,
+) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {

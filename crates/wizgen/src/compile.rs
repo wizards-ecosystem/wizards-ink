@@ -6,7 +6,6 @@ use cranelift::codegen::ir::{
     InstructionData, MemFlagsData, Opcode, UserFuncName, ValueDef,
 };
 use cranelift::frontend::Switch;
-use cranelift::jit::JITModule;
 use cranelift::module::{DataDescription, FuncId, Linkage, Module};
 use cranelift::prelude::{
     AbiParam, Block, FunctionBuilder, InstBuilder, Signature, Type, Value, isa, types,
@@ -28,61 +27,8 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
 use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters};
 use super::sign::{RangeGuards, SignFacts};
-use super::{
-    BLOCK_CONSTRUCT_HELPER, BLOCK_RELEASE_HELPER, CLONE_HELPER, CLOSURE_HELPER, EXIT_PC,
-    EXIT_STATUS, FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER, ITER_LEN_HELPER,
-    LIST_NEW_HELPER, LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER, MAP_NEW_HELPER,
-    MAP_READ_HELPER, MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, RELEASE_HELPER, SPAWN_HELPER,
-    STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_PROJECT_HELPER, ScalarType, TASK_JOIN_HELPER,
-};
+use super::{EXIT_PC, EXIT_STATUS, NATIVE_FRAME_SETUP, STATUS_INVALID_PC, ScalarType};
 use super::{continuation, helpers};
-
-pub(super) struct NativeHelpers {
-    pub(super) construct_project: cranelift::module::FuncId,
-    field: cranelift::module::FuncId,
-    pub(super) list_push: cranelift::module::FuncId,
-    clone_object: cranelift::module::FuncId,
-    list_read: cranelift::module::FuncId,
-    pub(super) list_write: cranelift::module::FuncId,
-    list_new: cranelift::module::FuncId,
-    map_new: cranelift::module::FuncId,
-    map_read: cranelift::module::FuncId,
-    map_write: cranelift::module::FuncId,
-    is_variant: cranelift::module::FuncId,
-    pub(super) release: cranelift::module::FuncId,
-    closure: cranelift::module::FuncId,
-    iter_len: cranelift::module::FuncId,
-    iter_element: cranelift::module::FuncId,
-    task_join: cranelift::module::FuncId,
-    block_construct: cranelift::module::FuncId,
-    block_release: cranelift::module::FuncId,
-    stage_call: cranelift::module::FuncId,
-    spawn: cranelift::module::FuncId,
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct NativeHelperRefs {
-    pub(super) construct_project: FuncRef,
-    pub(super) field: FuncRef,
-    pub(super) list_push: FuncRef,
-    pub(super) clone_object: FuncRef,
-    pub(super) list_read: FuncRef,
-    pub(super) list_write: FuncRef,
-    pub(super) list_new: FuncRef,
-    pub(super) map_new: FuncRef,
-    pub(super) map_read: FuncRef,
-    pub(super) map_write: FuncRef,
-    pub(super) is_variant: FuncRef,
-    pub(super) release: FuncRef,
-    pub(super) closure: FuncRef,
-    pub(super) iter_len: FuncRef,
-    pub(super) iter_element: FuncRef,
-    pub(super) task_join: FuncRef,
-    pub(super) block_construct: FuncRef,
-    pub(super) block_release: FuncRef,
-    pub(super) stage_call: FuncRef,
-    pub(super) spawn: FuncRef,
-}
 
 pub(super) struct BodyCompile<'direct_functions> {
     pub(super) id: BodyId,
@@ -141,114 +87,74 @@ enum Source {
     Constant(i64),
 }
 
-#[expect(clippy::too_many_lines, reason = "one import per helper")]
-pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
-    Ok(NativeHelpers {
-        construct_project: import(
-            module,
-            STRUCT_PROJECT_HELPER,
-            helpers::construct_project_struct as unsafe extern "C" fn(_, _, _, _, _, _, _) -> _,
-        )?,
-        field: import(
-            module,
-            FIELD_HELPER,
-            helpers::select_field_object as unsafe extern "C" fn(_, _, _, _, _, _) -> _,
-        )?,
-        list_push: import(
-            module,
-            LIST_PUSH_HELPER,
-            helpers::list_push as unsafe extern "C" fn(_, _, _, _, _) -> _,
-        )?,
-        clone_object: import(
-            module,
-            CLONE_HELPER,
-            helpers::clone_object as unsafe extern "C" fn(_, _, _) -> _,
-        )?,
-        list_read: import(
-            module,
-            LIST_READ_HELPER,
-            helpers::list_read as unsafe extern "C" fn(_, _, _, _, _) -> _,
-        )?,
-        list_write: import(
-            module,
-            LIST_WRITE_HELPER,
-            helpers::list_write as unsafe extern "C" fn(_, _, _, _) -> _,
-        )?,
-        list_new: import(
-            module,
-            LIST_NEW_HELPER,
-            helpers::list_new as unsafe extern "C" fn(_, _) -> _,
-        )?,
-        map_new: import(
-            module,
-            MAP_NEW_HELPER,
-            helpers::map_new as unsafe extern "C" fn(_, _) -> _,
-        )?,
-        map_read: import(
-            module,
-            MAP_READ_HELPER,
-            helpers::map_read as unsafe extern "C" fn(_, _, _, _, _) -> _,
-        )?,
-        map_write: import(
-            module,
-            MAP_WRITE_HELPER,
-            helpers::map_write as unsafe extern "C" fn(_, _, _, _, _) -> _,
-        )?,
-        is_variant: import(
-            module,
-            IS_VARIANT_HELPER,
-            helpers::is_variant as unsafe extern "C" fn(_, _, _, _, _) -> _,
-        )?,
-        release: import(
-            module,
-            RELEASE_HELPER,
-            helpers::release_object as unsafe extern "C" fn(_, _) -> _,
-        )?,
-        closure: import(
-            module,
-            CLOSURE_HELPER,
-            helpers::construct_closure as unsafe extern "C" fn(_, _, _, _) -> _,
-        )?,
-        iter_len: import(
-            module,
-            ITER_LEN_HELPER,
-            helpers::iter_len as unsafe extern "C" fn(_, _, _) -> _,
-        )?,
-        iter_element: import(
-            module,
-            ITER_ELEMENT_HELPER,
-            helpers::iter_element as unsafe extern "C" fn(_, _, _, _) -> _,
-        )?,
-        task_join: import(
-            module,
-            TASK_JOIN_HELPER,
-            helpers::task_join as unsafe extern "C" fn(_, _, _) -> _,
-        )?,
-        block_construct: import(
-            module,
-            BLOCK_CONSTRUCT_HELPER,
-            helpers::construct_block_at as unsafe extern "C" fn(_, _, _, _, _, _, _, _, _) -> _,
-        )?,
-        block_release: import(
-            module,
-            BLOCK_RELEASE_HELPER,
-            helpers::release_block as unsafe extern "C" fn(_),
-        )?,
-        stage_call: import(
-            module,
-            STAGE_CALL_HELPER,
-            continuation::stage_call as unsafe extern "C" fn(_, _, _, _, _, _, _, _, _, _, _, _),
-        )?,
-        spawn: import(
-            module,
-            SPAWN_HELPER,
-            continuation::start_task as unsafe extern "C" fn(_, _, _, _) -> _,
-        )?,
-    })
+/// Each runtime helper once: the field native code calls it by, and the function, whose name
+/// is the symbol `wizexec` exports and the JIT resolves to its address.
+macro_rules! native_helpers {
+    ($($field:ident: $scope:ident::$function:ident as fn($($argument:tt),*) $(-> $result:tt)?;)*) => {
+        pub(super) struct NativeHelpers {
+            $($field: FuncId,)*
+        }
+
+        #[derive(Clone, Copy)]
+        pub(super) struct NativeHelperRefs {
+            $(pub(super) $field: FuncRef,)*
+        }
+
+        pub(super) fn declare_helpers(module: &mut dyn Module) -> Result<NativeHelpers, String> {
+            Ok(NativeHelpers {
+                $($field: import(
+                    module,
+                    stringify!($function),
+                    $scope::$function as unsafe extern "C" fn($($argument),*) $(-> $result)?,
+                )?,)*
+            })
+        }
+
+        pub(super) fn helper_symbols() -> Vec<(&'static str, *const u8)> {
+            vec![$((stringify!($function), $scope::$function as *const u8),)*]
+        }
+
+        fn declare_helper_refs(
+            module: &mut dyn Module,
+            helpers: &NativeHelpers,
+            builder: &mut FunctionBuilder<'_>,
+        ) -> NativeHelperRefs {
+            NativeHelperRefs {
+                $($field: module.declare_func_in_func(helpers.$field, builder.func),)*
+            }
+        }
+    };
+}
+
+native_helpers! {
+    construct_project: helpers::wizzy_native_construct_project_struct as fn(_, _, _, _, _, _, _) -> _;
+    field: helpers::wizzy_native_field as fn(_, _, _, _, _, _) -> _;
+    list_push: helpers::wizzy_native_list_push as fn(_, _, _, _, _) -> _;
+    clone_object: helpers::wizzy_native_clone_object as fn(_, _, _) -> _;
+    list_read: helpers::wizzy_native_list_read as fn(_, _, _, _, _) -> _;
+    list_write: helpers::wizzy_native_list_write as fn(_, _, _, _) -> _;
+    list_new: helpers::wizzy_native_list_new as fn(_, _) -> _;
+    map_new: helpers::wizzy_native_map_new as fn(_, _) -> _;
+    map_read: helpers::wizzy_native_map_read as fn(_, _, _, _, _) -> _;
+    map_write: helpers::wizzy_native_map_write as fn(_, _, _, _, _) -> _;
+    is_variant: helpers::wizzy_native_is_variant as fn(_, _, _, _, _) -> _;
+    release: helpers::wizzy_native_release as fn(_, _) -> _;
+    closure: helpers::wizzy_native_closure as fn(_, _, _, _) -> _;
+    iter_len: helpers::wizzy_native_iter_len as fn(_, _, _) -> _;
+    iter_element: helpers::wizzy_native_iter_element as fn(_, _, _, _) -> _;
+    task_join: helpers::wizzy_native_task_join as fn(_, _, _) -> _;
+    block_construct: helpers::wizzy_native_block_construct as fn(_, _, _, _, _, _, _, _, _) -> _;
+    block_release: helpers::wizzy_native_block_release as fn(_);
+    stage_call: continuation::wizzy_native_stage_call as fn(_, _, _, _, _, _, _, _, _, _, _, _);
+    spawn: continuation::wizzy_native_spawn as fn(_, _, _, _) -> _;
 }
 
 /// A helper's import, whose signature is derived from the Rust function's own type.
-fn import<F: HelperAbi + Copy>(module: &mut JITModule, name: &str, _: F) -> Result<FuncId, String> {
+fn import<F: HelperAbi + Copy>(
+    module: &mut dyn Module,
+    name: &str,
+    _: F,
+) -> Result<FuncId, String> {
     let signature = F::signature(module);
     module
         .declare_function(name, Linkage::Import, &signature)
@@ -256,7 +162,7 @@ fn import<F: HelperAbi + Copy>(module: &mut JITModule, name: &str, _: F) -> Resu
 }
 
 trait HelperAbi {
-    fn signature(module: &JITModule) -> Signature;
+    fn signature(module: &dyn Module) -> Signature;
 }
 
 trait HelperArgument {
@@ -308,7 +214,7 @@ macro_rules! helper_abi {
         impl<$($argument: HelperArgument,)+ R: HelperReturn> HelperAbi
             for unsafe extern "C" fn($($argument),+) -> R
         {
-            fn signature(module: &JITModule) -> Signature {
+            fn signature(module: &dyn Module) -> Signature {
                 let pointer = module.target_config().pointer_type();
                 let mut signature = module.make_signature();
                 $(signature.params.push(AbiParam::new($argument::abi(pointer)));)+
@@ -330,7 +236,7 @@ helper_abi!(A, B, C, D, E, F, G, H, I);
 helper_abi!(A, B, C, D, E, F, G, H, I, J, K, L);
 
 pub(super) fn compile_body(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     helpers: &NativeHelpers,
     plan: &BodyCompile<'_>,
 ) -> Result<CompiledFunction, String> {
@@ -376,7 +282,7 @@ pub(super) fn compile_body(
 }
 
 /// State, fuel, allowance, each argument (value, and tag if tagged), callee window, exit record; returns the result and its tag with the fuel left above it.
-pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]) -> Signature {
+pub(super) fn direct_signature(module: &dyn Module, kinds: &[DirectParameterKind]) -> Signature {
     let pointer = module.target_config().pointer_type();
     let mut signature = Signature::new(isa::CallConv::Tail);
     signature.params.push(AbiParam::new(pointer));
@@ -443,7 +349,7 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
 }
 
 fn declare_field_paths(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     function: &mut Function,
     plan: &BodyCompile<'_>,
 ) -> Result<HashMap<u32, (GlobalValue, u32)>, String> {
@@ -497,7 +403,7 @@ fn declare_field_paths(
 
 fn emit_function(
     mut builder: FunctionBuilder<'_>,
-    module: &mut JITModule,
+    module: &mut dyn Module,
     helpers: &NativeHelpers,
     plan: &BodyCompile<'_>,
     analysis: BodyAnalysis,
@@ -775,37 +681,8 @@ fn entry_registers(
     )
 }
 
-fn declare_helper_refs(
-    module: &mut JITModule,
-    helpers: &NativeHelpers,
-    builder: &mut FunctionBuilder<'_>,
-) -> NativeHelperRefs {
-    NativeHelperRefs {
-        construct_project: module.declare_func_in_func(helpers.construct_project, builder.func),
-        field: module.declare_func_in_func(helpers.field, builder.func),
-        list_push: module.declare_func_in_func(helpers.list_push, builder.func),
-        clone_object: module.declare_func_in_func(helpers.clone_object, builder.func),
-        list_read: module.declare_func_in_func(helpers.list_read, builder.func),
-        list_write: module.declare_func_in_func(helpers.list_write, builder.func),
-        list_new: module.declare_func_in_func(helpers.list_new, builder.func),
-        map_new: module.declare_func_in_func(helpers.map_new, builder.func),
-        map_read: module.declare_func_in_func(helpers.map_read, builder.func),
-        map_write: module.declare_func_in_func(helpers.map_write, builder.func),
-        is_variant: module.declare_func_in_func(helpers.is_variant, builder.func),
-        release: module.declare_func_in_func(helpers.release, builder.func),
-        closure: module.declare_func_in_func(helpers.closure, builder.func),
-        iter_len: module.declare_func_in_func(helpers.iter_len, builder.func),
-        iter_element: module.declare_func_in_func(helpers.iter_element, builder.func),
-        task_join: module.declare_func_in_func(helpers.task_join, builder.func),
-        block_construct: module.declare_func_in_func(helpers.block_construct, builder.func),
-        block_release: module.declare_func_in_func(helpers.block_release, builder.func),
-        stage_call: module.declare_func_in_func(helpers.stage_call, builder.func),
-        spawn: module.declare_func_in_func(helpers.spawn, builder.func),
-    }
-}
-
 fn declare_direct_functions(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     direct_functions: &[Option<cranelift::module::FuncId>],
     builder: &mut FunctionBuilder<'_>,
 ) -> Vec<Option<FuncRef>> {

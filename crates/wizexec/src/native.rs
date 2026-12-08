@@ -1,5 +1,6 @@
 pub mod aggregates;
 pub mod continuation;
+pub mod facts;
 pub mod helpers;
 #[cfg(debug_assertions)]
 mod invariants;
@@ -298,10 +299,9 @@ pub enum NativeChunk {
     },
 }
 
-#[derive(Debug)]
-pub struct CompiledBody {
-    pub entry: NativeFn,
-    pub registers: u32,
+/// What the lowering decided about one body, beside its code.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BodyFacts {
     pub result: Option<ScalarType>,
     pub complete: bool,
     pub closure_complete: bool,
@@ -312,8 +312,15 @@ pub struct CompiledBody {
 }
 
 #[derive(Debug)]
+struct CompiledBody {
+    entry: NativeFn,
+    registers: u32,
+    facts: BodyFacts,
+}
+
+#[derive(Debug)]
 pub struct CompiledParts {
-    pub bodies: Vec<Option<CompiledBody>>,
+    pub bodies: Vec<Option<BodyFacts>>,
     pub hot_loop_complete: Vec<bool>,
     pub direct_bodies: Vec<bool>,
     pub closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
@@ -341,11 +348,19 @@ pub struct CompiledProgram {
 }
 
 impl CompiledProgram {
+    /// The program's compiled bodies, refused unless `entries` gives each body with facts an
+    /// entry and no other body one.
+    ///
     /// # Safety
     ///
-    /// Every `entry` in `parts.bodies` is finalized code with the exact `NativeFn` ABI, compiled
-    /// from `program`, which stays executable until `code` is dropped and is freed by that drop.
-    pub unsafe fn new(program: &Program, parts: CompiledParts, code: Box<dyn Any>) -> Self {
+    /// Every entry is finalized code with the exact `NativeFn` ABI, compiled from `program` with
+    /// these facts, which stays executable until `code` is dropped and is freed by that drop.
+    pub unsafe fn new(
+        program: &Program,
+        parts: CompiledParts,
+        entries: Vec<Option<NativeFn>>,
+        code: Box<dyn Any>,
+    ) -> Result<Self, String> {
         let CompiledParts {
             bodies,
             hot_loop_complete,
@@ -354,7 +369,32 @@ impl CompiledProgram {
             machine_stride,
             stack_reserve,
         } = parts;
-        Self {
+        if bodies.len() != program.bodies.len() || entries.len() != program.bodies.len() {
+            return Err(format!(
+                "{} bodies have {} facts and {} entries",
+                program.bodies.len(),
+                bodies.len(),
+                entries.len()
+            ));
+        }
+        let bodies = bodies
+            .into_iter()
+            .zip(entries)
+            .zip(&program.bodies)
+            .enumerate()
+            .map(|(index, ((facts, entry), body))| match (facts, entry) {
+                (Some(facts), Some(entry)) => Ok(Some(CompiledBody {
+                    entry,
+                    registers: body.registers,
+                    facts,
+                })),
+                (None, None) => Ok(None),
+                _ => Err(format!(
+                    "body {index} has facts without an entry or an entry without facts"
+                )),
+            })
+            .collect::<Result<_, String>>()?;
+        Ok(Self {
             bodies,
             identities: program
                 .bodies
@@ -379,7 +419,7 @@ impl CompiledProgram {
             closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
             _code: code,
-        }
+        })
     }
 
     pub fn belongs_to(&self, program: &Program) -> bool {
@@ -390,7 +430,7 @@ impl CompiledProgram {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
-            .is_some_and(|body| body.complete)
+            .is_some_and(|body| body.facts.complete)
     }
 
     /// Whether every loop of `body` compiled without a generic VM operation.
@@ -414,9 +454,10 @@ impl CompiledProgram {
             .get(body.0 as usize)
             .and_then(Option::as_ref)
             .is_some_and(|compiled| {
-                (compiled.closure_complete || compiled.complete)
-                    && compiled.captures.len() == captures.len()
+                (compiled.facts.closure_complete || compiled.facts.complete)
+                    && compiled.facts.captures.len() == captures.len()
                     && compiled
+                        .facts
                         .captures
                         .iter()
                         .copied()
@@ -446,7 +487,7 @@ impl CompiledProgram {
             }
             None => self.start_closure_state(body)?,
         };
-        let preloads = &self.compiled(body)?.capture_preloads;
+        let preloads = &self.compiled(body)?.facts.capture_preloads;
         for &(dst, capture) in preloads {
             state.write(dst, captures[capture]);
         }
@@ -472,8 +513,8 @@ impl CompiledProgram {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
-            .filter(|body| !body.closure_complete || pc >= body.capture_preloads.len())
-            .and_then(|body| body.entries.get(pc))
+            .filter(|body| !body.facts.closure_complete || pc >= body.facts.capture_preloads.len())
+            .and_then(|body| body.facts.entries.get(pc))
             .copied()
             .unwrap_or(false)
     }
@@ -482,7 +523,7 @@ impl CompiledProgram {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
-            .and_then(|body| body.guard_regions.get(pc).copied())
+            .and_then(|body| body.facts.guard_regions.get(pc).copied())
             .flatten()
     }
 
@@ -501,7 +542,7 @@ impl CompiledProgram {
 
     fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
         let compiled = self.compiled(body)?;
-        if !compiled.closure_complete && !compiled.complete {
+        if !compiled.facts.closure_complete && !compiled.facts.complete {
             return Err(format!("body {} has no native closure lowering", body.0));
         }
         Ok(self.fresh_state(body, compiled.registers))

@@ -303,6 +303,15 @@ macro_rules! define_op {
         pub enum Op {
             $($(#[$doc])* $name $(($($ty),*))?,)*
         }
+
+        impl Op {
+            /// The instruction's name in the table.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$name { .. } => stringify!($name),)*
+                }
+            }
+        }
     };
 }
 

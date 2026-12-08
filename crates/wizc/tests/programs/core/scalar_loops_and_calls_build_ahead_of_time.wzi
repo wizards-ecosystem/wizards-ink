@@ -1,0 +1,42 @@
+// run
+fn fibonacci(n: Int) -> Int {
+    if n < 2 {
+        return n
+    }
+    fibonacci(n - 1) + fibonacci(n - 2)
+}
+
+fn count_primes(limit: Int) -> Int {
+    var count = 0
+    for n in 2..limit {
+        var divisor = 2
+        var prime = true
+        while divisor * divisor <= n {
+            if n % divisor == 0 {
+                prime = false
+            }
+            divisor += 1
+        }
+        if prime {
+            count += 1
+        }
+    }
+    count
+}
+
+fn gcd(a: Int, b: Int) -> Int {
+    if b == 0 {
+        return a
+    }
+    gcd(b, a % b)
+}
+
+fn main() {
+    var total = fibonacci(20) + count_primes(1000)
+    for n in 1..200 {
+        total += gcd(n, 360)
+    }
+    if total == 0 {
+        return
+    }
+}

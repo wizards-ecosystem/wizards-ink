@@ -18,4 +18,8 @@ workspace = true
 [dependencies]
 wizexec.workspace = true
 wizir.workspace = true
-cranelift.workspace = true
+cranelift = { workspace = true, features = ["object"] }
+
+[dev-dependencies]
+wizc.workspace = true
+object = { version = "0.40", default-features = false, features = ["read"] }

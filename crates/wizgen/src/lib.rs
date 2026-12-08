@@ -8,28 +8,27 @@ mod guarded_returns;
 mod guards;
 #[cfg(debug_assertions)]
 mod invariants;
+mod object;
 mod preparation;
 mod regions;
 mod registers;
 mod sign;
 
+pub use object::object;
+
 use std::collections::HashMap;
 use std::mem;
+use std::ops::DerefMut;
 use std::rc::Rc;
 
 use cranelift::jit::{JITBuilder, JITModule};
 use cranelift::module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift::prelude::{AbiParam, Configurable, settings};
-use wizexec::native::helpers::{
-    clone_object, construct_block_at, construct_closure, construct_project_struct, is_variant,
-    iter_element, iter_len, list_new, list_push, list_read, list_write, map_new, map_read,
-    map_write, release_block, release_object, select_field_object, task_join,
-};
 use wizexec::native::tasks::ScalarClosurePlan;
 use wizexec::native::{
-    BORROWED_TAGS, CLEARED_TAGS, CompiledBody, CompiledParts, CompiledProgram, EXIT_COUNT,
-    EXIT_DST, EXIT_FUEL, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_TRAP,
-    EXIT_TRAP_BODY, EXIT_VALUE, HELPER_SUCCESS, NativeFn, NativeTrapKind, NativeValue, OWNED_TAGS,
+    BORROWED_TAGS, BodyFacts, CLEARED_TAGS, CompiledParts, CompiledProgram, EXIT_COUNT, EXIT_DST,
+    EXIT_FUEL, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_TRAP, EXIT_TRAP_BODY,
+    EXIT_VALUE, HELPER_SUCCESS, NativeFn, NativeTrapKind, NativeValue, OWNED_TAGS,
     SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL, SLOT_BORROWED, SLOT_FLOAT, SLOT_INT,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
     SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
@@ -40,7 +39,9 @@ use wizexec::native::{
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, Reg, ScalarType};
 
-use compile::{BodyCompile, NativeHelpers, compile_body, declare_helpers, direct_signature};
+use compile::{
+    BodyCompile, NativeHelpers, compile_body, declare_helpers, direct_signature, helper_symbols,
+};
 use eligibility::{
     DirectParameterAnalysis, DirectParameterKind, call_retains_linear_cleanup,
     direct_body_candidates, direct_parameter_analysis, native_capture_kinds,
@@ -52,42 +53,38 @@ use regions::{
 };
 use registers::native_regs;
 
-const STRUCT_PROJECT_HELPER: &str = "wizzy_native_construct_project_struct";
-const FIELD_HELPER: &str = "wizzy_native_field";
-const LIST_PUSH_HELPER: &str = "wizzy_native_list_push";
-const CLONE_HELPER: &str = "wizzy_native_clone_object";
-const LIST_READ_HELPER: &str = "wizzy_native_list_read";
-const LIST_WRITE_HELPER: &str = "wizzy_native_list_write";
-const LIST_NEW_HELPER: &str = "wizzy_native_list_new";
-const MAP_NEW_HELPER: &str = "wizzy_native_map_new";
-const MAP_READ_HELPER: &str = "wizzy_native_map_read";
-const MAP_WRITE_HELPER: &str = "wizzy_native_map_write";
-const IS_VARIANT_HELPER: &str = "wizzy_native_is_variant";
-const RELEASE_HELPER: &str = "wizzy_native_release";
-const CLOSURE_HELPER: &str = "wizzy_native_closure";
-const ITER_LEN_HELPER: &str = "wizzy_native_iter_len";
-const ITER_ELEMENT_HELPER: &str = "wizzy_native_iter_element";
-const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
-const BLOCK_CONSTRUCT_HELPER: &str = "wizzy_native_block_construct";
-const BLOCK_RELEASE_HELPER: &str = "wizzy_native_block_release";
-const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
-const SPAWN_HELPER: &str = "wizzy_native_spawn";
 /// Windows reports a bound 28 KiB below the usable stack, so this leaves 4 KiB of margin.
 const NATIVE_STACK_GUARD: usize = 32 * 1024;
-/// Measured at most 20 KiB in the Windows debug build (`helpers_called_at_the_stack_floor_fit_in_the_reserve`).
+/// Measured at most 20 KiB in the Windows debug build.
 const NATIVE_HELPER_HEADROOM: usize = 64 * 1024;
 const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
 /// A frame's return address, saved frame pointer and alignment beyond what Cranelift reports.
 const NATIVE_FRAME_SETUP: usize = 64;
 
+/// A JIT module that frees its code when dropped, from the moment it is made.
 struct JitCode(mem::ManuallyDrop<JITModule>);
 
 impl Drop for JitCode {
     fn drop(&mut self) {
-        // SAFETY: JIT-only. Every entry into this code lives in the one `CompiledProgram` that
-        // owns this value, which calls it only through a borrow of itself and drops this field
-        // last, so none runs now and none is called after this.
+        // SAFETY: JIT-only. Code is entered only after its module moves into a `CompiledProgram`,
+        // which calls it only through a borrow of itself and drops this field last; a module
+        // dropped before that, on a retry or an error, was never entered. So none runs now and
+        // none is called after this.
         unsafe { mem::ManuallyDrop::take(&mut self.0).free_memory() };
+    }
+}
+
+impl std::ops::Deref for JitCode {
+    type Target = JITModule;
+
+    fn deref(&self) -> &JITModule {
+        &self.0
+    }
+}
+
+impl DerefMut for JitCode {
+    fn deref_mut(&mut self) -> &mut JITModule {
+        &mut self.0
     }
 }
 
@@ -104,17 +101,31 @@ fn compile_at(program: &Program, optimized: bool) -> Result<CompiledProgram, Str
     program
         .validate_enum_variant_arities()
         .map_err(|error| error.to_string())?;
-    let mut excluded = vec![false; program.bodies.len()];
-    loop {
-        match compile_excluding(program, &excluded, optimized)? {
-            Ok(native) => return Ok(native),
-            Err(oversized) => {
-                for body in oversized {
-                    excluded[body] = true;
+    let (mut module, lowered) = lower_fitting(
+        program,
+        || Ok(JitCode(mem::ManuallyDrop::new(jit_module(optimized)?))),
+        false,
+    )?;
+    module
+        .finalize_definitions()
+        .map_err(|error| error.to_string())?;
+    let entries = lowered
+        .functions
+        .iter()
+        .map(|function| {
+            function.map(|function| {
+                // SAFETY: JIT-only. `compile_body` declared and emitted this finalized code with
+                // the exact `NativeFn` calling convention and signature.
+                unsafe {
+                    mem::transmute::<*const u8, NativeFn>(module.get_finalized_function(function))
                 }
-            }
-        }
-    }
+            })
+        })
+        .collect();
+    // SAFETY: JIT-only. Every entry was just taken from this module's finalized code, emitted
+    // from `program` with these facts; the module moves into the program, and only its drop
+    // frees it.
+    unsafe { CompiledProgram::new(program, lowered.parts, entries, Box::new(module)) }
 }
 
 pub fn require_native_hot_paths(
@@ -170,30 +181,70 @@ pub fn require_native_hot_paths(
     }
 }
 
-/// The compiled program, or the bodies whose direct-entry frames are too large to be direct.
-fn compile_excluding(
+/// The facts of a lowering and the function emitted for each body with native code.
+struct Lowered {
+    parts: CompiledParts,
+    functions: Vec<Option<FuncId>>,
+}
+
+/// The program lowered into a fresh module, again without a direct entry for each body whose
+/// direct frame came out too large; the owner of a module given up drops it. `standalone` lowers
+/// for an executable: every instruction must compile, and every body is entered at its first
+/// instruction.
+fn lower_fitting<O: DerefMut<Target: Module + Sized>>(
+    program: &Program,
+    new_module: impl Fn() -> Result<O, String>,
+    standalone: bool,
+) -> Result<(O, Lowered), String> {
+    let mut excluded = vec![false; program.bodies.len()];
+    loop {
+        let mut module = new_module()?;
+        match lower(&mut *module, program, &excluded, standalone)? {
+            Ok(lowered) => return Ok((module, lowered)),
+            Err(oversized) => {
+                for body in oversized {
+                    excluded[body] = true;
+                }
+            }
+        }
+    }
+}
+
+/// The lowering, or the bodies whose direct-entry frames are too large to be direct.
+fn lower(
+    module: &mut dyn Module,
     program: &Program,
     excluded: &[bool],
-    optimized: bool,
-) -> Result<Result<CompiledProgram, Vec<usize>>, String> {
-    let mut module = native_module(optimized)?;
-    let helpers = declare_helpers(&mut module)?;
+    standalone: bool,
+) -> Result<Result<Lowered, Vec<usize>>, String> {
+    let helpers = declare_helpers(module)?;
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
     let facts = analyze_program(program, excluded);
     let mut prepared = Vec::with_capacity(program.bodies.len());
     let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
+    let mut refusals = Vec::new();
     for (index, body) in program.bodies.iter().enumerate() {
         let kinds = body_kinds[index].clone();
-        let (hot_loop, plan) = prepare_body(program, index, body, kinds, &facts.direct_bodies)?;
+        let (hot_loop, plan) = prepare_body(
+            program,
+            index,
+            body,
+            kinds,
+            &facts.direct_bodies,
+            standalone.then_some(&mut refusals),
+        )?;
         hot_loop_complete.push(hot_loop);
         prepared.push(plan);
     }
-    let declared = declare_body_functions(&mut module, program, &prepared, &facts)?;
+    if !refusals.is_empty() {
+        return Err(object::refused(program, &refusals));
+    }
+    let declared = declare_body_functions(module, program, &prepared, &facts)?;
     let CompiledFrames {
         direct_frames,
         guard_regions,
-    } = compile_prepared_bodies(&mut module, &helpers, program, &facts, &prepared, &declared)?;
+    } = compile_prepared_bodies(module, &helpers, program, &facts, &prepared, &declared)?;
     let oversized: Vec<_> = direct_frames
         .iter()
         .enumerate()
@@ -206,32 +257,25 @@ fn compile_excluding(
     let stack_reserve = NATIVE_STACK_GUARD
         + NATIVE_HELPER_HEADROOM
         + direct_frames.iter().copied().max().unwrap_or(0);
-    module
-        .finalize_definitions()
-        .map_err(|error| error.to_string())?;
-
-    let bodies: Vec<Option<CompiledBody>> = prepared
+    let bodies = prepared
         .into_iter()
-        .zip(declared.functions)
         .zip(&program.bodies)
         .zip(guard_regions)
-        .map(|(((prepared, function), body), guard_regions)| {
-            prepared.map(|prepared| finished_body(&module, prepared, function, body, guard_regions))
+        .map(|((prepared, body), guard_regions)| {
+            prepared.map(|prepared| body_facts(prepared, body, guard_regions))
         })
         .collect();
-    let parts = CompiledParts {
-        bodies,
-        hot_loop_complete,
-        direct_bodies: facts.direct_bodies,
-        closure_plans,
-        machine_stride: declared.machine_stride,
-        stack_reserve,
-    };
-    let code = Box::new(JitCode(mem::ManuallyDrop::new(module)));
-    // SAFETY: JIT-only. Every entry came from `finished_body`, which took it from this module's
-    // finalized code, emitted with the exact `NativeFn` ABI; the module moves into `code`, and
-    // only `code`'s drop frees it.
-    Ok(Ok(unsafe { CompiledProgram::new(program, parts, code) }))
+    Ok(Ok(Lowered {
+        parts: CompiledParts {
+            bodies,
+            hot_loop_complete,
+            direct_bodies: facts.direct_bodies,
+            closure_plans,
+            machine_stride: declared.machine_stride,
+            stack_reserve,
+        },
+        functions: declared.functions,
+    }))
 }
 
 struct PreparedBody {
@@ -268,28 +312,14 @@ struct EntryDemands {
     after_captures: bool,
 }
 
-fn native_module(optimized: bool) -> Result<JITModule, String> {
-    let mut jit = JITBuilder::with_isa(native_isa(optimized)?, default_libcall_names());
-    jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
-    jit.symbol(FIELD_HELPER, select_field_object as *const u8);
-    jit.symbol(LIST_PUSH_HELPER, list_push as *const u8);
-    jit.symbol(CLONE_HELPER, clone_object as *const u8);
-    jit.symbol(LIST_READ_HELPER, list_read as *const u8);
-    jit.symbol(LIST_WRITE_HELPER, list_write as *const u8);
-    jit.symbol(LIST_NEW_HELPER, list_new as *const u8);
-    jit.symbol(MAP_NEW_HELPER, map_new as *const u8);
-    jit.symbol(MAP_READ_HELPER, map_read as *const u8);
-    jit.symbol(MAP_WRITE_HELPER, map_write as *const u8);
-    jit.symbol(IS_VARIANT_HELPER, is_variant as *const u8);
-    jit.symbol(RELEASE_HELPER, release_object as *const u8);
-    jit.symbol(CLOSURE_HELPER, construct_closure as *const u8);
-    jit.symbol(ITER_LEN_HELPER, iter_len as *const u8);
-    jit.symbol(ITER_ELEMENT_HELPER, iter_element as *const u8);
-    jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
-    jit.symbol(BLOCK_CONSTRUCT_HELPER, construct_block_at as *const u8);
-    jit.symbol(BLOCK_RELEASE_HELPER, release_block as *const u8);
-    jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
-    jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
+fn jit_module(optimized: bool) -> Result<JITModule, String> {
+    let isa = cranelift::native::builder()?
+        .finish(settings::Flags::new(isa_flags(optimized, false)?))
+        .map_err(|error| error.to_string())?;
+    let mut jit = JITBuilder::with_isa(isa, default_libcall_names());
+    for (name, address) in helper_symbols() {
+        jit.symbol(name, address);
+    }
     Ok(JITModule::new(jit))
 }
 
@@ -332,7 +362,9 @@ fn prepare_body(
     body: &Body,
     kinds: Vec<Option<ScalarType>>,
     direct_bodies: &[bool],
+    mut refusals: Option<&mut Vec<object::Refusal>>,
 ) -> Result<(bool, Option<PreparedBody>), String> {
+    let standalone = refusals.is_some();
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
@@ -348,6 +380,11 @@ fn prepare_body(
         );
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
+        if !native[pc]
+            && let Some(refusals) = refusals.as_deref_mut()
+        {
+            object::refuse(refusals, program, index, pc, classes);
+        }
     });
     let hot_loop_complete = cyclic_instructions(body)
         .iter()
@@ -383,7 +420,7 @@ fn prepare_body(
         &retained_linear_calls,
         capture_preloads.as_deref(),
         &EntryDemands {
-            at_start: complete || closure_complete || direct_bodies[index],
+            at_start: standalone || complete || closure_complete || direct_bodies[index],
             after_captures: closure_complete,
         },
     )?;
@@ -406,7 +443,7 @@ fn prepare_body(
 }
 
 fn declare_body_functions(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     program: &Program,
     prepared: &[Option<PreparedBody>],
     facts: &ProgramFacts,
@@ -464,7 +501,7 @@ fn declare_body_functions(
 }
 
 fn compile_prepared_bodies(
-    module: &mut JITModule,
+    module: &mut dyn Module,
     helpers: &NativeHelpers,
     program: &Program,
     facts: &ProgramFacts,
@@ -528,25 +565,8 @@ fn compile_prepared_bodies(
     })
 }
 
-fn finished_body(
-    module: &JITModule,
-    prepared: PreparedBody,
-    function: Option<FuncId>,
-    body: &Body,
-    guard_regions: Vec<Option<u32>>,
-) -> CompiledBody {
-    CompiledBody {
-        // SAFETY: JIT-only. `compile_body` declared and
-        // emitted this finalized code with the exact
-        // `NativeFn` calling convention and signature. The
-        // module owns the executable allocation until the
-        // program drops and frees it.
-        entry: unsafe {
-            mem::transmute::<*const u8, NativeFn>(
-                module.get_finalized_function(function.expect("compiled body has a function")),
-            )
-        },
-        registers: body.registers,
+fn body_facts(prepared: PreparedBody, body: &Body, guard_regions: Vec<Option<u32>>) -> BodyFacts {
+    BodyFacts {
         result: result_kind(body, &prepared.kinds),
         complete: prepared.complete,
         closure_complete: prepared.closure_complete,
@@ -557,13 +577,14 @@ fn finished_body(
     }
 }
 
-fn native_isa(optimized: bool) -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
+/// Code generation flags shared by both outputs; `pic` for code a linker places.
+fn isa_flags(optimized: bool, pic: bool) -> Result<settings::Builder, String> {
     let mut flags = settings::builder();
     flags
         .set("use_colocated_libcalls", "false")
         .map_err(|error| error.to_string())?;
     flags
-        .set("is_pic", "false")
+        .set("is_pic", if pic { "true" } else { "false" })
         .map_err(|error| error.to_string())?;
     let (opt_level, regalloc) = if optimized {
         ("speed", "backtracking")
@@ -593,10 +614,7 @@ fn native_isa(optimized: bool) -> Result<cranelift::codegen::isa::OwnedTargetIsa
             .set("regalloc_checker", "true")
             .map_err(|error| error.to_string())?;
     }
-    cranelift::native::builder()
-        .map_err(ToString::to_string)?
-        .finish(settings::Flags::new(flags))
-        .map_err(|error| error.to_string())
+    Ok(flags)
 }
 
 fn body_closure_plans<'program>(

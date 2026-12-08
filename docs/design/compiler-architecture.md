@@ -147,6 +147,26 @@ from the benchmark and allocation runners that link the library. The tree walker
 test-only reference, in-process, until the independent Core references cover what it
 checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
+The object an executable is linked from is built: `wizgen::object(program, launch)` takes a
+verified mono program and the launch record's bytes and returns a relocatable object for the
+host's architecture and object format at ADR-0230's CPU baseline, position-independent, the same
+bytes for the same input. It runs the hot-region tier's lowering with every body entered at its
+first instruction, and refuses the program, naming each body and instruction class, when any
+instruction has no native lowering. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
+they call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
+the JIT resolves to addresses. The object defines the executable's C `main`, which makes one
+call, `return wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch);` (C ABI,
+`int` result), into the runtime archive; the archive defines no `main` and names none of the data
+symbols, so its crate also links into test binaries. The data symbols are global and read-only,
+8-aligned, with lengths and counts `u64` little-endian, for 64-bit targets only:
+
+- `wizzy_entries`: the body count `N`; `N` pointer words, body `i`'s resumable entry (the `NativeFn`
+  ABI) or zero for a body without native code; the length of the facts and the facts, which
+  `wizexec::native::facts::decode` reads into the `CompiledParts` that `CompiledProgram::new` takes
+  with those entries.
+- `wizzy_image`: the length, then the program's WIR-M image as `wizir::image::encode` writes it.
+- `wizzy_launch`: the length, then the launch record's bytes as given.
+
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines
 ([ADR-0224](../decisions/0224-a-core-machine-is-the-oracle-the-engines-are-checked-against.md)).

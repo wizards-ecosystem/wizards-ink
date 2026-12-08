@@ -232,7 +232,11 @@ impl CompiledProgram {
         let Some(kind) = ScalarType::from_tag(i64::from(exit.tag)) else {
             return Ok(Some(NativeChunk::VmFallback));
         };
-        if compiled.result.is_some_and(|expected| expected != kind) {
+        if compiled
+            .facts
+            .result
+            .is_some_and(|expected| expected != kind)
+        {
             return Err(format!(
                 "body {} returned a different native scalar kind",
                 active.0
@@ -568,7 +572,13 @@ impl NativeState {
     clippy::missing_safety_doc,
     reason = "the helper ABI: compiled code is the only caller, passing what the SAFETY comments rely on"
 )]
-pub unsafe extern "C" fn start_task(state: *mut NativeState, dst: u32, src: u32, pc: u32) -> i32 {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_spawn(
+    state: *mut NativeState,
+    dst: u32,
+    src: u32,
+    pc: u32,
+) -> i32 {
     // SAFETY: the native entry ABI passes an exclusive pointer to its live
     // state and suspends that borrow for the complete helper call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -582,7 +592,8 @@ pub unsafe extern "C" fn start_task(state: *mut NativeState, dst: u32, src: u32,
     clippy::missing_safety_doc,
     reason = "the helper ABI: compiled code is the only caller, passing what the SAFETY comments rely on"
 )]
-pub unsafe extern "C" fn stage_call(
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_stage_call(
     state: *mut NativeState,
     caller_window: *const i64,
     caller_body: u32,

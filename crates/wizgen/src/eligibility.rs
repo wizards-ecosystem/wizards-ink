@@ -197,6 +197,26 @@ pub(super) fn selected_field(program: &Program, path: u32) -> Option<u32> {
     }
 }
 
+/// What refuses the instruction at `pc` whatever its kind: the values it holds or touches.
+pub(super) fn value_refusal(
+    pc: usize,
+    body: &Body,
+    program: &Program,
+    classes: &[OwnershipClass],
+) -> Option<&'static str> {
+    if body.holds_channels {
+        Some("a body whose bindings hold a channel")
+    } else if body.result_ownership[pc].is_linear()
+        || native_regs(body.code[pc], program)
+            .into_iter()
+            .any(|reg| classes[reg as usize].is_linear())
+    {
+        Some("a linear or resource value")
+    } else {
+        None
+    }
+}
+
 pub(super) fn op_is_native(
     pc: usize,
     body: &Body,
@@ -207,13 +227,7 @@ pub(super) fn op_is_native(
     classes: &[OwnershipClass],
 ) -> bool {
     let op = body.code[pc];
-    if body.holds_channels || body.result_ownership[pc].is_linear() {
-        return false;
-    }
-    if native_regs(op, program)
-        .into_iter()
-        .any(|reg| classes[reg as usize].is_linear())
-    {
+    if value_refusal(pc, body, program, classes).is_some() {
         return false;
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
