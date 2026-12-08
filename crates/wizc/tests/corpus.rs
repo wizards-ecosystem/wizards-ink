@@ -1020,14 +1020,14 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         Ok(mono) => {
             let observed = observe(built, case, Engine::Compiled(&mono));
             failures.extend(looked_inside("mono image", resources));
-            // Instances build dictionaries erased code passed on: what the program shows must match.
+            // The erased run builds dictionaries that instances do without, so the mono run never
+            // allocates more; it shows what the VM run shows and its counters balance.
             if (&observed.stdout, &observed.stderr, observed.exit)
                 != (&vm.stdout, &vm.stderr, vm.exit)
+                || observed.counted.allocations > vm.counted.allocations
             {
                 failures.push(format!(
-                    "mono image diverged
-  vm:   {vm:?}
-  mono: {observed:?}"
+                    "mono image diverged\n  vm:   {vm:?}\n  mono: {observed:?}"
                 ));
             }
             if observed.counted.allocations != observed.counted.logical_frees {

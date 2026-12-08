@@ -51,6 +51,29 @@ impl Compiler<'_> {
         scalar_type(&self.close(ty))
     }
 
+    /// How many dictionaries the checker counts first among a closure's captures that an instance
+    /// leaves out: every bound of the function it is in, which the instance meets by its types.
+    pub(super) fn dictionary_captures(&self) -> u32 {
+        match (&self.instancing.theta, self.frame().lexical_fn) {
+            (Some(_), Some(function)) => {
+                self.checked.world.fn_info(function).witnesses.len() as u32
+            }
+            _ => 0,
+        }
+    }
+
+    /// Whether the call at `expr` passes dictionaries: a builtin's always, and a function's except
+    /// to an instance, which meets its bounds by its types.
+    pub(super) fn passes_dictionaries(&self, expr: ExprId) -> bool {
+        let (Some(mono), Some(unit)) = (&self.mono, self.instancing.unit) else {
+            return true;
+        };
+        mono.discovery
+            .targets
+            .get(&(unit, expr))
+            .is_none_or(|targets| mono.discovery.instances.get(targets[0]).args.is_none())
+    }
+
     pub(super) fn rep_of(&self, ty: &Ty) -> Rep {
         rep_of(&self.close(ty))
     }
@@ -145,6 +168,9 @@ impl Compiler<'_> {
     /// The dictionaries a call at `expr` passes, written as the checker recorded them; inside an
     /// instance its own bounds are its evidence, so every step names a conformance.
     pub(super) fn dictionary_steps(&self, expr: ExprId) -> Option<Vec<Evidence>> {
+        if !self.passes_dictionaries(expr) {
+            return None;
+        }
         let steps = self.frame_tables().dictionaries.get(&expr)?;
         let own = match (&self.mono, self.instancing.unit) {
             (Some(mono), Some(Unit::Function(id))) if self.instancing.theta.is_some() => {
@@ -162,25 +188,27 @@ impl Compiler<'_> {
     pub(super) fn requirement_target(&mut self, expr: ExprId) -> Option<(FnId, Vec<Evidence>)> {
         self.instancing.theta.as_ref()?;
         let target = self.targets_at(expr)?[0];
-        let evidence = Rc::clone(
-            &self
-                .mono
-                .as_ref()
-                .expect("a target comes from discovery")
-                .discovery
-                .instances
-                .get(target)
-                .evidence,
-        );
-        let function = self.instance_function(target);
-        Some((
-            function,
-            evidence
+        let steps = if self.passes_dictionaries(expr) {
+            // An erased implementation takes its conformance's own bounds' dictionaries.
+            let crate::check::CallTarget::Requirement { bound, .. } =
+                self.frame_tables().call_resolutions[&expr].target
+            else {
+                unreachable!("a requirement target is a requirement call")
+            };
+            let (Some(mono), Some(Unit::Function(id))) = (&self.mono, self.instancing.unit) else {
+                unreachable!("a requirement call in an instance is in its function's unit")
+            };
+            let own = &mono.discovery.instances.get(id).evidence;
+            let tree = crate::mono::trees(&self.checked.world, own)[bound as usize];
+            tree[1..]
                 .iter()
                 .copied()
                 .map(Evidence::Conformance)
-                .collect(),
-        ))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Some((self.instance_function(target), steps))
     }
 
     /// The instance a resource's `close` became, or the function itself in an erased program.

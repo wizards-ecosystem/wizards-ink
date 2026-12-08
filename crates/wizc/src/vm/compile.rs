@@ -206,7 +206,8 @@ impl<'checked> Compiler<'checked> {
         self.frames.last_mut().expect("a body is being compiled")
     }
 
-    /// A spawned body's linear captures live in the slots they moved into.
+    /// A spawned body's linear captures live in the slots they moved into; an instance's closure
+    /// has no dictionaries, which the checker counts as its first captures.
     fn capture_root(&self, index: u32) -> Root {
         let frame = self.frame();
         match frame
@@ -215,7 +216,7 @@ impl<'checked> Compiler<'checked> {
             .find(|(capture, _)| *capture == index)
         {
             Some((_, slot)) => Root::Local(*slot),
-            None => Root::Capture(index),
+            None => Root::Capture(index - self.dictionary_captures()),
         }
     }
 

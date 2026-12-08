@@ -40,7 +40,7 @@ task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits
 | `backend_differential` | The generator's choices, one byte a draw and 0 once the input ends, limited to 4,096 bytes | 8 | 16 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,747 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
-| `wirm_image` | The bytes of one image, limited to 1 MiB | 16 | 535,310 |
+| `wirm_image` | The bytes of one image, limited to 1 MiB | 16 | 540,398 |
 | `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
 | `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
 | `engine_parties` | The rich generator's choices, read the same way, limited to 4,096 bytes | 7 | 14 |

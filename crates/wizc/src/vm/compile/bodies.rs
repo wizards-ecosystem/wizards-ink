@@ -294,6 +294,12 @@ impl Compiler<'_> {
         let (module, body, span) = (info.module, info.body, info.span);
         let params = info.params.len() as u32;
         let bounds = &info.bounds;
+        // An instance meets its bounds by its types and takes no dictionaries.
+        let dictionaries = if self.instancing.theta.is_none() {
+            info.witnesses.len()
+        } else {
+            0
+        };
         BodyPlan {
             module,
             body,
@@ -306,16 +312,19 @@ impl Compiler<'_> {
                     mode: param_mode(param.inout, param.read),
                     ownership: self.ownership_class(module, &param.ty, bounds),
                 })
-                .chain(info.witnesses.iter().map(|_| ParamDecl {
-                    mode: ParamMode::ByValue,
-                    ownership: OwnershipClass::Counted,
-                }))
+                .chain(std::iter::repeat_n(
+                    ParamDecl {
+                        mode: ParamMode::ByValue,
+                        ownership: OwnershipClass::Counted,
+                    },
+                    dictionaries,
+                ))
                 .collect(),
             param_reps: info
                 .params
                 .iter()
                 .map(|param| self.rep_of(&param.ty))
-                .chain(info.witnesses.iter().map(|_| Rep::Any))
+                .chain(std::iter::repeat_n(Rep::Any, dictionaries))
                 .collect(),
             dictionaries: Some(params),
             lexical_fn: Some(fn_id),
@@ -563,7 +572,10 @@ impl Compiler<'_> {
             self.emit_planned(
                 Op::Load(
                     slot,
-                    Operand::new(Root::Capture(capture), OperandMode::Move),
+                    Operand::new(
+                        Root::Capture(capture - self.dictionary_captures()),
+                        OperandMode::Move,
+                    ),
                 ),
                 at,
                 plan,
@@ -587,8 +599,23 @@ impl Compiler<'_> {
         } = plan;
         let info = self.tables(module).bodies.get(&info_key);
         let slots = info.map_or(0, |info| info.slots);
+        // An instance's dictionary slots, after its parameters, are never written.
+        let dictionary_slots = match lexical_fn {
+            Some(function) if closure.is_none() && self.instancing.theta.is_some() => {
+                let info = self.checked.world.fn_info(function);
+                let first = info.params.len() as u32;
+                first..first + info.witnesses.len() as u32
+            }
+            _ => 0..0,
+        };
         let mut cells: Vec<u32> = info
-            .map(|info| info.cells.iter().copied().collect())
+            .map(|info| {
+                info.cells
+                    .iter()
+                    .copied()
+                    .filter(|slot| !dictionary_slots.contains(slot))
+                    .collect()
+            })
             .unwrap_or_default();
         cells.sort_unstable();
         let frame = self.frames.pop().expect("frame");

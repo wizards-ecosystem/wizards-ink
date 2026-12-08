@@ -376,21 +376,26 @@ impl Compiler<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let roots: Vec<Root> = info
+        // Each capture with the checker's index, which its cell and move facts are keyed by.
+        let roots: Vec<(usize, Root)> = info
             .map(|closure| closure.captures.clone())
             .unwrap_or_default()
             .iter()
-            .map(|source| match *source {
-                CaptureSource::Local(slot) => Root::Local(slot),
-                CaptureSource::Capture(outer) => self.capture_root(outer),
+            .enumerate()
+            .skip(self.dictionary_captures() as usize)
+            .map(|(index, source)| {
+                let root = match *source {
+                    CaptureSource::Local(slot) => Root::Local(slot),
+                    CaptureSource::Capture(outer) => self.capture_root(outer),
+                };
+                (index, root)
             })
             .collect();
         let declarations = roots
             .iter()
-            .enumerate()
-            .map(|(index, root)| {
+            .map(|&(index, root)| {
                 let frame = self.frame();
-                let (ownership, rep) = match *root {
+                let (ownership, rep) = match root {
                     Root::Local(slot) => (
                         frame.slot_ownership[slot as usize],
                         frame.slot_reps[slot as usize],
@@ -414,7 +419,6 @@ impl Compiler<'_> {
         self.program.bodies[body.0 as usize].captures = declarations;
         let sources: Vec<CaptureSrc> = roots
             .into_iter()
-            .enumerate()
             .map(|(index, root)| {
                 // A non-escaping closure shares the frame's cell; an escaping one copies, boxed if it mutates.
                 let boxed = capture_cells.contains(&(index as u32));
