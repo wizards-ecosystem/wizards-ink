@@ -241,7 +241,7 @@ The closing question decides: **If Wizzy never ships this, does its reason to ex
 materially weaken?** A "no" is a refusal. A "yes" still needs an accepted program.
 
 **The gate runs both ways.** A new construct names what it removes, or says why nothing can go. At
-each weekly sitting, shipped constructs answer the same closing question, starting with those no
+each milestone, shipped constructs answer the same closing question, starting with those no
 accepted program uses; a "no" opens a removal record
 ([ADR-0183](decisions/0183-the-subtraction-gate-runs-both-ways-and-the-thesis-can-lose.md)).
 
