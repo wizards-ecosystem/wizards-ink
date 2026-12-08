@@ -9,6 +9,9 @@ import tree.NodeId
 import tree.NodeKind
 import view
 import view.Syntax
+import wirm
+import wirm.Align
+import wirm.FmtKind
 
 struct Lowering {
     s: Syntax
@@ -271,96 +274,101 @@ fn format_spec(l: inout Lowering, at: NodeId) {
         Some(token) => token
         None => return
     }
-    let written = text_of(l, token).chars()
-    var next = 1
+    let written = text_of(l, token)
+    if let Err(message) = read_spec(written.slice(1..written.len())) {
+        complain_at(&l, "bad-format-spec", token, message)
+    }
+}
+
+/// A format spec written after a hole's `:`, `[align][+][0][width][,][.precision][type]`, as the
+/// image holds it, or why it is not one.
+pub fn read_spec(text: String) -> Result<wirm.Spec, String> {
+    let written = text.chars()
+    var next = 0
     let peek =
         fn(offset: Int) -> String {
             if offset < written.len() { written[offset] } else { "" }
         }
-    if peek(next) == "<" || peek(next) == ">" || peek(next) == "^" {
+    let align = match peek(next) {
+        "<" => Some(AlignLeft)
+        ">" => Some(AlignRight)
+        "^" => Some(AlignCenter)
+        _ => None
+    }
+    if align.is_some() {
         next += 1
     }
-    if peek(next) == "+" {
+    let plus = peek(next) == "+"
+    if plus {
         next += 1
     }
-    var zero = false
-    if peek(next) == "0" {
-        zero = true
+    let zero = peek(next) == "0"
+    if zero {
         next += 1
     }
-    var width = List<String>()
+    var digits = List<String>()
     while is_decimal(peek(next)) {
-        width.push(peek(next))
+        digits.push(peek(next))
         next += 1
     }
-    let problem = if width.len() > 0 {
-        count_problem(width.join(""), "width")
+    var width: Int? = None
+    if digits.len() > 0 {
+        width = Some(try count(digits.join(""), "width"))
     } else if zero {
-        Some("`0` must be followed by a width, e.g. `{{n:08}}`")
-    } else {
-        None
+        return Err("`0` must be followed by a width, e.g. `{{n:08}}`")
     }
-    if let Some(message) = problem {
-        complain_at(&l, "bad-format-spec", token, message)
-        return
-    }
-    if peek(next) == "," {
+    let comma = peek(next) == ","
+    if comma {
         next += 1
     }
+    var precision: Int? = None
     if peek(next) == "." {
         next += 1
-        var precision = List<String>()
+        var places = List<String>()
         while is_decimal(peek(next)) {
-            precision.push(peek(next))
+            places.push(peek(next))
             next += 1
         }
-        let problem = if precision.len() == 0 {
-            Some("`.` must be followed by a precision, e.g. `{{price:.2}}`")
-        } else {
-            count_problem(precision.join(""), "precision")
+        if places.len() == 0 {
+            return Err("`.` must be followed by a precision, e.g. `{{price:.2}}`")
         }
-        if let Some(message) = problem {
-            complain_at(&l, "bad-format-spec", token, message)
-            return
-        }
+        precision = Some(try count(places.join(""), "precision"))
     }
-    let kind = peek(next)
-    if kind == "" {
-        return
-    }
-    if !["x", "X", "b", "e", "%"].contains(kind) {
-        let message =
-            "`{kind}` is not part of a format spec: the grammar is [align][sign][0][width][,][.prec][type]"
-        complain_at(&l, "bad-format-spec", token, message)
-        return
+    let kind = match peek(next) {
+        "" => return Ok(wirm.Spec(align, plus, zero, width, comma, precision, kind: None))
+        "x" => HexLower
+        "X" => HexUpper
+        "b" => Binary
+        "e" => Scientific
+        "%" => FmtKind.Percent
+        other =>
+            return Err(
+                "`{other}` is not part of a format spec: the grammar is [align][sign][0][width][,][.prec][type]",
+            )
     }
     let rest = peek(next + 1)
     if rest != "" {
-        complain_at(
-            &l,
-            "bad-format-spec",
-            token,
-            "unexpected `{rest}` after the format type letter",
-        )
+        return Err("unexpected `{rest}` after the format type letter")
     }
+    Ok(wirm.Spec(align, plus, zero, width, comma, precision, kind: Some(kind)))
 }
 
-fn count_problem(digits: String, what: String) -> String? {
+fn count(digits: String, what: String) -> Result<Int, String> {
     var trimmed = digits
     while trimmed.len() > 1 && trimmed.slice(0..1) == "0" {
         trimmed = trimmed.slice(1..trimmed.len())
     }
     if trimmed.len() > 10 || trimmed.len() == 10 && trimmed > "4294967295" {
-        return Some("{what} is too large")
+        return Err("{what} is too large")
     }
     var value = 0
     for digit in trimmed.encode_utf8() {
         value = value * 10 + (Int(digit) - 0x30)
     }
     if value > 65535 {
-        return Some("{what} exceeds the maximum of 65535")
+        return Err("{what} exceeds the maximum of 65535")
     }
-    None
+    Ok(value)
 }
 
 fn is_decimal(text: String) -> Bool {

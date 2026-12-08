@@ -5,6 +5,7 @@
 // anywhere would need.
 
 import declare.Unit
+import entail
 import holds
 import holds.Holds
 import lower_calls
@@ -13,7 +14,7 @@ import lower_exprs
 import lower_loops
 import lower_patterns
 import lower_places
-import outline.ItemKind
+import lower_world
 import traits
 import tree.NodeId
 import tree.NodeKind
@@ -32,7 +33,6 @@ import wirm.Ownership
 import wirm.Register
 import wirm.Rep
 import world
-import world.Closer
 import world.Passing
 import world.Trait
 import world.World
@@ -71,11 +71,12 @@ pub struct Lowering {
     world: World
     held: Holds
     solved: traits.Solved
+    /// The derived traits and the conformances by head, which a requirement's call reaches its
+    /// implementation through.
+    known: entail.Known
     units: List<Unit>
     typed_functions: Map<Int, typed.Body>
     typed_tests: Map<Int, typed.Body>
-    /// Each function's item among its module's items, by function.
-    items: Map<Int, Int>
     b: wirm.Body
     typed: typed.Body
     s: Syntax
@@ -97,17 +98,18 @@ pub struct Lowering {
     missing: String?
 }
 
-/// The program a checked one lowers to, from `main`, every test and each resource's `close`, or the
-/// first construct the lowering does not handle yet. `found` is the world the bodies were typed in.
+/// The bodies of `program`, whose world tables and roots `lower_world` has filled, lowered from
+/// those roots, or the first construct the lowering does not handle yet. `found` is the world the
+/// bodies were typed in.
 pub fn lower(
+    program: wirm.Program,
     found: World,
     held: Holds,
     solved: traits.Solved,
     units: List<Unit>,
     checked: List<typed.Body>,
-    table: wirm.Instructions,
 ) -> Result<wirm.Program, String> {
-    let first = units.get(0) ?? return Ok(wirm.new(table))
+    let first = units.get(0) ?? return Ok(program)
     var typed_functions = Map<Int, typed.Body>()
     var typed_tests = Map<Int, typed.Body>()
     for body in checked {
@@ -122,15 +124,16 @@ pub fn lower(
         }
     }
     let empty = typed.empty(OfTest(0), found.hosts, 0, NodeId(index: -1))
+    let table = program.table
     var l = Lowering(
-        program: wirm.new(table),
+        program,
         world: found,
         held,
         solved,
+        known: entail.known(found, solved),
         units,
         typed_functions,
         typed_tests,
-        items: items(found, units),
         b: wirm.body(table, "", -1, wirm.Span(start: 0, end: 0), [], 0),
         typed: empty,
         s: first.syntax,
@@ -146,7 +149,6 @@ pub fn lower(
         loops: [],
         missing: None,
     )
-    roots(&l)
     while l.missing.is_none() {
         let id = wirm.next(&l.program) ?? break
         lower_body(&l, id)
@@ -157,51 +159,6 @@ pub fn lower(
     }
 }
 
-/// Each function's item among its module's items, by function: the item whose block is its body.
-fn items(found: World, units: List<Unit>) -> Map<Int, Int> {
-    var by_block = Map<(Int, Int), Int>()
-    for index in 0..units.len() {
-        let unit = units[index]
-        let listed = unit.outline.items
-        for item in 0..listed.nodes.len() {
-            if listed.kinds[item] == FnDecl || listed.kinds[item] == MemberDecl {
-                if let Some(block) = view.child(unit.syntax, listed.nodes[item], Block) {
-                    by_block[(found.hosts + index, block.index)] = item
-                }
-            }
-        }
-    }
-    var found_items = Map<Int, Int>()
-    for at in 0..found.fns.len() {
-        if let Some(block) = found.fns[at].body {
-            if let Some(item) = by_block[(found.fns[at].module, block.index)] {
-                found_items[at] = item
-            }
-        }
-    }
-    found_items
-}
-
-/// What a host enters by id, as image format 7 has it: `main`, every test, and each resource's
-/// `close`; a generic resource's `close` is requested per instance by the cleanup that runs it.
-fn roots(l: inout Lowering) {
-    if let Some(entry) = l.world.main {
-        let function = function_id(&l, entry.function, [])
-        l.program.main = Some(wirm.Main(function, abi: entry.abi))
-    }
-    for index in 0..l.world.tests.len() {
-        let _ = wirm.test_body(&l.program, index)
-    }
-    for at in 0..l.world.defs.len() {
-        let def = l.world.defs[at]
-        if let Some(ClosedBy(close)) = def.close {
-            if def.generics.names.len() == 0 {
-                let _ = function_id(&l, close, [])
-            }
-        }
-    }
-}
-
 fn lower_body(l: inout Lowering, id: wirm.BodyId) {
     let request = l.program.requests[id.index]
     match request.definition {
@@ -209,7 +166,7 @@ fn lower_body(l: inout Lowering, id: wirm.BodyId) {
         TestDef(index) => test_body(&l, id, index)
         ConstantDef(_) => not_yet(&l, "a constant's body")
         ClosureDef(_, _) => not_yet(&l, "a closure's body")
-        DefaultDef(_, _) => not_yet(&l, "a parameter default's body")
+        DefaultDef(index, param) => default_body(&l, id, index, param, request.types)
     }
 }
 
@@ -253,6 +210,36 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, types: List<Typ
     if l.missing.is_none() {
         wirm.complete(&l.program, id, l.b)
     }
+}
+
+/// A parameter's default: its own body in its function's module, typed with the function and
+/// lowered at the instance that asked for it, which `Return`s the value.
+fn default_body(
+    l: inout Lowering,
+    id: wirm.BodyId,
+    index: Int,
+    param: Int,
+    types: List<TypeId>,
+) {
+    let f = l.world.fns[index]
+    let t =
+        l.typed_functions[index]
+            ?? return not_yet(&l, "`{f.name}`, a body no check typed")
+    let written = f.defaults.get(param) ?? None
+    let node = written ?? return not_yet(&l, "a default `{f.name}` does not have")
+    begin(&l, t, f.module, types, f.generics.bounds)
+    let at = span(l, node)
+    l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
+    l.b.result = rep(&l, f.signature.params[param].ty)
+    let result = l.b.temp()
+    schedule(&l, node, Into(result))
+    run(&l)
+    if l.missing.is_some() {
+        return
+    }
+    let _ = value(&l)
+    let _ = l.b.ret(result, at)
+    wirm.complete(&l.program, id, l.b)
 }
 
 fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
@@ -311,7 +298,11 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
                         lower_cleanup.own(&l, slot)
                     }
                 }
-                _ => return not_yet(&l, "a parameter written as a pattern")
+                _ => {
+                    if !lower_patterns.bind(&l, pattern, Register(index)) {
+                        return
+                    }
+                }
             }
         }
     }
@@ -338,15 +329,17 @@ pub fn run(l: inout Lowering) {
         }
         match view.kind(l.s, next.node) {
             CallExpr => lower_calls.call(&l, next)
+            TryExpr => lower_calls.try_expr(&l, next)
             FieldExpr | IndexExpr | RefExpr | AssignStmt => lower_places.place(&l, next)
             MatchExpr |
                 LetCondition |
+                LetStmt |
                 PathPat |
                 TuplePat |
                 LiteralPat |
                 RangePat |
                 OrPat => lower_patterns.pattern(&l, next)
-            ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
+            IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
                 lower_loops.control(&l, next)
             _ => lower_exprs.expression(&l, next)
         }
@@ -483,14 +476,7 @@ pub fn function_id(
     index: Int,
     types: List<TypeId>,
 ) -> wirm.FunctionId {
-    let item = match l.items[index] {
-        Some(found) => found
-        None => {
-            not_yet(&l, "`{l.world.fns[index].name}`, a function with no written item")
-            -1
-        }
-    }
-    wirm.function(&l.program, index, types, item)
+    wirm.function(&l.program, index, types, l.world.fns[index].item)
 }
 
 /// A built-in by the signature the language table writes for it.
@@ -518,10 +504,7 @@ pub fn rep(l: inout Lowering, ty: TypeId) -> Rep {
         Tuple(parts) => if parts.count == 0 { UnitRep } else { TupleRep(parts.count) }
         Container(name, _) => container_rep(name)
         Callable(_, _, _) => CallableRep
-        Nominal(def, _) => {
-            not_yet(&l, "the representation of `{l.world.defs[def].name}`")
-            AnyRep
-        }
+        Nominal(def, _) => lower_world.nominal(l.program, l.world, def)
         Failed | Unsolved(_) => {
             not_yet(&l, "a type the check left unsolved")
             AnyRep

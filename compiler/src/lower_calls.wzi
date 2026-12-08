@@ -381,10 +381,9 @@ fn implementation(
     for arg in witness.args {
         wanted.push(lower.closed(&l, arg))
     }
-    let known = entail.known(l.world, l.solved)
     let held = entail.Scope(bounds: [], witnesses: [])
     let conformance =
-        entail.conformance_for(&l.world, known, subject, witness.wanted, wanted, held)
+        entail.conformance_for(&l.world, l.known, subject, witness.wanted, wanted, held)
             ?? return Err("a requirement no conformance of its type meets")
     let function =
         l.world.conformances[conformance].implementations.get(requirement)

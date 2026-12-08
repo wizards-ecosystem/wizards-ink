@@ -7,6 +7,7 @@ import lower.Lowering
 import lower.Step
 import lower.Value
 import lower.Want
+import lower_exprs
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
@@ -47,7 +48,10 @@ pub fn place(l: inout Lowering, step: Step) {
     if kind == FieldExpr {
         if let Some(at) = typed.row(l.typed, step.node) {
             if l.typed.names[at].is_some() {
-                return lower.not_yet(&l, "a qualified name read as a value")
+                return match step.want {
+                    Located => lower.not_yet(&l, "a qualified name used as a place")
+                    _ => lower_exprs.name(&l, step)
+                }
             }
         }
         if view.has_token(l.s, step.node, QuestionDot) {
@@ -356,9 +360,8 @@ fn operator(l: Lowering, node: NodeId) -> TokenKind? {
     None
 }
 
-/// One arithmetic instruction of `op` over a type's values, `Int` and `Float` by their own rows and
-/// the fixed-width domains through `Numeric`.
-pub fn arithmetic(
+/// One arithmetic instruction of `op` over a type's values.
+fn arithmetic(
     l: inout Lowering,
     op: TokenKind,
     ty: TypeId,
@@ -367,33 +370,19 @@ pub fn arithmetic(
     right: Register,
     at: wirm.Span,
 ) -> Int? {
-    let (word, numeric) = match op {
-        Plus => ("Add", NumOp.Add)
-        Minus => ("Sub", NumOp.Sub)
-        Star => ("Mul", NumOp.Mul)
-        Slash => ("Div", NumOp.Div)
-        Percent => ("Rem", NumOp.Rem)
+    let numeric = match op {
+        Plus => NumOp.Add
+        Minus => NumOp.Sub
+        Star => NumOp.Mul
+        Slash => NumOp.Div
+        Percent => NumOp.Rem
         _ => {
             lower.not_yet(&l, "the operator {op}")
             return None
         }
     }
-    match lower.rep(&l, ty) {
-        IntRep => Some(l.b.binary("{word}Int", dst, left, right, at))
-        FloatRep => Some(l.b.binary("{word}Float", dst, left, right, at))
-        FixedRep(kind) => {
-            let op = wirm.Numeric(op: numeric, kind: NumKind.IntDomain(kind))
-            Some(l.b.numeric(dst, left, right, op, at))
-        }
-        RawRep(kind) => {
-            let op = wirm.Numeric(op: numeric, kind: NumKind.RawDomain(kind))
-            Some(l.b.numeric(dst, left, right, op, at))
-        }
-        _ => {
-            lower.not_yet(&l, "arithmetic on a value that is no number")
-            None
-        }
-    }
+    let rep = lower.rep(&l, ty)
+    lower_exprs.operate(&l, numeric, rep, dst, left, right, at)
 }
 
 fn save_place(l: inout Lowering, found: wirm.Place) {

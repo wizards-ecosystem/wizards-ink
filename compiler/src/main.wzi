@@ -14,10 +14,15 @@ import format
 import format_check
 import format_check.Reading
 import holds
+import image
+import instructions
 import language
 import lexer
 import loader
 import loader.Module
+import lower
+import lower_world
+import lower_world.Unlowered
 import manifest
 import report
 import resolve
@@ -26,6 +31,8 @@ import resolve.Program
 import syntax
 import task_escape
 import tree
+import typed
+import wirm
 import world
 
 /// Standard input read to its end, a chunk at a time.
@@ -77,6 +84,15 @@ fn main(caps: Caps) uses env, fs.read, io {
         }
         Ok(_) if args.len() == 5 && mode == "project-bodies" => {
             write_lines(bodies_project(caps, args), "the workspace")
+        }
+        Ok(text) if args.len() == 3 && mode == "image" => {
+            write_image(
+                image_source(caps, args[1], args[2], text),
+                "the standard sources",
+            )
+        }
+        Ok(_) if args.len() == 5 && mode == "project-image" => {
+            write_image(image_project(caps, args), "the workspace")
         }
         Ok(text) => {
             let input = format_check.read(text)
@@ -501,6 +517,168 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
         lines.extend(dump.bodies(unit.name, typed, diagnostics))
     }
     lines
+}
+
+/// What the image modes answer: the image's bytes, the first construct the compiler does not
+/// handle yet, or why there is no image.
+enum Imaged {
+    Encoded(Bytes)
+    Pending(String)
+    Refused(String)
+}
+
+fn write_image(found: Result<Imaged, fs.Error>, read: String) uses io {
+    match found {
+        Ok(Encoded(bytes)) => {
+            io.write_bytes(bytes)
+            io.flush()
+        }
+        Ok(Pending(what)) => {
+            io.write("not-yet {what}\n")
+            io.flush()
+        }
+        Ok(Refused(why)) => io.eprint("{why}\n")
+        Err(error) => io.eprint("cannot read {read}: {error}\n")
+    }
+}
+
+/// The image of one source read as module `main` of a program of its own, its failures naming
+/// the source by `file`.
+fn image_source(
+    caps: Caps,
+    standard: String,
+    file: String,
+    text: String,
+) -> Result<Imaged, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(line) => return Ok(Refused(line))
+    }
+    let table = match try table_of(sources) {
+        Ok(table) => table
+        Err(line) => return Ok(Refused(line))
+    }
+    let (read, program) = try source_program(sources, text, found.names, true)
+    var modules = read
+    modules[0] = Module(..modules[0], path: file)
+    Ok(image_of(declared_units(modules, program, found), 1, found, table, None))
+}
+
+/// The image of a project, its module paths shown from its root.
+fn image_project(caps: Caps, args: List<String>) -> Result<Imaged, fs.Error>
+    uses fs.read
+{
+    let table = match try table_of(try fs.read_only(caps, project(args).standard)) {
+        Ok(table) => table
+        Err(line) => return Ok(Refused(line))
+    }
+    match try open_project(caps, args, true) {
+        Ok(o) => {
+            let d = declared_units(o.modules, o.program, o.language)
+            Ok(image_of(d, o.count, o.language, table, Some(args[1])))
+        }
+        Err(line) => Ok(Refused(line))
+    }
+}
+
+/// The instruction table among the standard sources, or the line of why it does not read.
+fn table_of(sources: fs.Dir) -> Result<Result<wirm.Instructions, String>, fs.Error>
+    uses fs.read
+{
+    match instructions.table(try fs.read_text(sources, "instructions.toml")) {
+        Ok(table) => Ok(Ok(table))
+        Err(why) => Ok(Err("instructions.toml:{why}"))
+    }
+}
+
+/// The image of a program whose first `shown` modules are its own: checked, its world's tables
+/// built, its bodies lowered from the roots, and encoded. A standard module whose bodies are not
+/// all typed yet gives none, so a body reached in it is named as not lowered.
+fn image_of(
+    d: Declaration,
+    shown: Int,
+    source: language.Language,
+    table: wirm.Instructions,
+    root: String?,
+) -> Imaged {
+    var found = d.declared.world
+    if let Err(why) = language.read(source, &found) {
+        return Refused("language.toml:{why}")
+    }
+    holds.builtin_closes(&found)
+    let owned = match bodies.owned(found) {
+        Ok(owned) => owned
+        Err(why) => return Refused("defect {why}")
+    }
+    let ordered = constants.order(found, d.units)
+    let solved = d.declared.solved
+    var program = bodies.check_program(found, owned, d.units, d.units.len(), solved)
+    let entry_unit = entry.module_of(d.units, shown)
+    var errors = entry.validate(&program.world, owned, solved, found.hosts + entry_unit)
+    var settled = errors
+    for found_in in ordered.diagnostics {
+        settled.extend(found_in)
+    }
+    let reporting =
+        sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
+    let effected = effects.check(program.world, d.units, program.modules, reporting)
+    var typed_bodies = List<typed.Body>()
+    for index in 0..d.units.len() {
+        let checked = program.modules[index]
+        if index < shown {
+            if let Some(what) = checked.not_yet {
+                return Pending(what)
+            }
+            errors.extend(declaration_diagnostics(d, index))
+            errors.extend(ordered.diagnostics[index])
+            errors.extend(
+                constants.linear(
+                    program.world,
+                    solved,
+                    d.units[index].syntax,
+                    checked.bodies,
+                ),
+            )
+            errors.extend(checked.diagnostics)
+            errors.extend(effected.diagnostics[index])
+        }
+        if checked.not_yet.is_none() {
+            typed_bodies.extend(checked.bodies)
+        }
+    }
+    if let Some(error) = errors.filter(fn(diagnostic) { !diagnostic.warning }).get(0) {
+        return Refused("error[{error.code}]: {error.message}")
+    }
+    var made = wirm.new(table)
+    match lower_world.lower_world(&made, program.world, d.modules, root) {
+        Ok(()) => {}
+        Err(Broken(why)) => return Refused("defect {why}")
+        Err(NotYet(what)) => return Pending(what)
+    }
+    let held = holds.solve(program.world)
+    var lowered = match lower.lower(
+        made,
+        program.world,
+        held,
+        solved,
+        d.units,
+        typed_bodies,
+    ) {
+        Ok(lowered) => lowered
+        Err(what) => return Pending(what)
+    }
+    lowered.entry_effects = match lower_world.entry_effects(
+        program.world,
+        effected.analysis,
+    ) {
+        Ok(effects) => effects
+        Err(Broken(why)) => return Refused("defect {why}")
+        Err(NotYet(what)) => return Pending(what)
+    }
+    Encoded(image.encode(lowered))
 }
 
 /// Whether no module has an error a check shows past its syntax, so effects are reported: a module

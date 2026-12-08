@@ -53,10 +53,8 @@ pub fn expression(l: inout Lowering, step: Step) {
         TupleExpr | ListExpr | MapExpr => gather(&l, step)
         RangeExpr => range(&l, step)
         ClosureExpr => closure(&l, step)
-        IfExpr => if_expression(&l, step)
         Block => block(&l, step)
         ExprStmt => expression_statement(&l, step)
-        LetStmt => let_statement(&l, step)
         ReturnStmt => return_expression(&l, step)
         kind => lower.not_yet(&l, "{kind}")
     }
@@ -334,7 +332,10 @@ fn hole(l: inout Lowering, step: Step) {
     let _ = lower.value(&l)
     if let Some(token) = view.token_of(l.s, step.node, FormatSpec) {
         let written = view.word_at(l.s, token).text
-        let wanted = spec_of(written.slice(1..written.len()))
+        let wanted = match lowering.read_spec(written.slice(1..written.len())) {
+            Ok(read) => read
+            Err(why) => return lower.not_yet(&l, "a format spec the check refused: {why}")
+        }
         let id = wirm.format_spec(&l.program, wanted)
         let pc = l.b.format(reg, reg, id, lower.span(l, step.node))
         l.b.set_class(pc, Counted)
@@ -342,66 +343,7 @@ fn hole(l: inout Lowering, step: Step) {
     lower.answer(&l, Written(reg))
 }
 
-/// A format spec the check accepted, `[align][+][0][width][,][.precision][type]`, as the image holds it.
-fn spec_of(text: String) -> wirm.Spec {
-    let written = text.chars()
-    var at = 0
-    let peek =
-        fn(offset: Int) -> String {
-            if offset < written.len() { written[offset] } else { "" }
-        }
-    let align = match peek(at) {
-        "<" => Some(AlignLeft)
-        ">" => Some(AlignRight)
-        "^" => Some(AlignCenter)
-        _ => None
-    }
-    if align.is_some() {
-        at += 1
-    }
-    let plus = peek(at) == "+"
-    if plus {
-        at += 1
-    }
-    let zero = peek(at) == "0"
-    if zero {
-        at += 1
-    }
-    let (width, after_width) = count(written, at)
-    at = after_width
-    let comma = peek(at) == ","
-    if comma {
-        at += 1
-    }
-    var precision: Int? = None
-    if peek(at) == "." {
-        let (found, after) = count(written, at + 1)
-        precision = found
-        at = after
-    }
-    let kind = match peek(at) {
-        "x" => Some(HexLower)
-        "X" => Some(HexUpper)
-        "b" => Some(Binary)
-        "e" => Some(Scientific)
-        "%" => Some(FmtKind.Percent)
-        _ => None
-    }
-    wirm.Spec(align, plus, zero, width, comma, precision, kind)
-}
-
-/// The decimal count written from `at`, if any, and where it ends.
-fn count(written: List<String>, at: Int) -> (Int?, Int) {
-    var next = at
-    var value = 0
-    while next < written.len() && "0" <= written[next] <= "9" {
-        value = value * 10 + (Int(written[next].encode_utf8()[0]) - 0x30)
-        next += 1
-    }
-    (if next > at { Some(value) } else { None }, next)
-}
-
-fn name(l: inout Lowering, step: Step) {
+pub fn name(l: inout Lowering, step: Step) {
     let at =
         typed.row(l.typed, step.node)
             ?? return lower.not_yet(&l, "a name outside its body")
@@ -699,18 +641,36 @@ fn arithmetic(l: inout Lowering, step: Step, op: TokenKind) {
         (Some(name), Some(value), _) => {
             let _ = l.b.immediate("{name}Imm", dst, left, value, at)
         }
-        (Some(name), _, Some(right)) => {
-            let _ = l.b.binary(name, dst, left, right, at)
-        }
-        (None, _, Some(right)) => {
-            let kind =
-                domain(rep) ?? return lower.not_yet(&l, "`{op}` on a type no number is")
-            let _ = l.b.numeric(dst, left, right, wirm.Numeric(op: numeric, kind), at)
+        (_, _, Some(right)) => {
+            let _ = operate(&l, numeric, rep, dst, left, right, at) ?? return
         }
         _ => return lower.not_yet(&l, "a binary operator")
     }
     l.b.free_to(mark)
     lower.deliver(&l, step.want, dst)
+}
+
+/// One arithmetic, bitwise or shift instruction of `op` on operands of `rep`: `Int` and `Float`
+/// arithmetic by their own rows, everything else in its numeric domain.
+pub fn operate(
+    l: inout Lowering,
+    op: NumOp,
+    rep: Rep,
+    dst: Register,
+    left: Register,
+    right: Register,
+    at: wirm.Span,
+) -> Int? {
+    if let Some(name) = arithmetic_op(op, rep) {
+        return Some(l.b.binary(name, dst, left, right, at))
+    }
+    match domain(rep) {
+        Some(kind) => Some(l.b.numeric(dst, left, right, wirm.Numeric(op, kind), at))
+        None => {
+            lower.not_yet(&l, "arithmetic on a value that is no number")
+            None
+        }
+    }
 }
 
 /// `a < b <= c`: each operand once, in written order, each comparison writing the destination and
@@ -1032,99 +992,6 @@ fn closure(l: inout Lowering, step: Step) {
     lower.deliver(&l, step.want, dst)
 }
 
-/// The image's callee for a call that builds a struct or a variant, `Some`, `Ok` and `Err`
-/// among them; None for any other call. A struct update is not one: it starts from its base.
-pub fn constructor(l: inout Lowering, callee: typed.Callee) -> wirm.Callee? {
-    let (def, variant) = match callee {
-        Constructs(def) => (def, None)
-        CallsVariant(def, variant) => (def, Some(variant))
-        _ => return None
-    }
-    match (l.program.nominals.get(def), variant) {
-        (Some(InStructs(id)), None) => Some(wirm.Callee.ToStruct(id))
-        (Some(InEnums(id)), Some(index)) => Some(wirm.Callee.ToVariant(id, index))
-        _ => {
-            lower.not_yet(&l, "a constructor before the image's type tables")
-            None
-        }
-    }
-}
-
-/// `if` with a `Bool` condition: the condition into a temporary, then each branch into the one
-/// destination, joined at the end; with no `else`, the missing branch is `()`.
-fn if_expression(l: inout Lowering, step: Step) {
-    let children = view.children(l.s, step.node)
-    let condition = children.get(0) ?? return lower.not_yet(&l, "an `if`")
-    let then_branch = children.get(1) ?? return lower.not_yet(&l, "an `if`")
-    let else_branch = children.get(2)
-    let at = lower.span(l, step.node)
-    let effect_only = match step.want {
-        ForEffect => true
-        _ => false
-    }
-    match step.phase {
-        0 => {
-            if view.kind(l.s, condition) == LetCondition {
-                return lower.not_yet(&l, "`if let`")
-            }
-            let dst = lower.target(&l, step.want)
-            lower.save(&l, dst.index)
-            lower.save(&l, l.b.mark())
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, condition, Anywhere)
-        }
-        1 => {
-            let tested = lower.read(l, lower.value(&l))
-            let mark = lower.restore(&l)
-            l.b.free_to(mark)
-            let dst = Register(index: lower.restore(&l))
-            let otherwise = l.b.label()
-            let _ = l.b.branch("JumpIfFalse", tested, otherwise, at)
-            lower.save(&l, dst.index)
-            lower.save(&l, otherwise.index)
-            lower.resume(&l, step, 2)
-            lower.schedule(&l, then_branch, into(effect_only, dst))
-        }
-        2 => {
-            let _ = lower.value(&l)
-            let otherwise = Label(index: lower.restore(&l))
-            let dst = Register(index: lower.restore(&l))
-            if else_branch.is_none() && effect_only {
-                l.b.bind(otherwise)
-                return lower.deliver(&l, step.want, dst)
-            }
-            let end = l.b.label()
-            let _ = l.b.jump(end, at)
-            l.b.bind(otherwise)
-            match else_branch {
-                Some(other) => {
-                    lower.save(&l, dst.index)
-                    lower.save(&l, end.index)
-                    lower.resume(&l, step, 3)
-                    lower.schedule(&l, other, into(effect_only, dst))
-                }
-                None => {
-                    let _ = l.b.nullary("Unit", dst, at)
-                    l.b.bind(end)
-                    lower.deliver(&l, step.want, dst)
-                }
-            }
-        }
-        _ => {
-            let _ = lower.value(&l)
-            let end = Label(index: lower.restore(&l))
-            let dst = Register(index: lower.restore(&l))
-            l.b.bind(end)
-            lower.deliver(&l, step.want, dst)
-        }
-    }
-}
-
-/// A branch's destination: the join's register, or none when only effects matter.
-fn into(effect_only: Bool, dst: Register) -> Want {
-    if effect_only { ForEffect } else { Into(dst) }
-}
-
 /// Statements in order, each one's temporaries freed before the next, then the tail into the
 /// block's destination, or `()` without one.
 fn block(l: inout Lowering, step: Step) {
@@ -1188,31 +1055,6 @@ fn expression_statement(l: inout Lowering, step: Step) {
         Some(inner) => lower.schedule(&l, inner, ForEffect)
         None => lower.answer(&l, Unwanted)
     }
-}
-
-/// A `let` of one name evaluates its value straight into the name's slot.
-fn let_statement(l: inout Lowering, step: Step) {
-    if step.phase == 0 {
-        let pattern =
-            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `let`")
-        let slot =
-            lower_patterns.slot_of(l, pattern)
-                ?? return lower.not_yet(&l, "a pattern in a `let`")
-        var value = pattern
-        while let Some(next) = lower.next_sibling(l, value) {
-            value = next
-        }
-        lower.save(&l, slot)
-        lower.resume(&l, step, 1)
-        return lower.schedule(&l, value, Into(Register(index: slot)))
-    }
-    let _ = lower.value(&l)
-    let slot = lower.restore(&l)
-    if !view.has_token(l.s, step.node, Var) {
-        lower.settle(&l, slot)
-    }
-    lower_cleanup.own(&l, slot)
-    lower.answer(&l, Unwanted)
 }
 
 /// `return`: its value into a temporary, the scopes it leaves cleaned, then `Return`; it never
