@@ -344,6 +344,16 @@ It prints `sum of first 10: 55`. A task cannot be stopped from outside yet, exce
 sibling's panic; explicit cancellation is being designed. Until it lands, tell a producer how
 many items to send.
 
+Not built yet ([ADR-0233](decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md)):
+the scope's owner stops a task it no longer needs with `t.cancel()`. The task unwinds at its
+next checkpoint, cleaning up as on any exit, and the scope swallows the cancellation; nothing
+can catch it. A `Task` is never copied and never enters another task, so its owner joins it or
+cancels it, once. `close` belongs to the sender, and a send on a closed channel panics: a
+consumer that has read enough cancels the producer instead. A timeout races the work against a
+`time.sleep_ms` timer in one channel and cancels both.
+
+[examples/future/cancellation.wzi](../examples/future/cancellation.wzi#sum_first,answer_within)
+
 `supervise { body }` runs the body as its own task and is a `Result<T, Fault>`: a panic in
 the body comes back as `Err(fault)` after the body has cleaned up, and the rest of the
 program goes on. `fault.message()` describes it. A body that gives no value, such as one that

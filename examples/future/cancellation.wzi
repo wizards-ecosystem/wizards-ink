@@ -1,0 +1,83 @@
+// DESIGN SKETCH: cancelling a task.
+// Delivered by: ADR-0233, once the scheduler has moved into `wizvm`.
+//
+// The scope's owner stops a task it no longer needs with `cancel`, which consumes the handle.
+// The task unwinds at its next checkpoint and its scope swallows the cancellation.
+
+import std.time
+
+fn naturals(out: Channel<Int>) {
+    var n = 1
+    loop {
+        out.send(n)
+        n += 1
+    }
+}
+
+fn sum_first(count: Int) -> Int {
+    let numbers: Channel<Int> = channel(4)
+    scope {
+        let producer = spawn naturals(numbers)
+        var total = 0
+        for _ in 0..count {
+            total += numbers.receive() ?? 0
+        }
+        producer.cancel()
+        total
+    }
+}
+
+fn slow_answer() -> Int {
+    var spin = 0
+    for i in 0..100000000 {
+        spin += i % 7
+    }
+    spin
+}
+
+fn answer_within(ms: Int) -> Int? uses time {
+    let first: Channel<Int?> = channel(2)
+    scope {
+        let work = spawn first.send(Some(slow_answer()))
+        let timer = spawn {
+            time.sleep_ms(ms)
+            first.send(None)
+        }
+        let answer = first.receive() ?? None
+        work.cancel()
+        timer.cancel()
+        answer
+    }
+}
+
+fn find_shard(shards: List<List<Int>>, wanted: Int) -> Int? {
+    let replies: Channel<Int?> = channel(shards.len())
+    scope {
+        var searches: List<Task<()>> = []
+        for index in 0..shards.len() {
+            let shard = shards[index]
+            let search = spawn {
+                let hit = shard.contains(wanted)
+                replies.send(if hit { Some(index) } else { None })
+            }
+            searches.push(search)
+        }
+        var found: Int? = None
+        for _ in 0..shards.len() {
+            if let Some(Some(index)) = replies.receive() {
+                found = Some(index)
+                break
+            }
+        }
+        for search in searches {
+            search.cancel()
+        }
+        found
+    }
+}
+
+fn main() uses io, time {
+    print("{sum_first(10)}")
+    print("{answer_within(5)}")
+    print("{find_shard([[1, 2], [3, 4], [5, 6]], 4)}")
+}

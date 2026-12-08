@@ -53,7 +53,7 @@ A type has a trait exactly when everything it is built from has it.
 | `Float` | ✓ | ✓ | ✓ | **✗** | ✓ | ✓ | ✓ |
 | `Float32`, `Float64` | ✓ | **✗** | **✗** | **✗** | ✓ | ✓ | ✓ |
 | `fn(...) -> T` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
-| `Task<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | as `T` |
+| `Task<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | `Channel<T>` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ |
 | resource | ✗ | ✗ | ✗ | ✗ | ✗ | as its fields | ✗ |
 | opaque type from another module | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | as its arguments, unless a resource |
@@ -88,7 +88,7 @@ lie. Deques compare lexicographically from front to back, like lists.
 
 `Data` is the memory boundary, not an operator. It excludes every identity-bearing value
 and anything containing one. A `Data` type is also `Copy`, because identity-free data is
-duplicable. A `Copy` type need not be `Data`: functions and task/channel handles copy but
+duplicable. A `Copy` type need not be `Data`: functions and channel handles copy but
 may not cross an identity-owned payload. A type is `Data` exactly when it is both `Copy` and
 `Transfer`, with one exception: a `Secret`, and anything holding one, is `Copy` and `Transfer`
 but not `Data` ([ADR-0139](../decisions/0139-secrets-are-minted-under-their-own-effect.md)). So generic code that crosses tasks and keeps its value writes

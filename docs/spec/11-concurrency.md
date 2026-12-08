@@ -109,10 +109,9 @@ let value = t.join()
 ```
 
 `join` suspends the calling task until the task has produced its value, then returns it.
-Joining a task that has already finished returns its value without suspending. When `T`
-has `Copy`, joining twice returns the value twice: `Task<T>` is a handle to a result, not a
-one-shot. When `T` is linear, `Task<T>` is linear too ([chapter 12](12-resources.md)), so
-`join` moves the result out once and a second `join` is `use-after-move`.
+Joining a task that has already finished returns its value without suspending. `join`
+consumes the handle and moves the result out, so a second `join` is `use-after-move`
+whatever `T` is.
 
 A task's result belongs to the scope that started the task. When the scope exits, on any
 path, it first waits for its tasks to finish or be cancelled, and then closes every result
@@ -136,10 +135,12 @@ handle after the scope has exited panics with
 `joined a task after the scope that started it exited` rather than closing its result a
 second time.
 
-`Task<T>` requires `T: Transfer`. It has `Copy` exactly when `T` does, and none of `Data`,
-`Transfer`, `Show`, `Eq`, `Ord`, or `Hash` ([chapter 10](10-traits.md)): it is a handle,
-not identity-free data. It is an ordinary value otherwise, so a `List<Task<T>>` is how
-fan-out is written:
+`Task<T>` requires `T: Transfer`. It has none of `Copy`, `Data`, `Transfer`, `Show`, `Eq`,
+`Ord`, or `Hash` ([chapter 10](10-traits.md)), whatever `T` is: it is a handle, moved like a
+resource ([chapter 12](12-resources.md)), and it never crosses to another task. A spawned task
+that captures one is `resource-captured`, and no channel carries one, so only the task that
+owns the scope joins or [cancels](#cancelling-a-task) its tasks. It is an ordinary value
+otherwise, so a `List<Task<T>>` is how fan-out is written:
 
 ```wzi
 scope {
@@ -177,6 +178,116 @@ the scope propagates. A later failure can arise only from shielded cleanup and i
 as a suppressed reason, so there is no error-group value to aggregate. A
 `Result`-returning task is a value like any other: it returns `Err(...)` through `join()`
 and cancels nobody.
+
+## Cancelling a task
+
+Not built yet ([runtime boundary](#runtime-boundary)); decided by
+[ADR-0233](../decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md). The scope's
+owner stops a task it no longer needs with `cancel`. A consumer that has read enough stops an
+endless producer:
+
+```wzi
+fn naturals(out: Channel<Int>) {
+    var n = 1
+    loop {
+        out.send(n)
+        n += 1
+    }
+}
+
+fn sum_first(count: Int) -> Int {
+    let numbers: Channel<Int> = channel(4)
+    scope {
+        let producer = spawn naturals(numbers)
+        var total = 0
+        for _ in 0..count {
+            total += numbers.receive() ?? 0
+        }
+        producer.cancel()
+        total
+    }
+}
+```
+
+A timeout is the clock and `cancel` composed: the work and a timer race to send into one
+channel, and the owner takes the first message and cancels both:
+
+```wzi
+fn answer_within(ms: Int) -> Int? uses time {
+    let first: Channel<Int?> = channel(2)
+    scope {
+        let work = spawn first.send(Some(slow_answer()))
+        let timer = spawn {
+            time.sleep_ms(ms)
+            first.send(None)
+        }
+        let answer = first.receive() ?? None
+        work.cancel()
+        timer.cancel()
+        answer
+    }
+}
+```
+
+A scope that needs one answer from several searches cancels the rest once one has it:
+
+```wzi
+fn find_shard(shards: List<List<Int>>, wanted: Int) -> Int? {
+    let replies: Channel<Int?> = channel(shards.len())
+    scope {
+        var searches: List<Task<()>> = []
+        for index in 0..shards.len() {
+            let shard = shards[index]
+            let search = spawn {
+                let hit = shard.contains(wanted)
+                replies.send(if hit { Some(index) } else { None })
+            }
+            searches.push(search)
+        }
+        var found: Int? = None
+        for _ in 0..shards.len() {
+            if let Some(Some(index)) = replies.receive() {
+                found = Some(index)
+                break
+            }
+        }
+        for search in searches {
+            search.cancel()
+        }
+        found
+    }
+}
+```
+
+1. `t.cancel()` consumes the handle and returns `()`. It never suspends, and like `close` it
+   first takes a cancellation or scope failure pending for the caller. Cancelling a task that
+   has finished, or is already cancelled, changes nothing. There is no form that cancels a whole
+   scope: its tasks are cancelled through their handles.
+2. Only the task that owns the scope can cancel, because only it holds the handles (see
+   [`Task<T>`](#taskt)). A task cannot cancel itself or its parent, and nothing cancels by name.
+3. The cancelled task receives the cancellation at its next checkpoint, as in
+   [failure and cancellation](#failure-and-cancellation): a suspension point, a loop's
+   back-edge, a call, or the return of a foreign call it is in. It unwinds as on any exit
+   ([chapter 12](12-resources.md#every-exit-cleans-up)): the tasks it started are cancelled and
+   waited for, and its owners are released newest first where their blocks would have released
+   them. A task cancelled before it starts closes what it captured.
+4. No code can catch, convert or ignore a cancellation, and `supervise` gives no `Fault` for it.
+   Cleanup is the only code that runs because of it, and it runs shielded: a `close` may wait,
+   send or spawn, and the cancellation stays pending until it has finished. A cancellation is not
+   a failure: the scope records nothing, no sibling is cancelled and nothing is reported. A
+   `close` that panics during the cancelled unwind is a failure, and its scope handles it as a
+   child's panic.
+5. The canceller gets nothing back, and the handle is gone, so a cancelled task is never joined:
+   `join` after `cancel` is `use-after-move`. A result the task had already delivered stays with
+   the scope, which closes it as it leaves. The scope's exit waits for the cancelled task to
+   finish its cleanup; to wait sooner, start the task in an inner `scope`.
+6. A timer that sleeps needs `time`, or a `time.Clock` delegated into it. An absolute deadline is
+   `time.monotonic_ms() + ms`, and the timer sleeps for what is left. `cancel` itself adds no
+   effect and needs no capability.
+
+Supervised work that may need cancelling is started as a task, `spawn supervise { ... }`, and
+that task is cancelled; the body is not restarted. How far a task runs between `cancel` and its next checkpoint depends on the schedule, and the
+language promises nothing about it.
 
 ## Declared depth and task roots
 
@@ -266,7 +377,11 @@ owner's extent.
 
 A capacity of `0` is a **rendezvous**: a `send` completes only once a receiver is already
 waiting for the message. Sending on a closed channel is a panic; a negative capacity is a
-panic. Closing an already-closed channel is allowed.
+panic. Closing an already-closed channel is allowed. `close` belongs to the sending side and
+says the stream is complete. A receiver that wants no more does not close the channel: the
+scope's owner [cancels](#cancelling-a-task) the producer. A `send` first takes a cancellation
+pending for its task, so a producer cancelled before its channel is closed never reaches the
+panic, and `producer.cancel()` followed by `close()` ends the other receivers' loops safely.
 
 `Channel<T>` has `Copy` whatever `T` is, because the channel, not the handle, owns what is
 in flight, and none of the other derived traits. Handles may still be kept in ordinary
@@ -328,6 +443,12 @@ reads again may copy it; the `large-send` warning names that send.
 - **Cancellation delivery and shielded cleanup are implemented.** Cancellation is
   level-triggered; one re-entrant unwind machine runs every structural cleanup plan under
   a shield and preserves later cleanup failures as suppressed reasons.
+- **Cancelling a task is unbuilt.** `cancel` is decided by
+  [ADR-0233](../decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md) and not yet
+  in the prelude, so `t.cancel()` is `unknown-method` today, and a `Task<T>` of a `Copy` result
+  is still copied and may still be joined twice or captured by a sibling. Its programs are the
+  sketch [examples/future/cancellation.wzi](../../examples/future/cancellation.wzi). Cancellation
+  by a sibling's failure, and its delivery, are implemented as described above.
 - **One runtime driver is implemented.** Production, simulation, replay, seeded and PCT
   scheduling all cross the same driver interface.
 - **Detaching a task is unbuilt.** `Shared<T>` and actors ([chapter 16](16-actors.md), designed) are scheduled for M6, after the

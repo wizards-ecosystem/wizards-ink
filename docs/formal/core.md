@@ -345,8 +345,8 @@ part of it refuses the trait:
 - `List`, `Deque`, and `Option` follow their element; `Result` follows both parameters;
 - `Map` follows key and value except it never has `Ord`; `Set` follows its element except
   it never has `Ord`; `Heap` follows its element except it never has `Ord` or `Hash`;
-- `Fn`, `Channel` and `Actor` have only `Copy`; `Task(tau)` has only `Copy`, exactly when `tau`
-  has it;
+- `Fn`, `Channel` and `Actor` have only `Copy`; `Task(tau)` has none, whatever `tau` is, so a handle
+  is moved and stays in the task that owns its scope ([ADR-0233](../decisions/0233-a-scopes-owner-cancels-a-task-through-its-handle.md));
 - across its module boundary, an opaque non-resource has only `Copy`, exactly when every
   type argument has it; an opaque resource has none;
 - the compiler's sealed nominals are the exceptions, and each has exactly the set listed:
@@ -366,7 +366,7 @@ A public opaque non-resource is well formed only if its hidden representation sa
 and for a private opaque declaration everywhere it is accessible, structural modes follow
 the hidden representation normally.
 
-`Linear(tau)` holds for a resource datatype, for `Task(tau')` when `tau'` is linear, and
+`Linear(tau)` holds for a resource datatype, for every `Task(tau')`, and
 recursively for every tuple, datatype, list, deque, map value, option, or result that can
 contain a linear value; it is the least fixed point, so a type that refers to itself is linear
 only when some part of it reaches a linear one. A map key and a set element cannot be linear because both require
@@ -1531,19 +1531,19 @@ the existing unwind, including first-primary/suppression rules inside cleanup. T
 is reachable at `L = 0`: exempt close for arguments already transferred into a refused
 host entry can attempt a spawn. Neither the refused host-entry body nor child thunk runs.
 
-`[R-JOIN]` Joining a retired successful task returns its result: a semantic copy when the
-result type has `Copy`, and otherwise the result itself, which moves out of the task.
-Otherwise the caller joins the task's waiter list and blocks. Completion wakes joiners in
-FIFO order. A handle of a `Copy` result may be joined again and returns the same value; a
-handle of a linear result is linear, `join` consumes it, and a second join is rejected
-statically as a use after move. A result no join takes belongs to the scope that started
+`[R-JOIN]` `join` consumes the handle. Joining a retired successful task returns its result,
+which moves out of the task. Otherwise the caller waits on the task and blocks, and the
+task's completion wakes it. Every handle is linear and lacks `Transfer` (section 2.1), so a second join, or a
+join after `[R-CANCEL-TASK]` consumed the handle, is rejected statically as a use after
+move, and only the task that owns the scope ever joins. A result no join takes belongs to the scope that started
 the task, and `[R-SCOPE]` closes it when that scope exits. Joining a handle whose scope
 has exited panics with `joined a task after the scope that started it exited` and closes
 nothing; `[S-SCOPE]` leaves this reachable only through a handle passed to a function
 value. A joiner woken into cancellation, or one whose join fails, owns any result already
 delivered to it and closes it as it unwinds; one that never took the result leaves it with
-the scope. A cancelled handle has no guest-observable
-result; its owning failed scope propagates first.
+the scope. A cancelled task's result is never guest-observable: `cancel` consumed its handle, or
+the cancellation came from its scope's failure or from a cancellation of the joiner itself, and
+the joiner receives that failure or cancellation first.
 
 ### 6.2 Scopes, failure, and cancellation
 
@@ -1603,8 +1603,24 @@ parked. A cancelled task that reaches its last return before a checkpoint
 receives `cancel` there, and its own unwind cleans the result it never delivered. A
 checkpoint inside cleanup observes `cleanup-shield > 0` and
 continues the cleanup; cancellation is delivered again after the shield falls until the
-task retires. Cancellation alone is swallowed by the scope that requested it; its
-non-cancellation suppressed cleanup failures are attached to the scope's primary failure.
+task retires. A child that retires with `cancel(site, s*)` is no failure of its scope: the
+scope swallows the cancellation, cancels no sibling, and its owner sees only a child retired.
+The entries of `s*` that are not cancellations, which only shielded cleanup can raise, are a
+child failure: when the scope stores none, the first is stored under `[R-CHILD-FAIL]`, with its
+sibling cancellation and the owner's wait, and the rest are suppressed on it; otherwise each is
+appended to the stored failure's suppressed list. Process termination keeps its own accounting
+(`[R-TERMINATE]`).
+
+`[R-CANCEL-TASK]` `cancel(task(i))` is a checkpoint of the calling task, as `close` is, and then,
+in one step that never suspends, consumes the handle and returns `()`. If task `i` has not
+retired and is not marked, it is cancelled as `[R-CANCEL]` cancels a task, its descendants and
+its wait included; otherwise nothing changes. A result `i` delivered before the step stays with
+its scope, which `[R-SCOPE]` abandons at exit like any result no join took. Because a handle is
+neither copied nor transferred (section 2.1) and `[S-SCOPE]` keeps it inside its scope, the
+caller is the owner of the scope that started `i`, never `i` or an ancestor of it. A handle
+whose scope has exited, reachable only through a function value as for `[R-JOIN]`, is marked
+exited, and cancelling it changes nothing. The step asks `D` nothing: it is the caller's transition, and the observation
+trace records it with the caller and `i`.
 
 `[R-SUPERVISE]` `supervise(p?, e)` evaluates `p`, if any, to a limit `n` (`0` without a
 policy; `restart(limit: n)` panics for `n < 0`). It then allocates the least scope id and
@@ -1667,7 +1683,9 @@ before the entry after it; an assignment runs no plan, so they follow it directl
 a value that reaches no channel has no observation, so an engine may perform it at any point
 after the value's last use, or reuse its storage, without changing a run of this relation.
 
-`[R-SEND]` Sending to a closed channel panics. If a receiver waits, the value transfers
+`[R-SEND]` A send is a checkpoint before it reads the channel, so a sender with a pending
+cancellation receives `cancel` there: a producer cancelled before its channel is closed never
+reaches the next sentence. Sending to a closed channel panics. If a receiver waits, the value transfers
 atomically to the oldest receiver and both tasks become runnable. Otherwise, when queue
 length is below capacity, append the moved value and return `()`. Otherwise enqueue the
 sender with ownership of the value and block. At capacity zero only the receiver-handoff
