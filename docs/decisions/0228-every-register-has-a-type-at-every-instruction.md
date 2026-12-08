@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-11-29
 - Amends: [ADR-0214](0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)
-  (format version 3: register types replace the scalar annotations, and the image is no longer
+  (format version 9: register types replace the scalar annotations, and the image is no longer
   trusted as far as types go), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (a
   second guest execution budget, memory)
 - Meets: [ADR-0225](0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)
@@ -189,9 +189,9 @@ register.**
    failure below the limit stays FD-07. The mutate-then-run check runs under a small budget, so its
    sweep ends in the process instead of at the queue's address-space cap.
 
-8. **The format version becomes 3.** Format 2 is on `main` and `m3-int`, and its seeds are in the
+8. **The format version becomes 9.** Format 8 is on `main` and `m3-int`, and its seeds are in the
    fuzz corpus, though no released toolchain reads it. The version names one layout and the decoder
-   refuses one it does not know (ADR-0214), so format-2 bytes are refused rather than read under a
+   refuses one it does not know (ADR-0214), so format-8 bytes are refused rather than read under a
    layout that moved every body field after `captures`. No tool reads an image from a file, so
    nothing else migrates; the fuzz seeds are written again. No image the Wizzy compiler built exists
    yet, so this change needs no hop record; from G-113 on, a format version change forces one
@@ -203,6 +203,11 @@ register.**
    result), and a frame at every instruction item 2 names. A compiler computes frames as javac and
    ASM's `COMPUTE_FRAMES` do: one forward pass over its emitted code joining incoming states, where a
    register whose types disagree at a join is `Void` there; it never needs the verifier's answer.
+
+   Amended 2026-12-07: a join is the least upper bound in the order of item 1, as the JVM's join is.
+   `Owned(Int)` with `Owned(Str)` is `Owned(Any)`, a register that may still be moved, copied and
+   released but that no kind-requiring operand accepts; `Void` is what has no upper bound below the
+   top: `Owned` against `Lent`, and a register initialized on one path against one that is not.
    The Wizzy compiler's encoder writes these fields as it writes the rest of the image, and B equal
    to C compares them.
 

@@ -80,7 +80,7 @@ fn pinned_registers(body: &Body, unwound: &[Reg]) -> Vec<bool> {
     for &reg in &body.cells {
         pinned[reg as usize] = true;
     }
-    for (reg, &scalar) in body.scalar.iter().enumerate() {
+    for (reg, &scalar) in body.typing.scalar.iter().enumerate() {
         if scalar {
             pinned[reg] = true;
         }
@@ -267,18 +267,17 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
         .map(|metadata| std::mem::take(&mut metadata.instructions));
     let old_code = std::mem::take(&mut body.code);
     let old_spans = std::mem::take(&mut body.spans);
-    let old_scalar_results = std::mem::take(&mut body.scalar_results);
-    let old_block_fields = std::mem::take(&mut body.block_fields);
+    let old_narrowings = std::mem::take(&mut body.narrowings);
     let old_result_ownership = std::mem::take(&mut body.result_ownership);
     let old_unwind = std::mem::take(&mut body.unwind);
     debug_assert_eq!(old_code.len(), old_spans.len());
-    debug_assert_eq!(old_code.len(), old_scalar_results.len());
+    debug_assert_eq!(old_code.len(), old_narrowings.len());
     debug_assert_eq!(old_code.len(), old_result_ownership.len());
     debug_assert_eq!(old_code.len(), old_unwind.len());
     let continuation = |pc: usize| old_failures.as_ref().map(|original| &original[pc][..]);
     body.code.reserve(end as usize);
     body.spans.reserve(end as usize);
-    body.scalar_results.reserve(end as usize);
+    body.narrowings.reserve(end as usize);
     body.result_ownership.reserve(end as usize);
     body.unwind.reserve(end as usize);
     for (pc, (op, span)) in old_code
@@ -292,8 +291,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
             metadata.instructions.push(original[pc].clone());
         }
         body.spans.push(span);
-        body.scalar_results.push(old_scalar_results[pc]);
-        body.block_fields.push(old_block_fields[pc]);
+        body.narrowings.push(old_narrowings[pc]);
         body.result_ownership.push(old_result_ownership[pc]);
         body.unwind.push(old_unwind[pc]);
         for &reg in &plan.after[pc] {
@@ -327,7 +325,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
         push_inserted(body, jump, span, unwind, continuation(target as usize));
     }
     debug_assert_eq!(body.code.len(), body.spans.len());
-    debug_assert_eq!(body.code.len(), body.scalar_results.len());
+    debug_assert_eq!(body.code.len(), body.narrowings.len());
     debug_assert_eq!(body.code.len(), body.result_ownership.len());
     debug_assert_eq!(body.code.len(), body.unwind.len());
     debug_assert_eq!(body.code.len(), end as usize);
@@ -338,7 +336,7 @@ fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
             &invariants::BeforeInsertion {
                 code: &old_code,
                 spans: &old_spans,
-                scalars: &old_scalar_results,
+                narrowings: &old_narrowings,
                 ownership: &old_result_ownership,
                 unwind: &old_unwind,
                 probes: old_failures.as_deref()
@@ -431,8 +429,7 @@ fn push_inserted(
         metadata.instructions.push(probes);
     }
     body.spans.push(span);
-    body.scalar_results.push(None);
-    body.block_fields.push(false);
+    body.narrowings.push(None);
     body.result_ownership.push(OwnershipClass::None);
     body.unwind.push(unwind);
 }

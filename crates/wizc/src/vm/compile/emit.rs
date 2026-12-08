@@ -4,11 +4,11 @@ use crate::numeric::{Exact, FixedInt, FloatKind, IntKind, RawFloat};
 use crate::span::Span;
 use crate::vm::code::{
     Callee, CleanupPlan, FailureProbe, FailureProbePhase, FailureSiteId, FailureSiteKind,
-    Mode as OperandMode, Number, Op, Operand, OwnershipClass, Place, Reg, Root, ScalarType,
+    Mode as OperandMode, Number, Op, Operand, OwnershipClass, Place, Reg, Rep, Root, ScalarType,
     local_operand, local_place, operand,
 };
 
-use super::{At, Compiler, ScalarState};
+use super::{At, Compiler};
 
 impl Compiler<'_> {
     pub(super) fn emit(&mut self, op: Op, at: At) -> usize {
@@ -34,6 +34,13 @@ impl Compiler<'_> {
         let scalar_result = self.op_scalar_result(op, hinted_scalar);
         self.note_op_scalar_type(op, hinted_scalar);
         let ownership = self.op_ownership(op, assigned, scalar_result, span);
+        // A copy of a whole local has the type its source holds there.
+        let narrowing = match op {
+            Op::Assign(_, local_operand!(_, _))
+            | Op::Load(_, local_operand!(_, _))
+            | Op::Store(_, local_operand!(_, _)) => None,
+            _ => scalar_result.map(Rep::from),
+        };
         if let Some(dst) = assigned {
             if let Op::Store(local_place!(_), local_operand!(src, _)) = op {
                 self.copy_ownership(dst, src);
@@ -46,9 +53,8 @@ impl Compiler<'_> {
         frame.failure_metadata.instructions.push(Vec::new());
         frame.spans.push(span);
         frame.unwind.push(plan);
-        frame.scalar_results.push(scalar_result);
+        frame.narrowings.push(narrowing);
         frame.result_ownership.push(ownership);
-        frame.block_fields.push(false);
         if !ownership.is_linear()
             && let Some(reg) = assigned
             && frame.held_results.contains_key(&reg)
@@ -82,14 +88,12 @@ impl Compiler<'_> {
         self.frame_mut().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
     }
 
-    /// Marks the field load at `pc` as loading a block when its value's type is one.
+    /// Narrows the field load at `pc` to the block its value's type is, when it is one.
     pub(super) fn note_block_field(&mut self, pc: usize, ty: &Ty) {
-        let block = match &*self.close(ty) {
-            Ty::Struct(..) | Ty::Enum(..) => true,
-            Ty::Tuple(parts) => !parts.is_empty(),
-            _ => false,
-        };
-        self.frame_mut().block_fields[pc] = block;
+        let rep = self.rep_of(ty);
+        if rep.is_block() {
+            self.frame_mut().narrowings[pc] = Some(rep);
+        }
     }
 
     pub(super) fn here(&mut self) -> u32 {
@@ -127,10 +131,6 @@ impl Compiler<'_> {
         let start = frame.next_temp;
         frame.next_temp += count;
         frame.max_reg = frame.max_reg.max(frame.next_temp);
-        frame.scalar.resize(frame.max_reg as usize, None);
-        frame
-            .scalar_types
-            .resize(frame.max_reg as usize, ScalarState::Unknown);
         frame
             .current_scalar_types
             .resize(frame.max_reg as usize, None);
@@ -282,8 +282,6 @@ impl Compiler<'_> {
                     OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
                 ),
             ) => {
-                let scalar = self.is_scalar(src);
-                self.note_scalar(dst, scalar);
                 self.copy_scalar_type(dst, src);
                 self.copy_ownership(dst, src);
             }
@@ -302,11 +300,7 @@ impl Compiler<'_> {
             Op::Store(
                 local_place!(dst),
                 local_operand!(src, OperandMode::Copy | OperandMode::Move),
-            ) => {
-                let scalar = self.is_scalar(src);
-                self.note_scalar(dst, scalar);
-                self.copy_scalar_type(dst, src);
-            }
+            ) => self.copy_scalar_type(dst, src),
             other => {
                 if let Some(dst) = other.assigned_reg() {
                     self.note_scalar_type(dst, hinted_scalar);
@@ -378,41 +372,11 @@ impl Compiler<'_> {
     }
 
     fn note_scalar_type(&mut self, reg: Reg, ty: Option<ScalarType>) {
-        self.note_scalar(reg, ty.is_some());
         let frame = self.frame_mut();
-        frame
-            .scalar_types
-            .resize(frame.max_reg.max(reg + 1) as usize, ScalarState::Unknown);
-        let state = &mut frame.scalar_types[reg as usize];
-        *state = match (*state, ty) {
-            (ScalarState::Unknown, Some(ty)) => ScalarState::Exact(ty),
-            (ScalarState::Exact(existing), Some(ty)) if existing == ty => *state,
-            (ScalarState::Mixed, _) | (_, None) | (ScalarState::Exact(_), Some(_)) => {
-                ScalarState::Mixed
-            }
-        };
         frame
             .current_scalar_types
             .resize(frame.max_reg.max(reg + 1) as usize, None);
         frame.current_scalar_types[reg as usize] = ty;
-    }
-
-    fn is_scalar(&self, reg: Reg) -> bool {
-        self.frames
-            .last()
-            .and_then(|frame| frame.scalar.get(reg as usize))
-            .copied()
-            .flatten()
-            .unwrap_or(false)
-    }
-
-    fn note_scalar(&mut self, reg: Reg, scalar: bool) {
-        let frame = self.frame_mut();
-        frame
-            .scalar
-            .resize(frame.max_reg.max(reg + 1) as usize, None);
-        let known = &mut frame.scalar[reg as usize];
-        *known = Some(known.unwrap_or(true) && scalar);
     }
 
     fn copy_scalar_type(&mut self, dst: Reg, src: Reg) {

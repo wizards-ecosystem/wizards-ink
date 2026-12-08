@@ -93,6 +93,7 @@ macro_rules! binary {
 
 mod failures;
 mod program;
+mod types;
 
 pub use crate::run_world::BuiltinDeclaration;
 pub use crate::{binary, constant, instructions, local_operand, local_place, operand, unary};
@@ -106,6 +107,7 @@ pub use program::{BindingSite, ComponentSite};
 pub use program::{
     Body, CaptureDecl, CaptureStorage, Decomposition, Number, Program, ScalarType, shadow_in,
 };
+pub use types::{Frame, Rep, Type, Typing};
 
 use crate::ids::{BuiltinId, ConstId, EnumId, FnId, StructId};
 use crate::numeric::{NumKind, NumOp};

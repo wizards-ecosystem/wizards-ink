@@ -8,11 +8,11 @@ use crate::interp::run_fn;
 use crate::span::Span;
 use crate::vm::code::{
     Body, BodyId, CleanupPlan, FailureMetadata, Mode as OperandMode, Op, Operand, OwnershipClass,
-    ParamDecl, ParamMode, Reg, Root, ScalarType,
+    ParamDecl, ParamMode, Reg, Rep, Root, Type, Typing,
 };
 
 use super::instances::Instancing;
-use super::{At, Compiler, FrameBuilder, ScalarState, param_mode};
+use super::{At, Compiler, FrameBuilder, param_mode};
 use crate::mono::Unit;
 
 /// `info_key` is the checker's key for the frame layout: a closure's is its expression, not its block.
@@ -22,9 +22,11 @@ struct BodyPlan {
     info_key: ExprId,
     bounds_key: ExprId,
     params: Vec<ParamDecl>,
+    /// The representation of each parameter's value.
+    param_reps: Vec<Rep>,
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
-    result_scalar: Option<ScalarType>,
+    result: Rep,
     span: Span,
     closure: Option<ExprId>,
     /// Which of its site's closure bodies it is.
@@ -224,17 +226,17 @@ impl Compiler<'_> {
             captures: Vec::new(),
             registers: 0,
             persistent: 0,
-            scalar: Vec::new(),
-            scalar_types: Vec::new(),
-            scalar_results: Vec::new(),
-            block_fields: Vec::new(),
-            result_scalar: None,
+            entry: Vec::new(),
+            result: Rep::Any,
             result_ownership: Vec::new(),
             unwind: Vec::new(),
             reuse_capacity: 0,
             cells: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
+            narrowings: Vec::new(),
+            frames: Vec::new(),
+            typing: Typing::default(),
             retires_argument: false,
             shadows: Vec::new(),
             shadow_start: 0,
@@ -291,7 +293,6 @@ impl Compiler<'_> {
         let info = self.checked.world.fn_info(fn_id);
         let (module, body, span) = (info.module, info.body, info.span);
         let params = info.params.len() as u32;
-        let result_scalar = self.scalar_of(&info.return_type);
         let bounds = &info.bounds;
         BodyPlan {
             module,
@@ -310,9 +311,15 @@ impl Compiler<'_> {
                     ownership: OwnershipClass::Counted,
                 }))
                 .collect(),
+            param_reps: info
+                .params
+                .iter()
+                .map(|param| self.rep_of(&param.ty))
+                .chain(info.witnesses.iter().map(|_| Rep::Any))
+                .collect(),
             dictionaries: Some(params),
             lexical_fn: Some(fn_id),
-            result_scalar,
+            result: self.rep_of(&info.return_type),
             span,
             closure: None,
             site_instance: 0,
@@ -328,20 +335,16 @@ impl Compiler<'_> {
         lexical_fn: Option<FnId>,
     ) -> BodyPlan {
         let span = self.ast(module).expr(body).span;
-        let result_scalar = self
-            .tables(module)
-            .expr_tys
-            .get(&body)
-            .and_then(|ty| self.scalar_of(ty));
         BodyPlan {
             module,
             body,
             info_key: body,
             bounds_key,
             params: Vec::new(),
+            param_reps: Vec::new(),
             dictionaries: None,
             lexical_fn,
-            result_scalar,
+            result: self.expr_rep(module, body),
             span,
             closure: None,
             site_instance: 0,
@@ -358,11 +361,7 @@ impl Compiler<'_> {
         lexical_fn: Option<FnId>,
     ) -> BodyPlan {
         let span = self.ast(module).expr(expr).span;
-        let result_scalar = self
-            .tables(module)
-            .expr_tys
-            .get(&body)
-            .and_then(|ty| self.scalar_of(ty));
+        let slot_tys = &self.tables(module).bodies[&expr].slot_tys;
         BodyPlan {
             module,
             body,
@@ -381,9 +380,14 @@ impl Compiler<'_> {
                     ),
                 })
                 .collect(),
+            param_reps: slot_tys
+                .iter()
+                .take(params as usize)
+                .map(|ty| self.rep_of(ty))
+                .collect(),
             dictionaries: None,
             lexical_fn,
-            result_scalar,
+            result: self.expr_rep(module, body),
             span,
             closure: Some(expr),
             site_instance: 0,
@@ -495,38 +499,21 @@ impl Compiler<'_> {
                 .map(|info| info.entry_captures.clone())
                 .unwrap_or_default(),
             slot_ownership,
+            slot_reps: info
+                .map(|info| info.slot_tys.iter().map(|ty| self.rep_of(ty)).collect())
+                .unwrap_or_default(),
             module,
             body: info_key,
             code: Vec::new(),
             spans: Vec::new(),
             next_temp: slots + shadow_count,
             max_reg: slots + shadow_count,
-            scalar: info
-                .map(|body| {
-                    body.slot_tys
-                        .iter()
-                        .map(|ty| Some(self.scalar_of(ty).is_some()))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            scalar_types: info
-                .map(|body| {
-                    body.slot_tys
-                        .iter()
-                        .map(|ty| match self.scalar_of(ty) {
-                            Some(ty) => ScalarState::Exact(ty),
-                            None => ScalarState::Mixed,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
             current_scalar_types: info
                 .map(|body| body.slot_tys.iter().map(|ty| self.scalar_of(ty)).collect())
                 .unwrap_or_default(),
             scalar_hints: Vec::new(),
-            scalar_results: Vec::new(),
+            narrowings: Vec::new(),
             result_ownership: Vec::new(),
-            block_fields: Vec::new(),
             ownership: info
                 .map(|body| {
                     body.slot_tys
@@ -591,8 +578,9 @@ impl Compiler<'_> {
             body,
             info_key,
             params,
+            param_reps,
             lexical_fn,
-            result_scalar,
+            result,
             closure,
             site_instance,
             ..
@@ -607,32 +595,23 @@ impl Compiler<'_> {
         let closure_site = closure.map(|expr| self.ast(module).closure_id(expr));
         let target = &mut self.program.bodies[id.0 as usize];
         target.failure_metadata = Some(frame.failure_metadata);
-        target.params = params;
         target.registers = frame.max_reg.max(slots);
-        target.scalar = frame
-            .scalar
-            .into_iter()
-            .map(|scalar| scalar.unwrap_or(false))
-            .collect();
-        target.scalar.resize(target.registers as usize, false);
-        target.scalar_types = frame
-            .scalar_types
-            .into_iter()
-            .map(|state| match state {
-                ScalarState::Exact(ty) => Some(ty),
-                ScalarState::Unknown | ScalarState::Mixed => None,
+        target.entry = params
+            .iter()
+            .zip(param_reps)
+            .map(|(param, rep)| match param.mode {
+                ParamMode::Read => Type::Lent(rep),
+                ParamMode::ByValue | ParamMode::Inout => Type::Owned(rep),
             })
             .collect();
-        target.scalar_types.resize(target.registers as usize, None);
-        target.scalar_results = frame.scalar_results;
-        target.result_scalar = result_scalar;
+        target.result = result;
         target.result_ownership = frame.result_ownership;
-        target.block_fields = frame.block_fields;
         target.unwind = frame.unwind;
         target.reuse_capacity = frame.code.len() as u32;
         target.cells = cells;
         target.code = frame.code;
         target.spans = frame.spans;
+        target.narrowings = frame.narrowings;
         target.holds_copies = frame.holds_copies;
         target.holds_channels = frame.holds_channels;
         if frame.shadows.iter().any(Option::is_some) {
@@ -645,6 +624,7 @@ impl Compiler<'_> {
         }
         target.shadow_start = slots;
         target.shadow_end = slots + frame.shadows.iter().flatten().count() as u32;
+        target.params = params;
         target.retires_argument = closure.is_none()
             && lexical_fn.is_some_and(|function| {
                 self.checked.world.fn_info(function).body == body

@@ -99,7 +99,7 @@ fn dump_bodies(program: &wizc::vm::Program, native: &wizc::native::NativeProgram
             body.name,
             native.supports(wizc::vm::code::BodyId(body_id as u32))
         );
-        eprintln!("scalar types: {:?}", body.scalar_types);
+        eprintln!("register representations: {:?}", body.typing.reps);
         for (pc, op) in body.code.iter().enumerate() {
             eprintln!("{pc:04} {op:?}");
         }

@@ -169,7 +169,7 @@ impl Vm<'_> {
             if info.cells.binary_search(&index).is_ok() {
                 let value = self.materialize(slot);
                 self.write_slot_value(base, index, value);
-            } else if info.scalar[index as usize]
+            } else if info.typing.scalar[index as usize]
                 && matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. })
             {
                 // A scalar parameter owns its value, so no loan of a caller's slot outlives entry.

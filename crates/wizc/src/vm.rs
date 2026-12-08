@@ -5,6 +5,7 @@ mod compile;
 pub mod coverage;
 pub mod exec;
 pub mod fault_matrix;
+mod seeds;
 mod testing;
 mod verify {
     pub(crate) use wizir::verify::*;
@@ -21,6 +22,7 @@ pub use code::Program;
 pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
 pub use exec::Vm;
+pub use seeds::{compile_source, malformed_image_seeds};
 pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,
 };

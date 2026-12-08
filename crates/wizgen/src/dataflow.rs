@@ -83,7 +83,7 @@ pub(super) fn owning_registers(body: &Body, program: &Program) -> Vec<Vec<bool>>
     let mut entry = vec![false; registers];
     for (slot, scalar) in entry
         .iter_mut()
-        .zip(&body.scalar)
+        .zip(&body.typing.scalar)
         .take(body.param_count() as usize)
     {
         *slot = !*scalar;
@@ -437,7 +437,7 @@ fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
         | Op::Store(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
             input[src as usize]
         }
-        _ => !body.scalar[dst as usize],
+        _ => !body.typing.scalar[dst as usize],
     }
 }
 
@@ -452,7 +452,7 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
     if let Op::Call(_, _, _, _, writebacks) = op {
         for writeback in &program.writebacks[writebacks as usize] {
             if let Root::Local(root) = writeback.source.place.root {
-                state[root as usize] = !body.scalar[root as usize];
+                state[root as usize] = !body.typing.scalar[root as usize];
             }
         }
     }

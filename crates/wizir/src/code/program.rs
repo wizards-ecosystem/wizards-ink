@@ -10,7 +10,8 @@ use crate::span::Span;
 
 use super::{
     BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupPlan, DictionaryCallDecl, FailureMetadata,
-    Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Tables, Writeback, call_window,
+    Frame, Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Rep, Tables, Type, Typing,
+    Writeback, call_window,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -77,6 +78,7 @@ pub enum CaptureStorage {
 pub struct CaptureDecl {
     pub storage: CaptureStorage,
     pub ownership: OwnershipClass,
+    pub rep: Rep,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.
@@ -94,15 +96,11 @@ pub struct Body {
     /// Registers `0..persistent` are a session `main`'s local slots, which the next entry reads
     /// again after this one's liveness has ended them.
     pub persistent: u32,
-    /// Registers proven to contain only immediate scalar values.
-    pub scalar: Vec<bool>,
-    /// The one scalar representation a register ever has; a temporary reused across types is `None`.
-    pub scalar_types: Vec<Option<ScalarType>>,
-    /// Exact scalar representation written by each instruction, when any.
-    pub scalar_results: Vec<Option<ScalarType>>,
-    /// Per instruction, whether it loads a field whose type is a struct, enum or tuple: a block.
-    pub block_fields: Vec<bool>,
-    pub result_scalar: Option<ScalarType>,
+    /// The type of each parameter register and, in a session `main`, each persistent one; every
+    /// other register enters `Void`.
+    pub entry: Vec<Type>,
+    /// What every `Return` delivers.
+    pub result: Rep,
     pub result_ownership: Vec<OwnershipClass>,
     /// The abnormal-exit plan each instruction names in `Program.cleanups`.
     pub unwind: Vec<u32>,
@@ -113,6 +111,12 @@ pub struct Body {
     pub code: Vec<Op>,
     /// One span per opcode, so a panic points at source.
     pub spans: Vec<Span>,
+    /// Per instruction, the representation of a result its operands leave `Any`.
+    pub narrowings: Vec<Option<Rep>>,
+    /// The register types where control arrives other than by falling through.
+    pub frames: Vec<Frame>,
+    /// What the verifier proves of the registers; not part of the image.
+    pub typing: Typing,
     /// A resource's own `close`: once it starts, no cleanup plan hands its argument back to it.
     pub retires_argument: bool,
     /// Per register, the shadow that keeps its value to the block's end when it reaches a

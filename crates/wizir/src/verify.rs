@@ -4,7 +4,7 @@ mod borrows;
 mod initialization;
 mod ownership;
 mod places;
-mod representations;
+mod types;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -12,9 +12,9 @@ use std::fmt;
 use crate::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Writeback,
-    binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries, is_panic_boundary,
-    local_operand, operand, unary,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Typing,
+    Writeback, binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries,
+    is_panic_boundary, local_operand, operand, unary,
 };
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
 
@@ -105,9 +105,9 @@ impl BodyVerifier<'_> {
             "parameters fit the register frame",
         )?;
         self.site.require(
-            body.scalar.len() == body.registers as usize
-                && body.scalar_types.len() == body.registers as usize,
-            "register metadata covers the frame",
+            body.entry.len() == body.params.len().max(body.persistent as usize)
+                && body.entry.len() <= body.registers as usize,
+            "entry types cover the parameters and persistent locals",
         )?;
         self.site.require(
             u32::try_from(body.code.len()).is_ok(),
@@ -115,8 +115,7 @@ impl BodyVerifier<'_> {
         )?;
         self.site.require(
             body.code.len() == body.spans.len()
-                && body.code.len() == body.scalar_results.len()
-                && body.code.len() == body.block_fields.len()
+                && body.code.len() == body.narrowings.len()
                 && body.code.len() == body.result_ownership.len(),
             "instruction metadata aligns with code",
         )?;
@@ -124,20 +123,6 @@ impl BodyVerifier<'_> {
             body.code.len() == body.unwind.len(),
             "instruction plans align with code",
         )?;
-        for (pc, (&class, scalar)) in body
-            .result_ownership
-            .iter()
-            .zip(&body.scalar_results)
-            .enumerate()
-        {
-            self.site.at(pc).require(
-                (scalar.is_none()
-                    && body.code[pc].assigned_reg().is_some()
-                    && !matches!(body.code[pc], Op::Store(..)))
-                    || class == OwnershipClass::None,
-                "non-results and scalar results have no ownership",
-            )?;
-        }
         self.site.require(
             body.shadow_start <= body.shadow_end
                 && body.shadow_end <= body.registers
@@ -931,7 +916,8 @@ impl BodyVerifier<'_> {
     }
 }
 
-pub fn verify(program: &Program) -> Result<(), InvalidBytecode> {
+/// Answers what the verifier proves of each body's registers.
+pub fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
     verify_enum_variant_arities(program)?;
     table_anchors(program)?;
     dictionary_declarations(program)?;
@@ -941,7 +927,7 @@ pub fn verify(program: &Program) -> Result<(), InvalidBytecode> {
     closure_maps(program)?;
     instructions(program)?;
     initialization::verify(program)?;
-    representations::verify(program)?;
+    let typings = types::verify(program)?;
     ownership::verify(program)?;
     for (index, body) in program.bodies.iter().enumerate() {
         BodyVerifier {
@@ -951,7 +937,7 @@ pub fn verify(program: &Program) -> Result<(), InvalidBytecode> {
         }
         .failure_metadata()?;
     }
-    Ok(())
+    Ok(typings)
 }
 
 pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), InvalidBytecode> {

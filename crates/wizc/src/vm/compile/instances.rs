@@ -7,10 +7,10 @@ use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::world::Evidence;
 use crate::interp::run_fn;
 use crate::mono::{Discovery, InstanceId, Unit};
-use crate::vm::code::ScalarType;
+use crate::vm::code::{Rep, ScalarType};
 
 use super::bodies::Pending;
-use super::{Compiler, scalar_type};
+use super::{Compiler, rep_of, scalar_type};
 
 /// The instances discovery found and the program function each one became.
 pub(super) struct Mono {
@@ -49,6 +49,10 @@ impl Compiler<'_> {
 
     pub(super) fn scalar_of(&self, ty: &Ty) -> Option<ScalarType> {
         scalar_type(&self.close(ty))
+    }
+
+    pub(super) fn rep_of(&self, ty: &Ty) -> Rep {
+        rep_of(&self.close(ty))
     }
 
     /// How the body of an instance is lowered.

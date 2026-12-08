@@ -27,6 +27,9 @@
   resource closes reach, and its function and constant tables are those bodies' alone ([ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) item 3)
 - Amended 2026-12-07 (format version 8): a function and a closure body name which instance of their site
   they are, so a generic function's instances in a monomorphized image share its site ([ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) item 3)
+- Amended 2026-12-07 (format version 9): register types replace the scalar annotations; a body
+  carries its entry types, its result's representation, narrowings and frames, and a capture its
+  representation ([ADR-0228](0228-every-register-has-a-type-at-every-instruction.md))
 
 ## Problem
 

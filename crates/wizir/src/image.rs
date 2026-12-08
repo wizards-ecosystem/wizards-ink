@@ -7,12 +7,12 @@ mod write;
 use std::fmt;
 use std::sync::OnceLock;
 
-use crate::code::Program;
+use crate::code::{Program, Rep};
 use crate::language::{self, Nominal};
 use crate::verify::InvalidBytecode;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 /// The language level the image's sources were checked at; empty is the first level.
 pub const FIRST_LEVEL: &str = "";
 
@@ -99,9 +99,42 @@ pub fn encode_fields(program: &Program) -> Result<(Vec<u8>, Vec<Field>), ImageEr
 
 /// The program an image holds, after the WIR-M verifier accepts it.
 pub fn decode(bytes: &[u8]) -> Result<Program, ImageError> {
-    let program = read::image(bytes, catalogue())?;
-    crate::verify::verify(&program).map_err(ImageError::Unverified)?;
+    let mut program = read::image(bytes, catalogue())?;
+    let typings = crate::verify::verify(&program).map_err(ImageError::Unverified)?;
+    for (body, typing) in program.bodies.iter_mut().zip(typings) {
+        body.typing = typing;
+    }
     Ok(program)
+}
+
+/// A representation's tag, in the order ADR-0228 lists them.
+const fn rep_tag(rep: Rep) -> u8 {
+    match rep {
+        Rep::Int => 0,
+        Rep::Float => 1,
+        Rep::Fixed(_) => 2,
+        Rep::Raw(_) => 3,
+        Rep::Bool => 4,
+        Rep::Unit => 5,
+        Rep::Str => 6,
+        Rep::Bytes => 7,
+        Rep::Secret => 8,
+        Rep::List => 9,
+        Rep::Map => 10,
+        Rep::Set => 11,
+        Rep::Deque => 12,
+        Rep::Heap => 13,
+        Rep::Tuple(_) => 14,
+        Rep::Struct(_) => 15,
+        Rep::Enum(_) => 16,
+        Rep::Closure => 17,
+        Rep::Callable => 18,
+        Rep::Task => 19,
+        Rep::Chan => 20,
+        Rep::Fault => 21,
+        Rep::Lease => 22,
+        Rep::Any => 23,
+    }
 }
 
 /// The nominal types the substrate's runtime knows by position, which an image's type tables begin with.

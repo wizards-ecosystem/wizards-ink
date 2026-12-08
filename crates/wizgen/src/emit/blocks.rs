@@ -49,7 +49,7 @@ pub(super) fn emit_block_field_load(
     field: u32,
     mode: OperandMode,
 ) {
-    let result = context.body.scalar_results[pc];
+    let result = context.body.typing.result_kind(pc);
     let expected = match result.map(inline_kind) {
         Some(Some(kind)) => Some(kind),
         Some(None) => {
@@ -462,13 +462,13 @@ pub(crate) fn direct_scalar_kind_at(
             return Some(kind);
         }
         let (pc, op) = unique_reaching_assignment(context.body, context.program, before, reg)?;
-        if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
+        if let Some(kind) = context.body.typing.result_kind(pc) {
             return Some(kind);
         }
         match op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
                 let body = context.program.callee_body(callee)?;
-                return context.program.body(body).result_scalar;
+                return context.program.body(body).result.scalar();
             }
             Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
                 before = pc;

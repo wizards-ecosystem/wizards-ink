@@ -20,36 +20,6 @@ enum ScalarStep {
     Merge(ScalarFrame),
 }
 
-/// Each register's scalar kind: the compiler's type, dropped where a copy's source is not proven to hold it ([ADR-0107]).
-pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarType>> {
-    let mut kinds = body.scalar_types.clone();
-    loop {
-        let mut dropped = false;
-        for (pc, op) in body.code.iter().copied().enumerate() {
-            let Some((dst, src)) = copied_register(op) else {
-                continue;
-            };
-            let Some(kind) = kinds[dst as usize] else {
-                continue;
-            };
-            if kinds[src as usize] != Some(kind)
-                && scalar_kind_at(body, program, &kinds, pc, src) != Some(kind)
-            {
-                kinds[dst as usize] = None;
-                dropped = true;
-            }
-        }
-        if !dropped {
-            #[cfg(debug_assertions)]
-            assert!(
-                super::invariants::is_preparation_sound(body, &kinds),
-                "native preparation annotations"
-            );
-            return kinds;
-        }
-    }
-}
-
 /// The scalar kind `reg` holds before `before`; a reaching write that does not assign `reg` proves nothing.
 pub(super) fn scalar_kind_at(
     body: &Body,
@@ -78,7 +48,7 @@ pub(super) fn scalar_kind_at(
                     if reg >= body.param_count() {
                         return None;
                     }
-                    Some(body.scalar_types[reg as usize]?)
+                    Some(body.typing.kind(reg)?)
                 } else {
                     None
                 };
@@ -98,7 +68,7 @@ pub(super) fn scalar_kind_at(
                     return None;
                 }
                 pending.push(ScalarStep::Merge(frame));
-                result = if let Some(kind) = body.scalar_results[pc] {
+                result = if let Some(kind) = body.typing.result_kind(pc) {
                     Some(kind)
                 } else if let Some((_, src)) = copied_register(op) {
                     pending.push(ScalarStep::Enter((pc, src)));

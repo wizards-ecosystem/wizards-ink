@@ -390,9 +390,15 @@ impl Compiler<'_> {
             .enumerate()
             .map(|(index, root)| {
                 let frame = self.frame();
-                let ownership = match *root {
-                    Root::Local(slot) => frame.slot_ownership[slot as usize],
-                    Root::Capture(index) => frame.captures[index as usize].ownership,
+                let (ownership, rep) = match *root {
+                    Root::Local(slot) => (
+                        frame.slot_ownership[slot as usize],
+                        frame.slot_reps[slot as usize],
+                    ),
+                    Root::Capture(index) => {
+                        let capture = frame.captures[index as usize];
+                        (capture.ownership, capture.rep)
+                    }
                 };
                 CaptureDecl {
                     storage: if !escaping || capture_cells.contains(&(index as u32)) {
@@ -401,6 +407,7 @@ impl Compiler<'_> {
                         CaptureStorage::Snapshot
                     },
                     ownership,
+                    rep,
                 }
             })
             .collect();

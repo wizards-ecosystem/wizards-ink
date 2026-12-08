@@ -3,9 +3,10 @@
 
 use crate::code::{
     Body, Effects, FailureMetadata, FailureSiteId, Mode as OperandMode, Op, Operand, Reg,
-    ScalarType, Tables,
+    ScalarType, Tables, Typing,
 };
 use crate::code::{binary, constant, local_operand, local_place, unary};
+use crate::types::{Context, infer};
 use crate::verify;
 
 use super::liveness::{Flow, body_flows, solve_liveness};
@@ -38,9 +39,9 @@ impl Held {
     }
 }
 
-pub(super) fn propagate_scalars(body: &mut Body, tables: Tables<'_>) {
+pub(super) fn propagate_scalars(body: &mut Body, context: &Context<'_>) {
     for _ in 0..ROUNDS {
-        if body.code.is_empty() || !round(body, tables) {
+        if body.code.is_empty() || !round(body, context) {
             return;
         }
     }
@@ -54,10 +55,12 @@ struct Facts {
     owners: Vec<bool>,
 }
 
-fn round(body: &mut Body, tables: Tables<'_>) -> bool {
+fn round(body: &mut Body, context: &Context<'_>) -> bool {
+    let tables = context.tables;
     let flows = body_flows(body, tables);
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
-    let held = held_before(body, &flows, tables);
+    let typing = infer(context, body, |_, _| {}).typing;
+    let held = held_before(body, &typing, &flows, tables);
     let mut starts = vec![false; body.code.len() + 1];
     for start in verify::block_starts(body) {
         starts[start] = true;
@@ -507,26 +510,22 @@ fn compare_branch(body: &Body, facts: &Facts, pc: usize) -> Option<Rewrite> {
         })
 }
 
-fn held_before(body: &Body, flows: &[Flow], tables: Tables<'_>) -> Vec<Vec<Held>> {
+fn held_before(body: &Body, typing: &Typing, flows: &[Flow], tables: Tables<'_>) -> Vec<Vec<Held>> {
     let registers = body.registers as usize;
     let mut entry = vec![Held::Nothing; registers];
     let params = body.param_count() as usize;
-    for (held, (&scalar, &kind)) in entry
-        .iter_mut()
-        .zip(body.scalar.iter().zip(&body.scalar_types))
-        .take(params)
-    {
-        *held = match (scalar, kind) {
-            (true, Some(kind)) => Held::Scalar(kind),
-            _ => Held::Unknown,
-        };
+    for (held, ty) in entry.iter_mut().zip(&body.entry).take(params) {
+        *held = ty
+            .rep()
+            .and_then(|rep| rep.scalar())
+            .map_or(Held::Unknown, Held::Scalar);
     }
     let mut before: Vec<Option<Vec<Held>>> = vec![None; body.code.len()];
     before[0] = Some(entry);
     let mut queue = std::collections::VecDeque::from([0_usize]);
     while let Some(pc) = queue.pop_front() {
         let mut state = before[pc].clone().expect("a scheduled instruction");
-        transfer(body, flows, tables, pc, &mut state);
+        transfer(body, typing, flows, tables, pc, &mut state);
         for next in verify::successors(body.code[pc], pc + 1)
             .into_iter()
             .flatten()
@@ -560,7 +559,14 @@ fn held_before(body: &Body, flows: &[Flow], tables: Tables<'_>) -> Vec<Vec<Held>
         .collect()
 }
 
-fn transfer(body: &Body, flows: &[Flow], tables: Tables<'_>, pc: usize, state: &mut [Held]) {
+fn transfer(
+    body: &Body,
+    typing: &Typing,
+    flows: &[Flow],
+    tables: Tables<'_>,
+    pc: usize,
+    state: &mut [Held],
+) {
     let op = body.code[pc];
     let effects = op.effects(tables);
     let copied = match op {
@@ -585,7 +591,7 @@ fn transfer(body: &Body, flows: &[Flow], tables: Tables<'_>, pc: usize, state: &
         state[reg as usize] = if !plain(body, reg) || (assigned && borrowed) {
             Held::Unknown
         } else if assigned {
-            match (body.scalar_results[pc], op) {
+            match (typing.result_kind(pc), op) {
                 // A move takes the slot itself, so a lent source stays a loan.
                 (
                     _,
@@ -635,8 +641,7 @@ fn retain(body: &mut Body, keep: &[bool]) {
         })
         .collect();
     retain_column(&mut body.spans, keep);
-    retain_column(&mut body.scalar_results, keep);
-    retain_column(&mut body.block_fields, keep);
+    retain_column(&mut body.narrowings, keep);
     retain_column(&mut body.result_ownership, keep);
     retain_column(&mut body.unwind, keep);
     if let Some(metadata) = &mut body.failure_metadata {

@@ -253,8 +253,8 @@ inference, drop specialization, and drop-guided reuse, happens in **WIR-M before
 lowering** (as Perceus does in Koka). This is also what keeps RC behavior identical
 across backends.
 
-**Native facts are pointwise.** WIR-M carries an optional scalar representation for
-each instruction result, kept aligned through memory rewrites; a reused register's
+**Native facts are pointwise.** The verifier's typing gives each instruction result its
+representation, derived from the code the memory rewrites leave; a reused register's
 later type never proves an earlier producer. The scalar representations are `Int`,
 `Float`, `Bool`, unit, each fixed-width integer of at most 64 bits as one sign- or
 zero-extended word, and the raw floats as their bits; a 128-bit integer is an object,
@@ -357,13 +357,14 @@ tag past its list is refused.
 | `ownership` | none, counted, linear (a linear value whose type holds no resource), resource (a linear value whose type can hold one) |
 | `mode` | copy, move, borrow |
 | `param` | by value, inout, read; then `ownership` |
-| `scalar?` | none; `Int`; `Float`; fixed, then an `int-kind` of at most 64 bits other than `Int64`; raw, then `float-kind`; `Bool`; unit |
+| `rep` | `Int`; `Float`; fixed, then an `int-kind` other than `Int64`; raw, then `float-kind`; `Bool`; unit; string; bytes; secret; list; map; set; deque; heap; tuple, then `u32` arity; struct, then `u32`; enum, then `u32`; closure; callable; task; channel; fault; lease; any |
+| `type` | void; owned, then `rep`; lent, then `rep` |
 | `root` | local, then `u32` register; capture, then `u32` index |
 | `place` | `root`, `u32` path index |
 | `operand` | `place`, `mode` |
 | `proj` | field, index, key, slice; then `u32` (the field number or a register) |
 | `capture-src` | shared, then `root`; boxed, then `root`; snapshot, then `operand` |
-| `callee` | function, then `u32`; dictionary call, then `u32`; builtin, then `u32` index into the image's builtin table; struct, then `u32`; variant, then `u32` enum and `u32` variant; value, then `u32` register |
+| `callee` | function, then `u32`; dictionary call, then `u32`; builtin, then `u32` index into the image's builtin table; struct, then `u32`; variant, then `u32` enum and `u32` variant; value, then `u32` register; bound call, then `u32` dictionary register and `u32` bound call |
 | `num-kind` | integer, then `int-kind`; raw, then `float-kind` |
 | `numeric` | operator `+`, `-`, `*`, `/`, `%`, `&`, `\|`, `^`, `<<`, `>>`, negate, bit not; then `num-kind` |
 | `number` | fixed, then `int-kind` and the `u64` low and `u64` high halves of its two's-complement bits, every bit above the domain zero; raw, then `float-kind` and `u64` bits, the upper 32 zero for `Float32` |
@@ -380,15 +381,15 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 5 |
+| Format version | `u32`, exactly 9 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
 | Structs | `seq` of `str` name, `seq str` field names, `opt` close (function, then `u32`; or builtin, then `u32` table index) |
 | Enums | `seq` of `str` name, `seq` of `str` variant and `u32` payload arity, `seq seq str` payload labels |
-| Prelude types | `u32` struct indices of `Range`, `Caps` and `Utf8Error`; `u32` enum indices of `Option`, `Result`, `ParseError`, `FsError`, `Desc` and `FaultKind` |
+| Prelude types | `u32` struct indices of `Range`, `Caps` and `Utf8Error`; `u32` enum indices of `Option`, `Result`, `ParseError`, `FsError`, `Desc` and `FaultKind`; `opt` graph domains, the `u32` struct indices of `Arena` and `Graph` |
 | Bodies | `seq` body, below |
-| Functions | `seq` of `u32` body and `item` site; a function's name, module and span are its body's |
+| Functions | `seq` of `u32` body, `item` site and `u32` instance, which instance of its site's generic function the body is; a function's name, module and span are its body's |
 | Tests, constants | `seq u32` body, each |
 | Entry | `opt` of `u32` function and its ABI (no parameters, or the root `Caps`) |
 | Entry effects | `seq str`: the effects the entry needs, strictly ascending, empty without an entry; what an unflagged launch grants |
@@ -397,18 +398,37 @@ An image is these sections in this order, and nothing follows them.
 | Cleanup plans | `seq plan` |
 | Decompositions | `seq` of `u32` struct and `seq ownership` fields |
 | Dictionary calls | `seq` of `u32` function and `seq param` |
-| Closure sites | `seq` of `u32` module, `closure` and `u32` body, strictly ascending by module, then owner (`main` first, then items by index), then ordinal |
+| Bound calls | `seq` of `seq param` erased parameters and `seq u32` arms, each a dictionary call, one per conformance of the interface in declaration order |
+| Conformance slots | `seq u32`: each conformance's position among its interface's conformances |
+| Closure sites | `seq` of `u32` module, `closure`, `u32` instance and `u32` body, strictly ascending by module, then owner (`main` first, then items by index), then ordinal, then instance |
 | Components | `seq` of `u32` module, `u32` item and a declaration |
 | Bindings | `seq` of `u32` module, `u32` item and a binding |
 | Locations | `seq` of `str` shown path and `str` source |
 
 A body is, in order: `opt failures`; `str` name; `u32` module; `span`; `opt` closure site
-(`u32` module, `closure`); `seq param`; `seq` captures (cell or snapshot, then `ownership`);
-`u32` registers; `seq bool` registers proven to hold immediate scalars; `seq scalar?` register
-types; `seq scalar?` result type of each instruction; `scalar?` result type; `seq ownership`
-result ownership of each instruction; `seq u32` abnormal-exit plan of each instruction; `u32`
-reuse capacity; `seq u32` cell slots; `seq` instructions; `seq span`, one per instruction; and
-`bool`, whether the body is a resource's own `close`.
+(`u32` module, `closure`, `u32` instance); `seq param`; `seq` captures (cell or snapshot, then `ownership` and
+`rep`); `u32` registers; `u32` persistent locals, the registers a session `main` keeps from one
+entry to the next; `seq type` entry, the type of each parameter register and each persistent
+local, as many as the larger of the two counts; `rep` result, what every return delivers;
+`seq ownership` result ownership of each instruction; `seq u32` abnormal-exit plan of each
+instruction; `u32` reuse capacity; `seq u32` cell slots; `seq` instructions; `seq span`, one per
+instruction; `seq` narrowings, each `u32` instruction and the `rep` its result has where its
+operands leave it any, strictly ascending; `seq` frames, each `u32` instruction and `seq` of
+`u32` register and `type`, strictly ascending by instruction and by register; `bool` whether the
+body is a resource's own `close`; `seq u32` shadows, per register the shadow that keeps its value
+to its block's end or 2³²−1, empty when no register has one; `u32` shadow start and `u32` shadow
+end, the range of shadow registers; `seq u32` the cleanup plans whose every owner is a shadow;
+`bool` whether a plan names a copyable owner kept to its block's end; and `bool` whether a
+binding's type holds a channel.
+
+A register enters a body as its entry type, or void when it has none. A frame is written at every
+instruction a branch targets or that follows an instruction with no fall-through (a jump, a back
+edge, an increment, a return, a panic or unreachable), and names every register that is not void
+there. Stage 0 computes the frames after the memory passes, in a pass of its own
+(`wizir::types::settle`): each instruction's result is derived from its operands' types and the
+program's tables, a narrowing applies where that result is any, and where paths meet a register's
+types join (two representations to the least one above both, owned and lent to void). A frame point
+no path reaches has an empty frame.
 
 A component declaration is `str` name, artifact and world; `seq` imports and `seq` functions,
 each `u32` member, `str` name, `seq wit` parameters and `wit` result; and `seq` resources,
@@ -485,6 +505,7 @@ An instruction is its `u8` opcode, then its operands. A register is a `u32`.
 | 71 | spawn | destination, source |
 | 72 | supervise | destination, closure, `opt u32` restart policy |
 | 73, 74 | scope enter, scope exit | none |
+| 75 | back edge | `u32` target |
 
 #### What the decoder checks
 
@@ -499,6 +520,11 @@ substrate's built-in types, name for name and variant for variant, because the r
 those by position; `wizir` reads each type row's name and an enum's variant names from the head
 of its declaration and the leading word of each variant. A version or level the decoder does not know is refused by name.
 
+Narrowings and frames name instructions of their body in strictly ascending order, and a frame's
+registers are strictly ascending registers of the body, none of them void; a fixed
+representation is not `Int64`; the entry has one type per parameter or persistent local, whichever
+is more; and every struct and enum a representation names exists.
+
 Every count is checked against the bytes that remain before anything is allocated for it, so
 the decoder allocates in proportion to its input. An image is at most 256 MiB. A body has at
 most 1,048,576 registers and 1,048,576 instructions. The sum over bodies of registers times
@@ -511,14 +537,21 @@ of a body, of its failure sites and of its calls' writebacks renders at a charac
 its module's source. A failed check is `ImageError::Malformed` with the byte where reading
 stopped.
 
-The verifier proves structure, initialization, places and ownership. It does not prove what
-kind of value a register holds, so an image is as trusted as the compiler that produced it, and
-`wzi` never runs an image from a source it would not run a native executable from. Today every
-image the VM or the native tier runs is one the toolchain's own compiler just wrote, and none is
-read from a file. On the VM, a hostile image that verifies could stop the run with a host panic; on
-the native tier it could do worse, which is why typed register verification must come before any
-image from elsewhere runs. The `wirm_image` fuzz target checks that decoding never panics and
-that every accepted image re-encodes to its own bytes.
+The verifier proves structure, initialization, places and ownership, and derives every
+register's type at every instruction from the entry and the narrowings as stage 0 does; the frames
+must state exactly the derived types, and a narrowing must narrow a result its operands leave any.
+It checks an operand against its instruction's requirement, a return against the result and a
+call's argument against its callee's entry where the derived representation is not any, so a value
+left any, or narrowed wrongly, is still taken on trust. An image is therefore as trusted as the
+compiler that produced it, and `wzi` never runs an image from a source it would not run a native
+executable from. Today every image the VM or the native tier runs is one the toolchain's own
+compiler just wrote, and none is read from a file. On the VM, a hostile image that verifies could
+stop the run with a host panic; on the native tier it could do worse, which is why the typed
+register verification of [ADR-0228](../decisions/0228-every-register-has-a-type-at-every-instruction.md)
+must come before any image from elsewhere runs. The engines read what a register holds (its one
+representation, whether it only ever holds scalars, what each instruction writes) from the
+verifier's typing, never from the image. The `wirm_image` fuzz target checks that decoding never
+panics and that every accepted image re-encodes to its own bytes.
 
 ## Compiler queries
 

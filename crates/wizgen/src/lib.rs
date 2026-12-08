@@ -178,11 +178,7 @@ fn compile_excluding(
 ) -> Result<Result<CompiledProgram, Vec<usize>>, String> {
     let mut module = native_module(optimized)?;
     let helpers = declare_helpers(&mut module)?;
-    let body_kinds: Vec<_> = program
-        .bodies
-        .iter()
-        .map(|body| region_register_kinds(body, program))
-        .collect();
+    let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
     let facts = analyze_program(program, excluded);
     let mut prepared = Vec::with_capacity(program.bodies.len());
@@ -369,7 +365,7 @@ fn prepare_body(
         && body.code.iter().copied().all(|op| {
             native_regs(op, program)
                 .into_iter()
-                .all(|reg| body.scalar[reg as usize])
+                .all(|reg| body.typing.scalar[reg as usize])
         });
     let capture_kinds = native_capture_kinds(body);
     let capture_preloads = native_capture_preloads(body);

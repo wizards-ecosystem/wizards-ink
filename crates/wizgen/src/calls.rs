@@ -102,7 +102,7 @@ pub(super) fn emit_call(
 
     builder.switch_to_block(returned);
     let tag = match (
-        context.program.body(target).result_scalar,
+        context.program.body(target).result.scalar(),
         context.block_results[target.0 as usize],
     ) {
         (Some(kind), _) => builder.ins().iconst(types::I64, kind.tag()),

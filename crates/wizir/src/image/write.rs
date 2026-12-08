@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::code::{
     Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata, FailureProbe,
     FailureProbePhase, FailureSite, FailureSiteKind, Mode, Number, Numeric, Op, Operand,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root, ScalarType,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Rep, Root, Type,
     Writeback, instructions,
 };
 use crate::expr::{Align, FmtKind, FormatSpec};
@@ -19,6 +19,7 @@ use crate::span::Span;
 
 use super::{
     Catalogue, FIRST_LEVEL, FORMAT_VERSION, Field, ImageError, MAGIC, MAX_IMAGE_BYTES, Site,
+    rep_tag,
 };
 
 trait Encode {
@@ -500,21 +501,16 @@ impl Writer {
                 CaptureStorage::Snapshot => 1,
             });
             writer.ownership(capture.ownership);
+            writer.rep(capture.rep);
         });
         self.part = "body registers";
         self.u32(body.registers);
         self.part = "body persistent";
         self.u32(body.persistent);
-        self.part = "body scalar";
-        self.seq(&body.scalar, |writer, scalar| writer.bool(*scalar));
-        self.part = "body scalar types";
-        self.seq(&body.scalar_types, |writer, ty| writer.scalar_option(*ty));
-        self.part = "body scalar results";
-        self.seq(&body.scalar_results, |writer, ty| writer.scalar_option(*ty));
-        self.part = "body block fields";
-        self.seq(&body.block_fields, |writer, block| writer.bool(*block));
-        self.part = "body result scalar";
-        self.scalar_option(body.result_scalar);
+        self.part = "body entry";
+        self.seq(&body.entry, |writer, ty| writer.ty(*ty));
+        self.part = "body result";
+        self.rep(body.result);
         self.part = "body result ownership";
         self.seq(&body.result_ownership, |writer, class| {
             writer.ownership(*class);
@@ -529,6 +525,23 @@ impl Writer {
         self.seq(&body.code, |writer, op| writer.op(*op));
         self.part = "body spans";
         self.seq(&body.spans, |writer, span| writer.span(*span));
+        self.part = "body narrowings";
+        let narrowings: Vec<_> = (0_u32..)
+            .zip(&body.narrowings)
+            .filter_map(|(pc, rep)| Some((pc, (*rep)?)))
+            .collect();
+        self.seq(&narrowings, |writer, &(pc, rep)| {
+            writer.u32(pc);
+            writer.rep(rep);
+        });
+        self.part = "body frames";
+        self.seq(&body.frames, |writer, frame| {
+            writer.u32(frame.pc);
+            writer.seq(&frame.registers, |writer, &(reg, ty)| {
+                writer.u32(reg);
+                writer.ty(ty);
+            });
+        });
         self.part = "body retires argument";
         self.bool(body.retires_argument);
         self.part = "body shadows";
@@ -617,21 +630,29 @@ impl Writer {
         });
     }
 
-    fn scalar_option(&mut self, ty: Option<ScalarType>) {
+    fn rep(&mut self, rep: Rep) {
+        self.u8(rep_tag(rep));
+        match rep {
+            Rep::Fixed(kind) => self.int_kind(kind),
+            Rep::Raw(kind) => self.float_kind(kind),
+            Rep::Tuple(arity) => self.u32(arity),
+            Rep::Struct(id) => self.u32(id.0),
+            Rep::Enum(id) => self.u32(id.0),
+            _ => {}
+        }
+    }
+
+    fn ty(&mut self, ty: Type) {
         match ty {
-            None => self.u8(0),
-            Some(ScalarType::Int) => self.u8(1),
-            Some(ScalarType::Float) => self.u8(2),
-            Some(ScalarType::Fixed(kind)) => {
-                self.u8(3);
-                self.int_kind(kind);
+            Type::Void => self.u8(0),
+            Type::Owned(rep) => {
+                self.u8(1);
+                self.rep(rep);
             }
-            Some(ScalarType::Raw(kind)) => {
-                self.u8(4);
-                self.float_kind(kind);
+            Type::Lent(rep) => {
+                self.u8(2);
+                self.rep(rep);
             }
-            Some(ScalarType::Bool) => self.u8(5),
-            Some(ScalarType::Unit) => self.u8(6),
         }
     }
 

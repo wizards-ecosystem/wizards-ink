@@ -10,7 +10,7 @@ use crate::interp::{ExecutionError, ModuleUnit};
 use crate::vm::Program;
 use crate::vm::code::{
     Body as CompilerBody, BodyId, Callee as CompilerCallee, Mode as OperandMode, Op, Operand,
-    Place, Root, ScalarType,
+    Place, Rep, Root,
 };
 
 struct PortableSignature {
@@ -262,7 +262,7 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
             .ok_or(BuildError::InvalidCompilerProgram(
                 "main body is out of bounds",
             ))?;
-    if entry_body.result_scalar != Some(ScalarType::Unit) {
+    if entry_body.result != Rep::Unit {
         return Err(BuildError::UnsupportedEntryResult);
     }
 

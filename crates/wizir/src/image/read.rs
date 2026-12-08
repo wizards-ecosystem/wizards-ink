@@ -8,8 +8,9 @@ use crate::code::{
     Body, BodyId, BoundCallDecl, BuiltinDeclaration, Callee, CaptureDecl, CaptureSrc,
     CaptureStorage, CleanupDrop, CleanupPlan, Decomposition, DictionaryCallDecl,
     FailureDeclaration, FailureMetadata, FailureProbe, FailureProbePhase, FailureSite,
-    FailureSiteId, FailureSiteKind, Mode, Number, Numeric, Op, Operand, OwnershipClass, ParamDecl,
-    ParamMode, Place, PlanKind, Program, Proj, Reg, Root, ScalarType, Writeback, instructions,
+    FailureSiteId, FailureSiteKind, Frame, Mode, Number, Numeric, Op, Operand, OwnershipClass,
+    ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Rep, Root, Type, Typing, Writeback,
+    instructions,
 };
 use crate::expr::{Align, FmtKind, FormatSpec};
 use crate::foreign::binding::{Affinity, Binding, Callback, Cross, Returns, Scalar};
@@ -354,7 +355,27 @@ fn references(program: &Program) -> Result<(), &'static str> {
         "a site names an existing module",
     )?;
     let located = |id: ModuleId, span: Span| program.locations.locatable(id, span);
+    let named = |rep: Rep| match rep {
+        Rep::Struct(id) => struct_id(id),
+        Rep::Enum(id) => (id.0 as usize) < enums,
+        _ => true,
+    };
     for body in &program.bodies {
+        require(
+            named(body.result)
+                && body.captures.iter().all(|capture| named(capture.rep))
+                && body.narrowings.iter().flatten().all(|&rep| named(rep))
+                && body
+                    .entry
+                    .iter()
+                    .chain(
+                        body.frames
+                            .iter()
+                            .flat_map(|frame| frame.registers.iter().map(|(_, ty)| ty)),
+                    )
+                    .all(|ty| ty.rep().is_none_or(named)),
+            "a representation names an existing type",
+        )?;
         require(
             located(body.module, body.span)
                 && body.spans.iter().all(|&span| located(body.module, span)),
@@ -622,6 +643,7 @@ impl Reader<'_> {
             Ok(CaptureDecl {
                 storage,
                 ownership: reader.ownership()?,
+                rep: reader.rep()?,
             })
         })?;
         let registers = self.u32()?;
@@ -634,11 +656,11 @@ impl Reader<'_> {
             self.at -= 4;
             return self.fail("a body's persistent locals are among its registers");
         }
-        let scalar = self.seq(1, Reader::bool)?;
-        let scalar_types = self.seq(1, Reader::scalar_option)?;
-        let scalar_results = self.seq(1, Reader::scalar_option)?;
-        let block_fields = self.seq(1, Reader::bool)?;
-        let result_scalar = self.scalar_option()?;
+        let entry = self.seq(1, Reader::ty)?;
+        if entry.len() != params.len().max(persistent as usize) {
+            return self.fail("a body's entry types its parameters and persistent locals");
+        }
+        let result = self.rep()?;
         let result_ownership = self.seq(1, Reader::ownership)?;
         let unwind = self.seq(4, Reader::u32)?;
         let reuse_capacity = self.u32()?;
@@ -653,6 +675,33 @@ impl Reader<'_> {
         }
         let code = self.seq(1, Reader::op)?;
         let spans = self.seq(8, Reader::span)?;
+        let mut narrowings = vec![None; code.len()];
+        let mut next = 0;
+        for (pc, rep) in self.seq(5, |reader| Ok((reader.u32()?, reader.rep()?)))? {
+            let Some(narrowing) = narrowings.get_mut(pc as usize).filter(|_| pc >= next) else {
+                return self.fail("narrowings name ascending instructions of their body");
+            };
+            *narrowing = Some(rep);
+            next = pc + 1;
+        }
+        let frames = self.seq(8, |reader| {
+            let pc = reader.u32()?;
+            let registers = reader.seq(5, |reader| Ok((reader.u32()?, reader.ty()?)))?;
+            Ok(Frame { pc, registers })
+        })?;
+        let framed = frames.windows(2).all(|pair| pair[0].pc < pair[1].pc)
+            && frames.iter().all(|frame| {
+                (frame.pc as usize) < code.len()
+                    && frame.registers.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                    && frame
+                        .registers
+                        .iter()
+                        .all(|&(reg, ty)| reg < registers && ty != Type::Void)
+            });
+        if !framed {
+            return self
+                .fail("frames name ascending instructions and the registers that are not void");
+        }
         let retires_argument = self.bool()?;
         let shadows = self.seq(4, Reader::u32)?;
         let shadow_start = self.u32()?;
@@ -670,17 +719,17 @@ impl Reader<'_> {
             captures,
             registers,
             persistent,
-            scalar,
-            scalar_types,
-            scalar_results,
-            block_fields,
-            result_scalar,
+            entry,
+            result,
             result_ownership,
             unwind,
             reuse_capacity,
             cells,
             code,
             spans,
+            narrowings,
+            frames,
+            typing: Typing::default(),
             retires_argument,
             shadows,
             shadow_start,
@@ -766,21 +815,46 @@ impl Reader<'_> {
         })
     }
 
-    fn scalar_option(&mut self) -> Read<Option<ScalarType>> {
-        Ok(match self.tag(7)? {
-            0 => None,
-            1 => Some(ScalarType::Int),
-            2 => Some(ScalarType::Float),
-            3 => {
+    fn rep(&mut self) -> Read<Rep> {
+        Ok(match self.tag(24)? {
+            0 => Rep::Int,
+            1 => Rep::Float,
+            2 => {
                 let kind = self.int_kind()?;
-                if ScalarType::of(NumKind::Int(kind)) != Some(ScalarType::Fixed(kind)) {
-                    return self.fail("a fixed scalar slot is a narrow integer domain");
+                if kind == IntKind::I64 {
+                    return self.fail("a fixed representation is an integer domain other than Int");
                 }
-                Some(ScalarType::Fixed(kind))
+                Rep::Fixed(kind)
             }
-            4 => Some(ScalarType::Raw(self.float_kind()?)),
-            5 => Some(ScalarType::Bool),
-            _ => Some(ScalarType::Unit),
+            3 => Rep::Raw(self.float_kind()?),
+            4 => Rep::Bool,
+            5 => Rep::Unit,
+            6 => Rep::Str,
+            7 => Rep::Bytes,
+            8 => Rep::Secret,
+            9 => Rep::List,
+            10 => Rep::Map,
+            11 => Rep::Set,
+            12 => Rep::Deque,
+            13 => Rep::Heap,
+            14 => Rep::Tuple(self.u32()?),
+            15 => Rep::Struct(StructId(self.u32()?)),
+            16 => Rep::Enum(EnumId(self.u32()?)),
+            17 => Rep::Closure,
+            18 => Rep::Callable,
+            19 => Rep::Task,
+            20 => Rep::Chan,
+            21 => Rep::Fault,
+            22 => Rep::Lease,
+            _ => Rep::Any,
+        })
+    }
+
+    fn ty(&mut self) -> Read<Type> {
+        Ok(match self.tag(3)? {
+            0 => Type::Void,
+            1 => Type::Owned(self.rep()?),
+            _ => Type::Lent(self.rep()?),
         })
     }
 

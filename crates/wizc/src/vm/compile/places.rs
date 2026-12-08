@@ -217,6 +217,8 @@ impl<'checked> Compiler<'checked> {
                 },
                 true,
             );
+            // Each guard writes the slot again; each write takes its declaration.
+            self.declare_value(guard.slot, module, &Ty::Int);
             self.emit_pending(
                 Op::Call(guard.slot, Callee::Fn(locate), window, 4, 0),
                 at,

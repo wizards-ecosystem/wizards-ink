@@ -27,8 +27,8 @@ use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::span::Span;
 use crate::vm::code::{
     BodyId, BuiltinDeclaration, CaptureDecl, CleanupDrop, CleanupPlan, FailureMetadata,
-    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program, Proj, Reg, Root,
-    ScalarType,
+    Mode as OperandMode, Op, Operand, OwnershipClass, ParamMode, Place, Program, Proj, Reg, Rep,
+    Root, ScalarType, Type,
 };
 
 struct LoopContext {
@@ -57,6 +57,7 @@ struct FrameBuilder {
     /// Linear captures of a spawned body and the slots they move into first.
     entry_captures: Vec<(u32, u32)>,
     slot_ownership: Vec<OwnershipClass>,
+    slot_reps: Vec<Rep>,
     /// A function's first dictionary register; a closure carries its dictionaries as first captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
@@ -65,17 +66,14 @@ struct FrameBuilder {
     /// Registers `0..slots` are the checker's local slots.
     next_temp: u32,
     max_reg: u32,
-    scalar: Vec<Option<bool>>,
-    scalar_types: Vec<ScalarState>,
     current_scalar_types: Vec<Option<ScalarType>>,
     #[expect(
         clippy::option_option,
         reason = "outer: whether a hint is set; inner: the scalar it names, or none"
     )]
     scalar_hints: Vec<Option<Option<ScalarType>>>,
-    scalar_results: Vec<Option<ScalarType>>,
+    narrowings: Vec<Option<Rep>>,
     result_ownership: Vec<OwnershipClass>,
-    block_fields: Vec<bool>,
     /// The class each register's writes declare; a temporary has none until its producer notes one.
     ownership: Vec<Option<OwnershipClass>>,
 
@@ -123,13 +121,6 @@ impl At {
     fn position(span: Span) -> Self {
         Self { span, site: None }
     }
-}
-
-#[derive(Clone, Copy)]
-enum ScalarState {
-    Unknown,
-    Exact(ScalarType),
-    Mixed,
 }
 
 struct Compiler<'checked> {
@@ -382,6 +373,13 @@ impl<'checked> Compiler<'checked> {
         self.tables(module).expr_tys.get(&expr)
     }
 
+    fn expr_rep(&self, module: ModuleId, expr: ExprId) -> Rep {
+        self.tables(module)
+            .expr_tys
+            .get(&expr)
+            .map_or(Rep::Any, |ty| self.rep_of(ty))
+    }
+
     fn pat_ty(&self, pat: PatId) -> Option<&'checked Ty> {
         let module = self.module();
         self.tables(module).pat_tys.get(&pat)
@@ -579,16 +577,27 @@ fn compile_validated(
         && let (Some(main), Some(entry)) = (checked.main_fn(), program.main)
     {
         let info = checked.world.fn_info(main);
-        let body = program.fns[entry.function.0 as usize];
-        program.bodies[body.0 as usize].persistent =
-            checked.tables(info.module).bodies[&info.body].slots;
+        let body = &mut program.bodies[program.fns[entry.function.0 as usize].0 as usize];
+        let slots = &checked.tables(info.module).bodies[&info.body];
+        body.persistent = slots.slots;
+        let params = body.entry.len();
+        body.entry.extend(
+            slots
+                .slot_tys
+                .iter()
+                .take(slots.slots as usize)
+                .skip(params)
+                .map(|ty| Type::Owned(rep_of(ty))),
+        );
     }
     validate_enum_variant_arities(checked, &program)?;
+    wizir::types::settle(&mut program);
     crate::vm::verify::verify(&program)?;
     crate::vm::memory::optimize(&mut program);
     if build != Build::Unpropagated {
         crate::vm::memory::propagate(&mut program);
     }
+    wizir::types::settle(&mut program);
     validate_enum_variant_arities(checked, &program)?;
     let image = crate::vm::image::encode(&program)
         .map_err(|error| ExecutionError::Image(error.to_string()))?;
@@ -598,6 +607,32 @@ fn compile_validated(
     })?;
     program.checked_identity = Some(std::sync::Arc::clone(checked.execution_identity()));
     Ok(program)
+}
+
+/// The representation the engines hold a value of `ty` in.
+fn rep_of(ty: &Ty) -> Rep {
+    match ty {
+        Ty::Int => Rep::Int,
+        Ty::Float => Rep::Float,
+        Ty::Fixed(kind) => Rep::of_number(NumKind::Int(*kind)),
+        Ty::Raw(kind) => Rep::Raw(*kind),
+        Ty::Bool => Rep::Bool,
+        Ty::Str => Rep::Str,
+        Ty::Bytes => Rep::Bytes,
+        Ty::Tuple(parts) if parts.is_empty() => Rep::Unit,
+        Ty::Tuple(parts) => Rep::Tuple(parts.len() as u32),
+        Ty::List(_) => Rep::List,
+        Ty::Map(..) => Rep::Map,
+        Ty::Set(_) => Rep::Set,
+        Ty::Deque(_) => Rep::Deque,
+        Ty::Heap(_) => Rep::Heap,
+        Ty::Fn(..) => Rep::Callable,
+        Ty::Task(_) => Rep::Task,
+        Ty::Chan(_) => Rep::Chan,
+        Ty::Struct(id, _) => Rep::of_struct(*id),
+        Ty::Enum(id, _) => Rep::Enum(*id),
+        Ty::Never | Ty::Error | Ty::Param(_) | Ty::Var(_) => Rep::Any,
+    }
 }
 
 fn scalar_type(ty: &Ty) -> Option<ScalarType> {

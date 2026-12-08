@@ -1,13 +1,13 @@
 use crate::code::{
-    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass,
-    ScalarType, Writeback,
+    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass, Rep,
+    Writeback,
 };
 use crate::span::Span;
 
 pub(super) struct BeforeInsertion<'code> {
     pub(super) code: &'code [Op],
     pub(super) spans: &'code [Span],
-    pub(super) scalars: &'code [Option<ScalarType>],
+    pub(super) narrowings: &'code [Option<Rep>],
     pub(super) ownership: &'code [OwnershipClass],
     pub(super) unwind: &'code [u32],
     pub(super) probes: Option<&'code [Vec<FailureProbe>]>,
@@ -53,13 +53,13 @@ pub(super) fn is_safe_insertion(
     let length = before.code.len();
     if length != mapping.len()
         || before.spans.len() != length
-        || before.scalars.len() != length
+        || before.narrowings.len() != length
         || before.ownership.len() != length
         || before.unwind.len() != length
         || mapping.windows(2).any(|pair| pair[0] >= pair[1])
         || mapping.first() != Some(&0)
         || body.code.len() != body.spans.len()
-        || body.code.len() != body.scalar_results.len()
+        || body.code.len() != body.narrowings.len()
         || body.code.len() != body.result_ownership.len()
         || body.code.len() != body.unwind.len()
     {
@@ -84,7 +84,7 @@ pub(super) fn is_safe_insertion(
         };
         if control(&original, op).is_none_or(|after| !same(before.code[pc], after))
             || body.spans[new_pc] != before.spans[pc]
-            || body.scalar_results[new_pc] != before.scalars[pc]
+            || body.narrowings[new_pc] != before.narrowings[pc]
             || body.result_ownership[new_pc] != before.ownership[pc]
             || body.unwind[new_pc] != before.unwind[pc]
         {
@@ -121,7 +121,7 @@ pub(super) fn is_safe_insertion(
             return false;
         }
         if body.unwind[new_pc] != before.unwind[continuation]
-            || body.scalar_results[new_pc].is_some()
+            || body.narrowings[new_pc].is_some()
             || body.result_ownership[new_pc] != OwnershipClass::None
         {
             return false;

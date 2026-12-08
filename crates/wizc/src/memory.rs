@@ -350,17 +350,15 @@ fn built_layout(body: &Body, op: &Op) -> Option<String> {
         | Op::Tuple(_, _, count) => count,
         Op::VariantRef(..) => 0,
         Op::List(_, start, count) if count > 0 => {
-            return Some(
-                match body.scalar_types[start as usize].and_then(flat_width) {
-                    Some((name, width)) => {
-                        format!(
-                            "a flat list of {name}, {width} byte{} per element",
-                            plural(width)
-                        )
-                    }
-                    None => "a list of 32-byte values, one per element".to_string(),
-                },
-            );
+            return Some(match body.typing.kind(start).and_then(flat_width) {
+                Some((name, width)) => {
+                    format!(
+                        "a flat list of {name}, {width} byte{} per element",
+                        plural(width)
+                    )
+                }
+                None => "a list of 32-byte values, one per element".to_string(),
+            });
         }
         _ => return None,
     };
