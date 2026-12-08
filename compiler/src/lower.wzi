@@ -558,14 +558,8 @@ pub fn run(l: inout Lowering) {
             CallExpr => lower_calls.call(&l, next)
             TryExpr => lower_calls.try_expr(&l, next)
             FieldExpr | IndexExpr | RefExpr | AssignStmt => lower_places.place(&l, next)
-            MatchExpr |
-                LetCondition |
-                LetStmt |
-                PathPat |
-                TuplePat |
-                LiteralPat |
-                RangePat |
-                OrPat => lower_patterns.pattern(&l, next)
+            MatchExpr | LetStmt | PathPat | TuplePat | LiteralPat | RangePat | OrPat =>
+                lower_patterns.pattern(&l, next)
             IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
                 lower_loops.control(&l, next)
             ScopeExpr | SpawnExpr | SuperviseExpr => lower_tasks.task(&l, next)

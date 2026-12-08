@@ -108,15 +108,15 @@ fn if_expression(l: inout Lowering, step: Step) {
         lower.save(&l, dst)
         lower.save(&l, l.b.mark())
         lower.resume(&l, step, 1)
-        return lower.schedule(&l, condition, Anywhere)
+        let first = tested(&l, condition) ?? return
+        return lower.schedule(&l, first, Anywhere)
     }
     if step.phase == 1 {
-        let found = lower.value(&l)
-        let flag = lower.read(l, found)
+        let found = lower.read(l, lower.value(&l))
         let mark = lower.restore(&l)
         let dst = lower.restore(&l)
         let skip = l.b.label()
-        let _ = l.b.branch("JumpIfFalse", flag, skip, at)
+        branch_unless(&l, condition, found, skip, at)
         l.b.free_to(mark)
         lower.save(&l, dst)
         lower.save(&l, skip.index)
@@ -162,6 +162,35 @@ fn if_expression(l: inout Lowering, step: Step) {
     }
 }
 
+/// What an `if` or a `while` evaluates first: its `Bool` test, or a `let` test's scrutinee.
+fn tested(l: inout Lowering, condition: NodeId) -> NodeId? {
+    if view.kind(l.s, condition) != LetCondition {
+        return Some(condition)
+    }
+    match lower_patterns.scrutinee(l, condition) {
+        Some(value) => Some(value)
+        None => {
+            lower.not_yet(&l, "a `let` condition")
+            None
+        }
+    }
+}
+
+/// Branches to `fail` unless `condition` holds, given what `tested` named in `found`.
+fn branch_unless(
+    l: inout Lowering,
+    condition: NodeId,
+    found: Register,
+    fail: Label,
+    at: wirm.Span,
+) {
+    if view.kind(l.s, condition) == LetCondition {
+        lower_patterns.let_test(&l, condition, found, fail)
+    } else {
+        let _ = l.b.branch("JumpIfFalse", found, fail, at)
+    }
+}
+
 /// The register every arm writes, or -1 when only the arms' effects are wanted.
 fn destination(l: inout Lowering, want: Want) -> Int {
     match want {
@@ -194,15 +223,15 @@ fn while_loop(l: inout Lowering, step: Step) {
         lower.save(&l, top.index)
         lower.save(&l, l.b.mark())
         lower.resume(&l, step, 1)
-        return lower.schedule(&l, condition, Anywhere)
+        let first = tested(&l, condition) ?? return
+        return lower.schedule(&l, first, Anywhere)
     }
     if step.phase == 1 {
-        let found = lower.value(&l)
-        let flag = lower.read(l, found)
+        let found = lower.read(l, lower.value(&l))
         let base = lower.restore(&l)
         let top = Label(index: lower.restore(&l))
         let exit = l.b.label()
-        let _ = l.b.branch("JumpIfFalse", flag, exit, at)
+        branch_unless(&l, condition, found, exit, at)
         l.b.free_to(base)
         let depth = if binds { l.scopes.len() - 1 } else { l.scopes.len() }
         let next = l.b.label()

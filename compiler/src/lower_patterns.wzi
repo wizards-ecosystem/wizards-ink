@@ -48,11 +48,10 @@ pub enum Taking {
     Kept
 }
 
-/// Lowers a `match`, a `let` condition or a `let` statement.
+/// Lowers a `match` or a `let` statement.
 pub fn pattern(l: inout Lowering, step: Step) {
     match view.kind(l.s, step.node) {
         MatchExpr => match_expr(&l, step)
-        LetCondition => condition(&l, step)
         LetStmt => let_statement(&l, step)
         kind => lower.not_yet(&l, "{kind}")
     }
@@ -121,42 +120,43 @@ fn let_statement(l: inout Lowering, step: Step) {
     lower.answer(&l, Unwanted)
 }
 
-/// `let pattern = value` as the test of an `if` or a `while`: the value once, then a `Bool` in the
-/// wanted register, true with the bindings written and owned in the innermost scope, which the
-/// consumer opens before the condition and closes after the arm or pass.
-fn condition(l: inout Lowering, step: Step) {
-    let parts = view.children(l.s, step.node)
-    let pattern = parts.get(0) ?? return lower.not_yet(&l, "a `let` condition")
-    let value = parts.get(1) ?? return lower.not_yet(&l, "a `let` condition")
-    if step.phase == 0 {
-        lower.save(&l, lower.target(&l, step.want).index)
-        lower.save(&l, l.b.mark())
-        lower.resume(&l, step, 1)
-        return lower.schedule(&l, value, Anywhere)
-    }
-    let from = lower.read(l, lower.value(&l))
-    let mark = lower.restore(&l)
-    let dst = Register(index: lower.restore(&l))
+/// The scrutinee of `let pattern = value`, the test of an `if` or a `while`.
+pub fn scrutinee(l: Lowering, condition: NodeId) -> NodeId? {
+    view.children(l.s, condition).get(1)
+}
+
+/// `let pattern = value` as the test of an `if` or a `while`, its value already in `from`: the
+/// pattern's tests branch to `fail`, and the way on writes the bindings, owned in the innermost
+/// scope, which the consumer opens before the value and closes after the arm or pass. Branching
+/// straight out, as a `match` arm does, leaves a binding written on every path that reads it.
+pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Label) {
+    let pattern =
+        view.children(l.s, condition).get(0)
+            ?? return lower.not_yet(&l, "a `let` condition")
+    let value = scrutinee(l, condition) ?? return lower.not_yet(&l, "a `let` condition")
     let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped scrutinee")
-    if lower.class(&l, ty) == Ownership.Resource {
+    let class = lower.class(&l, ty)
+    if class == Ownership.Resource {
         return lower.not_yet(&l, "a resource a failed `let` condition abandons")
     }
-    let at = lower.span(l, step.node)
-    let fail = l.b.label()
-    let done = l.b.label()
-    tests(&l, pattern, from, fail)
+    if from.index < l.b.slots || class != Ownership.Linear {
+        tests(&l, pattern, from, fail)
+        let _ = bind(&l, pattern, from)
+        return
+    }
+    let at = lower.span(l, condition)
+    let failed = l.b.label()
+    let passed = l.b.label()
+    tests(&l, pattern, from, failed)
     if !bind(&l, pattern, from) {
         return
     }
     abandon(&l, from, value)
-    let _ = l.b.bool(dst, true, at)
-    let _ = l.b.jump(done, at)
-    l.b.bind(fail)
+    let _ = l.b.jump(passed, at)
+    l.b.bind(failed)
     abandon(&l, from, value)
-    let _ = l.b.bool(dst, false, at)
-    l.b.bind(done)
-    l.b.free_to(mark)
-    lower.deliver(&l, step.want, dst)
+    let _ = l.b.jump(fail, at)
+    l.b.bind(passed)
 }
 
 /// Releases what a pattern's bindings left of the linear value of `value` a temporary `from`
