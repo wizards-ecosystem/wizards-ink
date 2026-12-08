@@ -127,6 +127,10 @@ pub fn declare(units: List<Unit>, base: World, builtins: Set<String>) -> Declare
             d.world.prelude = module
             d.world.lang.stride = public_type(d.world, module, "Stride")
             d.world.lang.restart = public_type(d.world, module, "Restart")
+            d.world.lang.arena = public_type(d.world, module, "Arena")
+            d.world.lang.graph = public_type(d.world, module, "Graph")
+            d.world.lang.handle = public_type(d.world, module, "Handle")
+            d.world.lang.link = public_type(d.world, module, "Link")
         }
         if d.units[index].key == ModuleKey(package: "std", name: "json") {
             d.world.lang.json = d.world.modules[module].interfaces["Json"]

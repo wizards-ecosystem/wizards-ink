@@ -225,6 +225,10 @@ pub struct World {
 pub struct Lang {
     stride: Int?
     restart: Int?
+    arena: Int?
+    graph: Int?
+    handle: Int?
+    link: Int?
     json: Int?
 }
 
@@ -379,7 +383,15 @@ pub fn new() -> World {
             containers: Map<String, List<Trait?>>(),
             foreign: Map<String, String>(),
         ),
-        lang: Lang(stride: None, restart: None, json: None),
+        lang: Lang(
+            stride: None,
+            restart: None,
+            arena: None,
+            graph: None,
+            handle: None,
+            link: None,
+            json: None,
+        ),
         main: None,
     )
     world.hosts = world.modules.len()

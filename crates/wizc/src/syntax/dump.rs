@@ -161,55 +161,7 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
             };
             (span.start, span.end, kind, types::display(ty, &names))
         };
-        let spanned = |kind: &'static str, expr: &ast::ExprId, text: String| {
-            let span = ast.expr(*expr).span;
-            (span.start, span.end, kind, text)
-        };
-        let mut typed: Vec<_> = tables
-            .expr_tys
-            .iter()
-            .filter(|(expr, _)| !ast.is_generated_expr(**expr))
-            .map(|(expr, ty)| shown("expr", ast.expr(*expr).span, ty))
-            .chain(
-                tables
-                    .pat_tys
-                    .iter()
-                    .filter(|(pat, _)| !ast.is_generated_pat(**pat))
-                    .map(|(pat, ty)| shown("pat", ast.pat(*pat).span, ty)),
-            )
-            .chain(
-                tables
-                    .name_resolutions
-                    .iter()
-                    .filter(|(expr, _)| !ast.is_generated_expr(**expr))
-                    .map(|(expr, name)| spanned("name", expr, name_text(world, *name))),
-            )
-            .chain(
-                tables
-                    .call_resolutions
-                    .iter()
-                    .filter(|(expr, _)| !ast.is_generated_expr(**expr))
-                    .map(|(expr, call)| spanned("call", expr, call_text(world, call))),
-            )
-            .chain(
-                tables
-                    .closures
-                    .iter()
-                    .filter(|(expr, _)| !ast.is_generated_expr(**expr))
-                    .map(|(expr, closure)| spanned("closure", expr, closure_text(closure))),
-            )
-            .chain(
-                tables
-                    .pattern_resolutions
-                    .iter()
-                    .filter(|(pat, _)| !ast.is_generated_pat(**pat))
-                    .map(|(pat, found)| {
-                        let span = ast.pat(*pat).span;
-                        let text = matched_text(world, &ast.pat(*pat).kind, found);
-                        (span.start, span.end, "match", text)
-                    }),
-            )
-            .collect();
+        let mut typed = body_lines(world, ast, tables, &shown);
         typed.sort();
         typed.dedup();
         for (start, end, kind, ty) in typed {
@@ -323,6 +275,109 @@ fn matched_text(world: &World, kind: &ast::PatKind, found: &check::PatRes) -> St
             ..
         } => variant_text(world, *enumeration, *variant),
         check::PatRes::Struct { id, .. } => format!("struct {}", world.struct_info(*id).name),
+    }
+}
+
+/// A body dump line: its span, its kind and what it says.
+type BodyLine = (u32, u32, &'static str, String);
+
+/// Every typed node of a module's bodies by span: its type, what a name or call resolved to, each
+/// closure and pattern, each field read's index, each index's kind and each `for` loop's held
+/// iterable, read from the innermost frame around it.
+fn body_lines(
+    world: &World,
+    ast: &ast::Module,
+    tables: &check::ModuleTables,
+    shown: &dyn Fn(&'static str, Span, &types::Ty) -> BodyLine,
+) -> Vec<BodyLine> {
+    let spanned = |kind: &'static str, expr: &ast::ExprId, text: String| {
+        let span = ast.expr(*expr).span;
+        (span.start, span.end, kind, text)
+    };
+    let typed = tables
+        .expr_tys
+        .iter()
+        .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+        .map(|(expr, ty)| shown("expr", ast.expr(*expr).span, ty))
+        .chain(
+            tables
+                .pat_tys
+                .iter()
+                .filter(|(pat, _)| !ast.is_generated_pat(**pat))
+                .map(|(pat, ty)| shown("pat", ast.pat(*pat).span, ty)),
+        )
+        .chain(
+            tables
+                .name_resolutions
+                .iter()
+                .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+                .map(|(expr, name)| spanned("name", expr, name_text(world, *name))),
+        )
+        .chain(
+            tables
+                .call_resolutions
+                .iter()
+                .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+                .map(|(expr, call)| spanned("call", expr, call_text(world, call))),
+        )
+        .chain(
+            tables
+                .closures
+                .iter()
+                .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+                .map(|(expr, closure)| spanned("closure", expr, closure_text(closure))),
+        )
+        .chain(
+            tables
+                .pattern_resolutions
+                .iter()
+                .filter(|(pat, _)| !ast.is_generated_pat(**pat))
+                .map(|(pat, found)| {
+                    let span = ast.pat(*pat).span;
+                    let text = matched_text(world, &ast.pat(*pat).kind, found);
+                    (span.start, span.end, "match", text)
+                }),
+        );
+    let fields = tables
+        .field_resolutions
+        .iter()
+        .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+        .map(|(expr, field)| spanned("field", expr, field.to_string()));
+    let indexes = tables
+        .index_kind
+        .iter()
+        .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+        .map(|(expr, kind)| spanned("index", expr, index_text(*kind).to_string()));
+    let iterations = tables
+        .iter_slots
+        .iter()
+        .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+        .filter_map(|(expr, slot)| {
+            let span = ast.expr(*expr).span;
+            let frame = tables
+                .bodies
+                .iter()
+                .map(|(body, info)| (ast.expr(*body).span, info))
+                .filter(|(at, _)| at.start <= span.start && span.end <= at.end)
+                .min_by_key(|(at, _)| at.end - at.start)?;
+            let held = frame.1.slot_tys.get(*slot as usize)?;
+            Some(shown("iterate", span, held))
+        });
+    typed
+        .chain(fields)
+        .chain(indexes)
+        .chain(iterations)
+        .collect()
+}
+
+fn index_text(kind: check::IndexKind) -> &'static str {
+    match kind {
+        check::IndexKind::ListIndex => "list",
+        check::IndexKind::ListSlice => "slice",
+        check::IndexKind::MapKey => "map",
+        check::IndexKind::Slot => "slot",
+        check::IndexKind::Node => "node",
+        check::IndexKind::Link => "link",
     }
 }
 

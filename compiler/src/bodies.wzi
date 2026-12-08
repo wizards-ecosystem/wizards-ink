@@ -164,6 +164,11 @@ struct Checker {
     /// What each pattern binding into a slot binds, by node; variant and struct patterns are
     /// read from `cases`.
     matchings: Map<Int, typed.Matched>
+    /// Each field read's index among its struct's fields, by node.
+    fields: Map<Int, Int>
+    indexes: Map<Int, typed.IndexKind>
+    /// Each `for` statement's iteration slot and the type it holds, by node.
+    iterations: Map<Int, (Int, TypeId)>
 }
 
 /// The definition a body belongs to, and its node.
@@ -275,6 +280,9 @@ pub fn check_program(
         nonescaping,
         lent: Set<Int>(),
         matchings: Map<Int, typed.Matched>(),
+        fields: Map<Int, Int>(),
+        indexes: Map<Int, typed.IndexKind>(),
+        iterations: Map<Int, (Int, TypeId)>(),
     )
     for index in 0..units.len() {
         enter(&c, units[index], hosts + index)
@@ -419,6 +427,9 @@ fn begin(
     c.frames = [frame(false)]
     c.lent = Set<Int>()
     c.matchings = Map<Int, typed.Matched>()
+    c.fields = Map<Int, Int>()
+    c.indexes = Map<Int, typed.IndexKind>()
+    c.iterations = Map<Int, (Int, TypeId)>()
     c.resolutions = Map<Int, typed.Resolution>()
     c.calls = Map<Int, Pending>()
     c.closures = Map<Int, typed.Closure>()
@@ -487,6 +498,35 @@ fn finish(c: inout Checker) {
             body.matched[at] = Some(matched)
         }
     }
+    for (index, field) in c.fields {
+        let node = NodeId(index)
+        if let Some(at) = typed.row(body, node) {
+            body.fields[at] = Some(field)
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "field", "{field}"))
+        }
+    }
+    for (index, kind) in c.indexes {
+        let node = NodeId(index)
+        if let Some(at) = typed.row(body, node) {
+            body.indexes[at] = Some(kind)
+            let text = index_text(kind)
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "index", text))
+        }
+    }
+    for (index, (slot, held)) in c.iterations {
+        let node = NodeId(index)
+        let iterable = view.children(c.s, node).get(1) ?? continue
+        if let Some(at) = typed.row(body, node) {
+            body.iterations[at] = Some(slot)
+            let ty = infer.resolved_in(c.infer, &c.world.types, &memo, held)
+            let text = types.display(c.world.types, names, ty)
+            c
+                .lines
+                .push(
+                    (view.start(c.s, iterable), view.end(c.s, iterable), "iterate", text),
+                )
+        }
+    }
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
         if let Some(found) = body.names[at] {
@@ -547,6 +587,17 @@ fn matched_text(c: Checker, node: NodeId, found: typed.Matched) -> String {
         }
         MatchesVariant(def, variant, _) => variant_text(c, def, variant)
         MatchesStruct(def, _) => "struct {c.world.defs[def].name}"
+    }
+}
+
+fn index_text(kind: typed.IndexKind) -> String {
+    match kind {
+        typed.IndexKind.ListIndex => "list"
+        typed.IndexKind.ListSlice => "slice"
+        typed.IndexKind.MapKey => "map"
+        typed.IndexKind.ArenaSlot => "slot"
+        typed.IndexKind.GraphNode => "node"
+        typed.IndexKind.GraphLink => "link"
     }
 }
 
@@ -947,7 +998,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         }
         BreakStmt | ContinueStmt => never(&c)
         FieldExpr => field(&c, node, parts)
-        IndexExpr => index(&c, parts)
+        IndexExpr => index(&c, node, parts)
         CallExpr => call(&c, node, parts, expected)
         TryExpr => try_expr(&c, node, parts)
         ClosureExpr => closure(&c, node, expected)
@@ -1343,7 +1394,7 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
             false
         }
         ForStmt => {
-            for_statement(&c, parts)
+            for_statement(&c, statement, parts)
             false
         }
         WhileStmt => {
@@ -1444,9 +1495,9 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
                 }
                 None => c.world.types.failed()
             }
-            FieldExpr if !root => field_type(&c, ty, member_name(c, step))
+            FieldExpr if !root => field_type(&c, step, ty, member_name(c, step))
             IndexExpr if !root =>
-                index_into(&c, ty, view.children(c.s, step).get(1), true)
+                index_into(&c, step, ty, view.children(c.s, step).get(1), true)
             FieldExpr | IndexExpr => c.world.types.failed()
             _ => {
                 not_yet(&c, "an unread place")
@@ -1461,12 +1512,19 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
     path
 }
 
-fn for_statement(c: inout Checker, parts: List<NodeId>) {
+fn for_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     let pattern = parts.get(0) ?? return
     let iterable = parts.get(1) ?? return
     let body = parts.get(2) ?? return
     let ty = infer_expr(&c, iterable, None)
     let element = element_of(&c, ty)
+    // A loop over a domain walks the list of its live entries, which the loop holds in its place.
+    let held = if is_def(&c, ty, c.world.lang.arena) {
+        c.world.types.container("List", [element])
+    } else {
+        ty
+    }
+    c.iterations[statement.index] = (new_slot(&c, held), held)
     let depth = c.locals.names.len()
     bind_pattern(&c, pattern, element)
     let _ = infer_expr(&c, body, None)
@@ -1491,11 +1549,33 @@ fn element_of(c: inout Checker, ty: TypeId) -> TypeId {
         Scalar("Bytes") => scalar(&c, "Uint8")
         Nominal(def, _) if def == c.owned.range || Some(def) == c.world.lang.stride =>
             scalar(&c, "Int")
+        Nominal(def, run) if Some(def) == c.world.lang.arena => {
+            let args = c.world.types.items(run)
+            let handle = nominal_of(&c, c.world.lang.handle, args)
+            c.world.types.tuple([handle, args[0]])
+        }
         Never | Failed => found
         _ => {
             not_yet(&c, "iterating a value stage 0 refuses")
             c.world.types.failed()
         }
+    }
+}
+
+/// The definition `def` names applied to `args`, failed when the prelude does not declare it.
+fn nominal_of(c: inout Checker, def: Int?, args: List<TypeId>) -> TypeId {
+    match def {
+        Some(found) => c.world.types.nominal(found, args)
+        None => c.world.types.failed()
+    }
+}
+
+/// Whether a type is the definition `def` names, once its unknowns are as solved as they are now.
+fn is_def(c: inout Checker, ty: TypeId, def: Int?) -> Bool {
+    let found = shallow(&c, ty)
+    match c.world.types.kind(found) {
+        Nominal(at, _) => Some(at) == def
+        _ => false
     }
 }
 
@@ -2366,24 +2446,26 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
         let element = fresh(&c)
         let option = option_of(&c, element)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
-        let ty = field_type(&c, element, member)
+        let ty = field_type(&c, node, element, member)
         return wrap_optional(&c, ty)
     }
-    field_type(&c, base_ty, member)
+    field_type(&c, node, base_ty, member)
 }
 
 fn wrap_optional(c: inout Checker, ty: TypeId) -> TypeId {
     if option_inner(&c, ty).is_some() { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
-fn field_type(c: inout Checker, base: TypeId, member: String) -> TypeId {
+fn field_type(c: inout Checker, node: NodeId, base: TypeId, member: String) -> TypeId {
     let found = shallow(&c, base)
     match c.world.types.kind(found) {
         Nominal(def, run) => {
             let args = c.world.types.items(run)
-            for declared in c.world.defs[def].fields {
-                if declared.name == member {
-                    return c.world.types.instantiate(declared.ty, args)
+            let fields = c.world.defs[def].fields
+            for at in 0..fields.len() {
+                if fields[at].name == member {
+                    c.fields[node.index] = at
+                    return c.world.types.instantiate(fields[at].ty, args)
                 }
             }
             not_yet(&c, "a field stage 0 reads otherwise")
@@ -2397,39 +2479,53 @@ fn field_type(c: inout Checker, base: TypeId, member: String) -> TypeId {
     }
 }
 
-fn index(c: inout Checker, parts: List<NodeId>) -> TypeId {
+fn index(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
     let base = parts.get(0) ?? return c.world.types.failed()
     let base_ty = infer_expr(&c, base, None)
-    index_into(&c, base_ty, parts.get(1), false)
+    index_into(&c, node, base_ty, parts.get(1), false)
 }
 
-fn index_into(c: inout Checker, base_ty: TypeId, at: NodeId?, write: Bool) -> TypeId {
+fn index_into(
+    c: inout Checker,
+    node: NodeId,
+    base_ty: TypeId,
+    at: NodeId?,
+    write: Bool,
+) -> TypeId {
     let position = at ?? return c.world.types.failed()
     let found = shallow(&c, base_ty)
     match c.world.types.kind(found) {
         Container("List", run) => {
             let ty = infer_expr(&c, position, None)
-            if is_range(&c, ty) {
+            if is_def(&c, ty, Some(c.owned.range)) {
+                c.indexes[node.index] = typed.IndexKind.ListSlice
                 return found
             }
             let int = scalar(&c, "Int")
             expect(&c, position, ty, int, "a list index")
+            c.indexes[node.index] = typed.IndexKind.ListIndex
             c.world.types.parts[run.start]
         }
         Scalar("Bytes") => {
             let ty = infer_expr(&c, position, None)
-            if is_range(&c, ty) {
+            if is_def(&c, ty, Some(c.owned.range)) {
+                c.indexes[node.index] = typed.IndexKind.ListSlice
                 return found
             }
             let int = scalar(&c, "Int")
             expect(&c, position, ty, int, "a byte index")
+            c.indexes[node.index] = typed.IndexKind.ListIndex
             scalar(&c, "Uint8")
         }
         Container("Map", run) => {
             let items = c.world.types.items(run)
             let _ = infer_expr(&c, position, Some(items[0]))
+            c.indexes[node.index] = typed.IndexKind.MapKey
             if write { items[1] } else { option_of(&c, items[1]) }
         }
+        Nominal(def, run) if Some(def) == c.world.lang.arena
+            || Some(def) == c.world.lang.graph =>
+            domain_index(&c, node, def, c.world.types.items(run), position)
         Failed | Never => {
             let _ = infer_expr(&c, position, None)
             found
@@ -2441,12 +2537,30 @@ fn index_into(c: inout Checker, base_ty: TypeId, at: NodeId?, write: Bool) -> Ty
     }
 }
 
-fn is_range(c: inout Checker, ty: TypeId) -> Bool {
-    let found = shallow(&c, ty)
-    match c.world.types.kind(found) {
-        Nominal(def, _) => def == c.owned.range
-        _ => false
+/// An arena's slot or a graph's node by its handle, or a graph link's payload by the link.
+fn domain_index(
+    c: inout Checker,
+    node: NodeId,
+    def: Int,
+    args: List<TypeId>,
+    position: NodeId,
+) -> TypeId {
+    let ty = infer_expr(&c, position, None)
+    let graph = Some(def) == c.world.lang.graph
+    let (kind, wanted, element) = if graph && is_def(&c, ty, c.world.lang.link) {
+        (typed.IndexKind.GraphLink, nominal_of(&c, c.world.lang.link, args), args[1])
+    } else {
+        let handle = nominal_of(&c, c.world.lang.handle, [args[0]])
+        let kind = if graph {
+            typed.IndexKind.GraphNode
+        } else {
+            typed.IndexKind.ArenaSlot
+        }
+        (kind, handle, args[0])
     }
+    expect(&c, position, ty, wanted, "a handle into this domain")
+    c.indexes[node.index] = kind
+    element
 }
 
 /// The arguments of a call as written: each value, its label, and whether it is passed `&`.
@@ -3250,26 +3364,31 @@ fn dot_call(
     }
     let tiers = dot_tiers(&c, member, receiver)
     let result = match held_function(&c, receiver, member) {
-        Some(held) if tiers.all(fn(tier) { tier.len() == 0 }) =>
+        Some((field, held)) if tiers.all(fn(tier) { tier.len() == 0 }) => {
+            if let Some(call) = c.calling {
+                c.fields[call.index] = field
+            }
             finish_call(&c, Value(held), args, None, expected)
+        }
         _ => tiered_call(&c, tiers, args, base, receiver, expected)
     }
     if optional { wrap_optional(&c, result) } else { result }
 }
 
-/// The type of the receiver's field named `member` when it holds a function.
-fn held_function(c: inout Checker, receiver: TypeId, member: String) -> TypeId? {
+/// The index and type of the receiver's field named `member` when it holds a function.
+fn held_function(c: inout Checker, receiver: TypeId, member: String) -> (Int, TypeId)? {
     let found = shallow(&c, receiver)
     let (def, run) = match c.world.types.kind(found) {
         Nominal(def, run) => (def, run)
         _ => return None
     }
     let args = c.world.types.items(run)
-    for declared in c.world.defs[def].fields {
-        if declared.name == member {
-            let ty = c.world.types.instantiate(declared.ty, args)
+    let fields = c.world.defs[def].fields
+    for at in 0..fields.len() {
+        if fields[at].name == member {
+            let ty = c.world.types.instantiate(fields[at].ty, args)
             return match c.world.types.kind(ty) {
-                Callable(_, _, _) => Some(ty)
+                Callable(_, _, _) => Some((at, ty))
                 _ => None
             }
         }
