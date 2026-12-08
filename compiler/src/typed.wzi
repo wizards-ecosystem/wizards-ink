@@ -113,8 +113,10 @@ pub struct Closure {
     /// The closure's own frame: its parameters first, then each binding in order.
     slots: List<TypeId>
     captures: List<Capture>
-    /// The captures shared through reference cells.
+    /// The closure's own slots shared with non-escaping closures inside it, held in cells.
     cells: List<Int>
+    /// The captures it shares on with non-escaping closures inside it, held in cells.
+    capture_cells: List<Int>
 }
 
 /// One definition's typed body.
@@ -149,8 +151,6 @@ pub struct Body {
     bounds: List<Witness>
     /// The slots shared with non-escaping closures, held in reference cells.
     cells: List<Int>
-    /// A spawned body's linear captures and the slots they move into when its task starts.
-    entry_captures: List<(Int, Int)>
 }
 
 /// A body over the run `first..=root` with every column empty.
@@ -182,7 +182,6 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         slots: [],
         bounds: [],
         cells: [],
-        entry_captures: [],
     )
 }
 

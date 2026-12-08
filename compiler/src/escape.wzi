@@ -1,0 +1,96 @@
+// Which parameters of a function a closure it is handed cannot outlive: a parameter the body only
+// calls, outside any closure or task it makes, and never reads as a value or shadows. A closure
+// passed straight to such a parameter is non-escaping, so what it captures is shared in cells.
+
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+
+/// For each parameter, by the one name its pattern binds if it binds just one, whether it does
+/// not escape the function body `body`.
+pub fn nonescaping(s: Syntax, body: NodeId, names: List<String?>) -> List<Bool> {
+    names.map(
+        fn(written) {
+            match written {
+                Some(name) => !escapes(s, body, name)
+                None => false
+            }
+        },
+    )
+}
+
+fn plain_name(s: Syntax, pattern: NodeId) -> String? {
+    if view.kind(s, pattern) != PathPat || view.child(s, pattern, PatArgList).is_some() {
+        return None
+    }
+    let words = view.words(s, pattern)
+    if words.len() == 1 { Some(words[0].text) } else { None }
+}
+
+/// Whether `name` escapes the body: read as a value, bound again, or called inside a closure or
+/// task the body makes.
+fn escapes(s: Syntax, body: NodeId, name: String) -> Bool {
+    var pending = [(body, false)]
+    while let Some((node, inside)) = pending.pop() {
+        let kind = view.kind(s, node)
+        if view.is_type(kind) && kind != ErrorTree {
+            continue
+        }
+        if view.is_pattern(kind) && kind != ErrorTree {
+            if binds(s, node, name) {
+                return true
+            }
+            continue
+        }
+        let parts = view.children(s, node)
+        match kind {
+            NameExpr => {
+                if view.text(s, node) == name {
+                    return true
+                }
+            }
+            CallExpr => {
+                let callee = parts.get(0) ?? continue
+                let direct =
+                    view.kind(s, callee) == NameExpr && view.text(s, callee) == name
+                if direct && inside {
+                    return true
+                }
+                for at in 0..parts.len() {
+                    if at > 0 || !direct {
+                        pending.push((parts[at], inside))
+                    }
+                }
+            }
+            ClosureExpr | SpawnExpr => {
+                for part in parts {
+                    pending.push((part, true))
+                }
+            }
+            SuperviseExpr => {
+                for at in 0..parts.len() {
+                    pending.push((parts[at], inside || at == parts.len() - 1))
+                }
+            }
+            _ => {
+                for part in parts {
+                    pending.push((part, inside))
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Whether a pattern binds `name` anywhere inside it.
+fn binds(s: Syntax, pattern: NodeId, name: String) -> Bool {
+    var pending = [pattern]
+    while let Some(node) = pending.pop() {
+        if plain_name(s, node) == Some(name) {
+            return true
+        }
+        pending.extend(view.children(s, node))
+    }
+    false
+}

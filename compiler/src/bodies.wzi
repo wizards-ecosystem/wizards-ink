@@ -3,6 +3,7 @@
 
 import declare.Unit
 import entail
+import escape
 import exhaust
 import exhaust.Arm
 import exhaust.Case
@@ -20,6 +21,8 @@ import tree.NodeKind
 import traits
 import typed
 import typed.Callee
+import typed.Capture
+import typed.Matched
 import typed.Resolution
 import typed.Source
 import types
@@ -146,6 +149,13 @@ struct Checker {
     bounds: List<Int>
     /// Each `try` whose error type and the body's are settled at the body's end.
     conversions: List<(NodeId, TypeId, TypeId)>
+    /// Which parameters of each function written with a body do not escape it, by function.
+    nonescaping: Map<Int, List<Bool>>
+    /// The closures passed straight to a parameter that does not escape, by node.
+    lent: Set<Int>
+    /// What each pattern binding into a slot binds, by node; variant and struct patterns are
+    /// read from `cases`.
+    matchings: Map<Int, typed.Matched>
 }
 
 /// The definition a body belongs to, and its node.
@@ -171,9 +181,13 @@ struct Held {
 /// A frame being typed, the definition's or a closure's: its slots, and what it captures from
 /// the frames around it, each by the frame depth and slot it reads.
 struct Frame {
+    escaping: Bool
     slots: List<TypeId>
     captures: List<typed.Capture>
     captured: List<(Int, Int)>
+    /// The slots and the captures shared with non-escaping closures inside, held in cells.
+    cells: List<Int>
+    capture_cells: List<Int>
 }
 
 /// A call as typed, its types still to be resolved.
@@ -209,6 +223,14 @@ pub fn check_program(
         declared.tests[(found.tests[at].module, found.tests[at].node.index)] = at
     }
     let hosts = found.hosts
+    var nonescaping = Map<Int, List<Bool>>()
+    for at in 0..found.fns.len() {
+        let module = found.fns[at].module - hosts
+        if let (Some(body), Some(unit)) = (found.fns[at].body, units.get(module)) {
+            let names = found.fns[at].signature.params.map(fn(param) { param.label })
+            nonescaping[at] = escape.nonescaping(unit.syntax, body, names)
+        }
+    }
     let first = units.get(0) ?? return []
     var world = found
     let returns = world.types.unit()
@@ -242,6 +264,9 @@ pub fn check_program(
         closures: Map<Int, typed.Closure>(),
         bounds: [],
         conversions: [],
+        nonescaping,
+        lent: Set<Int>(),
+        matchings: Map<Int, typed.Matched>(),
     )
     for index in 0..units.len() {
         enter(&c, units[index], hosts + index)
@@ -383,7 +408,9 @@ fn begin(
     c.witnesses = []
     c.bounds = []
     c.conversions = []
-    c.frames = [Frame(slots: [], captures: [], captured: [])]
+    c.frames = [frame(false)]
+    c.lent = Set<Int>()
+    c.matchings = Map<Int, typed.Matched>()
     c.resolutions = Map<Int, typed.Resolution>()
     c.calls = Map<Int, Pending>()
     c.closures = Map<Int, typed.Closure>()
@@ -440,15 +467,40 @@ fn finish(c: inout Checker) {
     for ty in c.frames[0].slots {
         body.slots.push(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
     }
+    body.cells = c.frames[0].cells
+    for (index, found) in c.cases {
+        let made = match found {
+            VariantCase(def, variant, slots) =>
+                Some(typed.Matched.MatchesVariant(def, variant, slots))
+            StructCase(def, slots) => Some(typed.Matched.MatchesStruct(def, slots))
+            _ => c.matchings[index]
+        }
+        if let (Some(matched), Some(at)) = (made, typed.row(body, NodeId(index))) {
+            body.matched[at] = Some(matched)
+        }
+    }
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
         if let Some(found) = body.names[at] {
             let text = name_text(c, found)
             c.lines.push((view.start(c.s, node), view.end(c.s, node), "name", text))
         }
+        if let Some(found) = body.matched[at] {
+            let text = matched_text(c, node, found)
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "match", text))
+        }
         if let Some(found) = body.calls[at] {
             let text = call_text(c, found)
             c.lines.push((view.start(c.s, node), view.end(c.s, node), "call", text))
+        }
+        if let Some(found) = body.closures[at] {
+            let kind = view.kind(c.s, node)
+            if kind == ClosureExpr || kind == SpawnExpr || kind == SuperviseExpr {
+                let text = closure_text(found)
+                c
+                    .lines
+                    .push((view.start(c.s, node), view.end(c.s, node), "closure", text))
+            }
         }
     }
     c.bodies.push(body)
@@ -470,6 +522,31 @@ fn name_text(c: Checker, found: typed.Resolution) -> String {
 
 fn variant_text(c: Checker, def: Int, variant: Int) -> String {
     "variant {c.world.defs[def].name}.{c.world.defs[def].variants[variant].name}"
+}
+
+/// What a pattern resolved to, as the body dump writes it: a binding by the name it binds, `_`
+/// for a wildcard, nothing for a refused tuple; a variant or struct by name.
+fn matched_text(c: Checker, node: NodeId, found: typed.Matched) -> String {
+    match found {
+        BindsSlot(_) => {
+            let words = view.words(c.s, node)
+            if view.kind(c.s, node) == PathPat && words.len() == 1 {
+                "bind {words[0].text}"
+            } else {
+                "bind"
+            }
+        }
+        MatchesVariant(def, variant, _) => variant_text(c, def, variant)
+        MatchesStruct(def, _) => "struct {c.world.defs[def].name}"
+    }
+}
+
+/// Whether a closure escapes, how many captures it holds and which it shares on in cells, as the
+/// body dump writes it; its own slots are numbered apart in the two compilers.
+fn closure_text(found: typed.Closure) -> String {
+    let cells = found.capture_cells.sorted().map(fn(at) { "{at}" }).join(",")
+    let kind = if found.escaping { "escaping" } else { "lent" }
+    "{kind} captures={found.captures.len()} cells={cells}"
 }
 
 /// What a call reaches, and where each parameter's value comes from, as the body dump writes it.
@@ -639,7 +716,7 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
             if let Some(param) = declared.signature.params.get(at) {
                 let sides = view.children(c.s, params[at])
                 if let Some(pattern) = sides.get(0) {
-                    bind_pattern(&c, pattern, param.ty)
+                    bind_param(&c, pattern, param.ty)
                 }
                 for side in 1..sides.len() {
                     if view.is_expression(view.kind(c.s, sides[side])) {
@@ -676,7 +753,7 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
         record(&c, node, false, caps)
         for param in view.children_of(c.s, list, Param) {
             if let Some(pattern) = view.children(c.s, param).get(0) {
-                bind_pattern(&c, pattern, caps)
+                bind_param(&c, pattern, caps)
             }
         }
     }
@@ -882,7 +959,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         ClosureExpr => closure(&c, node, expected)
         SpawnExpr => {
             let inner = parts.get(0) ?? return c.world.types.failed()
-            let ty = thunk(&c, inner)
+            let ty = thunk(&c, node, inner)
             record(&c, node, false, ty)
             c.world.types.container("Task", [ty])
         }
@@ -902,7 +979,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                     None => not_yet(&c, "a supervise policy without the prelude")
                 }
             }
-            let ty = thunk(&c, body)
+            let ty = thunk(&c, node, body)
             let fault = c.world.types.nominal(c.owned.fault, [])
             let result = c.owned.result
             c.world.types.nominal(result, [ty, fault])
@@ -1461,7 +1538,7 @@ fn while_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
         Arm(pattern: None, guarded: false),
     ]
     exhaustive(&c, scrutinee, arms, statement, exhaust.Source.WhileLet)
-    record_at(&c, start, start, true, scrutinee)
+    else_arm(&c, start, scrutinee)
     record_at(&c, end, end, false, never(&c))
     record_at(&c, view.start(c.s, condition), end, false, unit)
     record(&c, condition, false, unit)
@@ -1508,7 +1585,7 @@ fn if_expr(
         leave(&c.locals, depth)
         let start = view.start(c.s, node)
         let end = view.end(c.s, node)
-        record_at(&c, start, start, true, scrutinee)
+        else_arm(&c, start, scrutinee)
         let joined = match otherwise {
             Some(other) => {
                 let else_ty = infer_expr(&c, other, expected)
@@ -1706,20 +1783,65 @@ fn captured(c: inout Checker, at: Int, depth: Int, slot: Int) -> Int {
     } else {
         typed.Capture.CapturesCapture(captured(&c, at - 1, depth, slot))
     }
+    if !c.frames[at].escaping {
+        match source {
+            CapturesSlot(held) => {
+                if !c.frames[at - 1].cells.contains(held) {
+                    c.frames[at - 1].cells.push(held)
+                }
+            }
+            CapturesCapture(held) => {
+                if !c.frames[at - 1].capture_cells.contains(held) {
+                    c.frames[at - 1].capture_cells.push(held)
+                }
+            }
+        }
+    }
     c.frames[at].captures.push(source)
     c.frames[at].captured.push((depth, slot))
     c.frames[at].captures.len() - 1
 }
 
 /// Binds a local in a new slot of the current frame.
-fn bind_local(c: inout Checker, name: String, ty: TypeId) {
+fn bind_local(c: inout Checker, name: String, ty: TypeId) -> Int {
+    let slot = new_slot(&c, ty)
+    name_slot(&c, name, ty, slot)
+    slot
+}
+
+/// A new slot of the current frame, no name bound to it yet.
+fn new_slot(c: inout Checker, ty: TypeId) -> Int {
     let depth = c.frames.len() - 1
-    let slot = c.frames[depth].slots.len()
     c.frames[depth].slots.push(ty)
+    c.frames[depth].slots.len() - 1
+}
+
+fn name_slot(c: inout Checker, name: String, ty: TypeId, slot: Int) {
+    let depth = c.frames.len() - 1
     c.locals.names.push(name)
     var held = c.locals.held[name] ?? []
     held.push(Held(ty, depth, slot))
     c.locals.held[name] = held
+}
+
+/// Binds a parameter's pattern: the parameter's own slot comes first, and a plain name is that
+/// slot; any other pattern takes the slot apart into slots of its own.
+fn bind_param(c: inout Checker, node: NodeId, ty: TypeId) {
+    let slot = new_slot(&c, ty)
+    let words = view.words(c.s, node)
+    let plain =
+        view.kind(c.s, node) == PathPat && view.child(c.s, node, PatArgList).is_none()
+            && words.len() == 1
+            && words[0].text != "_"
+            && !names.is_capitalised(words[0].text)
+    if !plain {
+        bind_pattern(&c, node, ty)
+        return
+    }
+    record(&c, node, true, ty)
+    name_slot(&c, words[0].text, ty, slot)
+    c.cases[node.index] = Case.Bound
+    c.matchings[node.index] = typed.Matched.BindsSlot(slot)
 }
 
 /// Leaves the scopes entered since `depth` names were bound.
@@ -2813,6 +2935,10 @@ fn call_typed(
                     if is_numeric_literal(c, arg.value) {
                         hinted(&c, arg.value, hints, slots[slot].ty)
                     }
+                    if view.kind(c.s, arg.value) == ClosureExpr
+                        && lends(c, target, slot) {
+                        c.lent.add(arg.value.index)
+                    }
                     arg_types.push(infer_expr(&c, arg.value, Some(slots[slot].ty)))
                 }
             }
@@ -2840,6 +2966,14 @@ fn call_typed(
         c.calls[site.index] = Pending(callee, sources, inouts, type_args, witnesses)
     }
     result
+}
+
+/// Whether parameter `slot` of `target` does not escape, so a closure passed to it is lent.
+fn lends(c: Checker, target: Target, slot: Int) -> Bool {
+    match target {
+        Declared(id) => (c.nonescaping[id] ?? []).get(slot) ?? false
+        _ => false
+    }
 }
 
 fn callee_of(c: Checker, target: Target) -> typed.Callee {
@@ -3381,6 +3515,8 @@ struct Mark {
     /// The current frame's slot and capture counts.
     slots: Int
     captures: Int
+    cells: Int
+    capture_cells: Int
     typed: Int
     failures: Int
     diagnostics: Int
@@ -3392,6 +3528,8 @@ fn mark(c: Checker) -> Mark {
         infer: infer.mark(c.infer),
         slots: c.frames[c.frames.len() - 1].slots.len(),
         captures: c.frames[c.frames.len() - 1].captures.len(),
+        cells: c.frames[c.frames.len() - 1].cells.len(),
+        capture_cells: c.frames[c.frames.len() - 1].capture_cells.len(),
         typed: c.typed.len(),
         failures: c.failures,
         diagnostics: c.diagnostics.len(),
@@ -3405,6 +3543,8 @@ fn undo(c: inout Checker, to: Mark) {
     c.frames[top].slots.truncate(to.slots)
     c.frames[top].captures.truncate(to.captures)
     c.frames[top].captured.truncate(to.captures)
+    c.frames[top].cells.truncate(to.cells)
+    c.frames[top].capture_cells.truncate(to.capture_cells)
     c.typed.truncate(to.typed)
     c.failures = to.failures
     c.diagnostics.truncate(to.diagnostics)
@@ -3528,7 +3668,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         None => []
     }
     let depth = c.locals.names.len()
-    c.frames.push(Frame(slots: [], captures: [], captured: []))
+    c.frames.push(frame(!c.lent.contains(node.index)))
     var param_types = List<TypeId>()
     for at in 0..params.len() {
         let sides = view.children(c.s, params[at])
@@ -3538,7 +3678,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         }
         param_types.push(ty)
         if let Some(pattern) = sides.get(0) {
-            bind_pattern(&c, pattern, ty)
+            bind_param(&c, pattern, ty)
         }
     }
     var returned = expected_result ?? fresh(&c)
@@ -3567,31 +3707,43 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
 
 /// The body of a task or supervised domain: a closure of no parameters with its own `return`s,
 /// which stage 0 does not write down itself.
-fn thunk(c: inout Checker, body: NodeId) -> TypeId {
+fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let outer_returns = c.returns
     let depth = c.locals.names.len()
-    c.frames.push(Frame(slots: [], captures: [], captured: []))
+    c.frames.push(frame(true))
     let returned = fresh(&c)
     c.returns = returned
     let ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
-    leave_frame(&c, body, depth)
+    leave_frame(&c, node, depth)
     returned
+}
+
+/// The `_` arm an `if let` or `while let` leaves, written down at the start of the statement as
+/// stage 0 writes it, with a slot of its own.
+fn else_arm(c: inout Checker, start: Int, scrutinee: TypeId) {
+    record_at(&c, start, start, true, scrutinee)
+    let _ = new_slot(&c, scrutinee)
+    c.lines.push((start, start, "match", "bind _"))
 }
 
 /// Leaves a closure's frame and its scope, and writes down what the closure holds.
 fn leave_frame(c: inout Checker, node: NodeId, depth: Int) {
     leave(&c.locals, depth)
-    let frame = c.frames.pop() ?? return
-    let made = typed.Closure(
-        escaping: false,
-        slots: frame.slots,
-        captures: frame.captures,
-        cells: [],
+    let left = c.frames.pop() ?? return
+    c.closures[node.index] = typed.Closure(
+        escaping: left.escaping,
+        slots: left.slots,
+        captures: left.captures,
+        cells: left.cells,
+        capture_cells: left.capture_cells,
     )
-    c.closures[node.index] = made
+}
+
+fn frame(escaping: Bool) -> Frame {
+    Frame(escaping, slots: [], captures: [], captured: [], cells: [], capture_cells: [])
 }
 
 /// A type written inside a body, read as a signature reads it.
@@ -3715,7 +3867,9 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             if words.len() == 1 && payload.is_none() {
                 let written = words[0].text
                 if written == "_" {
+                    let slot = new_slot(&c, ty)
                     c.cases[node.index] = Case.Bound
+                    c.matchings[node.index] = typed.Matched.BindsSlot(slot)
                     return
                 }
                 if let Some((def, variant)) = pattern_variant(&c, written, ty) {
@@ -3726,8 +3880,9 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 if is_failed(&c, ty) && names.is_capitalised(written) {
                     return
                 }
-                bind_local(&c, written, ty)
+                let slot = bind_local(&c, written, ty)
                 c.cases[node.index] = Case.Bound
+                c.matchings[node.index] = typed.Matched.BindsSlot(slot)
                 return
             }
             let path = words.map(fn(word) { word.text })
@@ -3803,6 +3958,8 @@ fn tuple_parts(c: inout Checker, node: NodeId, count: Int, ty: TypeId) -> List<T
                 let pieces = if count == 1 { "1 piece" } else { "{count} pieces" }
                 let shown = shown_resolved(&c, found)
                 c.cases[node.index] = Case.Refused
+                let slot = new_slot(&c, ty)
+                c.matchings[node.index] = typed.Matched.BindsSlot(slot)
                 error_at(
                     &c,
                     "pattern-arity",
@@ -3828,6 +3985,8 @@ fn tuple_parts(c: inout Checker, node: NodeId, count: Int, ty: TypeId) -> List<T
         _ => {
             let shown = shown_resolved(&c, found)
             c.cases[node.index] = Case.Refused
+            let slot = new_slot(&c, ty)
+            c.matchings[node.index] = typed.Matched.BindsSlot(slot)
             error_at(
                 &c,
                 "pattern-type",
@@ -3914,8 +4073,9 @@ fn mark_names(c: inout Checker, node: NodeId) {
                         if words.len() == 1 {
                             let written = words[0].text
                             if written != "_" && !names.is_capitalised(written) {
-                                bind_local(&c, written, c.world.types.failed())
+                                let slot = bind_local(&c, written, c.world.types.failed())
                                 c.cases[part.index] = Case.Bound
+                                c.matchings[part.index] = typed.Matched.BindsSlot(slot)
                             }
                         }
                     }

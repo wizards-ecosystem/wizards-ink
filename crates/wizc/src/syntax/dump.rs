@@ -181,6 +181,24 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
                     .filter(|(expr, _)| !ast.is_generated_expr(**expr))
                     .map(|(expr, call)| spanned("call", expr, call_text(world, call))),
             )
+            .chain(
+                tables
+                    .closures
+                    .iter()
+                    .filter(|(expr, _)| !ast.is_generated_expr(**expr))
+                    .map(|(expr, closure)| spanned("closure", expr, closure_text(closure))),
+            )
+            .chain(
+                tables
+                    .pattern_resolutions
+                    .iter()
+                    .filter(|(pat, _)| !ast.is_generated_pat(**pat))
+                    .map(|(pat, found)| {
+                        let span = ast.pat(*pat).span;
+                        let text = matched_text(world, &ast.pat(*pat).kind, found);
+                        (span.start, span.end, "match", text)
+                    }),
+            )
             .collect();
         typed.sort();
         typed.dedup();
@@ -213,6 +231,40 @@ fn variant_text(world: &World, id: types::EnumId, variant: u32) -> String {
     format!(
         "variant {}.{}",
         info.name, info.variants[variant as usize].0
+    )
+}
+
+/// What a pattern resolved to, as the body dump writes it: a binding by the name it binds, `_`
+/// for a wildcard, nothing for a refused tuple; a variant or struct by name.
+fn matched_text(world: &World, kind: &ast::PatKind, found: &check::PatRes) -> String {
+    match found {
+        check::PatRes::Binding(_) => match kind {
+            ast::PatKind::Path { segments, .. } if segments.len() == 1 => {
+                format!("bind {}", segments[0].text)
+            }
+            ast::PatKind::Wildcard(_) => "bind _".to_string(),
+            _ => "bind".to_string(),
+        },
+        check::PatRes::Variant {
+            enumeration,
+            variant,
+            ..
+        } => variant_text(world, *enumeration, *variant),
+        check::PatRes::Struct { id, .. } => format!("struct {}", world.struct_info(*id).name),
+    }
+}
+
+/// Whether a closure escapes, how many captures it holds and which it shares on in cells, as the
+/// body dump writes it; its own slots are numbered apart in the two compilers.
+fn closure_text(closure: &check::ClosureInfo) -> String {
+    let mut shared: Vec<u32> = closure.capture_cells.iter().copied().collect();
+    shared.sort_unstable();
+    let shared: Vec<String> = shared.iter().map(ToString::to_string).collect();
+    let kind = if closure.escaping { "escaping" } else { "lent" };
+    format!(
+        "{kind} captures={} cells={}",
+        closure.captures.len(),
+        shared.join(",")
     )
 }
 
