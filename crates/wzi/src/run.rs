@@ -3,8 +3,11 @@ use std::process::ExitCode;
 use wizc::authority::CheckedLaunch;
 
 use wizexec::authority::audit::{Mode, audited};
+use wizexec::authority::record::LaunchRecord;
 use wizexec::authority::{AuditLog, Launch};
+use wizexec::execution::ExecutionOptions;
 use wizexec::interp::RunOutcome;
+use wizgen::{Target, Toolchain};
 
 use super::console::{self, WriteFailure, eout, eoutln, outln};
 use super::{
@@ -165,23 +168,121 @@ pub(super) fn locked_sources(
     )
 }
 
-pub(super) fn build(file: Option<&Path>, output: &Path, offline: bool) -> ExitCode {
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(super) enum Emit {
+    /// A standalone native executable
+    Exe,
+    /// The portable bytecode image that `wizrun` runs
+    Image,
+}
+
+pub(super) fn build(
+    file: Option<&Path>,
+    output: &Path,
+    emit: Emit,
+    allow: &[String],
+    deny_all: bool,
+    max_call_depth: Option<u32>,
+    offline: bool,
+) -> ExitCode {
+    if emit == Emit::Image && (!allow.is_empty() || deny_all || max_call_depth.is_some()) {
+        return console::exit(
+            eoutln!(
+                "error: `--allow`, `--deny-all` and `--max-call-depth` set an executable's launch, and the portable image has none"
+            ),
+            ExitCode::FAILURE,
+        );
+    }
     let session = match open_clean_session(file, Format::Human, offline) {
         Ok((session, _)) => session,
         Err(code) => return code,
     };
-    let units = units(&session.modules);
-    let bytes = match wizc::artifact::build(&session.checked, &units) {
-        Ok(bytes) => bytes,
-        Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
+    let (bytes, permissions) = match emit {
+        Emit::Image => match wizc::artifact::build(&session.checked, &units(&session.modules)) {
+            Ok(bytes) => (bytes, None),
+            Err(error) => return console::exit(eoutln!("error: {error}"), ExitCode::FAILURE),
+        },
+        Emit::Exe => match executable(file, session, allow, deny_all, max_call_depth) {
+            Ok(bytes) => {
+                #[cfg(unix)]
+                let permissions = Some(
+                    <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
+                );
+                #[cfg(not(unix))]
+                let permissions = None;
+                (bytes, permissions)
+            }
+            Err(code) => return code,
+        },
     };
-    if let Err(failure) = edit::publish_new(output, &bytes) {
+    if let Err(failure) = edit::publish_new(output, &bytes, permissions) {
         return fail(Format::Human, failure);
     }
     console::exit(
         outln!("wrote {} bytes to {}", bytes.len(), output.display()),
         ExitCode::SUCCESS,
     )
+}
+
+/// The executable of a clean program: its mono image compiled whole into an object with the launch
+/// computed here, linked against the runtime archive of the toolchain this `wzi` belongs to.
+fn executable(
+    file: Option<&Path>,
+    session: wizc::api::Session,
+    allow: &[String],
+    deny_all: bool,
+    max_call_depth: Option<u32>,
+) -> Result<Vec<u8>, ExitCode> {
+    let refuse = |message: String| console::exit(eoutln!("error: {message}"), ExitCode::FAILURE);
+    let profile = ExecutionOptions {
+        max_call_depth: max_call_depth.unwrap_or(ExecutionOptions::DEFAULT_MAX_CALL_DEPTH),
+    }
+    .validate()
+    .map_err(|error| fail(Format::Human, error))?;
+    let analyzed = Analyzed::from(session);
+    let (launch, _) = match permitted(&analyzed, allow, deny_all) {
+        Ok(Ok(permitted)) => permitted,
+        Ok(Err(message)) => return Err(console::exit(eoutln!("{message}"), ExitCode::FAILURE)),
+        Err(failure) => return Err(failure.exit_code()),
+    };
+    let launched =
+        locked_sources(file, &analyzed.modules).map_err(|error| fail(Format::Human, error))?;
+    let launch = match launched.sources {
+        Some(sources) => launch.with_components(sources),
+        None => launch,
+    };
+    let record = LaunchRecord { launch, profile }
+        .encode()
+        .map_err(|error| refuse(format!("cannot build an executable: {error}")))?;
+    if analyzed.checked.main_fn().is_none() {
+        let what = file.map_or_else(|| ".".to_string(), |file| file.display().to_string());
+        return Err(refuse(format!(
+            "`{what}` has no `fn main()`: an executable starts at `main`"
+        )));
+    }
+    let mono = wizc::vm::compile_mono(&analyzed.checked, &units(&analyzed.modules))
+        .map_err(|error| refuse(error.to_string()))?;
+    let target = Target::host().map_err(refuse)?;
+    let object = wizgen::object(&mono, &record, target).map_err(refuse)?;
+    let toolchain = toolchain(target).map_err(refuse)?;
+    wizgen::link(&toolchain, &object).map_err(refuse)
+}
+
+/// The toolchain this `wzi` was installed with: the directory above the one holding it, which is
+/// how rustc finds its sysroot.
+fn toolchain(target: Target) -> Result<Toolchain, String> {
+    let wzi = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|error| format!("cannot locate this wzi: {}", wizexec::io::io_reason(&error)))?;
+    let root = wzi
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| format!("{} is not inside a toolchain", wzi.display()))?;
+    Toolchain::at(root, target).map_err(|error| {
+        format!(
+            "{error}: an executable is linked with the rust-lld and runtime archive installed beside `wzi`, which a checkout stages with `python3 scripts/toolchain.py`"
+        )
+    })
 }
 
 /// Why a `--allow` flag could not be read, in the words every frontend uses.

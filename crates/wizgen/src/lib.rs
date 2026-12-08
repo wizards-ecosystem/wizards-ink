@@ -8,12 +8,14 @@ mod guarded_returns;
 mod guards;
 #[cfg(debug_assertions)]
 mod invariants;
+mod link;
 mod object;
 mod preparation;
 mod regions;
 mod registers;
 mod sign;
 
+pub use link::{Target, Toolchain, link};
 pub use object::object;
 
 use std::collections::HashMap;

@@ -85,7 +85,7 @@ pub(super) fn publish(
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return publish_new(path, contents);
+            return publish_new(path, contents, None);
         }
         Err(error) => return Err(write_failure(path, &error, &[])),
     };
@@ -108,7 +108,11 @@ pub(super) fn publish(
     }])
 }
 
-pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<(), Failure> {
+pub(super) fn publish_new(
+    path: &Path,
+    contents: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> Result<(), Failure> {
     let parent = DirectoryClaim::open(path).map_err(|error| write_failure(path, &error, &[]))?;
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -119,7 +123,8 @@ pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<(), Failure> {
         }
         Err(error) => return Err(write_failure(path, &error, &[])),
     }
-    let staged = stage(path, contents, None).map_err(|error| write_failure(path, &error, &[]))?;
+    let staged =
+        stage(path, contents, permissions).map_err(|error| write_failure(path, &error, &[]))?;
     let installed = parent
         .verify()
         .and_then(|()| std::fs::hard_link(&staged, path));

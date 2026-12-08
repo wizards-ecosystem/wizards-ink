@@ -71,7 +71,7 @@ impl Destination {
             if collector.drew_secrets() {
                 wizexec::runtime::files::publish_private(path, &contents).map_err(Error::Io)?;
             } else {
-                super::edit::publish_new(path, &contents).map_err(Error::Publication)?;
+                super::edit::publish_new(path, &contents, None).map_err(Error::Publication)?;
             }
         }
         Ok(())

@@ -28,7 +28,7 @@ of `vm::verify::tests::a_malformed_image_is_refused_or_traps`, each named for it
 the verifier refuses or the VM traps on. `cargo run -p wizc --example image_seeds` writes all
 sixteen from the current toolchain; run it whenever the image format, the built-in types or the
 compiler's output for those programs changes. The two portable-artifact seeds are what
-`wzi build` makes of `examples/v0.1/hello.wzi` and of the scalar-contract artifact fixture, the only corpus programs
+`wzi build --emit image` makes of `examples/v0.1/hello.wzi` and of the scalar-contract artifact fixture, the only corpus programs
 inside the portable subset. The eight checker seeds are six refusal programs, two for linearity and one each for effects,
 task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits.wzi` and `effects.wzi`.
 

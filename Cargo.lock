@@ -1854,6 +1854,7 @@ dependencies = [
  "serde_json",
  "wizc",
  "wizexec",
+ "wizgen",
  "wizir",
  "wizrt",
  "wizvm",

@@ -29,6 +29,9 @@
 //! alike with frame reuse off and as unoptimized native code, and a sample of the concurrent programs must hold
 //! under FIFO and PCT schedules: no internal error, no deadlock its recorded run lacks, nothing left open or live, and
 //! an exact replay.
+//! The ignored executable mode, given a toolchain in `WIZZY_TOOLCHAIN`, links every run program the object backend
+//! accepts as `wzi build` does, runs it alone in an empty directory with no environment, and requires what `wzi run`
+//! reports of it on the VM; it lists each refused program with its instruction classes.
 //!
 //! Core (`docs/formal/core.md`) is held three ways. An exhaustive match names, for every variant of every AST enum,
 //! the rules that give it meaning, and each rule it names must be written in a passing program. Every id of
@@ -1679,6 +1682,224 @@ fn every_slow_benchmark_behaves_as_recorded() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "links executables with a toolchain staged by `python3 scripts/toolchain.py <root>` and named by WIZZY_TOOLCHAIN"]
+fn every_executable_behaves_as_the_vm() {
+    let root = std::env::var_os("WIZZY_TOOLCHAIN").expect(
+        "WIZZY_TOOLCHAIN names a toolchain staged by `python3 scripts/toolchain.py <root>`",
+    );
+    let toolchain = wizgen::Target::host()
+        .and_then(|target| wizgen::Toolchain::at(Path::new(&root), target))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let cases: Vec<Case> = cases()
+        .into_iter()
+        .filter(|case| selected(&case.label))
+        .collect();
+    require_selection(cases.len());
+    let ran = AtomicUsize::new(0);
+    let seeded = AtomicUsize::new(0);
+    let refused = Mutex::new(Vec::new());
+    let failures = on_workers(&cases, 1, |case| {
+        if !case.files.is_empty()
+            || !case.directories.is_empty()
+            || case.world != SimulationWorld::default()
+        {
+            seeded.fetch_add(1, Ordering::Relaxed);
+            return Vec::new();
+        }
+        match executable_against_vm(case, &toolchain) {
+            Executable::Ran(failures) => {
+                ran.fetch_add(1, Ordering::Relaxed);
+                failures
+            }
+            Executable::Refused(why) => {
+                refused
+                    .lock()
+                    .unwrap()
+                    .push(format!("{}: {why}", case.label));
+                Vec::new()
+            }
+            Executable::NoMain => Vec::new(),
+            Executable::Failed(failure) => vec![failure],
+        }
+    });
+    let mut refused = refused.into_inner().unwrap();
+    refused.sort();
+    println!(
+        "{} built and run as executables; {} refused by the object backend; {} left to the VM for a seeded host",
+        ran.into_inner(),
+        refused.len(),
+        seeded.into_inner()
+    );
+    for refusal in &refused {
+        println!("  refused {refusal}");
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+enum Executable {
+    Ran(Vec<String>),
+    Refused(String),
+    NoMain,
+    Failed(String),
+}
+
+/// `case` built as `wzi build` builds it, run alone in an empty directory with no environment, and compared with
+/// what `wzi run` reports of it on the VM under FIFO.
+fn executable_against_vm(case: &Case, toolchain: &wizgen::Toolchain) -> Executable {
+    let built = match built_of(case, case.project.as_deref()) {
+        Ok(built) => built,
+        Err(error) => return Executable::Failed(format!("does not compile: {error}")),
+    };
+    if built.checked.main_entry().is_none() {
+        return Executable::NoMain;
+    }
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let mono = match vm::compile_mono(&built.checked, &units) {
+        Ok(mono) => mono,
+        Err(error) => return Executable::Failed(format!("mono image does not compile: {error}")),
+    };
+    drop(units);
+    let record = wizexec::authority::record::LaunchRecord {
+        launch: built.launch.clone(),
+        profile: ExecutionProfile::default(),
+    };
+    let record = match record.encode() {
+        Ok(record) => record,
+        Err(error) => return Executable::Refused(error.to_string()),
+    };
+    let object = match wizgen::object(&mono, &record, toolchain.target()) {
+        Ok(object) => object,
+        Err(refusal) => return Executable::Refused(refused_classes(&refusal)),
+    };
+    let executable = match wizgen::link(toolchain, &object) {
+        Ok(executable) => executable,
+        Err(error) => return Executable::Failed(error),
+    };
+    let (program, ran) = run_alone(&executable, toolchain.target(), case);
+    let vm = reported_by_wzi_run(&built, case, program);
+    Executable::Ran(if ran == vm {
+        Vec::new()
+    } else {
+        vec![format!(
+            "the executable diverged from the VM\n  vm:         {vm:?}\n  executable: {ran:?}"
+        )]
+    })
+}
+
+/// The distinct instruction classes an object refusal lists, or the whole refusal when it lists none.
+fn refused_classes(refusal: &str) -> String {
+    let classes: BTreeSet<&str> = refusal
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.rsplit_once(": ").map(|(_, class)| class))
+        .collect();
+    if classes.is_empty() {
+        refusal.to_string()
+    } else {
+        classes.into_iter().collect::<Vec<_>>().join(", ")
+    }
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct Reported {
+    stdout: Vec<u8>,
+    stderr: String,
+    exit: i32,
+}
+
+/// The executable copied alone into a new empty directory and run there with the case's arguments and input, no
+/// environment and no `PATH`; with the path it ran as, which is its first argument.
+fn run_alone(executable: &[u8], target: wizgen::Target, case: &Case) -> (String, Reported) {
+    use std::io::Write;
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+    let directory = std::env::temp_dir().join(format!(
+        "wizc-executable-{}-{}",
+        std::process::id(),
+        RUNS.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&directory).expect("a new directory for the executable");
+    let program = directory.join(format!("program{}", target.executable_suffix()));
+    std::fs::write(&program, executable).expect("write the executable");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+            .expect("make the executable runnable");
+    }
+    let mut child = std::process::Command::new(&program)
+        .args(&case.args)
+        .env_clear()
+        .current_dir(&directory)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("start the executable");
+    let mut stdin = child.stdin.take().expect("the executable's input");
+    let input = case.stdin.clone();
+    let feeder = std::thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let output = child.wait_with_output().expect("the executable finishes");
+    feeder.join().expect("the input is fed");
+    std::fs::remove_dir_all(&directory).expect("remove the executable's directory");
+    (
+        program.display().to_string(),
+        Reported {
+            stdout: output.stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            exit: exit_status(output.status),
+        },
+    )
+}
+
+#[cfg(unix)]
+fn exit_status(status: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().unwrap_or_else(|| {
+        128 + status
+            .signal()
+            .expect("a status without a code has a signal")
+    })
+}
+
+#[cfg(not(unix))]
+fn exit_status(status: std::process::ExitStatus) -> i32 {
+    status.code().expect("a Windows process has an exit code")
+}
+
+/// What `wzi run` prints of `case` on the VM under FIFO, with `program` as its first argument: the guest's output,
+/// then the entry's error and the failure.
+fn reported_by_wzi_run(built: &Built, case: &Case, program: String) -> Reported {
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+    driver.args = std::iter::once(program)
+        .chain(case.args.iter().cloned())
+        .collect();
+    let outcome = vm::run_main_on(
+        &built.checked,
+        &units,
+        &built.launch,
+        &mut driver,
+        ExecutionProfile::default(),
+        None,
+    );
+    let mut stderr = driver.stderr.clone();
+    if let Some(error) = outcome.entry_error {
+        stderr.push_str(&error);
+        stderr.push('\n');
+    }
+    if let Some(failure) = outcome.failure {
+        stderr.push_str(&failure);
+    }
+    Reported {
+        stdout: driver.stdout.clone(),
+        stderr,
+        exit: i32::from(outcome.code),
+    }
 }
 
 /// One run program compiled, or a project loaded from `root`.

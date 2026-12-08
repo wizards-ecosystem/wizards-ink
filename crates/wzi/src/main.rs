@@ -48,7 +48,7 @@ use fmt::fmt;
 use interface::{def_hash, diff_certificate, interface, interface_diff};
 use merge::merge;
 use repl::repl;
-use run::{RunSettings, allowance_error, build, locked_sources, run};
+use run::{Emit, RunSettings, allowance_error, build, locked_sources, run};
 use scaffold::new_project;
 use testing::{TestRun, test};
 
@@ -288,13 +288,25 @@ enum Command {
         #[arg(long, help = OFFLINE)]
         offline: bool,
     },
-    /// Compile a clean program to versioned portable bytecode
+    /// Build a clean program into a native executable, or into the portable bytecode image
     Build {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
-        /// New artifact path; an existing destination is never replaced
+        /// New output path; an existing destination is never replaced
         #[arg(long, short)]
         output: PathBuf,
+        /// What to write
+        #[arg(long, value_enum, default_value = "exe")]
+        emit: Emit,
+        /// Maximum simultaneous guest calls per task in the executable
+        #[arg(long, value_parser = parse_call_depth)]
+        max_call_depth: Option<u32>,
+        /// Shrink what the executable may do, as for `run`
+        #[arg(long)]
+        allow: Vec<String>,
+        /// Grant the executable nothing at all
+        #[arg(long)]
+        deny_all: bool,
         #[arg(long, help = OFFLINE)]
         offline: bool,
     },
@@ -547,8 +559,20 @@ fn main() -> ExitCode {
         Command::Build {
             file,
             output,
+            emit,
+            max_call_depth,
+            allow,
+            deny_all,
             offline,
-        } => build(file.as_deref(), &output, offline),
+        } => build(
+            file.as_deref(),
+            &output,
+            emit,
+            &allow,
+            deny_all,
+            max_call_depth,
+            offline,
+        ),
         Command::Capabilities {
             explain_evidence: true,
             ..

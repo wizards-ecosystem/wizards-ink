@@ -27,10 +27,12 @@ fn mono(name: &str) -> wizir::code::Program {
 fn an_object_is_the_same_bytes_from_each_build_and_exports_only_its_start_and_data() {
     for name in PROGRAMS {
         let launch = name.as_bytes();
-        let bytes = wizgen::object(&mono(name), launch).expect("every body compiles");
+        let bytes = wizgen::object(&mono(name), launch, wizgen::Target::LinuxMusl)
+            .expect("every body compiles");
         assert_eq!(
             bytes,
-            wizgen::object(&mono(name), launch).expect("every body compiles"),
+            wizgen::object(&mono(name), launch, wizgen::Target::LinuxMusl)
+                .expect("every body compiles"),
             "{name}"
         );
         let file = object::File::parse(&*bytes).expect("an object file");

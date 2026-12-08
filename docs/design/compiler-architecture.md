@@ -138,10 +138,10 @@ of MLIR's multi-level design: diagnostics, `wzi effects`, `wzi capabilities` and
 service read WIR-H, and `wzi explain-memory` reads the compiled WIR-M code.
 
 Two engines have separate jobs ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). The bytecode VM runs `wzi run`, `wzi test` and the
-REPL. Native code will be ahead of time: `wzi build` is to produce a standalone executable
-through the Cranelift lowering, which is [G-109](../../ROADMAP.md#v04-self-hosting-m4) and
-not built, so `wzi run` stays at VM speed until it lands and `wzi build` emits the
-[portable image](portable-bytecode.md) today. The design is decided in
+REPL. Native code is ahead of time: `wzi build` writes a standalone executable through the
+Cranelift lowering, [G-109](../../ROADMAP.md#v04-self-hosting-m4), and refuses a program with
+an instruction the lowering does not compile yet; `wzi build --emit image` writes the
+[portable image](portable-bytecode.md). The design is decided in
 [ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md): the
 frontend monomorphizes the program, Cranelift lowers the mono image into an object linked
 against a runtime archive with no checker in its dependencies, the image travels in the

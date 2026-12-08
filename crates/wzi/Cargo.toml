@@ -21,6 +21,7 @@ rehearsal-level = ["wizc/rehearsal-level"]
 [dependencies]
 wizc.workspace = true
 wizexec.workspace = true
+wizgen.workspace = true
 wizir.workspace = true
 wizrt = { workspace = true, features = ["std"] }
 wizvm.workspace = true

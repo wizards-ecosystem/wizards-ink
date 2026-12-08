@@ -14,7 +14,7 @@ pub(super) fn write(path: &Path, report: &AuditReport) -> Result<(), Failure> {
     }
     let mut bytes = serde_json::to_vec_pretty(report).expect("an audit report serializes");
     bytes.push(b'\n');
-    edit::publish_new(path, &bytes)
+    edit::publish_new(path, &bytes, None)
 }
 
 /// Writes the report of a run that asked for one; true when it could not be written.

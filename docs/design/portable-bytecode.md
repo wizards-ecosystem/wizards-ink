@@ -18,7 +18,7 @@ From the repository root, `wzi build` is the compiler boundary and `wizrun` is t
 detached host adapter:
 
 ```text
-wzi build src/main.wzi --output program.wzb
+wzi build src/main.wzi --emit image --output program.wzb
 wizrun program.wzb
 ```
 

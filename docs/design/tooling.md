@@ -631,7 +631,7 @@ value to that declaration.
 
 | Command | Does |
 | --- | --- |
-| `wzi build` | Portable bytecode image for the closed v1 subset. A standalone native executable is planned, not built ([ADR-0180](../decisions/0180-two-engines-with-separate-jobs.md)). |
+| `wzi build` | A standalone native executable ([ADR-0230](../decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)), with the launch `--allow`, `--deny-all` and `--max-call-depth` give it as for `wzi run`. A program with an instruction the object backend cannot compile yet is refused, naming each body and instruction class. It links with the `rust-lld` and runtime archive installed beside `wzi` under `lib/wizzy`, which a checkout stages with `python3 scripts/toolchain.py <root>`. `--emit image` writes the portable bytecode image of the closed v1 subset instead. |
 | `wzi build --wasm` | Core WebAssembly module whose imports are exactly the `TargetDriver` requests ([ADR-0199](../decisions/0199-two-drivers-two-budgets-one-deferred-output.md)). Format decided, not built: there is no code generator before G-109 and no Bedrock revision is bound (2026-11-09). |
 | `wzi capabilities` | Derived authority manifest ([authority.md](authority.md)); a function that reaches a component prints `component-enforced (component formatter.open)` ([chapter 15](../spec/15-foreign-boundaries.md#instantiating-a-component)), and one that reaches a binding prints `trusted-native (binding zstd.compress)`. `wzi doc` prints the same class beside every function that reaches foreign code. |
 | `wzi authority-transition` | Compare one function's authority before a candidate edit; see [comparison limits](#comparing-authority-before-an-edit). |

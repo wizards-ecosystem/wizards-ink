@@ -1,6 +1,7 @@
 use std::fmt::Write as _;
 
 use cranelift::codegen::ir::UserFuncName;
+use cranelift::codegen::isa;
 use cranelift::module::{DataDescription, DataId, FuncId, Linkage, Module, default_libcall_names};
 use cranelift::object::{ObjectBuilder, ObjectModule};
 use cranelift::prelude::{
@@ -9,7 +10,7 @@ use cranelift::prelude::{
 use wizir::code::{Body, Callee, Op, OwnershipClass, Program};
 
 use super::eligibility::value_refusal;
-use super::{isa_flags, lower_fitting};
+use super::{Target, isa_flags, lower_fitting};
 
 const ENTRIES_SYMBOL: &str = "wizzy_entries";
 const IMAGE_SYMBOL: &str = "wizzy_image";
@@ -24,19 +25,17 @@ pub(super) struct Refusal {
     class: String,
 }
 
-/// The relocatable object of an executable for this host's architecture and object format at its
-/// baseline CPU: every body of the verified mono `program` compiled, the entry table, the image,
-/// `launch`, and a C `main` that hands all three to the runtime archive's `wizbin_main`. The same input gives the same bytes. A program with any instruction the lowering
-/// cannot compile is refused, naming each body and instruction class.
-pub fn object(program: &Program, launch: &[u8]) -> Result<Vec<u8>, String> {
+/// The relocatable object of an executable for `target` at its baseline CPU: every body of the
+/// verified mono `program` compiled, the entry table, the image, `launch`, and a C `main` that hands
+/// all three to the runtime archive's `wizbin_main`. The same input gives the same bytes. A program
+/// with any instruction the lowering cannot compile is refused, naming each body and instruction class.
+pub fn object(program: &Program, launch: &[u8], target: Target) -> Result<Vec<u8>, String> {
     program
         .validate_enum_variant_arities()
         .map_err(|error| error.to_string())?;
     let image = wizir::image::encode(program).map_err(|error| error.to_string())?;
-    let (mut module, lowered) = lower_fitting(program, || object_module().map(Box::new), true)?;
-    if module.target_config().pointer_bytes() as usize != WORD {
-        return Err("executables are built for 64-bit targets only".to_string());
-    }
+    let (mut module, lowered) =
+        lower_fitting(program, || object_module(target).map(Box::new), true)?;
     let facts = wizexec::native::facts::encode(&lowered.parts)?;
     let entries = define_entries(&mut module, &lowered.functions, &facts)?;
     let image = define_bytes(&mut module, IMAGE_SYMBOL, &image)?;
@@ -45,8 +44,9 @@ pub fn object(program: &Program, launch: &[u8]) -> Result<Vec<u8>, String> {
     (*module).finish().emit().map_err(|error| error.to_string())
 }
 
-fn object_module() -> Result<ObjectModule, String> {
-    let isa = cranelift::native::builder_with_options(false)?
+fn object_module(target: Target) -> Result<ObjectModule, String> {
+    let isa = isa::lookup_by_name(target.triple())
+        .map_err(|error| error.to_string())?
         .finish(settings::Flags::new(isa_flags(true, true)?))
         .map_err(|error| error.to_string())?;
     let builder = ObjectBuilder::new(isa, "wizzy", default_libcall_names())

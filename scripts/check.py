@@ -71,7 +71,7 @@ def reproducible_artifact(root: Path) -> str | None:
             source = Path(directory) / "main.wzi"
             output = Path(directory) / "program.wzb"
             shutil.copy(root / PORTABLE, source)
-            if run([str(WZI), "build", str(source), "--output", str(output)], root).returncode:
+            if run([str(WZI), "build", str(source), "--emit", "image", "--output", str(output)], root).returncode:
                 return "the portable artifact does not build"
             built.append(output.read_bytes())
     return None if built[0] == built[1] else "the portable artifact differs between clean directories"

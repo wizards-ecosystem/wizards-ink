@@ -25,7 +25,7 @@ boundary, and [STATUS.md](../STATUS.md) owns implementation status.
 | External criterion | Required Ink-owned evidence |
 | --- | --- |
 | Wizard's OS WZ-001 | The advertised remote ref resolves to the requested full commit. Two independent empty repositories fetch it and detach at the same revision and tree. A recorded Rustup bootstrap acquires the exact committed Rust release, profile, components and bare target in a fresh evidence-local `RUSTUP_HOME`; pinned Cargo fetches all locked dependencies into a fresh evidence-local `CARGO_HOME`. |
-| Wizard's OS WZ-002 | `wzi build` emits the scalar v1 artifact from standalone source. `no_std + alloc` `wizrt` decodes and loads it without `wizc`, an AST, compiler maps or host services. Detached `wizrun` supplies the host adapter and executes it without a compiler service; an unsupported major version is refused before execution. |
+| Wizard's OS WZ-002 | `wzi build --emit image` emits the scalar v1 artifact from standalone source. `no_std + alloc` `wizrt` decodes and loads it without `wizc`, an AST, compiler maps or host services. Detached `wizrun` supplies the host adapter and executes it without a compiler service; an unsupported major version is refused before execution. |
 | Wizard's OS WZ-003 | Production-source and dependency audits and the bare `x86_64-unknown-none` builds pass. The ordinary VM, detached host adapter and allocation-only target witness execute the same shared fixture. |
 | Wizard's OS WZ-004 | Builds A and B use independent clean fetches, locked inputs and separate target directories and emit byte-identical artifacts with matching SHA-256 digests. This does not claim reproducible compiler or runner binaries. |
 

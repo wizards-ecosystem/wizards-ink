@@ -83,8 +83,11 @@ programmers predict Wizzy.
 
 - **Native tier.** Cranelift lowering executes hot regions inside a VM run and is covered
   by VM/native differential tests. Only tests and the benchmark and allocation runners reach
-  it: `wzi run` executes on the VM, and `wzi build` emits the portable image. Ahead-of-time
-  native is G-109 and is not built ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)).
+  it: `wzi run` executes on the VM. `wzi build` links an executable only of a program whose every
+  instruction the object backend compiles, which no benchmark is yet; it refuses the rest, naming each
+  class (G-109, [ADR-0230](docs/decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)). It links on
+  x86-64 Linux only today: the Windows toolchain needs a windows-gnu-hosted Rust, whose `rust-mingw` libraries
+  no other host offers, and has not been built.
 - **WIR-M image.** Compiling a program encodes it to one canonical image with no absolute path and
   decodes it through the WIR-M verifier, so every VM run in `wzi run`, `wzi test` and the corpus is an
   image run and the VM reads nothing from the checker. A sample of the corpus, and every program in the
