@@ -1385,7 +1385,7 @@ fn span(s: Syntax, written: NodeId?) -> (Int, Int) {
 
 /// `text` as Rust reads a 64-bit integer: an optional `+`, or `-` where `signed`, then decimal
 /// digits, refused where the value overflows.
-fn integer(text: String, signed: Bool) -> Int? {
+pub fn integer(text: String, signed: Bool) -> Int? {
     let negative = signed && text.starts_with("-")
     let digits = if negative || text.starts_with("+") {
         text.byte_slice(1..text.byte_count())

@@ -535,6 +535,136 @@ pub struct Location {
     source: String
 }
 
+/// A world definition's place in the image: the struct table for a struct or resource, the enum
+/// table for an enum.
+pub enum Nominal {
+    InStructs(StructId)
+    InEnums(EnumId)
+}
+
+/// A number or flag as it crosses a native binding.
+pub enum Scalar {
+    BoolScalar
+    IntScalar(IntKind)
+    FloatScalar
+    F32Scalar
+    F64Scalar
+}
+
+pub struct Callback {
+    params: List<Scalar>
+    result: Scalar?
+    abort: Int
+}
+
+pub enum Cross {
+    ScalarCross(Scalar)
+    ViewCross(writable: Bool)
+    TextCross
+    HandleCross
+    CallbackCross(Callback)
+}
+
+pub enum Returns {
+    ValueReturn(Scalar?)
+    StatusReturn
+    SizeOrErrorReturn
+    HandleReturn
+    NullableHandleReturn
+}
+
+pub struct NativeFunction {
+    name: String
+    symbol: String
+    params: List<Cross>
+    returns: Returns
+}
+
+pub struct NativeResource {
+    name: String
+    cleanup: String
+    transfer: Bool
+}
+
+/// What is checked about a reach, weakest claim first (ADR-0197).
+pub enum Evidence {
+    CheckedReach
+    ComponentEnforced
+    TrustedNative
+    OpaqueNative
+}
+
+pub enum Affinity {
+    AnyThread
+    LoaderThread
+}
+
+/// What a `binding` item declares, in the form the runtime calls through: one function per member.
+pub struct Binding {
+    name: String
+    library: String
+    class: Evidence
+    affinity: Affinity
+    twin: String?
+    resources: List<NativeResource>
+    functions: List<NativeFunction>
+}
+
+/// A declared type in its canonical ABI form.
+pub enum Wit {
+    BoolWit
+    IntWit(IntKind)
+    F32Wit
+    F64Wit
+    FloatWit
+    TextWit
+    BytesWit
+    UnitWit
+    ListWit(Wit)
+    OptionWit(Wit)
+    ResultWit(Wit, Wit)
+    TupleWit(List<Wit>)
+    OwnWit(String)
+    BorrowWit(String)
+}
+
+pub struct ComponentFunction {
+    /// Where the declaration writes it among its members, or among its resource's methods.
+    member: Int
+    name: String
+    params: List<Wit>
+    result: Wit
+}
+
+pub struct ComponentResource {
+    member: Int
+    name: String
+    methods: List<ComponentFunction>
+}
+
+/// What a `component` item declares, in the form the artifact is checked against.
+pub struct Declaration {
+    name: String
+    artifact: String
+    world: String
+    imports: List<ComponentFunction>
+    functions: List<ComponentFunction>
+    resources: List<ComponentResource>
+}
+
+/// A foreign item by its module and its place among the module's written items.
+pub struct ComponentSite {
+    module: Int
+    item: Int
+    declaration: Declaration
+}
+
+pub struct BindingSite {
+    module: Int
+    item: Int
+    binding: Binding
+}
+
 /// A table whose equal entries are one entry.
 pub struct Pool<T: Hash> {
     items: List<T>
@@ -579,6 +709,10 @@ pub struct Program {
     /// Each conformance's place among its interface's conformances.
     conformance_slots: List<Int>
     locations: List<Location>
+    /// Per world definition, where the type tables hold it.
+    nominals: List<Nominal>
+    components: List<ComponentSite>
+    bindings: List<BindingSite>
 }
 
 pub fn width(kind: Kind) -> Int {
@@ -670,6 +804,9 @@ pub fn new(table: Instructions) -> Program {
         domains: None,
         conformance_slots: [],
         locations: [],
+        nominals: [],
+        components: [],
+        bindings: [],
     )
 }
 

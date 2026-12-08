@@ -1,0 +1,697 @@
+// The tables of an image the checked program determines: its modules, the type tables with the
+// toolchain's built-in types first, the compiler-owned types, the graph domains, conformance
+// slots, foreign sites and locations, and the roots the host enters by id.
+
+import foreign
+import foreign.Foreign
+import foreign.Member
+import generated
+import loader.Module
+import resolve
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+import wirm
+import wirm.Close
+import wirm.Nominal
+import wirm.Scalar
+import wirm.Wit
+import world
+import world.BuiltinTypes
+import world.Closer
+import world.DefKind
+import world.World
+
+/// Why a program has no image yet: a checked program that breaks an invariant lowering relies on,
+/// or a part another pass has not produced.
+pub enum Unlowered {
+    Broken(String)
+    NotYet(String)
+}
+
+/// The world's tables in `program`, and its roots requested in the order the host enters them:
+/// `main`, every test, then each resource's `close` in type order. `modules` are the program's
+/// modules in declaration order, `root` the project directory their paths are shown from (none
+/// for a source read alone), and `sites` each world function's site.
+pub fn lower_world(
+    program: inout wirm.Program,
+    found: World,
+    modules: List<Module>,
+    root: String?,
+    sites: List<Int>,
+) -> Result<(), Unlowered> {
+    var names = List<String>()
+    for at in 0..found.hosts {
+        names.push(found.modules[at].name)
+    }
+    names.extend(modules.map(module_name))
+    program.modules = names
+    program.locations = modules.map(
+        fn(module) {
+            wirm.Location(path: shown(module, root), source: module.outlined.text)
+        },
+    )
+    if let Some(entry) = found.main {
+        let function = wirm.function(
+            &program,
+            entry.function,
+            [],
+            try site(sites, entry.function),
+        )
+        program.main = Some(wirm.Main(function, abi: entry.abi))
+    }
+    for index in 0..found.tests.len() {
+        let _ = wirm.test_body(&program, index)
+    }
+    try type_tables(&program, found, sites)
+    program.prelude = Some(try prelude_types(program, found))
+    program.domains = domains(program, found)
+    program.conformance_slots = try slots(found)
+    foreign_sites(&program, found, modules)
+    Ok(())
+}
+
+/// The effects `main` needs, canonical and sorted, which an unflagged launch grants; they wait on
+/// the effect analysis.
+pub fn entry_effects() -> Result<List<String>, Unlowered> {
+    Err(NotYet("entry effects"))
+}
+
+/// A module's name as the image's module table writes it: the prelude by its own mark.
+fn module_name(module: Module) -> String {
+    if module.key == resolve.ModuleKey(package: "std", name: "prelude") {
+        "<prelude>"
+    } else {
+        resolve.qualified(module.key)
+    }
+}
+
+/// The path a failure names a module by: a standard one by its name, a project's from the project
+/// directory, and one outside it by its name.
+fn shown(module: Module, root: String?) -> String {
+    if module.key.package == "std" {
+        return if module.key.name == "prelude" {
+            "<prelude>"
+        } else {
+            "<std.{module.key.name}>"
+        }
+    }
+    let directory = match root {
+        Some(directory) => directory
+        None => return module.path
+    }
+    let prefix = "{directory}/"
+    if !module.path.starts_with(prefix) {
+        return module_name(module)
+    }
+    module
+        .path
+        .byte_slice(prefix.byte_count()..module.path.byte_count())
+        .split("/")
+        .filter(fn(part) { part != "" && part != "." })
+        .join("/")
+}
+
+fn site(sites: List<Int>, function: Int) -> Result<Int, Unlowered> {
+    match sites.get(function) {
+        Some(found) => Ok(found)
+        None => Err(Broken("function {function} has no site"))
+    }
+}
+
+/// The struct and enum tables in definition order, so the toolchain's built-in types, which the
+/// language source declares first, lead both.
+fn type_tables(
+    program: inout wirm.Program,
+    found: World,
+    sites: List<Int>,
+) -> Result<(), Unlowered> {
+    for def in found.defs {
+        if def.kind == EnumDef {
+            let id = wirm.EnumId(index: program.enums.len())
+            program.nominals.push(Nominal.InEnums(id))
+            program.enums.push(enum_decl(def))
+        } else {
+            let id = wirm.StructId(index: program.structs.len())
+            program.nominals.push(Nominal.InStructs(id))
+            let close = try closer(&program, found, def, sites)
+            let fields = def.fields.map(fn(field) { field.name })
+            program.structs.push(wirm.StructDecl(name: def.name, fields, close))
+        }
+    }
+    Ok(())
+}
+
+/// An enum's variants with their arities, and each variant's labels when any variant has them.
+fn enum_decl(def: world.Def) -> wirm.EnumDecl {
+    let labeled = def.variants.any(fn(variant) { variant.labels.len() > 0 })
+    wirm.EnumDecl(
+        name: def.name,
+        variants: def.variants.map(fn(variant) { variant.name }),
+        arities: def.variants.map(fn(variant) { variant.payload.len() }),
+        labels: if labeled {
+            def.variants.map(fn(variant) { variant.labels })
+        } else {
+            []
+        },
+    )
+}
+
+/// What a resource is abandoned to: its module's `close`, requested as a root, or a host built-in.
+fn closer(
+    program: inout wirm.Program,
+    found: World,
+    def: world.Def,
+    sites: List<Int>,
+) -> Result<Close?, Unlowered> {
+    if def.kind != ResourceDef {
+        return Ok(None)
+    }
+    match def.close {
+        Some(ClosedBy(function)) => {
+            let at = try site(sites, function)
+            Ok(Some(Close.ClosedByFunction(wirm.function(&program, function, [], at))))
+        }
+        Some(Closer.ClosedByBuiltin(index)) => match found.builtins.get(index) {
+            Some(builtin) =>
+                Ok(Some(Close.ClosedByBuiltin(wirm.builtin(&program, builtin.identity))))
+            None => Err(Broken("`{def.name}` closes by no built-in"))
+        }
+        None => Ok(None)
+    }
+}
+
+/// The compiler-owned types the runtime constructs, by where the language source declares them.
+fn prelude_types(
+    program: wirm.Program,
+    found: World,
+) -> Result<wirm.PreludeTypes, Unlowered> {
+    Ok(
+        wirm.PreludeTypes(
+            range: try struct_of(program, found, "", "Range"),
+            caps: try struct_of(program, found, "", "Caps"),
+            utf8_error: try struct_of(program, found, "", "Utf8Error"),
+            option: try enum_of(program, found, "", "Option"),
+            result: try enum_of(program, found, "", "Result"),
+            parse_error: try enum_of(program, found, "", "ParseError"),
+            fs_error: try enum_of(program, found, "fs", "Error"),
+            desc: try enum_of(program, found, "", "Desc"),
+            fault_kind: try enum_of(program, found, "", "FaultKind"),
+        ),
+    )
+}
+
+/// A compiler-owned type: bare where `host` is empty, else declared by that host module.
+fn owned(found: World, host: String, name: String) -> Int? {
+    if host == "" {
+        return found.owned[name]
+    }
+    for module in 1..found.hosts {
+        if found.modules[module].name == host {
+            return match found.modules[module].types[name] {
+                Some(def) => Some(def)
+                None => match found.owned[name] {
+                    Some(def) if found.defs[def].module == module => Some(def)
+                    _ => None
+                }
+            }
+        }
+    }
+    None
+}
+
+fn struct_of(
+    program: wirm.Program,
+    found: World,
+    host: String,
+    name: String,
+) -> Result<wirm.StructId, Unlowered> {
+    match owned(found, host, name) {
+        Some(def) => match program.nominals[def] {
+            InStructs(id) => Ok(id)
+            InEnums(_) => Err(Broken("`{name}` is an enum"))
+        }
+        None => Err(Broken("the language source declares no `{name}`"))
+    }
+}
+
+fn enum_of(
+    program: wirm.Program,
+    found: World,
+    host: String,
+    name: String,
+) -> Result<wirm.EnumId, Unlowered> {
+    match owned(found, host, name) {
+        Some(def) => match program.nominals[def] {
+            InEnums(id) => Ok(id)
+            InStructs(_) => Err(Broken("`{name}` is a struct"))
+        }
+        None => Err(Broken("the language source declares no `{name}`"))
+    }
+}
+
+/// The prelude's `Arena` and `Graph`, which the compiler constructs, indexes and iterates, when
+/// the prelude declares every type, function and field it reaches them through (ADR-0206).
+fn domains(program: wirm.Program, found: World) -> wirm.Domains? {
+    let arena = prelude_struct(found, "Arena") ?? return None
+    let graph = prelude_struct(found, "Graph") ?? return None
+    let complete =
+        prelude_struct(found, "Handle").is_some()
+            && prelude_struct(found, "Link").is_some()
+            && ["arena", "graph", "slot_of", "link_slot_of", "entries"].all(
+                fn(name) {
+                    found
+                        .fns
+                        .any(
+                            fn(function) {
+                                function.module == found.prelude && function.name == name
+                            },
+                        )
+                },
+            )
+            && has_fields(found.defs[arena], ["tag", "marks", "values"])
+            && has_fields(found.defs[graph], ["nodes", "links"])
+    match (complete, program.nominals[arena], program.nominals[graph]) {
+        (true, InStructs(arena_id), InStructs(graph_id)) =>
+            Some(wirm.Domains(arena: arena_id, graph: graph_id))
+        _ => None
+    }
+}
+
+fn prelude_struct(found: World, name: String) -> Int? {
+    if found.prelude < 0 {
+        return None
+    }
+    match found.modules[found.prelude].types[name] {
+        Some(def) if found.defs[def].module == found.prelude
+            && found.defs[def].kind != EnumDef => Some(def)
+        _ => None
+    }
+}
+
+fn has_fields(def: world.Def, names: List<String>) -> Bool {
+    names.all(fn(name) { def.fields.any(fn(field) { field.name == name }) })
+}
+
+/// Each conformance's place among its interface's, in declaration order.
+fn slots(found: World) -> Result<List<Int>, Unlowered> {
+    var out = List<Int>()
+    for conformance in found.conformances {
+        match conformance.slot {
+            Some(slot) => out.push(slot)
+            None =>
+                return Err(
+                    Broken(
+                        "a conformance in module {conformance.module} names no interface",
+                    ),
+                )
+        }
+    }
+    Ok(out)
+}
+
+/// Every component, then every binding, the runtime calls through, in module and item order; an
+/// item is numbered among its module's written items.
+fn foreign_sites(program: inout wirm.Program, found: World, modules: List<Module>) {
+    let types = found.built_in_types
+    for index in 0..modules.len() {
+        let s = modules[index].outlined.syntax
+        let module = found.hosts + index
+        var item = 0
+        for node in s.tree.children(s.tree.root()) {
+            let kind = s.tree.kind(node)
+            if !is_item(kind) {
+                continue
+            }
+            if kind == ForeignItem {
+                let def = foreign.read(s, node)
+                if def.isolated {
+                    if let Some(declaration) = declaration_of(s, def, types) {
+                        program
+                            .components
+                            .push(wirm.ComponentSite(module, item, declaration))
+                    }
+                } else if let Some(binding) = binding_of(s, def, types) {
+                    program.bindings.push(wirm.BindingSite(module, item, binding))
+                }
+            }
+            item += 1
+        }
+    }
+}
+
+fn is_item(kind: NodeKind) -> Bool {
+    match kind {
+        ImportItem |
+            StructItem |
+            EnumItem |
+            FnItem |
+            ConstItem |
+            TestItem |
+            EffectItem |
+            InterfaceItem |
+            ConformItem |
+            ForeignItem => true
+        _ => false
+    }
+}
+
+/// A binding as the runtime calls it, or none where a member is no function or does not cross.
+fn binding_of(s: Syntax, def: Foreign, types: BuiltinTypes) -> wirm.Binding? {
+    if def.members.any(fn(member) { member.kind != TokenKind.Fn }) {
+        return None
+    }
+    var resources = List<wirm.NativeResource>()
+    for clause in def.clauses {
+        if clause.key.text == "resource" {
+            let words = clause.words
+            resources.push(
+                wirm.NativeResource(
+                    name: word(words, 0),
+                    cleanup: word(words, 2),
+                    transfer: words.len() == 5 && word(words, 3) == "transfer"
+                        && word(words, 4) == "yes",
+                ),
+            )
+        }
+    }
+    let owned = resources.map(fn(declared) { declared.name })
+    var functions = List<wirm.NativeFunction>()
+    for member in def.members {
+        functions.push(native_function(s, member, owned, types) ?? return None)
+    }
+    let affinity = match foreign.header_word(def, "affinity") {
+        Some("loader") => wirm.Affinity.LoaderThread
+        Some(_) => wirm.Affinity.AnyThread
+        None => return None
+    }
+    let twin = match foreign.header_word(def, "twin") {
+        Some("none") => None
+        Some(other) => Some(other)
+        None => return None
+    }
+    let class = if foreign.header_word(def, "trust") == Some("trusted-native") {
+        wirm.Evidence.TrustedNative
+    } else {
+        wirm.Evidence.OpaqueNative
+    }
+    Some(
+        wirm.Binding(
+            name: def.name.text,
+            library: foreign.artifact(s, def.node),
+            class,
+            affinity,
+            twin,
+            resources,
+            functions,
+        ),
+    )
+}
+
+fn word(words: List<foreign.Word>, at: Int) -> String {
+    match words.get(at) {
+        Some(found) => found.text
+        None => ""
+    }
+}
+
+fn first_word(member: Member, key: String) -> String? {
+    match foreign.find_clause(member.clauses, key) {
+        Some(clause) => match clause.words.get(0) {
+            Some(found) => Some(found.text)
+            None => None
+        }
+        None => None
+    }
+}
+
+fn native_function(
+    s: Syntax,
+    member: Member,
+    resources: List<String>,
+    types: BuiltinTypes,
+) -> wirm.NativeFunction? {
+    let symbol = first_word(member, "symbol") ?? return None
+    var callback: (String, Int)? = None
+    if let Some(clause) = foreign.find_clause(member.clauses, "callbacks") {
+        if clause.words.len() == 5 && clause.words[0].text != "none" {
+            if let Some(abort) = foreign.integer(clause.words[4].text, true) {
+                callback = Some((clause.words[0].text, abort))
+            }
+        }
+    }
+    var params = List<wirm.Cross>()
+    for param in foreign.params(s, member.node) {
+        let ty = foreign.param_type(s, param)
+        let crossed = match callback {
+            Some((name, abort)) if foreign.param_name(s, param) == Some(name) =>
+                callback_of(s, ty, abort, types)
+            _ => cross(s, param, ty, resources, types)
+        }
+        params.push(crossed ?? return None)
+    }
+    let returns = match first_word(member, "returns") {
+        Some("status") => wirm.Returns.StatusReturn
+        Some("size-or-error") => wirm.Returns.SizeOrErrorReturn
+        Some("handle") => wirm.Returns.HandleReturn
+        Some("nullable-handle") => wirm.Returns.NullableHandleReturn
+        Some(_) => match foreign.result_type(s, member.node) {
+            Some(ty) =>
+                wirm.Returns.ValueReturn(Some(scalar(s, Some(ty), types) ?? return None))
+            None => wirm.Returns.ValueReturn(None)
+        }
+        None => return None
+    }
+    Some(wirm.NativeFunction(name: member.name.text, symbol, params, returns))
+}
+
+fn cross(
+    s: Syntax,
+    param: NodeId,
+    ty: NodeId?,
+    resources: List<String>,
+    types: BuiltinTypes,
+) -> wirm.Cross? {
+    if let Some(found) = scalar(s, ty, types) {
+        return Some(wirm.Cross.ScalarCross(found))
+    }
+    match generated.bare_name(s, ty) {
+        Some("Bytes") => Some(wirm.Cross.ViewCross(writable: foreign.is_inout(s, param)))
+        Some("String") => Some(wirm.Cross.TextCross)
+        Some(name) if resources.contains(name) => Some(wirm.Cross.HandleCross)
+        _ => None
+    }
+}
+
+fn callback_of(s: Syntax, ty: NodeId?, abort: Int, types: BuiltinTypes) -> wirm.Cross? {
+    let node = match ty {
+        Some(node) if view.kind(s, node) == FnType => node
+        _ => return None
+    }
+    let (inputs, output) = foreign.fn_parts(s, node)
+    var params = List<Scalar>()
+    for input in inputs {
+        params.push(scalar(s, Some(input), types) ?? return None)
+    }
+    let result = match output {
+        Some(written) if !is_unit(s, written) =>
+            Some(scalar(s, Some(written), types) ?? return None)
+        _ => None
+    }
+    Some(wirm.Cross.CallbackCross(wirm.Callback(params, result, abort)))
+}
+
+fn is_unit(s: Syntax, node: NodeId) -> Bool {
+    view.kind(s, node) == TupleType && foreign.type_children(s, node).len() == 0
+}
+
+fn scalar(s: Syntax, ty: NodeId?, types: BuiltinTypes) -> Scalar? {
+    match generated.bare_name(s, ty) {
+        Some(name) => scalar_named(types, name)
+        None => None
+    }
+}
+
+/// The scalar a type name crosses a native binding or a component as, by any of its spellings.
+fn scalar_named(types: BuiltinTypes, name: String) -> Scalar? {
+    if !foreign.is_native_scalar(types, name) {
+        return None
+    }
+    match world.scalar(types, name) {
+        Some("Bool") => Some(Scalar.BoolScalar)
+        Some("Float") => Some(Scalar.FloatScalar)
+        Some("Float32") => Some(Scalar.F32Scalar)
+        Some("Float64") => Some(Scalar.F64Scalar)
+        Some(shown) => match int_kind(shown) {
+            Some(kind) => Some(Scalar.IntScalar(kind))
+            None => None
+        }
+        None => None
+    }
+}
+
+fn int_kind(shown: String) -> wirm.IntKind? {
+    match shown {
+        "Int8" => Some(wirm.IntKind.I8)
+        "Int16" => Some(wirm.IntKind.I16)
+        "Int32" => Some(wirm.IntKind.I32)
+        "Int" => Some(wirm.IntKind.I64)
+        "Int128" => Some(wirm.IntKind.I128)
+        "Uint8" => Some(wirm.IntKind.U8)
+        "Uint16" => Some(wirm.IntKind.U16)
+        "Uint32" => Some(wirm.IntKind.U32)
+        "Uint64" => Some(wirm.IntKind.U64)
+        "Uint128" => Some(wirm.IntKind.U128)
+        _ => None
+    }
+}
+
+/// A component as the artifact is checked against it, or none where a type has no canonical form.
+fn declaration_of(s: Syntax, def: Foreign, types: BuiltinTypes) -> wirm.Declaration? {
+    let world_name = foreign.header_word(def, "world") ?? return None
+    var resources = List<String>()
+    for member in def.members {
+        if member.kind == TokenKind.Resource {
+            resources.push(member.name.text)
+        }
+    }
+    var imports = List<wirm.ComponentFunction>()
+    var functions = List<wirm.ComponentFunction>()
+    var owned = List<wirm.ComponentResource>()
+    for at in 0..def.members.len() {
+        let member = def.members[at]
+        match member.kind {
+            Import =>
+                imports.push(
+                    component_function(s, at, member, resources, types) ?? return None,
+                )
+            Resource => {
+                var methods = List<wirm.ComponentFunction>()
+                for index in 0..member.methods.len() {
+                    let method = member.methods[index]
+                    methods.push(
+                        component_function(s, index, method, resources, types)
+                            ?? return None,
+                    )
+                }
+                owned.push(
+                    wirm.ComponentResource(member: at, name: member.name.text, methods),
+                )
+            }
+            _ =>
+                functions.push(
+                    component_function(s, at, member, resources, types) ?? return None,
+                )
+        }
+    }
+    Some(
+        wirm.Declaration(
+            name: def.name.text,
+            artifact: foreign.artifact(s, def.node),
+            world: world_name,
+            imports,
+            functions,
+            resources: owned,
+        ),
+    )
+}
+
+fn component_function(
+    s: Syntax,
+    at: Int,
+    member: Member,
+    resources: List<String>,
+    types: BuiltinTypes,
+) -> wirm.ComponentFunction? {
+    var params = List<Wit>()
+    for param in foreign.params(s, member.node) {
+        let crossed =
+            wit(s, foreign.param_type(s, param), resources, true, types) ?? return None
+        params.push(
+            match crossed {
+                OwnWit(name) if view.reads(s, param) => Wit.BorrowWit(name)
+                other => other
+            },
+        )
+    }
+    let result = match foreign.result_type(s, member.node) {
+        Some(ty) => wit(s, Some(ty), resources, true, types) ?? return None
+        None => Wit.UnitWit
+    }
+    Some(wirm.ComponentFunction(member: at, name: member.name.text, params, result))
+}
+
+/// A resource crosses only as a whole parameter or result, where the wrapper carries its handle.
+fn wit(
+    s: Syntax,
+    ty: NodeId?,
+    resources: List<String>,
+    top: Bool,
+    types: BuiltinTypes,
+) -> Wit? {
+    let node = ty ?? return None
+    let args = foreign.type_children(s, node)
+    match view.kind(s, node) {
+        PathType => {
+            let name = foreign.words_of(s, node).last() ?? return None
+            if args.len() == 0 {
+                if let Some(found) = scalar_named(types, name) {
+                    return Some(scalar_wit(found))
+                }
+            }
+            match name {
+                "String" if args.len() == 0 => Some(Wit.TextWit)
+                "Bytes" if args.len() == 0 => Some(Wit.BytesWit)
+                "List" if args.len() == 1 =>
+                    Some(
+                        Wit.ListWit(
+                            wit(s, Some(args[0]), resources, false, types) ?? return None,
+                        ),
+                    )
+                "Option" if args.len() == 1 =>
+                    Some(
+                        Wit.OptionWit(
+                            wit(s, Some(args[0]), resources, false, types) ?? return None,
+                        ),
+                    )
+                "Result" if args.len() == 2 => {
+                    let ok = wit(s, Some(args[0]), resources, false, types) ?? return None
+                    let error =
+                        wit(s, Some(args[1]), resources, false, types) ?? return None
+                    Some(Wit.ResultWit(ok, error))
+                }
+                _ if args.len() == 0 && top && resources.contains(name) =>
+                    Some(Wit.OwnWit(name))
+                _ => None
+            }
+        }
+        TupleType if args.len() == 0 => Some(Wit.UnitWit)
+        TupleType => {
+            var items = List<Wit>()
+            for arg in args {
+                items.push(wit(s, Some(arg), resources, false, types) ?? return None)
+            }
+            Some(Wit.TupleWit(items))
+        }
+        OptionalType =>
+            Some(
+                Wit.OptionWit(
+                    wit(s, foreign.first_type(s, node), resources, false, types)
+                        ?? return None,
+                ),
+            )
+        _ => None
+    }
+}
+
+fn scalar_wit(found: Scalar) -> Wit {
+    match found {
+        BoolScalar => Wit.BoolWit
+        IntScalar(kind) => Wit.IntWit(kind)
+        FloatScalar => Wit.FloatWit
+        F32Scalar => Wit.F32Wit
+        F64Scalar => Wit.F64Wit
+    }
+}

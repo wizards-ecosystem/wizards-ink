@@ -156,7 +156,7 @@ fn label_of(s: Syntax, param: NodeId, unnamed: inout Int) -> String {
 }
 
 /// A whole path type with no arguments: its last segment.
-fn bare_name(s: Syntax, ty: NodeId?) -> String? {
+pub fn bare_name(s: Syntax, ty: NodeId?) -> String? {
     let node = match ty {
         Some(node) => node
         None => return None

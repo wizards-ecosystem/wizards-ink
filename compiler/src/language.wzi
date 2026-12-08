@@ -328,13 +328,29 @@ fn standard_effect(entry: Entry, standard: List<String>) -> Result<(), String> {
 
 /// Every `[[function]]` row added to the world's built-ins, or why a row does not read.
 pub fn read(language: Language, found: inout World) -> Result<(), String> {
+    var alike = Map<String, Int>()
     for section in language.doc.sections {
         if section.name == "function" {
-            let row = try function(section.entries, &found)
+            let written = try written_signature(section.entries)
+            let count = (alike[written] ?? 0) + 1
+            alike[written] = count
+            let identity = if count == 1 { written } else { "{written} #{count}" }
+            let row = try function(section.entries, identity, &found)
             found.builtins.push(row)
         }
     }
     Ok(())
+}
+
+fn written_signature(entries: List<Entry>) -> Result<String, String> {
+    let module = match toml.entry_of(entries, "module") {
+        Some(_) => "{try text(entries, "module")}."
+        None => ""
+    }
+    let params = try texts(entries, "params")
+    Ok(
+        "{module}{try text(entries, "name")}({params.join(", ")}) -> {try text(entries, "result")}",
+    )
 }
 
 /// A `[[type]]` row's type added to the world at the row's place, with its kind, sealing and
@@ -465,7 +481,11 @@ fn ident(s: Syntax, node: NodeId) -> String? {
     None
 }
 
-fn function(entries: List<Entry>, found: inout World) -> Result<Builtin, String> {
+fn function(
+    entries: List<Entry>,
+    identity: String,
+    found: inout World,
+) -> Result<Builtin, String> {
     let name = try text(entries, "name")
     let refuse = fn(why: String) { "`{name}`: {why}" }
     let module = match toml.entry_of(entries, "module") {
@@ -533,7 +553,15 @@ fn function(entries: List<Entry>, found: inout World) -> Result<Builtin, String>
                 ?? return Err(refuse("`{path}` is no standard effect"))
         effects.push(id)
     }
-    Ok(Builtin(name, module, generics, signature: Signature(params, result, effects)))
+    Ok(
+        Builtin(
+            name,
+            module,
+            generics,
+            signature: Signature(params, result, effects),
+            identity,
+        ),
+    )
 }
 
 fn host_module(found: World, name: String) -> Int? {
