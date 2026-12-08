@@ -125,8 +125,8 @@ struct Checker {
     locals: Locals
     returns: TypeId
     typed: List<Typed>
-    /// Every module's constants typed so far, by module and name.
-    consts: Map<(Int, String), TypeId>
+    /// The constants typed so far, by index in the world's.
+    consts: Map<Int, TypeId>
     lines: List<(Int, Int, String, String)>
     not_yet: String?
     failures: Int
@@ -169,6 +169,10 @@ struct Checker {
     indexes: Map<Int, typed.IndexKind>
     /// Each `for` statement's iteration slot and the type it holds, by node.
     iterations: Map<Int, (Int, TypeId)>
+    /// Whether each `?.` member already gives an `Option`, by node.
+    flattens: Map<Int, Bool>
+    /// In an or-pattern's later alternatives, the names its first one bound.
+    sharing: Map<String, Held>?
 }
 
 /// The definition a body belongs to, and its node.
@@ -212,14 +216,16 @@ struct Pending {
     witnesses: List<world.Witness>
 }
 
-/// Every body of the first `shown` modules, typed against the declared world and every module's
-/// constants. The world is the pass's own while it types, so it is never copied.
+/// Every body of the first `shown` modules, typed against the declared world after every
+/// constant, each typed once in `order` (the constants' evaluation order) so that it reads those
+/// before it. The world is the pass's own while it types, so it is never copied.
 pub fn check_program(
     found: World,
     owned: Owned,
     units: List<Unit>,
     shown: Int,
     solved: traits.Solved,
+    order: List<Int>,
 ) -> Program {
     let catalog = catalog(found)
     let known = entail.known(found, solved)
@@ -258,7 +264,7 @@ pub fn check_program(
         locals: Locals(names: [], held: Map<String, List<Held>>()),
         returns,
         typed: [],
-        consts: Map<(Int, String), TypeId>(),
+        consts: Map<Int, TypeId>(),
         lines: [],
         not_yet: None,
         failures: 0,
@@ -283,17 +289,72 @@ pub fn check_program(
         fields: Map<Int, Int>(),
         indexes: Map<Int, typed.IndexKind>(),
         iterations: Map<Int, (Int, TypeId)>(),
+        flattens: Map<Int, Bool>(),
+        sharing: None,
     )
-    for index in 0..units.len() {
-        enter(&c, units[index], hosts + index)
-        typed_constants(&c, units[index])
+    var written = units.map(
+        fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
+    )
+    var entered: Int? = None
+    for id in order {
+        let index = c.world.consts[id].module - hosts
+        let node = constant_node(units, index, c.world.consts[id]) ?? continue
+        if entered != Some(index) {
+            if let Some(left) = entered {
+                written[left] = kept(c)
+            }
+            resume(&c, units[index], hosts + index, written[index])
+            entered = Some(index)
+        }
+        constant(&c, node, id)
+    }
+    if let Some(left) = entered {
+        written[left] = kept(c)
     }
     var checked = List<Checked>()
     for index in 0..shown {
-        enter(&c, units[index], hosts + index)
+        resume(&c, units[index], hosts + index, written[index])
         checked.push(check_module(&c, units[index], declared))
     }
     Program(world: c.world, modules: checked)
+}
+
+/// What a module's constants wrote, kept while other modules' constants are typed.
+struct Written {
+    lines: List<(Int, Int, String, String)>
+    diagnostics: List<Diagnostic>
+    not_yet: String?
+    bodies: List<typed.Body>
+}
+
+fn kept(c: Checker) -> Written {
+    Written(
+        lines: c.lines,
+        diagnostics: c.diagnostics,
+        not_yet: c.not_yet,
+        bodies: c.bodies,
+    )
+}
+
+/// Enters a module again with what it wrote before.
+fn resume(c: inout Checker, unit: Unit, module: Int, from: Written) {
+    enter(&c, unit, module)
+    c.lines = from.lines
+    c.diagnostics = from.diagnostics
+    c.not_yet = from.not_yet
+    c.bodies = from.bodies
+}
+
+/// The declaration of a constant of the unit at `index`, found by its start.
+fn constant_node(units: List<Unit>, index: Int, declared: world.Constant) -> NodeId? {
+    let unit = units.get(index) ?? return None
+    let items = unit.outline.items
+    for at in 0..items.nodes.len() {
+        if items.kinds[at] == ValueDecl && items.starts[at] == declared.start {
+            return Some(items.nodes[at])
+        }
+    }
+    None
 }
 
 /// Starts a module: its syntax, its imports' names, its variants in reach, and nothing written.
@@ -328,15 +389,6 @@ fn enter(c: inout Checker, unit: Unit, module: Int) {
     }
 }
 
-fn typed_constants(c: inout Checker, unit: Unit) {
-    let items = unit.outline.items
-    for index in 0..items.nodes.len() {
-        if items.kinds[index] == ValueDecl {
-            constant(&c, items.nodes[index], items.names[index])
-        }
-    }
-}
-
 /// The functions written with a body, by module and body node, and the tests, by module and node.
 struct Definitions {
     functions: Map<(Int, Int), Int>
@@ -346,7 +398,6 @@ struct Definitions {
 /// Every body of the module `c` has entered.
 fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked {
     let items = unit.outline.items
-    typed_constants(&c, unit)
     for index in 0..items.nodes.len() {
         let node = items.nodes[index]
         match items.kinds[index] {
@@ -430,6 +481,7 @@ fn begin(
     c.fields = Map<Int, Int>()
     c.indexes = Map<Int, typed.IndexKind>()
     c.iterations = Map<Int, (Int, TypeId)>()
+    c.flattens = Map<Int, Bool>()
     c.resolutions = Map<Int, typed.Resolution>()
     c.calls = Map<Int, Pending>()
     c.closures = Map<Int, typed.Closure>()
@@ -452,16 +504,33 @@ fn finish(c: inout Checker) {
     var body = typed.empty(current.owner, c.module, first, root)
     body.bounds = c.witnesses
     var memo = Map<Int, TypeId>()
+    let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
+    let float = scalar(&c, "Float")
     for entry in c.typed {
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, entry.ty)
         let kind = if entry.pattern { "pat" } else { "expr" }
         c
             .lines
             .push((entry.start, entry.end, kind, types.display(c.world.types, names, ty)))
+        let linear = !traits.holds(c.world, copy, ty, c.bounds)
+        let floats = !entry.pattern && ty == float
+        if linear {
+            c.lines.push((entry.start, entry.end, "linear", ""))
+        }
+        if floats {
+            c.lines.push((entry.start, entry.end, "float", ""))
+        }
         if let Some(node) = entry.node {
             if let Some(at) = typed.row(body, node) {
                 body.types[at] = Some(ty)
+                body.linear[at] = linear
+                body.floats[at] = floats
             }
+        }
+    }
+    for (index, flattens) in c.flattens {
+        if let Some(at) = typed.row(body, NodeId(index)) {
+            body.flattened[at] = flattens
         }
     }
     for (index, found) in c.resolutions {
@@ -540,6 +609,12 @@ fn finish(c: inout Checker) {
         if let Some(found) = body.calls[at] {
             let text = call_text(c, found)
             c.lines.push((view.start(c.s, node), view.end(c.s, node), "call", text))
+        }
+        if body.flattened[at] {
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "flatten", ""))
+        }
+        if body.owed[at] {
+            c.lines.push((view.start(c.s, node), view.end(c.s, node), "owed", ""))
         }
         if let Some(found) = body.closures[at] {
             let kind = view.kind(c.s, node)
@@ -747,8 +822,7 @@ fn record_at(c: inout Checker, start: Int, end: Int, pattern: Bool, ty: TypeId) 
     c.typed.push(Typed(start, end, pattern, ty, node: None))
 }
 
-fn constant(c: inout Checker, node: NodeId, name: String) {
-    let id = c.catalog.consts[(c.module, name)] ?? return
+fn constant(c: inout Checker, node: NodeId, id: Int) {
     begin(&c, typed.Owner.OfConstant(id), node, [], c.world.types.unit())
     let annotation = c.world.consts[id].annotation
     let ty = match view.constant_value(c.s, node) {
@@ -760,7 +834,7 @@ fn constant(c: inout Checker, node: NodeId, name: String) {
         }
     }
     finish(&c)
-    c.consts[(c.module, name)] = annotation ?? infer.resolved(c.infer, &c.world.types, ty)
+    c.consts[id] = annotation ?? infer.resolved(c.infer, &c.world.types, ty)
 }
 
 fn function(c: inout Checker, node: NodeId, id: Int) {
@@ -1932,41 +2006,71 @@ fn leave(locals: inout Locals, depth: Int) {
     }
 }
 
-/// A name read as a value: a local, a constant, a payload-free variant, or a function.
+/// A name read as a value, in the order stage 0 looks: a local, a constant, a function, a
+/// payload-free variant, a prelude built-in or function, or a struct's constructor.
 fn name(c: inout Checker, node: NodeId) -> TypeId {
     let word = view.words(c.s, node).get(0) ?? return c.world.types.failed()
     if let Some(held) = local_held(c, word.text) {
         resolve_local(&c, node, held)
         return held.ty
     }
-    if let Some(ty) = c.consts[(c.module, word.text)] {
-        if let Some(id) = c.catalog.consts[(c.module, word.text)] {
-            c.resolutions[node.index] = typed.Resolution.ConstantRef(id)
-        }
-        return ty
+    if let Some(id) = c.catalog.consts[(c.module, word.text)] {
+        return constant_read(&c, node, id)
     }
-    if c.catalog.consts.contains_key((c.module, word.text)) {
-        not_yet(&c, "a constant read before its definition")
-        return c.world.types.failed()
-    }
-    if let Some(fns) = c.catalog.fns[(c.module, word.text)] {
-        if fns.len() == 1 {
-            c.resolutions[node.index] = typed.Resolution.FunctionRef(fns[0])
-            return function_value(&c, Declared(fns[0]))
-        }
+    let declared = c.catalog.fns[(c.module, word.text)] ?? []
+    if declared.len() == 1 {
+        c.resolutions[node.index] = typed.Resolution.FunctionRef(declared[0])
+        return function_value(&c, Declared(declared[0]))
     }
     if c.world.modules[c.module].failed.contains(word.text) {
         return c.world.types.failed()
     }
     if let Some((def, variant)) = bare_variant(c, word.text) {
+        if let Some(namesake) = c.world.modules[c.module].types[word.text] {
+            if c.world.defs[namesake].kind != DefKind.EnumDef {
+                not_yet(&c, "a name both a struct and a variant read as a value")
+                return c.world.types.failed()
+            }
+        }
         c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
         return variant_value(&c, def, variant)
+    }
+    if declared.len() == 0 && !c.world.modules[c.module].imports.contains_key(word.text) {
+        let builtins = c.catalog.builtins[(c.world.prelude, word.text)] ?? []
+        let fns = (c.catalog.fns[(c.world.prelude, word.text)] ?? []).filter(
+            fn(id) { c.world.fns[id].public },
+        )
+        if builtins.len() + fns.len() == 1 {
+            if let Some(id) = builtins.get(0) {
+                c.resolutions[node.index] = typed.Resolution.BuiltinRef(id)
+                return function_value(&c, Provided(id))
+            }
+            c.resolutions[node.index] = typed.Resolution.FunctionRef(fns[0])
+            return function_value(&c, Declared(fns[0]))
+        }
+        if builtins.len() + fns.len() == 0 {
+            if let Some(def) = value_type(c, word.text) {
+                let made = c.world.defs[def]
+                if made.kind != DefKind.EnumDef
+                    && !(made.sealed && made.module != c.module) {
+                    c.resolutions[node.index] = typed.Resolution.ConstructorRef(def)
+                    return function_value(&c, Construct(def))
+                }
+            }
+        }
     }
     if names_nothing(c, word.text) {
         return unknown_name(&c, word)
     }
     not_yet(&c, "a name stage 0 reads otherwise")
     c.world.types.failed()
+}
+
+/// A constant read as a value: its type, or failed while it is not typed yet, as only a cycle
+/// leaves it.
+fn constant_read(c: inout Checker, node: NodeId, id: Int) -> TypeId {
+    c.resolutions[node.index] = typed.Resolution.ConstantRef(id)
+    c.consts[id] ?? c.world.types.failed()
 }
 
 /// Whether no scope a body reads holds `written`: no item, import, variant, built-in or type.
@@ -2353,7 +2457,8 @@ fn qualifier(c: Checker, base: NodeId) -> Qualifier {
         return NoQualifier
     }
     let word = view.words(c.s, base).get(0) ?? return NoQualifier
-    if local(c, word.text).is_some() || c.consts.contains_key((c.module, word.text)) {
+    if local(c, word.text).is_some()
+        || c.catalog.consts.contains_key((c.module, word.text)) {
         return NoQualifier
     }
     if c.world.modules[c.module].failed.contains(word.text) {
@@ -2419,20 +2524,29 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
                 }
             }
             ModuleNamed(module) => {
+                if let Some(def) = module_type(c, module, member) {
+                    let made = c.world.defs[def]
+                    if made.kind != DefKind.EnumDef && !made.sealed {
+                        c.resolutions[node.index] = typed.Resolution.ConstructorRef(def)
+                        return function_value(&c, Construct(def))
+                    }
+                }
                 if let Some(id) = c.catalog.consts[(module, member)] {
                     if c.world.consts[id].public {
-                        if let Some(ty) = c.consts[(module, member)] {
-                            c.resolutions[node.index] = typed.Resolution.ConstantRef(id)
-                            return ty
-                        }
+                        return constant_read(&c, node, id)
                     }
                 }
                 let public = (c.catalog.fns[(module, member)] ?? []).filter(
                     fn(id) { c.world.fns[id].public },
                 )
-                if public.len() == 1 {
+                let builtins = c.catalog.builtins[(module, member)] ?? []
+                if public.len() == 1 && builtins.len() == 0 {
                     c.resolutions[node.index] = typed.Resolution.FunctionRef(public[0])
                     return function_value(&c, Declared(public[0]))
+                }
+                if public.len() == 0 && builtins.len() == 1 {
+                    c.resolutions[node.index] = typed.Resolution.BuiltinRef(builtins[0])
+                    return function_value(&c, Provided(builtins[0]))
                 }
                 not_yet(&c, "a module's member read as a value")
                 return c.world.types.failed()
@@ -2447,13 +2561,16 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
         let option = option_of(&c, element)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
         let ty = field_type(&c, node, element, member)
-        return wrap_optional(&c, ty)
+        return wrap_optional(&c, node, ty)
     }
     field_type(&c, node, base_ty, member)
 }
 
-fn wrap_optional(c: inout Checker, ty: TypeId) -> TypeId {
-    if option_inner(&c, ty).is_some() { shallow(&c, ty) } else { option_of(&c, ty) }
+/// A `?.` member's type as an `Option`, flattened when the member already gives one.
+fn wrap_optional(c: inout Checker, node: NodeId, ty: TypeId) -> TypeId {
+    let flattens = option_inner(&c, ty).is_some()
+    c.flattens[node.index] = flattens
+    if flattens { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
 fn field_type(c: inout Checker, node: NodeId, base: TypeId, member: String) -> TypeId {
@@ -3322,7 +3439,7 @@ fn method(
                 return method_call(&c, read, args, base, read_ty, expected)
             }
             Plain(read_ty) =>
-                return dot_call(&c, base, read_ty, member, args, expected, false)
+                return dot_call(&c, node, base, read_ty, member, args, expected, false)
             Unmapped => {}
         }
         if let Some(param) = literal_receiver(&c, base, member) {
@@ -3338,13 +3455,14 @@ fn method(
         }
     }
     let base_ty = infer_expr(&c, base, None)
-    dot_call(&c, base, base_ty, member, args, expected, optional)
+    dot_call(&c, node, base, base_ty, member, args, expected, optional)
 }
 
 /// A dot call on a receiver already typed: a function its type reaches, or a function its field
 /// holds.
 fn dot_call(
     c: inout Checker,
+    node: NodeId,
     base: NodeId,
     base_ty: TypeId,
     member: String,
@@ -3372,7 +3490,7 @@ fn dot_call(
         }
         _ => tiered_call(&c, tiers, args, base, receiver, expected)
     }
-    if optional { wrap_optional(&c, result) } else { result }
+    if optional { wrap_optional(&c, node, result) } else { result }
 }
 
 /// The index and type of the receiver's field named `member` when it holds a function.
@@ -3993,9 +4111,7 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 if is_failed(&c, ty) && names.is_capitalised(written) {
                     return
                 }
-                let slot = bind_local(&c, written, ty)
-                c.cases[node.index] = Case.Bound
-                c.matchings[node.index] = typed.Matched.BindsSlot(slot)
+                bind_name(&c, node, written, ty)
                 return
             }
             let path = words.map(fn(word) { word.text })
@@ -4025,9 +4141,27 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             }
         }
         OrPat => {
-            for part in parts {
-                bind_pattern(&c, part, ty)
+            if c.sharing.is_some() {
+                for part in parts {
+                    bind_pattern(&c, part, ty)
+                }
+                return
             }
+            let first = parts.get(0) ?? return
+            let start = c.locals.names.len()
+            bind_pattern(&c, first, ty)
+            var first_names = Map<String, Held>()
+            for at in start..c.locals.names.len() {
+                let name = c.locals.names[at]
+                if let Some(held) = c.locals.held[name]?.last() {
+                    first_names[name] = held
+                }
+            }
+            c.sharing = Some(first_names)
+            for at in 1..parts.len() {
+                bind_pattern(&c, parts[at], ty)
+            }
+            c.sharing = None
         }
         LiteralPat => {
             // A string pattern with holes is refused, and stage 0 still types it as a failed expression.
@@ -4058,6 +4192,22 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
         }
         _ => not_yet(&c, "an unread pattern")
     }
+}
+
+/// Binds a name a pattern writes: in a slot of its own, or in a later or-pattern alternative, in
+/// the slot the first alternative gave it, as stage 0 shares them; a name the first did not bind
+/// takes none.
+fn bind_name(c: inout Checker, node: NodeId, written: String, ty: TypeId) {
+    let slot = match c.sharing {
+        Some(first_names) => {
+            let held = first_names[written] ?? return
+            expect(&c, node, ty, held.ty, "this or-pattern binding")
+            held.slot
+        }
+        None => bind_local(&c, written, ty)
+    }
+    c.cases[node.index] = Case.Bound
+    c.matchings[node.index] = typed.Matched.BindsSlot(slot)
 }
 
 /// The types a tuple pattern of `count` parts takes apart, as stage 0 reads them: a tuple's own
@@ -4186,9 +4336,7 @@ fn mark_names(c: inout Checker, node: NodeId) {
                         if words.len() == 1 {
                             let written = words[0].text
                             if written != "_" && !names.is_capitalised(written) {
-                                let slot = bind_local(&c, written, c.world.types.failed())
-                                c.cases[part.index] = Case.Bound
-                                c.matchings[part.index] = typed.Matched.BindsSlot(slot)
+                                bind_name(&c, part, written, c.world.types.failed())
                             }
                         }
                     }

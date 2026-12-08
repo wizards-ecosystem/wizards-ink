@@ -1,11 +1,16 @@
 // run
 // rules: E-PROGRAM, R-CONST
+let total = doubled + alone
+
 let limit = 3
 
 let doubled = limit * 2
+
+let alone = 1
 
 fn main() uses io {
     for n in 0..limit {
         print("{n} of {doubled}")
     }
+    print("total {total}")
 }

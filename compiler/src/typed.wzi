@@ -94,7 +94,8 @@ pub enum IndexKind {
 }
 
 /// What a pattern resolved to: a binding into a frame slot, a variant or a struct, each with the
-/// payload or field index every written sub-pattern matches.
+/// payload or field index every written sub-pattern matches. Every alternative of an or-pattern
+/// binds a name into the one slot its first alternative gave it.
 pub enum Matched {
     BindsSlot(Int)
     MatchesVariant(Int, Int, List<(Int, NodeId)>)

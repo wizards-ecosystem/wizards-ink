@@ -1,0 +1,17 @@
+// run
+enum Shape {
+    Circle(Int)
+    Square(Int)
+    Point
+}
+
+fn size(shape: Shape) -> Int {
+    match shape {
+        Circle(n) | Square(n) => n
+        Point => 0
+    }
+}
+
+fn main() uses io {
+    print("{size(Circle(3)) + size(Square(4)) + size(Point)}")
+}

@@ -467,7 +467,14 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
     }
     let ordered = constants.order(found, d.units)
     let solved = d.declared.solved
-    var program = bodies.check_program(found, owned, d.units, d.units.len(), solved)
+    var program = bodies.check_program(
+        found,
+        owned,
+        d.units,
+        d.units.len(),
+        solved,
+        ordered.order.order,
+    )
     let entry_unit = entry.module_of(d.units, shown)
     let refused = entry.validate(&program.world, owned, solved, found.hosts + entry_unit)
     var settled = refused
@@ -649,7 +656,14 @@ fn image_of(
     }
     let ordered = constants.order(found, d.units)
     let solved = d.declared.solved
-    var program = bodies.check_program(found, owned, d.units, d.units.len(), solved)
+    var program = bodies.check_program(
+        found,
+        owned,
+        d.units,
+        d.units.len(),
+        solved,
+        ordered.order.order,
+    )
     let entry_unit = entry.module_of(d.units, shown)
     var errors = entry.validate(&program.world, owned, solved, found.hosts + entry_unit)
     var settled = errors

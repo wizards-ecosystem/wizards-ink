@@ -162,6 +162,7 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
             (span.start, span.end, kind, types::display(ty, &names))
         };
         let mut typed = body_lines(world, ast, tables, &shown);
+        typed.extend(mark_lines(ast, tables));
         typed.sort();
         typed.dedup();
         for (start, end, kind, ty) in typed {
@@ -367,6 +368,32 @@ fn body_lines(
         .chain(fields)
         .chain(indexes)
         .chain(iterations)
+        .collect()
+}
+
+/// The nodes of a module's bodies a fact marks, by span: each linear expression and pattern, each
+/// float operation, each `?.` that flattens and each hole that owes a value.
+fn mark_lines(ast: &ast::Module, tables: &check::ModuleTables) -> Vec<BodyLine> {
+    let marked = |kind: &'static str, span: Span| (span.start, span.end, kind, String::new());
+    let shown = |expr: &ast::ExprId| !ast.is_generated_expr(*expr);
+    let linear = tables.linear_exprs.keys().copied().filter(shown);
+    let patterns = tables
+        .linear_pats
+        .keys()
+        .filter(|pat| !ast.is_generated_pat(**pat));
+    let floats = tables.float_exprs.iter().copied().filter(shown);
+    let flattens = tables
+        .opt_flatten
+        .iter()
+        .filter(|(expr, flattens)| **flattens && shown(*expr))
+        .map(|(expr, _)| *expr);
+    let owed = tables.hole_owed.iter().copied().filter(shown);
+    linear
+        .map(|expr| marked("linear", ast.expr(expr).span))
+        .chain(patterns.map(|pat| marked("linear", ast.pat(*pat).span)))
+        .chain(floats.map(|expr| marked("float", ast.expr(expr).span)))
+        .chain(flattens.map(|expr| marked("flatten", ast.expr(expr).span)))
+        .chain(owed.map(|expr| marked("owed", ast.expr(expr).span)))
         .collect()
 }
 

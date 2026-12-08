@@ -1,0 +1,28 @@
+// run
+import std.math
+
+struct Pair {
+    left: Int
+    right: Int
+}
+
+struct Profile {
+    nickname: String?
+}
+
+fn nickname_length(profile: Profile?) -> Int? {
+    profile?.nickname?.len()
+}
+
+fn main() uses io {
+    let make = Pair
+    let pairs = [1, 2, 3].map(fn(n) { make(n, n * n) })
+    print("{pairs.map(fn(pair) { pair.right }).sum()}")
+    let parse = parse_int
+    print("{["7", "x"].map(fn(text) { parse(text).is_ok() })}")
+    let floor = math.floor
+    let half: Float32 = 2.5
+    print("{floor(2.75)} {half}")
+    let say = print
+    say("{nickname_length(Some(Profile(nickname: Some("ada")))) ?? 0}")
+}
