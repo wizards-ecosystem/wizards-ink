@@ -5,7 +5,7 @@ This page records implemented behavior, limitations, and evidence for the curren
 [decisions](docs/decisions/) and [specification](docs/spec/) govern both.
 
 <!-- status:start -->
-Wizzy is **experimental, source-only, and not for production use.** The workspace version in [Cargo.toml](Cargo.toml) is the Foundation Baseline candidate, the repository is private, and there are no released toolchain artifacts or published site.
+Wizzy is **experimental, source-only, and not for production use.** The workspace version in [Cargo.toml](Cargo.toml) is the Foundation Baseline candidate, and there are no released toolchain artifacts or published site.
 
 | Fact | State | Evidence |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ Wizzy is **experimental, source-only, and not for production use.** The workspac
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee, and a program cannot ask for the same result under a different schedule ([ADR-0182](docs/decisions/0182-scope-deterministic-leaves-the-language.md)) | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
 | Graph domains | Built at M6 (G-096 in progress): `Arena`, `Handle`, `Graph` and `Link` are prelude types written in Wizzy, with `a[h]`, `g[n]` and `g[l]` as checked index places and `for` over an arena, on the VM and the native tier; the tree-walker refuses a domain place. A domain shows its tag and slots, and persists through `snapshot`/`restore` and the plain records std.json encodes rather than ADR-0206 item 11's direct encodings; a handle has no plain form yet. `domains_retired` and `domain_slots_reclaimed` count at an arena's final release, not as a drain cursor advances, because a slot list drains wholesale. Not built: the `arena full` panic names no place. The ordinary heap stays acyclic and there is no cycle collector | [ADR-0131](docs/decisions/0131-identity-lives-in-an-owned-graph-domain.md), [ADR-0206](docs/decisions/0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md) |
 | Proofs | T2 authority soundness, T8 capability safety and T9 manifest soundness (law 1), T3 and T4 value semantics and exclusivity (law 2), T10 and T11 transfer and cleanup (law 3), T7 scope and termination quiescence and T12 fault containment (law 4), T13 simulation adequacy (law 6) and T1 type soundness, on which laws 2 and 3 rest, are `argued` on paper in [the argued cases](docs/formal/arguments.md), each with its premises and an adversarial matrix of corpus programs; T5 data-race freedom (law 5) and T6 production preemption are `specified`, T5 until the multicore runtime exists; none is `mechanized`. An ignored sweep runs every schedule of each concurrent law program on the oracle, counting owners at every step, for a program of at most 256 schedules of at most 100,000 steps; a larger one is named, not explored | [formal design](docs/design/formal.md) |
-| Release | Private [progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations and `wizir`, `wizexec`, `wizgen` and `wizbin` have none | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
+| Release | [Progress snapshots](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations and `wizir`, `wizexec`, `wizgen` and `wizbin` have none | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
 Versions name gates, not maturity. Gate versions start at `v0.3`, to which M0 to M3 belong;
@@ -47,9 +47,11 @@ toolchain runs. A crate version names the gate it corresponds to
 | Portable bytecode | A verified, budgeted scalar v1 contract and detached runner; the [Wizard's OS scalar handoff](docs/os-userland.md#scalar-compiler-handoff) names the evidence its qualification needs, and the runner for it is not built | The pinned two-clean-build qualification and its runner, Wizard's OS adapter, target ABI result, full-language compatibility, OS gate, G-082, and Foundation Gate 1 remain open |
 
 CI defines accepted-example checks for Linux, macOS and Windows, with an additional
-Linux CLI check and a nightly differential/rehearsal soak. Ordinary Linux jobs and the
-site build select the laptop runner; Windows, macOS and coverage select GitHub-hosted
-runners and start only on a public repository, and the nightly jobs run on request. The
+Linux CLI check and a nightly differential/rehearsal soak. A pull request runs
+`verify.py land` and the sign-off check on GitHub-hosted runners only. The ordinary Linux
+jobs of `ci.yml` select the laptop runner and run on request or at release; the site build
+runs on GitHub-hosted runners; Windows, macOS and coverage select GitHub-hosted
+runners, and the nightly jobs run on request. The
 [M1 declaration](docs/declarations/m1.md) rests on the merge tier on Windows 11 and on the laptop
 Linux runner's compiler-memory, AddressSanitizer, soak, coverage, fuzz and Miri jobs at `80cf76c`,
 which the laptop runs unattended outside Actions (now `scripts/verify.py night`); those manifests, not the hosted
@@ -299,14 +301,16 @@ The crate names `wzi`, `wizc`, `wizrt` and `wizrun` are reserved on crates.io as
 placeholders, which are not released toolchains; `wizir`, `wizexec` and `wizgen`, which `wizc` depends on, and
 `wizbin`, the executable runtime, have no reservation.
 There is no supported toolchain release, deployed site or released editor integration.
-The private [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
+The [progress snapshot](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/progress-release-2026-10-11.md)
 retains source and evidence under
 [ADR-0160](docs/decisions/0160-private-progress-snapshots-preserve-incubation.md);
 its attached manifest records actual publication and qualification. It establishes no
-compatibility baseline. Public publication waits on
+compatibility baseline. The repository is public once the checklist of
+[ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
+holds. The first promoted release waits on
 [Gate 2, the public preview](docs/launch/readiness.md#gate-2-public-preview), which comes
 after Gate 1 (the Foundation and Bootstrap Baseline) and after the v0.4 self-hosting fixed
-point; every Gate 2 blocker passes at one immutable candidate SHA before public distribution. The claim-by-claim position for public copy is
+point; every Gate 2 blocker passes at one immutable candidate SHA before release. The claim-by-claim position for public copy is
 [docs/launch/claims.md](docs/launch/claims.md).
 
 ## Keeping this page true

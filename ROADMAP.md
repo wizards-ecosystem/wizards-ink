@@ -28,7 +28,7 @@ tables below; its owner decisions are D01 to D18, and D17 is the six ergonomic f
 | M2 | v0.3 | Attenuation, host modes, packages, sandboxed build plugins, the native C ABI, Wasm components, and the minimal supervised fault boundary | The G-072 threat model at entry; at exit, a sandboxed third-party package installed, capability-audited, and run with attenuated authority end to end; held at `6af4707` on the Linux reference host ([declaration](docs/declarations/m2.md)) |
 | M3 | v0.3 exit | The Foundation and Bootstrap Baseline: a declared internal language level and its immutable gate record | [Gate 1](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline) |
 | M4 | v0.4 | Value layout and ahead-of-time native, the self-hosted compiler, and the A builds B builds C fixed point | B and C byte-identical after normalized metadata, reproducible from a clean machine |
-| M5 | v0.5 | The first public preview; repository visibility and the first promoted release happen together | [Gate 2](docs/launch/readiness.md#gate-2-public-preview) |
+| M5 | v0.5 | The first public preview and the first promoted release | [Gate 2](docs/launch/readiness.md#gate-2-public-preview) |
 | M6 | after the preview | Multicore, supervision maturity, actors, expert shared memory, graph domains, and package-manager distribution | Each M6 row's acceptance under multicore simulation and replay, or its stated clean-machine distribution check |
 | M7 | 1.0 | The Wizard's OS userland and the 1.0 evidence | [Gate 3](docs/launch/readiness.md#gate-3-10-stability) |
 
@@ -159,9 +159,9 @@ bounded standalone language fixtures.
 
 | Project and requirement owner | When the application becomes a useful test surface | What it exercises |
 | --- | --- | --- |
-| [Courier acceptance](https://github.com/wizards-ecosystem/wizards-courier/blob/main/docs/acceptance.md) | Once its WC gate capabilities coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain Courier code. |
-| [Conclave acceptance](https://github.com/wizards-ecosystem/wizards-conclave/blob/main/docs/acceptance.md) | Once its WZ gate capabilities coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain Conclave code. |
-| [Charter build plan](https://github.com/wizards-ecosystem/wizards-charter/blob/main/docs/plan.md) | After the full M2 authority, package, and interop exit gate plus outbound HTTP, as Charter's own gate requires. Its record codec comes before providers and the Assess, Form, and Conform workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain Charter code. |
+| Courier acceptance | Once its WC gate capabilities coexist in one pinned revision: scoped processes and filesystem operations (M2-S2), secrets and HMAC (M2-S3), TCP (M2-S4), and the host/data semantics of G-081. Its first transport is TCP; HTTP and SQLite are not prerequisites. | Exact argv, cwd, and replacement environment; owned children and cancellation; live pipes and JSON/NDJSON framing; authenticated private IPC; durable append, flush, locks, and atomic replacement; deadlines, restart reconciliation, process identity, and path containment. Queue leases and job policy remain Courier code. |
+| Conclave acceptance | Once its WZ gate capabilities coexist in one pinned revision: process ownership and TCP, ordinary-Wizzy HTTP and JSON/NDJSON (G-070/G-081), byte hashing (G-134), and a standalone package that runs on clean Windows without Rust (G-073). | Bounded HTTP requests and responses, split UTF-8 and malformed NDJSON, CLI/HTTP parity, process cancellation and descendants, durable event recovery, and file containment. As G-090 lands, request failure injection also exercises supervision. Review policy, vendor workflows, and replay rules remain Conclave code. |
+| Charter build plan | After the full M2 authority, package, and interop exit gate plus outbound HTTP, as Charter's own gate requires. Its record codec comes before providers and the Assess, Form, and Conform workflows. | Deterministic versioned JSON and retained provenance; concurrent provider deadlines, bounded retries, rate limits, and malformed or application-error HTTP responses; narrowed provider authority and secrets that redact and cannot serialize. Locked dependencies and attributable authority diffs exercise G-073/G-074; evidence, verdicts, and repository standards remain Charter code. |
 
 The [Foundation acceptance mapping](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/consumer-foundation-acceptance.md)
 indexes every Courier WC and Conclave WZ identifier under existing rows and preserves the
@@ -273,9 +273,9 @@ installable signed and checksummed artifacts, the self-hosted compiler, the pack
 authority, and interop demonstration, the backend crucible, the algorithm corpus, an
 editor path, concise docs, governance, a security contact, and scoped contributor tasks.
 It does not claim production stability, a broad ecosystem, complete multicore, every
-theorem, or a complete OS userland. Repository visibility and the first promoted,
-versioned release happen in one coordinated change; there is no dead public repository
-phase ([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md)). From this
+theorem, or a complete OS userland. The repository is public before this gate, once the
+checklist of [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
+holds; the first promoted, versioned release comes with this gate. From this
 point patch releases preserve valid source, and a breaking preview change occurs only
 through a named language-level transition with a migration or a targeted error.
 
@@ -283,7 +283,7 @@ through a named language-level transition with a migration or a targeted error.
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
 | --- | --- | --- | --- | --- | --- |
-| G-115 | open | The first public preview ships as a concentrated proof, and repository visibility and the promoted release happen together | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md) | Every Gate 2 artifact is bound to one candidate source SHA and nothing beyond the release contents is claimed |
+| G-115 | open | The first public preview ships as a concentrated proof, and its release is promoted once the gate holds | G-113, G-116, G-117 | [ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md), [ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) | Every Gate 2 artifact is bound to one candidate source SHA and nothing beyond the release contents is claimed |
 | G-117 | open | Public infrastructure is boring and trustworthy: protected `main`, required CI, release signing and attestation, a vulnerability route, a license inventory, an immutable release record, backup ownership, contributor terms, templates, support boundaries | G-111 | none yet | A public contributor cannot bypass the evidence gates by accident |
 | G-123 | open | Novelty claims stay conservative: Wizzy is a coherent synthesis of proven ideas and current research, and original research is claimed only after a publication-quality search, artifact, and result | G-001 | none yet | No "first" rests on a casual web search; the candidate contributions are listed as candidates |
 | G-130 | open | The root story is one falsifiable thesis about designing value semantics, optimized reuse, capture-aware effects, capability security, structured concurrency, and a queryable compiler as one system; AI appears late, as a consequence of richer compiler contracts | G-001 | none yet | A technical reader explains why Wizzy exists without reciting a feature list |
@@ -311,7 +311,7 @@ matures from the minimal boundary M2 ships into the operability tooling a long-r
 service needs. Package-manager integrations start only after G-115 has proved the
 release archives on clean machines: they install the exact checksummed, attested release
 assets and never become a second build or publication path. These are committed directions,
-not reasons to stay private: a blocker
+not reasons to hold the release: a blocker
 named in Gate 2 pulls an item earlier, and nothing else does.
 
 | ID | Status | Decision | Depends on | Record | Acceptance |
@@ -335,8 +335,7 @@ mature compiler performance and tooling, and evidence strong enough for the guar
 actually claimed. At 1.0 a supported language edition stays accepted across future 1.x
 compilers; incompatible source evolution is opt-in or major-versioned; package, bytecode,
 query protocol, lockfile, component, and native ABI compatibility are versioned
-separately rather than tied to source 1.0 by accident; deprecated APIs have explicit
-migration paths; central safety and security claims have evidence appropriate to their
+separately rather than tied to source 1.0 by accident; central safety and security claims have evidence appropriate to their
 wording; and any implementation detail that preserves observable contracts may still be
 replaced.
 

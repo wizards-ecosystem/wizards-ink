@@ -21,9 +21,9 @@ The server prints its local URL. Search becomes available in the built site, aft
 Pagefind indexes the HTML. Canonical Markdown and examples are staged before Astro
 loads content; the dev server watches mapped documentation and site examples.
 
-Astro 7.2.10, Starlight 0.41.10, and the other dependencies are pinned in
+Astro 7.4.12, Starlight 0.43.1, and the other dependencies are pinned in
 [package.json](package.json) and the lockfile. TypeScript stays at 6.0.3 because
-`@astrojs/check` 0.9.10 does not support TypeScript 7. Upgrade the runtime, package
+`@astrojs/check` 0.9.12 does not support TypeScript 7. Upgrade the runtime, package
 manager, dependencies, and lockfile together through the full site gate.
 
 ## Verify a change

@@ -10,8 +10,8 @@ every row it depends on is `held`, except those marked `(hold)`, which gate only
 
 The **integrator** is the session overseeing the current milestone, working under the
 owner's account, and the only contributor who updates `main`
-([ADR-0150](decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)): it merges
-reviewed work once the landing check passes. It holds roadmap rows, delivery stages, milestones
+([ADR-0235](decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)): it merges
+reviewed work onto `main` as it is ready and runs the landing check once per batch. It holds roadmap rows, delivery stages, milestones
 and gates, starting with [Gate 1](launch/readiness.md#gate-1-foundation-and-bootstrap-baseline),
 on retained evidence with no owner declaration, owns their completion and verification, and
 meets any requirement for outside people with fresh agents, which are weaker evidence

@@ -15,7 +15,7 @@ This page holds the current record. Every earlier run and the raw records are at
 asks to re-run before any change when a row moves past its bound. This record does not declare a
 roadmap row held, and no M1 row or stage took the bound as its acceptance.
 
-Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U, 31 GB, `rustc 1.97.1`,
+Host: the laptop reference machine, LMDE 6 (Linux 6.1), Intel Core i7-10510U, 31 GB, `rustc 1.97.1`,
 Go 1.27.0, PowerShell 7, release profile. Procedure
 ([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)):
 the Wizzy runner was built first; each sample then waited until no build, test or benchmark

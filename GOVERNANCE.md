@@ -67,9 +67,8 @@ The owner writes that page, as with the roadmap, and a task's request still name
 exact paths for one task ([CONTRIBUTING.md](CONTRIBUTING.md#task-boundaries)).
 
 One integrator owns `main`: the owner, or a contributor the owner names in
-[docs/lanes.md](docs/lanes.md). Only the integrator updates `main`, once a day, by merging
-reviewed pull requests after the landing check passes on the combined tree
-([CONTRIBUTING.md](CONTRIBUTING.md#handing-work-to-main)). The integrator merges, resolves
+[docs/lanes.md](docs/lanes.md). Only the integrator updates `main`, by merging reviewed work as it is ready;
+the landing check runs once per batch ([CONTRIBUTING.md](CONTRIBUTING.md#handing-work-to-main)). The integrator merges, resolves
 conflicts and returns a failing branch to its author. It also owns the completion and
 verification of the work and holds milestones (next section). It decides nothing else the
 owner decides. Through M2 it declared only as the release delegate
@@ -79,8 +78,9 @@ named.
 
 ## Releases and publication
 
-Only the owner publishes an artifact, places a `v*` tag, changes repository visibility, or
-makes a release claim. Planned behavior is never published as shipped behavior.
+Only the owner publishes an artifact, places a `v*` tag, or makes a release claim; the
+repository becomes public when the integrator finds the checklist of
+[ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) true. Planned behavior is never published as shipped behavior.
 
 From M3 on, the integrator named in [docs/lanes.md](docs/lanes.md) holds roadmap rows,
 delivery stages, milestones and gates, with no separate owner declaration

@@ -173,7 +173,7 @@ requires of evidence.
 
 ## Rationale
 
-**Measured on one machine.** The-Wizards-Wand, Debian 12, 8 cores, 31 GB, in
+**Measured on one machine.** The laptop reference machine, Debian 12, 8 cores, 31 GB, in
 a release build, each sample repeating its region for at least 250 ms, five samples per program, the
 median reported with its range. Other jobs shared the machine throughout (load average 7 to 40), so
 spreads are wide, and each baseline was timed before and after its candidate to calibrate a tolerance.

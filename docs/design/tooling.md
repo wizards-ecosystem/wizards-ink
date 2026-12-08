@@ -799,16 +799,12 @@ editors connect a generic Language Server Protocol client as explained in
 This section covers how the toolchain reaches someone who has not cloned the repository.
 Today the commands above run only from a clone.
 
-**Every channel here is inert while the repository is private.** Releases on a private
-repository are visible only to people who already have access, and crates.io is a *source*
-registry rather than a binary one: publishing to it publishes the compiler itself,
-permanently and publicly, because compiling on the user's machine is how it distributes.
-None of this reaches an outsider before Wizzy goes public. It is plumbing built ahead of that
-decision, not a substitute for it, and the decision is not a tooling one.
+crates.io is a *source* registry rather than a binary one: publishing to it publishes the
+compiler itself, permanently and publicly, because compiling on the user's machine is how it
+distributes. No channel here has run yet.
 
-The exception is the *name*. crates.io has one global namespace, first-come and permanent,
-and claiming a name requires publishing something, which makes it the only part of
-distribution with a reason to happen before launch. All four names are claimed as `0.0.0`
+crates.io has one global namespace, first-come and permanent, and claiming a name requires
+publishing something, which is why the names were claimed before any release. The four names are claimed as `0.0.0`
 placeholders: `wzi` and `wizc` on 2026-08-29, `wizrt` and `wizrun` on 2026-09-06. Each
 placeholder carries no implementation and says so in its own README. Trusted Publishing
 below needs a hand-published first version of every crate regardless, so these four
@@ -817,7 +813,7 @@ publications are that bootstrap and not a separate errand.
 | Channel | State |
 | --- | --- |
 | GitHub Releases | Six native targets (Linux gnu/musl x64, Linux arm64, macOS x64/arm64, Windows x64) built on `v*` tags by `.github/workflows/release.yml`. **Shipped, unexercised**: no tag has run it yet. |
-| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata, and all four names are reserved at `0.0.0`; `wizc` also depends on `wizir`, which has no reservation. **Gated on the repository going public.** |
+| crates.io | `cargo install wzi`, the detached `wizrun` runner, the `wizc` compiler library, and the `wizrt` portable runtime. All four crates carry publication metadata, and all four names are reserved at `0.0.0`; `wizc` also depends on `wizir`, `wizexec` and `wizgen`, which have no reservation. **Gated on the first release.** |
 | Script installer | Deferred. It is not worth owning before the first tagged release proves the archives are right. |
 | System package managers | Post-preview (G-118): project-maintained Homebrew tap, WinGet and Scoop manifests, and a Nix package consume the exact GitHub Release archive and SHA-256. They are distribution channels, not alternate builds or binary sources. |
 
@@ -827,7 +823,8 @@ v0.3 exit gate holds, and so on. The workspace is at `0.3.0` as the Foundation B
 candidate, the first version a project can name in a toolchain pin. A published version can
 never be renumbered or withdrawn, so nothing is published until its gate is declared held.
 
-The first publication follows dependency order: `wizrt`, `wizc`, `wizrun`, then `wzi`.
+The first publication follows dependency order: `wizrt`, `wizir`, `wizexec`, `wizgen`, `wizc`, `wizrun`, then `wzi`;
+`release.yml` publishes in that order.
 The registry resolves path dependencies by their versions, which are written literally in
 the workspace dependency table because Cargo cannot inherit the workspace version into a
 dependency requirement. A version bump therefore touches the workspace version and every
@@ -857,8 +854,7 @@ contains native/skill archives, checksums, and separate workflow provenance. Reh
 use those exact archives, and E retains the checksum/provenance files without adding
 binaries to Git. Every rebuilt archive must match E's expected digest, and the entire
 archive set must match before the publication job makes any public attestation.
-Same-repository evidence becomes public with the repository and requires the owner's
-publication review.
+Evidence pushed to the repository is public, so it is reviewed before it is pushed.
 
 Archives normalize order, ownership, permissions and timestamps. Native binary
 reproducibility still has to hold across candidate and release builds: a changed archive

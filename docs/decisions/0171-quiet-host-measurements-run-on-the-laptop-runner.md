@@ -30,7 +30,7 @@ from one host against a bound set on another and calls the difference a regressi
 claim to its evidence and its machine; [docs/launch/claims.md](../launch/claims.md) keeps
 every performance claim workload-specific and machine-specific; the owner decided on
 2026-10-22 and 2026-10-23 that the laptop runner counts as the CI-equivalent Linux runner
-for G-024 and G-025, and on 2026-10-25 moved the reference machine to it. The laptop is The-Wizards-Wand: LMDE 6,
+for G-024 and G-025, and on 2026-10-25 moved the reference machine to it. The laptop is the reference machine: LMDE 6,
 Intel Core i7-10510U (4 cores, 8 threads), 31 GB, rustc 1.97.1, the toolchain and
 dependencies pinned as in CI. It runs the nightly jobs unattended and is otherwise idle.
 

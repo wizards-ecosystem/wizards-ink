@@ -189,7 +189,7 @@ included. VM-only concurrency cases instead require the tree walker's named refu
 execution.
 
 The tree walker tracks the non-concurrent language as it grows: fixed-width numerics and
-`Bytes` run on it (`crates/wizc/src/interp/builtins/bytes.rs`). It has no scheduler, so a
+`Bytes` run on it (`crates/wizexec/src/interp/builtins/bytes.rs`). It has no scheduler, so a
 program that reaches `spawn`, `scope`, `join` or a channel operation stops with the panic
 "structured concurrency needs the bytecode VM"; making a channel with no
 `spawn` is enough.

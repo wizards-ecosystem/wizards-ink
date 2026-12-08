@@ -5,11 +5,9 @@ on an accepted [roadmap](ROADMAP.md#program-map) item. For anything larger than 
 fix, agree on the approach before implementing it. A useful design report includes a
 Wizzy program that exposes the ambiguity or contradiction.
 
-Before publication, use the private repository-access channel; local roadmap tables
-remain the work record under
-[ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md). Issue and pull-request
-instructions describe the public contribution path. For help, see [SUPPORT.md](SUPPORT.md);
-for vulnerabilities, follow [SECURITY.md](SECURITY.md).
+The roadmap tables are the work record under
+[ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md). For help, see
+[SUPPORT.md](SUPPORT.md); for vulnerabilities, follow [SECURITY.md](SECURITY.md).
 
 ## Getting set up
 
@@ -113,13 +111,13 @@ cover the CLI, the language server, capabilities and each host boundary. No test
 prose to code. A change adds at most one focused test, and only when it fixes a real bug;
 delete a test that restates the implementation.
 
-[CI](.github/workflows/ci.yml) runs `check.py`'s jobs on every pull request, and the
-`test` and `standalone` jobs also on Windows and macOS once the repository is public; only
-then does a job compare the program identity the hosts printed. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
-select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
-The test matrix names this member `linux-x64`. Windows and macOS tests use
-GitHub-hosted runners and run only on a public repository, so this private repository does
-not start them. The nightly jobs in `ci.yml` run `verify.py night --job <name>` on request, and the laptop
+A pull request runs [pr.yml](.github/workflows/pr.yml) on GitHub-hosted runners with a read-only token and no
+secrets: `verify.py land` and the sign-off check. [CI](.github/workflows/ci.yml) runs `check.py`'s jobs on request and
+from the release workflow, so a pull request never reaches the self-hosted runner. Its ordinary Linux jobs select
+`[self-hosted, Linux, X64, wizzy-ci]`, the laptop reference machine on Debian 12, which the test matrix names
+`linux-x64`; its `test` and `standalone` jobs also run on Windows and macOS on GitHub-hosted runners, and a job then
+compares the program identity the hosts printed. The [site build](.github/workflows/site.yml) runs on GitHub-hosted
+runners. The nightly jobs in `ci.yml` run `verify.py night --job <name>` on request, and the laptop
 runs the whole night for each new `main`. No hosted runner has executed them, so they supply no evidence
 ([M1 declaration](docs/declarations/m1.md)).
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
@@ -130,8 +128,7 @@ polls a night.
 
 ## Handing work to main
 
-Work reaches `main` once a day, as reviewed pull requests the integrator merges
-([ADR-0150](docs/decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)).
+Work lands on `main` continuously ([ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)).
 The integrator is the owner, or the contributor the owner names in
 [docs/lanes.md](docs/lanes.md), and is the only contributor who updates `main`
 ([GOVERNANCE.md](GOVERNANCE.md#delegation)).
@@ -140,21 +137,18 @@ The integrator is the owner, or the contributor the owner names in
    own branch, with their own build directory. A build directory is never shared between
    contributors or between copies of the tree, because Cargo reuses another build's
    binaries when the build identity matches.
-2. **Hand over a pull request.** Open a pull request against `main` when your branch
-   reaches a complete step: its lane checks passed, no configuration is inert, and the
-   affected documentation is updated. Fill in the
+2. **Hand it over.** When your branch reaches a complete step (its lane checks passed, no
+   configuration is inert, and the affected documentation is updated), a lane tells the
+   integrator and an outside contributor opens a pull request against `main`. Fill in the
    [pull-request template](.github/pull_request_template.md), and state the task's
-   objective, base, paths and acceptance. Merge `main`
-   into your branch at least once a day.
+   objective, base, paths and acceptance. Merge `main` into your branch before you hand it over.
 3. **Get it reviewed.** Someone other than the author reviews the cumulative diff from the
    task base against the task's objective and acceptance, and records each finding and
-   its disposition on the pull request. Commits made in answer to a review are reviewed
-   again. This applies to every change, the owner's included. A review does not accept a
-   change; only the owner accepts.
-4. **The integrator merges.** Once a day the integrator merges every reviewed pull request
-   that is ready onto one candidate and runs `python scripts/verify.py land` on it. If it
-   fails, the integrator drops the branch whose change caused the failure, returns it to its
-   author, and runs it again without it. On a pass, `main` moves to the candidate.
+   its disposition. Commits made in answer to a review are reviewed again. This applies to
+   every change, the owner's included. A review does not accept a change.
+4. **The integrator merges.** The integrator merges reviewed work onto `main` as it is
+   ready. `python scripts/verify.py land` runs once per batch, not at every merge; if it
+   fails, the integrator returns the branch whose change caused the failure to its author.
 
 A question only the owner can answer goes in the pull request's "Remaining risks and owner
 decisions" section, with the choice, the evidence, a recommendation, and what waits on it.

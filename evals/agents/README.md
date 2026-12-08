@@ -15,7 +15,7 @@ skill or the diagnostics change; no automatic check runs it.
    agent ran, its exit status. A `wzi` wrapper on `PATH` that appends `$?` to it makes the
    log exact.
 3. `python evals/agents/run.py <attempts> --out <directory outside the repository> [--wzi
-   'bash $HOME/wzk-ink/wzi.sh']` runs `wzi check --deny-warnings`, then `wzi run` or `wzi
+   '/path/to/wzi']` runs `wzi check --deny-warnings`, then `wzi run` or `wzi
    test`, compares stdout and exit status, and prints one line per task: passed, and the
    repair turns (failed checks before the first green one). The summary line gives tasks
    passed and total repair turns. `<out>/<attempts name>.json` keeps the result; retain it
@@ -29,10 +29,9 @@ branch in the same repository. Keeping them separate avoids requiring a committe
 to name its own commit. Neither recording evidence nor validating it publishes a release.
 
 Use synthetic tasks and inspect all retained material before committing it. A branch has
-the visibility of its repository: these transcripts become public when the owner makes
-the repository public at [Gate 2](../../docs/launch/readiness.md#gate-2-public-preview).
-The owner must approve that publication. Private transcript retention would require a
-different retention arrangement before publication; this workflow does not configure one.
+the visibility of its repository: these transcripts are public once pushed, so the owner
+approves each push. Private transcript retention would require a different retention
+arrangement; this workflow does not configure one.
 
 ## Run and retain
 

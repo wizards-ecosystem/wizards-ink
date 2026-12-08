@@ -109,7 +109,7 @@ counter needs to record an exception.
 >   that leaves while another still has tasks retires nothing and the last one takes the
 >   turns (`orphaned_deferred_remains` and
 >   `a_departing_machine_leaves_orphans_to_whoever_is_still_running` in
->   [`heap.rs`](../../crates/wizc/src/interp/heap.rs)). A synthetic turn schedules nothing.
+>   [`heap.rs`](../../crates/wizexec/src/interp/heap.rs)). A synthetic turn schedules nothing.
 >   The [concurrency design](../design/concurrency.md) keeps teardown's bounded cost distinct
 >   from scheduling determinism.
 > - **Tooling:** no diagnostic or command changes. The memory gate records

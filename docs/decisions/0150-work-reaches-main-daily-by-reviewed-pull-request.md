@@ -1,6 +1,6 @@
 # ADR-0150: Work reaches main daily by reviewed pull request
 
-- Status: accepted (amended by [ADR-0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) in what the daily merge runs)
+- Status: accepted (amended by [ADR-0173](0173-the-merge-tier-runs-the-checks-the-changed-paths-need.md) in what the daily merge runs, and by [ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md): work lands on `main` continuously, not once a day by pull request)
 - Date: 2026-09-28
 - Amends: [GOVERNANCE.md](../../GOVERNANCE.md) in who updates `main` and when the owner
   answers pending questions, and [CONTRIBUTING.md](../../CONTRIBUTING.md) in how work is

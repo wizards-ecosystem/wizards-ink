@@ -4,12 +4,12 @@ These three gates define the Foundation baseline, the first public preview, and 
 stability. Each requires its stated evidence at the candidate revision. The integrator named
 in [docs/lanes.md](../lanes.md) holds it under [governance](../../GOVERNANCE.md#releases-and-publication)
 and [ADR-0218](../decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).
-Holding a gate releases nothing: a release, a `v*` tag and a visibility change stay the
-owner's acts. The project has no outside reviewers. Where a box below names a reader or a
+Holding a gate releases nothing: a release and a `v*` tag are separate acts, and repository
+visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), not a gate. The project has no outside reviewers. Where a box below names a reader or a
 review, fresh agents on the project's clean environments meet it. That is weaker evidence than
 independent people, and each such box says what it cannot show.
 
-Private source-and-evidence snapshots under
+Source-and-evidence snapshots under
 [ADR-0160](../decisions/0160-private-progress-snapshots-preserve-incubation.md)
 record experimental progress without declaring a gate, distributing a supported
 toolchain or creating a compatibility baseline. Their manifests preserve missing
@@ -17,7 +17,8 @@ qualification; all three gates below remain unchanged.
 
 ## Timing decision
 
-The first public launch follows Gate 2. Gate 2 follows Gate 1, the Foundation and
+The first public launch, the announcement and the first release, follows Gate 2; the repository is public
+earlier, once [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)'s checklist holds. Gate 2 follows Gate 1, the Foundation and
 Bootstrap Baseline, and the v0.4 self-hosting fixed point: the staged-stability decision
 D18 in the [retired planning record](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/docs/research/archive/godfile-2026-09-03.md) and
 [ADR-0126](../decisions/0126-stability-is-earned-in-stages.md). The version label is
@@ -37,9 +38,7 @@ At this gate a reader can run the whole authority path on a real package, from i
 effects through approval to a denied operation. Launching earlier would expose substantial
 compiler work but leave that path as a promise. The preview delivers its parts together:
 installable artifacts, the self-hosted compiler, the package and authority demonstration, a
-backend system, the algorithm corpus, and the governance surface. Repository
-visibility and the promoted preview release are one coordinated change, so there is no
-dead public repository phase (G-115).
+backend system, the algorithm corpus, and the governance surface (G-115).
 
 [ROADMAP.md](../../ROADMAP.md#program-map) owns the milestone scope and may change
 through the ADR process. This document does not add an engineering requirement to that
@@ -196,7 +195,7 @@ correctness, artifact integrity, licensing, or a false core claim.
 - [ ] The release is explicitly experimental and not for production.
 - [ ] Multicore, graph-domain, OS-userland, ecosystem, and proof limitations are stated
   plainly, without omission and without apology.
-- [ ] Public visibility and the release announcement happen as one coordinated change.
+- [ ] The release announcement and the first promoted release happen as one coordinated change.
 - [ ] The [website operations runbook](site-operations.md) is current at the candidate
   SHA, and its protected-preview, domain, promotion, rollback, and cleanup checks have an
   assigned release owner.
@@ -247,23 +246,17 @@ same GitHub Release assets.
 
 #### Making the repository public
 
-The repository is private today, and several surfaces already show public-repository
-affordances (a clone URL, a "View on GitHub" link, a live Issues link). They are
-consistent only because nothing is published yet, and they diverge the moment either side
-moves alone. Flipping visibility is therefore one change, not a setting:
+Visibility follows the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md), held by the integrator at the commit that is published:
 
-- [ ] `README.md` drops the note that the clone works for people with access.
-- [ ] `site/src/content/docs/learn/installation.md` drops "the repository is private" and
-  the contributors-with-access framing.
-- [ ] `docs/launch/README.md` replaces private preparation instructions with the held
-  Gate 2 record and public launch path.
-- [ ] `site/src/content/docs/learn/index.md` drops the repository-access qualifier.
-- [ ] `site/src/content/docs/community/index.md` drops "not public yet".
-- [ ] `site/src/pages/index.astro` drops "not public yet".
-- [ ] `STATUS.md` drops "the repository is private".
+- [ ] No secret and no personal data are in the tree.
+- [ ] Licences and notices are complete.
+- [ ] README, CONTRIBUTING, SECURITY, SUPPORT, the code of conduct and the templates are present.
+- [ ] Every claim in `README.md`, `STATUS.md` and the site is true at that commit, and none says the
+  repository is private or that publication waits on a gate.
+- [ ] A pull request never runs on the self-hosted runner.
 - [ ] The owner has inspected the retained synthetic agent tasks and approved publication
-  of their prompts, transcripts, project snapshots, and graders. Evidence branches share
-  the repository's visibility.
+  of their prompts, transcripts, project snapshots, and graders before they are pushed.
+  Evidence branches share the repository's visibility.
 - [ ] The repository description, topics, and homepage are set in the same session
   (outlets.md).
 
@@ -347,7 +340,6 @@ At 1.0:
 - incompatible source evolution is opt-in or major-versioned;
 - package, bytecode, query protocol, lockfile, component, and native ABI compatibility
   are versioned separately rather than tied to source 1.0 by accident;
-- deprecated APIs have explicit migration paths;
 - central safety and security claims have evidence appropriate to their wording; and
 - the project may still replace any implementation detail that preserves observable
   contracts.

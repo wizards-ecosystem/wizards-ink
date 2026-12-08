@@ -18,6 +18,8 @@
   (private source-and-evidence progress snapshots do not create a compatibility baseline)
 - Amended by: [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)
   (the integrator, not the owner, holds the Foundation language level)
+- Amended by: [ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
+  (the repository goes public when a checklist holds, not at Gate 2)
 
 ## Problem
 
@@ -257,3 +259,5 @@ exist is an unbounded one.
   compatibility transition is the evidence, and it reopens the number, not the staging.
 
 **Amended 2026-11-21 by [ADR-0218](0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md).** The stage table's "The owner declares a tested internal language level" now reads as follows. The integrator named in [docs/lanes.md](../lanes.md) holds that level when it holds Gate 1, on the terms ADR-0218 sets, and the gate record names the level. The level, the baseline it creates and the baseline's promise are unchanged. The owner may overturn the holding by a record.
+
+**Amended 2026-12-07 by [ADR-0235](0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md).** The stage table's Public Preview Baseline row and "The three gates" no longer join visibility to the release. The repository, its packages and the site become public when ADR-0235's checklist holds; the first promoted release follows Gate 2. "No issue ledger before publication" ends when the repository is public.

@@ -2,12 +2,12 @@
 
 This directory holds the rules for earning technically credible attention when Wizzy is
 ready to become public: positioning, claims, readiness and site operations. It is not a
-launch announcement. It does not authorize publishing the repository, contacting anyone,
-or claiming roadmap work as complete. The six execution playbooks (adoption, earned media,
+launch announcement. It does not authorize contacting anyone or claiming roadmap work as
+complete; [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) governs publishing the repository. The six execution playbooks (adoption, earned media,
 news beats, outlets, press kit and social) are plans, not claims, and the maintainer keeps
 them in the project's private record; a name below without a link refers to one of them.
 
-Status-sensitive statements here were checked against the private repository on
+Status-sensitive statements here were checked against the repository on
 2026-11-01. [STATUS.md](../../STATUS.md) owns implementation state and
 [ROADMAP.md](../../ROADMAP.md#program-map) owns sequence and acceptance. The
 public-documentation pass must refresh HEAD-sensitive facts before
@@ -20,10 +20,10 @@ Lead with the connected authority model and a runnable demonstration. The thesis
 to [vision.md](../vision.md); [positioning](positioning.md) owns public vocabulary and
 [claims.md](claims.md) limits every claim to its retained evidence.
 
-Prepare privately until [Gate 2](readiness.md#gate-2-public-preview), after the Foundation
-and Bootstrap Baseline and the self-hosting fixed point. At that gate, publish the
-repository, verified artifacts, documentation, and demonstration together. Version numbers
-alone do not establish readiness. Public attention then follows beats, each one an
+The repository is public once the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md) holds. The first release follows
+[Gate 2](readiness.md#gate-2-public-preview), after the Foundation and Bootstrap Baseline and
+the self-hosting fixed point: at that gate, publish the verified artifacts, documentation, and
+demonstration together. Version numbers alone do not establish readiness. Public attention then follows beats, each one an
 externally verifiable event; news beats names five, starting with Beat 1
 at Gate 2.
 
@@ -36,10 +36,10 @@ plans; they authorize no publication or outreach.
 
 | Milestone | Attention work | Public action |
 | --- | --- | --- |
-| Private pre-baseline (M0 to M2) | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
+| Pre-baseline (M0 to M2) | Build the site, docs, evaluation kit, demo script, release process, and genuine community familiarity. Recheck claims after every gate. | None. No teaser campaign. |
 | Gate 1 held (M3) | Retain the baseline gate record and the completed private-review evidence. Durable first-party development is eligible to begin; the owner sequences the production compiler afterward. | None. The baseline is internal. |
 | Fixed point held (M4) | Retain the A, B, C artifacts and logs. Rehearse the language-level machinery on the self-hosted compiler. | None. Do not relabel the rehearsal and do not pre-announce the compiler. |
-| Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish repository, artifacts, docs, website, security limitations, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
+| Gate 2 candidate (M5) | Run the readiness gate at one immutable release SHA. Publish artifacts, docs, website, security limitations, runnable authority demo, and the self-hosted compiler together. | Beat 1: personal launch post, appropriate community submissions, Changelog submission. Conditional Show HN. |
 | Stabilization | Fix onboarding friction, publish measured build notes, answer technical questions, and collect only real usage evidence. | Follow up where discussion already exists. No repetitive reposting. |
 | First public language-level transition | A named language level, `wzi fix` migrations, targeted errors, and the two-level compatibility matrix, rehearsed before publication. | Beat 2. |
 | Reproducible technical result | A security, compiler, or performance result with retained inputs, environment, raw record, and limitations. | Beat 3, aimed at technical outlets and talks. |
@@ -52,8 +52,8 @@ plans; they authorize no publication or outreach.
   later README, website, launch copy, talks, and social posts.
 - [Launch readiness](readiness.md) owns the three gates and the roadmap
   synchronization rule.
-- [Website operations](site-operations.md) records the staged Cloudflare/GitHub state and
-  owns launch completion, rollback, and exact cleanup procedures.
+- [Website operations](site-operations.md) owns launch completion, rollback, and take-down
+  procedures.
 - [Claims matrix](claims.md) maps possible language to evidence, caveats, and surfaces.
 
 ## Ownership and refresh rule
@@ -74,8 +74,8 @@ the maintainer rather than hidden assumptions:
 
 | ID | Decision | Recommendation | Evidence |
 | --- | --- | --- | --- |
-| ATTN-1 | What unlocks the first public launch? | Gate 2, which follows Gate 1 and the v0.4 fixed point, plus every hard blocker listed under it. | [Readiness rationale](readiness.md#timing-decision), [Gate 2](readiness.md#gate-2-public-preview), and [roadmap](../../ROADMAP.md#program-map) |
-| ATTN-2 | Should Wizzy build in public before then? | No teaser track while the repository is private. Prepare quietly and begin public engineering logs at Beat 1. | Social timing |
+| ATTN-1 | What unlocks the first public launch? | Gate 2, which follows Gate 1 and the v0.4 fixed point, plus every hard blocker listed under it. Repository visibility needs only the checklist of [ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md). | [Readiness rationale](readiness.md#timing-decision), [Gate 2](readiness.md#gate-2-public-preview), and [roadmap](../../ROADMAP.md#program-map) |
+| ATTN-2 | Should Wizzy build in public before then? | No teaser track. The repository is public once the checklist holds, but public engineering logs begin at Beat 1. | Social timing |
 | ATTN-3 | Is Hacker News a launch target? | Conditional only. Use it if the author has genuine community familiarity and can personally write and staff the discussion. | HN plan and current rules |
 | ATTN-4 | Is r/ProgrammingLanguages a launch target? | No under its current LLM-project rule. Do not evade the rule. Reconsider only after a transparent moderator decision. | Community matrix |
 | ATTN-5 | Which public identities should exist? | Repository identity plus the author's personal LinkedIn and video presence. No full branded-network suite at launch; X is optional. | Channel assignments |

@@ -5,12 +5,11 @@ sidebar:
   order: 3
 ---
 
-Wizzy has no published binaries or released crates. The repository is private, and the
-four crate names on crates.io are `0.0.0` placeholders that install nothing
-([release readiness](../../project/status/#release-readiness)). Do not run
-`cargo install wzi`.
+Wizzy has no published binaries or released crates. The four crate names on crates.io are `0.0.0`
+placeholders that install nothing ([release readiness](../../project/status/#release-readiness)).
+Do not run `cargo install wzi`.
 
-If you have repository access, build the compiler from source:
+Build the compiler from source:
 
 1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup
    installer, because it asks about the linker. The checked-in `rust-toolchain.toml` selects the

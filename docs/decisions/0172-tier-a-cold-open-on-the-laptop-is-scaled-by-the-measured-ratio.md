@@ -24,7 +24,7 @@ measured.
 
 ## Program
 
-The regular 100K workload of [benchmarks/scale/run.ps1](../../benchmarks/scale/run.ps1),
+The regular 100K workload of `benchmarks/scale/run.ps1`,
 100,885 generated lines. Revision `0476ae39` opened it in 4.691174300 s on the desktop on
 2026-10-10 ([gate-2026-10-10.json](https://github.com/wizards-ecosystem/wizards-ink/blob/evidence-2026-11/benchmarks/scale/gate-2026-10-10.json)) and in
 6.957065999 s on the laptop on 2026-10-29

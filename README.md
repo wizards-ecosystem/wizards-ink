@@ -104,9 +104,11 @@ wzi run examples/site/audit.wzi
 ## Where to go next
 
 [Writing Wizzy](docs/wizzy.md) teaches the language on one page and the
-[specification](docs/spec/README.md) has the exact rules. `crates/wizc` is the compiler,
-`crates/wzi` the command and `compiler/` the compiler written in Wizzy; the
-[documentation map](docs/README.md) names the owner of every other fact. To contribute, read
+[specification](docs/spec/README.md) has the exact rules. `crates/wzi` is the command, `crates/wizc` the compiler, `crates/wizir` the
+program image both runtimes read, `crates/wizexec` the runtime, `crates/wizgen` the native code
+generator, `crates/wizbin` the start of every executable, `crates/wizcore` the reference oracle, and
+`compiler/` the compiler written in Wizzy; the [documentation map](docs/README.md) names the owner of
+every other fact. To contribute, read
 [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md); [SUPPORT.md](SUPPORT.md)
 and [SECURITY.md](SECURITY.md) say where to ask and how to report.
 

@@ -73,7 +73,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="grade one agent's attempts at the Wizzy tasks with a real wzi")
     parser.add_argument("attempts", type=Path, help="directory with one subdirectory per task id")
     parser.add_argument("--out", required=True, type=Path, help="directory outside the repository for the result file")
-    parser.add_argument("--wzi", default="wzi", help="command that runs wzi, such as 'bash $HOME/wzk-ink/wzi.sh'")
+    parser.add_argument("--wzi", default="wzi", help="command that runs wzi, such as '/path/to/wzi'")
     parser.add_argument("--tasks", type=Path, default=HERE / "tasks")
     arguments = parser.parse_args()
     out = arguments.out.resolve()

@@ -29,7 +29,7 @@ paired latency, from one run. Tier A's cold-open bound on this machine is 7.41 s
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md));
 every other bound is the published one. This record does not declare a roadmap row held.
 
-Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 logical
+Host: the laptop reference machine, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 logical
 processors), 31 GB, `rustc 1.97.1`, release profile, PowerShell 7. Procedure
 ([ADR-0171](../../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md)):
 the benchmark binary was built first; the run then waited until no build, test or benchmark
@@ -93,7 +93,7 @@ cold opens re-bases that bound to 7.41 s on the laptop
 ([ADR-0172](../../docs/decisions/0172-tier-a-cold-open-on-the-laptop-is-scaled-by-the-measured-ratio.md)).
 This record does not declare a roadmap row held.
 
-Host: The-Wizards-Wand, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 logical
+Host: the laptop reference machine, LMDE 6 (Linux 6.1), Intel Core i7-10510U (4 cores, 8 logical
 processors), 31 GB, `rustc 1.97.1`, release profile, PowerShell 7. The desktop record states
 "Idle at start after a sustained settle interval", so the laptop run started the same way:
 with the benchmark already built, it waited until no build, test or benchmark process ran

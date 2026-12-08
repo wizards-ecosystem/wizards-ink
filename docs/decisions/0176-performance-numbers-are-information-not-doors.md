@@ -38,7 +38,7 @@ no longer dominant, did not fire. This record cites the owner's decision instead
 
 The seven workloads in [benchmarks/memory/](../../benchmarks/memory/README.md), with
 [their current record](../../benchmarks/memory/RESULTS.md), and the regular 100K workload of
-[benchmarks/scale/run.ps1](../../benchmarks/scale/run.ps1), which met Tier A on the laptop only
+`benchmarks/scale/run.ps1`, which met Tier A on the laptop only
 after ADR-0172 scaled one bound for the machine.
 
 ## Decision

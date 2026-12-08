@@ -1,78 +1,36 @@
 # Wizzy website operations
 
 This is the maintainer runbook for the Cloudflare and GitHub resources behind
-`wizzylang.org`. It records the private staging performed on 2026-09-05, the remaining
-launch procedure, rollback, and complete removal. It does not authorize publication;
-[Gate 2](readiness.md#gate-2-public-preview) does that.
+`wizzylang.org`: the launch procedure, rollback and take-down. It does not authorize
+publication; the checklist of
+[ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
+and [Gate 2](readiness.md#gate-2-public-preview) do that.
 
 Never paste a Cloudflare credential into this file, an issue, a workflow input, or a
-shell command. The identifiers below are not credentials.
+shell command. Account, zone, token and Access identifiers are kept in the maintainer's
+private record, not in the repository.
 
 ## Current state
 
-The site content is not public. The apex and `www` DNS records were not changed, no
-Worker Custom Domain is attached, the Worker's production `workers.dev` route is off,
-and Cloudflare Workers Builds is not connected. GitHub Actions is the only intended
-builder.
+The site is not deployed. The apex and `www` DNS records are not changed, no Worker Custom
+Domain is attached, the Worker's production `workers.dev` route is off, and Cloudflare
+Workers Builds is not connected. GitHub Actions is the only builder. A deployed preview
+sits behind a Cloudflare Access application, which redirects an anonymous request; the
+build carries `noindex, nofollow` and its `robots.txt` disallows crawling.
 
-The protected bootstrap preview is
-`https://bootstrap-wizzylang-site.isaacdalelimb.workers.dev`. An anonymous request must
-be redirected to Cloudflare Access, while the configured maintainer identity and service
-token may reach it. The retained build has `noindex, nofollow`, and its `robots.txt`
-disallows crawling.
-
-The bootstrap used the account-wide Global API Key supplied for this one setup session.
-It was cleared from the setup process and was not stored. Rotate it after setup and never
-use a Global API Key in CI. All continuing automation uses the scoped credentials below.
-
-### Cloudflare inventory
-
-| Resource                   | Exact identity                                                          | Current configuration                                                                            |
-| -------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Zone                       | `wizzylang.org` (`0b294c1cccc911c12274a803796ca28e`)                    | Active; no apex or `www` record was added by this setup                                          |
-| Account                    | `2ccbfc69a1fc102cc81f7eb267564966`                                      | The deployment token is restricted to this account                                               |
-| Worker                     | `wizzylang-site`                                                        | Asset-only; `workers_dev=false`; preview URLs enabled; no script, route, or Custom Domain        |
-| Initial Worker version     | `73ec737f-4d1c-4324-a0a4-f55b8e0fea9b`                                  | No public target                                                                                 |
-| Retained bootstrap preview | `f0de9c9f-ab1a-40ee-928d-a3d249afa53e`                                  | Protected alias `bootstrap`; noindex site artifact                                               |
-| Access application         | `Wizzy site previews` (`d801f93c-5a5f-4373-bcf5-add6e6f8899a`)          | Worker-preview destination; hidden from the application launcher; 24-hour session                |
-| Access policy              | `Wizzy maintainer`                                                      | Allows the configured maintainer email                                                           |
-| Access policy              | `Wizzy GitHub preview probe`                                            | Non-identity access for the exact service token                                                  |
-| Access service token       | `wizzylang-site-github-probe` (`68603385-f6b8-4daa-aff1-3ac678baaec88`) | One-year lifetime from 2026-09-05; replace before it expires                                     |
-| Deployment API token       | `wizzylang-site-github-deploy` (`13b86b1c8a652a6e9958cd1b9384efc0`)     | Only Workers Scripts Write on the named account; no DNS, Access, billing, KV, or route authority |
-
-Do not broaden the deployment token to manage DNS or Access. Custom Domain, redirect,
-and Access changes remain deliberate maintainer operations, independent from a release
-artifact upload.
-
-### GitHub and local inventory
-
-The private repository has an empty environment named `production`. Its only deployment
-branch policies are the `main` branch and `v*` tags. It has no environment secrets and no
-required reviewer. GitHub Free, Pro, and Team allow required deployment reviewers only
-for public repositories; retaining a private repository with this gate requires GitHub
-Enterprise Cloud.
-
-The scoped secrets are temporarily held for the current Windows user in Credential
-Manager:
-
-| Credential Manager target              | Username field          | Password field             |
-| -------------------------------------- | ----------------------- | -------------------------- |
-| `Wizzy.Cloudflare.WizzylangSiteDeploy` | Deployment API token ID | Deployment API token value |
-| `Wizzy.Cloudflare.WizzylangSiteAccess` | Access client ID        | Access client secret       |
+The deployment token has only Workers Scripts Write on the one account. Do not broaden it to
+manage DNS or Access. Custom Domain, redirect, and Access changes remain deliberate
+maintainer operations, independent from a release artifact upload.
 
 The repository configuration is owned by:
 
 - `site/wrangler.jsonc`: asset directory and Worker identity;
-- `.github/workflows/site.yml`: private/noindex site verification;
+- `.github/workflows/site.yml`: site verification;
 - `.github/workflows/release.yml`: candidate upload, protected route probe, immutable
   production upload, promotion, and public probes;
 - `site/scripts/probe-deployment.mjs`: hosted-route, Access, indexing, Markdown,
   snapshot, TLS, and redirect assertions; and
 - `site/README.md`: build and hosting contract.
-
-The 2026-09-05 staging check built 249 pages and 744 static files and passed Astro
-diagnostics, machine-documentation checks, internal-link checks, and the Wrangler asset
-bundle dry run. This is setup evidence, not a release rehearsal or Gate 2 evidence.
 
 ## Finish the launch
 
@@ -80,7 +38,7 @@ Perform these steps for one reviewed candidate source commit C. Retain agent evi
 afterward in a separate commit E as described in the [rehearsal runbook](../../evals/agents/README.md).
 Stop if a step fails; do not work around a gate or upload a locally modified replacement artifact.
 
-### 1. Close the repository and release gates
+### 1. Close the release gates
 
 1. Prepare the official candidate archives with a manual release workflow at C, omitting
    `evidence_commit` and leaving `deploy_preview=false`. Download the retained
@@ -88,37 +46,33 @@ Stop if a step fails; do not work around a gate or upload a locally modified rep
    Codex and Claude Code rehearsal using those exact archives, then retain their original
    `dist/SHA256SUMS` and `candidate-build.json` with the rehearsal evidence in E. Inspect
    the synthetic prompts, complete transcripts, project snapshots, build provenance, and
-   graders retained at E. Approve their publication before making the repository public;
-   an evidence branch has the same visibility as the repository.
+   graders retained at E before E is pushed; a branch in a public repository is public.
 2. Confirm the intended `v<toolchain-semver>` equals the `wzi` workspace version and the
    released language level has a checked-in generated skill reference.
    Prepare the required 1200 by 630 site social card. Rasterize the canonical artwork
    separately at 1280 by 640 for the GitHub repository social preview and set that preview
    in repository settings.
-3. Rotate the bootstrap Global API Key if that has not already happened. Confirm that no
-   credential value exists in shell history, workflow logs, repository files, or issues.
-4. Make the repository public as part of the coordinated Gate 2 change, applying every
-   item under [Making the repository public](readiness.md#making-the-repository-public).
-   If the repository must remain private, stop unless GitHub Enterprise Cloud has been
-   enabled.
+3. Rotate any Cloudflare credential that was ever broader than the deployment token's scope.
+   Confirm that no credential value exists in shell history, workflow logs, repository
+   files, or issues.
+4. Confirm the repository checklist of
+   [Making the repository public](readiness.md#making-the-repository-public) still holds at C.
 
 ### 2. Protect the production environment
 
-1. Add `limbwizard` as a required reviewer for the GitHub `production` environment.
+1. Add the release owner as a required reviewer for the GitHub `production` environment.
    Enable “prevent self-review” only when a second authorized reviewer is available.
    Disable administrator bypass if the repository's plan exposes that control.
 2. Recheck that only `main` and `v*` may deploy to the environment.
 3. Copy the following values into environment secrets without displaying them in logs:
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
    `CLOUDFLARE_ACCESS_CLIENT_ID`, and `CLOUDFLARE_ACCESS_CLIENT_SECRET`.
-   `CLOUDFLARE_ACCOUNT_ID` is the account identifier in the inventory. Read the other
-   values from the two Credential Manager entries.
+   Read the values from the maintainer's private record.
 4. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full lowercase SHA of E. Its record
    must name C, the intended release version, and the levels `wzi levels` at C reports,
    which are the ones the release advertises.
 5. Run a secret-free configuration review: the deployment token must still have only
-   Workers Scripts Write, and the Access service token must still be admitted only by
-   `Wizzy GitHub preview probe`.
+   Workers Scripts Write, and the Access service token must still be admitted only by the probe policy.
 
 ### 3. Rehearse the hosted candidate
 
@@ -214,13 +168,8 @@ After the first green public deployment:
 
 2. Confirm an anonymous preview URL is still blocked by Access.
 3. Set the GitHub repository homepage to `https://wizzylang.org`.
-4. Delete both temporary Windows Credential Manager entries after GitHub has the four
-   protected environment secrets and a successful release proves they work:
-
-   ```powershell
-   cmdkey /delete:Wizzy.Cloudflare.WizzylangSiteDeploy
-   cmdkey /delete:Wizzy.Cloudflare.WizzylangSiteAccess
-   ```
+4. Delete every local copy of the four credentials after GitHub has the four protected
+   environment secrets and a successful release proves they work.
 
 5. Record the promoted Worker version ID, deployment time, release SHA, route checks,
    and preceding rollback version in the retained launch record.
@@ -243,25 +192,6 @@ If the site exposes sensitive material, rollback alone may be insufficient becau
 and client caches can retain it. Detach the Custom Domain to stop serving the Worker,
 preserve evidence, and follow the security-reporting process.
 
-## Remove the staged setup before launch
-
-Use this only if Wizzy abandons Cloudflare hosting before an apex Custom Domain is
-attached. Resolve each exact named resource in the Cloudflare dashboard before deleting
-it; do not delete the `wizzylang.org` zone, registration, account, or any other Worker.
-
-1. Delete any GitHub environment secrets if they were added, then delete the
-   `production` environment. Leave unrelated environments and repository secrets alone.
-2. Delete Access application `Wizzy site previews`.
-3. Delete Access service token `wizzylang-site-github-probe`.
-4. Delete Worker `wizzylang-site`, including its retained versions and aliases.
-5. Revoke API token `wizzylang-site-github-deploy`.
-6. Delete the two Credential Manager entries with the `cmdkey` commands above.
-7. Remove the Worker workflow/configuration in a reviewed repository change; do not use a
-   destructive Git reset in the shared working tree.
-8. Verify the bootstrap preview no longer resolves, the exact resource names are absent,
-   the GitHub environment is absent, and apex/`www` DNS still matches the state that
-   existed before this setup.
-
 ## Permanently take down a launched site
 
 This operation is broader because public routing exists. Preserve the final artifact and
@@ -273,7 +203,7 @@ deployment record first.
    created for it. Do not delete the zone or domain registration.
 4. Delete the preview Access application and its service token.
 5. Delete `wizzylang-site`, revoke its deployment API token, remove its GitHub
-   environment, and remove any remaining local Credential Manager entries.
+   environment, and remove any remaining local copies of the credentials.
 6. Verify the apex no longer serves Worker content, `www` no longer redirects through the
    removed rule, the protected preview is gone, and no unrelated Cloudflare resource was
    changed.
