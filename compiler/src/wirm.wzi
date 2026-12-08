@@ -1033,7 +1033,7 @@ fn place_words(b: inout Body, place: Place) {
     b.words.push(place.path.index)
 }
 
-fn mode_code(mode: Mode) -> Int {
+pub fn mode_code(mode: Mode) -> Int {
     match mode {
         Copied => 0
         Moved => 1
