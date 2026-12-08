@@ -15,12 +15,14 @@ import lower_exprs
 import lower_loops
 import lower_patterns
 import lower_places
+import lower_tasks
 import lower_world
 import seating
 import traits
 import tree.NodeId
 import tree.NodeKind
 import typed
+import typed.Capture
 import typed.Owner
 import types
 import types.Type
@@ -46,6 +48,18 @@ pub enum Want {
     Anywhere
     ForEffect
     Located
+}
+
+/// A requested closure body's enclosing definition and the types its captures have there.
+pub struct Enclosed {
+    owner: Owner
+    captures: List<TypeId>
+}
+
+/// Where a body reads one of its captures, and the capture's type.
+pub struct Captured {
+    root: wirm.Root
+    ty: TypeId
 }
 
 /// What an expression leaves on `Lowering.values`: its value in a register it wrote, a binding's
@@ -101,6 +115,11 @@ pub struct Lowering {
     /// which its `close` would see after a failure, and one that may reach a channel under a root
     /// held to its block's end (ADR-0209).
     pinned: List<wirm.Place>
+    captured: List<Captured>
+    /// Each requested closure body's enclosing definition, by body.
+    enclosed: Map<Int, Enclosed>
+    /// How many instances of each closure are lowered, which numbers the next one's site.
+    instances: Map<wirm.Definition, Int>
     /// The first construct no piece lowers yet.
     missing: String?
 }
@@ -159,6 +178,9 @@ pub fn lower(
         scopes: [],
         loops: [],
         pinned: [],
+        captured: [],
+        enclosed: Map<Int, Enclosed>(),
+        instances: Map<wirm.Definition, Int>(),
         missing: None,
     )
     while l.missing.is_none() {
@@ -177,7 +199,8 @@ fn lower_body(l: inout Lowering, id: wirm.BodyId) {
         FunctionDef(index) => function_body(&l, id, index, request.types)
         TestDef(index) => test_body(&l, id, index)
         ConstantDef(index) => constant_body(&l, id, index)
-        ClosureDef(_, _) => not_yet(&l, "a closure's body")
+        ClosureDef(module, node) =>
+            closure_body(&l, id, module, NodeId(index: node), request.types)
         DefaultDef(index, param) => default_body(&l, id, index, param, request.types)
     }
 }
@@ -307,6 +330,109 @@ fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     finish(&l, id)
 }
 
+/// A closure's body, `spawn`'s and `supervise`'s included: its own frame over its enclosing
+/// definition's typed columns, at that definition's instance, with its captures declared as the
+/// closure value that requested it takes them.
+fn closure_body(
+    l: inout Lowering,
+    id: wirm.BodyId,
+    module: Int,
+    node: NodeId,
+    wanted: List<TypeId>?,
+) {
+    let enclosed =
+        l.enclosed[id.index]
+            ?? panic("closure body {id.index} was requested outside closure_request")
+    let types = wanted ?? return not_yet(&l, "a closure of an erased instance")
+    let (t, item, bounds) = match enclosed.owner {
+        OfFunction(index) =>
+            (
+                l.typed_functions[index],
+                l.world.fns[index].item,
+                l.world.fns[index].generics.bounds,
+            )
+        OfTest(index) => (l.typed_tests[index], l.world.tests[index].item, [])
+        OfConstant(_) => return not_yet(&l, "a closure in a constant's value")
+    }
+    let typed_body = t ?? return not_yet(&l, "a closure in a body no check typed")
+    let at =
+        typed.row(typed_body, node) ?? return not_yet(&l, "a closure outside its body")
+    let found =
+        typed_body.closures[at] ?? return not_yet(&l, "a closure the check left unread")
+    begin(&l, typed_body, module, types, bounds)
+    if view.kind(l.s, node) == ClosureExpr {
+        return not_yet(&l, "a closure's body")
+    }
+    l.typed.slots = found.slots
+    l.typed.cells = found.cells
+    l.steady = found.slots.map(fn(_) { false })
+    var declared = List<wirm.CaptureDecl>()
+    for index in 0..enclosed.captures.len() {
+        let ty = enclosed.captures[index]
+        let storage = if !found.escaping || found.capture_cells.contains(index) {
+            wirm.Storage.InCell
+        } else {
+            wirm.Storage.Snapshotted
+        }
+        declared.push(wirm.CaptureDecl(storage, class: class(&l, ty), rep: rep(&l, ty)))
+        l.captured.push(Captured(root: wirm.Root.Captured(index), ty))
+    }
+    let site = wirm.Definition.ClosureDef(module, node.index)
+    let instance = l.instances[site] ?? 0
+    l.instances[site] = instance + 1
+    let span = span(l, node)
+    l.b = wirm.body(l.program.table, "fn(..)", module, span, [], found.slots.len())
+    l.b.site = Some(
+        wirm.Site(module, item, ordinal: ordinal(l, typed_body, node), instance),
+    )
+    l.b.captures = declared
+    l.b.cells = found.cells.sorted()
+    frame(&l, node, [])
+    finish(&l, id)
+}
+
+/// A closure's ordinal in its item: how many closures its definition's run holds before it.
+fn ordinal(l: Lowering, t: typed.Body, node: NodeId) -> Int {
+    var count = 0
+    for index in t.first..node.index {
+        match l.s.tree.kinds[index] {
+            ClosureExpr | SpawnExpr | SuperviseExpr => {
+                count += 1
+            }
+            _ => {}
+        }
+    }
+    count
+}
+
+/// The body of the closure at `node` of the body being lowered, `found` as the check read it,
+/// requested at this instance with what it encloses.
+pub fn closure_request(
+    l: inout Lowering,
+    node: NodeId,
+    found: typed.Closure,
+) -> wirm.BodyId {
+    var captures = List<TypeId>()
+    for source in found.captures {
+        captures.push(
+            match source {
+                CapturesSlot(slot) => l.typed.slots[slot]
+                CapturesCapture(index) => l.captured[index].ty
+            },
+        )
+    }
+    let definition = wirm.Definition.ClosureDef(l.typed.module, node.index)
+    let id = wirm.request(&l.program, wirm.Request(definition, types: Some(l.subst)))
+    l.enclosed[id.index] = Enclosed(owner: l.typed.owner, captures)
+    id
+}
+
+/// Where the body being lowered reads its capture `index`: the capture itself, or the slot a
+/// spawned body moved it into on entry.
+pub fn capture_root(l: Lowering, index: Int) -> wirm.Root {
+    l.captured[index].root
+}
+
 /// A lowered body's writebacks seated and its plans written from its code, then the body handed
 /// to the program.
 fn finish(l: inout Lowering, id: wirm.BodyId) {
@@ -339,9 +465,11 @@ fn begin(
     l.scopes = []
     l.loops = []
     l.pinned = []
+    l.captured = []
 }
 
-/// A frame's parameters bound, its block lowered into the result, its scope left, and `Return`.
+/// A frame's parameters bound, a task body's linear captures moved in and its result typed, its
+/// body lowered into the result, its scope left, and `Return`.
 fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let at = span(l, root)
     lower_cleanup.open(&l, root)
@@ -373,8 +501,17 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
             }
         }
     }
-    let block =
-        view.child(l.s, root, Block) ?? return not_yet(&l, "a body without a block")
+    let spawned = view.kind(l.s, root) == SpawnExpr
+    let task = spawned || view.kind(l.s, root) == SuperviseExpr
+    if task {
+        move_in_captures(&l, at)
+    }
+    let body = if spawned { first_child(l, root) } else { view.child(l.s, root, Block) }
+    let block = body ?? return not_yet(&l, "a body without a block")
+    if task {
+        let ty = type_of(l, block) ?? return not_yet(&l, "an untyped task body")
+        l.b.result = rep(&l, ty)
+    }
     let result = l.b.temp()
     schedule(&l, block, Into(result))
     run(&l)
@@ -384,6 +521,28 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     let _ = value(&l)
     lower_cleanup.close(&l, root)
     let _ = l.b.ret(result, at)
+}
+
+/// Moves each linear capture of a spawned body into a register of its frame on entry, which its
+/// scope then owns, so a refused or cancelled task releases it as any binding (stage 0's entry
+/// captures).
+fn move_in_captures(l: inout Lowering, at: wirm.Span) {
+    for index in 0..l.captured.len() {
+        let ty = l.captured[index].ty
+        match class(&l, ty) {
+            Linear | Resource => {}
+            Plain | Counted => continue
+        }
+        let reg = l.b.temp()
+        let source = wirm.Operand(
+            place: wirm.Place(root: l.captured[index].root, path: wirm.PathId(index: 0)),
+            mode: wirm.Mode.Moved,
+        )
+        let pc = l.b.load(reg, source, at)
+        writes(&l, pc, ty)
+        lower_cleanup.hold(&l, reg)
+        l.captured[index].root = wirm.Root.Local(reg)
+    }
 }
 
 /// Runs steps until the work stack is empty or a step named a construct no piece lowers yet, each
@@ -409,6 +568,7 @@ pub fn run(l: inout Lowering) {
                 OrPat => lower_patterns.pattern(&l, next)
             IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
                 lower_loops.control(&l, next)
+            ScopeExpr | SpawnExpr | SuperviseExpr => lower_tasks.task(&l, next)
             _ => lower_exprs.expression(&l, next)
         }
     }

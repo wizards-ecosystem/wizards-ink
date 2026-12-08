@@ -1866,6 +1866,13 @@ pub fn bare(b: inout Body, name: String, span: Span) -> Int {
     instruction(&b, name, span)
 }
 
+pub fn spawned(b: inout Body, dst: Register, thunk: Register, span: Span) -> Int {
+    let pc = instruction(&b, "Spawn", span)
+    put_register(&b, dst)
+    put_register(&b, thunk)
+    pc
+}
+
 pub fn supervised(
     b: inout Body,
     dst: Register,

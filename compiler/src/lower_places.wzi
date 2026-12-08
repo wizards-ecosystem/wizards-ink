@@ -107,7 +107,7 @@ fn path(l: inout Lowering, step: Step) {
     }
     let start = match base {
         InSlot(slot) => Local(Register(index: slot))
-        InCapture(index) => Captured(index)
+        InCapture(index) => lower.capture_root(l, index)
         Computed => Local(lower.read(l, lower.value(&l)))
     }
     let window = lower.restore(&l)

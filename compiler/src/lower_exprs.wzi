@@ -382,7 +382,7 @@ pub fn name(l: inout Lowering, step: Step) {
             Some(InStructs(id)) => l.b.struct_ctor_ref(dst, id, span)
             _ => return lower.not_yet(&l, "a constructor before the image's type tables")
         }
-        CaptureIndex(_) => return lower.not_yet(&l, "a closure's capture")
+        CaptureIndex(index) => return captured(&l, step, index)
         LocalSlot(_) => return
     }
     typed_result(&l, step, pc)
@@ -403,6 +403,31 @@ fn local(l: inout Lowering, step: Step, slot: Int) {
             let mode = if copied { Copied } else { Moved }
             let source = wirm.Operand(
                 place: wirm.Place(root: Local(reg), path: wirm.PathId(index: 0)),
+                mode,
+            )
+            let dst = lower.target(&l, step.want)
+            let pc = l.b.load(dst, source, lower.span(l, step.node))
+            lower.writes(&l, pc, ty)
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+/// A capture read: loaded from where the body keeps it, a copyable value copied and any other
+/// moved.
+fn captured(l: inout Lowering, step: Step, index: Int) {
+    let ty = l.captured[index].ty
+    let copied = copied(&l, ty)
+    match step.want {
+        ForEffect if copied => lower.answer(&l, Unwanted)
+        ForEffect => lower.not_yet(&l, "a moved value left unused")
+        _ => {
+            let mode = if copied { Copied } else { Moved }
+            let source = wirm.Operand(
+                place: wirm.Place(
+                    root: lower.capture_root(l, index),
+                    path: wirm.PathId(index: 0),
+                ),
                 mode,
             )
             let dst = lower.target(&l, step.want)
@@ -955,22 +980,36 @@ fn range(l: inout Lowering, step: Step) {
     lower.deliver(&l, step.want, dst)
 }
 
-/// A closure's value: its body requested as its own under this instance's substitution, and its
-/// captures taken as the check found them. A non-escaping closure shares the frame's cell; an
-/// escaping one boxes a capture it writes and snapshots the rest, moving a value it cannot copy.
 fn closure(l: inout Lowering, step: Step) {
-    let at =
-        typed.row(l.typed, step.node)
-            ?? return lower.not_yet(&l, "a closure outside its body")
-    let found =
-        l.typed.closures[at]
-            ?? return lower.not_yet(&l, "a closure the check left unread")
+    let dst = lower.target(&l, step.want)
+    if closure_value(&l, step.node, dst) {
+        lower.deliver(&l, step.want, dst)
+    }
+}
+
+/// The value of the closure at `node`, `spawn`'s and `supervise`'s thunks included, into `dst`:
+/// its body requested as its own under this instance's substitution, and its captures taken as the
+/// check found them; false once it named a construct it does not lower. A non-escaping closure
+/// shares the frame's cell; an escaping one boxes a capture it writes and snapshots the rest,
+/// moving a value it cannot copy. The value is linear when a capture is, as stage 0 classes it.
+pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
+    let read = match typed.row(l.typed, node) {
+        Some(at) => l.typed.closures[at]
+        None => None
+    }
+    let found = match read {
+        Some(found) => found
+        None => {
+            lower.not_yet(&l, "a closure the check left unread")
+            return false
+        }
+    }
     var sources = List<wirm.CaptureSource>()
+    var class = Ownership.Counted
     for index in 0..found.captures.len() {
         let (root, ty) = match found.captures[index] {
             CapturesSlot(slot) => (Local(Register(index: slot)), l.typed.slots[slot])
-            CapturesCapture(_) =>
-                return lower.not_yet(&l, "a closure inside a closure's body")
+            CapturesCapture(outer) => (lower.capture_root(l, outer), l.captured[outer].ty)
         }
         let source = if !found.escaping {
             wirm.CaptureSource.Shared(root)
@@ -988,14 +1027,21 @@ fn closure(l: inout Lowering, step: Step) {
                 )
         }
         sources.push(source)
+        match lower.class(&l, ty) {
+            Ownership.Resource => {
+                class = Ownership.Resource
+            }
+            Linear if class != Ownership.Resource => {
+                class = Linear
+            }
+            _ => {}
+        }
     }
-    let definition = wirm.Definition.ClosureDef(l.typed.module, step.node.index)
-    let body = wirm.request(&l.program, wirm.Request(definition, types: Some(l.subst)))
+    let body = lower.closure_request(&l, node, found)
     let captures = wirm.capture_list(&l.program, sources)
-    let dst = lower.target(&l, step.want)
-    let pc = l.b.closure(dst, body, captures, lower.span(l, step.node))
-    typed_result(&l, step, pc)
-    lower.deliver(&l, step.want, dst)
+    let pc = l.b.closure(dst, body, captures, lower.span(l, node))
+    l.b.set_class(pc, class)
+    true
 }
 
 /// Statements in order, each one's temporaries freed before the next, then the tail into the
