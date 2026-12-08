@@ -155,8 +155,15 @@ fn project_output(mode: &str, root: &Path, standard: &Host) -> Result<Vec<u8>, S
 /// itself fails an input whose tree does not give back its source or whose canonical text formats
 /// differently.
 fn frontend_agrees(sample: usize) {
-    let inputs = frontend_inputs();
-    let sketches = sketches();
+    let inputs: Vec<_> = frontend_inputs()
+        .into_iter()
+        .filter(|(label, _)| selected(label))
+        .collect();
+    let sketches: Vec<_> = sketches()
+        .into_iter()
+        .filter(|(label, _)| selected(label))
+        .collect();
+    require_selection(inputs.len() + sketches.len());
     let started = std::time::Instant::now();
     let mut tokens = 0;
     let mut nodes = 0;
