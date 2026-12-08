@@ -1,0 +1,414 @@
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
+use std::path::Path;
+use std::{env, fs};
+
+#[path = "src/toml.rs"]
+#[expect(
+    dead_code,
+    unreachable_pub,
+    reason = "the instruction rows hold strings alone, so the build reads part of the crate's line reader"
+)]
+mod toml;
+
+use toml::{EntryLine, Line, Syntax, read_line};
+
+const PATH: &str = "crates/wizir/src/instructions.toml";
+
+/// Each operand kind's word and the Rust type that holds it.
+const KINDS: [(&str, &str); 28] = [
+    ("reg", "Reg"),
+    ("reg?", "Option<Reg>"),
+    ("int", "i64"),
+    ("float", "f64"),
+    ("bool", "bool"),
+    ("count", "u32"),
+    ("target", "u32"),
+    ("variant", "u32"),
+    ("string", "u32"),
+    ("number", "u32"),
+    ("spec", "u32"),
+    ("path", "u32"),
+    ("captures", "u32"),
+    ("writebacks", "u32"),
+    ("plan", "u32"),
+    ("decomposition", "u32"),
+    ("fn", "FnId"),
+    ("builtin", "BuiltinId"),
+    ("struct", "StructId"),
+    ("enum", "EnumId"),
+    ("const", "ConstId"),
+    ("body", "BodyId"),
+    ("root", "Root"),
+    ("place", "Place"),
+    ("operand", "Operand"),
+    ("callee", "Callee"),
+    ("numeric", "Numeric"),
+    ("class", "OwnershipClass"),
+];
+
+/// The kinds whose register a plain access names.
+const ACCESSED: [&str; 4] = ["reg", "reg?", "place", "root"];
+
+/// Each access's word and variant, and whether it takes a requirement.
+const ACCESSES: [(&str, &str, bool); 7] = [
+    ("read", "Read", true),
+    ("inspect", "Inspect", false),
+    ("take", "Take", true),
+    ("update", "Update", true),
+    ("drop", "Drop", false),
+    ("write", "Write", false),
+    ("clobber", "Clobber", false),
+];
+
+const NEEDS: [(&str, &str); 4] = [
+    ("int", "Int"),
+    ("float", "Float"),
+    ("bool", "Bool"),
+    ("boxed", "Boxed"),
+];
+
+struct Operand {
+    name: String,
+    kind: &'static str,
+    ty: &'static str,
+}
+
+enum Effect {
+    /// An operand's index and the access expression.
+    Plain(usize, String),
+    /// A derivation's method and its operands' indices.
+    Derived(String, Vec<usize>),
+}
+
+struct Row {
+    line: u32,
+    name: Option<String>,
+    docs: Option<String>,
+    operands: Option<Vec<Operand>>,
+    effects: Option<Vec<(u32, String)>>,
+}
+
+fn main() {
+    println!("cargo::rerun-if-changed=src/instructions.toml");
+    println!("cargo::rerun-if-changed=src/toml.rs");
+    let manifest = env::var("CARGO_MANIFEST_DIR")
+        .unwrap_or_else(|_| defect(0, format_args!("Cargo names the crate's directory")));
+    let source = fs::read_to_string(Path::new(&manifest).join("src/instructions.toml"))
+        .unwrap_or_else(|error| defect(0, format_args!("{error}")));
+    let rows = read(&source);
+    let out = env::var("OUT_DIR")
+        .unwrap_or_else(|_| defect(0, format_args!("Cargo names the output directory")));
+    fs::write(Path::new(&out).join("instructions.rs"), generate(&rows))
+        .unwrap_or_else(|error| defect(0, format_args!("{error}")));
+}
+
+fn defect(line: u32, message: fmt::Arguments<'_>) -> ! {
+    panic!("{PATH}:{line}: {message}")
+}
+
+fn checked<T>(result: Result<T, Syntax>) -> T {
+    result.unwrap_or_else(|syntax| {
+        defect(
+            syntax.pos.line,
+            format_args!("{}: {}", syntax.pos.col, syntax.message),
+        )
+    })
+}
+
+fn strings(entry: EntryLine<'_>) -> Vec<String> {
+    let mut values = Vec::new();
+    checked(entry.strings(|_, value| values.push(value.into_owned())));
+    values
+}
+
+struct Instruction {
+    name: String,
+    docs: Option<String>,
+    operands: Vec<Operand>,
+    effects: Vec<Effect>,
+}
+
+fn read(source: &str) -> Vec<Instruction> {
+    let mut rows: Vec<Instruction> = Vec::new();
+    let mut open: Option<Row> = None;
+    for (offset, raw) in source.split('\n').enumerate() {
+        let number = u32::try_from(offset + 1).unwrap_or(u32::MAX);
+        match checked(read_line(raw, number)) {
+            Line::Blank => {}
+            Line::Header {
+                name, array, rest, ..
+            } => {
+                checked(rest);
+                if !array || name != "instruction" {
+                    defect(
+                        number,
+                        format_args!("`{name}` is no table of the instructions"),
+                    );
+                }
+                if let Some(row) = open.replace(Row {
+                    line: number,
+                    name: None,
+                    docs: None,
+                    operands: None,
+                    effects: None,
+                }) {
+                    rows.push(finish(row, &rows));
+                }
+            }
+            Line::Entry(entry) => {
+                let Some(row) = open.as_mut() else {
+                    defect(number, format_args!("`{}` is outside a row", entry.key));
+                };
+                entry_of(row, number, entry);
+            }
+        }
+    }
+    if let Some(row) = open {
+        rows.push(finish(row, &rows));
+    }
+    if rows.len() > 256 {
+        defect(
+            0,
+            format_args!("an opcode is one byte, so there are at most 256 instructions"),
+        );
+    }
+    rows
+}
+
+fn entry_of(row: &mut Row, number: u32, entry: EntryLine<'_>) {
+    let key: Cow<'_, str> = entry.key.clone();
+    match &*key {
+        "name" if row.name.is_none() => row.name = Some(checked(entry.string()).into_owned()),
+        "docs" if row.docs.is_none() => row.docs = Some(checked(entry.string()).into_owned()),
+        "operands" if row.operands.is_none() => {
+            let mut operands: Vec<Operand> = Vec::new();
+            for written in strings(entry) {
+                let Some((name, kind)) = split_once_only(&written, ": ") else {
+                    defect(number, format_args!("`{written}` is `name: kind`"));
+                };
+                if !is_operand_name(name) || operands.iter().any(|known| known.name == name) {
+                    defect(
+                        number,
+                        format_args!("`{name}` is an operand name written once"),
+                    );
+                }
+                let Some(&(kind, ty)) = KINDS.iter().find(|(word, _)| *word == kind) else {
+                    defect(number, format_args!("`{kind}` is no operand kind"));
+                };
+                operands.push(Operand {
+                    name: name.to_string(),
+                    kind,
+                    ty,
+                });
+            }
+            row.operands = Some(operands);
+        }
+        "effects" if row.effects.is_none() => {
+            row.effects = Some(
+                strings(entry)
+                    .into_iter()
+                    .map(|effect| (number, effect))
+                    .collect(),
+            );
+        }
+        "name" | "docs" | "operands" | "effects" => {
+            defect(number, format_args!("`{key}` is written twice"))
+        }
+        _ => defect(number, format_args!("an instruction has no `{key}`")),
+    }
+}
+
+fn finish(row: Row, before: &[Instruction]) -> Instruction {
+    let line = row.line;
+    let name = row
+        .name
+        .unwrap_or_else(|| defect(line, format_args!("an instruction needs `name`")));
+    let mut letters = name.chars();
+    if !letters
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase())
+        || !letters.all(|letter| letter.is_ascii_alphanumeric())
+    {
+        defect(line, format_args!("`{name}` is an instruction name"));
+    }
+    if before.iter().any(|known| known.name == name) {
+        defect(line, format_args!("`{name}` is written twice"));
+    }
+    let operands = row
+        .operands
+        .unwrap_or_else(|| defect(line, format_args!("`{name}` needs `operands`")));
+    let effects = row
+        .effects
+        .unwrap_or_else(|| defect(line, format_args!("`{name}` needs `effects`")))
+        .into_iter()
+        .map(|(number, written)| effect(number, &written, &operands))
+        .collect();
+    Instruction {
+        name,
+        docs: row.docs,
+        operands,
+        effects,
+    }
+}
+
+/// The text around the one place the separator is written.
+fn split_once_only<'text>(text: &'text str, separator: &str) -> Option<(&'text str, &'text str)> {
+    let (before, after) = text.split_once(separator)?;
+    (!after.contains(separator)).then_some((before, after))
+}
+
+fn is_operand_name(name: &str) -> bool {
+    let mut letters = name.chars();
+    letters
+        .next()
+        .is_some_and(|first| first.is_ascii_lowercase())
+        && letters
+            .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '_')
+}
+
+/// `operand: access [need]`, or `derivation(operand, ...)`.
+fn effect(number: u32, written: &str, operands: &[Operand]) -> Effect {
+    let operand = |name: &str| {
+        operands
+            .iter()
+            .position(|known| known.name == name)
+            .unwrap_or_else(|| defect(number, format_args!("`{name}` is no operand of the row")))
+    };
+    if written.contains('(') {
+        let Some((derivation, named)) = split_once_only(written, "(")
+            .and_then(|(derivation, rest)| Some((derivation, rest.strip_suffix(')')?)))
+        else {
+            defect(number, format_args!("`{written}` ends with `)`"));
+        };
+        if derivation.is_empty()
+            || !derivation
+                .chars()
+                .all(|letter| letter.is_ascii_lowercase() || letter == '-')
+        {
+            defect(number, format_args!("`{derivation}` is a derivation name"));
+        }
+        return Effect::Derived(
+            derivation.replace('-', "_"),
+            named.split(", ").map(operand).collect(),
+        );
+    }
+    let Some((name, access)) = split_once_only(written, ": ") else {
+        defect(
+            number,
+            format_args!("`{written}` is `operand: access` or `derivation(operands)`"),
+        );
+    };
+    let at = operand(name);
+    if !ACCESSED.contains(&operands[at].kind) {
+        defect(
+            number,
+            format_args!("`{name}` names no register an access can name"),
+        );
+    }
+    let mut words = access.split(' ');
+    let word = words.next().unwrap_or_default();
+    let Some(&(_, variant, needful)) = ACCESSES.iter().find(|(known, ..)| *known == word) else {
+        defect(number, format_args!("`{word}` is no access"));
+    };
+    let need = match (words.next(), needful) {
+        (None, true) => Some("Any"),
+        (None, false) => None,
+        (Some(need), true) => Some(NEEDS.iter().find(|(known, _)| *known == need).map_or_else(
+            || defect(number, format_args!("`{need}` is no requirement")),
+            |(_, variant)| *variant,
+        )),
+        (Some(_), false) => defect(number, format_args!("`{word}` takes no requirement")),
+    };
+    if let Some(extra) = words.next() {
+        defect(number, format_args!("`{extra}` follows the access"));
+    }
+    Effect::Plain(
+        at,
+        need.map_or_else(
+            || format!("Access::{variant}"),
+            |need| format!("Access::{variant}(Need::{need})"),
+        ),
+    )
+}
+
+fn generate(rows: &[Instruction]) -> String {
+    let mut out = String::new();
+    out.push_str("macro_rules! instructions {\n    ($callback:ident) => {\n        $callback! {\n");
+    for (code, row) in rows.iter().enumerate() {
+        if let Some(docs) = &row.docs {
+            let _ = writeln!(out, "            #[doc = {docs:?}]");
+        }
+        let _ = write!(out, "            {code} {}", row.name);
+        if !row.operands.is_empty() {
+            let fields: Vec<String> = row
+                .operands
+                .iter()
+                .map(|operand| format!("{}: {}", operand.name, operand.ty))
+                .collect();
+            let _ = write!(out, "({})", fields.join(", "));
+        }
+        out.push_str(",\n");
+    }
+    out.push_str("        }\n    };\n}\n\n");
+    out.push_str(
+        "impl Op {\n    \
+         #[doc = \"The one definition of what the instruction does to registers, which every pass reads; its plan's are [`Effects::of_plan`].\"]\n    \
+         #[expect(clippy::match_same_arms, reason = \"one arm per instruction row\")]\n    \
+         pub fn effects(self, tables: Tables<'_>) -> Effects {\n        \
+         let mut effects = Effects::default();\n        \
+         match self {\n",
+    );
+    for row in rows {
+        let used = |at: usize| {
+            row.effects.iter().any(|effect| match effect {
+                Effect::Plain(operand, _) => *operand == at,
+                Effect::Derived(_, operands) => operands.contains(&at),
+            })
+        };
+        let _ = write!(out, "            Self::{}", row.name);
+        if !row.operands.is_empty() {
+            let bound: Vec<&str> = row
+                .operands
+                .iter()
+                .enumerate()
+                .map(|(at, operand)| if used(at) { operand.name.as_str() } else { "_" })
+                .collect();
+            let _ = write!(out, "({})", bound.join(", "));
+        }
+        out.push_str(" => {\n");
+        for effect in &row.effects {
+            match effect {
+                Effect::Plain(at, access) => {
+                    let operand = &row.operands[*at];
+                    let name = &operand.name;
+                    let _ = match operand.kind {
+                        "reg?" => writeln!(
+                            out,
+                            "                if let Some(reg) = {name} {{\n                    effects.add(reg, {access});\n                }}"
+                        ),
+                        "place" => {
+                            writeln!(out, "                effects.root({name}.root, {access});")
+                        }
+                        "root" => writeln!(out, "                effects.root({name}, {access});"),
+                        _ => writeln!(out, "                effects.add({name}, {access});"),
+                    };
+                }
+                Effect::Derived(method, operands) => {
+                    let named: Vec<&str> = operands
+                        .iter()
+                        .map(|&at| row.operands[at].name.as_str())
+                        .collect();
+                    let _ = writeln!(
+                        out,
+                        "                effects.{method}(tables, {});",
+                        named.join(", ")
+                    );
+                }
+            }
+        }
+        out.push_str("            }\n");
+    }
+    out.push_str("        }\n        effects\n    }\n}\n");
+    out
+}

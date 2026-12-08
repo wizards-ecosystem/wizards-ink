@@ -293,3 +293,8 @@ documentation; ASM's `ClassWriter.COMPUTE_FRAMES`.
 - The checks of item 6 show in a measured workload. The per-call entry checks would then give way to
   a callable representation that carries its parameters' and result's representations, so a value
   call is checked once, where the callable is narrowed, instead of at every call.
+
+**Amended 2026-12-07 (item 4).** The table is `crates/wizir/src/instructions.toml`, which both
+compilers read (ADR-0226's amendment of the same date gives its shape), and `wizir::code` generates
+`Op` and `Op::effects` from it. Each written register's result representation is not yet a row
+fact: it stays in the verifier's type pass until that pass moves onto typed frames.

@@ -1,0 +1,309 @@
+// The WIR-M instructions as the rows both compilers read: a row's place is its opcode, its operands
+// are in the order the image encodes them, and its effects say what it does to registers.
+
+import toml
+import toml.Entry
+import toml.Value
+import wirm.Kind
+
+/// One instruction; its opcode is its place among the rows.
+pub struct Instruction {
+    name: String
+    docs: String?
+    operands: List<Field>
+    effects: List<Effect>
+}
+
+pub struct Field {
+    name: String
+    kind: Kind
+}
+
+pub enum Effect {
+    /// An access to the register of the operand at an index.
+    Plain(Int, Access)
+    /// A derivation each compiler implements, by its name, with the operands it reads by index.
+    Derived(String, List<Int>)
+}
+
+pub enum Access {
+    Read(Need)
+    Inspect
+    Take(Need)
+    Update(Need)
+    Drop
+    Write
+    Clobber
+}
+
+/// What an operand an access reads must hold.
+pub enum Need {
+    Anything
+    Integer
+    Real
+    Boolean
+    Boxed
+}
+
+let keys = ["name", "docs", "operands", "effects"]
+
+/// The instruction rows in opcode order, or the line and the reason one does not read.
+pub fn read(written: String) -> Result<List<Instruction>, String> {
+    let doc = match toml.read(written) {
+        Ok(doc) => doc
+        Err(failure) => return Err("{failure.at.line}:{failure.at.column}: {failure.why}")
+    }
+    if let Some(entry) = doc.root.get(0) {
+        return Err("{entry.at.line}: `{entry.key}` is outside a row")
+    }
+    var rows = List<Instruction>()
+    for section in doc.sections {
+        if section.name != "instruction" || !section.repeated {
+            return Err(
+                "{section.at.line}: `{section.name}` is no table of the instructions",
+            )
+        }
+        var seen = Set<String>()
+        for entry in section.entries {
+            if !keys.contains(entry.key) {
+                return Err("{entry.at.line}: an instruction has no `{entry.key}`")
+            }
+            if seen.contains(entry.key) {
+                return Err("{entry.at.line}: `{entry.key}` is written twice")
+            }
+            seen.add(entry.key)
+        }
+        match row(section.entries, rows) {
+            Ok(found) => rows.push(found)
+            Err(why) => return Err("{section.at.line}: {why}")
+        }
+    }
+    if rows.len() > 256 {
+        return Err("an opcode is one byte, so there are at most 256 instructions")
+    }
+    Ok(rows)
+}
+
+fn row(entries: List<Entry>, before: List<Instruction>) -> Result<Instruction, String> {
+    let name = try text(entries, "name")
+    if !is_instruction_name(name) {
+        return Err("`{name}` is an instruction name")
+    }
+    if before.any(fn(known) { known.name == name }) {
+        return Err("`{name}` is written twice")
+    }
+    var docs: String? = None
+    if toml.entry_of(entries, "docs").is_some() {
+        docs = Some(try text(entries, "docs"))
+    }
+    var operands = List<Field>()
+    for written in try texts(entries, "operands", name) {
+        operands.push(try field(written, operands))
+    }
+    var effects = List<Effect>()
+    for written in try texts(entries, "effects", name) {
+        effects.push(try effect_of(written, operands))
+    }
+    Ok(Instruction(name, docs, operands, effects))
+}
+
+fn field(written: String, before: List<Field>) -> Result<Field, String> {
+    let parts = written.split(": ")
+    if parts.len() != 2 {
+        return Err("`{written}` is `name: kind`")
+    }
+    let name = parts[0]
+    if !is_operand_name(name) || before.any(fn(known) { known.name == name }) {
+        return Err("`{name}` is an operand name written once")
+    }
+    let kind = kind_of(parts[1]) ?? return Err("`{parts[1]}` is no operand kind")
+    Ok(Field(name, kind))
+}
+
+fn kind_of(word: String) -> Kind? {
+    match word {
+        "reg" => Some(Kind.RegArg)
+        "reg?" => Some(Kind.MaybeRegArg)
+        "int" => Some(Kind.IntArg)
+        "float" => Some(Kind.FloatArg)
+        "bool" => Some(Kind.FlagArg)
+        "count" => Some(Kind.CountArg)
+        "target" => Some(Kind.TargetArg)
+        "variant" => Some(Kind.VariantArg)
+        "string" => Some(Kind.StringArg)
+        "number" => Some(Kind.NumberArg)
+        "spec" => Some(Kind.SpecArg)
+        "path" => Some(Kind.PathArg)
+        "captures" => Some(Kind.CapturesArg)
+        "writebacks" => Some(Kind.WritebacksArg)
+        "plan" => Some(Kind.PlanArg)
+        "decomposition" => Some(Kind.DecompositionArg)
+        "fn" => Some(Kind.FunctionArg)
+        "builtin" => Some(Kind.BuiltinArg)
+        "struct" => Some(Kind.StructArg)
+        "enum" => Some(Kind.EnumArg)
+        "const" => Some(Kind.ConstantArg)
+        "body" => Some(Kind.BodyArg)
+        "root" => Some(Kind.RootArg)
+        "place" => Some(Kind.PlaceArg)
+        "operand" => Some(Kind.OperandArg)
+        "callee" => Some(Kind.CalleeArg)
+        "numeric" => Some(Kind.NumericArg)
+        "class" => Some(Kind.ClassArg)
+        _ => None
+    }
+}
+
+/// `operand: access [need]`, or `derivation(operand, ...)`.
+fn effect_of(written: String, operands: List<Field>) -> Result<Effect, String> {
+    let call = written.split("(")
+    if call.len() > 1 {
+        let derivation = call[0]
+        if call.len() != 2 || !call[1].ends_with(")") {
+            return Err("`{written}` ends with `)`")
+        }
+        if !is_derivation(derivation) {
+            return Err("`{derivation}` is a derivation name")
+        }
+        var named = List<Int>()
+        for name in call[1].slice(0..call[1].len() - 1).split(", ") {
+            named.push(try operand_at(name, operands))
+        }
+        return Ok(Effect.Derived(derivation, named))
+    }
+    let parts = written.split(": ")
+    if parts.len() != 2 {
+        return Err("`{written}` is `operand: access` or `derivation(operands)`")
+    }
+    let at = try operand_at(parts[0], operands)
+    if !accessed(operands[at].kind) {
+        return Err("`{parts[0]}` names no register an access can name")
+    }
+    let words = parts[1].split(" ")
+    let word = words[0]
+    let plain = match word {
+        "inspect" => Some(Access.Inspect)
+        "drop" => Some(Access.Drop)
+        "write" => Some(Access.Write)
+        "clobber" => Some(Access.Clobber)
+        _ => None
+    }
+    let needful = word == "read" || word == "take" || word == "update"
+    if plain.is_none() && !needful {
+        return Err("`{word}` is no access")
+    }
+    var need = Need.Anything
+    if words.len() > 1 {
+        if !needful {
+            return Err("`{word}` takes no requirement")
+        }
+        need = need_of(words[1]) ?? return Err("`{words[1]}` is no requirement")
+    }
+    if words.len() > 2 {
+        return Err("`{words[2]}` follows the access")
+    }
+    let access = match word {
+        "read" => Access.Read(need)
+        "take" => Access.Take(need)
+        "update" => Access.Update(need)
+        _ => plain ?? return Err("`{word}` is no access")
+    }
+    Ok(Effect.Plain(at, access))
+}
+
+fn need_of(word: String) -> Need? {
+    match word {
+        "int" => Some(Need.Integer)
+        "float" => Some(Need.Real)
+        "bool" => Some(Need.Boolean)
+        "boxed" => Some(Need.Boxed)
+        _ => None
+    }
+}
+
+/// Whether an access can name the operand's register: a register, an optional one, or a place's
+/// root.
+fn accessed(kind: Kind) -> Bool {
+    match kind {
+        RegArg | MaybeRegArg | PlaceArg | RootArg => true
+        _ => false
+    }
+}
+
+fn operand_at(name: String, operands: List<Field>) -> Result<Int, String> {
+    for at in 0..operands.len() {
+        if operands[at].name == name {
+            return Ok(at)
+        }
+    }
+    Err("`{name}` is no operand of the row")
+}
+
+fn is_instruction_name(text: String) -> Bool {
+    let bytes = text.encode_utf8()
+    if bytes.len() == 0 || !(0x41 <= bytes[0] <= 0x5a) {
+        return false
+    }
+    for byte in bytes {
+        if !(0x61 <= byte <= 0x7a) && !(0x41 <= byte <= 0x5a) && !(0x30 <= byte <= 0x39) {
+            return false
+        }
+    }
+    true
+}
+
+fn is_operand_name(text: String) -> Bool {
+    let bytes = text.encode_utf8()
+    if bytes.len() == 0 || !(0x61 <= bytes[0] <= 0x7a) {
+        return false
+    }
+    for byte in bytes {
+        if !(0x61 <= byte <= 0x7a) && !(0x30 <= byte <= 0x39) && byte != 0x5f {
+            return false
+        }
+    }
+    true
+}
+
+fn is_derivation(text: String) -> Bool {
+    let bytes = text.encode_utf8()
+    if bytes.len() == 0 {
+        return false
+    }
+    for byte in bytes {
+        if !(0x61 <= byte <= 0x7a) && byte != 0x2d {
+            return false
+        }
+    }
+    true
+}
+
+fn text(entries: List<Entry>, key: String) -> Result<String, String> {
+    match toml.entry_of(entries, key) {
+        Some(Entry(value: Text(found), ..)) => Ok(found)
+        Some(_) => Err("`{key}` is a string")
+        None => Err("an instruction needs `{key}`")
+    }
+}
+
+/// The strings of an array entry every row writes.
+fn texts(
+    entries: List<Entry>,
+    key: String,
+    name: String,
+) -> Result<List<String>, String> {
+    match toml.entry_of(entries, key) {
+        None => Err("`{name}` needs `{key}`")
+        Some(Entry(value: Items(items), ..)) => {
+            var found = List<String>()
+            for item in items {
+                match item.value {
+                    Text(one) => found.push(one)
+                    _ => return Err("`{key}` holds strings")
+                }
+            }
+            Ok(found)
+        }
+        Some(_) => Err("`{key}` is an array")
+    }
+}

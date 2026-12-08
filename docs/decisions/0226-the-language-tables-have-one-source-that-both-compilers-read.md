@@ -213,3 +213,24 @@ the class it crosses a native binding as, and has no `foreign` where it cannot c
 crosses as its scalar does, so `Byte` now crosses as `Uint8` does: the hand lists that refused it
 disagreed with the row that makes `Byte` and `Uint8` one type.
 
+
+**Amended 2026-12-07 (decisions 1 and 5): the WIR-M instruction table.** ADR-0228 item 4's one
+table of instructions is `crates/wizir/src/instructions.toml`, a file of its own because it is the
+image format's (ADR-0214), not the language's. One `[[instruction]]` row per instruction, and a
+row's place is its opcode, as a `[[type]]` row's place is its position. `name` is the variant;
+`operands` lists each operand in encoding order as `name: kind`, the kind its meaning (`reg`,
+`reg?`, `int`, `float`, `bool`, `count`, `target`, `variant`, `string`, `number`, `spec`, `path`,
+`captures`, `writebacks`, `plan`, `decomposition`, `fn`, `builtin`, `struct`, `enum`, `const`,
+`body`, `root`, `place`, `operand`, `callee`, `numeric`, `class`); `effects` lists what the
+instruction does to registers in order, each either `operand: access [need]` on a `reg`, `reg?`,
+`place` or `root` operand (`read`, `inspect`, `take`, `update`, `drop`, `write`, `clobber`; a need
+of `int`, `float`, `bool` or `boxed` after `read`, `take` or `update`) or `derivation(operands)`
+where the effect depends on another operand's value or a program table (a place's path, a run of
+registers, a cleanup plan, captures, a call's window). A derivation is logic, so each compiler
+implements it under its name: stage 0 has one `Effects` method per derivation. `docs` is optional.
+Stage 0 reads this file in a build script, the one exception to decision 5: it includes the crate's
+own line reader (`#[path]`), needs no type parser, and generates `Op`, the codec's instruction list
+and `Op::effects`, so no opcode, operand order or plain effect is written in Rust. The Wizzy
+compiler reads it with `compiler/src/instructions.wzi`, which returns `wirm.Kind` for each operand.
+Prior art: LLVM's TableGen and Cranelift's `cranelift-codegen-meta` generate instruction enums and
+codecs from one description at build time; WebAssembly's single opcode table serves every tool.

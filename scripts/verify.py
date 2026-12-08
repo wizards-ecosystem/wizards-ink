@@ -98,6 +98,8 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/wizrt/*", ("sanitizers",)),
     ("crates/wizir/src/image*", ("images",)),
     ("crates/wizir/src/code*", ("images",)),
+    ("crates/wizir/src/instructions.toml", ("images",)),
+    ("crates/wizir/build.rs", ("images",)),
     ("crates/wizc/src/vm/verify*", ("images",)),
     ("crates/wizc/src/vm/compile*", ("images",)),
     ("crates/wizc/src/vm/checked_image.rs", ("images",)),
