@@ -306,7 +306,7 @@ pub(super) fn validate_execution(
         }
     }
     let Some(entry) = (checked.entry.0 as usize)
-        .checked_sub(crate::check::world::STD_MODULES)
+        .checked_sub(crate::check::world::std_modules())
         .and_then(|index| expected.get(index))
     else {
         return Err(ExecutionError::InvalidEntry);
@@ -541,7 +541,7 @@ fn unit_of<'units>(
     units: &'units [ModuleUnit<'units>],
     module: ModuleId,
 ) -> &'units ModuleUnit<'units> {
-    let index = module.0 as usize - crate::check::world::STD_MODULES;
+    let index = module.0 as usize - crate::check::world::std_modules();
     units.get(index).unwrap_or_else(|| {
         panic!(
             "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"

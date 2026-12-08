@@ -1,9 +1,11 @@
 use crate::ast::{
     ClauseWord, ForeignDef, ForeignKind, MemberKind, Module, Param, TypeId, TypeRefKind,
 };
+use crate::check::types::Ty;
+use crate::check::world::{BuiltinType, builtin_type};
 use crate::foreign::contract::{param_name, validate};
 use crate::foreign::evidence::binding_class;
-use crate::numeric::IntKind;
+use crate::numeric::{FloatKind, IntKind};
 
 pub use wizir::foreign::binding::{
     Affinity, Binding, Callback, Cross, Function, Resource, Returns, Scalar,
@@ -183,19 +185,22 @@ pub fn scalar(module: &Module, ty: TypeId) -> Option<Scalar> {
     if !args.is_empty() {
         return None;
     }
-    Some(match segments.last()?.text.as_str() {
-        "Bool" => Scalar::Bool,
-        "Int" | "Int64" => Scalar::Int(IntKind::I64),
-        "Int8" => Scalar::Int(IntKind::I8),
-        "Int16" => Scalar::Int(IntKind::I16),
-        "Int32" => Scalar::Int(IntKind::I32),
-        "Uint8" => Scalar::Int(IntKind::U8),
-        "Uint16" => Scalar::Int(IntKind::U16),
-        "Uint32" => Scalar::Int(IntKind::U32),
-        "Uint64" => Scalar::Int(IntKind::U64),
-        "Float" => Scalar::Float,
-        "Float32" => Scalar::F32,
-        "Float64" => Scalar::F64,
+    scalar_named(&segments.last()?.text)
+}
+
+/// The scalar a type name crosses a native binding or a component as, by any of its spellings.
+pub fn scalar_named(name: &str) -> Option<Scalar> {
+    let BuiltinType::Scalar(row, ty) = builtin_type(name)? else {
+        return None;
+    };
+    row.foreign?;
+    Some(match ty {
+        Ty::Bool => Scalar::Bool,
+        Ty::Int => Scalar::Int(IntKind::I64),
+        Ty::Fixed(kind) => Scalar::Int(*kind),
+        Ty::Float => Scalar::Float,
+        Ty::Raw(FloatKind::F32) => Scalar::F32,
+        Ty::Raw(FloatKind::F64) => Scalar::F64,
         _ => return None,
     })
 }

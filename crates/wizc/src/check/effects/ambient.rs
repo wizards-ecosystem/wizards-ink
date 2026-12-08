@@ -48,7 +48,7 @@ pub(super) fn crossings(
         widened.insert_in(budget, marker)?;
         let wanted = world.effects.canonical_in(budget, &widened)?;
         discard_set(budget, widened)?;
-        let table = info.module.0 as usize - world::STD_MODULES;
+        let table = info.module.0 as usize - world::std_modules();
         let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
         let mut types = Vec::new();
         let mut capacity = 0;

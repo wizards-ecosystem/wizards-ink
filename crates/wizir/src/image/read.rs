@@ -20,8 +20,8 @@ use crate::ids::{
     StructId,
 };
 use crate::language;
+use crate::language::std_modules;
 use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
-use crate::prelude::STD_MODULES;
 use crate::run_world::{Locations, RunDomains, RunEnum, RunFn, RunStruct, RunWorld};
 use crate::span::Span;
 
@@ -293,7 +293,7 @@ fn references(program: &Program) -> Result<(), &'static str> {
     let world = &program.world;
     let require = |valid: bool, reason| if valid { Ok(()) } else { Err(reason) };
     require(
-        world.modules.len() == STD_MODULES + program.locations.len(),
+        world.modules.len() == std_modules() + program.locations.len(),
         "every module after the standard ones has a location",
     )?;
     let structs = world.structs.len();

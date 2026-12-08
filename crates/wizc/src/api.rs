@@ -981,5 +981,5 @@ fn copy_prepaid_source_inputs(
 
 /// A source file's module id: the world numbers the std modules first.
 fn module_id(index: usize) -> ModuleId {
-    ModuleId((index + crate::check::world::STD_MODULES) as u32)
+    ModuleId((index + crate::check::world::std_modules()) as u32)
 }

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use crate::check::Checked;
-use crate::check::world::STD_MODULES;
+use crate::check::world::std_modules;
 use crate::interp::{ModuleUnit, Panic};
 use crate::runtime::ScriptedNetwork;
 use crate::runtime::files::{FsRequest, HostPath};
@@ -92,7 +92,7 @@ impl AggregateRefusal {
         checked: &Checked,
         units: &'units [ModuleUnit<'_>],
     ) -> &'units str {
-        let module = checked.world().tests[self.test].module.0 as usize - STD_MODULES;
+        let module = checked.world().tests[self.test].module.0 as usize - std_modules();
         &units[module].path
     }
 }

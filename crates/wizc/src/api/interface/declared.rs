@@ -6,7 +6,7 @@ use crate::ast;
 use crate::check::effects::EffectId;
 use crate::check::traits::TraitSet;
 use crate::check::types::{ConformanceId, ModuleId, Row, Ty, TypeNames, display};
-use crate::check::world::{BoundWitness, Head, STD_MODULES, World};
+use crate::check::world::{BoundWitness, Head, World, std_modules};
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Severity;
@@ -346,7 +346,7 @@ pub(super) fn read(
     request.poll()?;
     let mut conformances: HashMap<usize, Vec<ConformanceId>> = HashMap::new();
     for (position, info) in world.conformances.iter().enumerate() {
-        let Some(index) = (info.module.0 as usize).checked_sub(STD_MODULES) else {
+        let Some(index) = (info.module.0 as usize).checked_sub(std_modules()) else {
             continue;
         };
         conformances
@@ -364,7 +364,7 @@ pub(super) fn read(
     let mut declared = Vec::new();
     for (index, data) in session.modules.iter().enumerate() {
         request.poll()?;
-        let id = ModuleId((index + STD_MODULES) as u32);
+        let id = ModuleId((index + std_modules()) as u32);
         if world.is_standard_module(id) {
             continue;
         }
@@ -796,7 +796,7 @@ impl Reader<'_> {
         module: ModuleId,
         functions: &[u32],
     ) -> Result<HashMap<u32, Vec<Nominal>>, CompilerError> {
-        let ast = self.session.modules[module.0 as usize - STD_MODULES].ast();
+        let ast = self.session.modules[module.0 as usize - std_modules()].ast();
         let tables = self.session.checked.tables(module);
         let meter = self.request.control();
         let mut owners: HashMap<ast::ExprId, u32> = HashMap::new();

@@ -74,7 +74,27 @@ pub fn source(written: String) -> Result<Language, String> {
     var prelude = Set<String>()
     var declarations = List<(Int, Int, Syntax)>()
     var standard = List<String>()
+    var words: world.ForeignWords? = None
     for section in doc.sections {
+        if section.name == "modules" && !section.repeated {
+            for entry in section.entries {
+                if let Err(why) = host_module_row(entry, found) {
+                    return Err("{entry.at.line}: {why}")
+                }
+                found.modules.push(world.scope_named(entry.key))
+            }
+            found.hosts = found.modules.len()
+            continue
+        }
+        if section.name == "foreign" && !section.repeated {
+            match foreign_words(section.entries) {
+                Ok(read) => {
+                    words = Some(read)
+                }
+                Err(why) => return Err("{section.at.line}: {why}")
+            }
+            continue
+        }
         if section.name == "effects" && !section.repeated {
             for entry in section.entries {
                 if let Err(why) = standard_effect(entry, standard) {
@@ -86,7 +106,7 @@ pub fn source(written: String) -> Result<Language, String> {
             continue
         }
         let keys = match section.name {
-            "scalar" if section.repeated => ["name", "spellings"]
+            "scalar" if section.repeated => ["name", "spellings", "foreign"]
             "container" if section.repeated => ["name", "params"]
             "type" if section.repeated => type_keys
             "function" if section.repeated => function_keys
@@ -144,11 +164,14 @@ pub fn source(written: String) -> Result<Language, String> {
         let types = found.modules[module].types
         hosts[found.modules[module].name] = types.keys().to_set()
     }
+    let foreign = words ?? return Err("the language needs `[foreign]`")
     let names = world.Names(
+        modules: found.modules[1..found.hosts].map(fn(module) { module.name }),
         owned: found.owned.keys().to_set(),
         hosts,
         effects: standard,
         built_in_types: found.built_in_types,
+        foreign,
     )
     Ok(Language(doc, world: found, prelude, names))
 }
@@ -158,13 +181,80 @@ fn scalar_row(entries: List<Entry>, found: inout World) -> Result<(), String> {
     let name = try text(entries, "name")
     var names = [name]
     names.extend(try texts(entries, "spellings"))
+    var crosses_as: String? = None
+    if toml.entry_of(entries, "foreign").is_some() {
+        let written = try text(entries, "foreign")
+        if written != "integer" && written != "float" {
+            return Err("`{written}` is no foreign class")
+        }
+        crosses_as = Some(written)
+    }
     for written in names {
         if built_in(found, written) {
             return Err("`{written}` names one built-in type")
         }
         found.built_in_types.scalars[written] = name
+        if let Some(crossing) = crosses_as {
+            found.built_in_types.foreign[written] = crossing
+        }
     }
     Ok(())
+}
+
+/// A `[modules]` entry: a host module's name, written once, and an inline table of its facts, which
+/// holds none yet.
+fn host_module_row(entry: Entry, found: World) -> Result<(), String> {
+    if found.modules.any(fn(module) { module.name == entry.key }) {
+        return Err("`{entry.key}` is written twice")
+    }
+    match entry.value {
+        Table(facts) => {
+            if let Some(fact) = facts.get(0) {
+                return Err("a module has no `{fact.key}`")
+            }
+            Ok(())
+        }
+        _ => Err("`{entry.key}` is an inline table")
+    }
+}
+
+let foreign_keys =
+    ["header", "function", "abi", "trust", "affinity", "returns", "reentrancy"]
+
+/// The `[foreign]` table: one list of distinct words for each of its vocabularies.
+fn foreign_words(entries: List<Entry>) -> Result<world.ForeignWords, String> {
+    var seen = Set<String>()
+    for entry in entries {
+        if !foreign_keys.contains(entry.key) {
+            return Err("`foreign` has no `{entry.key}`")
+        }
+        if seen.contains(entry.key) {
+            return Err("`{entry.key}` is written twice")
+        }
+        seen.add(entry.key)
+        let words = try texts(entries, entry.key)
+        for at in 0..words.len() {
+            if words[0..at].contains(words[at]) {
+                return Err("`{words[at]}` is written twice")
+            }
+        }
+    }
+    for key in foreign_keys {
+        if !seen.contains(key) {
+            return Err("`foreign` needs `{key}`")
+        }
+    }
+    Ok(
+        world.ForeignWords(
+            header: try texts(entries, "header"),
+            function: try texts(entries, "function"),
+            abi: try texts(entries, "abi"),
+            trust: try texts(entries, "trust"),
+            affinity: try texts(entries, "affinity"),
+            returns: try texts(entries, "returns"),
+            reentrancy: try texts(entries, "reentrancy"),
+        ),
+    )
 }
 
 /// A `[[container]]` row's name and its parameters, each read as a written type parameter: the one

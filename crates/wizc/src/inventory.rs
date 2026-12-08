@@ -301,7 +301,7 @@ fn collect_builtin_scopes(
     world: &world::World,
     builtin_scopes: &mut BuiltinScopes,
 ) -> Result<(), CompilerError> {
-    for module in 1..world::STD_MODULES {
+    for module in 1..world::std_modules() {
         budget.work(1)?;
         for definition in world
             .module(crate::check::types::ModuleId(module as u32))
@@ -396,7 +396,7 @@ fn std_module_naming<'world>(
     def: world::TypeDef,
 ) -> Option<&'world str> {
     let at = module.0 as usize;
-    if !(1..world::STD_MODULES).contains(&at) {
+    if !(1..world::std_modules()).contains(&at) {
         return None;
     }
     let info = &world.modules[at];

@@ -13,8 +13,8 @@ use crate::foreign::binding::{Binding, Callback, Cross, Returns, Scalar};
 use crate::foreign::declaration::{Declaration, Function, Wit};
 use crate::ids::{BuiltinId, Close, ClosureId, ConstId, EnumId, FnId, ItemId, MainAbi, StructId};
 use crate::language;
+use crate::language::std_modules;
 use crate::numeric::{FloatKind, IntKind, NumKind, NumOp};
-use crate::prelude::STD_MODULES;
 use crate::span::Span;
 
 use super::{
@@ -351,7 +351,7 @@ impl Writer {
 
     fn world(&mut self, program: &Program, catalogue: &Catalogue) -> Result<(), ImageError> {
         let world = &program.world;
-        if world.modules.len() != STD_MODULES + program.locations.len() {
+        if world.modules.len() != std_modules() + program.locations.len() {
             return Err(ImageError::Unrepresentable(
                 "every module after the standard ones has a location",
             ));

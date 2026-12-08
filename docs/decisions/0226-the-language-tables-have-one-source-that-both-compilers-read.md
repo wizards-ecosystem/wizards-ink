@@ -202,3 +202,14 @@ without a bound needs no `Copy`, and it has one bound at most. Which traits a sc
 lacks, or has whatever its arguments (`Float` has no `Hash`, a `Channel` is always `Copy`), stays each
 compiler's trait logic, as stage 0's solver decides it from the type.
 
+**Amended 2026-12-07 (decision 3).** Two more tables land in both compilers. `[modules]` names the
+host modules, one key per module in the order `std` lists them, each an inline table for the facts a
+module carries beyond its name (none yet); `std` is the root an import names, not a row, and a module's
+place is its id. `[foreign]` holds the whole foreign vocabulary as lists of words: `header` (the
+clauses a binding's header takes), `function` (the clauses a binding function takes one each of),
+`abi`, `trust`, `affinity`, `returns` and `reentrancy`. Stage 0's parser reads `function` too. The shape
+classes are facts about scalars, so a `[[scalar]]` row says `foreign = "integer"` or `"float"` for
+the class it crosses a native binding as, and has no `foreign` where it cannot cross. A spelling
+crosses as its scalar does, so `Byte` now crosses as `Uint8` does: the hand lists that refused it
+disagreed with the row that makes `Byte` and `Uint8` one type.
+

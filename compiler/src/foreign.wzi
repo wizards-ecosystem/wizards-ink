@@ -379,13 +379,13 @@ pub fn header_word(def: Foreign, key: String) -> String? {
 }
 
 /// Whether a named type crosses a binding as a number or a flag.
-pub fn is_native_scalar(name: String) -> Bool {
-    scalars.contains(name) || floats.contains(name)
+pub fn is_native_scalar(types: world.BuiltinTypes, name: String) -> Bool {
+    types.foreign.contains_key(name)
 }
 
 /// Whether a named type with no arguments has a canonical ABI form of its own.
-pub fn is_canonical_scalar(name: String) -> Bool {
-    is_native_scalar(name) || name == "String" || name == "Bytes"
+pub fn is_canonical_scalar(types: world.BuiltinTypes, name: String) -> Bool {
+    is_native_scalar(types, name) || name == "String" || name == "Bytes"
 }
 
 /// The result type a member writes after `->`.
@@ -397,26 +397,6 @@ pub fn is_inout(s: Syntax, param: NodeId) -> Bool {
     has_token(s, param, Inout)
 }
 
-let header = ["abi", "trust", "affinity", "twin", "error", "resource"]
-
-let function_clauses = ["symbol", "returns", "callbacks", "reentrancy"]
-
-let scalars =
-    [
-        "Bool",
-        "Int",
-        "Int8",
-        "Int16",
-        "Int32",
-        "Int64",
-        "Uint8",
-        "Uint16",
-        "Uint32",
-        "Uint64",
-    ]
-
-let floats = ["Float", "Float32", "Float64"]
-
 fn binding(
     c: inout Contract,
     name: view.Word,
@@ -427,9 +407,9 @@ fn binding(
     var resources = List<String>()
     for clause in clauses {
         let key = clause.key.text
-        if !header.contains(key) {
+        if !c.names.foreign.header.contains(key) {
             let message =
-                "a binding has no `{key}` clause: its header takes {spelled(header)}"
+                "a binding has no `{key}` clause: its header takes {spelled(c.names.foreign.header)}"
             push(&c, "foreign-unknown-clause", clause.key.start, clause.key.end, message)
             continue
         }
@@ -446,13 +426,13 @@ fn binding(
         seen.add(key)
         match key {
             "abi" => {
-                let _ = closed(&c, clause, key, ["c"])
+                let _ = closed(&c, clause, key, c.names.foreign.abi)
             }
             "trust" => {
-                let _ = closed(&c, clause, key, ["trusted-native", "opaque-native"])
+                let _ = closed(&c, clause, key, c.names.foreign.trust)
             }
             "affinity" => {
-                let _ = closed(&c, clause, key, ["any", "loader"])
+                let _ = closed(&c, clause, key, c.names.foreign.affinity)
             }
             "twin" => one_word(&c, clause, key, "a module name or `none`")
             "error" => one_word(&c, clause, key, "the error enum's name")
@@ -538,14 +518,14 @@ fn native_fn(c: inout Contract, member: Member, resources: List<String>, error: 
     var seen = Set<String>()
     for clause in member.clauses {
         let key = clause.key.text
-        if !function_clauses.contains(key) {
-            let place = if header.contains(key) {
+        if !c.names.foreign.function.contains(key) {
+            let place = if c.names.foreign.header.contains(key) {
                 "after a function, where only its own clauses go"
             } else {
                 "in a binding function"
             }
             let message =
-                "no `{key}` clause {place}: a function takes {spelled(function_clauses)}, and `uses`"
+                "no `{key}` clause {place}: a function takes {spelled(c.names.foreign.function)}, and `uses`"
             push(&c, "foreign-unknown-clause", clause.key.start, clause.key.end, message)
         } else if seen.contains(key) {
             push(
@@ -560,7 +540,7 @@ fn native_fn(c: inout Contract, member: Member, resources: List<String>, error: 
             clauses.push(clause)
         }
     }
-    for key in function_clauses {
+    for key in c.names.foreign.function {
         if !seen.contains(key) {
             let message =
                 "`{member.name.text}` needs a `{key}` clause: no field of the contract is inferred"
@@ -587,17 +567,11 @@ fn native_fn(c: inout Contract, member: Member, resources: List<String>, error: 
         }
     }
     let returns = match find_clause(clauses, "returns") {
-        Some(found) =>
-            closed(
-                &c,
-                found,
-                "returns",
-                ["value", "status", "size-or-error", "handle", "nullable-handle"],
-            )
+        Some(found) => closed(&c, found, "returns", c.names.foreign.returns)
         None => None
     }
     if let Some(reentrancy) = find_clause(clauses, "reentrancy") {
-        let _ = closed(&c, reentrancy, "reentrancy", ["none"])
+        let _ = closed(&c, reentrancy, "reentrancy", c.names.foreign.reentrancy)
     }
     let callbacks = find_clause(clauses, "callbacks")
     let callback = match callbacks {
@@ -634,7 +608,7 @@ fn native_params(
                 },
             )
         let written = param_type(c.s, param)
-        let (shape, text) = classify(c.s, written)
+        let (shape, text) = classify(c.s, c.names.built_in_types, written)
         let (start, end) = span(c.s, written)
         let writable = is_inout(c.s, param)
         let read = view.reads(c.s, param)
@@ -713,7 +687,7 @@ fn callback_shape(c: inout Contract, written: NodeId?) {
     let (inputs, output) = fn_parts(c.s, node)
     var floating = 0
     for param in inputs {
-        let (shape, text) = classify(c.s, Some(param))
+        let (shape, text) = classify(c.s, c.names.built_in_types, Some(param))
         let (start, end) = span(c.s, Some(param))
         match shape {
             Integer => {}
@@ -745,7 +719,7 @@ fn callback_shape(c: inout Contract, written: NodeId?) {
     if let Some(result) = output {
         let unit =
             c.s.tree.kind(result) == TupleType && type_children(c.s, result).len() == 0
-        let (shape, text) = classify(c.s, Some(result))
+        let (shape, text) = classify(c.s, c.names.built_in_types, Some(result))
         let scalar = shape == Integer || shape == Floating
         if !unit && !scalar {
             let reason = if shape == Aggregate { "aggregate-by-value" } else { "shape" }
@@ -835,7 +809,7 @@ fn native_return(
         }
     }
     let (start, end) = span(c.s, Some(node))
-    let (shape, text) = classify(c.s, Some(node))
+    let (shape, text) = classify(c.s, c.names.built_in_types, Some(node))
     let fine = match kind {
         "value" => shape == Integer || shape == Floating
         "handle" => shape == Named && resources.contains(text)
@@ -861,7 +835,7 @@ fn native_return(
                     "the error type `{failure}` is not the binding's `error` enum"
                 push(&c, "foreign-return-mismatch", start, end, message)
             }
-            let (ok_shape, _) = classify(c.s, Some(ok))
+            let (ok_shape, _) = classify(c.s, c.names.built_in_types, Some(ok))
             let wanted = if kind == "status" {
                 c.s.tree.kind(ok) == TupleType && type_children(c.s, ok).len() == 0
             } else {
@@ -1005,9 +979,7 @@ fn canonical(
                 return
             }
             let known =
-                scalars.contains(name) || floats.contains(name) || name == "String"
-                    || name == "Bytes"
-                    || whole.contains(name)
+                is_canonical_scalar(c.names.built_in_types, name) || whole.contains(name)
             let generic =
                 (name == "List" || name == "Option") && args.len() == 1
                     || name == "Result" && args.len() == 2
@@ -1134,7 +1106,7 @@ fn part(text: String) -> Bool {
     true
 }
 
-fn classify(s: Syntax, written: NodeId?) -> (Shape, String) {
+fn classify(s: Syntax, types: world.BuiltinTypes, written: NodeId?) -> (Shape, String) {
     let text = describe(s, written)
     let node = match written {
         Some(node) => node
@@ -1144,9 +1116,9 @@ fn classify(s: Syntax, written: NodeId?) -> (Shape, String) {
         PathType => {
             let name = words_of(s, node).last() ?? ""
             let args = type_children(s, node)
-            if args.len() == 0 && scalars.contains(name) {
+            if args.len() == 0 && types.foreign[name] == Some("integer") {
                 Integer
-            } else if args.len() == 0 && floats.contains(name) {
+            } else if args.len() == 0 && types.foreign[name] == Some("float") {
                 Floating
             } else if args.len() == 0 && name == "String" {
                 Text

@@ -864,7 +864,7 @@ pub(super) fn imported_effect(
     target: ModuleId,
     relative: &str,
 ) -> Result<Option<EffectId>, CompilerError> {
-    if target.0 < crate::check::world::STD_MODULES as u32 {
+    if target.0 < crate::check::world::std_modules() as u32 {
         let standard = format_prepaid_text(
             budget,
             format_args!("{}.{}", world.module(target).name, relative),

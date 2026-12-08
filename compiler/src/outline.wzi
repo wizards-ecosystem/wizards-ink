@@ -113,7 +113,13 @@ pub fn outline(s: Syntax, names: world.Names) -> Outline {
     for node in o.s.tree.children(o.s.tree.root()) {
         item(&o, node)
     }
-    let made = generated.build(o.s, o.items, imports_json(o.imports), o.wrappable)
+    let made = generated.build(
+        o.s,
+        o.items,
+        imports_json(o.imports),
+        o.wrappable,
+        o.names.built_in_types,
+    )
     for built in made.items {
         generated_item(&o, built)
     }

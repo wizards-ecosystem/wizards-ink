@@ -881,7 +881,7 @@ pub(super) fn check_loaded_program_recording(
 }
 
 fn table_index(id: ModuleId) -> usize {
-    id.0 as usize - world::STD_MODULES
+    id.0 as usize - world::std_modules()
 }
 
 /// The functions and constants a constant's initializer names, in the order it writes them.
@@ -1095,7 +1095,8 @@ fn reused_declarations(
         slots
             .table_storage
             .push(budget, output::table_storage(budget)?)?;
-        let id = u32::try_from(index + world::STD_MODULES).map_err(|_| budget.overflow_error())?;
+        let id =
+            u32::try_from(index + world::std_modules()).map_err(|_| budget.overflow_error())?;
         slots.ids.push(
             budget,
             output::module_id(output::prepare_module_id(budget)?, ModuleId(id))?,
@@ -1169,7 +1170,7 @@ fn outlined(
     for (held, at) in world.standard_modules.iter_mut().zip(standard.modules) {
         *held = at
             .map(|at| {
-                u32::try_from(at + world::STD_MODULES)
+                u32::try_from(at + world::std_modules())
                     .map(ModuleId)
                     .map_err(|_| budget.overflow_error())
             })

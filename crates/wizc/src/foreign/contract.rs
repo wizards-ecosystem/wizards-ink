@@ -1,10 +1,13 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
+
+use wizir::language::{ForeignClass, foreign};
 
 use crate::ast::{
     ClauseWord, ForeignClause, ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Name,
     Param, PatKind, TypeId, TypeRefKind,
 };
-use crate::check::world::reserved_type_names;
+use crate::check::world::{BuiltinType, builtin_type, reserved_type_names};
 use crate::diagnostics::Diagnostic;
 use crate::level::Level;
 use crate::span::Span;
@@ -61,23 +64,6 @@ impl Finding {
     }
 }
 
-const ABI: &[&str] = &["c"];
-const TRUST: &[&str] = &["trusted-native", "opaque-native"];
-const AFFINITY: &[&str] = &["any", "loader"];
-const RETURNS: &[&str] = &[
-    "value",
-    "status",
-    "size-or-error",
-    "handle",
-    "nullable-handle",
-];
-const REENTRANCY: &[&str] = &["none"];
-const HEADER: &[&str] = &["abi", "trust", "affinity", "twin", "error", "resource"];
-const FUNCTION: &[&str] = &crate::syntax::parser::FN_CLAUSES;
-const SCALARS: &[&str] = &[
-    "Bool", "Int", "Int8", "Int16", "Int32", "Int64", "Uint8", "Uint16", "Uint32", "Uint64",
-];
-const FLOATS: &[&str] = &["Float", "Float32", "Float64"];
 pub use wizir::foreign::MAX_ARGUMENTS;
 pub const MAX_FLOATS: usize = 2;
 
@@ -347,13 +333,13 @@ fn binding(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {
     let mut resources: Vec<&str> = Vec::new();
     for clause in &def.clauses {
         let key = clause.key.text.as_str();
-        if !HEADER.contains(&key) {
+        if !has(&foreign().header, key) {
             found.push(Finding::new(
                 "foreign-unknown-clause",
                 clause.key.span,
                 format!(
                     "a binding has no `{key}` clause: its header takes {}",
-                    spelled(HEADER)
+                    spelled(&foreign().header)
                 ),
             ));
             continue;
@@ -368,13 +354,13 @@ fn binding(def: &ForeignDef, module: &Module, found: &mut Vec<Finding>) {
         }
         match key {
             "abi" => {
-                closed(clause, key, ABI, found);
+                closed(clause, key, &foreign().abi, found);
             }
             "trust" => {
-                closed(clause, key, TRUST, found);
+                closed(clause, key, &foreign().trust, found);
             }
             "affinity" => {
-                closed(clause, key, AFFINITY, found);
+                closed(clause, key, &foreign().affinity, found);
             }
             "twin" => one_word(clause, key, "a module name or `none`", found),
             "error" => one_word(clause, key, "the error enum's name", found),
@@ -474,8 +460,8 @@ fn native_fn(
     let mut seen = HashSet::new();
     for clause in &member.clauses {
         let key = clause.key.text.as_str();
-        if !FUNCTION.contains(&key) {
-            let place = if HEADER.contains(&key) {
+        if !has(&foreign().function, key) {
+            let place = if has(&foreign().header, key) {
                 "after a function, where only its own clauses go"
             } else {
                 "in a binding function"
@@ -485,7 +471,7 @@ fn native_fn(
                 clause.key.span,
                 format!(
                     "no `{key}` clause {place}: a function takes {}, and `uses`",
-                    spelled(FUNCTION)
+                    spelled(&foreign().function)
                 ),
             ));
         } else if !seen.insert(key) {
@@ -498,8 +484,8 @@ fn native_fn(
             clauses.push(clause);
         }
     }
-    for key in FUNCTION {
-        if !seen.contains(key) {
+    for key in &foreign().function {
+        if !seen.contains(&**key) {
             found.push(Finding::new(
                 "foreign-missing-clause",
                 member.name.span,
@@ -526,9 +512,10 @@ fn native_fn(
             )),
         }
     }
-    let returns = clause("returns").and_then(|returns| closed(returns, "returns", RETURNS, found));
+    let returns =
+        clause("returns").and_then(|returns| closed(returns, "returns", &foreign().returns, found));
     if let Some(reentrancy) = clause("reentrancy") {
-        closed(reentrancy, "reentrancy", REENTRANCY, found);
+        closed(reentrancy, "reentrancy", &foreign().reentrancy, found);
     }
     let callback = clause("callbacks").and_then(callback_param);
     let signature = native_params(member, module, resources, callback, found);
@@ -945,8 +932,7 @@ fn canonical(
                 ));
                 return;
             }
-            let known = SCALARS.contains(&name)
-                || FLOATS.contains(&name)
+            let known = foreign_class(name).is_some()
                 || matches!(name, "String" | "Bytes")
                 || whole.contains(&name);
             let generic = match name {
@@ -984,13 +970,11 @@ fn canonical(
 fn closed<'clause>(
     clause: &'clause ForeignClause,
     key: &str,
-    vocabulary: &[&str],
+    vocabulary: &[Cow<'static, str>],
     found: &mut Vec<Finding>,
 ) -> Option<&'clause str> {
     match clause.words.as_slice() {
-        [word] if !word.string && vocabulary.contains(&word.text.as_str()) => {
-            Some(word.text.as_str())
-        }
+        [word] if !word.string && has(vocabulary, &word.text) => Some(word.text.as_str()),
         [word] if !word.string => {
             found.push(Finding::new(
                 "foreign-vocabulary",
@@ -1041,7 +1025,19 @@ fn check_symbol(word: &ClauseWord, found: &mut Vec<Finding>) {
     }
 }
 
-fn spelled(vocabulary: &[&str]) -> String {
+fn has(vocabulary: &[Cow<'static, str>], word: &str) -> bool {
+    vocabulary.iter().any(|known| known == word)
+}
+
+/// The class a named scalar crosses a native binding as, by any of its spellings.
+pub(crate) fn foreign_class(name: &str) -> Option<ForeignClass> {
+    match builtin_type(name)? {
+        BuiltinType::Scalar(row, _) => row.foreign,
+        BuiltinType::Container(_) => None,
+    }
+}
+
+fn spelled(vocabulary: &[Cow<'static, str>]) -> String {
     vocabulary
         .iter()
         .map(|word| format!("`{word}`"))
@@ -1085,8 +1081,8 @@ fn classify(module: &Module, ty: TypeId) -> (Shape, String) {
         TypeRefKind::Path { segments, args } => {
             let name = segments.last().map_or("", |name| name.text.as_str());
             match (name, args.as_slice()) {
-                (name, []) if SCALARS.contains(&name) => Shape::Integer,
-                (name, []) if FLOATS.contains(&name) => Shape::Float,
+                (name, []) if foreign_class(name) == Some(ForeignClass::Integer) => Shape::Integer,
+                (name, []) if foreign_class(name) == Some(ForeignClass::Float) => Shape::Float,
                 ("String", []) => Shape::Text,
                 ("Bytes", []) => Shape::View,
                 ("Option", [inner]) => Shape::Optional(describe(module, *inner)),

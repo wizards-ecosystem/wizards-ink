@@ -9,7 +9,7 @@ use crate::project::ModuleData;
 use super::ModuleTables;
 use super::transaction::retire::{self, FixedRetirement, Retirement, TransferredVec};
 use super::types::ModuleId;
-use super::world::STD_MODULES;
+use super::world::std_modules;
 
 type Result<T> = std::result::Result<T, CompilerError>;
 
@@ -118,7 +118,7 @@ pub(super) fn push<T: FixedRetirement + Retirement + Copy>(
 /// The id of the module at this position among the user's modules.
 pub(super) fn user_module_id(budget: &dyn Budget, index: usize) -> Result<ModuleId> {
     index
-        .checked_add(STD_MODULES)
+        .checked_add(std_modules())
         .and_then(|id| u32::try_from(id).ok())
         .map(ModuleId)
         .ok_or_else(|| budget.overflow_error())
@@ -132,7 +132,7 @@ pub(super) fn user_module_index(
 ) -> Result<Option<usize>> {
     budget.work(1)?;
     Ok((module.0 as usize)
-        .checked_sub(STD_MODULES)
+        .checked_sub(std_modules())
         .filter(|index| *index < count))
 }
 

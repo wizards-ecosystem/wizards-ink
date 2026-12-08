@@ -178,13 +178,13 @@ fn module_ast<'modules>(
     modules: &'modules [(String, &'modules ast::Module)],
     module: ModuleId,
 ) -> &'modules ast::Module {
-    modules[module.0 as usize - world::STD_MODULES].1
+    modules[module.0 as usize - world::std_modules()].1
 }
 
 fn tables_of(tables: &[ModuleTables], module: ModuleId) -> &ModuleTables {
-    &tables[module.0 as usize - world::STD_MODULES]
+    &tables[module.0 as usize - world::std_modules()]
 }
 
 fn tables_mut(tables: &mut [ModuleTables], module: ModuleId) -> &mut ModuleTables {
-    &mut tables[module.0 as usize - world::STD_MODULES]
+    &mut tables[module.0 as usize - world::std_modules()]
 }

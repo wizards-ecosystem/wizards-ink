@@ -506,7 +506,7 @@ impl Collector {
                 .iter()
                 .enumerate()
                 .map(|(index, unit)| SourceIdentity {
-                    module: (index + crate::check::world::STD_MODULES) as u32,
+                    module: (index + crate::check::world::std_modules()) as u32,
                     name: unit.name.clone(),
                     path: unit.path.clone(),
                     source: unit.source.to_string(),

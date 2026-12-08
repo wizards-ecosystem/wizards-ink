@@ -210,7 +210,7 @@ impl<'checked> Interp<'checked> {
     }
 
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
-        self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
+        self.units[module.0 as usize - crate::check::world::std_modules()].ast
     }
 
     /// The resources inside fields a terminal `..` omits, abandoned when the pattern binds.

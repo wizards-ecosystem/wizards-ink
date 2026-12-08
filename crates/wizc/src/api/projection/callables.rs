@@ -316,7 +316,7 @@ impl Projection<'_, '_> {
             meter.work(1)?;
             let via = entry.via;
             let reach = (via.module as usize)
-                .checked_sub(crate::check::world::STD_MODULES)
+                .checked_sub(crate::check::world::std_modules())
                 .and_then(|at| self.view.modules.get(at))
                 .and_then(|module| module.lowered.module.items.get(via.item as usize))
                 .and_then(|item| match item {

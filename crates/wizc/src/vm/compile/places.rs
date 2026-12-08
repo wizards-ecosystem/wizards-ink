@@ -149,7 +149,7 @@ impl<'checked> Compiler<'checked> {
         let slot = self.temp();
         self.declare_value(slot, module, &Ty::Int);
         let span = self.ast(module).expr(base).span;
-        let unit = &self.units[module.0 as usize - crate::check::world::STD_MODULES];
+        let unit = &self.units[module.0 as usize - crate::check::world::std_modules()];
         let written = unit
             .source
             .get(span.start as usize..span.end as usize)

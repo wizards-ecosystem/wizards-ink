@@ -11,7 +11,7 @@ use wizc::ast::{self, ExprId, ExprKind, PatId, PatKind, StmtKind, StrPart};
 use wizc::authority::RootGrant;
 use wizc::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId, Ty};
 use wizc::check::world::{
-    BoundWitness, Builtin, CapOp, Close, ConformanceInfo, DELEGATED, ParamSig, STD_MODULES, World,
+    BoundWitness, Builtin, CapOp, Close, ConformanceInfo, DELEGATED, ParamSig, World, std_modules,
 };
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
@@ -247,7 +247,7 @@ pub(super) fn elaborate(
 
 /// Each module shown by a path that does not depend on the checkout, as the engines show it.
 fn shown_paths(checked: &Checked, modules: &[ModuleData]) -> Vec<String> {
-    let entry = checked.entry().0 as usize - STD_MODULES;
+    let entry = checked.entry().0 as usize - std_modules();
     let root = modules
         .get(entry)
         .map(|module| Path::new(&module.path))
@@ -642,14 +642,14 @@ impl<'checked> Elaborator<'checked> {
     }
 
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
-        self.modules[module.0 as usize - STD_MODULES].ast()
+        self.modules[module.0 as usize - std_modules()].ast()
     }
 
     fn site(&mut self, module: ModuleId, span: Span) -> Site {
         if let Some(site) = self.site_of.get(&(module, span.start)) {
             return Site(*site);
         }
-        let index = module.0 as usize - STD_MODULES;
+        let index = module.0 as usize - std_modules();
         let unit = &self.modules[index];
         let start = span.start as usize;
         let shown = position(&self.shown[index], &unit.source, start);

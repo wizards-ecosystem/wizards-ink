@@ -11,7 +11,7 @@ use crate::check::types::{
 };
 use crate::check::world::{
     BoundWitness, EnumInfo, FnInfo, InterfaceInfo, ParamSig, RequirementInfo, RequirementNames,
-    STD_MODULES, StructInfo, World,
+    StructInfo, World, std_modules,
 };
 use crate::project::ModuleData;
 use crate::span::Span;
@@ -151,7 +151,7 @@ pub fn collect(session: &Session, visibility: Visibility) -> Vec<Module> {
     let world = &session.checked.world;
     let mut modules: Vec<Module> = Vec::new();
     for (index, module) in session.modules.iter().enumerate() {
-        let id = ModuleId((index + STD_MODULES) as u32);
+        let id = ModuleId((index + std_modules()) as u32);
         if world.is_standard_module(id) {
             continue;
         }
@@ -211,7 +211,7 @@ fn evidence_notes(session: &Session, effects: &FnEffects) -> Vec<String> {
         .filter_map(|entry| {
             let module = session
                 .modules
-                .get((entry.via.module as usize).checked_sub(STD_MODULES)?)?;
+                .get((entry.via.module as usize).checked_sub(std_modules())?)?;
             let Some(crate::ast::Item::Foreign(def)) =
                 module.ast().items.get(entry.via.item as usize)
             else {

@@ -10,7 +10,7 @@ use crate::diagnostics::Diagnostic;
 use super::World;
 use super::materialize;
 use super::type_lowering::report_error;
-use super::{STD_MODULES, dotted_text, joined_text};
+use super::{dotted_text, joined_text, std_modules};
 
 impl World {
     /// A written `uses` clause, resolved against the declared effect forest.
@@ -120,7 +120,7 @@ impl World {
             meter.work(meter.add(binding.len(), 1)?)?;
             if let Some(target) = self.module(module).imports.get(binding) {
                 let rest = dotted_text(meter, rest)?;
-                if target.0 < STD_MODULES as u32 {
+                if target.0 < std_modules() as u32 {
                     let std_path = joined_text(meter, &[&self.module(*target).name, ".", &rest])?;
                     if let Some(effect) = self.effects.lookup_with(meter, None, &std_path)? {
                         return Ok(Some(effect));

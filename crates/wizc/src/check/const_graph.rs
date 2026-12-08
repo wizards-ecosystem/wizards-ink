@@ -15,7 +15,7 @@ use super::transaction::retire::{
     push_diagnostic_fixit, scalars,
 };
 use super::types::ConstId;
-use super::world::{STD_MODULES, World};
+use super::world::{World, std_modules};
 
 const OWNER_RETIREMENT: u64 = 1;
 const EMPTY_DFS_RETIREMENT: u64 = 5;
@@ -180,7 +180,7 @@ pub(super) fn check(
     reserve_vec(budget, &mut dependencies, &mut 0, world.consts.len())?;
     for info in &world.consts {
         budget.work(1)?;
-        let module = modules[info.module.0 as usize - STD_MODULES].1;
+        let module = modules[info.module.0 as usize - std_modules()].1;
         dependencies.push(dependencies::collect(
             budget,
             world,
@@ -201,7 +201,7 @@ pub(super) fn check(
         }
         budget.work(1)?;
         let info = &world.consts[index];
-        let table = info.module.0 as usize - STD_MODULES;
+        let table = info.module.0 as usize - std_modules();
         let producer = prepare_diagnostic(budget, Severity::Error, "const-cycle", info.span)?;
         let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
         prepared.try_publish(producer, || {

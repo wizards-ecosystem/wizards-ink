@@ -141,7 +141,7 @@ impl<'names> KeyNames<'names> {
         let budget = self.budget;
         budget.lookup(1)?;
         let index = (module.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
+            .checked_sub(crate::check::world::std_modules())
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         self.sources
             .get(index)

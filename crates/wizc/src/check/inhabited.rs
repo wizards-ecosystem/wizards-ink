@@ -14,7 +14,7 @@ use super::ModuleTables;
 use super::infer::TableStorage;
 use super::plan_walk::user_module_index;
 use super::transaction::retire::{admit, prepare_diagnostic, push_diagnostic_fixit};
-use super::world::{STD_MODULES, World};
+use super::world::{World, std_modules};
 use table::{Seed, Table};
 
 /// The argument patterns one declaration's inhabitation may reach, a program limit (spec chapter 9).
@@ -52,7 +52,7 @@ pub fn check(
 ) -> Result<Vec<Vec<Diagnostic>>, CompilerError> {
     let budget = request.control();
     budget.work(1)?;
-    let count = world.modules.len().saturating_sub(STD_MODULES);
+    let count = world.modules.len().saturating_sub(std_modules());
     let mut diagnostics = admit(budget, 1, Vec::new)?;
     let mut storage = admit(budget, 1, Vec::new)?;
     reserve_vec(budget, &mut diagnostics, &mut 0, count)?;

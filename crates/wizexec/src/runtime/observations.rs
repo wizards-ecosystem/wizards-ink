@@ -746,7 +746,7 @@ impl Collector {
             .map_err(|_| Refusal::Allocation)?;
         for (index, unit) in units.iter().enumerate() {
             let module = index
-                .checked_add(wizir::prelude::STD_MODULES)
+                .checked_add(wizir::language::std_modules())
                 .and_then(|module| u32::try_from(module).ok())
                 .ok_or(Refusal::Allocation)?;
             self.sources.push(Source {

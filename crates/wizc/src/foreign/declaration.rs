@@ -1,7 +1,7 @@
 use crate::ast::{
     ForeignDef, ForeignKind, ForeignMember, MemberKind, Module, Param, TypeId, TypeRefKind,
 };
-use crate::numeric::IntKind;
+use crate::foreign::binding::{Scalar, scalar_named};
 
 pub use wizir::foreign::declaration::{Declaration, Function, Resource, Wit};
 
@@ -93,19 +93,16 @@ fn wit(ty: TypeId, module: &Module, resources: &[&str], top: bool) -> Option<Wit
     match &module.ty(ty).kind {
         TypeRefKind::Path { segments, args } => {
             let name = segments.last()?.text.as_str();
+            if let ([], Some(scalar)) = (args.as_slice(), scalar_named(name)) {
+                return Some(match scalar {
+                    Scalar::Bool => Wit::Bool,
+                    Scalar::Int(kind) => Wit::Int(kind),
+                    Scalar::Float => Wit::Float,
+                    Scalar::F32 => Wit::F32,
+                    Scalar::F64 => Wit::F64,
+                });
+            }
             Some(match (name, args.as_slice()) {
-                ("Bool", []) => Wit::Bool,
-                ("Int" | "Int64", []) => Wit::Int(IntKind::I64),
-                ("Int8", []) => Wit::Int(IntKind::I8),
-                ("Int16", []) => Wit::Int(IntKind::I16),
-                ("Int32", []) => Wit::Int(IntKind::I32),
-                ("Uint8", []) => Wit::Int(IntKind::U8),
-                ("Uint16", []) => Wit::Int(IntKind::U16),
-                ("Uint32", []) => Wit::Int(IntKind::U32),
-                ("Uint64", []) => Wit::Int(IntKind::U64),
-                ("Float32", []) => Wit::F32,
-                ("Float64", []) => Wit::F64,
-                ("Float", []) => Wit::Float,
                 ("String", []) => Wit::Text,
                 ("Bytes", []) => Wit::Bytes,
                 ("List", [item]) => Wit::List(Box::new(nested(*item)?)),

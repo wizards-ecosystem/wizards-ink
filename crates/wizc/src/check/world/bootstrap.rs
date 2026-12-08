@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 
 use wizir::prelude::{
-    CAPS, DESC, FAULT, FAULT_KIND, FS_ERROR, OPTION, PARSE_ERROR, RANGE, RESULT, STD_MODULE_NAMES,
-    UTF8_ERROR,
+    CAPS, DESC, FAULT, FAULT_KIND, FS_ERROR, OPTION, PARSE_ERROR, RANGE, RESULT, UTF8_ERROR,
 };
 
 use crate::check::effects::Effects;
 use crate::check::traits::{self, TraitSet};
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
-use crate::check::types::{BuiltinId, FnId, ModuleId, StructId, Ty};
+use crate::check::types::{BuiltinId, EnumId, FnId, ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 
@@ -18,11 +17,6 @@ use super::language::{self, FunctionEntry, functions};
 use super::materialize::{WorldProducer, dictionary, record, set, text, vector};
 use super::shapes::{Reach, Shapes, UnboundedShapes};
 use super::storage::{MapStorage, ModuleStorage, WorldStorage};
-use super::{
-    CHILD, CLOCK, COMMAND, CONSOLE, DIR, FILE, FS_KIND, HOST, IDENTITY, LISTENER, LIVENESS,
-    METADATA, NET_ERROR, PIPE, PROCESS_ERROR, RUNNER, SECRETS_SOURCE, SOCKET, SOURCE, STATUS,
-    STDIO, VARS,
-};
 use super::{Close, Domains, EnumInfo, ModuleInfo, StructInfo, TypeDef, ValueDef, World};
 
 impl World {
@@ -491,46 +485,41 @@ fn modules<M: Producer>(
     builtins: &[FunctionEntry],
     capacity: &mut u64,
 ) -> Result<Vec<ModuleInfo>, M::Error> {
+    let owned = language::compiler_owned();
+    let names = [wizir::language::STD]
+        .into_iter()
+        .chain(wizir::language::host_modules().iter().copied());
     let mut modules = vector(meter)?;
-    for name in STD_MODULE_NAMES {
+    for (index, name) in names.enumerate() {
         meter.work(1)?;
         meter.grow(&mut modules, capacity, 1)?;
-        modules.push(module(meter, builtins, name, module_types(name))?);
+        let types = module_types(owned, ModuleId(index as u32));
+        modules.push(module(meter, builtins, name, &types)?);
     }
     Ok(modules)
 }
 
-fn module_types(name: &str) -> &'static [(&'static str, TypeDef)] {
-    match name {
-        "fs" => &[
-            ("Error", TypeDef::Enum(FS_ERROR)),
-            ("Dir", TypeDef::Struct(DIR)),
-            ("File", TypeDef::Struct(FILE)),
-            ("Metadata", TypeDef::Struct(METADATA)),
-            ("Kind", TypeDef::Enum(FS_KIND)),
-        ],
-        "env" => &[("Vars", TypeDef::Struct(VARS))],
-        "io" => &[("Console", TypeDef::Struct(CONSOLE))],
-        "time" => &[("Clock", TypeDef::Struct(CLOCK))],
-        "random" => &[("Source", TypeDef::Struct(SOURCE))],
-        "process" => &[
-            ("Runner", TypeDef::Struct(RUNNER)),
-            ("Command", TypeDef::Struct(COMMAND)),
-            ("Child", TypeDef::Struct(CHILD)),
-            ("Pipe", TypeDef::Struct(PIPE)),
-            ("Identity", TypeDef::Struct(IDENTITY)),
-            ("Stdio", TypeDef::Enum(STDIO)),
-            ("Status", TypeDef::Enum(STATUS)),
-            ("Liveness", TypeDef::Enum(LIVENESS)),
-            ("Error", TypeDef::Enum(PROCESS_ERROR)),
-        ],
-        "secrets" => &[("Source", TypeDef::Struct(SECRETS_SOURCE))],
-        "net" => &[
-            ("Host", TypeDef::Struct(HOST)),
-            ("Listener", TypeDef::Struct(LISTENER)),
-            ("Socket", TypeDef::Struct(SOCKET)),
-            ("Error", TypeDef::Enum(NET_ERROR)),
-        ],
-        _ => &[],
-    }
+/// The types a standard module declares and names by its own path: its rows that no module names bare.
+fn module_types(owned: &language::Nominals, id: ModuleId) -> Vec<(&str, TypeDef)> {
+    let structs = owned
+        .structs
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| info.module == id)
+        .map(|(at, info)| (info.name.as_str(), TypeDef::Struct(StructId(at as u32))));
+    let enums = owned
+        .enums
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| info.module == id)
+        .map(|(at, info)| (info.name.as_str(), TypeDef::Enum(EnumId(at as u32))));
+    structs
+        .chain(enums)
+        .filter(|(name, def)| {
+            !owned
+                .bare
+                .iter()
+                .any(|(bare, known)| bare == name && known == def)
+        })
+        .collect()
 }

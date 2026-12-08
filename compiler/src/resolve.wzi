@@ -228,7 +228,7 @@ fn module_of(
 ) -> Bound {
     let message = if path.len() == 2 && path[0] == "std" {
         let name = path[1]
-        if world.host_modules.contains(name) {
+        if program.names.modules.contains(name) {
             return Host(name)
         }
         if program.written.contains(name) {
@@ -238,7 +238,7 @@ fn module_of(
             }
             "`std.{name}` was not loaded with this program: a program's loader adds the standard modules its imports name"
         } else {
-            var all = world.host_modules
+            var all = program.names.modules
             all.extend(program.written)
             "`std.{name}` does not exist: std has {all.join(", ")}"
         }

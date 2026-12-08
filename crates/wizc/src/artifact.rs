@@ -481,7 +481,7 @@ fn refuse_domains(
         }
         let info = checked_function(checked, program, function)?;
         let Some(unit) = (info.module.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
+            .checked_sub(crate::check::world::std_modules())
             .and_then(|index| units.get(index))
         else {
             continue;

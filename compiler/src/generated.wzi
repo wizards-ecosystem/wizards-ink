@@ -16,6 +16,7 @@ import tree.NodeKind
 import view
 import view.Syntax
 import view.Word
+import world.BuiltinTypes
 import world.Passing
 
 /// A type a generated item writes: a written one copied, where a function type with no row reaches
@@ -60,7 +61,13 @@ pub struct Generated {
 
 /// What the compiler adds to the module whose written items are `items`; a declaration the checker
 /// refuses has no wrappers.
-pub fn build(s: Syntax, items: Items, json: Bool, wrappable: Set<NodeId>) -> Generated {
+pub fn build(
+    s: Syntax,
+    items: Items,
+    json: Bool,
+    wrappable: Set<NodeId>,
+    types: BuiltinTypes,
+) -> Generated {
     var out = Generated(items: [], codecs: [], diagnostics: [])
     var declarations = List<Foreign>()
     for index in 0..items.nodes.len() {
@@ -71,7 +78,8 @@ pub fn build(s: Syntax, items: Items, json: Bool, wrappable: Set<NodeId>) -> Gen
         }
     }
     for def in declarations {
-        if def.isolated && wrappable.contains(def.node) && readable_component(s, def) {
+        if def.isolated && wrappable.contains(def.node)
+            && readable_component(s, def, types) {
             match misplaced_self(s, def) {
                 Some(finding) => out.diagnostics.push(finding)
                 None => component_wrappers(&out, s, def)
@@ -79,7 +87,8 @@ pub fn build(s: Syntax, items: Items, json: Bool, wrappable: Set<NodeId>) -> Gen
         }
     }
     for def in declarations {
-        if !def.isolated && wrappable.contains(def.node) && readable_binding(s, def) {
+        if !def.isolated && wrappable.contains(def.node)
+            && readable_binding(s, def, types) {
             binding_wrappers(&out, s, def)
         }
     }
@@ -160,7 +169,7 @@ fn bare_name(s: Syntax, ty: NodeId?) -> String? {
 
 /// Whether every type of a component's members has a canonical ABI form, as the declaration
 /// the artifact is checked against reads it.
-fn readable_component(s: Syntax, def: Foreign) -> Bool {
+fn readable_component(s: Syntax, def: Foreign, types: BuiltinTypes) -> Bool {
     let has_world = def
         .clauses
         .any(fn(clause) { clause.key.text == "world" && clause.words.len() > 0 })
@@ -177,12 +186,12 @@ fn readable_component(s: Syntax, def: Foreign) -> Bool {
         let functions = if member.kind == Resource { member.methods } else { [member] }
         for function in functions {
             for param in foreign.params(s, function.node) {
-                if !canonical(s, foreign.param_type(s, param), resources, true) {
+                if !canonical(s, foreign.param_type(s, param), resources, true, types) {
                     return false
                 }
             }
             if let Some(result) = foreign.result_type(s, function.node) {
-                if !canonical(s, Some(result), resources, true) {
+                if !canonical(s, Some(result), resources, true, types) {
                     return false
                 }
             }
@@ -191,7 +200,13 @@ fn readable_component(s: Syntax, def: Foreign) -> Bool {
     true
 }
 
-fn canonical(s: Syntax, ty: NodeId?, resources: List<String>, top: Bool) -> Bool {
+fn canonical(
+    s: Syntax,
+    ty: NodeId?,
+    resources: List<String>,
+    top: Bool,
+    types: BuiltinTypes,
+) -> Bool {
     let node = match ty {
         Some(node) => node
         None => return false
@@ -200,16 +215,21 @@ fn canonical(s: Syntax, ty: NodeId?, resources: List<String>, top: Bool) -> Bool
     match view.kind(s, node) {
         PathType => {
             let name = foreign.words_of(s, node).last() ?? ""
-            let nested = args.all(fn(arg) { canonical(s, Some(arg), resources, false) })
+            let nested = args.all(
+                fn(arg) { canonical(s, Some(arg), resources, false, types) },
+            )
             match args.len() {
-                0 => foreign.is_canonical_scalar(name) || top && resources.contains(name)
+                0 =>
+                    foreign.is_canonical_scalar(types, name)
+                        || top && resources.contains(name)
                 1 => (name == "List" || name == "Option") && nested
                 2 => name == "Result" && nested
                 _ => false
             }
         }
-        TupleType => args.all(fn(arg) { canonical(s, Some(arg), resources, false) })
-        OptionalType => canonical(s, foreign.first_type(s, node), resources, false)
+        TupleType =>
+            args.all(fn(arg) { canonical(s, Some(arg), resources, false, types) })
+        OptionalType => canonical(s, foreign.first_type(s, node), resources, false, types)
         _ => false
     }
 }
@@ -323,12 +343,12 @@ fn wrapped(
 
 /// Whether the runtime calls through a binding whose contract holds: every function returns in a
 /// way the boundary carries.
-fn readable_binding(s: Syntax, def: Foreign) -> Bool {
+fn readable_binding(s: Syntax, def: Foreign, types: BuiltinTypes) -> Bool {
     if def.members.any(fn(member) { member.kind != Fn }) {
         return false
     }
     let resources = resource_clauses(def)
-    def.members.all(fn(member) { crosses(s, member, resources) })
+    def.members.all(fn(member) { crosses(s, member, resources, types) })
         && foreign.header_word(def, "affinity").is_some()
         && foreign.header_word(def, "twin").is_some()
 }
@@ -347,7 +367,12 @@ fn resource_clauses(def: Foreign) -> List<foreign.Word> {
 }
 
 /// Whether every part of one binding function crosses and its result maps.
-fn crosses(s: Syntax, member: Member, resources: List<foreign.Word>) -> Bool {
+fn crosses(
+    s: Syntax,
+    member: Member,
+    resources: List<foreign.Word>,
+    types: BuiltinTypes,
+) -> Bool {
     if first_word(member, "symbol").is_none() {
         return false
     }
@@ -360,9 +385,9 @@ fn crosses(s: Syntax, member: Member, resources: List<foreign.Word>) -> Bool {
     for param in foreign.params(s, member.node) {
         let ty = foreign.param_type(s, param)
         let crosses = if callback.is_some() && foreign.param_name(s, param) == callback {
-            callback_crosses(s, ty)
+            callback_crosses(s, ty, types)
         } else {
-            scalar(s, ty) || ["Bytes", "String"].contains(bare_name(s, ty) ?? "")
+            scalar(s, ty, types) || ["Bytes", "String"].contains(bare_name(s, ty) ?? "")
                 || owned.contains(bare_name(s, ty) ?? "")
         }
         if !crosses {
@@ -376,7 +401,7 @@ fn crosses(s: Syntax, member: Member, resources: List<foreign.Word>) -> Bool {
             Some("nullable-handle") => true
         Some(_) => {
             match foreign.result_type(s, member.node) {
-                Some(ty) => scalar(s, Some(ty))
+                Some(ty) => scalar(s, Some(ty), types)
                 None => true
             }
         }
@@ -384,21 +409,21 @@ fn crosses(s: Syntax, member: Member, resources: List<foreign.Word>) -> Bool {
     }
 }
 
-fn scalar(s: Syntax, ty: NodeId?) -> Bool {
-    foreign.is_native_scalar(bare_name(s, ty) ?? "")
+fn scalar(s: Syntax, ty: NodeId?, types: BuiltinTypes) -> Bool {
+    foreign.is_native_scalar(types, bare_name(s, ty) ?? "")
 }
 
-fn callback_crosses(s: Syntax, ty: NodeId?) -> Bool {
+fn callback_crosses(s: Syntax, ty: NodeId?, types: BuiltinTypes) -> Bool {
     let node = match ty {
         Some(node) if view.kind(s, node) == FnType => node
         _ => return false
     }
     let (inputs, output) = foreign.fn_parts(s, node)
-    if !inputs.all(fn(input) { scalar(s, Some(input)) }) {
+    if !inputs.all(fn(input) { scalar(s, Some(input), types) }) {
         return false
     }
     match output {
-        Some(result) => is_unit(s, result) || scalar(s, Some(result))
+        Some(result) => is_unit(s, result) || scalar(s, Some(result), types)
         None => true
     }
 }

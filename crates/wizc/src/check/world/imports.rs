@@ -14,7 +14,7 @@ use crate::span::Span;
 use super::builtins::is_reserved_type_name;
 use super::materialize::record;
 use super::policy::DeclarationPolicy;
-use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
+use super::{InterfaceId, ModuleId, ModuleInfo, TypeDef, World, std_modules};
 
 /// Every module `import std.<module>` can name: the built-in ones, then the ones written in Wizzy by
 /// name, as a compiler that only lists the standard sources' directory also writes them.
@@ -214,7 +214,7 @@ impl World {
         name: &str,
     ) -> Result<Option<ModuleId>, M::Error> {
         meter.work(1)?;
-        for (index, info) in self.modules[..STD_MODULES].iter().enumerate() {
+        for (index, info) in self.modules[..std_modules()].iter().enumerate() {
             meter.work(1)?;
             if meter.text_eq(&info.name, name)? && !meter.text_eq(name, "std")? {
                 meter.work(1)?;
@@ -364,7 +364,7 @@ impl World {
                 } else {
                     report(format_args!(
                         "`std.{name}` does not exist: std has {}",
-                        StdModuleNames(&self.modules[1..STD_MODULES])
+                        StdModuleNames(&self.modules[1..std_modules()])
                     ))?;
                 }
                 Ok(None)

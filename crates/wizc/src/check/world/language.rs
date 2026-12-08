@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use wizir::language::{Function, defect};
-use wizir::prelude::{OPTION, STD_MODULE_NAMES};
+use wizir::prelude::OPTION;
 
 use crate::check::traits::{Trait, TraitSet};
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
@@ -216,13 +216,10 @@ impl Reader<'_> {
     fn nominal(&self, scope: Option<&str>, name: &str, args: Vec<Ty>) -> Ty {
         let module = match scope {
             None => ModuleId(0),
-            Some(scope) => STD_MODULE_NAMES
-                .iter()
-                .position(|known| *known == scope)
-                .map_or_else(
-                    || self.refuse(format_args!("`{scope}` is no standard module")),
-                    |index| ModuleId(index as u32),
-                ),
+            Some(scope) => wizir::language::std_module(scope).map_or_else(
+                || self.refuse(format_args!("`{scope}` is no standard module")),
+                |index| ModuleId(index as u32),
+            ),
         };
         let matches = |at: ModuleId, known: &str| at == module && known == name;
         if let Some(index) = self
@@ -295,9 +292,7 @@ fn typed_row(row: &'static wizir::language::Type) -> TypeRow {
     }
     sealed.affine = row.affine;
     let module = row.module.map_or(0, |name| {
-        STD_MODULE_NAMES
-            .iter()
-            .position(|known| *known == name)
+        wizir::language::std_module(name)
             .unwrap_or_else(|| defect(row.line, format_args!("`{name}` is no standard module")))
     });
     TypeRow {

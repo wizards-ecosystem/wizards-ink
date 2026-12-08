@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::ids::{BuiltinId, Close, EnumId, FnId, ItemId, ModuleId, StructId};
 use crate::language::Function;
-use crate::prelude::STD_MODULES;
+use crate::language::std_modules;
 use crate::span::Span;
 
 /// What a running program reads of the checked world: names, shapes and the prelude's own types.
@@ -179,7 +179,9 @@ impl Locations {
 
     /// A module's shown path and source; `None` for a standard module or one past the program's.
     pub fn module(&self, module: ModuleId) -> Option<(&str, &str)> {
-        let located = self.0.get((module.0 as usize).checked_sub(STD_MODULES)?)?;
+        let located = self
+            .0
+            .get((module.0 as usize).checked_sub(std_modules())?)?;
         Some((&located.path, &located.source))
     }
 

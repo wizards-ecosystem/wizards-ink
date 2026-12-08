@@ -1272,7 +1272,7 @@ pub(super) fn checked_module_id(
     index: usize,
 ) -> Result<ModuleId, CompilerError> {
     let index = index
-        .checked_add(crate::check::world::STD_MODULES)
+        .checked_add(crate::check::world::std_modules())
         .ok_or_else(|| budget.overflow_error())?;
     Ok(ModuleId(
         u32::try_from(index).map_err(|_| budget.overflow_error())?,

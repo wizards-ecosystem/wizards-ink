@@ -737,7 +737,7 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         let info = self.world.fn_info(callee);
         let Some((_, ast)) = (info.module.0 as usize)
-            .checked_sub(world::STD_MODULES)
+            .checked_sub(world::std_modules())
             .and_then(|index| self.modules.get(index))
         else {
             return Ok(false);

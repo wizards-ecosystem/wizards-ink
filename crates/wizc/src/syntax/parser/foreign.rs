@@ -15,9 +15,6 @@ pub(super) enum Boundary {
     Component,
 }
 
-/// The clauses of a binding function, which the contract requires one each of.
-pub(crate) const FN_CLAUSES: [&str; 4] = ["symbol", "returns", "callbacks", "reentrancy"];
-
 impl<M: Budget> Parser<'_, '_, M> {
     /// `binding name from "..."` or `component name from "..."`, the only places either word is spent.
     pub(super) fn foreign_head(&self, after_pub: usize) -> Result<Option<Boundary>, CompilerError> {
@@ -129,7 +126,11 @@ impl<M: Budget> Parser<'_, '_, M> {
         }
         let text = self.text_at(ahead)?;
         Ok(self.nth(ahead)? == T::Uses
-            || (self.nth(ahead)? == T::Ident && FN_CLAUSES.contains(&text)))
+            || (self.nth(ahead)? == T::Ident
+                && wizir::language::foreign()
+                    .function
+                    .iter()
+                    .any(|clause| clause == text)))
     }
 
     fn foreign_clause(&mut self, kind: NodeKind) -> Result<(), CompilerError> {

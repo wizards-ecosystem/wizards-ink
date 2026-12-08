@@ -9,7 +9,7 @@ use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::{EffectSet, FnEffects};
 use crate::check::types::ModuleId;
-use crate::check::world::{STD_MODULES, World};
+use crate::check::world::{World, std_modules};
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 use crate::foreign::evidence::{EvidenceClass, ForeignId};
 use crate::project::ModuleData;
@@ -336,7 +336,7 @@ fn binding_path<'module>(
 ) -> String {
     let module = &world.module(ModuleId(via.module)).name;
     let declared = (via.module as usize)
-        .checked_sub(STD_MODULES)
+        .checked_sub(std_modules())
         .and_then(ast)
         .and_then(|module| module.items.get(via.item as usize));
     match declared {

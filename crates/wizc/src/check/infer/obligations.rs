@@ -1579,7 +1579,7 @@ pub(super) fn widenable<'info>(
     world: &World,
     info: &'info crate::check::world::FnInfo,
 ) -> Option<&'info [String]> {
-    (info.module.0 as usize >= crate::check::world::STD_MODULES
+    (info.module.0 as usize >= crate::check::world::std_modules()
         && !world.is_standard_module(info.module))
     .then_some(info.generic_names.as_slice())
 }

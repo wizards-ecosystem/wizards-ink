@@ -23,7 +23,6 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{SyntaxTree, is_trivia};
 
-pub(crate) use foreign::FN_CLAUSES;
 use materialize::materialize_tree;
 
 /// Shared budget for nested constructs and left-associated expression chains.

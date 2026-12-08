@@ -102,7 +102,7 @@ pub fn run_main_on(
             driver,
             crate::interp::RunOutcome::failed(format!(
                 "error: `{}` has no `fn main()`",
-                units[checked.entry.0 as usize - crate::check::world::STD_MODULES].path
+                units[checked.entry.0 as usize - crate::check::world::std_modules()].path
             )),
         );
     }

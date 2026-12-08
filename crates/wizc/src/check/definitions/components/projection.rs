@@ -11,7 +11,7 @@ use crate::check::definitions::rebind::{
 };
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConformanceId, ConstId, EnumId, FnId, InterfaceId, StructId};
-use crate::check::world::{STD_MODULES, World};
+use crate::check::world::{World, std_modules};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_set, reserve_vec};
@@ -166,8 +166,8 @@ impl Projection {
             let module = bindings.module_binding(
                 budget,
                 &mut capacity.modules,
-                STD_MODULES + index,
-                STD_MODULES + index,
+                std_modules() + index,
+                std_modules() + index,
             )?;
             budget.work(1)?;
             module.identity = Some((
@@ -490,7 +490,7 @@ impl Projector<'_> {
     ) -> Result<Projected, CompilerError> {
         let budget = self.budget;
         let index = module
-            .checked_sub(STD_MODULES)
+            .checked_sub(std_modules())
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         budget.lookup(1)?;
         let module_coordinates = self
@@ -652,7 +652,7 @@ impl Binder<'_> {
             budget,
             &mut self.capacity.modules,
             module,
-            STD_MODULES + target_module,
+            std_modules() + target_module,
         )?;
         for existing in &module.spans {
             budget.work(1)?;
@@ -741,7 +741,7 @@ impl Binder<'_> {
             budget,
             &mut self.capacity.modules,
             module,
-            STD_MODULES + source,
+            std_modules() + source,
         )?;
         Ok((value, module))
     }
@@ -865,7 +865,7 @@ impl BindingCollector {
         pattern: bool,
     ) -> Result<(Arc<Identity>, Node), CompilerError> {
         let module = module
-            .checked_sub(STD_MODULES)
+            .checked_sub(std_modules())
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         budget.lookup(1)?;
         let coordinates = coordinates

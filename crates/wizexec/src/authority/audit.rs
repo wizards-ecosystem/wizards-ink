@@ -12,7 +12,7 @@ use crate::runtime::observations::{Observation, SourceSite, Task};
 use crate::runtime::{EffectEvent, NativeAnswer, NetOutcome, NetRequest, RuntimeDriver};
 use wizir::foreign::evidence::EvidenceClass;
 use wizir::ids::ModuleId;
-use wizir::prelude::STD_MODULES;
+use wizir::language::std_modules;
 
 use super::Launch;
 
@@ -238,7 +238,7 @@ impl AuditLog {
     }
 
     fn module(&self, id: Option<u32>) -> String {
-        id.and_then(|id| (id as usize).checked_sub(STD_MODULES))
+        id.and_then(|id| (id as usize).checked_sub(std_modules()))
             .and_then(|index| self.modules.get(index))
             .map_or_else(|| "std".to_string(), Clone::clone)
     }

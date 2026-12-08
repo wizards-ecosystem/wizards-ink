@@ -36,11 +36,11 @@ pub(super) use shapes::Reach;
 pub(super) use type_lowering::TypeLoweringScope;
 pub use wizir::builtin::{Builtin, CapOp};
 pub use wizir::ids::Close;
-pub use wizir::language::{AMBIENT, BuiltinBehavior, carriable_effects};
+pub use wizir::language::{AMBIENT, BuiltinBehavior, carriable_effects, std_modules};
 pub use wizir::prelude::{
     CHILD, CLOCK, COMMAND, CONSOLE, DELEGATED, DENIAL, DIR, ENFORCER, FILE, FS_KIND, HOST,
     IDENTITY, LISTENER, LIVENESS, METADATA, NET_ERROR, PIPE, PROCESS_ERROR, REVOKER, RUNNER,
-    SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STD_MODULE_NAMES, STD_MODULES, STDIO, VARS,
+    SECRET, SECRETS_SOURCE, SOCKET, SOURCE, STATUS, STDIO, VARS,
 };
 
 use std::collections::{HashMap, HashSet};

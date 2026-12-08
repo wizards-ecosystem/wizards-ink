@@ -1,12 +1,5 @@
 use crate::ids::{EnumId, StructId};
 
-/// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = STD_MODULE_NAMES.len();
-
-pub const STD_MODULE_NAMES: [&str; 11] = [
-    "std", "fs", "env", "io", "time", "random", "bytes", "num", "process", "secrets", "net",
-];
-
 pub const RANGE: StructId = StructId(0);
 pub const CAPS: StructId = StructId(1);
 pub const UTF8_ERROR: StructId = StructId(2);

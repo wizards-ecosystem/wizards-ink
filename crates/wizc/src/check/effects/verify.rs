@@ -55,7 +55,7 @@ pub(super) fn clauses(
             continue;
         }
         let wrapper = modules
-            .get((info.module.0 as usize).wrapping_sub(world::STD_MODULES))
+            .get((info.module.0 as usize).wrapping_sub(world::std_modules()))
             .is_some_and(|(_, ast)| ast.is_wrapper_expr(info.body));
         if wrapper {
             continue;
@@ -79,7 +79,7 @@ pub(super) fn clauses(
             discard_set(budget, actual)?;
             discard_set(budget, declared_set)
         })?;
-        let table = info.module.0 as usize - world::STD_MODULES;
+        let table = info.module.0 as usize - world::std_modules();
         storage[table].publish_optional_diagnostic(
             budget,
             &mut tables[table].diagnostics,
@@ -126,7 +126,7 @@ pub(super) fn ceilings(
             }
             let canonical = world.effects.canonical_in(budget, &missing)?;
             discard_set(budget, missing)?;
-            let table = info.module.0 as usize - world::STD_MODULES;
+            let table = info.module.0 as usize - world::std_modules();
             let prepared =
                 storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
             let diagnostic =
@@ -148,7 +148,7 @@ pub(super) fn reserved_primitives(
     let mut refusals: Vec<(ModuleId, Diagnostic)> = Vec::new();
     for (index, (_, ast)) in modules.iter().enumerate() {
         budget.work(1)?;
-        let id = ModuleId((index + world::STD_MODULES) as u32);
+        let id = ModuleId((index + world::std_modules()) as u32);
         let names = tables[index]
             .name_resolutions
             .iter()
@@ -180,7 +180,7 @@ pub(super) fn reserved_primitives(
         .sort_by_key(|(module, diagnostic)| (module.0, diagnostic.span.start, diagnostic.span.end));
     refusals.dedup_by_key(|(module, diagnostic)| (*module, diagnostic.span));
     for (at, diagnostic) in refusals {
-        let table = at.0 as usize - world::STD_MODULES;
+        let table = at.0 as usize - world::std_modules();
         let prepared = storage[table].prepare_diagnostic(budget, &mut tables[table].diagnostics)?;
         let message = format_text(budget, format_args!("{}", diagnostic.message))?;
         let diagnostic =

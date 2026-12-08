@@ -466,7 +466,7 @@ fn validate(
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    let end = world::STD_MODULES
+    let end = world::std_modules()
         .checked_add(modules.len())
         .ok_or_else(|| budget.overflow_error())?;
     if modules.len() != tables.len() || modules.len() != storage.len() || world.modules.len() != end
@@ -482,7 +482,7 @@ fn validate(
     {
         budget.work(1)?;
         let module = usize::try_from(module.0).map_err(|_| budget.overflow_error())?;
-        if !(world::STD_MODULES..end).contains(&module) {
+        if !(world::std_modules()..end).contains(&module) {
             return Err(budget.stop_error(CompilerError::Invalidated));
         }
     }
@@ -888,7 +888,7 @@ fn append_diagnostics(
     if let Err(error) = budget.work(2) {
         return diagnostics.finish_in(budget, Err(error));
     }
-    storage[module.0 as usize - world::STD_MODULES]
+    storage[module.0 as usize - world::std_modules()]
         .prepare_diagnostic_batch(
             budget,
             &mut tables_mut(tables, module).diagnostics,

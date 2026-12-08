@@ -92,7 +92,7 @@ pub fn outline(modules: &[ModuleData], root: &str) -> Result<String, CompilerErr
                 write_item(&mut text, item);
             }
         }
-        let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
+        let id = ModuleId(u32::try_from(index + world::std_modules()).expect("a module id"));
         write_bindings(&mut text, &world, id);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.append(&mut outlined);
@@ -113,7 +113,7 @@ pub fn signatures(modules: &[ModuleData]) -> Result<String, CompilerError> {
             continue;
         }
         line(&mut text, format_args!("module {}", module.name));
-        let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
+        let id = ModuleId(u32::try_from(index + world::std_modules()).expect("a module id"));
         write_signatures(&mut text, &world, id);
         let mut diagnostics = module.syntax_diagnostics();
         diagnostics.append(&mut found);
@@ -134,7 +134,7 @@ pub fn bodies(modules: &[ModuleData], entry: usize) -> Result<String, CompilerEr
             continue;
         }
         line(&mut text, format_args!("module {}", module.name));
-        let id = ModuleId(u32::try_from(index + world::STD_MODULES).expect("a module id"));
+        let id = ModuleId(u32::try_from(index + world::std_modules()).expect("a module id"));
         let ast = module.ast();
         let tables = checked.tables(id);
         let functions: Vec<&world::FnInfo> =

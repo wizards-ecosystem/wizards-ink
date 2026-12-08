@@ -43,7 +43,7 @@ impl<'modules> ProgramView<'modules> {
 
     pub(super) fn index_of_module(&self, id: crate::check::types::ModuleId) -> Option<usize> {
         (id.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
+            .checked_sub(crate::check::world::std_modules())
             .filter(|index| *index < self.modules.len())
     }
 

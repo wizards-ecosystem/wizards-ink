@@ -228,13 +228,16 @@ pub enum Trait {
     Copy
 }
 
-/// What the language source names before any module is read: the types every module names bare,
-/// each host module's types, and the standard effects.
+/// What the language source names before any module is read: the host modules in the order
+/// `std has ...` lists them, the types every module names bare, each host module's types, the
+/// standard effects, the built-in scalars and containers, and the foreign clauses' words.
 pub struct Names {
+    modules: List<String>
     owned: Set<String>
     hosts: Map<String, Set<String>>
     effects: List<String>
     built_in_types: BuiltinTypes
+    foreign: ForeignWords
 }
 
 /// The built-in scalars and containers the language source's rows name.
@@ -243,11 +246,21 @@ pub struct BuiltinTypes {
     scalars: Map<String, String>
     /// The trait each of a container's arguments must have, if any, by its name.
     containers: Map<String, List<Trait?>>
+    /// The class, `integer` or `float`, each scalar that crosses a native binding crosses as, by
+    /// every name it is written by.
+    foreign: Map<String, String>
 }
 
-/// The modules the host provides under `std`, in the order `std has ...` lists them.
-pub let host_modules =
-    ["fs", "env", "io", "time", "random", "bytes", "num", "process", "secrets", "net"]
+/// The closed vocabularies of a foreign declaration's clauses.
+pub struct ForeignWords {
+    header: List<String>
+    function: List<String>
+    abi: List<String>
+    trust: List<String>
+    affinity: List<String>
+    returns: List<String>
+    reentrancy: List<String>
+}
 
 pub let show = 1
 
@@ -332,7 +345,7 @@ pub fn no_generics() -> Generics {
     Generics(names: [], bounds: [], witnesses: [])
 }
 
-/// The world before any program module: `std` and the host modules; the language source adds the
+/// The world before any program module: `std`; the language source adds the host modules, the
 /// standard effect forest, the scalars and containers, and the compiler-owned and host types.
 pub fn new() -> World {
     var world = World(
@@ -354,13 +367,11 @@ pub fn new() -> World {
         built_in_types: BuiltinTypes(
             scalars: Map<String, String>(),
             containers: Map<String, List<Trait?>>(),
+            foreign: Map<String, String>(),
         ),
         lang: Lang(stride: None, restart: None, json: None),
         main: None,
     )
-    for module in host_modules {
-        world.modules.push(scope_named(module))
-    }
     world.hosts = world.modules.len()
     world
 }

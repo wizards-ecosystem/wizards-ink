@@ -189,7 +189,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
-        self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
+        self.units[module.0 as usize - crate::check::world::std_modules()].ast
     }
 
     fn at(&self, site: Site) -> At {
@@ -724,7 +724,7 @@ pub(super) fn source_locations(
 ) -> crate::interp::Locations {
     crate::interp::locations(
         units,
-        checked.entry.0 as usize - crate::check::world::STD_MODULES,
+        checked.entry.0 as usize - crate::check::world::std_modules(),
     )
 }
 
@@ -739,7 +739,7 @@ pub(super) fn component_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::Comp
             if let Some(declaration) = crate::foreign::declaration::read(def, unit.ast) {
                 sites.push(super::code::ComponentSite {
                     module: crate::check::types::ModuleId(
-                        (index + crate::check::world::STD_MODULES) as u32,
+                        (index + crate::check::world::std_modules()) as u32,
                     ),
                     item: item as u32,
                     declaration: std::sync::Arc::new(declaration),
@@ -761,7 +761,7 @@ pub(super) fn binding_sites(units: &[ModuleUnit<'_>]) -> Vec<super::code::Bindin
             if let Some(binding) = crate::foreign::binding::read(def, unit.ast) {
                 sites.push(super::code::BindingSite {
                     module: crate::check::types::ModuleId(
-                        (index + crate::check::world::STD_MODULES) as u32,
+                        (index + crate::check::world::std_modules()) as u32,
                     ),
                     item: item as u32,
                     binding: std::sync::Arc::new(binding),

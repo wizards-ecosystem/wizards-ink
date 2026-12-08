@@ -1,5 +1,17 @@
 # The facts that define the language, read by both compilers (ADR-0226).
 
+[modules]
+fs = {}
+env = {}
+io = {}
+time = {}
+random = {}
+bytes = {}
+num = {}
+process = {}
+secrets = {}
+net = {}
+
 [effects]
 ambient = { target = "none" }
 env = { target = "variables" }
@@ -14,21 +26,35 @@ random = { target = "none" }
 secrets = { target = "none" }
 time = { target = "none" }
 
+[foreign]
+header = ["abi", "trust", "affinity", "twin", "error", "resource"]
+function = ["symbol", "returns", "callbacks", "reentrancy"]
+abi = ["c"]
+trust = ["trusted-native", "opaque-native"]
+affinity = ["any", "loader"]
+returns = ["value", "status", "size-or-error", "handle", "nullable-handle"]
+reentrancy = ["none"]
+
 [[scalar]]
 name = "Int"
 spellings = ["Int64"]
+foreign = "integer"
 
 [[scalar]]
 name = "Float"
+foreign = "float"
 
 [[scalar]]
 name = "Int8"
+foreign = "integer"
 
 [[scalar]]
 name = "Int16"
+foreign = "integer"
 
 [[scalar]]
 name = "Int32"
+foreign = "integer"
 
 [[scalar]]
 name = "Int128"
@@ -36,27 +62,34 @@ name = "Int128"
 [[scalar]]
 name = "Uint8"
 spellings = ["Byte"]
+foreign = "integer"
 
 [[scalar]]
 name = "Uint16"
+foreign = "integer"
 
 [[scalar]]
 name = "Uint32"
+foreign = "integer"
 
 [[scalar]]
 name = "Uint64"
+foreign = "integer"
 
 [[scalar]]
 name = "Uint128"
 
 [[scalar]]
 name = "Float32"
+foreign = "float"
 
 [[scalar]]
 name = "Float64"
+foreign = "float"
 
 [[scalar]]
 name = "Bool"
+foreign = "integer"
 
 [[scalar]]
 name = "String"

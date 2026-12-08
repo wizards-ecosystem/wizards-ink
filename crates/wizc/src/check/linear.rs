@@ -493,7 +493,7 @@ fn required_table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Res
     budget.work(1)?;
     let id = usize::try_from(id.0).map_err(|_| budget.overflow_error())?;
     let index = id
-        .checked_sub(crate::check::world::STD_MODULES)
+        .checked_sub(crate::check::world::std_modules())
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     if index >= tables {
         return Err(budget.stop_error(CompilerError::Invalidated));

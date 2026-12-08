@@ -7,7 +7,7 @@ use std::sync::{Arc, Weak};
 
 use crate::ast::{ExprId, PatId};
 use crate::check::transaction::retire::{self, Retirement};
-use crate::check::world::{STD_MODULES, World};
+use crate::check::world::{World, std_modules};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -453,7 +453,7 @@ impl Coordinates {
             budget.work(1)?;
             modules.push(ModuleCoordinates::new(
                 budget,
-                &keys.modules[STD_MODULES + index],
+                &keys.modules[std_modules() + index],
                 source.text.len(),
             )?);
         }
@@ -469,13 +469,13 @@ impl Coordinates {
     ) -> Result<(), CompilerError> {
         let generated = |module: crate::check::types::ModuleId, expr| {
             (module.0 as usize)
-                .checked_sub(STD_MODULES)
+                .checked_sub(std_modules())
                 .and_then(|index| sources.get(index))
                 .is_some_and(|source| source.ast.is_generated_expr(expr))
         };
         let mut add = |module: crate::check::types::ModuleId, key, span| {
             budget.work(1)?;
-            if let Some(index) = (module.0 as usize).checked_sub(STD_MODULES) {
+            if let Some(index) = (module.0 as usize).checked_sub(std_modules()) {
                 budget.lookup(1)?;
                 modules[index].add_owner(budget, key, span)?;
             }

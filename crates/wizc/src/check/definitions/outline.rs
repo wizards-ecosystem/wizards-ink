@@ -1311,7 +1311,7 @@ fn source_of<'sources, 'text>(
     module: crate::check::types::ModuleId,
 ) -> Result<&'sources SourceModule<'text>, CompilerError> {
     let index = (module.0 as usize)
-        .checked_sub(crate::check::world::STD_MODULES)
+        .checked_sub(crate::check::world::std_modules())
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     budget.lookup(1)?;
     sources

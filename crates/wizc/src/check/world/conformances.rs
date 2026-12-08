@@ -20,10 +20,10 @@ use crate::diagnostics::Diagnostic;
 use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
 
-use super::STD_MODULES;
 use super::materialize;
 use super::overlap::overlaps_with;
 use super::policy::{DeclarationPolicy, with_diagnostic_batch};
+use super::std_modules;
 use super::{
     FnInfo, ParamSig, TypeDef, World, prepare_bounds_drop, prepare_texts_drop, prepare_ty_drop,
     prepare_ty_vector_drop,
@@ -327,7 +327,7 @@ impl World {
 
     /// Whether the program itself declared this module, rather than the standard library or the prelude.
     pub(in crate::check) fn declared_by_program(&self, module: ModuleId) -> bool {
-        module.0 as usize >= STD_MODULES && !self.is_prelude(module)
+        module.0 as usize >= std_modules() && !self.is_prelude(module)
     }
 
     /// Whether `module` is declared by the same package as `conforming`: a conformance belongs to the package that owns its type or interface ([ADR-0133]).

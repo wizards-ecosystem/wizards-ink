@@ -4,11 +4,13 @@ use std::fmt;
 use std::sync::OnceLock;
 
 use crate::builtin::{Builtin, implementation};
-use crate::prelude::STD_MODULE_NAMES;
 use crate::toml::{EntryLine, Line, Syntax, Value, read_line};
 
 pub const PATH: &str = "crates/wizir/src/language.toml";
 const SOURCE: &str = include_str!("language.toml");
+
+/// The root of the standard modules, which an import names before a host module.
+pub const STD: &str = "std";
 
 /// The effect of reaching the host without a capability.
 pub const AMBIENT: &str = "ambient";
@@ -94,12 +96,40 @@ pub struct Type {
     pub docs: Cow<'static, str>,
 }
 
-/// A built-in scalar type: its name, and the other names it is written by (`Int64` is `Int`).
+/// A built-in scalar type: its name, the other names it is written by (`Int64` is `Int`), and the
+/// class it crosses a native binding as, if it crosses one.
 #[derive(Debug)]
 pub struct Scalar {
     pub name: Cow<'static, str>,
     pub line: u32,
     pub spellings: Vec<Cow<'static, str>>,
+    pub foreign: Option<ForeignClass>,
+}
+
+/// How a scalar crosses a native binding.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ForeignClass {
+    Integer,
+    Float,
+}
+
+keyed!(ForeignClass, formatter {
+    Integer = "integer",
+    Float = "float",
+});
+
+/// The closed vocabularies of a foreign declaration's clauses.
+#[derive(Debug)]
+pub struct Foreign {
+    /// The clauses a binding's header takes.
+    pub header: Vec<Cow<'static, str>>,
+    /// The clauses a binding function takes, one each.
+    pub function: Vec<Cow<'static, str>>,
+    pub abi: Vec<Cow<'static, str>>,
+    pub trust: Vec<Cow<'static, str>>,
+    pub affinity: Vec<Cow<'static, str>>,
+    pub returns: Vec<Cow<'static, str>>,
+    pub reentrancy: Vec<Cow<'static, str>>,
 }
 
 /// A built-in container type: its name, and its type parameters as written, each with the bounds
@@ -189,7 +219,9 @@ fn is_word(text: &str) -> bool {
 }
 
 struct Table {
+    modules: Vec<&'static str>,
     effects: Vec<Effect>,
+    foreign: Foreign,
     scalars: Vec<Scalar>,
     containers: Vec<Container>,
     functions: Vec<Function>,
@@ -200,6 +232,29 @@ struct Table {
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(read_table)
+}
+
+/// The standard library's host modules, in the order `std` lists them.
+pub fn host_modules() -> &'static [&'static str] {
+    &table().modules
+}
+
+/// How many modules precede a program's own: `std`, then each host module.
+pub fn std_modules() -> usize {
+    1 + host_modules().len()
+}
+
+/// A standard module's place among the modules: `std` first, then each host module in order.
+pub fn std_module(name: &str) -> Option<usize> {
+    if name == STD {
+        return Some(0);
+    }
+    Some(1 + host_modules().iter().position(|known| *known == name)?)
+}
+
+/// The closed vocabularies of a foreign declaration's clauses.
+pub fn foreign() -> &'static Foreign {
+    &table().foreign
 }
 
 /// The standard effect forest, in the order of the embedded source, which is the order a world declares them in.
@@ -341,20 +396,115 @@ keyed!(Key, formatter {
 
 /// The table or row being read.
 enum Open {
+    Modules,
     Effects,
+    Foreign(WrittenForeign),
     Scalar(Named),
     Container(Named),
     Function(Written),
     Type(WrittenType),
 }
 
+/// What the rows read so far hold, which later rows name.
+#[derive(Default)]
+struct Read {
+    tables: Vec<&'static str>,
+    modules: Vec<&'static str>,
+    effects: Vec<Effect>,
+    foreign: Option<Foreign>,
+    scalars: Vec<Scalar>,
+    containers: Vec<Container>,
+    functions: Vec<Function>,
+    types: Vec<Type>,
+}
+
+impl Read {
+    /// A table written once, by its header.
+    fn once(&mut self, number: u32, name: &'static str) {
+        if self.tables.contains(&name) {
+            defect(number, format_args!("`{name}` is written twice"));
+        }
+        self.tables.push(name);
+    }
+
+    fn close(&mut self, row: Open) {
+        match row {
+            Open::Modules | Open::Effects => {}
+            Open::Foreign(row) => self.foreign = Some(row.finish()),
+            Open::Scalar(row) => {
+                let row = row.finish(false);
+                for (at, written) in row.list.iter().enumerate() {
+                    if *written == row.name || row.list[..at].contains(written) {
+                        defect(
+                            row.line,
+                            format_args!("`{written}` names one built-in type"),
+                        );
+                    }
+                }
+                for written in [&row.name].into_iter().chain(&row.list) {
+                    self.written_once(row.line, written);
+                }
+                self.scalars.push(Scalar {
+                    name: row.name,
+                    line: row.line,
+                    spellings: row.list,
+                    foreign: row.foreign,
+                });
+            }
+            Open::Container(row) => {
+                let row = row.finish(true);
+                self.written_once(row.line, &row.name);
+                self.containers.push(Container {
+                    name: row.name,
+                    line: row.line,
+                    params: row.list,
+                });
+            }
+            Open::Function(row) => self.functions.push(row.finish()),
+            Open::Type(row) => self.types.push(row.finish()),
+        }
+    }
+
+    fn written_once(&self, line: u32, name: &str) {
+        let mut known = self
+            .scalars
+            .iter()
+            .flat_map(|scalar| [&scalar.name].into_iter().chain(&scalar.spellings))
+            .chain(self.containers.iter().map(|container| &container.name));
+        if known.any(|known| known == name) {
+            defect(line, format_args!("`{name}` names one built-in type"));
+        }
+    }
+
+    /// A `[modules]` entry: a host module's name as its key, and an inline table of its facts,
+    /// which holds none yet.
+    fn module(&mut self, number: u32, entry: EntryLine<'static>) {
+        let name = static_key(number, entry.key.clone());
+        if name == STD || self.modules.contains(&name) {
+            defect(number, format_args!("`{name}` is written twice"));
+        }
+        match read(entry.value()).value {
+            Value::Inline(facts) => {
+                if let Some(fact) = facts.first() {
+                    defect(number, format_args!("a module has no `{}`", fact.key));
+                }
+            }
+            _ => defect(number, format_args!("`{name}` is an inline table")),
+        }
+        self.modules.push(name);
+    }
+}
+
+/// A key the toolchain's own text writes without escapes, so it borrows that text.
+fn static_key(number: u32, key: Cow<'static, str>) -> &'static str {
+    match key {
+        Cow::Borrowed(key) => key,
+        Cow::Owned(key) => defect(number, format_args!("`{key}` is written without escapes")),
+    }
+}
+
 fn read_table() -> Table {
-    let mut effects: Vec<Effect> = Vec::new();
-    let mut effects_read = false;
-    let mut scalars = Vec::new();
-    let mut containers = Vec::new();
-    let mut functions = Vec::new();
-    let mut types = Vec::new();
+    let mut read_so_far = Read::default();
     let mut open: Option<Open> = None;
     for (offset, raw) in SOURCE.split('\n').enumerate() {
         let number = u32::try_from(offset + 1).unwrap_or(u32::MAX);
@@ -365,47 +515,59 @@ fn read_table() -> Table {
             } => {
                 read(rest);
                 let next = match (array, &*name) {
-                    (false, "effects") if !effects_read => {
-                        effects_read = true;
+                    (false, "modules") => {
+                        read_so_far.once(number, "modules");
+                        Open::Modules
+                    }
+                    (false, "effects") => {
+                        read_so_far.once(number, "effects");
                         Open::Effects
                     }
-                    (true, "scalar") => Open::Scalar(Named::new(number, NamedKey::Spellings)),
-                    (true, "container") => Open::Container(Named::new(number, NamedKey::Params)),
+                    (false, "foreign") => {
+                        read_so_far.once(number, "foreign");
+                        Open::Foreign(WrittenForeign::new(number))
+                    }
+                    (true, "scalar") => Open::Scalar(Named::new(number, &SCALAR_KEYS)),
+                    (true, "container") => Open::Container(Named::new(number, &CONTAINER_KEYS)),
                     (true, "function") => Open::Function(Written::new(number)),
                     (true, "type") => Open::Type(WrittenType::new(number)),
-                    (false, "effects") => {
-                        defect(number, format_args!("`effects` is written twice"))
-                    }
                     _ => defect(number, format_args!("`{name}` is no table of the language")),
                 };
                 if let Some(row) = open.replace(next) {
-                    close(
-                        row,
-                        &mut scalars,
-                        &mut containers,
-                        &mut functions,
-                        &mut types,
-                    );
+                    read_so_far.close(row);
                 }
             }
             Line::Entry(entry) => match open.as_mut() {
-                Some(Open::Effects) => effects.push(standard_effect(number, entry, &effects)),
+                Some(Open::Modules) => read_so_far.module(number, entry),
+                Some(Open::Effects) => {
+                    let effect = standard_effect(number, entry, &read_so_far.effects);
+                    read_so_far.effects.push(effect);
+                }
+                Some(Open::Foreign(row)) => row.entry(number, entry),
                 Some(Open::Scalar(row) | Open::Container(row)) => row.entry(number, entry),
-                Some(Open::Function(row)) => row.entry(number, entry, &effects),
-                Some(Open::Type(row)) => row.entry(number, entry),
+                Some(Open::Function(row)) => {
+                    row.entry(number, entry, &read_so_far.effects, &read_so_far.modules);
+                }
+                Some(Open::Type(row)) => row.entry(number, entry, &read_so_far.modules),
                 None => defect(number, format_args!("`{}` is outside a table", entry.key)),
             },
         }
     }
     if let Some(row) = open {
-        close(
-            row,
-            &mut scalars,
-            &mut containers,
-            &mut functions,
-            &mut types,
-        );
+        read_so_far.close(row);
     }
+    let Read {
+        modules,
+        effects,
+        foreign,
+        scalars,
+        containers,
+        functions,
+        types,
+        ..
+    } = read_so_far;
+    let foreign =
+        foreign.unwrap_or_else(|| defect(1, format_args!("the language needs `foreign`")));
     let mut carriable: Vec<&'static str> = Vec::with_capacity(effects.len());
     for function in &functions {
         for &effect in &function.effects {
@@ -415,7 +577,9 @@ fn read_table() -> Table {
         }
     }
     Table {
+        modules,
         effects,
+        foreign,
         scalars,
         containers,
         functions,
@@ -424,124 +588,179 @@ fn read_table() -> Table {
     }
 }
 
-fn close(
-    row: Open,
-    scalars: &mut Vec<Scalar>,
-    containers: &mut Vec<Container>,
-    functions: &mut Vec<Function>,
-    types: &mut Vec<Type>,
-) {
-    match row {
-        Open::Effects => {}
-        Open::Scalar(row) => {
-            let (name, line, spellings) = row.finish(false);
-            for (at, written) in spellings.iter().enumerate() {
-                if *written == name || spellings[..at].contains(written) {
-                    defect(line, format_args!("`{written}` names one built-in type"));
-                }
-            }
-            for written in [&name].into_iter().chain(&spellings) {
-                written_once(line, written, scalars, containers);
-            }
-            scalars.push(Scalar {
-                name,
-                line,
-                spellings,
-            });
-        }
-        Open::Container(row) => {
-            let (name, line, params) = row.finish(true);
-            written_once(line, &name, scalars, containers);
-            containers.push(Container { name, line, params });
-        }
-        Open::Function(row) => functions.push(row.finish()),
-        Open::Type(row) => types.push(row.finish()),
-    }
-}
-
-fn written_once(line: u32, name: &str, scalars: &[Scalar], containers: &[Container]) {
-    let mut known = scalars
-        .iter()
-        .flat_map(|scalar| [&scalar.name].into_iter().chain(&scalar.spellings))
-        .chain(containers.iter().map(|container| &container.name));
-    if known.any(|known| known == name) {
-        defect(line, format_args!("`{name}` names one built-in type"));
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NamedKey {
     Name,
     Spellings,
     Params,
+    Foreign,
 }
 
 keyed!(NamedKey, formatter {
     Name = "name",
     Spellings = "spellings",
     Params = "params",
+    Foreign = "foreign",
 });
 
-/// A `[[scalar]]` or `[[container]]` row being read: a name and one list.
+const SCALAR_KEYS: [NamedKey; 3] = [NamedKey::Name, NamedKey::Spellings, NamedKey::Foreign];
+const CONTAINER_KEYS: [NamedKey; 2] = [NamedKey::Name, NamedKey::Params];
+
+/// A `[[scalar]]` or `[[container]]` row being read: a name, one list, and a scalar's foreign class.
 struct Named {
     line: u32,
-    list_key: NamedKey,
+    keys: &'static [NamedKey],
     seen: Vec<NamedKey>,
     name: Option<Cow<'static, str>>,
     list: Vec<Cow<'static, str>>,
+    foreign: Option<ForeignClass>,
+}
+
+struct NamedRow {
+    name: Cow<'static, str>,
+    line: u32,
+    list: Vec<Cow<'static, str>>,
+    foreign: Option<ForeignClass>,
 }
 
 impl Named {
-    fn new(line: u32, list_key: NamedKey) -> Self {
+    fn new(line: u32, keys: &'static [NamedKey]) -> Self {
         Self {
             line,
-            list_key,
+            keys,
             seen: Vec::new(),
             name: None,
             list: Vec::new(),
+            foreign: None,
         }
     }
 
     fn entry(&mut self, number: u32, entry: EntryLine<'static>) {
         let key = NamedKey::keyed(&[&*entry.key])
-            .filter(|key| *key == NamedKey::Name || *key == self.list_key)
+            .filter(|key| self.keys.contains(key))
             .unwrap_or_else(|| defect(number, format_args!("this row has no `{}`", entry.key)));
         if self.seen.contains(&key) {
             defect(number, format_args!("`{key}` is written twice"));
         }
         self.seen.push(key);
-        if key == NamedKey::Name {
-            self.name = Some(read(entry.string()));
-        } else {
-            self.list = strings(entry);
+        match key {
+            NamedKey::Name => self.name = Some(read(entry.string())),
+            NamedKey::Spellings | NamedKey::Params => self.list = strings(entry),
+            NamedKey::Foreign => {
+                let word = read(entry.string());
+                self.foreign = Some(ForeignClass::keyed(&[&*word]).unwrap_or_else(|| {
+                    defect(number, format_args!("`{word}` is no foreign class"))
+                }));
+            }
         }
     }
 
-    fn finish(self, list_needed: bool) -> (Cow<'static, str>, u32, Vec<Cow<'static, str>>) {
+    fn finish(self, list_needed: bool) -> NamedRow {
         let line = self.line;
         let name = self
             .name
             .unwrap_or_else(|| defect(line, format_args!("this row needs `name`")));
         if list_needed && self.list.is_empty() {
-            refused(
-                line,
-                &name,
-                format_args!("a container takes `{}`", self.list_key),
-            );
+            refused(line, &name, format_args!("a container takes `params`"));
         }
-        (name, line, self.list)
+        NamedRow {
+            name,
+            line,
+            list: self.list,
+            foreign: self.foreign,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ForeignKey {
+    Header,
+    Function,
+    Abi,
+    Trust,
+    Affinity,
+    Returns,
+    Reentrancy,
+}
+
+keyed!(ForeignKey, formatter {
+    Header = "header",
+    Function = "function",
+    Abi = "abi",
+    Trust = "trust",
+    Affinity = "affinity",
+    Returns = "returns",
+    Reentrancy = "reentrancy",
+});
+
+impl ForeignKey {
+    const ALL: [Self; 7] = [
+        Self::Header,
+        Self::Function,
+        Self::Abi,
+        Self::Trust,
+        Self::Affinity,
+        Self::Returns,
+        Self::Reentrancy,
+    ];
+}
+
+/// The `[foreign]` table being read: one list of words per vocabulary.
+struct WrittenForeign {
+    line: u32,
+    words: Vec<(ForeignKey, Vec<Cow<'static, str>>)>,
+}
+
+impl WrittenForeign {
+    fn new(line: u32) -> Self {
+        Self {
+            line,
+            words: Vec::new(),
+        }
+    }
+
+    fn entry(&mut self, number: u32, entry: EntryLine<'static>) {
+        let key = ForeignKey::keyed(&[&*entry.key])
+            .unwrap_or_else(|| defect(number, format_args!("`foreign` has no `{}`", entry.key)));
+        if self.words.iter().any(|(known, _)| *known == key) {
+            defect(number, format_args!("`{key}` is written twice"));
+        }
+        let words = strings(entry);
+        for (at, word) in words.iter().enumerate() {
+            if words[..at].contains(word) {
+                defect(number, format_args!("`{word}` is written twice"));
+            }
+        }
+        self.words.push((key, words));
+    }
+
+    fn finish(mut self) -> Foreign {
+        let line = self.line;
+        let mut take = |wanted: ForeignKey| {
+            let at = self
+                .words
+                .iter()
+                .position(|(key, _)| *key == wanted)
+                .unwrap_or_else(|| defect(line, format_args!("`foreign` needs `{wanted}`")));
+            self.words.swap_remove(at).1
+        };
+        let [header, function, abi, trust, affinity, returns, reentrancy] =
+            ForeignKey::ALL.map(&mut take);
+        Foreign {
+            header,
+            function,
+            abi,
+            trust,
+            affinity,
+            returns,
+            reentrancy,
+        }
     }
 }
 
 /// An `[effects]` entry: the effect's dotted path as its key, and an inline table of its facts.
 fn standard_effect(number: u32, entry: EntryLine<'static>, read_so_far: &[Effect]) -> Effect {
-    let path = match entry.key {
-        Cow::Borrowed(path) => path,
-        Cow::Owned(_) => defect(
-            number,
-            format_args!("an effect path is written without escapes"),
-        ),
-    };
+    let path = static_key(number, entry.key.clone());
     if read_so_far.iter().any(|known| known.path == path) {
         defect(number, format_args!("`{path}` is written twice"));
     }
@@ -610,7 +829,7 @@ impl WrittenType {
         }
     }
 
-    fn entry(&mut self, number: u32, entry: EntryLine<'static>) {
+    fn entry(&mut self, number: u32, entry: EntryLine<'static>, modules: &[&'static str]) {
         let key = TypeKey::keyed(&[&*entry.key])
             .unwrap_or_else(|| defect(number, format_args!("a type has no `{}`", entry.key)));
         if self.seen.contains(&key) {
@@ -618,7 +837,9 @@ impl WrittenType {
         }
         self.seen.push(key);
         match key {
-            TypeKey::Module => self.module = Some(standard_module(number, &read(entry.string()))),
+            TypeKey::Module => {
+                self.module = Some(standard_module(number, &read(entry.string()), modules));
+            }
             TypeKey::Declaration => self.declaration = Some(read(entry.string())),
             TypeKey::Keeps => self.keeps = strings(entry),
             TypeKey::Affine => self.affine = read(entry.boolean()),
@@ -645,12 +866,12 @@ impl WrittenType {
     }
 }
 
-fn standard_module(line: u32, name: &str) -> &'static str {
-    STD_MODULE_NAMES
+fn standard_module(line: u32, name: &str, modules: &[&'static str]) -> &'static str {
+    modules
         .iter()
         .copied()
         .find(|known| *known == name)
-        .unwrap_or_else(|| defect(line, format_args!("`{name}` is no standard module")))
+        .unwrap_or_else(|| defect(line, format_args!("`{name}` is no host module")))
 }
 
 #[derive(Default)]
@@ -685,7 +906,13 @@ impl Written {
         }
     }
 
-    fn entry(&mut self, number: u32, entry: EntryLine<'static>, effects: &[Effect]) {
+    fn entry(
+        &mut self,
+        number: u32,
+        entry: EntryLine<'static>,
+        effects: &[Effect],
+        modules: &[&'static str],
+    ) {
         let key = Key::keyed(&[&*entry.key])
             .unwrap_or_else(|| defect(number, format_args!("a function has no `{}`", entry.key)));
         if self.seen.contains(&key) {
@@ -694,7 +921,9 @@ impl Written {
         self.seen.push(key);
         match key {
             Key::Name => self.name = Some(read(entry.string())),
-            Key::Module => self.module = Some(standard_module(number, &read(entry.string()))),
+            Key::Module => {
+                self.module = Some(standard_module(number, &read(entry.string()), modules));
+            }
             Key::Generics => self.generics = strings(entry),
             Key::Params => self.params = strings(entry),
             Key::Result => self.result = Some(read(entry.string())),
