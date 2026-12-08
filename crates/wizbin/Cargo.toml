@@ -1,0 +1,27 @@
+[package]
+name = "wizbin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "The start of every Wizzy executable: its embedded image verified and its main run on the wizexec runtime"
+readme = "README.md"
+keywords = ["wizzy", "runtime", "native"]
+categories = ["compilers"]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wizexec.workspace = true
+wizir.workspace = true
+
+[dev-dependencies]
+wizc.workspace = true
+wizgen.workspace = true

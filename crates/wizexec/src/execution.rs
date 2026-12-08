@@ -10,6 +10,9 @@ use std::fmt;
 use wizir::ids::ModuleId;
 use wizir::span::Span;
 
+/// Reductions per scheduler turn, counted at call entries and back-edges: code between is finite.
+pub const FUEL: u32 = 4000;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionOptions {
     pub max_call_depth: u32,

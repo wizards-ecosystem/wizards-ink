@@ -39,7 +39,7 @@ pub(super) fn run(
         Err(error) => return fail(Format::Human, error),
     };
     // Every run has a seed ([ADR-0030]).
-    let seed = seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
+    let seed = seed.unwrap_or_else(wizc::runtime::fresh_seed);
     let session = match open_clean_session(file, Format::Human, offline) {
         Ok((session, _)) => session,
         Err(code) => return code,

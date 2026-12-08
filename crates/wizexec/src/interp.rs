@@ -2,6 +2,7 @@ pub mod builtins;
 mod failure;
 pub mod heap;
 mod key;
+pub mod report;
 pub mod value;
 
 use std::fmt;

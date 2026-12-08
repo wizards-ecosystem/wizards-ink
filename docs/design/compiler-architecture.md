@@ -42,7 +42,8 @@ verified without the compiler. The runtime the engines share (values, the heap, 
 the host drivers, launch data and its audit, native libraries, and the state and helpers native code
 runs on) is `crates/wizexec`, which depends on `wizir` and the host crates, and serializes only under
 its optional `serde` feature. The Cranelift lowering is `crates/wizgen`, which depends on `wizir`,
-`wizexec` and Cranelift; the compiled program it returns owns its code. This page says
+`wizexec` and Cranelift; the compiled program it returns owns its code. The start of every
+executable is `crates/wizbin`, on `wizir` and `wizexec` alone. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
 today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
 and a WebAssembly input to WIR-L is [designed and not built](#wasm-components-run-wasm-is-not-emitted).
@@ -166,6 +167,13 @@ symbols, so its crate also links into test binaries. The data symbols are global
   with those entries.
 - `wizzy_image`: the length, then the program's WIR-M image as `wizir::image::encode` writes it.
 - `wizzy_launch`: the length, then the launch record's bytes as given.
+
+The runtime archive is `crates/wizbin`, a static library over `wizir` and `wizexec` alone.
+`wizbin_main` decodes the image through the verifier, reads the launch
+and execution profile from `wizzy_launch` (`LaunchRecord::encode`'s bytes) and nothing from the
+image, and runs `main`'s body from its first instruction through the call trampoline on the host
+driver, rendering a trap as the VM does; an operation compiled code hands to the VM ends the run
+with a failure that says so.
 
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines

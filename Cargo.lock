@@ -1733,6 +1733,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wizbin"
+version = "0.3.0"
+dependencies = [
+ "wizc",
+ "wizexec",
+ "wizgen",
+ "wizir",
+]
+
+[[package]]
 name = "wizc"
 version = "0.3.0"
 dependencies = [

@@ -46,9 +46,8 @@ use crate::vm::coverage::{Outcome, Phase};
 
 use tasks::{Scope, Task};
 use unwind::{Cleanup, CleanupAfter, Unwind};
+use wizexec::execution::FUEL;
 
-/// Reductions per scheduler turn, counted at call entries and back-edges: code between is finite.
-const FUEL: u32 = 4000;
 const DEFERRED_DROP_BUDGET: usize = 256;
 
 type Trap<T> = Result<T, Box<Panic>>;

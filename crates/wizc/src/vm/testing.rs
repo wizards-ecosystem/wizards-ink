@@ -178,7 +178,7 @@ fn test_run(
 ) -> TestRun {
     let failure = failure_detail
         .as_ref()
-        .map(|failure| crate::interp::render_with(failure, locations));
+        .map(|failure| wizexec::interp::report::render_with(failure, locations));
     TestRun {
         name,
         output: String::from_utf8_lossy(captured).into_owned(),

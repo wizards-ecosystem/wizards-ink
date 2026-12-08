@@ -422,6 +422,28 @@ impl CompiledProgram {
         })
     }
 
+    /// The entries and facts this program was built from: what an executable's entry table carries.
+    pub fn table(&self) -> (Vec<Option<NativeFn>>, CompiledParts) {
+        let entries = self
+            .bodies
+            .iter()
+            .map(|body| body.as_ref().map(|body| body.entry))
+            .collect();
+        let parts = CompiledParts {
+            bodies: self
+                .bodies
+                .iter()
+                .map(|body| body.as_ref().map(|body| body.facts.clone()))
+                .collect(),
+            hot_loop_complete: self.hot_loop_complete.clone(),
+            direct_bodies: self.direct_bodies.clone(),
+            closure_plans: Rc::clone(&self.closure_plans),
+            machine_stride: self.machine_stride,
+            stack_reserve: self.stack_reserve,
+        };
+        (entries, parts)
+    }
+
     pub fn belongs_to(&self, program: &Program) -> bool {
         Arc::ptr_eq(&self.program_identity, &program.identity)
     }

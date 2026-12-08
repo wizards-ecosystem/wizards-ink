@@ -29,6 +29,7 @@ pub use testing::{
 
 use crate::authority::CheckedLaunch;
 use std::io::Write;
+use wizexec::interp::report::{entry_args, finished, main_outcome};
 
 use crate::check::Checked;
 use crate::interp::ModuleUnit;
@@ -94,13 +95,13 @@ pub fn run_main_on(
     #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
 ) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
-        return crate::interp::finished(
+        return finished(
             driver,
             crate::interp::RunOutcome::failed(format!("error: {error}")),
         );
     }
     if checked.main_entry().is_none() {
-        return crate::interp::finished(
+        return finished(
             driver,
             crate::interp::RunOutcome::failed(format!(
                 "error: `{}` has no `fn main()`",
@@ -120,7 +121,7 @@ pub fn run_main_on(
                 &compiled
             }
             Err(error) => {
-                return crate::interp::finished(
+                return finished(
                     driver,
                     crate::interp::RunOutcome::failed(format!("error: {error}")),
                 );
@@ -128,7 +129,7 @@ pub fn run_main_on(
         },
     };
     if !belongs_to(program, checked) {
-        return crate::interp::finished(
+        return finished(
             driver,
             crate::interp::RunOutcome::failed(format!(
                 "error: {}",
@@ -165,7 +166,7 @@ pub fn run_compiled_main(
     profile: crate::execution::ExecutionProfile,
 ) -> crate::interp::RunOutcome {
     if program.main.is_none() {
-        return crate::interp::finished(
+        return finished(
             driver,
             crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
@@ -184,7 +185,7 @@ pub fn run_compiled_main_within(
 ) -> (crate::interp::RunOutcome, bool) {
     if program.main.is_none() {
         return (
-            crate::interp::finished(
+            finished(
                 driver,
                 crate::interp::RunOutcome::failed(
                     "error: the program has no `fn main()`".to_string(),
@@ -206,7 +207,7 @@ pub fn run_compiled_main_native(
     profile: crate::execution::ExecutionProfile,
 ) -> crate::interp::RunOutcome {
     if program.main.is_none() {
-        return crate::interp::finished(
+        return finished(
             driver,
             crate::interp::RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
@@ -251,13 +252,13 @@ fn launch_main(
         #[cfg(not(target_family = "wasm"))]
         vm.link(launch)
             .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
-        let args = crate::interp::entry_args(program.world.caps, main, launch);
+        let args = entry_args(program.world.caps, main, launch);
         let result = vm.call_named_fn_with(main.function, args);
         Ok((result, vm.matrix_refusal().is_some()))
     });
     match prepared {
         Ok(Ok((result, exhausted))) => (
-            crate::interp::main_outcome(
+            main_outcome(
                 result,
                 &program.world,
                 &program.locations,
@@ -267,7 +268,7 @@ fn launch_main(
             exhausted,
         ),
         Ok(Err(refusal)) => (
-            crate::interp::finished(driver, crate::interp::RunOutcome::failed(refusal)),
+            finished(driver, crate::interp::RunOutcome::failed(refusal)),
             false,
         ),
         Err(error) => {
@@ -277,7 +278,7 @@ fn launch_main(
                 }
                 error => crate::interp::RunOutcome::failed(format!("error: {error}")),
             };
-            (crate::interp::finished(driver, outcome), false)
+            (finished(driver, outcome), false)
         }
     }
 }

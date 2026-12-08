@@ -1243,14 +1243,6 @@ struct Place {
     site: Site,
 }
 
-/// A seed nobody chose, reported when a program fails ([ADR-0030]).
-pub fn fresh_seed() -> u64 {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0x9E37_79B9_7F4A_7C15, |elapsed| elapsed.as_nanos() as u64);
-    nanos | 1
-}
-
 /// What a hole says when a program reaches one: the type its warning named.
 pub fn hole_message(tables: &crate::check::ModuleTables, expr: ExprId) -> String {
     let hole = tables

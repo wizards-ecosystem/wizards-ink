@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use wizir::foreign::evidence::EvidenceClass;
 
 pub mod audit;
+pub mod record;
 pub use audit::{AuditDriver, AuditLog, AuditReport, Enforcer};
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]

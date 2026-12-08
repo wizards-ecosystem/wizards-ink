@@ -1,0 +1,13 @@
+// A product past `Int` five calls deep: the panic and its stack, as the VM renders them.
+
+fn factorial(n: Int) -> Int {
+    if n <= 1 {
+        1
+    } else {
+        n * factorial(n - 1)
+    }
+}
+
+fn main() {
+    let _ = factorial(25)
+}

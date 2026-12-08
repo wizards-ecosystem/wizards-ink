@@ -1,0 +1,57 @@
+// Are We Fast Yet's Mandelbrot at its smallest verified size, its coordinates counted as floats
+// beside the integers, since the conversion is a builtin compiled code cannot call yet. Compiled code
+// reports only by trapping, so a wrong sum divides by zero.
+
+fn mandelbrot(size: Int, float_size: Float) -> Int {
+    var sum = 0
+    var byte_acc = 0
+    var bit_num = 0
+    var y = 0
+    var float_y = 0.0
+    while y < size {
+        let ci = 2.0 * float_y / float_size - 1.0
+        var x = 0
+        var float_x = 0.0
+        while x < size {
+            var zrzr = 0.0
+            var zi = 0.0
+            var zizi = 0.0
+            let cr = 2.0 * float_x / float_size - 1.5
+            var z = 0
+            var not_done = true
+            var escape = 0
+            while not_done && z < 50 {
+                let zr = zrzr - zizi + cr
+                zi = 2.0 * zr * zi + ci
+                zrzr = zr * zr
+                zizi = zi * zi
+                if zrzr + zizi > 4.0 {
+                    not_done = false
+                    escape = 1
+                }
+                z += 1
+            }
+            byte_acc = (byte_acc << 1) + escape
+            bit_num += 1
+            if bit_num == 8 {
+                sum = sum ^ byte_acc
+                byte_acc = 0
+                bit_num = 0
+            } else if x == size - 1 {
+                byte_acc = byte_acc << (8 - bit_num)
+                sum = sum ^ byte_acc
+                byte_acc = 0
+                bit_num = 0
+            }
+            x += 1
+            float_x += 1.0
+        }
+        y += 1
+        float_y += 1.0
+    }
+    sum
+}
+
+fn main() {
+    let _ = 1 / (if mandelbrot(1, 1.0) == 128 { 1 } else { 0 })
+}

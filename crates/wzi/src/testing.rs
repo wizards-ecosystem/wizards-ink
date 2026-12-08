@@ -92,7 +92,7 @@ fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let world = simulation_world(run)?;
     let profile = run.execution.profile()?;
     let filter = run.filter.as_deref();
-    let seed = run.seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
+    let seed = run.seed.unwrap_or_else(wizc::runtime::fresh_seed);
     let format = Format::of(run.json);
     let (session, manifest) = match analyze(
         run.file.as_deref(),

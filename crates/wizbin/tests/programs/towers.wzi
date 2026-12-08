@@ -1,0 +1,15 @@
+// Are We Fast Yet's Towers, counting the moves its recursion makes without keeping the piles.
+// Compiled code reports only by trapping, so a wrong count divides by zero.
+
+fn move_disks(disks: Int, from_pile: Int, to_pile: Int) -> Int {
+    if disks == 1 {
+        1
+    } else {
+        let other_pile = 3 - from_pile - to_pile
+        move_disks(disks - 1, from_pile, other_pile) + 1 + move_disks(disks - 1, other_pile, to_pile)
+    }
+}
+
+fn main() {
+    let _ = 1 / (if move_disks(13, 0, 1) == 8191 { 1 } else { 0 })
+}

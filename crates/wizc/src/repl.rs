@@ -61,7 +61,7 @@ impl Repl {
             state: MainState::default(),
             closure_declarations: Vec::new(),
             clause: String::new(),
-            seed: crate::interp::eval::fresh_seed(),
+            seed: wizexec::runtime::fresh_seed(),
             allowance: Allowance::default(),
             profile,
             last_failure: None,

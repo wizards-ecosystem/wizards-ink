@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/wizbin",
     "crates/wizc",
     "crates/wizcore",
     "crates/wizexec",
