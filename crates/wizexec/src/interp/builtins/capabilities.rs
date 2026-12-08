@@ -120,23 +120,35 @@ impl CapabilityState {
     }
 }
 
+const BENEATH_ITS_DIRECTORY: &str = "beneath its directory";
+
 #[derive(Clone, Copy)]
-struct Held {
+struct Held<'scope> {
     needs: i64,
     rights: i64,
     capability: &'static str,
+    scope: &'scope str,
 }
 
-impl Held {
+impl Held<'_> {
     fn outside(self, operation: &str, path: &str, enforcer: Enforcer) -> Denial {
         Denial {
             capability: self.capability,
             operation: format!("{operation} {path:?}"),
             required: rights_text(self.needs),
-            granted: format!("{} beneath its directory", rights_text(self.rights)),
+            granted: format!(
+                "{} {}, which does not hold {path:?}",
+                rights_text(self.rights),
+                self.scope
+            ),
             enforcer,
         }
     }
+}
+
+fn within(bounds: &[String]) -> String {
+    let named: Vec<String> = bounds.iter().map(|bound| format!("{bound:?}")).collect();
+    format!("within {}", named.join(", "))
 }
 
 pub(super) struct Denial {
@@ -602,14 +614,14 @@ impl dyn Host + '_ {
         }))
     }
 
-    fn beneath(&mut self, operation: &str, path: &str, held: Held) -> Result<(), Value> {
+    fn beneath(&mut self, operation: &str, path: &str, held: Held<'_>) -> Result<(), Value> {
         if files::lexically_beneath(path) {
             return Ok(());
         }
         Err(self.denied(held.outside(operation, path, Enforcer::HostEnforcement)))
     }
 
-    fn failed(&mut self, operation: &str, path: &str, held: Held, failure: FsFailure) -> Value {
+    fn failed(&mut self, operation: &str, path: &str, held: Held<'_>, failure: FsFailure) -> Value {
         match failure {
             FsFailure::Io(error) => self.err_value(self.fs_error(&error, path)),
             FsFailure::Escape(_) => {
@@ -646,6 +658,7 @@ impl dyn Host + '_ {
                 needs: wanted,
                 rights: int(field(held, 1)),
                 capability: "fs.Dir",
+                scope: BENEATH_ITS_DIRECTORY,
             };
             if let Err(denial) = self.beneath(operation, &path, held_rights) {
                 return denial;
@@ -705,6 +718,11 @@ impl dyn Host + '_ {
             (None, bounds, rights, Value::List(WzList::new(Vec::new())))
         };
         let from = if parent.is_some() { "fs.Dir" } else { "Caps" };
+        let scope = if bounds.is_empty() {
+            BENEATH_ITS_DIRECTORY.to_string()
+        } else {
+            within(&bounds)
+        };
         let request = FsRequest::OpenDir {
             parent,
             path: path.clone().into(),
@@ -740,6 +758,7 @@ impl dyn Host + '_ {
                     needs: wanted,
                     rights,
                     capability: "fs.Dir",
+                    scope: &scope,
                 },
                 failure,
             ),
@@ -777,6 +796,7 @@ impl dyn Host + '_ {
             needs,
             rights: int(field(held, 1)),
             capability: "fs.Dir",
+            scope: BENEATH_ITS_DIRECTORY,
         };
         let path = args.text(1).to_string();
         let mut paths = vec![path.as_str()];
@@ -933,6 +953,7 @@ impl dyn Host + '_ {
                     needs,
                     rights: int(field(held, 1)),
                     capability: "fs.File",
+                    scope: BENEATH_ITS_DIRECTORY,
                 },
                 failure,
             ),

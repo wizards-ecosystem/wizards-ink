@@ -77,8 +77,8 @@ simultaneous guest calls per task (default 65,536); reaching it stops the task w
 typed resource-limit outcome described under
 [Declared execution profile](../../design/tooling/#declared-execution-profile).
 
-Every command takes `--offline`: it never reaches a registry, so a locked dependency that is
-not in `.wzi/cache` is `not-cached`. Without it, a command that loads a project first puts
+Every command that loads a project, and `add`, `update` and `audit`, takes `--offline`: it
+never reaches a registry, so a locked dependency that is not in `.wzi/cache` is `not-cached`. Without it, a command that loads a project first puts
 the locked dependencies it is missing in the cache from their registries. See
 [Packages](../../guides/packages/).
 

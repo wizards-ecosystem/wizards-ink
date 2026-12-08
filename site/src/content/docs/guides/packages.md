@@ -83,7 +83,7 @@ own `wzi.toml` names, even when another package it uses depends on a third.
 
 ```sh
 mv ../registry ../registry.away
-wzi --offline run
+wzi run --offline
 ```
 
 ```text

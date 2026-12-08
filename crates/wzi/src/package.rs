@@ -26,6 +26,8 @@ pub(super) enum Package {
         /// Never ask: a change the policy denies exits 1 and lists the commands that accept it
         #[arg(long)]
         non_interactive: bool,
+        #[arg(long, help = super::OFFLINE)]
+        offline: bool,
     },
     /// Resolve `wzi.toml` again and rewrite `wzi.lock`; a name raises that dependency's minimum
     Update {
@@ -37,6 +39,8 @@ pub(super) enum Package {
         /// Never ask: a change the policy denies exits 1 and lists the commands that accept it
         #[arg(long)]
         non_interactive: bool,
+        #[arg(long, help = super::OFFLINE)]
+        offline: bool,
     },
     /// Publish this package to a directory registry
     Publish {
@@ -67,6 +71,7 @@ pub(super) enum Package {
     },
     /// Show the six facts of every locked package under the project's policy
     Audit {
+        /// Emit the facts and the program identity as JSON
         #[arg(long)]
         json: bool,
         /// Record a reviewed change in `wzi.lock` instead of auditing
@@ -80,17 +85,20 @@ pub(super) enum Package {
         /// Run the build steps, place their outputs and record a trust row for each
         #[arg(long)]
         trust: bool,
+        #[arg(long, help = super::OFFLINE)]
+        offline: bool,
     },
 }
 
 impl Package {
-    pub(super) fn run(self, offline: bool) -> ExitCode {
+    pub(super) fn run(self) -> ExitCode {
         match self {
             Self::Add {
                 name,
                 version,
                 registry,
                 non_interactive,
+                offline,
             } => add(
                 &name,
                 version.as_deref(),
@@ -102,6 +110,7 @@ impl Package {
                 name,
                 version,
                 non_interactive,
+                offline,
             } => update(
                 name.as_deref(),
                 version.as_deref(),
@@ -124,6 +133,7 @@ impl Package {
                 json,
                 acknowledge,
                 trust,
+                offline,
             } => {
                 if trust {
                     self::trust(json, offline)

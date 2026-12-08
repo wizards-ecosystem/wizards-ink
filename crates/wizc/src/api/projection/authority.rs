@@ -2,7 +2,7 @@ use crate::api::retirement::RetireWithRequest;
 use crate::api::{CallableFacts, FnEffects};
 use crate::check::effects::EffectSet;
 use crate::check::types::FnId;
-use crate::check::world::ValueDef;
+use crate::check::world::{ValueDef, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{
@@ -60,9 +60,9 @@ impl Projection<'_, '_> {
             .values
             .get("main")
             .and_then(ValueDef::sole_fn);
-        for (index, info) in world.fns.iter().enumerate() {
+        for index in 0..world.fns.len() {
             meter.work(1)?;
-            if info.public || main.is_some_and(|id| id.0 as usize == index) {
+            if self.in_public_api(index)? || main.is_some_and(|id| id.0 as usize == index) {
                 let found = self
                     .view
                     .checked
@@ -122,7 +122,7 @@ impl Projection<'_, '_> {
         for (index, info) in world.fns.iter().enumerate() {
             meter.work(1)?;
             let id = FnId(u32::try_from(index).map_err(|_| meter.overflow_error())?);
-            if world.is_standard_module(info.module) || world.is_derived(id) {
+            if !is_program_fn(world, id) {
                 continue;
             }
             let CallableFacts {
@@ -219,12 +219,12 @@ impl Projection<'_, '_> {
                 push_admitting_shell(meter, &mut declarations, &mut capacity, row)?;
             }
         } else {
-            for (index, info) in world.fns.iter().enumerate() {
+            for index in 0..world.fns.len() {
                 meter.work(1)?;
                 let selected = if matches!(kind, ManifestKind::Program) {
                     main.is_some_and(|id| id.0 as usize == index)
                 } else {
-                    info.public
+                    self.in_public_api(index)?
                 };
                 if !selected {
                     continue;
@@ -305,6 +305,12 @@ impl Projection<'_, '_> {
         })
     }
 
+    fn in_public_api(&self, index: usize) -> Result<bool, CompilerError> {
+        let world = &self.view.checked.world;
+        let id = FnId(u32::try_from(index).map_err(|_| self.meter().overflow_error())?);
+        Ok(world.fn_info(id).public && is_program_fn(world, id))
+    }
+
     fn authority_requirements(
         &self,
         ground: &EffectSet,
@@ -326,7 +332,7 @@ impl Projection<'_, '_> {
             };
             for index in 0..count {
                 meter.work(1)?;
-                if !tests && !world.fns[index].public {
+                if !tests && !self.in_public_api(index)? {
                     continue;
                 }
                 let found = if tests {
@@ -400,6 +406,10 @@ impl Projection<'_, '_> {
         rows.sort_by(|left, right| left.effect.cmp(&right.effect));
         Ok(rows)
     }
+}
+
+fn is_program_fn(world: &World, id: FnId) -> bool {
+    !world.is_standard_module(world.fn_info(id).module) && !world.is_derived(id)
 }
 
 fn reaches_opaque(summary: &crate::check::effects::FnEffects) -> bool {

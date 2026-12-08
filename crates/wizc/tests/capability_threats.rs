@@ -375,7 +375,7 @@ fn a_denial_reads_as_the_right_it_lacked_and_the_right_it_holds() {
     assert_eq!(
         run.stdout,
         "opened\nthe capability you hold does not include fs.write; it holds fs.read\n\
-         the capability you hold does not include fs.read; it holds fs.read beneath its directory\n\
+         the capability you hold does not include fs.read; it holds fs.read beneath its directory, which does not hold \"../a\"\n\
          fs.read_text \"../a\"\n"
     );
 }

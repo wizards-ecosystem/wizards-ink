@@ -35,8 +35,11 @@ pub(super) struct Transition {
     /// One-based UTF-16 candidate declaration-name column
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     after_column: u32,
+    /// Emit the complete report as JSON
     #[arg(long)]
     json: bool,
+    #[arg(long, help = super::OFFLINE)]
+    offline: bool,
 }
 
 fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
@@ -46,7 +49,8 @@ fn zero_based_at(line: u32, column: u32) -> wizc::span::At {
     }
 }
 
-pub(super) fn authority_transition(transition: &Transition, offline: bool) -> ExitCode {
+pub(super) fn authority_transition(transition: &Transition) -> ExitCode {
+    let offline = transition.offline;
     let file = transition.file.as_path();
     let replacement = transition.replacement.as_path();
     let json = transition.json;
@@ -152,21 +156,14 @@ pub(super) fn prepare_capabilities(
             "running it can:",
             &manifest.program,
         )?;
-        output.stdout().push_str("\n")?;
-        render_manifest_category(
-            request,
-            output.stdout(),
-            "calling its public API can:",
-            &manifest.package,
-        )?;
-        if !manifest.tests.declarations.is_empty() || !manifest.tests.inferred.is_empty() {
-            output.stdout().push_str("\n")?;
-            render_manifest_category(
-                request,
-                output.stdout(),
-                "running its tests can:",
-                &manifest.tests,
-            )?;
+        for (title, category) in [
+            ("calling its public API can:", &manifest.package),
+            ("running its tests can:", &manifest.tests),
+        ] {
+            if !category.declarations.is_empty() || !category.inferred.is_empty() {
+                output.stdout().push_str("\n")?;
+                render_manifest_category(request, output.stdout(), title, category)?;
+            }
         }
         output.stdout().push_str("\n")?;
         output.stdout().push_str(wizc::service::SUSPENSION_NOTE)?;

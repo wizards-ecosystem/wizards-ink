@@ -211,21 +211,21 @@ host and port, both revocable, and `crates/wzi/tests/cli.rs` runs it in both mod
 `wzi capabilities [file]` reports inferred requirements and source-located declarations
 for the current checked program. This report is `implemented`, and so is the
 install diff over installed packages' manifests ([chapter 14](../spec/14-packages.md#the-install-diff)). `--json` exposes the same completed
-report as the human output.
+report as the human output; the human report leaves out a category with no declarations,
+as a program with no `pub` functions or no tests has.
 
 | Category | Inferred requirements | Declarations |
 | --- | --- | --- |
 | `program` | Ground authority inferred for the resolved `main` | That entry function, when present |
-| `package` | Union of ground authority from all public functions in the checked source set | Every such function, including authority-free functions and every public compiler-prelude function |
+| `package` | Union of ground authority from all public functions in the checked source set outside the prelude and standard modules | Every such function, including authority-free functions |
 | `tests` | Union of ground authority from actual test blocks | Every test block, including authority-free tests |
 
 Each category has `inferred` and `declarations` fields. Each declaration records its
 `module`, `name`, `declared_at` location and the shared `callable` facts described in
 [tooling.md](tooling.md#callable-facts-in-queries-and-editors). Function locations cover
-their names; test locations cover their full blocks. Prelude locations use the retained
-virtual source `<prelude>` and do not create an editor jump target. Separate overloads
-retain separate locations. `package` describes the loaded source set, not an installed
-package or a promise that every public function runs from `main`.
+their names; test locations cover their full blocks. Separate overloads retain separate
+locations. `package` describes the loaded source set, not an installed package or a
+promise that every public function runs from `main`.
 
 Declared ceilings remain attached to individual declarations. They are never merged
 into inferred requirements or into a category-wide ceiling. Forwarded callable authority

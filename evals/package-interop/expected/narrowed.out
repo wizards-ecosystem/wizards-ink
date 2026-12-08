@@ -1,6 +1,6 @@
 read: read 3 rows
 callback: read 3 rows
-outside: refused by HostEnforcement: needs fs.read, holds fs.read beneath its directory
+outside: refused by HostEnforcement: needs fs.read, holds fs.read beneath its directory, which does not hold "../secret.txt"
 write: refused by HostEnforcement: needs fs.write, holds fs.read
 send: sent 8 bytes
 other port: refused by HostEnforcement

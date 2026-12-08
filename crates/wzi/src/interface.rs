@@ -16,6 +16,9 @@ pub(super) fn interface(file: Option<&Path>, json: bool, offline: bool) -> ExitC
         &[file],
         |request, sessions| sessions[0].public_interface_with_request(request),
         |output, interface: &PublicInterface| {
+            if interface.items.is_empty() {
+                return output.push_str("no public items: nothing here is marked `pub`\n");
+            }
             let mut current = "";
             for item in &interface.items {
                 if item.module != current {

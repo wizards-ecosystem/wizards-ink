@@ -62,12 +62,12 @@ const VERSION: &str = concat!(
 #[derive(Parser)]
 #[command(name = "wzi", version = VERSION, about = "The Wizzy language toolchain")]
 struct Cli {
-    /// Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`
-    #[arg(long, global = true)]
-    offline: bool,
     #[command(subcommand)]
     command: Command,
 }
+
+const OFFLINE: &str =
+    "Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`";
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Format {
@@ -242,16 +242,21 @@ enum Command {
         /// Fail on warnings too: a `???` left in the code is not done
         #[arg(long)]
         deny_warnings: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Show what a program is allowed to do, computed from its effects
     Capabilities {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
+        /// Emit the report as JSON
         #[arg(long)]
         json: bool,
         /// Print what each evidence class checks instead of reporting a program
         #[arg(long, conflicts_with_all = ["file", "json"])]
         explain_evidence: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Run a program's `fn main()`
     Run {
@@ -278,6 +283,8 @@ enum Command {
         /// Program arguments, after `--` (read via std.env)
         #[arg(last = true)]
         args: Vec<String>,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Compile a clean program to versioned portable bytecode
     Build {
@@ -286,6 +293,8 @@ enum Command {
         /// New artifact path; an existing destination is never replaced
         #[arg(long, short)]
         output: PathBuf,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Run test blocks: of one file, or of the whole project
     Test {
@@ -308,15 +317,21 @@ enum Command {
         /// Move the project to this language level, its manifest and modules in one commit
         #[arg(long, value_name = "LEVEL")]
         to: Option<String>,
+        /// Emit the fixed and withheld files as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Show the effect tree of a program: what every function can do
     Effects {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
+        /// Emit the effect tree and the diagnostics as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Compare declaration authority with a replacement source that is never published
     AuthorityTransition {
@@ -327,8 +342,11 @@ enum Command {
     Interface {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
+        /// Emit the public items as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Compare two programs' public interfaces: one verdict and which clause moved
     #[command(name = "interface-diff")]
@@ -337,8 +355,11 @@ enum Command {
         base: PathBuf,
         /// Entry file of the later program
         file: PathBuf,
+        /// Emit the verdict and each moved clause as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Bound what a change between two programs can do
     #[command(name = "diff-certificate")]
@@ -347,16 +368,22 @@ enum Command {
         base: PathBuf,
         /// Entry file of the later program
         file: PathBuf,
+        /// Emit the certificate as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Show the content hash of every declaration
     #[command(name = "def-hash")]
     DefHash {
         /// Entry file, or a whole project when omitted
         file: Option<PathBuf>,
+        /// Emit the hashes as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Render `///` documentation to one self-contained HTML page
     Doc {
@@ -371,6 +398,8 @@ enum Command {
         /// Emit what the page renders, as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Show what the memory engine decided: what is moved rather than copied
     #[command(name = "explain-memory")]
@@ -380,6 +409,8 @@ enum Command {
         /// Emit the decisions as JSON
         #[arg(long)]
         json: bool,
+        #[arg(long, help = OFFLINE)]
+        offline: bool,
     },
     /// Resolve a merge conflict that is only about `uses` clauses
     ///
@@ -398,6 +429,7 @@ enum Command {
     },
     /// Show the language levels this toolchain reads, the current one first
     Levels {
+        /// Emit `current`, `previous` and `supported` as JSON
         #[arg(long)]
         json: bool,
     },
@@ -408,6 +440,7 @@ enum Command {
         /// List every code that has a long-form explanation
         #[arg(long)]
         list: bool,
+        /// Emit the explanation, or the list, as JSON
         #[arg(long)]
         json: bool,
     },
@@ -454,6 +487,7 @@ enum Command {
         /// Report which files would change instead of rewriting them
         #[arg(long)]
         check: bool,
+        /// Emit the files that changed, or would change, as JSON
         #[arg(long)]
         json: bool,
     },
@@ -461,14 +495,13 @@ enum Command {
 
 #[expect(clippy::too_many_lines, reason = "one arm for each command")]
 fn main() -> ExitCode {
-    let cli = Cli::parse();
-    let offline = cli.offline;
-    match cli.command {
+    match Cli::parse().command {
         Command::Check {
             compiler,
             file,
             format,
             deny_warnings,
+            offline,
         } => check(
             compiler.profile(),
             file.as_deref(),
@@ -485,6 +518,7 @@ fn main() -> ExitCode {
             execution,
             observations,
             audit,
+            offline,
         } => run(
             file.as_deref(),
             args,
@@ -498,7 +532,11 @@ fn main() -> ExitCode {
                 offline,
             },
         ),
-        Command::Build { file, output } => build(file.as_deref(), &output, offline),
+        Command::Build {
+            file,
+            output,
+            offline,
+        } => build(file.as_deref(), &output, offline),
         Command::Capabilities {
             explain_evidence: true,
             ..
@@ -506,10 +544,15 @@ fn main() -> ExitCode {
             outln!("{}", wizc::foreign::evidence::explain()),
             ExitCode::SUCCESS,
         ),
-        Command::Capabilities { file, json, .. } => capabilities(file.as_deref(), json, offline),
-        Command::Test { run } => test(&run, offline),
+        Command::Capabilities {
+            file,
+            json,
+            offline,
+            ..
+        } => capabilities(file.as_deref(), json, offline),
+        Command::Test { run } => test(&run),
         Command::New { name } => new_project(&name),
-        Command::Package(command) => command.run(offline),
+        Command::Package(command) => command.run(),
         Command::Fmt {
             compiler,
             paths,
@@ -522,6 +565,7 @@ fn main() -> ExitCode {
             check,
             to,
             json,
+            offline,
         } => fix(
             compiler.profile(),
             file.as_deref(),
@@ -530,19 +574,40 @@ fn main() -> ExitCode {
             Format::of(json),
             offline,
         ),
-        Command::Effects { file, json } => effects(file.as_deref(), json, offline),
-        Command::AuthorityTransition { transition } => authority_transition(&transition, offline),
-        Command::Interface { file, json } => interface(file.as_deref(), json, offline),
-        Command::InterfaceDiff { base, file, json } => interface_diff(&base, &file, json, offline),
-        Command::DiffCertificate { base, file, json } => {
-            diff_certificate(&base, &file, json, offline)
-        }
-        Command::DefHash { file, json } => def_hash(file.as_deref(), json, offline),
+        Command::Effects {
+            file,
+            json,
+            offline,
+        } => effects(file.as_deref(), json, offline),
+        Command::AuthorityTransition { transition } => authority_transition(&transition),
+        Command::Interface {
+            file,
+            json,
+            offline,
+        } => interface(file.as_deref(), json, offline),
+        Command::InterfaceDiff {
+            base,
+            file,
+            json,
+            offline,
+        } => interface_diff(&base, &file, json, offline),
+        Command::DiffCertificate {
+            base,
+            file,
+            json,
+            offline,
+        } => diff_certificate(&base, &file, json, offline),
+        Command::DefHash {
+            file,
+            json,
+            offline,
+        } => def_hash(file.as_deref(), json, offline),
         Command::Doc {
             file,
             out,
             private,
             json,
+            offline,
         } => doc(
             file.as_deref(),
             out.as_deref(),
@@ -550,7 +615,11 @@ fn main() -> ExitCode {
             Format::of(json),
             offline,
         ),
-        Command::ExplainMemory { file, json } => explain_memory(file.as_deref(), json, offline),
+        Command::ExplainMemory {
+            file,
+            json,
+            offline,
+        } => explain_memory(file.as_deref(), json, offline),
         Command::Merge {
             base,
             ours,

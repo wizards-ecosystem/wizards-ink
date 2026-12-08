@@ -22,9 +22,9 @@ wzi run examples/site/authority.wzi --allow io --allow fs.read
 ```
 
 The report has three parts: what running the program can do, what calling its public API
-can do, and what running its tests can do. Each lists the inferred requirements, then each
-declaration with its inferred authority beside its written `uses` clause. Forwarded
-callbacks, cleanup obligations and possible suspension are listed separately, and a
+can do, and what running its tests can do; the last two are left out when the program has no
+`pub` functions or no tests. Each lists the inferred requirements, then each declaration
+with its inferred authority beside its written `uses` clause. Forwarded callbacks, cleanup obligations and possible suspension are listed separately, and a
 declaration marked `unknown` gives lower bounds. `--json` returns the same report as
 `program`, `package` and `tests`, each with `inferred` and `declarations`.
 

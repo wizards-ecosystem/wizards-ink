@@ -95,17 +95,17 @@ def standalone(root: Path) -> str | None:
 
         identities = []
         for step, flags in (("from its registry", ()), ("from its cache alone", ("--offline",))):
-            ran = wzi(*flags, "run")
+            ran = wzi("run", *flags)
             if ran.returncode or ran.stdout != "total 22\n":
                 return said(f"the package does not run {step}", ran)
-            answer = wzi(*flags, "capabilities", "--json")
+            answer = wzi("capabilities", "--json", *flags)
             if answer.returncode:
                 return said(f"capabilities fail {step}", answer)
             identities.append(json.loads(answer.stdout)["dependencies"]["identity"])
             if not flags:
                 (work / "registry").rename(work / "registry.away")
         shutil.rmtree(app / ".wzi")
-        empty = wzi("--offline", "run")
+        empty = wzi("run", "--offline")
         if empty.returncode == 0:
             return said("an empty cache built offline", empty)
         (work / "registry.away").rename(work / "registry")

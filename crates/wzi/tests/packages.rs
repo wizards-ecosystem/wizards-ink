@@ -39,8 +39,8 @@ fn world(label: &str) -> World {
 }
 
 fn identity(dir: &Path, extra: &[&str]) -> String {
-    let mut args = extra.to_vec();
-    args.extend(["capabilities", "--json"]);
+    let mut args = vec!["capabilities", "--json"];
+    args.extend(extra);
     let output = wzi(dir, &args);
     assert!(output.status.success(), "{}", text(&output));
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
@@ -53,7 +53,7 @@ fn identity(dir: &Path, extra: &[&str]) -> String {
 #[test]
 fn a_pinned_project_rebuilds_from_the_registry_then_from_the_cache_alone() {
     let world = world("rebuild");
-    let offline = wzi(&world.app, &["--offline", "run"]);
+    let offline = wzi(&world.app, &["run", "--offline"]);
     assert!(!offline.status.success());
     assert!(text(&offline).contains("not-cached"), "{}", text(&offline));
     assert!(
@@ -67,7 +67,7 @@ fn a_pinned_project_rebuilds_from_the_registry_then_from_the_cache_alone() {
     let identity_first = identity(&world.app, &[]);
 
     std::fs::remove_dir_all(&world.registry).expect("registry gone");
-    let offline = wzi(&world.app, &["--offline", "run"]);
+    let offline = wzi(&world.app, &["run", "--offline"]);
     assert!(offline.status.success(), "{}", text(&offline));
     assert_eq!(String::from_utf8_lossy(&offline.stdout).trim(), "total 22");
     assert_eq!(identity(&world.app, &["--offline"]), identity_first);

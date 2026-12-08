@@ -43,8 +43,11 @@ pub(super) struct TestRun {
     /// Show what tests printed even when they pass
     #[arg(long)]
     nocapture: bool,
+    /// Emit the results as JSON
     #[arg(long)]
     json: bool,
+    #[arg(long, help = super::OFFLINE)]
+    offline: bool,
     /// Report VM instructions, branches and compiler-declared failure paths
     #[arg(long)]
     coverage: bool,
@@ -77,25 +80,29 @@ pub(super) struct TestRun {
     matrix_report_bytes: Option<usize>,
 }
 
-pub(super) fn test(run: &TestRun, offline: bool) -> ExitCode {
-    match run_selected_tests(run, offline) {
+pub(super) fn test(run: &TestRun) -> ExitCode {
+    match run_selected_tests(run) {
         Ok(code) => code,
         Err(failure) => fail(Format::of(run.json), failure),
     }
 }
 
-fn run_selected_tests(run: &TestRun, offline: bool) -> Result<ExitCode, Failure> {
+fn run_selected_tests(run: &TestRun) -> Result<ExitCode, Failure> {
     let matrix_options = matrix_options(run)?;
     let world = simulation_world(run)?;
     let profile = run.execution.profile()?;
     let filter = run.filter.as_deref();
     let seed = run.seed.unwrap_or_else(wizc::interp::eval::fresh_seed);
     let format = Format::of(run.json);
-    let (session, manifest) =
-        match analyze(run.file.as_deref(), format, offline, run.audit.is_some()) {
-            Ok(opened) => opened,
-            Err(code) => return Ok(code),
-        };
+    let (session, manifest) = match analyze(
+        run.file.as_deref(),
+        format,
+        run.offline,
+        run.audit.is_some(),
+    ) {
+        Ok(opened) => opened,
+        Err(code) => return Ok(code),
+    };
     if report_refusing_diagnostics(&session, run.json)? {
         return Ok(ExitCode::FAILURE);
     }

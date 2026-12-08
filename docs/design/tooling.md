@@ -644,7 +644,8 @@ value to that declaration.
 
 A command that loads a project reads `wzi.toml` and `wzi.lock` first and refuses before it launches
 anything when they disagree, with `lockfile-stale`, `artifact-mismatch` or `not-cached`. `--offline` is
-accepted by every command and never reaches a registry. `wzi capabilities --json` carries a
+accepted by every command that loads a project and by `add`, `update` and `audit`, and never reaches a
+registry. `wzi capabilities --json` carries a
 `dependencies` section for a package project with the program identity
 ([chapter 14](../spec/14-packages.md#program-identity)), and `wzi audit --json` prints it beside the
 facts. The install diff is one query over the lock and the graph after the change
