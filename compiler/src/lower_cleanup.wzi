@@ -1,0 +1,54 @@
+// Cleanup: the owners each scope acquires, and what leaving a scope runs, at its end and on every
+// abrupt exit through it.
+
+import lower
+import lower.Lowering
+import tree.NodeId
+import wirm.Ownership
+
+/// A scope open in the body being lowered, and the slots that own a value to clean when it ends.
+pub struct Scope {
+    node: NodeId
+    owners: List<Int>
+}
+
+pub fn open(l: inout Lowering, node: NodeId) {
+    l.scopes.push(Scope(node, owners: []))
+}
+
+/// Notes that a slot owns its value from here to its scope's end; a copyable value needs no cleanup.
+pub fn own(l: inout Lowering, slot: Int) {
+    let innermost = l.scopes.len() - 1
+    if innermost < 0 {
+        panic("`{l.b.name}` binds slot {slot} outside every scope")
+    }
+    match lower.class(&l, l.typed.slots[slot]) {
+        Linear | Resource => l.scopes[innermost].owners.push(slot)
+        Plain | Counted => {}
+    }
+}
+
+/// Leaves the innermost scope, `node`'s, at its end.
+pub fn close(l: inout Lowering, node: NodeId) {
+    let leaving = l.scopes.pop() ?? panic("`{l.b.name}` closes a scope it never opened")
+    if leaving.node != node {
+        panic("`{l.b.name}` closes its scopes out of order")
+    }
+    if leaving.owners.len() > 0 {
+        lower.not_yet(&l, "the cleanup of a scope's owners")
+    }
+}
+
+/// Cleans every scope above `depth` for an exit at `node` that leaves them, innermost first.
+pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
+    if depth > l.scopes.len() {
+        panic(
+            "`{l.b.name}` leaves to scope {depth} at node {node.index}, deeper than it is",
+        )
+    }
+    for at in depth..l.scopes.len() {
+        if l.scopes[at].owners.len() > 0 {
+            return lower.not_yet(&l, "the cleanup of the scopes an exit leaves")
+        }
+    }
+}

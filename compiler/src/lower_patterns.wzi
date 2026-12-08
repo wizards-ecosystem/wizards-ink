@@ -1,0 +1,29 @@
+// Patterns: `match`, `if let` and `while let` conditions, and the bindings a pattern makes.
+
+import lower
+import lower.Lowering
+import lower.Step
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Matched
+import view
+
+/// Lowers a `match`, a `let` condition or a pattern's test.
+pub fn pattern(l: inout Lowering, step: Step) {
+    lower.not_yet(&l, "{view.kind(l.s, step.node)}")
+}
+
+/// The slot a pattern binds when it is one name and tests nothing, so its value can be written
+/// there directly.
+pub fn slot_of(l: Lowering, pattern: NodeId) -> Int? {
+    let at = typed.row(l.typed, pattern) ?? return None
+    let words = view.words(l.s, pattern)
+    if view.kind(l.s, pattern) != PathPat || words.len() != 1 || words[0].text == "_" {
+        return None
+    }
+    match l.typed.matched[at] {
+        Some(BindsSlot(slot)) => Some(slot)
+        _ => None
+    }
+}

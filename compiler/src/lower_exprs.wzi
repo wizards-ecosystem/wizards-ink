@@ -1,0 +1,311 @@
+// Expressions and statements: literals, names, strings, operators, blocks, `if`, `return` and the
+// rest of what no other piece owns.
+
+import lower
+import lower.Lowering
+import lower.Step
+import lower.Value
+import lower.Want
+import lower_cleanup
+import lower_patterns
+import lowering
+import outline
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Resolution
+import view
+import wirm
+import wirm.Mode
+import wirm.Ownership
+import wirm.Register
+import wirm.Rep
+import wirm.Root
+
+/// A block once its tail has answered; past its last statement with no tail it resumes at
+/// `lower.at_child(None)` and answers `()`.
+let after_tail = -2
+
+/// Lowers an expression or a statement of a kind no other piece owns.
+pub fn expression(l: inout Lowering, step: Step) {
+    match view.kind(l.s, step.node) {
+        LiteralExpr => literal(&l, step)
+        StringExpr => string(&l, step)
+        NameExpr => name(&l, step)
+        ParenExpr => paren(&l, step)
+        Block => block(&l, step)
+        ExprStmt => expression_statement(&l, step)
+        LetStmt => let_statement(&l, step)
+        ReturnStmt => return_expression(&l, step)
+        kind => lower.not_yet(&l, "{kind}")
+    }
+}
+
+fn literal(l: inout Lowering, step: Step) {
+    if let ForEffect = step.want {
+        return lower.answer(&l, Unwanted)
+    }
+    let token =
+        view.tokens_of(l.s, step.node).get(0) ?? return lower.not_yet(&l, "a literal")
+    let at = lower.span(l, step.node)
+    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped literal")
+    let rep = lower.rep(&l, ty)
+    let dst = lower.target(&l, step.want)
+    match l.s.tokens.kinds[token] {
+        True => {
+            let _ = l.b.bool(dst, true, at)
+        }
+        False => {
+            let _ = l.b.bool(dst, false, at)
+        }
+        IntLiteral => {
+            let found = match lowering.int_literal(view.word_at(l.s, token).text) {
+                lowering.IntLiteral.Value(found) => found
+                _ => return lower.not_yet(&l, "an integer literal that does not read")
+            }
+            match rep {
+                IntRep if found <= Uint128(9223372036854775807) => {
+                    let _ = l.b.int(dst, Int(found), at)
+                }
+                FixedRep(kind) => {
+                    let id = wirm.number(
+                        &l.program,
+                        wirm.Number(kind: wirm.NumKind.IntDomain(kind), bits: found),
+                    )
+                    let _ = l.b.number_value(dst, id, at)
+                }
+                _ =>
+                    return lower.not_yet(&l, "an integer literal only its negation holds")
+            }
+        }
+        FloatLiteral => {
+            if rep != FloatRep {
+                return lower.not_yet(&l, "a `Float32` or `Float64` literal")
+            }
+            let text = view.word_at(l.s, token).text.replace("_", "")
+            match text.parse_float() {
+                Ok(found) => {
+                    let _ = l.b.float(dst, found, at)
+                }
+                Err(_) => return lower.not_yet(&l, "a float literal that does not read")
+            }
+        }
+        _ => return lower.not_yet(&l, "a literal")
+    }
+    lower.deliver(&l, step.want, dst)
+}
+
+/// A string with no holes, written between plain quotes.
+fn string(l: inout Lowering, step: Step) {
+    if lower.first_child(l, step.node).is_some() {
+        return lower.not_yet(&l, "an interpolated string")
+    }
+    let open =
+        view.tokens_of(l.s, step.node).get(0) ?? return lower.not_yet(&l, "a string")
+    if view.word_at(l.s, open).text != "\"" {
+        return lower.not_yet(&l, "a raw or multi-line string")
+    }
+    if let ForEffect = step.want {
+        return lower.answer(&l, Unwanted)
+    }
+    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped string")
+    let text = outline.plain_text(l.s.source, l.s.tokens, l.s.tree, step.node)
+    let id = wirm.string(&l.program, text)
+    let dst = lower.target(&l, step.want)
+    let pc = l.b.str(dst, id, lower.span(l, step.node))
+    lower.writes(&l, pc, ty)
+    lower.deliver(&l, step.want, dst)
+}
+
+fn name(l: inout Lowering, step: Step) {
+    let at =
+        typed.row(l.typed, step.node)
+            ?? return lower.not_yet(&l, "a name outside its body")
+    let found =
+        l.typed.names[at] ?? return lower.not_yet(&l, "a name the check left unresolved")
+    match found {
+        LocalSlot(slot) => local(&l, step, slot)
+        BuiltinRef(index) => {
+            if let ForEffect = step.want {
+                return lower.answer(&l, Unwanted)
+            }
+            let id = lower.builtin_id(&l, index)
+            let dst = lower.target(&l, step.want)
+            let pc = l.b.builtin_ref(dst, id, lower.span(l, step.node))
+            l.b.set_class(pc, Counted)
+            lower.deliver(&l, step.want, dst)
+        }
+        FunctionRef(index) => {
+            if l.world.fns[index].generics.names.len() > 0 {
+                return lower.not_yet(&l, "a generic function as a value")
+            }
+            if let ForEffect = step.want {
+                return lower.answer(&l, Unwanted)
+            }
+            let id = lower.function_id(&l, index, [])
+            let dst = lower.target(&l, step.want)
+            let pc = l.b.fn_ref(dst, id, lower.span(l, step.node))
+            l.b.set_class(pc, Counted)
+            lower.deliver(&l, step.want, dst)
+        }
+        ConstantRef(_) => lower.not_yet(&l, "a constant")
+        CaptureIndex(_) => lower.not_yet(&l, "a closure's capture")
+        VariantRef(_, _) | ConstructorRef(_) =>
+            lower.not_yet(&l, "a variant or constructor as a value")
+    }
+}
+
+/// A binding read: named in place when nothing can change it before its consumer reads it, else
+/// loaded, a copyable value copied and any other moved.
+fn local(l: inout Lowering, step: Step, slot: Int) {
+    let reg = Register(index: slot)
+    let ty = l.typed.slots[slot]
+    let copied = match lower.class(&l, ty) {
+        Plain | Counted => true
+        _ => false
+    }
+    match step.want {
+        Anywhere if copied && lower.is_steady(l, slot) => lower.answer(&l, Named(reg))
+        ForEffect if copied => lower.answer(&l, Unwanted)
+        ForEffect => lower.not_yet(&l, "a moved value left unused")
+        _ => {
+            let mode = if copied { Copied } else { Moved }
+            let source = wirm.Operand(
+                place: wirm.Place(root: Local(reg), path: wirm.PathId(index: 0)),
+                mode,
+            )
+            let dst = lower.target(&l, step.want)
+            let pc = l.b.load(dst, source, lower.span(l, step.node))
+            lower.writes(&l, pc, ty)
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+fn paren(l: inout Lowering, step: Step) {
+    match lower.first_child(l, step.node) {
+        Some(inner) => lower.schedule(&l, inner, step.want)
+        None => lower.not_yet(&l, "empty parentheses")
+    }
+}
+
+/// Statements in order, each one's temporaries freed before the next, then the tail into the
+/// block's destination, or `()` without one.
+fn block(l: inout Lowering, step: Step) {
+    if step.phase == after_tail {
+        lower_cleanup.close(&l, step.node)
+        let _ = lower.restore(&l)
+        return
+    }
+    let statement = if step.phase == 0 {
+        lower_cleanup.open(&l, step.node)
+        lower.save(&l, l.b.mark())
+        lower.first_child(l, step.node)
+    } else {
+        let _ = lower.value(&l)
+        let mark = lower.restore(&l)
+        l.b.free_to(mark)
+        lower.save(&l, mark)
+        lower.child_at(step.phase)
+    }
+    match statement {
+        Some(current) => enter_statement(&l, step, current)
+        None => {
+            lower_cleanup.close(&l, step.node)
+            let _ = lower.restore(&l)
+            if let ForEffect = step.want {
+                return lower.answer(&l, Unwanted)
+            }
+            let dst = lower.target(&l, step.want)
+            let _ = l.b.nullary("Unit", dst, lower.span(l, step.node))
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+/// Schedules a block's statement, or its tail when it is the last one and has a value.
+fn enter_statement(l: inout Lowering, step: Step, current: NodeId) {
+    let next = lower.next_sibling(l, current)
+    match (next, tail_of(l, current)) {
+        (None, Some(tail)) => {
+            lower.resume(&l, step, after_tail)
+            lower.schedule(&l, tail, step.want)
+        }
+        _ => {
+            lower.resume(&l, step, lower.at_child(next))
+            lower.schedule(&l, current, ForEffect)
+        }
+    }
+}
+
+/// The expression a statement is when it ends a block.
+fn tail_of(l: Lowering, statement: NodeId) -> NodeId? {
+    match view.kind(l.s, statement) {
+        ExprStmt => lower.first_child(l, statement)
+        BreakStmt | ContinueStmt | ReturnStmt => Some(statement)
+        _ => None
+    }
+}
+
+fn expression_statement(l: inout Lowering, step: Step) {
+    match lower.first_child(l, step.node) {
+        Some(inner) => lower.schedule(&l, inner, ForEffect)
+        None => lower.answer(&l, Unwanted)
+    }
+}
+
+/// A `let` of one name evaluates its value straight into the name's slot.
+fn let_statement(l: inout Lowering, step: Step) {
+    if step.phase == 0 {
+        let pattern =
+            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `let`")
+        let slot =
+            lower_patterns.slot_of(l, pattern)
+                ?? return lower.not_yet(&l, "a pattern in a `let`")
+        var value = pattern
+        while let Some(next) = lower.next_sibling(l, value) {
+            value = next
+        }
+        lower.save(&l, slot)
+        lower.resume(&l, step, 1)
+        return lower.schedule(&l, value, Into(Register(index: slot)))
+    }
+    let _ = lower.value(&l)
+    let slot = lower.restore(&l)
+    if !view.has_token(l.s, step.node, Var) {
+        lower.settle(&l, slot)
+    }
+    lower_cleanup.own(&l, slot)
+    lower.answer(&l, Unwanted)
+}
+
+/// `return`: its value into a temporary, the scopes it leaves cleaned, then `Return`; it never
+/// yields, so its own destination is left unwritten.
+fn return_expression(l: inout Lowering, step: Step) {
+    let at = lower.span(l, step.node)
+    if step.phase == 0 {
+        let reg = l.b.temp()
+        match lower.first_child(l, step.node) {
+            Some(operand) => {
+                lower.save(&l, reg.index)
+                lower.resume(&l, step, 1)
+                return lower.schedule(&l, operand, Into(reg))
+            }
+            None => {
+                let _ = l.b.nullary("Unit", reg, at)
+                return leave(&l, step, reg)
+            }
+        }
+    }
+    let _ = lower.value(&l)
+    let reg = Register(index: lower.restore(&l))
+    leave(&l, step, reg)
+}
+
+fn leave(l: inout Lowering, step: Step, reg: Register) {
+    lower_cleanup.unwind_to(&l, 0, step.node)
+    let _ = l.b.ret(reg, lower.span(l, step.node))
+    let dst = lower.target(&l, step.want)
+    lower.deliver(&l, step.want, dst)
+}

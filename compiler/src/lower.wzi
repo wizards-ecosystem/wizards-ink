@@ -1,0 +1,591 @@
+// Lowering: a checked program's bodies into one WIR-M program, from the roots a host enters, each
+// definition lowered once per closed type arguments. A body's nodes are lowered from an explicit
+// stack of steps, so no input deepens the call stack, and each expression writes its value where
+// its consumer names (destination-driven, after Dybvig), which spares the moves a value computed
+// anywhere would need.
+
+import declare.Unit
+import holds
+import holds.Holds
+import lower_calls
+import lower_cleanup
+import lower_exprs
+import lower_loops
+import lower_patterns
+import lower_places
+import outline.ItemKind
+import traits
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Owner
+import types
+import types.Type
+import types.TypeId
+import view
+import view.Syntax
+import wirm
+import wirm.Definition
+import wirm.FloatKind
+import wirm.IntKind
+import wirm.Ownership
+import wirm.Register
+import wirm.Rep
+import world
+import world.Closer
+import world.Passing
+import world.Trait
+import world.World
+
+/// Where a consumer wants an expression's value: in the register it names, in any register, nowhere
+/// since only the expression's effects matter, or as a place, left on `Lowering.places`.
+pub enum Want {
+    Into(Register)
+    Anywhere
+    ForEffect
+    Located
+}
+
+/// What an expression leaves on `Lowering.values`: its value in a register it wrote, a binding's
+/// register it only names, which a consumer may read in place and copies to keep, or nothing.
+pub enum Value {
+    Written(Register)
+    Named(Register)
+    Unwanted
+}
+
+/// One unit of work: a node lowered for a destination, at phase 0 on entry and then at whatever
+/// phase its construct resumes at once the steps it scheduled have run. Every node's steps leave
+/// exactly one `Value`, or under `Located` one place.
+pub struct Step {
+    node: NodeId
+    want: Want
+    phase: Int
+}
+
+/// The context every piece of the lowering threads: the program being built, the world and typed
+/// bodies it is built from, and the body being lowered with its work, value, place and saved stacks
+/// and its open scopes and loops.
+pub struct Lowering {
+    program: wirm.Program
+    world: World
+    held: Holds
+    solved: traits.Solved
+    units: List<Unit>
+    typed_functions: Map<Int, typed.Body>
+    typed_tests: Map<Int, typed.Body>
+    /// Each function's item among its module's items, by function.
+    items: Map<Int, Int>
+    b: wirm.Body
+    typed: typed.Body
+    s: Syntax
+    /// The instance's type arguments, by the definition's type parameters, and those parameters'
+    /// derived traits.
+    subst: List<TypeId>
+    bounds: List<Int>
+    copies: traits.Table
+    work: List<Step>
+    values: List<Value>
+    places: List<wirm.Place>
+    /// What a construct keeps between its phases, popped in the order it was pushed back.
+    saved: List<Int>
+    /// Per frame slot, whether nothing can write it while it is in scope, so a read may name it.
+    steady: List<Bool>
+    scopes: List<lower_cleanup.Scope>
+    loops: List<lower_loops.Loop>
+    /// The first construct no piece lowers yet.
+    missing: String?
+}
+
+/// The program a checked one lowers to, from `main`, every test and each resource's `close`, or the
+/// first construct the lowering does not handle yet. `found` is the world the bodies were typed in.
+pub fn lower(
+    found: World,
+    held: Holds,
+    solved: traits.Solved,
+    units: List<Unit>,
+    checked: List<typed.Body>,
+    table: wirm.Instructions,
+) -> Result<wirm.Program, String> {
+    let first = units.get(0) ?? return Ok(wirm.new(table))
+    var typed_functions = Map<Int, typed.Body>()
+    var typed_tests = Map<Int, typed.Body>()
+    for body in checked {
+        match body.owner {
+            OfFunction(index) => {
+                typed_functions[index] = body
+            }
+            OfTest(index) => {
+                typed_tests[index] = body
+            }
+            OfConstant(_) => {}
+        }
+    }
+    let empty = typed.empty(OfTest(0), found.hosts, 0, NodeId(index: -1))
+    var l = Lowering(
+        program: wirm.new(table),
+        world: found,
+        held,
+        solved,
+        units,
+        typed_functions,
+        typed_tests,
+        items: items(found, units),
+        b: wirm.body(table, "", -1, wirm.Span(start: 0, end: 0), [], 0),
+        typed: empty,
+        s: first.syntax,
+        subst: [],
+        bounds: [],
+        copies: traits.table(solved, Copy, found.hosts),
+        work: [],
+        values: [],
+        places: [],
+        saved: [],
+        steady: [],
+        scopes: [],
+        loops: [],
+        missing: None,
+    )
+    roots(&l)
+    while l.missing.is_none() {
+        let id = wirm.next(&l.program) ?? break
+        lower_body(&l, id)
+    }
+    match l.missing {
+        Some(what) => Err(what)
+        None => Ok(l.program)
+    }
+}
+
+/// Each function's item among its module's items, by function: the item whose block is its body.
+fn items(found: World, units: List<Unit>) -> Map<Int, Int> {
+    var by_block = Map<(Int, Int), Int>()
+    for index in 0..units.len() {
+        let unit = units[index]
+        let listed = unit.outline.items
+        for item in 0..listed.nodes.len() {
+            if listed.kinds[item] == FnDecl || listed.kinds[item] == MemberDecl {
+                if let Some(block) = view.child(unit.syntax, listed.nodes[item], Block) {
+                    by_block[(found.hosts + index, block.index)] = item
+                }
+            }
+        }
+    }
+    var found_items = Map<Int, Int>()
+    for at in 0..found.fns.len() {
+        if let Some(block) = found.fns[at].body {
+            if let Some(item) = by_block[(found.fns[at].module, block.index)] {
+                found_items[at] = item
+            }
+        }
+    }
+    found_items
+}
+
+/// What a host enters by id, as image format 7 has it: `main`, every test, and each resource's
+/// `close`; a generic resource's `close` is requested per instance by the cleanup that runs it.
+fn roots(l: inout Lowering) {
+    if let Some(entry) = l.world.main {
+        let function = function_id(&l, entry.function, [])
+        l.program.main = Some(wirm.Main(function, abi: entry.abi))
+    }
+    for index in 0..l.world.tests.len() {
+        let _ = wirm.test_body(&l.program, index)
+    }
+    for at in 0..l.world.defs.len() {
+        let def = l.world.defs[at]
+        if let Some(ClosedBy(close)) = def.close {
+            if def.generics.names.len() == 0 {
+                let _ = function_id(&l, close, [])
+            }
+        }
+    }
+}
+
+fn lower_body(l: inout Lowering, id: wirm.BodyId) {
+    let request = l.program.requests[id.index]
+    match request.definition {
+        FunctionDef(index) => function_body(&l, id, index, request.types)
+        TestDef(index) => test_body(&l, id, index)
+        ConstantDef(_) => not_yet(&l, "a constant's body")
+        ClosureDef(_, _) => not_yet(&l, "a closure's body")
+        DefaultDef(_, _) => not_yet(&l, "a parameter default's body")
+    }
+}
+
+fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, types: List<TypeId>) {
+    let f = l.world.fns[index]
+    let t =
+        l.typed_functions[index]
+            ?? return not_yet(&l, "`{f.name}`, a body no check typed")
+    if types.len() != f.generics.names.len() {
+        return not_yet(
+            &l,
+            "`{f.name}` without its type arguments, a polymorphic recursion",
+        )
+    }
+    begin(&l, t, f.module, types, f.generics.bounds)
+    var params = List<wirm.Param>()
+    var entry = List<wirm.Type>()
+    var passing = List<Passing>()
+    for param in f.signature.params {
+        let rep = rep(&l, param.ty)
+        let mode = match param.passing {
+            ByValue => wirm.ParamMode.ByValue
+            Inout => wirm.ParamMode.ByInout
+            Read => wirm.ParamMode.ByRead
+        }
+        params.push(wirm.Param(mode, class: class(&l, param.ty)))
+        entry.push(
+            if param.passing == Read {
+                wirm.Type.Lent(rep)
+            } else {
+                wirm.Type.Owned(rep)
+            },
+        )
+        passing.push(param.passing)
+    }
+    let span = wirm.Span(start: f.start, end: f.end)
+    l.b = wirm.body(l.program.table, f.name, f.module, span, params, t.slots.len())
+    l.b.entry = entry
+    l.b.result = rep(&l, f.signature.result)
+    frame(&l, t.root, passing)
+    if l.missing.is_none() {
+        wirm.complete(&l.program, id, l.b)
+    }
+}
+
+fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
+    let declared = l.world.tests[index]
+    let name = "test \"{declared.name}\""
+    let t = l.typed_tests[index] ?? return not_yet(&l, "{name}, a body no check typed")
+    if declared.takes_caps {
+        return not_yet(&l, "a test that takes the root capability")
+    }
+    begin(&l, t, declared.module, [], [])
+    let span = span(l, declared.node)
+    l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())
+    frame(&l, t.root, [])
+    if l.missing.is_none() {
+        wirm.complete(&l.program, id, l.b)
+    }
+}
+
+/// Starts a body: what it is lowered from and under which substitution, and nothing pending.
+fn begin(
+    l: inout Lowering,
+    t: typed.Body,
+    module: Int,
+    subst: List<TypeId>,
+    bounds: List<Int>,
+) {
+    l.typed = t
+    l.s = l.units[module - l.world.hosts].syntax
+    l.subst = subst
+    l.bounds = bounds
+    l.copies = traits.table(l.solved, Copy, module)
+    l.work = []
+    l.values = []
+    l.places = []
+    l.saved = []
+    l.steady = t.slots.map(fn(_) { false })
+    l.scopes = []
+    l.loops = []
+}
+
+/// A frame's parameters bound, its block lowered into the result, its scope left, and `Return`.
+fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
+    let at = span(l, root)
+    lower_cleanup.open(&l, root)
+    if let Some(list) = view.child(l.s, root, ParamList) {
+        let params = view.children_of(l.s, list, Param)
+        for index in 0..params.len() {
+            let pattern = view.children(l.s, params[index]).get(0) ?? continue
+            match lower_patterns.slot_of(l, pattern) {
+                Some(slot) if slot == index => {
+                    let mode = passing.get(index) ?? ByValue
+                    if mode != Inout {
+                        settle(&l, slot)
+                    }
+                    if mode == ByValue {
+                        lower_cleanup.own(&l, slot)
+                    }
+                }
+                _ => return not_yet(&l, "a parameter written as a pattern")
+            }
+        }
+    }
+    let block =
+        view.child(l.s, root, Block) ?? return not_yet(&l, "a body without a block")
+    let result = l.b.temp()
+    schedule(&l, block, Into(result))
+    run(&l)
+    if l.missing.is_some() {
+        return
+    }
+    let _ = value(&l)
+    lower_cleanup.close(&l, root)
+    let _ = l.b.ret(result, at)
+}
+
+/// Runs steps until the work stack is empty, each by the piece that owns its node's kind; a place
+/// is always the places piece's.
+pub fn run(l: inout Lowering) {
+    while let Some(next) = l.work.pop() {
+        if let Located = next.want {
+            lower_places.place(&l, next)
+            continue
+        }
+        match view.kind(l.s, next.node) {
+            CallExpr => lower_calls.call(&l, next)
+            FieldExpr | IndexExpr | RefExpr | AssignStmt => lower_places.place(&l, next)
+            MatchExpr |
+                LetCondition |
+                PathPat |
+                TuplePat |
+                LiteralPat |
+                RangePat |
+                OrPat => lower_patterns.pattern(&l, next)
+            ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
+                lower_loops.control(&l, next)
+            _ => lower_exprs.expression(&l, next)
+        }
+    }
+}
+
+/// Stops the body at a construct no piece lowers yet, which names it; the first one named is the
+/// lowering's answer.
+pub fn not_yet(l: inout Lowering, what: String) {
+    if l.missing.is_none() {
+        l.missing = Some(what)
+    }
+    l.work = []
+}
+
+/// Lowers `node` for `want` before the steps scheduled before it.
+pub fn schedule(l: inout Lowering, node: NodeId, want: Want) {
+    l.work.push(Step(node, want, phase: 0))
+}
+
+/// Resumes `step`'s construct at `phase` once the steps scheduled after this have run.
+pub fn resume(l: inout Lowering, step: Step, phase: Int) {
+    l.work.push(Step(..step, phase))
+}
+
+/// The phase that resumes at a child, or -1 past the last one.
+pub fn at_child(next: NodeId?) -> Int {
+    match next {
+        Some(node) => node.index + 1
+        None => -1
+    }
+}
+
+/// The child a phase from `at_child` resumes at.
+pub fn child_at(phase: Int) -> NodeId? {
+    if phase > 0 { Some(NodeId(index: phase - 1)) } else { None }
+}
+
+pub fn first_child(l: Lowering, node: NodeId) -> NodeId? {
+    let found = l.s.tree.first_child[node.index]
+    if found >= 0 { Some(NodeId(index: found)) } else { None }
+}
+
+pub fn next_sibling(l: Lowering, node: NodeId) -> NodeId? {
+    let found = l.s.tree.next_sibling[node.index]
+    if found >= 0 { Some(NodeId(index: found)) } else { None }
+}
+
+pub fn answer(l: inout Lowering, found: Value) {
+    l.values.push(found)
+}
+
+/// The value the last node lowered left.
+pub fn value(l: inout Lowering) -> Value {
+    match l.values.pop() {
+        Some(found) => found
+        None => panic("a step of `{l.b.name}` left no value")
+    }
+}
+
+pub fn locate(l: inout Lowering, found: wirm.Place) {
+    l.places.push(found)
+}
+
+/// The place the last node lowered under `Located` left.
+pub fn located(l: inout Lowering) -> wirm.Place {
+    match l.places.pop() {
+        Some(found) => found
+        None => panic("a step of `{l.b.name}` left no place")
+    }
+}
+
+pub fn save(l: inout Lowering, word: Int) {
+    l.saved.push(word)
+}
+
+pub fn restore(l: inout Lowering) -> Int {
+    match l.saved.pop() {
+        Some(word) => word
+        None => panic("a construct of `{l.b.name}` restores what it never saved")
+    }
+}
+
+/// The register an expression writes its value to: the one wanted, or a new temporary.
+pub fn target(l: inout Lowering, want: Want) -> Register {
+    match want {
+        Into(reg) => reg
+        _ => l.b.temp()
+    }
+}
+
+/// Answers the value an expression wrote to the register `target` gave it.
+pub fn deliver(l: inout Lowering, want: Want, reg: Register) {
+    match want {
+        ForEffect => answer(&l, Unwanted)
+        _ => answer(&l, Written(reg))
+    }
+}
+
+/// The register a value is read from in place.
+pub fn read(l: Lowering, found: Value) -> Register {
+    match found {
+        Written(reg) | Named(reg) => reg
+        Unwanted => panic("a value of `{l.b.name}` is read that was not wanted")
+    }
+}
+
+pub fn span(l: Lowering, node: NodeId) -> wirm.Span {
+    wirm.Span(start: view.start(l.s, node), end: view.end(l.s, node))
+}
+
+/// A node's type as the check found it, before the instance's substitution.
+pub fn type_of(l: Lowering, node: NodeId) -> TypeId? {
+    match typed.row(l.typed, node) {
+        Some(at) => l.typed.types[at]
+        None => None
+    }
+}
+
+/// Marks a slot nothing writes while it is in scope; a slot shared through a cell never is.
+pub fn settle(l: inout Lowering, slot: Int) {
+    if !l.typed.cells.contains(slot) {
+        l.steady[slot] = true
+    }
+}
+
+pub fn is_steady(l: Lowering, slot: Int) -> Bool {
+    l.steady[slot]
+}
+
+/// A function instance's id, its body requested.
+pub fn function_id(
+    l: inout Lowering,
+    index: Int,
+    types: List<TypeId>,
+) -> wirm.FunctionId {
+    let item = match l.items[index] {
+        Some(found) => found
+        None => {
+            not_yet(&l, "`{l.world.fns[index].name}`, a function with no written item")
+            -1
+        }
+    }
+    wirm.function(&l.program, index, types, item)
+}
+
+/// A built-in by the signature the language table writes for it.
+pub fn builtin_id(l: inout Lowering, index: Int) -> wirm.BuiltinId {
+    wirm.builtin(&l.program, l.world.builtins[index].identity)
+}
+
+/// Records that instruction `pc` writes a value of `ty`, by the ownership class it has here.
+pub fn writes(l: inout Lowering, pc: Int, ty: TypeId) {
+    let found = class(&l, ty)
+    l.b.set_class(pc, found)
+}
+
+/// A type of the body under the instance's substitution.
+pub fn closed(l: inout Lowering, ty: TypeId) -> TypeId {
+    if l.subst.len() == 0 { ty } else { types.instantiate(&l.world.types, ty, l.subst) }
+}
+
+/// The representation a value of a type of the body has in this instance (ADR-0228).
+pub fn rep(l: inout Lowering, ty: TypeId) -> Rep {
+    let at = closed(&l, ty)
+    match types.kind(l.world.types, at) {
+        Scalar(name) => scalar_rep(name)
+        Never | Generic(_) => AnyRep
+        Tuple(parts) => if parts.count == 0 { UnitRep } else { TupleRep(parts.count) }
+        Container(name, _) => container_rep(name)
+        Callable(_, _, _) => CallableRep
+        Nominal(def, _) => {
+            not_yet(&l, "the representation of `{l.world.defs[def].name}`")
+            AnyRep
+        }
+        Failed | Unsolved(_) => {
+            not_yet(&l, "a type the check left unsolved")
+            AnyRep
+        }
+    }
+}
+
+fn scalar_rep(name: String) -> Rep {
+    match name {
+        "Int" => IntRep
+        "Float" => FloatRep
+        "Bool" => BoolRep
+        "String" => StrRep
+        "Bytes" => BytesRep
+        "Never" => AnyRep
+        "Int8" => FixedRep(I8)
+        "Int16" => FixedRep(I16)
+        "Int32" => FixedRep(I32)
+        "Int128" => FixedRep(I128)
+        "Uint8" => FixedRep(U8)
+        "Uint16" => FixedRep(U16)
+        "Uint32" => FixedRep(U32)
+        "Uint64" => FixedRep(U64)
+        "Uint128" => FixedRep(U128)
+        "Float32" => RawRep(F32)
+        "Float64" => RawRep(F64)
+        _ => panic("the language source names a scalar `{name}` no representation holds")
+    }
+}
+
+fn container_rep(name: String) -> Rep {
+    match name {
+        "List" => ListRep
+        "Map" => MapRep
+        "Set" => SetRep
+        "Deque" => DequeRep
+        "Heap" => HeapRep
+        "Task" => TaskRep
+        "Channel" => ChanRep
+        _ =>
+            panic(
+                "the language source names a container `{name}` no representation holds",
+            )
+    }
+}
+
+/// How a value of a type of the body is owned in this instance: a scalar, `()` or nothing at all is
+/// plain, a copyable value counted, and anything else linear, searched for a resource at cleanup when
+/// it can hold one.
+pub fn class(l: inout Lowering, ty: TypeId) -> Ownership {
+    let at = closed(&l, ty)
+    let plain = match types.kind(l.world.types, at) {
+        Scalar(name) => name != "String" && name != "Bytes"
+        Never => true
+        Tuple(parts) => parts.count == 0
+        _ => false
+    }
+    if plain {
+        Plain
+    } else if traits.holds(l.world, l.copies, at, l.bounds) {
+        Counted
+    } else if holds.holds_resource(l.world, l.held, at, l.bounds) {
+        Resource
+    } else {
+        Linear
+    }
+}

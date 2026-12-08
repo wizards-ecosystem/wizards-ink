@@ -1,0 +1,12 @@
+// Places: a binding, field or index path a value is read from or written to, an `&` argument,
+// and assignment.
+
+import lower
+import lower.Lowering
+import lower.Step
+import view
+
+/// Lowers a node as a place under `Located`, or a field read, index read, `&` or assignment.
+pub fn place(l: inout Lowering, step: Step) {
+    lower.not_yet(&l, "{view.kind(l.s, step.node)}")
+}

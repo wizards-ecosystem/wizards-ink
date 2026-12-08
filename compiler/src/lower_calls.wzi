@@ -1,0 +1,105 @@
+// Calls: every callee kind, arguments in written order into a window, defaults, `inout`
+// writebacks, and the plans a call holds while it runs.
+
+import lower
+import lower.Lowering
+import lower.Step
+import lower.Want
+import tree.NodeKind
+import typed
+import typed.Callee
+import typed.Source
+import types
+import types.Type
+import view
+import wirm
+import wirm.Ownership
+import wirm.Register
+
+/// Lowers a call.
+pub fn call(l: inout Lowering, step: Step) {
+    let at =
+        typed.row(l.typed, step.node)
+            ?? return lower.not_yet(&l, "a call outside its body")
+    let found =
+        l.typed.calls[at] ?? return lower.not_yet(&l, "a call the check left unresolved")
+    match found.callee {
+        CallsFunction(index) => {
+            let generic = l.world.fns[index].generics.names.len() > 0
+            if generic || found.evidence.len() > 0 {
+                return lower.not_yet(&l, "a call of a generic function")
+            }
+        }
+        CallsBuiltin(_) => {}
+        _ => return lower.not_yet(&l, "a call of {found.callee}")
+    }
+    if step.phase == 0 { enter(&l, step, found) } else { finish(&l, step, found) }
+}
+
+/// A direct call whose arguments are written positionally: each evaluated in written order
+/// straight into its register of the call's window.
+fn enter(l: inout Lowering, step: Step, found: typed.Call) {
+    for index in 0..found.sources.len() {
+        if found.sources[index] != Given(index) {
+            return lower.not_yet(&l, "a call with a receiver, labels or defaults")
+        }
+    }
+    if found.inouts.len() > 0 {
+        return lower.not_yet(&l, "a call with an `inout` argument")
+    }
+    let args = match view.child(l.s, step.node, ArgList) {
+        Some(list) => view.children_of(l.s, list, Arg)
+        None => []
+    }
+    if args.len() != found.sources.len() {
+        return lower.not_yet(&l, "a call whose arguments are not its parameters")
+    }
+    let dst = lower.target(&l, step.want)
+    let mark = l.b.mark()
+    let window = if args.len() == 0 { dst } else { l.b.window(args.len()) }
+    lower.save(&l, dst.index)
+    lower.save(&l, mark)
+    lower.save(&l, window.index)
+    lower.resume(&l, step, 1)
+    var index = args.len() - 1
+    while index >= 0 {
+        let value =
+            lower.first_child(l, args[index]) ?? return lower.not_yet(&l, "an argument")
+        if view.kind(l.s, value) == RefExpr {
+            return lower.not_yet(&l, "a call with an `inout` argument")
+        }
+        lower.schedule(&l, value, Into(Register(index: window.index + index)))
+        index -= 1
+    }
+}
+
+fn finish(l: inout Lowering, step: Step, found: typed.Call) {
+    let count = found.sources.len()
+    for _ in 0..count {
+        let _ = lower.value(&l)
+    }
+    let window = Register(index: lower.restore(&l))
+    let mark = lower.restore(&l)
+    let dst = Register(index: lower.restore(&l))
+    let callee = match found.callee {
+        CallsFunction(index) => wirm.Callee.ToFunction(lower.function_id(&l, index, []))
+        CallsBuiltin(index) => wirm.Callee.ToBuiltin(lower.builtin_id(&l, index))
+        _ => return lower.not_yet(&l, "a call of {found.callee}")
+    }
+    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped call")
+    let at = lower.span(l, step.node)
+    let writebacks = wirm.WritebacksId(index: 0)
+    let pc = l.b.call(dst, callee, window, count, writebacks, at)
+    lower.writes(&l, pc, ty)
+    l.b.free_to(mark)
+    if types.kind(l.world.types, ty) == Never {
+        let _ = l.b.bare("Unreachable", at)
+    }
+    if let ForEffect = step.want {
+        match lower.class(&l, ty) {
+            Plain | Counted => {}
+            _ => return lower.not_yet(&l, "a linear result left unused")
+        }
+    }
+    lower.deliver(&l, step.want, dst)
+}

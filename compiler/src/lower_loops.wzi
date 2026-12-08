@@ -1,0 +1,21 @@
+// Loops: `for`, `while` and `loop`, with one `BackEdge` per pass, and the `break` and `continue`
+// that leave them.
+
+import lower
+import lower.Lowering
+import lower.Step
+import view
+import wirm.Label
+
+/// A loop open in the body being lowered: how many scopes were open when it began, which `break`
+/// and `continue` leave down to, and the labels they jump to.
+pub struct Loop {
+    depth: Int
+    exit: Label
+    next: Label
+}
+
+/// Lowers a loop statement, a `break` or a `continue`.
+pub fn control(l: inout Lowering, step: Step) {
+    lower.not_yet(&l, "{view.kind(l.s, step.node)}")
+}
