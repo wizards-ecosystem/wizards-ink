@@ -8,7 +8,7 @@ use crate::vm::code::{
     local_operand, local_place, operand,
 };
 
-use super::{At, Compiler, ScalarState, scalar_type};
+use super::{At, Compiler, ScalarState};
 
 impl Compiler<'_> {
     pub(super) fn emit(&mut self, op: Op, at: At) -> usize {
@@ -84,7 +84,7 @@ impl Compiler<'_> {
 
     /// Marks the field load at `pc` as loading a block when its value's type is one.
     pub(super) fn note_block_field(&mut self, pc: usize, ty: &Ty) {
-        let block = match ty {
+        let block = match &*self.close(ty) {
             Ty::Struct(..) | Ty::Enum(..) => true,
             Ty::Tuple(parts) => !parts.is_empty(),
             _ => false,
@@ -156,7 +156,7 @@ impl Compiler<'_> {
     pub(super) fn declare_value(&mut self, reg: Reg, module: ModuleId, ty: &Ty) -> OwnershipClass {
         let ownership = self.ownership_class(module, ty, &self.frame().param_bounds);
         self.note_ownership(reg, ownership);
-        self.set_scalar_hint(reg, scalar_type(ty));
+        self.set_scalar_hint(reg, self.scalar_of(ty));
         ownership
     }
 

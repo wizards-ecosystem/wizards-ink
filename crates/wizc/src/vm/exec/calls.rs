@@ -323,7 +323,7 @@ impl Vm<'_> {
         captures: u32,
     ) -> Value {
         let info = self.program.body(body);
-        let (module, site) = info.site.expect("a closure body knows its site");
+        let (module, site, instance) = info.site.expect("a closure body knows its site");
         let sources = self.program.captures[captures as usize].clone();
         let base = self.frames[frame].base;
         let captured = sources
@@ -383,6 +383,7 @@ impl Vm<'_> {
         Value::Closure(Heap::new(ClosureValue {
             module,
             site,
+            instance,
             captures: captured,
         }))
     }
@@ -604,7 +605,10 @@ impl Vm<'_> {
         let Site { module, span } = site;
         match value {
             Value::Fn(value) => {
-                let id = self.program.world.fn_id(value.module, value.site);
+                let id = self
+                    .program
+                    .world
+                    .fn_id(value.module, value.site, value.instance);
                 let body = self.program.fns[id.0 as usize];
                 let name = self.fn_name(id);
                 Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
@@ -625,7 +629,9 @@ impl Vm<'_> {
                 Ok(None)
             }
             Value::Closure(closure) => {
-                let body = self.program.closure_target(closure.module, closure.site);
+                let body =
+                    self.program
+                        .closure_target(closure.module, closure.site, closure.instance);
                 Rc::make_mut(&mut self.stack).push(StackEntry {
                     name: std::sync::Arc::clone(&self.closure_name),
                     module,

@@ -1,0 +1,197 @@
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::ast::{ExprId, ItemId};
+use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::world::Evidence;
+use crate::interp::run_fn;
+use crate::mono::{Discovery, InstanceId, Unit};
+use crate::vm::code::ScalarType;
+
+use super::bodies::Pending;
+use super::{Compiler, scalar_type};
+
+/// The instances discovery found and the program function each one became.
+pub(super) struct Mono {
+    pub(super) discovery: Discovery,
+    functions: HashMap<InstanceId, FnId>,
+    /// How many program functions each function site has so far.
+    sites: HashMap<(ModuleId, ItemId), u32>,
+}
+
+impl Mono {
+    pub(super) fn new(discovery: Discovery) -> Self {
+        Self {
+            discovery,
+            functions: HashMap::new(),
+            sites: HashMap::new(),
+        }
+    }
+}
+
+/// What a body is lowered under: the discovery unit it belongs to, and the closed type arguments
+/// its types are read at; both `None` in an erased program, `theta` `None` in an erased instance.
+#[derive(Clone, Default)]
+pub(super) struct Instancing {
+    pub(super) unit: Option<Unit>,
+    pub(super) theta: Option<Rc<[Ty]>>,
+}
+
+impl Compiler<'_> {
+    /// A type of the body being lowered, closed under its instance's type arguments.
+    pub(super) fn close<'ty>(&self, ty: &'ty Ty) -> Cow<'ty, Ty> {
+        match &self.instancing.theta {
+            Some(theta) if !theta.is_empty() => Cow::Owned(ty.instantiate(theta)),
+            _ => Cow::Borrowed(ty),
+        }
+    }
+
+    pub(super) fn scalar_of(&self, ty: &Ty) -> Option<ScalarType> {
+        scalar_type(&self.close(ty))
+    }
+
+    /// How the body of an instance is lowered.
+    pub(super) fn instancing_of(&self, id: InstanceId) -> Instancing {
+        let mono = self
+            .mono
+            .as_ref()
+            .expect("an instance belongs to a monomorphized program");
+        Instancing {
+            unit: Some(Unit::Function(id)),
+            theta: mono.discovery.instances.get(id).args.clone(),
+        }
+    }
+
+    /// The program function an instance is, reserved and queued the first time.
+    pub(super) fn instance_function(&mut self, id: InstanceId) -> FnId {
+        let instancing = self.instancing_of(id);
+        let mono = self
+            .mono
+            .as_mut()
+            .expect("an instance belongs to a monomorphized program");
+        if let Some(&function) = mono.functions.get(&id) {
+            return function;
+        }
+        let checked = mono.discovery.instances.get(id).function;
+        let info = self.checked.world.fn_info(checked);
+        let ordinal = mono.sites.entry((info.module, info.site)).or_insert(0);
+        let mut run = run_fn(info);
+        run.instance = *ordinal;
+        *ordinal += 1;
+        let function = FnId(self.program.fns.len() as u32);
+        mono.functions.insert(id, function);
+        let body = self.reserve(info.name.clone(), info.module, info.span);
+        self.program.fns.push(body);
+        self.program.world.fns.push(run);
+        self.pending.push(Pending::Fn {
+            id: body,
+            fn_id: checked,
+            instancing,
+        });
+        function
+    }
+
+    /// The instances discovery found for a site of the body being lowered.
+    pub(super) fn targets_at(&self, expr: ExprId) -> Option<&[InstanceId]> {
+        let mono = self.mono.as_ref()?;
+        let unit = self
+            .instancing
+            .unit
+            .expect("a monomorphized body belongs to a unit");
+        Some(
+            mono.discovery
+                .targets
+                .get(&(unit, expr))
+                .expect("discovery saw every call and function name lowering reaches"),
+        )
+    }
+
+    /// The program function a named call or function value at `expr` reaches.
+    pub(super) fn callee_at(&mut self, expr: ExprId, checked: FnId) -> FnId {
+        match self.targets_at(expr).map(|targets| targets[0]) {
+            Some(target) => self.instance_function(target),
+            None => self.function(checked),
+        }
+    }
+
+    /// The instance of the slot guard an index into a domain calls, or of the entries a `for` over
+    /// an arena walks, in a monomorphized program.
+    pub(super) fn helper_at(&mut self, expr: ExprId, checked: FnId, guard: bool) -> FnId {
+        let target = self.mono.as_ref().map(|mono| {
+            let unit = self
+                .instancing
+                .unit
+                .expect("a monomorphized body belongs to a unit");
+            let helpers = if guard {
+                &mono.discovery.guards
+            } else {
+                &mono.discovery.loops
+            };
+            *helpers
+                .get(&(unit, expr))
+                .expect("discovery saw every domain index and loop lowering reaches")
+        });
+        match target {
+            Some(target) => self.instance_function(target),
+            None => self.function(checked),
+        }
+    }
+
+    /// The dictionaries a call at `expr` passes, written as the checker recorded them; inside an
+    /// instance its own bounds are its evidence, so every step names a conformance.
+    pub(super) fn dictionary_steps(&self, expr: ExprId) -> Option<Vec<Evidence>> {
+        let steps = self.frame_tables().dictionaries.get(&expr)?;
+        let own = match (&self.mono, self.instancing.unit) {
+            (Some(mono), Some(Unit::Function(id))) if self.instancing.theta.is_some() => {
+                Rc::clone(&mono.discovery.instances.get(id).evidence)
+            }
+            _ => return Some(steps.clone()),
+        };
+        let closed = crate::mono::close_evidence(&self.checked.world, &own, steps)
+            .expect("an instance holds evidence for each of its bounds");
+        Some(closed.into_iter().map(Evidence::Conformance).collect())
+    }
+
+    /// The direct call a requirement call in an instance makes: its implementation's instance and
+    /// the dictionaries that implementation takes, every one a conformance.
+    pub(super) fn requirement_target(&mut self, expr: ExprId) -> Option<(FnId, Vec<Evidence>)> {
+        self.instancing.theta.as_ref()?;
+        let target = self.targets_at(expr)?[0];
+        let evidence = Rc::clone(
+            &self
+                .mono
+                .as_ref()
+                .expect("a target comes from discovery")
+                .discovery
+                .instances
+                .get(target)
+                .evidence,
+        );
+        let function = self.instance_function(target);
+        Some((
+            function,
+            evidence
+                .iter()
+                .copied()
+                .map(Evidence::Conformance)
+                .collect(),
+        ))
+    }
+
+    /// The instance a resource's `close` became, or the function itself in an erased program.
+    pub(super) fn close_function(&mut self, checked: FnId) -> FnId {
+        let target = self.mono.as_ref().map(|mono| {
+            *mono
+                .discovery
+                .closes
+                .iter()
+                .find(|&&id| mono.discovery.instances.get(id).function == checked)
+                .expect("discovery took every resource's close")
+        });
+        match target {
+            Some(target) => self.instance_function(target),
+            None => self.function(checked),
+        }
+    }
+}

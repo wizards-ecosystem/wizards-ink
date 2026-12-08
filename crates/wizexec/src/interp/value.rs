@@ -787,6 +787,8 @@ impl HeapPayload for ChanState {
 pub struct ClosureValue {
     pub module: ModuleId,
     pub site: ClosureId,
+    /// Which body of the site: a closure inside a generic function's instances has one each.
+    pub instance: u32,
     pub captures: Vec<Capture>,
 }
 
@@ -803,6 +805,7 @@ impl HeapPayload for ClosureValue {
     fn reset(&mut self, mut value: Self) {
         self.module = value.module;
         self.site = value.site;
+        self.instance = value.instance;
         self.captures.append(&mut value.captures);
     }
 }
@@ -811,6 +814,7 @@ impl HeapPayload for ClosureValue {
 pub struct FnValue {
     pub module: ModuleId,
     pub site: ItemId,
+    pub instance: u32,
 }
 
 #[derive(Clone, Debug)]

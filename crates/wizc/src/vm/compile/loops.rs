@@ -67,13 +67,15 @@ impl Compiler<'_> {
         let limit = self.temp();
         let item = self.temp();
         let collection = self.tables(module).iter_slots[&iterable];
-        let linear = self.frame_tables().linear_expr(iterable);
+        let linear = self.owns_result(iterable);
         let owned = linear
             || self
                 .tables(module)
                 .expr_tys
                 .get(&iterable)
-                .is_some_and(|ty| self.checked.world.cleanup_hold(ty) != CleanupHold::None);
+                .is_some_and(|ty| {
+                    self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
+                });
         let for_loop = ForLoop {
             pat,
             body,
@@ -322,7 +324,7 @@ impl Compiler<'_> {
             ..
         } = for_loop;
         let at = self.at(site);
-        let entries = self.function(entries);
+        let entries = self.helper_at(iterable, entries, false);
         self.after_temp(iterable, move |this, domain| {
             this.emit_pending(
                 Op::Call(collection, Callee::Fn(entries), domain, 1, 0),

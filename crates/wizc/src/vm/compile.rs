@@ -6,6 +6,7 @@ mod call_plans;
 mod calls;
 mod emit;
 mod expressions;
+mod instances;
 mod loops;
 mod patterns;
 mod places;
@@ -21,6 +22,7 @@ use crate::check::types::{BuiltinId, ConstId, FnId, ModuleId, Ty};
 use crate::check::world::Close;
 use crate::check::{Checked, ModuleTables, NameRes};
 use crate::interp::{ExecutionError, ModuleUnit};
+use crate::mono::Unit;
 use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::span::Span;
 use crate::vm::code::{
@@ -139,14 +141,20 @@ struct Compiler<'checked> {
     frames: Vec<FrameBuilder>,
     work: Vec<walk::Step<'checked>>,
     pending: Vec<bodies::Pending>,
-    closures: HashMap<(u32, u32), BodyId>,
-    defaults: HashMap<(u32, u32), BodyId>,
+    closures: HashMap<(u32, u32, Option<Unit>), BodyId>,
+    defaults: HashMap<(u32, u32, Option<Unit>), BodyId>,
+    /// How many closure bodies each closure site has so far.
+    closure_instances: HashMap<(u32, crate::ast::ClosureId), u32>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
     /// Each checked function and constant something reached, to its id in the program.
     functions: HashMap<FnId, FnId>,
     constants: HashMap<ConstId, ConstId>,
     /// Each world builtin the program uses, to its entry in `program.world.builtins`.
     builtins: HashMap<BuiltinId, BuiltinId>,
+    /// The discovered instances a monomorphized program lowers.
+    mono: Option<instances::Mono>,
+    /// What the body being lowered belongs to.
+    instancing: instances::Instancing,
 }
 
 impl<'checked> Compiler<'checked> {
@@ -220,7 +228,18 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
+    /// The class of a type of the body being lowered, read at its instance's arguments.
     fn ownership_class(&self, module: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> OwnershipClass {
+        self.ownership_of_closed(module, &self.close(ty), bounds)
+    }
+
+    /// The class of a type already read where it belongs.
+    fn ownership_of_closed(
+        &self,
+        module: ModuleId,
+        ty: &Ty,
+        bounds: &[TraitSet],
+    ) -> OwnershipClass {
         if is_scalar_ty(ty) {
             OwnershipClass::None
         } else if !self.checked.world.is_linear(module, ty, bounds) {
@@ -247,6 +266,21 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
+    /// Whether an expression's value is an owner: linear to the checker, and in an instance linear
+    /// at the instance's type too.
+    fn owns_result(&self, expr: ExprId) -> bool {
+        self.frame_tables().linear_expr(expr)
+            && (self
+                .instancing
+                .theta
+                .as_deref()
+                .is_none_or(<[Ty]>::is_empty)
+                || self.expr_ty(expr).is_none_or(|ty| {
+                    self.ownership_class(self.module(), ty, &self.frame().param_bounds)
+                        .is_linear()
+                }))
+    }
+
     fn source_mode(&self, expr: ExprId) -> OperandMode {
         moved_or_copied(self.frame_tables().linear_expr(expr))
     }
@@ -261,7 +295,7 @@ impl<'checked> Compiler<'checked> {
             NameRes::Local(slot) => Op::Load(dst, Operand::new(Root::Local(slot), mode)),
             NameRes::Capture(index) => Op::Load(dst, Operand::new(self.capture_root(index), mode)),
             NameRes::Const(id) => Op::ConstRef(dst, self.constant(id)),
-            NameRes::Fn(id) => Op::FnRef(dst, self.function(id)),
+            NameRes::Fn(id) => Op::FnRef(dst, self.callee_at(expr, id)),
             NameRes::Builtin(id) => Op::BuiltinRef(dst, self.builtin(id)),
             NameRes::Variant(enumeration, index) => Op::VariantRef(dst, enumeration, index),
             NameRes::StructCtor(id) => Op::StructCtorRef(dst, id),
@@ -309,7 +343,26 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
+    /// Whether what is left of a value the checker moved out of is an owner to clean: in an
+    /// instance, only when the register's class there is linear.
+    fn owns_residue(&self, reg: Reg) -> bool {
+        self.instancing
+            .theta
+            .as_deref()
+            .is_none_or(<[Ty]>::is_empty)
+            || self
+                .frame()
+                .ownership
+                .get(reg as usize)
+                .copied()
+                .flatten()
+                .is_some_and(OwnershipClass::is_linear)
+    }
+
     fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, at: At) {
+        if !self.owns_residue(slot) {
+            return;
+        }
         self.emit_cleanup(
             vec![CleanupDrop {
                 moved,
@@ -373,8 +426,10 @@ impl<'checked> Compiler<'checked> {
             }
             return;
         };
-        let mut entries: Vec<CleanupDrop> =
-            drops.iter().map(|drop| self.owner_drop(drop)).collect();
+        let mut entries: Vec<CleanupDrop> = drops
+            .iter()
+            .filter_map(|drop| self.owner_drop(drop))
+            .collect();
         for scope in (depth as usize..open).rev() {
             let found = self.frame_mut().scopes[scope].clone();
             let (inner, outer): (Vec<_>, Vec<_>) = entries
@@ -418,7 +473,7 @@ impl<'checked> Compiler<'checked> {
                 .into_iter()
                 .flatten()
                 .filter(|drop| (Some(drop.slot) == result) == discard)
-                .map(|drop| self.owner_drop(drop)),
+                .filter_map(|drop| self.owner_drop(drop)),
         );
         if entries.is_empty() {
             return;
@@ -426,7 +481,7 @@ impl<'checked> Compiler<'checked> {
         let cleanup = self.intern_plan(CleanupPlan::scope(entries));
         let mark = self.mark();
         let scratch = self.temp();
-        if !discard && tables.linear_expr(expr) {
+        if !discard && self.owns_result(expr) {
             let continuation = self.scope_plan(at.site);
             let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
             if !remaining.iter().any(|drop| drop.slot == value) {
@@ -474,6 +529,16 @@ pub fn compile_unpropagated(
     compile_validated(checked, units, Build::Unpropagated)
 }
 
+/// The monomorphized program: each discovered instance lowered under its type arguments
+/// ([ADR-0230] item 3). An ordinary image; the VM runs it as it runs the erased one.
+pub fn compile_mono(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    compile_validated(checked, units, Build::Mono)
+}
+
 /// Every function lowered, reached or not, for a report on each one's decisions.
 pub(crate) fn compile_every(
     checked: &Checked,
@@ -489,6 +554,7 @@ enum Build {
     Session,
     Unpropagated,
     Every,
+    Mono,
 }
 
 fn is_scalar_ty(ty: &Ty) -> bool {
@@ -508,7 +574,7 @@ fn compile_validated(
     units: &[ModuleUnit<'_>],
     build: Build,
 ) -> Result<Program, ExecutionError> {
-    let mut program = lower(checked, units, build == Build::Every)?;
+    let mut program = lower(checked, units, build)?;
     if build == Build::Session
         && let (Some(main), Some(entry)) = (checked.main_fn(), program.main)
     {
@@ -549,7 +615,7 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
 fn lower(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-    every: bool,
+    build: Build,
 ) -> Result<Program, ExecutionError> {
     // The checker adds the prelude whether or not a caller did, so its module needs a unit too.
     assert_eq!(
@@ -558,7 +624,10 @@ fn lower(
         "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
     );
     let mut compiler = new_compiler(checked, units)?;
-    compiler.reserve_roots(every);
+    if build == Build::Mono {
+        compiler.mono = Some(instances::Mono::new(crate::mono::discover(checked, units)?));
+    }
+    compiler.reserve_roots(build == Build::Every);
     compiler.compile_pending_bodies();
     compiler.bind_builtins();
     assert!(
@@ -639,10 +708,13 @@ fn new_compiler<'checked>(
         pending: Vec::new(),
         closures: HashMap::new(),
         defaults: HashMap::new(),
+        closure_instances: HashMap::new(),
         lexical_fns: HashMap::new(),
         functions: HashMap::new(),
         constants: HashMap::new(),
         builtins: HashMap::new(),
+        mono: None,
+        instancing: instances::Instancing::default(),
     })
 }
 

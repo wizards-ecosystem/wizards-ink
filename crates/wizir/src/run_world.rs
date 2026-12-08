@@ -25,7 +25,7 @@ pub struct RunWorld {
     pub fault_kind: EnumId,
     /// The prelude's `Arena` and `Graph`, which show as domains ([ADR-0206]).
     pub domains: Option<RunDomains>,
-    pub fn_sites: HashMap<(ModuleId, ItemId), FnId>,
+    pub fn_sites: HashMap<(ModuleId, ItemId, u32), FnId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,6 +68,8 @@ pub struct RunFn {
     pub name: String,
     pub module: ModuleId,
     pub site: ItemId,
+    /// Which of the functions at one site it is: a generic function's instances share its site.
+    pub instance: u32,
     pub span: Span,
 }
 
@@ -105,7 +107,7 @@ impl RunWorld {
             };
             if self
                 .fn_sites
-                .insert((info.module, info.site), FnId(index))
+                .insert((info.module, info.site, info.instance), FnId(index))
                 .is_some()
             {
                 return false;
@@ -126,8 +128,8 @@ impl RunWorld {
         &self.fns[id.0 as usize]
     }
 
-    pub fn fn_id(&self, module: ModuleId, site: ItemId) -> FnId {
-        self.fn_sites[&(module, site)]
+    pub fn fn_id(&self, module: ModuleId, site: ItemId, instance: u32) -> FnId {
+        self.fn_sites[&(module, site, instance)]
     }
 
     pub fn builtin(&self, id: BuiltinId) -> &'static str {

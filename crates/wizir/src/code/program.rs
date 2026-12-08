@@ -87,7 +87,7 @@ pub struct Body {
     pub module: ModuleId,
     pub span: Span,
     /// For a closure body, its source-stable site, which survives a REPL recompilation.
-    pub site: Option<(ModuleId, ClosureId)>,
+    pub site: Option<(ModuleId, ClosureId, u32)>,
     pub params: Vec<ParamDecl>,
     pub captures: Vec<CaptureDecl>,
     pub registers: u32,
@@ -182,7 +182,7 @@ pub struct Program {
     pub writebacks: Vec<Vec<Writeback>>,
     pub cleanups: Vec<CleanupPlan>,
     /// Closure site to body, so calling a closure value finds its code.
-    pub closure_bodies: std::collections::HashMap<(u32, ClosureId), BodyId>,
+    pub closure_bodies: std::collections::HashMap<(u32, ClosureId, u32), BodyId>,
     pub checked_identity: Option<Arc<()>>,
     pub world: RunWorld,
     pub main: Option<MainEntry>,
@@ -312,10 +312,10 @@ impl Program {
     }
 
     /// The body a closure value of `site` in `module` runs.
-    pub fn closure_target(&self, module: ModuleId, site: ClosureId) -> BodyId {
+    pub fn closure_target(&self, module: ModuleId, site: ClosureId, instance: u32) -> BodyId {
         *self
             .closure_bodies
-            .get(&(module.0, site))
+            .get(&(module.0, site, instance))
             .expect("a closure value's site has a body")
     }
 

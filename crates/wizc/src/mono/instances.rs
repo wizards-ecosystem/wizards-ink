@@ -114,13 +114,40 @@ fn same_head(left: &Ty, right: &Ty) -> bool {
 }
 
 /// Homeomorphic embedding: `small` is `big` with nodes taken out (Kruskal's well-quasi-order).
+/// Decided once per pair of nodes, children before parents, so it costs `|small| * |big|`.
 fn embeds(small: &Ty, big: &Ty) -> bool {
-    (same_head(small, big) && {
-        let mut rest = big.children();
-        small
-            .children()
-            .all(|part| rest.any(|candidate| embeds(part, candidate)))
-    }) || big.children().any(|child| embeds(small, child))
+    let (small, big) = (nodes(small), nodes(big));
+    let width = big.len();
+    let mut embedded = vec![false; small.len() * width];
+    for (s, (small_ty, small_children)) in small.iter().enumerate().rev() {
+        for (b, (big_ty, big_children)) in big.iter().enumerate().rev() {
+            let at = |s: usize, b: usize| embedded[s * width + b];
+            let mut rest = big_children.iter();
+            let holds = (same_head(small_ty, big_ty)
+                && small_children
+                    .iter()
+                    .all(|&part| rest.any(|&candidate| at(part, candidate))))
+                || big_children.iter().any(|&child| at(s, child));
+            embedded[s * width + b] = holds;
+        }
+    }
+    embedded[0]
+}
+
+/// A type's nodes in preorder, each with the positions of its children, which come after it.
+fn nodes(ty: &Ty) -> Vec<(&Ty, Vec<usize>)> {
+    let mut nodes: Vec<(&Ty, Vec<usize>)> = Vec::new();
+    let mut pending = vec![(ty, None)];
+    while let Some((ty, parent)) = pending.pop() {
+        let index = nodes.len();
+        if let Some(parent) = parent {
+            let (_, children): &mut (&Ty, Vec<usize>) = &mut nodes[parent];
+            children.push(index);
+        }
+        nodes.push((ty, Vec::new()));
+        pending.extend(ty.children().rev().map(|child| (child, Some(index))));
+    }
+    nodes
 }
 
 /// Whether a type names no type parameter or inference variable.

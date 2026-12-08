@@ -156,9 +156,10 @@ fn image_with(
     writer.part = "closures";
     let mut closures: Vec<_> = program.closure_bodies.iter().collect();
     closures.sort_unstable_by_key(|(key, _)| **key);
-    writer.seq(&closures, |writer, ((module, site), body)| {
+    writer.seq(&closures, |writer, ((module, site, instance), body)| {
         writer.u32(*module);
         writer.closure_id(*site);
+        writer.u32(*instance);
         writer.u32(body.0);
     });
     writer.part = "foreign";
@@ -455,6 +456,7 @@ impl Writer {
         self.seq(&fns, |writer, (body, info)| {
             writer.u32(body.0);
             writer.item(info.site);
+            writer.u32(info.instance);
         });
         Ok(())
     }
@@ -484,9 +486,10 @@ impl Writer {
         self.part = "body span";
         self.span(body.span);
         self.part = "body site";
-        self.option(body.site.as_ref(), |writer, (module, site)| {
+        self.option(body.site.as_ref(), |writer, (module, site, instance)| {
             writer.u32(module.0);
             writer.closure_id(*site);
+            writer.u32(*instance);
         });
         self.part = "body params";
         self.seq(&body.params, |writer, param| writer.param(*param));

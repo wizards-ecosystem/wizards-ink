@@ -6,7 +6,7 @@ use crate::vm::code::{
     Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg, Root, local_place,
 };
 
-use super::{At, Compiler, moved_or_copied, scalar_type};
+use super::{At, Compiler, moved_or_copied};
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -276,7 +276,7 @@ impl<'checked> Compiler<'checked> {
         }
         let part = self.temp();
         let ty = self.tables(module).pat_tys.get(&pat);
-        let scalar = ty.and_then(scalar_type);
+        let scalar = ty.and_then(|ty| self.scalar_of(ty));
         let ownership = ty.map_or(OwnershipClass::None, |ty| {
             self.ownership_class(module, ty, &self.frame().param_bounds)
         });

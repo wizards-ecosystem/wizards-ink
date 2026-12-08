@@ -164,10 +164,13 @@ impl BodyVerifier<'_> {
             body.cells.is_sorted_by(|left, right| left < right),
             "cell slots are ascending and distinct",
         )?;
-        if let Some((module, closure)) = body.site {
+        if let Some((module, closure, instance)) = body.site {
             self.site.require(
                 module == body.module
-                    && self.program.closure_bodies.get(&(module.0, closure))
+                    && self
+                        .program
+                        .closure_bodies
+                        .get(&(module.0, closure, instance))
                         == self.site.body.map(BodyId).as_ref(),
                 "a closure body is registered at its site",
             )?;
@@ -1262,14 +1265,14 @@ fn takes_by_value(
 
 fn closure_maps(program: &Program) -> Result<(), InvalidBytecode> {
     let site = CodeLocation::default();
-    for (&(module, closure), body) in in_key_order(&program.closure_bodies) {
+    for (&(module, closure, instance), body) in in_key_order(&program.closure_bodies) {
         let body = site.get(
             &program.bodies,
             body.0,
             "a closure map names an existing body",
         )?;
         site.require(
-            body.site == Some((ModuleId(module), closure)),
+            body.site == Some((ModuleId(module), closure, instance)),
             "a closure map agrees with its body's site",
         )?;
     }

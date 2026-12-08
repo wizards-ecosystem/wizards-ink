@@ -596,6 +596,7 @@ impl<'checked> Interp<'checked> {
                 Ok(Value::Fn(crate::interp::value::FnValue {
                     module: info.module,
                     site: info.site,
+                    instance: 0,
                 }))
             }
             NameRes::Builtin(id) => Ok(Value::Builtin(id)),
@@ -646,6 +647,7 @@ impl<'checked> Interp<'checked> {
         Value::Closure(Heap::new(ClosureValue {
             module,
             site: self.ast(module).closure_id(expr),
+            instance: 0,
             captures,
         }))
     }

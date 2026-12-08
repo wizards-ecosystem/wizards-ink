@@ -2,7 +2,7 @@
 //!
 //! A program's first line may be a mode header: `// run` (the default), `// check` (must check clean, is not run)
 //! or `// check-fail`. A `run` program passes every `test` block it declares on the VM and, when it has a `main`,
-//! runs it on the VM and on the native tier, which must agree; that run's stdout, stderr and exit code are compared
+//! runs it on the VM, from its monomorphized image on the VM, and on the native tier, which must agree; that run's stdout, stderr and exit code are compared
 //! with `<name>.stdout`, `.stderr` and `.exit` beside it (an absent file means empty output and exit 0).
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
@@ -1007,6 +1007,31 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
     if oracle_sampled(case) {
         failures.extend(oracle_check(case, built, &vm, driver.host_occurrences()));
     }
+    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    match vm::compile_mono(&built.checked, &units) {
+        Ok(mono) => {
+            let observed = observe(built, case, Engine::Compiled(&mono));
+            failures.extend(looked_inside("mono image", resources));
+            // Instances build dictionaries erased code passed on: what the program shows must match.
+            if (&observed.stdout, &observed.stderr, observed.exit)
+                != (&vm.stdout, &vm.stderr, vm.exit)
+            {
+                failures.push(format!(
+                    "mono image diverged
+  vm:   {vm:?}
+  mono: {observed:?}"
+                ));
+            }
+            if observed.counted.allocations != observed.counted.logical_frees {
+                failures.push(format!(
+                    "the mono image's counters do not balance: {:?}",
+                    observed.counted
+                ));
+            }
+        }
+        Err(error) => failures.push(format!("mono image does not compile: {error}")),
+    }
+    drop(units);
     match wizc::native::compile(&built.program) {
         Ok(native) => {
             NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);

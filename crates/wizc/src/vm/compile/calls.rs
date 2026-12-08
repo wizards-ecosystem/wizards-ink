@@ -46,6 +46,7 @@ impl CallState {
 
 #[derive(Clone, Copy)]
 struct BoundCall {
+    expr: ExprId,
     dst: Reg,
     window: Reg,
     count: u32,
@@ -71,6 +72,7 @@ struct SeatedArguments {
 }
 
 struct DefaultSeat {
+    call: ExprId,
     default: ExprId,
     param: usize,
     slot: Reg,
@@ -286,7 +288,7 @@ impl<'checked> Compiler<'checked> {
         let moved = self.frame_tables().linear_expr(operand);
         self.declare_value(window, module, error_ty);
         self.emit_field(window, value, moved_or_copied(moved), 0, at);
-        if moved {
+        if moved && self.owns_residue(value) {
             let plan = self.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                 moved: vec![vec![0]],
                 ..self.owner(value)
@@ -304,14 +306,13 @@ impl<'checked> Compiler<'checked> {
         window: Reg,
         at: At,
     ) {
-        let module = self.module();
         match target {
             CallTarget::Fn(id) => {
-                let passed = match self.tables(module).dictionaries.get(&expr).cloned() {
+                let passed = match self.dictionary_steps(expr) {
                     Some(steps) => self.pass_dictionaries(window + 1, &steps, at, &[]),
                     None => 0,
                 };
-                let function = self.function(id);
+                let function = self.callee_at(expr, id);
                 self.emit_pending(
                     Op::Call(converted, Callee::Fn(function), window, 1 + passed, 0),
                     at,
@@ -324,6 +325,7 @@ impl<'checked> Compiler<'checked> {
                 bound,
             } => {
                 let call = BoundCall {
+                    expr,
                     dst: converted,
                     window,
                     count: 1,
@@ -534,6 +536,36 @@ impl<'checked> Compiler<'checked> {
     }
 
     /// A call of the implementation the `bound` dictionary names, its own dictionaries after the arguments.
+    /// A requirement call in an instance: its implementation's instance, called directly.
+    fn call_implementation(
+        &mut self,
+        call: BoundCall,
+        function: FnId,
+        steps: &[Evidence],
+        pending: &[CleanupDrop],
+    ) {
+        let BoundCall {
+            dst,
+            window,
+            count,
+            writebacks,
+            at,
+            ..
+        } = call;
+        let passed = self.pass_dictionaries(window + count, steps, at, pending);
+        self.emit_pending(
+            Op::Call(
+                dst,
+                Callee::Fn(function),
+                window,
+                count + passed,
+                writebacks,
+            ),
+            at,
+            pending,
+        );
+    }
+
     fn call_through_bound(
         &mut self,
         call: BoundCall,
@@ -542,7 +574,10 @@ impl<'checked> Compiler<'checked> {
         bound: u32,
         pending: &[CleanupDrop],
     ) {
-        let BoundCall { dst, at, .. } = call;
+        let BoundCall { expr, dst, at, .. } = call;
+        if let Some((function, steps)) = self.requirement_target(expr) {
+            return self.call_implementation(call, function, &steps, pending);
+        }
         let erased = self.erased_requirement(interface, requirement, bound);
         let arms = self.conformance_arms(interface, requirement);
         if arms.is_empty() {
@@ -573,11 +608,16 @@ impl<'checked> Compiler<'checked> {
             result
         };
         self.note_ownership(target, erased.return_ownership);
+        let discovered = self.targets_at(expr).map(<[_]>::to_vec);
         let arms = arms
             .iter()
-            .map(|arm| {
+            .enumerate()
+            .map(|(index, arm)| {
                 let declaration = self.program.dictionary_calls.len() as u32;
-                let function = self.function(arm.implementation);
+                let function = match &discovered {
+                    Some(targets) => self.instance_function(targets[index]),
+                    None => self.function(arm.implementation),
+                };
                 self.program.dictionary_calls.push(DictionaryCallDecl {
                     function,
                     params: erased
@@ -684,7 +724,7 @@ impl<'checked> Compiler<'checked> {
             .find(|fact| fact.param == param)
             .expect("a checked inout source");
         let ownership = self.ownership_class(state.module, &fact.ty, &self.frame().param_bounds);
-        if self.checked.world.cleanup_hold(&fact.ty) != CleanupHold::None {
+        if self.checked.world.cleanup_hold(&self.close(&fact.ty)) != CleanupHold::None {
             self.frame_mut().channel_places.push(Place { root, path });
         }
         let writeback = Writeback {
@@ -904,6 +944,7 @@ impl<'checked> Compiler<'checked> {
                 }
                 ArgSource::Default(default) => {
                     let seat = DefaultSeat {
+                        call: state.expr,
                         default: *default,
                         param,
                         slot,
@@ -959,7 +1000,7 @@ impl<'checked> Compiler<'checked> {
         let resolution = &state.resolution;
         let count = resolution.args.len() as u32;
         let callee = match resolution.target {
-            CallTarget::Fn(id) => Some(Callee::Fn(self.function(id))),
+            CallTarget::Fn(id) => Some(Callee::Fn(self.callee_at(expr, id))),
             CallTarget::Builtin(id) => Some(Callee::Builtin(self.builtin(id))),
             CallTarget::StructCtor(id) => Some(Callee::Struct(id)),
             CallTarget::StructUpdate(_) => unreachable!("an update writes into its base"),
@@ -971,6 +1012,7 @@ impl<'checked> Compiler<'checked> {
                 bound,
             } => {
                 let call = BoundCall {
+                    expr,
                     dst,
                     window,
                     count,
@@ -982,9 +1024,8 @@ impl<'checked> Compiler<'checked> {
             }
         };
         if let Some(callee) = callee {
-            let module = self.module();
-            let passed = match self.tables(module).dictionaries.get(&expr) {
-                Some(steps) => self.pass_dictionaries(window + count, steps, at, pending),
+            let passed = match self.dictionary_steps(expr) {
+                Some(steps) => self.pass_dictionaries(window + count, &steps, at, pending),
                 None => 0,
             };
             self.emit_pending(
@@ -1027,6 +1068,7 @@ impl<'checked> Compiler<'checked> {
         pending: &mut Vec<CleanupDrop>,
     ) -> Option<Reg> {
         let DefaultSeat {
+            call,
             default,
             param,
             slot,
@@ -1039,20 +1081,25 @@ impl<'checked> Compiler<'checked> {
             }
             _ => unreachable!("only named functions have default arguments"),
         };
-        let body = self.default_body(callee_module, default, bounds_key);
+        // The default runs in its callee's instance, so its type is read at the callee's arguments.
+        let instancing = match self.targets_at(call).map(|targets| targets[0]) {
+            Some(callee) => self.instancing_of(callee),
+            None => self.instancing.clone(),
+        };
+        let default_ty =
+            self.tables(callee_module)
+                .expr_tys
+                .get(&default)
+                .map(|ty| match &instancing.theta {
+                    Some(theta) if !theta.is_empty() => ty.instantiate(theta),
+                    _ => ty.clone(),
+                });
+        let body = self.default_body(callee_module, default, bounds_key, instancing);
         let bounds = &self.tables(callee_module).bodies[&bounds_key].param_bounds;
-        let ownership = self
-            .tables(callee_module)
-            .expr_tys
-            .get(&default)
-            .map_or(OwnershipClass::None, |ty| {
-                self.ownership_class(callee_module, ty, bounds)
-            });
-        let scalar = self
-            .tables(callee_module)
-            .expr_tys
-            .get(&default)
-            .and_then(scalar_type);
+        let ownership = default_ty.as_ref().map_or(OwnershipClass::None, |ty| {
+            self.ownership_of_closed(callee_module, ty, bounds)
+        });
+        let scalar = default_ty.as_ref().and_then(scalar_type);
         let read = ownership.is_linear() && self.checked.world.param_is_read(&target, param);
         let owner = if read { self.temp() } else { slot };
         self.note_ownership(owner, ownership);

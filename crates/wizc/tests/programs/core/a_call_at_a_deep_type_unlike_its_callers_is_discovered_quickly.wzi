@@ -1,0 +1,13 @@
+// run
+// A call at a deeply nested type unlike its caller's: discovery decides that neither embeds in the
+// other in time proportional to the two types' sizes.
+fn depth<T>(value: T, again: Bool) -> Int {
+    if again {
+        return depth([[[[[[[[[[[[[[[[[[[[[[[[[true]]]]]]]]]]]]]]]]]]]]]]]]], false)
+    }
+    0
+}
+
+fn main() uses io {
+    print("{depth([[[[[[[[[[[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]]]]]]]]]], true)}")
+}

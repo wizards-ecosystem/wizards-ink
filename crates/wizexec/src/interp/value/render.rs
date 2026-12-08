@@ -191,8 +191,11 @@ impl<'value> Rendering<'_, 'value> {
             }
             Value::Fn(value) => {
                 self.text.push_str("fn ");
-                self.text
-                    .push_str(&world.fn_info(world.fn_id(value.module, value.site)).name);
+                self.text.push_str(
+                    &world
+                        .fn_info(world.fn_id(value.module, value.site, value.instance))
+                        .name,
+                );
             }
             Value::Builtin(id) => {
                 self.text.push_str("fn ");

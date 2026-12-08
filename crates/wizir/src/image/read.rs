@@ -123,6 +123,7 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
         .seq(5, |reader| {
             let id = reader.u32()?;
             let site = reader.item()?;
+            let instance = reader.u32()?;
             let Some(body) = bodies.get(id as usize) else {
                 return reader.fail("a function names an existing body");
             };
@@ -130,6 +131,7 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
                 name: body.name.clone(),
                 module: body.module,
                 site,
+                instance,
                 span: body.span,
             };
             Ok((BodyId(id), info))
@@ -183,7 +185,8 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     let closures = reader.seq(13, |reader| {
         let module = reader.u32()?;
         let site = reader.closure_id()?;
-        Ok(((module, site), BodyId(reader.u32()?)))
+        let instance = reader.u32()?;
+        Ok(((module, site, instance), BodyId(reader.u32()?)))
     })?;
     if !closures.windows(2).all(|pair| pair[0].0 < pair[1].0) {
         return reader.fail("closure sites are strictly ascending");
@@ -346,7 +349,7 @@ fn references(program: &Program) -> Result<(), &'static str> {
         program
             .closure_bodies
             .keys()
-            .all(|(id, _)| module(ModuleId(*id)))
+            .all(|(id, _, _)| module(ModuleId(*id)))
             && foreign_modules(program).all(module),
         "a site names an existing module",
     )?;
@@ -608,7 +611,8 @@ impl Reader<'_> {
         let name = self.str()?;
         let module = self.module()?;
         let span = self.span()?;
-        let site = self.option(|reader| Ok((reader.module()?, reader.closure_id()?)))?;
+        let site =
+            self.option(|reader| Ok((reader.module()?, reader.closure_id()?, reader.u32()?)))?;
         let params = self.seq(2, Reader::param)?;
         let captures = self.seq(2, |reader| {
             let storage = match reader.tag(2)? {

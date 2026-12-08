@@ -11,7 +11,9 @@ use crate::vm::code::{
     ParamDecl, ParamMode, Reg, Root, ScalarType,
 };
 
-use super::{At, Compiler, FrameBuilder, ScalarState, is_scalar_ty, param_mode, scalar_type};
+use super::instances::Instancing;
+use super::{At, Compiler, FrameBuilder, ScalarState, param_mode};
+use crate::mono::Unit;
 
 /// `info_key` is the checker's key for the frame layout: a closure's is its expression, not its block.
 struct BodyPlan {
@@ -25,6 +27,8 @@ struct BodyPlan {
     result_scalar: Option<ScalarType>,
     span: Span,
     closure: Option<ExprId>,
+    /// Which of its site's closure bodies it is.
+    site_instance: u32,
     patterns: Vec<PatId>,
 }
 
@@ -32,6 +36,7 @@ pub(super) enum Pending {
     Fn {
         id: BodyId,
         fn_id: FnId,
+        instancing: Instancing,
     },
     /// A test, a constant, a default argument: a body with no parameters.
     Body {
@@ -40,6 +45,7 @@ pub(super) enum Pending {
         body: ExprId,
         bounds_key: ExprId,
         lexical_fn: Option<FnId>,
+        instancing: Instancing,
     },
     Closure {
         id: BodyId,
@@ -48,6 +54,8 @@ pub(super) enum Pending {
         body: ExprId,
         params: u32,
         lexical_fn: Option<FnId>,
+        instancing: Instancing,
+        site_instance: u32,
     },
 }
 
@@ -66,10 +74,12 @@ impl Compiler<'_> {
             }
         }
         if let Some(main) = checked.main_entry() {
-            self.program.main = Some(MainEntry {
-                function: self.function(main.function),
-                ..main
-            });
+            let discovered = self.mono.as_ref().and_then(|mono| mono.discovery.main);
+            let function = match discovered {
+                Some(instance) => self.instance_function(instance),
+                None => self.function(main.function),
+            };
+            self.program.main = Some(MainEntry { function, ..main });
         }
         for index in 0..checked.world.tests.len() {
             let info = &checked.world.tests[index];
@@ -81,12 +91,16 @@ impl Compiler<'_> {
                 body: info.body,
                 bounds_key: info.body,
                 lexical_fn: None,
+                instancing: Instancing {
+                    unit: self.mono.as_ref().map(|_| Unit::Test(index as u32)),
+                    theta: None,
+                },
             });
         }
         let mut structs = std::mem::take(&mut self.program.world.structs);
         for info in &mut structs {
             if let Some(Close::Fn(id)) = &mut info.close {
-                *id = self.function(*id);
+                *id = self.close_function(*id);
             }
         }
         self.program.world.structs = structs;
@@ -106,6 +120,7 @@ impl Compiler<'_> {
         self.pending.push(Pending::Fn {
             id: body,
             fn_id: checked,
+            instancing: Instancing::default(),
         });
         id
     }
@@ -126,19 +141,23 @@ impl Compiler<'_> {
             body: info.value,
             bounds_key: info.value,
             lexical_fn: None,
+            instancing: Instancing {
+                unit: self.mono.as_ref().map(|_| Unit::Const(checked)),
+                theta: None,
+            },
         });
         id
     }
 
     pub(super) fn compile_pending_bodies(&mut self) {
         while let Some(job) = self.pending.pop() {
-            self.compile_pending(&job);
+            self.compile_pending(job);
         }
     }
 
     /// The body for a closure expression, compiled once and shared.
     pub(super) fn closure_body(&mut self, module: ModuleId, expr: ExprId) -> BodyId {
-        let key = (module.0, expr.0);
+        let key = (module.0, expr.0, self.instancing.unit);
         if let Some(id) = self.closures.get(&key) {
             return *id;
         }
@@ -150,6 +169,10 @@ impl Compiler<'_> {
         let id = self.reserve("fn(..)".to_string(), module, span);
         self.closures.insert(key, id);
         let lexical_fn = self.frame_mut().lexical_fn;
+        let site = self.ast(module).closure_id(expr);
+        let count = self.closure_instances.entry((module.0, site)).or_insert(0);
+        let site_instance = *count;
+        *count += 1;
         self.pending.push(Pending::Closure {
             id,
             module,
@@ -157,6 +180,8 @@ impl Compiler<'_> {
             body,
             params,
             lexical_fn,
+            instancing: self.instancing.clone(),
+            site_instance,
         });
         id
     }
@@ -167,8 +192,9 @@ impl Compiler<'_> {
         module: ModuleId,
         expr: ExprId,
         bounds_key: ExprId,
+        instancing: Instancing,
     ) -> BodyId {
-        let key = (module.0, expr.0);
+        let key = (module.0, expr.0, instancing.unit);
         if let Some(id) = self.defaults.get(&key) {
             return *id;
         }
@@ -182,11 +208,12 @@ impl Compiler<'_> {
             body: expr,
             bounds_key,
             lexical_fn,
+            instancing,
         });
         id
     }
 
-    fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
+    pub(super) fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
         self.program.bodies.push(Body {
             failure_metadata: None,
             name,
@@ -219,16 +246,27 @@ impl Compiler<'_> {
         BodyId(self.program.bodies.len() as u32 - 1)
     }
 
-    fn compile_pending(&mut self, job: &Pending) {
-        let (id, plan) = match *job {
-            Pending::Fn { id, fn_id } => (id, self.function_plan(fn_id)),
+    fn compile_pending(&mut self, job: Pending) {
+        let (id, plan) = match job {
+            Pending::Fn {
+                id,
+                fn_id,
+                instancing,
+            } => {
+                self.instancing = instancing;
+                (id, self.function_plan(fn_id))
+            }
             Pending::Body {
                 id,
                 module,
                 body,
                 bounds_key,
                 lexical_fn,
-            } => (id, self.body_plan(module, body, bounds_key, lexical_fn)),
+                instancing,
+            } => {
+                self.instancing = instancing;
+                (id, self.body_plan(module, body, bounds_key, lexical_fn))
+            }
             Pending::Closure {
                 id,
                 module,
@@ -236,19 +274,24 @@ impl Compiler<'_> {
                 body,
                 params,
                 lexical_fn,
-            } => (
-                id,
-                self.closure_plan(module, expr, body, params, lexical_fn),
-            ),
+                instancing,
+                site_instance,
+            } => {
+                self.instancing = instancing;
+                let mut plan = self.closure_plan(module, expr, body, params, lexical_fn);
+                plan.site_instance = site_instance;
+                (id, plan)
+            }
         };
         self.compile_body(id, plan);
+        self.instancing = Instancing::default();
     }
 
     fn function_plan(&self, fn_id: FnId) -> BodyPlan {
         let info = self.checked.world.fn_info(fn_id);
         let (module, body, span) = (info.module, info.body, info.span);
         let params = info.params.len() as u32;
-        let result_scalar = scalar_type(&info.return_type);
+        let result_scalar = self.scalar_of(&info.return_type);
         let bounds = &info.bounds;
         BodyPlan {
             module,
@@ -272,6 +315,7 @@ impl Compiler<'_> {
             result_scalar,
             span,
             closure: None,
+            site_instance: 0,
             patterns: info.params.iter().map(|param| param.pattern).collect(),
         }
     }
@@ -288,7 +332,7 @@ impl Compiler<'_> {
             .tables(module)
             .expr_tys
             .get(&body)
-            .and_then(scalar_type);
+            .and_then(|ty| self.scalar_of(ty));
         BodyPlan {
             module,
             body,
@@ -300,6 +344,7 @@ impl Compiler<'_> {
             result_scalar,
             span,
             closure: None,
+            site_instance: 0,
             patterns: Vec::new(),
         }
     }
@@ -317,7 +362,7 @@ impl Compiler<'_> {
             .tables(module)
             .expr_tys
             .get(&body)
-            .and_then(scalar_type);
+            .and_then(|ty| self.scalar_of(ty));
         BodyPlan {
             module,
             body,
@@ -341,6 +386,7 @@ impl Compiler<'_> {
             result_scalar,
             span,
             closure: Some(expr),
+            site_instance: 0,
             patterns: match &self.ast(module).expr(expr).kind {
                 ast::ExprKind::Closure { params, .. } => {
                     params.iter().map(|param| param.pat).collect()
@@ -389,7 +435,16 @@ impl Compiler<'_> {
             if self.ownership_class(module, ty, bounds) != OwnershipClass::Counted {
                 continue;
             }
-            match self.checked.world.cleanup_hold(ty) {
+            // The checker's plans name a generically tested copy from its declaration on, which
+            // only a shadow, filled when it is written, can own.
+            let hold = match (
+                self.checked.world.cleanup_hold(ty),
+                self.checked.world.cleanup_hold(&self.close(ty)),
+            ) {
+                (CleanupHold::Tested, CleanupHold::Lexical) => CleanupHold::Tested,
+                (_, closed) => closed,
+            };
+            match hold {
                 CleanupHold::None => {}
                 CleanupHold::Lexical if lent => channels = true,
                 _ if lent => {}
@@ -447,13 +502,18 @@ impl Compiler<'_> {
             next_temp: slots + shadow_count,
             max_reg: slots + shadow_count,
             scalar: info
-                .map(|body| body.slot_tys.iter().map(is_scalar_ty).map(Some).collect())
+                .map(|body| {
+                    body.slot_tys
+                        .iter()
+                        .map(|ty| Some(self.scalar_of(ty).is_some()))
+                        .collect()
+                })
                 .unwrap_or_default(),
             scalar_types: info
                 .map(|body| {
                     body.slot_tys
                         .iter()
-                        .map(|ty| match scalar_type(ty) {
+                        .map(|ty| match self.scalar_of(ty) {
                             Some(ty) => ScalarState::Exact(ty),
                             None => ScalarState::Mixed,
                         })
@@ -461,7 +521,7 @@ impl Compiler<'_> {
                 })
                 .unwrap_or_default(),
             current_scalar_types: info
-                .map(|body| body.slot_tys.iter().map(scalar_type).collect())
+                .map(|body| body.slot_tys.iter().map(|ty| self.scalar_of(ty)).collect())
                 .unwrap_or_default(),
             scalar_hints: Vec::new(),
             scalar_results: Vec::new(),
@@ -534,6 +594,7 @@ impl Compiler<'_> {
             lexical_fn,
             result_scalar,
             closure,
+            site_instance,
             ..
         } = plan;
         let info = self.tables(module).bodies.get(&info_key);
@@ -590,8 +651,10 @@ impl Compiler<'_> {
                     && self.checked.world.is_own_close(function)
             });
         if let Some(site) = closure_site {
-            target.site = Some((module, site));
-            self.program.closure_bodies.insert((module.0, site), id);
+            target.site = Some((module, site, site_instance));
+            self.program
+                .closure_bodies
+                .insert((module.0, site, site_instance), id);
         }
         crate::vm::memory::strengthen_inout_seating(
             &mut self.program,
@@ -606,6 +669,11 @@ impl Compiler<'_> {
             &frame.slot_ownership,
             &mut self.plans,
         );
+        self.note_shadow_cleanups(id);
+    }
+
+    /// The cleanup plans whose every owner is a shadow, which have nothing to do while none is filled.
+    fn note_shadow_cleanups(&mut self, id: BodyId) {
         let body = &self.program.bodies[id.0 as usize];
         if !body.shadows.is_empty() {
             let mut plans: Vec<u32> = body

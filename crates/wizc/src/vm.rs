@@ -18,7 +18,7 @@ pub use wizir::{code, image};
 
 pub use checked_image::{CheckedImageError, decode_for};
 pub use code::Program;
-pub use compile::{compile, compile_unpropagated};
+pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
 pub use exec::Vm;
 pub use testing::{

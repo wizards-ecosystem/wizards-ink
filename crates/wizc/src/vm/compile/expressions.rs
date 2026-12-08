@@ -235,7 +235,7 @@ impl Compiler<'_> {
         self.after_read(base, move |this, base| {
             this.after_temp(index, move |this, index| {
                 let path = if let Some((prefix, link)) = hop {
-                    let (guard, path) = this.slot_guard(written, prefix, index, link);
+                    let (guard, path) = this.slot_guard(expr, written, prefix, index, link);
                     this.emit_slot_guards(Root::Local(base), &[guard], at);
                     path
                 } else {
@@ -480,7 +480,7 @@ impl Compiler<'_> {
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
-            .map(|drop| self.owner_drop(drop).slot)
+            .filter_map(|drop| self.owner_drop(drop).map(|drop| drop.slot))
             .collect();
         self.emit(Op::ScopeEnter, at);
         self.frame_mut().scopes.push(entry);
@@ -539,7 +539,7 @@ impl Compiler<'_> {
             this.patch(skip, ok_at);
             let moved = this.frame_tables().linear_expr(expr);
             this.emit_field(dst, value, moved_or_copied(moved), 0, at);
-            if this.frame_tables().linear_expr(inner) {
+            if this.frame_tables().linear_expr(inner) && this.owns_residue(value) {
                 let plan = this.intern_plan(CleanupPlan::scope(vec![CleanupDrop {
                     moved: if moved { vec![vec![0]] } else { Vec::new() },
                     ..this.owner(value)

@@ -515,6 +515,7 @@ impl Vm<'_> {
                     Value::Fn(crate::interp::value::FnValue {
                         module: info.module,
                         site: info.site,
+                        instance: info.instance,
                     }),
                 );
             }

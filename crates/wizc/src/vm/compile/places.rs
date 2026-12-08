@@ -134,6 +134,7 @@ impl<'checked> Compiler<'checked> {
     /// and the path through that slot's value.
     pub(super) fn slot_guard(
         &mut self,
+        index: ExprId,
         base: ExprId,
         mut domain: Vec<Proj>,
         handle: Reg,
@@ -156,6 +157,7 @@ impl<'checked> Compiler<'checked> {
         let ty = &self.tables(module).expr_tys[&base];
         let place = format!("{written}: {}", display(ty, &self.checked.world));
         let guard = SlotGuard {
+            index,
             domain: domain.clone(),
             handle,
             slot,
@@ -206,11 +208,15 @@ impl<'checked> Compiler<'checked> {
             self.declare_value(window + 3, module, &Ty::Str);
             let place = self.program.intern_string(&guard.place);
             self.emit(Op::Str(window + 3, place), at);
-            let locate = self.function(if guard.link {
-                domains.link_slot_of
-            } else {
-                domains.slot_of
-            });
+            let locate = self.helper_at(
+                guard.index,
+                if guard.link {
+                    domains.link_slot_of
+                } else {
+                    domains.slot_of
+                },
+                true,
+            );
             self.emit_pending(
                 Op::Call(guard.slot, Callee::Fn(locate), window, 4, 0),
                 at,
@@ -283,7 +289,7 @@ impl<'checked> Compiler<'checked> {
                     self.after_temp(index, move |this, index| {
                         if let Some((prefix, link)) = hop {
                             projs.extend(prefix);
-                            let (guard, path) = this.slot_guard(base, projs, index, link);
+                            let (guard, path) = this.slot_guard(step, base, projs, index, link);
                             guards.push(guard);
                             projs = path;
                         } else {
@@ -311,6 +317,8 @@ impl<'checked> Compiler<'checked> {
 /// guard runs, and `place` is the text a stale handle's panic names.
 #[derive(Clone)]
 pub(super) struct SlotGuard {
+    /// The index expression, which discovery keys the guard's instance by.
+    index: ExprId,
     domain: Vec<Proj>,
     handle: Reg,
     slot: Reg,

@@ -1,5 +1,6 @@
 use crate::ast::{ExprId, Site};
-use crate::vm::code::{CleanupDrop, CleanupPlan, Op, Operand, Reg};
+use crate::check::world::CleanupHold;
+use crate::vm::code::{CleanupDrop, CleanupPlan, Op, Operand, OwnershipClass, Reg};
 use crate::vm::memory::register_holds_resource;
 
 use super::{At, Compiler, moved_or_copied};
@@ -10,14 +11,17 @@ impl Compiler<'_> {
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
-            .map(|drop| self.owner_drop(drop))
+            .filter_map(|drop| self.owner_drop(drop))
             .collect()
     }
 
     pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
         let tables = self.frame_tables();
         let entries = match tables.writeback_drops(expr, ordinal) {
-            Some(drops) => drops.iter().map(|drop| self.owner_drop(drop)).collect(),
+            Some(drops) => drops
+                .iter()
+                .filter_map(|drop| self.owner_drop(drop))
+                .collect(),
             // A call after a statement that diverged is compiled but never reached.
             None if tables.pre_call_drops(expr).is_none() => Vec::new(),
             None => panic!("checked writeback delivery state"),
@@ -26,12 +30,27 @@ impl Compiler<'_> {
     }
 
     /// A checker owner as a plan entry: a slot kept by a shadow is cleaned through it ([ADR-0209]).
-    pub(super) fn owner_drop(&self, drop: &crate::check::linear::Drop) -> CleanupDrop {
+    /// In an instance a checker owner whose type there is neither linear nor held to its block's end
+    /// is no owner.
+    pub(super) fn owner_drop(&self, drop: &crate::check::linear::Drop) -> Option<CleanupDrop> {
         let mut entry = CleanupDrop::from(drop);
+        if let Some(theta) = self
+            .instancing
+            .theta
+            .as_deref()
+            .filter(|theta| !theta.is_empty())
+        {
+            let ty = drop.ty.instantiate(theta);
+            let class = self.ownership_of_closed(self.module(), &ty, &self.frame().param_bounds);
+            if !class.is_linear() && self.checked.world.cleanup_hold(&ty) == CleanupHold::None {
+                return None;
+            }
+            entry.holds_resource = class == OwnershipClass::Resource;
+        }
         if let Some(Some(shadow)) = self.frame().shadows.get(drop.slot as usize) {
             entry.slot = *shadow;
         }
-        entry
+        Some(entry)
     }
 
     pub(super) fn owner(&self, reg: Reg) -> CleanupDrop {
@@ -61,7 +80,10 @@ impl Compiler<'_> {
         }
         let plan = match self.frame_tables().unwind_drops(self.frame().body, site) {
             Some(drops) => {
-                let entries = drops.iter().map(|drop| self.owner_drop(drop)).collect();
+                let entries = drops
+                    .iter()
+                    .filter_map(|drop| self.owner_drop(drop))
+                    .collect();
                 self.intern_plan(CleanupPlan::scope(entries))
             }
             None => 0,

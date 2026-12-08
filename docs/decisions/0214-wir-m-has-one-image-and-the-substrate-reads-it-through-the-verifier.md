@@ -25,6 +25,8 @@
   a domain and counts its retirement ([ADR-0206](0206-a-graph-domain-is-a-tagged-value-whose-handles-are-checked-positions.md))
 - Amended 2026-12-07 (format version 7): the image holds only the bodies `main`, the tests and the
   resource closes reach, and its function and constant tables are those bodies' alone ([ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) item 3)
+- Amended 2026-12-07 (format version 8): a function and a closure body name which instance of their site
+  they are, so a generic function's instances in a monomorphized image share its site ([ADR-0230](0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md) item 3)
 
 ## Problem
 

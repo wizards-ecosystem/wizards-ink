@@ -4,7 +4,7 @@ use crate::ast::{ExprId, ExprKind};
 use crate::check::world::CleanupHold;
 use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
-use super::{At, Compiler, scalar_type};
+use super::{At, Compiler};
 
 fn leave_context(contexts: &mut HashMap<Reg, u32>, dst: Reg) {
     let count = contexts
@@ -32,7 +32,7 @@ impl<'checked> Compiler<'checked> {
                 Step::Expr(expr, dst) => {
                     let module = self.module();
                     let ty = self.tables(module).expr_tys.get(&expr);
-                    let scalar = ty.and_then(scalar_type);
+                    let scalar = ty.and_then(|ty| self.scalar_of(ty));
                     if crate::check::never_yields(self.tables(module), self.ast(module), expr) {
                         let call = matches!(
                             self.ast(module).expr(expr).kind,
@@ -44,7 +44,7 @@ impl<'checked> Compiler<'checked> {
                     self.set_scalar_hint(dst, scalar);
                     let held = dst >= self.frame().temps_start()
                         && ty.is_some_and(|ty| {
-                            self.checked.world.cleanup_hold(ty) != CleanupHold::None
+                            self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
                         });
                     *self.frame_mut().result_contexts.entry(dst).or_default() += 1;
                     if held {

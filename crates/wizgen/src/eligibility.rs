@@ -315,11 +315,12 @@ pub(super) fn scalar_closure_plan(
             .then_some(ScalarCapture { reg, moved })
         })
         .collect::<Option<Vec<_>>>()?;
-    let (module, site) = program.body(body).site?;
+    let (module, site, instance) = program.body(body).site?;
     Some(ScalarClosurePlan {
         body,
         module,
         site,
+        instance,
         captures,
         result_scalar: program.body(body).result_scalar,
     })

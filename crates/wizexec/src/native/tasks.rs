@@ -15,6 +15,7 @@ pub struct ScalarClosurePlan {
     pub body: BodyId,
     pub module: ModuleId,
     pub site: ClosureId,
+    pub instance: u32,
     pub captures: Vec<ScalarCapture>,
     pub result_scalar: Option<ScalarType>,
 }
@@ -37,6 +38,7 @@ impl NativeScalarClosure {
         let closure = Heap::new(ClosureValue {
             module: plan.module,
             site: plan.site,
+            instance: plan.instance,
             captures: captures
                 .iter()
                 .copied()

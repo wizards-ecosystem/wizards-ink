@@ -240,10 +240,14 @@ impl<'checked> Walk<'checked> {
             .dictionaries
             .get(&expr)
             .map_or(&[][..], Vec::as_slice);
-        let Some(evidence) = self.close_evidence(context, steps) else {
+        let own = context
+            .instance
+            .map(|id| std::rc::Rc::clone(&self.instances.get(id).evidence));
+        let Some(evidence) = close_evidence(self.world, own.as_deref().unwrap_or(&[]), steps)
+        else {
             return Ok(self.erased(context, function));
         };
-        if self.trees(&evidence).len() != info.witnesses.len() {
+        if trees(self.world, &evidence).len() != info.witnesses.len() {
             return Err(broken("a call's evidence meets each bound of its callee"));
         }
         Ok(self
@@ -254,43 +258,6 @@ impl<'checked> Walk<'checked> {
     fn erased(&mut self, context: Context, function: FnId) -> InstanceId {
         self.instances
             .request(self.world, function, None, Vec::new(), context.instance)
-    }
-
-    /// The evidence a call's dictionaries carry, each of the caller's own bounds replaced by the
-    /// tree its instance holds; `None` inside an erased instance that passes one of its own.
-    fn close_evidence(&self, context: Context, steps: &[Evidence]) -> Option<Vec<ConformanceId>> {
-        let own: Vec<&[ConformanceId]> = match context.instance {
-            Some(id) => self.trees(&self.instances.get(id).evidence),
-            None => Vec::new(),
-        };
-        let mut closed = Vec::new();
-        for step in steps {
-            match *step {
-                Evidence::Conformance(id) => closed.push(id),
-                Evidence::Bound(bound) => closed.extend_from_slice(own.get(bound as usize)?),
-            }
-        }
-        Some(closed)
-    }
-
-    /// A preorder evidence sequence split into its trees.
-    fn trees<'evidence>(
-        &self,
-        evidence: &'evidence [ConformanceId],
-    ) -> Vec<&'evidence [ConformanceId]> {
-        let mut trees = Vec::new();
-        let mut start = 0;
-        while start < evidence.len() {
-            let mut open = 1;
-            let mut end = start;
-            while open > 0 && end < evidence.len() {
-                open = open + self.world.conformance_info(evidence[end]).witnesses.len() - 1;
-                end += 1;
-            }
-            trees.push(&evidence[start..end]);
-            start = end;
-        }
-        trees
     }
 
     /// A requirement call through bound `bound`: in an instance, the implementation its evidence's
@@ -336,8 +303,7 @@ impl<'checked> Walk<'checked> {
             .witnesses
             .get(bound as usize)
             .ok_or(broken("a requirement call names a bound of its function"))?;
-        let tree = *self
-            .trees(&evidence)
+        let tree = *trees(self.world, &evidence)
             .get(bound as usize)
             .ok_or(broken("an instance holds evidence for each bound"))?;
         let conformance = self.world.conformance_info(tree[0]);
@@ -351,7 +317,7 @@ impl<'checked> Walk<'checked> {
         let impl_args: Vec<Ty> = conforming.children().cloned().collect();
         let info = self.world.fn_info(function);
         if impl_args.len() != info.generics as usize
-            || self.trees(&tree[1..]).len() != info.witnesses.len()
+            || trees(self.world, &tree[1..]).len() != info.witnesses.len()
         {
             return Err(broken(
                 "an implementation takes its conformance's type parameters and bounds",
@@ -453,4 +419,42 @@ impl<'checked> Walk<'checked> {
         }
         Ok(())
     }
+}
+
+/// The evidence a call's dictionaries carry, each of the caller's own bounds replaced by its tree in
+/// `own`, the caller instance's evidence; `None` when the caller has no tree for one.
+pub(crate) fn close_evidence(
+    world: &World,
+    own: &[ConformanceId],
+    steps: &[Evidence],
+) -> Option<Vec<ConformanceId>> {
+    let own = trees(world, own);
+    let mut closed = Vec::new();
+    for step in steps {
+        match *step {
+            Evidence::Conformance(id) => closed.push(id),
+            Evidence::Bound(bound) => closed.extend_from_slice(own.get(bound as usize)?),
+        }
+    }
+    Some(closed)
+}
+
+/// A preorder evidence sequence split into its trees.
+pub(crate) fn trees<'evidence>(
+    world: &World,
+    evidence: &'evidence [ConformanceId],
+) -> Vec<&'evidence [ConformanceId]> {
+    let mut trees = Vec::new();
+    let mut start = 0;
+    while start < evidence.len() {
+        let mut open = 1;
+        let mut end = start;
+        while open > 0 && end < evidence.len() {
+            open = open + world.conformance_info(evidence[end]).witnesses.len() - 1;
+            end += 1;
+        }
+        trees.push(&evidence[start..end]);
+        start = end;
+    }
+    trees
 }

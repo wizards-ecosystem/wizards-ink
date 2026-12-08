@@ -19,7 +19,7 @@ case in a fresh forkserver child.
 
 ## Tracked seed corpora
 
-The checked corpus contains 72 seeds and 550,469 bytes. The selection considered the
+The checked corpus contains 72 seeds and 550,737 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
 or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
@@ -39,7 +39,7 @@ task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits
 | `backend_differential` | A nonempty cyclic byte-choice stream, limited to 4,096 bytes | 7 | 7 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,747 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
-| `wirm_image` | The bytes of one image, limited to 1 MiB | 16 | 534,619 |
+| `wirm_image` | The bytes of one image, limited to 1 MiB | 16 | 534,887 |
 | `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
 | `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
 | `engine_parties` | A nonempty cyclic byte-choice stream into the rich generator, limited to 4,096 bytes | 6 | 12 |

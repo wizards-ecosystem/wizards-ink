@@ -467,6 +467,7 @@ pub(crate) fn run_fn(info: &crate::check::world::FnInfo) -> RunFn {
         name: info.name.clone(),
         module: info.module,
         site: info.site,
+        instance: 0,
         span: info.span,
     }
 }

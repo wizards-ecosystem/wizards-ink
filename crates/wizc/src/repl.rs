@@ -1482,8 +1482,11 @@ fn prepare_closure_declarations(
     )?;
     for body in program.bodies() {
         meter.work(1)?;
-        let Some(site) = body.site else { continue };
-        let declaration = retained_declaration(meter, site, body)?;
+        // A session compiles erased, so each closure site has one body.
+        let Some((module, site, _)) = body.site else {
+            continue;
+        };
+        let declaration = retained_declaration(meter, (module, site), body)?;
         meter.poll()?;
         declarations.as_mut().push(declaration);
     }
@@ -1756,7 +1759,7 @@ fn refuse_changed_declarations(
         meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
         let compatible = program
             .closure_bodies
-            .get(&(declaration.site.0.0, declaration.site.1))
+            .get(&(declaration.site.0.0, declaration.site.1, 0))
             .is_some_and(|id| {
                 let body = program.body(*id);
                 body.params == declaration.params && body.captures == declaration.captures

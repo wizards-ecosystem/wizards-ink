@@ -433,7 +433,7 @@ fn assignment(body: &Body, pc: usize, reg: u32) -> Option<(usize, Op)> {
 /// Where each capture of a spawned body is first named in it.
 fn capture_names(session: &Session, module_index: usize, thunk: &Body) -> Vec<Option<Span>> {
     let mut names = vec![None; thunk.captures.len()];
-    let Some((module, site)) = thunk.site else {
+    let Some((module, site, _)) = thunk.site else {
         return names;
     };
     let ast = session.modules[module_index].ast();

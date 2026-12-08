@@ -66,7 +66,10 @@ impl Vm<'_> {
     fn run_dirty(&mut self, callable: Value, args: Vec<Value>, floor: usize) -> Trap<Value> {
         let (body, captures, name) = match callable {
             Value::Fn(value) => {
-                let id = self.program.world.fn_id(value.module, value.site);
+                let id = self
+                    .program
+                    .world
+                    .fn_id(value.module, value.site, value.instance);
                 (
                     self.program.fns[id.0 as usize],
                     Vec::new(),
@@ -74,7 +77,8 @@ impl Vm<'_> {
                 )
             }
             Value::Closure(closure) => (
-                self.program.closure_target(closure.module, closure.site),
+                self.program
+                    .closure_target(closure.module, closure.site, closure.instance),
                 closure.captures.clone(),
                 std::sync::Arc::clone(&self.closure_name),
             ),
