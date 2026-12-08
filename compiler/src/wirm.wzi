@@ -1,0 +1,1767 @@
+// WIR-M as the Wizzy lowering builds it and the encoder writes it: a program of flat tables
+// indexed by typed ids, each pool interned, and each body a set of columns over its
+// instructions. An instruction is its row of the instruction table and a run of `Body.words`,
+// each operand checked against the row's kind as it is placed.
+
+import std.num
+import types.TypeId
+import world.MainAbi
+
+pub struct BodyId {
+    index: Int
+}
+
+pub struct FunctionId {
+    index: Int
+}
+
+pub struct ConstantId {
+    index: Int
+}
+
+pub struct Register {
+    index: Int
+}
+
+pub struct StringId {
+    index: Int
+}
+
+pub struct NumberId {
+    index: Int
+}
+
+pub struct SpecId {
+    index: Int
+}
+
+pub struct PathId {
+    index: Int
+}
+
+pub struct CapturesId {
+    index: Int
+}
+
+pub struct WritebacksId {
+    index: Int
+}
+
+pub struct PlanId {
+    index: Int
+}
+
+pub struct DecompositionId {
+    index: Int
+}
+
+pub struct DictionaryCallId {
+    index: Int
+}
+
+pub struct BoundCallId {
+    index: Int
+}
+
+/// A builtin by its place in the program's own signature pool, not the image's sorted table.
+pub struct BuiltinId {
+    index: Int
+}
+
+pub struct StructId {
+    index: Int
+}
+
+pub struct EnumId {
+    index: Int
+}
+
+/// A branch target in one body, bound to an instruction once that instruction is reached.
+pub struct Label {
+    index: Int
+}
+
+pub struct Span {
+    start: Int
+    end: Int
+}
+
+/// What one operand of an instruction is, and so how many words it takes.
+pub enum Kind {
+    RegArg
+    IntArg
+    FloatArg
+    FlagArg
+    CountArg
+    TargetArg
+    VariantArg
+    StringArg
+    NumberArg
+    SpecArg
+    PathArg
+    CapturesArg
+    WritebacksArg
+    PlanArg
+    DecompositionArg
+    FunctionArg
+    BuiltinArg
+    StructArg
+    EnumArg
+    ConstantArg
+    BodyArg
+    RootArg
+    PlaceArg
+    OperandArg
+    CalleeArg
+    NumericArg
+    ClassArg
+    MaybeRegArg
+}
+
+/// One instruction of the table both compilers read: its opcode, name and operand kinds in
+/// encoding order.
+pub struct Row {
+    code: Int
+    name: String
+    kinds: List<Kind>
+}
+
+pub struct Instructions {
+    rows: List<Row>
+    /// Each row's words: the sum of its operands' widths.
+    widths: List<Int>
+    by_name: Map<String, Int>
+}
+
+pub enum IntKind {
+    I8
+    I16
+    I32
+    I64
+    I128
+    U8
+    U16
+    U32
+    U64
+    U128
+}
+
+pub enum FloatKind {
+    F32
+    F64
+}
+
+pub enum NumKind {
+    IntDomain(IntKind)
+    RawDomain(FloatKind)
+}
+
+pub enum NumOp {
+    Add
+    Sub
+    Mul
+    Div
+    Rem
+    BitAnd
+    BitOr
+    BitXor
+    Shl
+    Shr
+    Neg
+    BitNot
+}
+
+pub struct Numeric {
+    op: NumOp
+    kind: NumKind
+}
+
+/// A fixed-width integer or raw float constant: its two's-complement bits, zero above the
+/// domain, or its float bits in the low half.
+pub struct Number {
+    kind: NumKind
+    bits: Uint128
+}
+
+pub enum Align {
+    AlignLeft
+    AlignRight
+    AlignCenter
+}
+
+pub enum FmtKind {
+    HexLower
+    HexUpper
+    Binary
+    Scientific
+    Percent
+}
+
+pub struct Spec {
+    align: Align?
+    plus: Bool
+    zero: Bool
+    width: Int?
+    comma: Bool
+    precision: Int?
+    kind: FmtKind?
+}
+
+pub enum Root {
+    Local(Register)
+    Captured(Int)
+}
+
+pub enum Mode {
+    Copied
+    Moved
+    Borrowed
+}
+
+pub struct Place {
+    root: Root
+    path: PathId
+}
+
+pub struct Operand {
+    place: Place
+    mode: Mode
+}
+
+pub enum Proj {
+    ToField(Int)
+    AtIndex(Register)
+    AtKey(Register)
+    AtSlice(Register)
+}
+
+pub enum CaptureSource {
+    Shared(Root)
+    Boxed(Root)
+    Snapshot(Operand)
+}
+
+pub enum Ownership {
+    Plain
+    Counted
+    /// A linear value whose type holds no resource: released, never searched.
+    Linear
+    /// A linear value whose type can hold a resource: its cleanup searches it for one to close.
+    Resource
+}
+
+pub enum ParamMode {
+    ByValue
+    ByInout
+    ByRead
+}
+
+pub struct Param {
+    mode: ParamMode
+    class: Ownership
+}
+
+pub struct Writeback {
+    param: Int
+    source: Operand
+    class: Ownership
+    span: Span
+    /// The scope plan the caller runs when writing this parameter back fails.
+    return_plan: PlanId
+}
+
+pub struct PlanEntry {
+    slot: Register
+    moved: List<List<Int>>
+    holds_resource: Bool
+}
+
+pub enum PlanKind {
+    ScopePlan
+    /// The instruction holds argument owners so far; the resume plan applies once it does not.
+    PendingCall(PlanId)
+}
+
+pub struct Plan {
+    vacancies: List<Place>
+    entries: List<PlanEntry>
+    kind: PlanKind
+    retiring: Register?
+}
+
+pub struct Decomposition {
+    nominal: StructId
+    fields: List<Ownership>
+}
+
+pub struct DictionaryCall {
+    function: FunctionId
+    params: List<Param>
+}
+
+/// A requirement call in erased code: the parameters every arm takes, and each conformance's
+/// dictionary call by its slot among its interface's conformances.
+pub struct BoundCall {
+    params: List<Param>
+    arms: List<DictionaryCallId>
+}
+
+pub enum Callee {
+    ToFunction(FunctionId)
+    ToDictionary(DictionaryCallId)
+    ToBuiltin(BuiltinId)
+    ToStruct(StructId)
+    ToVariant(EnumId, Int)
+    ToValue(Register)
+    ToBound(Register, BoundCallId)
+}
+
+/// A representation the engines distinguish (ADR-0228).
+pub enum Rep {
+    IntRep
+    FloatRep
+    FixedRep(IntKind)
+    RawRep(FloatKind)
+    BoolRep
+    UnitRep
+    StrRep
+    BytesRep
+    SecretRep
+    ListRep
+    MapRep
+    SetRep
+    DequeRep
+    HeapRep
+    TupleRep(Int)
+    StructRep(StructId)
+    EnumRep(EnumId)
+    ClosureRep
+    CallableRep
+    TaskRep
+    ChanRep
+    FaultRep
+    LeaseRep
+    AnyRep
+}
+
+pub enum Type {
+    Void
+    Owned(Rep)
+    Lent(Rep)
+}
+
+pub enum Storage {
+    InCell
+    Snapshotted
+}
+
+pub struct CaptureDecl {
+    storage: Storage
+    class: Ownership
+    rep: Rep
+}
+
+/// A closure body's source-stable site: its module, the item that owns it, its ordinal there,
+/// and which instance of that item's closure it is.
+pub struct Site {
+    module: Int
+    item: Int
+    ordinal: Int
+    instance: Int
+}
+
+pub enum FailureKind {
+    TryPropagation
+    Panic
+    Assertion
+    HostError
+    Cleanup
+    Cancellation
+    ResourceLimit
+    ChildTaskFailure
+}
+
+pub enum Origin {
+    FromSource(Int, Span)
+    HostEntry
+}
+
+pub struct FailureSite {
+    kind: FailureKind
+    origin: Origin
+}
+
+pub enum Phase {
+    OutcomeBranch(Bool)
+    Signal
+    Boundary
+}
+
+pub struct Probe {
+    site: Int
+    phase: Phase
+}
+
+pub struct Failures {
+    sites: List<FailureSite>
+    entry: List<Probe>
+    /// One list per instruction.
+    instructions: List<List<Probe>>
+}
+
+/// One body: a function instance, a test, a constant, a default or a closure. The instruction
+/// columns run in parallel, one row per instruction; an instruction's operands are
+/// `words[starts[pc]..]`, as many as its row's width.
+pub struct Body {
+    table: Instructions
+    name: String
+    module: Int
+    span: Span
+    site: Site?
+    params: List<Param>
+    captures: List<CaptureDecl>
+    /// The checker's frame slots, parameters first; temporaries are numbered above them.
+    slots: Int
+    /// The high-water mark of the temporary stack.
+    registers: Int
+    entry: List<Type>
+    result: Rep
+    ops: List<Int>
+    starts: List<Int>
+    words: List<Int>
+    span_starts: List<Int>
+    span_ends: List<Int>
+    /// The abnormal-exit plan each instruction names.
+    unwind: List<Int>
+    /// The ownership class of each instruction's result, as `class_code` numbers it.
+    classes: List<Int>
+    /// Ascending: the instructions whose result a narrower representation is known for. The
+    /// frame pass keeps those whose derived result is `AnyRep`.
+    narrow_pcs: List<Int>
+    narrow_reps: List<Rep>
+    /// Ascending frame points; frame `f` is its entries from `frame_starts[f]` to the next
+    /// frame's start or the end.
+    frame_pcs: List<Int>
+    frame_starts: List<Int>
+    frame_registers: List<Int>
+    frame_types: List<Type>
+    /// Slots a non-escaping closure shares, ascending.
+    cells: List<Int>
+    failures: Failures?
+    /// A resource's own `close`: once it starts, no plan hands its argument back to it.
+    retires_argument: Bool
+    /// Per register, the shadow keeping its value to its block's end, or -1; empty for none.
+    shadows: List<Int>
+    shadow_start: Int
+    shadow_end: Int
+    shadow_cleanups: List<Int>
+    holds_copies: Bool
+    holds_channels: Bool
+    top: Int
+    plan: Int
+    placed: Int
+    /// Per label, its instruction once bound, or -1.
+    labels: List<Int>
+    /// Per label, the last word still waiting for it, or -1; each waiting word holds the one
+    /// before it.
+    waiting: List<Int>
+}
+
+/// What a body is lowered from: a definition at closed type arguments.
+pub enum Definition {
+    FunctionDef(Int)
+    TestDef(Int)
+    ConstantDef(Int)
+    /// A closure by its module and its node there.
+    ClosureDef(Int, Int)
+    /// A parameter's default, by function and parameter.
+    DefaultDef(Int, Int)
+}
+
+pub struct Request {
+    definition: Definition
+    types: List<TypeId>
+}
+
+pub struct Function {
+    body: BodyId
+    item: Int
+    /// Which instance of its item it is: a generic function's instances share its site.
+    instance: Int
+}
+
+pub struct Main {
+    function: FunctionId
+    abi: MainAbi
+}
+
+pub enum Close {
+    ClosedByFunction(FunctionId)
+    ClosedByBuiltin(BuiltinId)
+}
+
+pub struct StructDecl {
+    name: String
+    fields: List<String>
+    close: Close?
+}
+
+pub struct EnumDecl {
+    name: String
+    variants: List<String>
+    arities: List<Int>
+    labels: List<List<String>>
+}
+
+pub struct PreludeTypes {
+    range: StructId
+    caps: StructId
+    utf8_error: StructId
+    option: EnumId
+    result: EnumId
+    parse_error: EnumId
+    fs_error: EnumId
+    desc: EnumId
+    fault_kind: EnumId
+}
+
+pub struct Domains {
+    arena: StructId
+    graph: StructId
+}
+
+pub struct Location {
+    path: String
+    source: String
+}
+
+/// A table whose equal entries are one entry.
+pub struct Pool<T: Hash> {
+    items: List<T>
+    index: Map<T, Int>
+}
+
+pub struct Program {
+    table: Instructions
+    bodies: List<Body>
+    built: List<Bool>
+    /// What each body is lowered from, by body.
+    requests: List<Request>
+    requested: Map<Request, BodyId>
+    /// Bodies requested and not yet taken by `next`.
+    pending: List<BodyId>
+    functions: List<Function>
+    function_ids: Map<Request, FunctionId>
+    /// Per world function, how many instances it has.
+    instances: Map<Int, Int>
+    constants: List<BodyId>
+    constant_ids: Map<Int, ConstantId>
+    tests: List<BodyId>
+    main: Main?
+    entry_effects: List<String>
+    /// Builtin signatures, as the language table writes them.
+    builtins: Pool<String>
+    strings: Pool<String>
+    numbers: Pool<Number>
+    specs: Pool<Spec>
+    paths: Pool<List<Proj>>
+    captures: Pool<List<CaptureSource>>
+    writebacks: Pool<List<Writeback>>
+    plans: Pool<Plan>
+    decompositions: Pool<Decomposition>
+    dictionary_calls: Pool<DictionaryCall>
+    bound_calls: Pool<BoundCall>
+    modules: List<String>
+    structs: List<StructDecl>
+    enums: List<EnumDecl>
+    prelude: PreludeTypes?
+    domains: Domains?
+    /// Each conformance's place among its interface's conformances.
+    conformance_slots: List<Int>
+    locations: List<Location>
+}
+
+pub fn width(kind: Kind) -> Int {
+    match kind {
+        FloatArg | RootArg | NumericArg => 2
+        PlaceArg | CalleeArg => 3
+        OperandArg => 4
+        _ => 1
+    }
+}
+
+/// The table from its rows, which must be in opcode order with distinct names.
+pub fn instructions(rows: List<Row>) -> Result<Instructions, String> {
+    var widths = List<Int>()
+    var by_name = Map<String, Int>()
+    for at in 0..rows.len() {
+        let row = rows[at]
+        if row.code != at {
+            return Err("instruction `{row.name}` has opcode {row.code} at row {at}")
+        }
+        if by_name.contains_key(row.name) {
+            return Err("instruction `{row.name}` has two rows")
+        }
+        by_name[row.name] = at
+        var words = 0
+        for kind in row.kinds {
+            words += width(kind)
+        }
+        widths.push(words)
+    }
+    Ok(Instructions(rows, widths, by_name))
+}
+
+pub fn pool<T: Hash>() -> Pool<T> {
+    Pool(items: List<T>(), index: Map<T, Int>())
+}
+
+pub fn intern<T: Hash>(pool: inout Pool<T>, item: T) -> Int {
+    if let Some(found) = pool.index[item] {
+        return found
+    }
+    let index = pool.items.len()
+    pool.items.push(item)
+    pool.index[item] = index
+    index
+}
+
+/// An empty program: path, writeback list and plan zero are the shared empty entries.
+pub fn new(table: Instructions) -> Program {
+    var paths = pool<List<Proj>>()
+    let _ = intern(&paths, List<Proj>())
+    var writebacks = pool<List<Writeback>>()
+    let _ = intern(&writebacks, List<Writeback>())
+    var plans = pool<Plan>()
+    let _ = intern(
+        &plans,
+        Plan(vacancies: [], entries: [], kind: ScopePlan, retiring: None),
+    )
+    Program(
+        table,
+        bodies: [],
+        built: [],
+        requests: [],
+        requested: Map<Request, BodyId>(),
+        pending: [],
+        functions: [],
+        function_ids: Map<Request, FunctionId>(),
+        instances: Map<Int, Int>(),
+        constants: [],
+        constant_ids: Map<Int, ConstantId>(),
+        tests: [],
+        main: None,
+        entry_effects: [],
+        builtins: pool<String>(),
+        strings: pool<String>(),
+        numbers: pool<Number>(),
+        specs: pool<Spec>(),
+        paths,
+        captures: pool<List<CaptureSource>>(),
+        writebacks,
+        plans,
+        decompositions: pool<Decomposition>(),
+        dictionary_calls: pool<DictionaryCall>(),
+        bound_calls: pool<BoundCall>(),
+        modules: [],
+        structs: [],
+        enums: [],
+        prelude: None,
+        domains: None,
+        conformance_slots: [],
+        locations: [],
+    )
+}
+
+/// The body for a definition at closed type arguments, requested once: a new one is reserved
+/// and queued for `next`.
+pub fn request(program: inout Program, wanted: Request) -> BodyId {
+    if let Some(found) = program.requested[wanted] {
+        return found
+    }
+    let id = BodyId(index: program.bodies.len())
+    program.bodies.push(body(program.table, "", -1, Span(start: 0, end: 0), [], 0))
+    program.built.push(false)
+    program.requests.push(wanted)
+    program.requested[wanted] = id
+    program.pending.push(id)
+    id
+}
+
+/// A function instance's id, and its body requested.
+pub fn function(
+    program: inout Program,
+    index: Int,
+    types: List<TypeId>,
+    item: Int,
+) -> FunctionId {
+    let wanted = Request(definition: FunctionDef(index), types)
+    if let Some(found) = program.function_ids[wanted] {
+        return found
+    }
+    let id = FunctionId(index: program.functions.len())
+    let instance = program.instances[index] ?? 0
+    program.instances[index] = instance + 1
+    let body = request(&program, wanted)
+    program.functions.push(Function(body, item, instance))
+    program.function_ids[wanted] = id
+    id
+}
+
+pub fn constant(program: inout Program, index: Int) -> ConstantId {
+    if let Some(found) = program.constant_ids[index] {
+        return found
+    }
+    let id = ConstantId(index: program.constants.len())
+    let body = request(&program, Request(definition: ConstantDef(index), types: []))
+    program.constants.push(body)
+    program.constant_ids[index] = id
+    id
+}
+
+pub fn test_body(program: inout Program, index: Int) -> BodyId {
+    let body = request(&program, Request(definition: TestDef(index), types: []))
+    program.tests.push(body)
+    body
+}
+
+/// The next requested body to lower, newest first.
+pub fn next(program: inout Program) -> BodyId? {
+    program.pending.pop()
+}
+
+/// Stores a lowered body in the place its request reserved.
+pub fn complete(program: inout Program, id: BodyId, done: Body) {
+    if program.built[id.index] {
+        panic("body {id.index} is completed twice")
+    }
+    seal(done)
+    program.bodies[id.index] = done
+    program.built[id.index] = true
+}
+
+pub fn builtin(program: inout Program, signature: String) -> BuiltinId {
+    BuiltinId(index: intern(&program.builtins, signature))
+}
+
+pub fn string(program: inout Program, text: String) -> StringId {
+    StringId(index: intern(&program.strings, text))
+}
+
+pub fn number(program: inout Program, value: Number) -> NumberId {
+    NumberId(index: intern(&program.numbers, value))
+}
+
+pub fn format_spec(program: inout Program, value: Spec) -> SpecId {
+    SpecId(index: intern(&program.specs, value))
+}
+
+pub fn path(program: inout Program, steps: List<Proj>) -> PathId {
+    PathId(index: intern(&program.paths, steps))
+}
+
+pub fn capture_list(program: inout Program, sources: List<CaptureSource>) -> CapturesId {
+    CapturesId(index: intern(&program.captures, sources))
+}
+
+/// The writeback list of a call; an empty list is entry zero.
+pub fn writeback_list(program: inout Program, list: List<Writeback>) -> WritebacksId {
+    WritebacksId(index: intern(&program.writebacks, list))
+}
+
+pub fn plan(program: inout Program, value: Plan) -> PlanId {
+    PlanId(index: intern(&program.plans, value))
+}
+
+pub fn decomposition(program: inout Program, value: Decomposition) -> DecompositionId {
+    DecompositionId(index: intern(&program.decompositions, value))
+}
+
+pub fn dictionary_call(
+    program: inout Program,
+    value: DictionaryCall,
+) -> DictionaryCallId {
+    DictionaryCallId(index: intern(&program.dictionary_calls, value))
+}
+
+pub fn bound_call(program: inout Program, value: BoundCall) -> BoundCallId {
+    BoundCallId(index: intern(&program.bound_calls, value))
+}
+
+/// A body to emit into, with `slots` frame slots before its temporaries.
+pub fn body(
+    table: Instructions,
+    name: String,
+    module: Int,
+    span: Span,
+    params: List<Param>,
+    slots: Int,
+) -> Body {
+    Body(
+        table,
+        name,
+        module,
+        span,
+        site: None,
+        params,
+        captures: [],
+        slots,
+        registers: slots,
+        entry: [],
+        result: UnitRep,
+        ops: [],
+        starts: [],
+        words: [],
+        span_starts: [],
+        span_ends: [],
+        unwind: [],
+        classes: [],
+        narrow_pcs: [],
+        narrow_reps: [],
+        frame_pcs: [],
+        frame_starts: [],
+        frame_registers: [],
+        frame_types: [],
+        cells: [],
+        failures: None,
+        retires_argument: false,
+        shadows: [],
+        shadow_start: 0,
+        shadow_end: 0,
+        shadow_cleanups: [],
+        holds_copies: false,
+        holds_channels: false,
+        top: slots,
+        plan: 0,
+        placed: 0,
+        labels: [],
+        waiting: [],
+    )
+}
+
+/// Frame slot `index`.
+pub fn slot(b: Body, index: Int) -> Register {
+    if index < 0 || index >= b.slots {
+        panic("slot {index} is outside the {b.slots} of `{b.name}`")
+    }
+    Register(index)
+}
+
+/// A temporary on top of the stack.
+pub fn temp(b: inout Body) -> Register {
+    window(&b, 1)
+}
+
+/// `count` consecutive temporaries, as a call's argument window.
+pub fn window(b: inout Body, count: Int) -> Register {
+    let first = b.top
+    b.top += count
+    if b.top > b.registers {
+        b.registers = b.top
+    }
+    Register(index: first)
+}
+
+/// The temporary stack's height, to free back to.
+pub fn mark(b: Body) -> Int {
+    b.top
+}
+
+pub fn free_to(b: inout Body, height: Int) {
+    if height < b.slots || height > b.top {
+        panic("cannot free `{b.name}`'s temporaries to {height} from {b.top}")
+    }
+    b.top = height
+}
+
+pub fn label(b: inout Body) -> Label {
+    b.labels.push(-1)
+    b.waiting.push(-1)
+    Label(index: b.labels.len() - 1)
+}
+
+/// Binds a label to the next instruction and fills every branch waiting for it.
+pub fn bind(b: inout Body, target: Label) {
+    if b.labels[target.index] >= 0 {
+        panic("label {target.index} of `{b.name}` is bound twice")
+    }
+    let pc = b.ops.len()
+    b.labels[target.index] = pc
+    var at = b.waiting[target.index]
+    while at >= 0 {
+        let before = b.words[at]
+        b.words[at] = pc
+        at = before
+    }
+    b.waiting[target.index] = -1
+}
+
+/// The abnormal-exit plan instructions emitted from now on name; answers the one it replaces.
+pub fn unwind_with(b: inout Body, next: PlanId) -> PlanId {
+    let before = PlanId(index: b.plan)
+    b.plan = next.index
+    before
+}
+
+pub fn set_unwind(b: inout Body, pc: Int, plan: PlanId) {
+    b.unwind[pc] = plan.index
+}
+
+pub fn class_code(class: Ownership) -> Int {
+    match class {
+        Plain => 0
+        Counted => 1
+        Linear => 2
+        Resource => 3
+    }
+}
+
+pub fn class_of(code: Int) -> Ownership {
+    match code {
+        0 => Plain
+        1 => Counted
+        2 => Linear
+        _ => Resource
+    }
+}
+
+/// The ownership class of the value instruction `pc` writes.
+pub fn set_class(b: inout Body, pc: Int, class: Ownership) {
+    b.classes[pc] = class_code(class)
+}
+
+/// A narrower representation of what instruction `pc` writes, for the frame pass to keep where
+/// it derives `AnyRep`.
+pub fn narrow(b: inout Body, pc: Int, rep: Rep) {
+    if b.narrow_pcs.len() > 0 && b.narrow_pcs[b.narrow_pcs.len() - 1] >= pc {
+        panic(
+            "narrowings of `{b.name}` must ascend: {pc} after {b.narrow_pcs[b.narrow_pcs.len() - 1]}",
+        )
+    }
+    b.narrow_pcs.push(pc)
+    b.narrow_reps.push(rep)
+}
+
+/// The register types at frame point `pc`, every register not listed being `Void`.
+pub fn add_frame(b: inout Body, pc: Int, registers: List<(Register, Type)>) {
+    if b.frame_pcs.len() > 0 && b.frame_pcs[b.frame_pcs.len() - 1] >= pc {
+        panic("frames of `{b.name}` must ascend: {pc}")
+    }
+    b.frame_pcs.push(pc)
+    b.frame_starts.push(b.frame_registers.len())
+    for (reg, ty) in registers {
+        b.frame_registers.push(reg.index)
+        b.frame_types.push(ty)
+    }
+}
+
+/// Starts the instruction the row `name` describes; its operands follow, one `put_` call each
+/// in the row's order.
+pub fn instruction(b: inout Body, name: String, span: Span) -> Int {
+    let row = match b.table.by_name[name] {
+        Some(found) => found
+        None => panic("the instruction table has no `{name}`")
+    }
+    finished(b)
+    let pc = b.ops.len()
+    b.ops.push(row)
+    b.starts.push(b.words.len())
+    b.span_starts.push(span.start)
+    b.span_ends.push(span.end)
+    b.unwind.push(b.plan)
+    b.classes.push(0)
+    b.placed = 0
+    pc
+}
+
+/// Fails unless the last instruction has every operand its row names.
+fn finished(b: Body) {
+    if b.ops.len() == 0 {
+        return
+    }
+    let row = b.table.rows[b.ops[b.ops.len() - 1]]
+    if b.placed != row.kinds.len() {
+        panic(
+            "`{row.name}` in `{b.name}` has {b.placed} of its {row.kinds.len()} operands",
+        )
+    }
+}
+
+/// Fails unless every instruction is whole and every label a branch named is bound.
+pub fn seal(b: Body) {
+    finished(b)
+    for at in 0..b.waiting.len() {
+        if b.waiting[at] >= 0 {
+            panic("label {at} of `{b.name}` is branched to and never bound")
+        }
+    }
+}
+
+fn expect(b: inout Body, kind: Kind) {
+    let row = b.table.rows[b.ops[b.ops.len() - 1]]
+    if b.placed >= row.kinds.len() {
+        panic("`{row.name}` takes {row.kinds.len()} operands, not {b.placed + 1}")
+    }
+    if row.kinds[b.placed] != kind {
+        panic("operand {b.placed} of `{row.name}` is {row.kinds[b.placed]}, not {kind}")
+    }
+    b.placed += 1
+}
+
+fn register_word(b: inout Body, reg: Register) {
+    if reg.index < 0 || reg.index >= b.registers {
+        panic("register {reg.index} is outside the {b.registers} of `{b.name}`")
+    }
+    b.words.push(reg.index)
+}
+
+fn root_words(b: inout Body, root: Root) {
+    match root {
+        Local(reg) => {
+            b.words.push(0)
+            register_word(&b, reg)
+        }
+        Captured(index) => {
+            b.words.push(1)
+            b.words.push(index)
+        }
+    }
+}
+
+fn place_words(b: inout Body, place: Place) {
+    root_words(&b, place.root)
+    b.words.push(place.path.index)
+}
+
+fn mode_code(mode: Mode) -> Int {
+    match mode {
+        Copied => 0
+        Moved => 1
+        Borrowed => 2
+    }
+}
+
+fn operand_words(b: inout Body, operand: Operand) {
+    place_words(&b, operand.place)
+    b.words.push(mode_code(operand.mode))
+}
+
+pub fn put_register(b: inout Body, reg: Register) {
+    expect(&b, RegArg)
+    register_word(&b, reg)
+}
+
+pub fn put_int(b: inout Body, value: Int) {
+    expect(&b, IntArg)
+    b.words.push(value)
+}
+
+/// A `Float` as its bits, high half first.
+pub fn put_float(b: inout Body, value: Float) {
+    expect(&b, FloatArg)
+    let bits = num.to_bits(Float64(value))
+    b.words.push(Int(bits >> 32))
+    b.words.push(Int(bits & 4294967295))
+}
+
+pub fn put_flag(b: inout Body, value: Bool) {
+    expect(&b, FlagArg)
+    b.words.push(if value { 1 } else { 0 })
+}
+
+pub fn put_count(b: inout Body, count: Int) {
+    expect(&b, CountArg)
+    b.words.push(count)
+}
+
+/// A branch target: its instruction if bound, or a word that waits for `bind`.
+pub fn put_target(b: inout Body, target: Label) {
+    expect(&b, TargetArg)
+    let pc = b.labels[target.index]
+    if pc >= 0 {
+        b.words.push(pc)
+    } else {
+        b.words.push(b.waiting[target.index])
+        b.waiting[target.index] = b.words.len() - 1
+    }
+}
+
+pub fn put_variant(b: inout Body, variant: Int) {
+    expect(&b, VariantArg)
+    b.words.push(variant)
+}
+
+pub fn put_string(b: inout Body, id: StringId) {
+    expect(&b, StringArg)
+    b.words.push(id.index)
+}
+
+pub fn put_number(b: inout Body, id: NumberId) {
+    expect(&b, NumberArg)
+    b.words.push(id.index)
+}
+
+pub fn put_spec(b: inout Body, id: SpecId) {
+    expect(&b, SpecArg)
+    b.words.push(id.index)
+}
+
+pub fn put_path(b: inout Body, id: PathId) {
+    expect(&b, PathArg)
+    b.words.push(id.index)
+}
+
+pub fn put_captures(b: inout Body, id: CapturesId) {
+    expect(&b, CapturesArg)
+    b.words.push(id.index)
+}
+
+pub fn put_writebacks(b: inout Body, id: WritebacksId) {
+    expect(&b, WritebacksArg)
+    b.words.push(id.index)
+}
+
+pub fn put_plan(b: inout Body, id: PlanId) {
+    expect(&b, PlanArg)
+    b.words.push(id.index)
+}
+
+pub fn put_decomposition(b: inout Body, id: DecompositionId) {
+    expect(&b, DecompositionArg)
+    b.words.push(id.index)
+}
+
+pub fn put_function(b: inout Body, id: FunctionId) {
+    expect(&b, FunctionArg)
+    b.words.push(id.index)
+}
+
+pub fn put_builtin(b: inout Body, id: BuiltinId) {
+    expect(&b, BuiltinArg)
+    b.words.push(id.index)
+}
+
+pub fn put_struct(b: inout Body, id: StructId) {
+    expect(&b, StructArg)
+    b.words.push(id.index)
+}
+
+pub fn put_enum(b: inout Body, id: EnumId) {
+    expect(&b, EnumArg)
+    b.words.push(id.index)
+}
+
+pub fn put_constant(b: inout Body, id: ConstantId) {
+    expect(&b, ConstantArg)
+    b.words.push(id.index)
+}
+
+pub fn put_body(b: inout Body, id: BodyId) {
+    expect(&b, BodyArg)
+    b.words.push(id.index)
+}
+
+pub fn put_root(b: inout Body, root: Root) {
+    expect(&b, RootArg)
+    root_words(&b, root)
+}
+
+pub fn put_place(b: inout Body, place: Place) {
+    expect(&b, PlaceArg)
+    place_words(&b, place)
+}
+
+pub fn put_operand(b: inout Body, operand: Operand) {
+    expect(&b, OperandArg)
+    operand_words(&b, operand)
+}
+
+pub fn put_callee(b: inout Body, callee: Callee) {
+    expect(&b, CalleeArg)
+    match callee {
+        ToFunction(id) => {
+            b.words.push(0)
+            b.words.push(id.index)
+            b.words.push(0)
+        }
+        ToDictionary(id) => {
+            b.words.push(1)
+            b.words.push(id.index)
+            b.words.push(0)
+        }
+        ToBuiltin(id) => {
+            b.words.push(2)
+            b.words.push(id.index)
+            b.words.push(0)
+        }
+        ToStruct(id) => {
+            b.words.push(3)
+            b.words.push(id.index)
+            b.words.push(0)
+        }
+        ToVariant(id, variant) => {
+            b.words.push(4)
+            b.words.push(id.index)
+            b.words.push(variant)
+        }
+        ToValue(reg) => {
+            b.words.push(5)
+            register_word(&b, reg)
+            b.words.push(0)
+        }
+        ToBound(reg, id) => {
+            b.words.push(6)
+            register_word(&b, reg)
+            b.words.push(id.index)
+        }
+    }
+}
+
+pub fn int_kind_code(kind: IntKind) -> Int {
+    match kind {
+        I8 => 0
+        I16 => 1
+        I32 => 2
+        I64 => 3
+        I128 => 4
+        U8 => 5
+        U16 => 6
+        U32 => 7
+        U64 => 8
+        U128 => 9
+    }
+}
+
+pub fn num_op_code(op: NumOp) -> Int {
+    match op {
+        Add => 0
+        Sub => 1
+        Mul => 2
+        Div => 3
+        Rem => 4
+        BitAnd => 5
+        BitOr => 6
+        BitXor => 7
+        Shl => 8
+        Shr => 9
+        Neg => 10
+        BitNot => 11
+    }
+}
+
+/// A numeric domain as one word: the integer kinds 0 to 9, then `F32` and `F64`.
+pub fn num_kind_code(kind: NumKind) -> Int {
+    match kind {
+        IntDomain(width) => int_kind_code(width)
+        RawDomain(F32) => 10
+        RawDomain(F64) => 11
+    }
+}
+
+pub fn put_numeric(b: inout Body, numeric: Numeric) {
+    expect(&b, NumericArg)
+    b.words.push(num_op_code(numeric.op))
+    b.words.push(num_kind_code(numeric.kind))
+}
+
+pub fn put_class(b: inout Body, class: Ownership) {
+    expect(&b, ClassArg)
+    b.words.push(class_code(class))
+}
+
+pub fn put_maybe_register(b: inout Body, reg: Register?) {
+    expect(&b, MaybeRegArg)
+    match reg {
+        Some(found) => register_word(&b, found)
+        None => b.words.push(-1)
+    }
+}
+
+pub fn root_at(words: List<Int>, at: Int) -> Root {
+    if words[at] == 0 {
+        Local(Register(index: words[at + 1]))
+    } else {
+        Captured(words[at + 1])
+    }
+}
+
+pub fn place_at(words: List<Int>, at: Int) -> Place {
+    Place(root: root_at(words, at), path: PathId(index: words[at + 2]))
+}
+
+pub fn operand_at(words: List<Int>, at: Int) -> Operand {
+    let mode = match words[at + 3] {
+        0 => Copied
+        1 => Moved
+        _ => Borrowed
+    }
+    Operand(place: place_at(words, at), mode)
+}
+
+pub fn callee_at(words: List<Int>, at: Int) -> Callee {
+    let first = words[at + 1]
+    let second = words[at + 2]
+    match words[at] {
+        0 => ToFunction(FunctionId(index: first))
+        1 => ToDictionary(DictionaryCallId(index: first))
+        2 => ToBuiltin(BuiltinId(index: first))
+        3 => ToStruct(StructId(index: first))
+        4 => ToVariant(EnumId(index: first), second)
+        5 => ToValue(Register(index: first))
+        _ => ToBound(Register(index: first), BoundCallId(index: second))
+    }
+}
+
+/// The `Float` whose bits two words hold, high half first.
+pub fn float_at(words: List<Int>, at: Int) -> Float {
+    Float(num.from_bits((Uint64(words[at]) << 32) | Uint64(words[at + 1])))
+}
+
+pub fn int(b: inout Body, dst: Register, value: Int, span: Span) -> Int {
+    let pc = instruction(&b, "Int", span)
+    put_register(&b, dst)
+    put_int(&b, value)
+    pc
+}
+
+pub fn float(b: inout Body, dst: Register, value: Float, span: Span) -> Int {
+    let pc = instruction(&b, "Float", span)
+    put_register(&b, dst)
+    put_float(&b, value)
+    pc
+}
+
+pub fn number_value(b: inout Body, dst: Register, id: NumberId, span: Span) -> Int {
+    let pc = instruction(&b, "Number", span)
+    put_register(&b, dst)
+    put_number(&b, id)
+    pc
+}
+
+pub fn bool(b: inout Body, dst: Register, value: Bool, span: Span) -> Int {
+    let pc = instruction(&b, "Bool", span)
+    put_register(&b, dst)
+    put_flag(&b, value)
+    pc
+}
+
+pub fn str(b: inout Body, dst: Register, id: StringId, span: Span) -> Int {
+    let pc = instruction(&b, "Str", span)
+    put_register(&b, dst)
+    put_string(&b, id)
+    pc
+}
+
+pub fn assign(b: inout Body, dst: Register, source: Operand, span: Span) -> Int {
+    let pc = instruction(&b, "Assign", span)
+    put_register(&b, dst)
+    put_operand(&b, source)
+    pc
+}
+
+pub fn release(b: inout Body, reg: Register, span: Span) -> Int {
+    let pc = instruction(&b, "Release", span)
+    put_register(&b, reg)
+    pc
+}
+
+pub fn fn_ref(b: inout Body, dst: Register, id: FunctionId, span: Span) -> Int {
+    let pc = instruction(&b, "FnRef", span)
+    put_register(&b, dst)
+    put_function(&b, id)
+    pc
+}
+
+pub fn builtin_ref(b: inout Body, dst: Register, id: BuiltinId, span: Span) -> Int {
+    let pc = instruction(&b, "BuiltinRef", span)
+    put_register(&b, dst)
+    put_builtin(&b, id)
+    pc
+}
+
+pub fn struct_ctor_ref(b: inout Body, dst: Register, id: StructId, span: Span) -> Int {
+    let pc = instruction(&b, "StructCtorRef", span)
+    put_register(&b, dst)
+    put_struct(&b, id)
+    pc
+}
+
+pub fn variant_ref(
+    b: inout Body,
+    dst: Register,
+    id: EnumId,
+    variant: Int,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "VariantRef", span)
+    put_register(&b, dst)
+    put_enum(&b, id)
+    put_variant(&b, variant)
+    pc
+}
+
+pub fn const_ref(b: inout Body, dst: Register, id: ConstantId, span: Span) -> Int {
+    let pc = instruction(&b, "ConstRef", span)
+    put_register(&b, dst)
+    put_constant(&b, id)
+    pc
+}
+
+pub fn load(b: inout Body, dst: Register, source: Operand, span: Span) -> Int {
+    let pc = instruction(&b, "Load", span)
+    put_register(&b, dst)
+    put_operand(&b, source)
+    pc
+}
+
+pub fn store(b: inout Body, target: Place, source: Operand, span: Span) -> Int {
+    let pc = instruction(&b, "Store", span)
+    put_place(&b, target)
+    put_operand(&b, source)
+    pc
+}
+
+/// An instruction of a destination and two source registers: the `Int` and `Float`
+/// arithmetic and the comparisons.
+pub fn binary(
+    b: inout Body,
+    name: String,
+    dst: Register,
+    left: Register,
+    right: Register,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, name, span)
+    put_register(&b, dst)
+    put_register(&b, left)
+    put_register(&b, right)
+    pc
+}
+
+/// An instruction of a destination, a source register and an immediate `Int`.
+pub fn immediate(
+    b: inout Body,
+    name: String,
+    dst: Register,
+    source: Register,
+    value: Int,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, name, span)
+    put_register(&b, dst)
+    put_register(&b, source)
+    put_int(&b, value)
+    pc
+}
+
+/// An instruction of a destination and one source register.
+pub fn unary(
+    b: inout Body,
+    name: String,
+    dst: Register,
+    source: Register,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, name, span)
+    put_register(&b, dst)
+    put_register(&b, source)
+    pc
+}
+
+pub fn numeric(
+    b: inout Body,
+    dst: Register,
+    left: Register,
+    right: Register,
+    op: Numeric,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Numeric", span)
+    put_register(&b, dst)
+    put_register(&b, left)
+    put_register(&b, right)
+    put_numeric(&b, op)
+    pc
+}
+
+pub fn numeric_unary(
+    b: inout Body,
+    dst: Register,
+    source: Register,
+    op: Numeric,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "NumericUnary", span)
+    put_register(&b, dst)
+    put_register(&b, source)
+    put_numeric(&b, op)
+    pc
+}
+
+pub fn jump(b: inout Body, target: Label, span: Span) -> Int {
+    let pc = instruction(&b, "Jump", span)
+    put_target(&b, target)
+    pc
+}
+
+/// `JumpIfFalse` or `JumpIfTrue`.
+pub fn branch(
+    b: inout Body,
+    name: String,
+    reg: Register,
+    target: Label,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, name, span)
+    put_register(&b, reg)
+    put_target(&b, target)
+    pc
+}
+
+pub fn jump_if_int_ge(
+    b: inout Body,
+    left: Register,
+    right: Register,
+    target: Label,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "JumpIfIntGe", span)
+    put_register(&b, left)
+    put_register(&b, right)
+    put_target(&b, target)
+    pc
+}
+
+pub fn increment_int(b: inout Body, reg: Register, target: Label, span: Span) -> Int {
+    let pc = instruction(&b, "IncrementInt", span)
+    put_register(&b, reg)
+    put_target(&b, target)
+    pc
+}
+
+pub fn ret(b: inout Body, reg: Register, span: Span) -> Int {
+    let pc = instruction(&b, "Return", span)
+    put_register(&b, reg)
+    pc
+}
+
+pub fn cleanup(b: inout Body, scratch: Register, id: PlanId, span: Span) -> Int {
+    let pc = instruction(&b, "Cleanup", span)
+    put_register(&b, scratch)
+    put_plan(&b, id)
+    pc
+}
+
+/// `List`, `Tuple` or `Concat`: a destination and a run of registers.
+pub fn gather(
+    b: inout Body,
+    name: String,
+    dst: Register,
+    start: Register,
+    count: Int,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, name, span)
+    put_register(&b, dst)
+    put_register(&b, start)
+    put_count(&b, count)
+    pc
+}
+
+/// An instruction whose one operand is its destination: `Unit`, `Set`, `Deque`, `None`.
+pub fn nullary(b: inout Body, name: String, dst: Register, span: Span) -> Int {
+    let pc = instruction(&b, name, span)
+    put_register(&b, dst)
+    pc
+}
+
+pub fn map_lit(
+    b: inout Body,
+    dst: Register,
+    start: Register,
+    pairs: Int,
+    cleanup_displaced: Bool,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "MapLit", span)
+    put_register(&b, dst)
+    put_register(&b, start)
+    put_count(&b, pairs)
+    put_flag(&b, cleanup_displaced)
+    pc
+}
+
+pub fn closure(
+    b: inout Body,
+    dst: Register,
+    target: BodyId,
+    captures: CapturesId,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Closure", span)
+    put_register(&b, dst)
+    put_body(&b, target)
+    put_captures(&b, captures)
+    pc
+}
+
+pub fn read_path(b: inout Body, dst: Register, source: Operand, span: Span) -> Int {
+    let pc = instruction(&b, "ReadPath", span)
+    put_register(&b, dst)
+    put_operand(&b, source)
+    pc
+}
+
+pub fn write_path(b: inout Body, target: Place, source: Operand, span: Span) -> Int {
+    let pc = instruction(&b, "WritePath", span)
+    put_place(&b, target)
+    put_operand(&b, source)
+    pc
+}
+
+pub fn tuple_write(
+    b: inout Body,
+    root: Root,
+    target: PathId,
+    tuple: Register,
+    source: PathId,
+    class: Ownership,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "TupleWrite", span)
+    put_root(&b, root)
+    put_path(&b, target)
+    put_register(&b, tuple)
+    put_path(&b, source)
+    put_class(&b, class)
+    pc
+}
+
+pub fn check_place(b: inout Body, root: Root, target: PathId, span: Span) -> Int {
+    let pc = instruction(&b, "CheckPlace", span)
+    put_root(&b, root)
+    put_path(&b, target)
+    pc
+}
+
+pub fn decompose(
+    b: inout Body,
+    dst: Register,
+    source: Operand,
+    id: DecompositionId,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Decompose", span)
+    put_register(&b, dst)
+    put_operand(&b, source)
+    put_decomposition(&b, id)
+    pc
+}
+
+/// A call of `count` arguments in the window from `start`.
+pub fn call(
+    b: inout Body,
+    dst: Register,
+    callee: Callee,
+    start: Register,
+    count: Int,
+    writebacks: WritebacksId,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Call", span)
+    put_register(&b, dst)
+    put_callee(&b, callee)
+    put_register(&b, start)
+    put_count(&b, count)
+    put_writebacks(&b, writebacks)
+    pc
+}
+
+pub fn call_default(b: inout Body, dst: Register, target: BodyId, span: Span) -> Int {
+    let pc = instruction(&b, "CallDefault", span)
+    put_register(&b, dst)
+    put_body(&b, target)
+    pc
+}
+
+pub fn format(
+    b: inout Body,
+    dst: Register,
+    source: Register,
+    id: SpecId,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Format", span)
+    put_register(&b, dst)
+    put_register(&b, source)
+    put_spec(&b, id)
+    pc
+}
+
+pub fn is_variant(
+    b: inout Body,
+    dst: Register,
+    source: Register,
+    id: EnumId,
+    variant: Int,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "IsVariant", span)
+    put_register(&b, dst)
+    put_register(&b, source)
+    put_enum(&b, id)
+    put_variant(&b, variant)
+    pc
+}
+
+pub fn some(b: inout Body, dst: Register, source: Operand, span: Span) -> Int {
+    let pc = instruction(&b, "Some", span)
+    put_register(&b, dst)
+    put_operand(&b, source)
+    pc
+}
+
+pub fn iter_elem(
+    b: inout Body,
+    dst: Register,
+    source: Operand,
+    index: Register,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "IterElem", span)
+    put_register(&b, dst)
+    put_operand(&b, source)
+    put_register(&b, index)
+    pc
+}
+
+pub fn panic(b: inout Body, reg: Register, span: Span) -> Int {
+    let pc = instruction(&b, "Panic", span)
+    put_register(&b, reg)
+    pc
+}
+
+/// An instruction with no operands: `Unreachable`, `ScopeEnter`, `ScopeExit`.
+pub fn bare(b: inout Body, name: String, span: Span) -> Int {
+    instruction(&b, name, span)
+}
+
+pub fn supervised(
+    b: inout Body,
+    dst: Register,
+    thunk: Register,
+    policy: Register?,
+    span: Span,
+) -> Int {
+    let pc = instruction(&b, "Supervise", span)
+    put_register(&b, dst)
+    put_register(&b, thunk)
+    put_maybe_register(&b, policy)
+    pc
+}
+
+pub fn back_edge(b: inout Body, target: Label, span: Span) -> Int {
+    let pc = instruction(&b, "BackEdge", span)
+    put_target(&b, target)
+    pc
+}
