@@ -3,6 +3,7 @@
 //! must be the VM's.
 
 use std::io::Write;
+use std::path::Path;
 
 use wizbin::layout::Embedded;
 use wizc::authority::{CheckedLaunch, Launch};
@@ -24,16 +25,26 @@ struct Ran {
 
 #[test]
 fn an_executable_runs_main_as_the_vm_does() {
-    for (name, code) in [
-        ("mandelbrot", 0),
-        ("bounce", 0),
-        ("towers", 0),
-        ("overflow", 1),
-        ("text", 1),
+    for (path, code) in [
+        ("tests/programs/mandelbrot.wzi", 0),
+        ("tests/programs/bounce.wzi", 0),
+        ("tests/programs/towers.wzi", 0),
+        ("tests/programs/overflow.wzi", 1),
+        ("tests/programs/text.wzi", 1),
+        (
+            "../wizc/tests/programs/core/a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi",
+            1,
+        ),
     ] {
-        let path = format!("{}/tests/programs/{name}.wzi", env!("CARGO_MANIFEST_DIR"));
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
         let source = std::fs::read_to_string(&path).expect("the program is readable");
-        let (vm, executable) = std::thread::spawn(move || both(&format!("{name}.wzi"), source))
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a program is a named file")
+            .to_string();
+        let file = name.clone();
+        let (vm, executable) = std::thread::spawn(move || both(&file, source))
             .join()
             .expect("the run finishes");
         assert_eq!(vm.code, code, "{name} on the VM: {vm:?}");

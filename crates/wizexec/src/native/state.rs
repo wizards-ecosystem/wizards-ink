@@ -13,7 +13,7 @@ use wizir::ids::EnumId;
 use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
-    NativeHost, NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
+    NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
     SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
@@ -150,8 +150,9 @@ pub struct NativeState {
     /// The profile each task this entry starts receives.
     pub(super) task_profile: ExecutionProfile,
     pub(super) started: Vec<NativeStartedTask>,
-    /// The host of the machine entry that is running, installed only for that entry.
-    pub(super) host: Option<NonNull<dyn NativeHost>>,
+    /// The running machine entry's `&mut dyn NativeHost`, which lives on that entry's stack and
+    /// is installed only for it.
+    pub(super) host: Option<NonNull<()>>,
     /// The panic a helper raised, which ends the chunk.
     pub(super) raised: Option<Box<Panic>>,
 }

@@ -308,6 +308,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::JumpIfTrue(reg, _)
         | Op::IncrementInt(reg, _)
         | Op::Str(reg, _)
+        | Op::Panic(reg)
         | Op::Return(reg) => vec![reg],
         Op::Concat(dst, start, count) => std::iter::once(dst).chain(start..start + count).collect(),
         #[expect(

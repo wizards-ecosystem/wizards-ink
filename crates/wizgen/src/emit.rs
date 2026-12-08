@@ -26,7 +26,7 @@ use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
     EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind,
-    STATUS_FINISHED, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
+    STATUS_FINISHED, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::emit_is_variant;
@@ -146,6 +146,14 @@ pub(super) fn emit_op(
             } else {
                 emit_finish_return(builder, context, pc, reg);
             }
+            Ok(())
+        }
+        Op::Panic(src) => {
+            emit_panic(builder, context, pc, src);
+            Ok(())
+        }
+        Op::Unreachable => {
+            emit_vm_exit(builder, regs, context.exit, pc, STATUS_UNREACHABLE);
             Ok(())
         }
         _ => {
@@ -395,6 +403,20 @@ pub(super) fn emit_raising_helper_call(
         .ins()
         .icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_SUCCESS));
     fallback_if(builder, regs, failed, exit, pc);
+}
+
+/// A panic never continues: its helper raises it, and the VM runs it wherever the helper cannot.
+fn emit_panic(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize, src: Reg) {
+    let operands = [i64::from(src), pc as i64];
+    emit_raising_helper_call(
+        builder,
+        context,
+        pc,
+        &[src],
+        context.helpers.panic,
+        &operands,
+    );
+    emit_vm_fallback(builder, context.regs, context.exit, pc);
 }
 
 fn store_reg(

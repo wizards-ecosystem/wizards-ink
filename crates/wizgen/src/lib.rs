@@ -34,8 +34,8 @@ use wizexec::native::{
     SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL,
     STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
-    STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates, continuation, helpers,
-    hosted, state, tasks,
+    STATUS_UNREACHABLE, STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates,
+    continuation, helpers, hosted, state, tasks,
 };
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, Reg, ScalarType};

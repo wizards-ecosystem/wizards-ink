@@ -1,0 +1,15 @@
+// run
+// rules: R-UNWIND
+struct Pair {
+    low: Int
+    high: Int
+}
+
+fn deepen(depth: Int, held: Pair) -> Int {
+    assert depth < 3, "too deep"
+    deepen(depth + 1, Pair(low: held.low + depth, high: held.high)) + held.high
+}
+
+fn main() {
+    let _ = deepen(0, Pair(low: 1, high: 2))
+}

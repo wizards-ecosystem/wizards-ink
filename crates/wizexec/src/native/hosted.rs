@@ -22,10 +22,11 @@ unsafe fn entered<'entry>(
 ) -> Option<(&'entry mut NativeState, &'entry mut dyn NativeHost)> {
     // SAFETY: the caller's contract.
     let state = unsafe { state.as_mut() }?;
-    let mut host = state.host?;
-    // SAFETY: `run_chunk` installs the host only for the entry that calls this helper, and the
-    // host is a different object from the state, which nothing else reaches until it returns.
-    let host = unsafe { host.as_mut() };
+    let mut host = state.host?.cast::<&mut dyn NativeHost>();
+    // SAFETY: `enter_machine` installs the address of its `&mut dyn NativeHost` only for the
+    // entry that calls this helper, leaving that reference unused until the entry returns; the
+    // host is a different object from the state.
+    let host = unsafe { &mut **host.as_mut() };
     let count = state.register_count();
     registers
         .into_iter()
@@ -124,7 +125,15 @@ pub unsafe extern "C" fn wizzy_native_builtin(
     let Some((state, host)) = (unsafe { entered(state, arguments.clone().chain([dst])) }) else {
         return HELPER_FALLBACK;
     };
-    let Some((kind, module, span)) = site(host.program(), state.body, id, pc) else {
+    let program = host.program();
+    let (Some(kind), Some((module, span))) = (
+        program
+            .world
+            .builtins
+            .get(id as usize)
+            .map(|builtin| builtin.row.kind),
+        site(program, state.body, pc),
+    ) else {
         return HELPER_FALLBACK;
     };
     if !runs_on_host(kind) || !arguments.clone().all(|reg| state.holds_value(reg)) {
@@ -150,17 +159,33 @@ pub unsafe extern "C" fn wizzy_native_builtin(
     }
 }
 
+/// The panic at `pc` with the text `src` holds, raised as the VM raises it; the text stays in
+/// `src` for unwinding to release.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_panic(state: *mut NativeState, src: u32, pc: u32) -> i32 {
+    // SAFETY: compiled code passes its own state during the entry, as the helper ABI requires.
+    let Some((state, host)) = (unsafe { entered(state, [src]) }) else {
+        return HELPER_FALLBACK;
+    };
+    let Some((module, span)) = site(host.program(), state.body, pc) else {
+        return HELPER_FALLBACK;
+    };
+    let Some(Some(text)) = state.with_value(src, |value| match value {
+        GuestValue::Str(text) => Some(text.to_string()),
+        _ => None,
+    }) else {
+        return HELPER_FALLBACK;
+    };
+    state.raised = Some(host.raise(module, span, text));
+    HELPER_RAISED
+}
+
+/// The module and the source span of instruction `pc` of `body`.
 fn site(
     program: &wizir::code::Program,
     body: BodyId,
-    id: u32,
     pc: u32,
-) -> Option<(
-    wizir::builtin::Builtin,
-    wizir::ids::ModuleId,
-    wizir::span::Span,
-)> {
-    let kind = program.world.builtins.get(id as usize)?.row.kind;
+) -> Option<(wizir::ids::ModuleId, wizir::span::Span)> {
     let body = program.bodies.get(body.0 as usize)?;
-    Some((kind, body.module, *body.spans.get(pc as usize)?))
+    Some((body.module, *body.spans.get(pc as usize)?))
 }

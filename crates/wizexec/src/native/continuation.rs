@@ -20,8 +20,8 @@ use super::{
     SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED,
-    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED,
-    ScalarType, TRAP_RAISED, count_transition, direct_stack_floor, stack,
+    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE, STATUS_VM_FALLBACK,
+    STATUS_YIELDED, ScalarType, TRAP_RAISED, count_transition, direct_stack_floor, stack,
 };
 
 struct ExportedWindow {
@@ -109,6 +109,12 @@ impl CompiledProgram {
                         active.0, exit.pc
                     ));
                 }
+                STATUS_UNREACHABLE => {
+                    return Err(format!(
+                        "body {} reached its unreachable instruction {}",
+                        active.0, exit.pc
+                    ));
+                }
                 STATUS_FINISHED => {}
                 status => {
                     return Err(format!(
@@ -125,11 +131,11 @@ impl CompiledProgram {
     }
 
     #[inline]
-    fn enter_machine<'host>(
+    fn enter_machine(
         &self,
         compiled: &CompiledBody,
         state: &mut NativeState,
-        host: &mut (dyn NativeHost + 'host),
+        host: &mut dyn NativeHost,
         fuel: u32,
     ) -> Result<NativeExit, String> {
         let mut exit = NativeExit {
@@ -159,20 +165,8 @@ impl CompiledProgram {
         // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
         state.machine_end = unsafe { state.machine_base.add(windows.len()) };
         state.machine_stride = self.machine_stride;
-        let shared = std::ptr::from_mut(&mut *host);
-        #[expect(
-            clippy::transmute_ptr_to_ptr,
-            reason = "only the trait object's lifetime changes, which no pointer cast may do"
-        )]
-        // SAFETY: only the trait object's lifetime is erased. Helpers reach the host through this
-        // pointer only during the entry call below, while `host` stays reborrowed and unused, and
-        // the pointer is cleared before `host` is used again.
-        let erased = unsafe {
-            std::mem::transmute::<*mut (dyn NativeHost + 'host), *mut (dyn NativeHost + 'static)>(
-                shared,
-            )
-        };
-        state.host = NonNull::new(erased);
+        let mut entered: &mut dyn NativeHost = &mut *host;
+        state.host = Some(NonNull::from(&mut entered).cast());
         let registers = state.registers.as_mut_ptr();
         let state_ptr = std::ptr::from_mut(&mut *state);
         // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable

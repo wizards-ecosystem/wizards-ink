@@ -138,6 +138,8 @@ pub const STATUS_SPAWN: u32 = 5;
 pub const STATUS_HANDOFF: u32 = 6;
 /// A loop region's list guard failed at the exit pc.
 pub const STATUS_GUARD_FAILED: u32 = 7;
+/// Control reached the instruction after a diverging one, which only a wrong lowering can do.
+pub const STATUS_UNREACHABLE: u32 = 8;
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -304,7 +306,7 @@ pub struct NativeExit {
 pub enum NativeChunk {
     Returned(NativeValue),
     Trapped(NativeTrap),
-    /// A builtin failed; its panic's stack holds only the frames outside compiled code.
+    /// A panic or a builtin failed; the panic's stack holds only the frames outside compiled code.
     Raised(Box<Panic>),
     ResourceLimit(ResourceLimit),
     Yielded,

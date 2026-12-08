@@ -151,6 +151,7 @@ native_helpers! {
     concat: hosted::wizzy_native_concat as fn(_, _, _, _) -> _;
     format: hosted::wizzy_native_format as fn(_, _, _, _) -> _;
     builtin: hosted::wizzy_native_builtin as fn(_, _, _, _, _, _) -> _;
+    panic: hosted::wizzy_native_panic as fn(_, _, _) -> _;
 }
 
 /// A helper's import, whose signature is derived from the Rust function's own type.

@@ -1,0 +1,8 @@
+panic: too deep
+  --> a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi:9:5
+  in deepen at a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi:10:5
+  in deepen at a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi:10:5
+  in deepen at a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi:10:5
+  in deepen at a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi:14:13
+  in main at a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi:13:1
+

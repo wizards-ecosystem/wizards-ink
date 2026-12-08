@@ -92,7 +92,8 @@ pub(super) fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarType>> {
     captures.into_iter().collect()
 }
 
-/// Bodies of direct calls and operations; a terminal panic tail hands its frames back to the VM.
+/// Bodies of direct calls and operations; the only text one holds is a panic's message, which the
+/// frame builds after handing itself to its resumable entry.
 pub(super) fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Vec<bool> {
     let direct: Vec<_> = program
         .bodies
@@ -108,7 +109,7 @@ pub(super) fn direct_body_candidates(program: &Program, excluded: &[bool]) -> Ve
                     .iter()
                     .copied()
                     .enumerate()
-                    .all(|(pc, op)| direct_shape(op, body, program) || terminal_tail(body, pc))
+                    .all(|(pc, op)| direct_shape(op, body, program) || panic_message(body, pc))
         })
         .collect();
     clear_to_fixpoint(direct, program, |direct, body| {
@@ -290,6 +291,7 @@ pub(super) fn op_is_native(
             builtin_call_is_native(op, body, kinds, program)
         }
         Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
+        Op::Panic(src) => local(src),
         Op::Return(reg) => direct_body || kinds.get(reg as usize).is_some_and(Option::is_some),
         _ => false,
     }
@@ -451,16 +453,15 @@ fn direct_shape(op: Op, body: &Body, program: &Program) -> bool {
                 0,
             ) => local(dst) && window_is_local(body, start, count),
             Op::IsVariant(dst, src, _, _) => local(dst) && local(src),
-            Op::Return(reg) => local(reg),
+            Op::Return(reg) | Op::Panic(reg) => local(reg),
             _ => false,
         }
 }
 
-fn terminal_tail(body: &Body, pc: usize) -> bool {
-    let mut message = match body.code[pc] {
-        Op::Panic(_) | Op::Unreachable => return true,
-        Op::Str(dst, _) => dst,
-        _ => return false,
+/// A text literal that only a panic reads, passed to it through plain assignments.
+fn panic_message(body: &Body, pc: usize) -> bool {
+    let Op::Str(mut message, _) = body.code[pc] else {
+        return false;
     };
     for next in pc + 1..body.code.len() {
         if !fallthrough_only(body, next) {
@@ -604,7 +605,8 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
         | Op::Lt(..)
         | Op::Le(..)
         | Op::Gt(..)
-        | Op::Ge(..) => true,
+        | Op::Ge(..)
+        | Op::Unreachable => true,
         _ => false,
     }
 }
