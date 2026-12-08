@@ -16,23 +16,33 @@ use wizc::vm;
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
 
+/// The generator's draws read from the input, one byte each, and 0 once it runs out, so a shorter input is a simpler
+/// program and every input names one (Hypothesis, ECOOP 2020; Zest, ISSTA 2019); each draw's bound is kept.
 struct ByteChoices<'bytes> {
     bytes: &'bytes [u8],
-    cursor: usize,
-}
-
-impl<'bytes> ByteChoices<'bytes> {
-    fn new(bytes: &'bytes [u8]) -> Option<Self> {
-        (!bytes.is_empty()).then_some(Self { bytes, cursor: 0 })
-    }
+    bounds: Vec<usize>,
 }
 
 impl generated::Choices for ByteChoices<'_> {
     fn below(&mut self, n: usize) -> usize {
-        let byte = self.bytes[self.cursor % self.bytes.len()];
-        self.cursor += 1;
+        let byte = self.bytes.get(self.bounds.len()).copied().unwrap_or(0);
+        self.bounds.push(n);
         usize::from(byte) % n
     }
+}
+
+fn choices(bytes: &[u8]) -> ByteChoices<'_> {
+    ByteChoices {
+        bytes,
+        bounds: Vec::new(),
+    }
+}
+
+/// The bound of each draw `engine_parties` makes from `data`, in order: what a mutation must stay within.
+pub fn party_bounds(data: &[u8]) -> Vec<usize> {
+    let mut drawn = choices(data);
+    generated::rich_program(&mut drawn);
+    drawn.bounds
 }
 
 /// The invariant the fuzz target `name` (a `[[bin]]` of this crate) holds every input to.
@@ -117,10 +127,7 @@ pub fn check_backends(data: &[u8]) {
     if data.len() > 4096 {
         return;
     }
-    let Some(source) = generated_source(data) else {
-        return;
-    };
-    compare_backends(&source).unwrap_or_else(|error| panic!("{error}"));
+    compare_backends(&generated_source(data)).unwrap_or_else(|error| panic!("{error}"));
 }
 
 /// A generated rich program agrees on every party ([`compare_parties`]).
@@ -131,9 +138,8 @@ pub fn check_parties(data: &[u8]) {
     compare_parties(data).unwrap_or_else(|error| panic!("{error}"));
 }
 
-pub fn generated_source(data: &[u8]) -> Option<String> {
-    let mut choices = ByteChoices::new(data)?;
-    Some(generated::assemble(&generated::program(&mut choices)))
+fn generated_source(data: &[u8]) -> String {
+    generated::assemble(&generated::program(&mut choices(data)))
 }
 
 pub fn compare_backends(source: &str) -> Result<(), String> {
@@ -176,10 +182,9 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
 /// that covers it: the VM, native code, unoptimized native code and the reference oracle, compared at each probe
 /// as JIT-Picking compares its state hashes (Bernhard et al., CCS 2022).
 pub fn compare_parties(data: &[u8]) -> Result<(), String> {
-    let Some(mut choices) = ByteChoices::new(data) else {
-        return Ok(());
-    };
-    let source = generated::assemble(&generated::probed(&generated::rich_program(&mut choices)));
+    let source = generated::assemble(&generated::probed(&generated::rich_program(&mut choices(
+        data,
+    ))));
     let outcomes = generated::parties_outcome(&source)
         .map_err(|why| format!("the generator wrote a program that {why}\n{source}"))?;
     for ((party, _), outcome) in generated::PARTIES.iter().zip(&outcomes).skip(1) {

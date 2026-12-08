@@ -11,6 +11,7 @@ members = [
     "crates/wizrun",
     "crates/wizrt-target-witness",
     "fuzz",
+    "fuzz/mutator",
 ]
 
 [workspace.package]

@@ -27,4 +27,4 @@ and a published number comes from the quiet-host procedure of
 [ADR-0171](../docs/decisions/0171-quiet-host-measurements-run-on-the-laptop-runner.md). Times are
 reported as the median and range of `--samples` runs in each of `--processes` processes; `compare`
 shows `~` where the two ranges overlap. A `RESULTS.md` is generated from a named run and is never
-edited by hand.
+edited by hand. A release measures nothing: it cites the last quiet-host run by commit.

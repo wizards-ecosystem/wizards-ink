@@ -166,7 +166,7 @@ LAND: tuple[check.Step, ...] = (
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 NIGHT: dict[str, tuple[Command, ...]] = {
-    "fuzz": ((PY, "scripts/fuzz_matrix.py"),),
+    "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "5", "--seconds-per-target", "5400"),),
     "soak": ((*TEST, "--workspace", "--", "--ignored"),),
     "asan": (ASAN,),
     "miri": MIRI,
@@ -410,11 +410,16 @@ def fuzz_table(out: Path) -> list[str]:
     report = out / "fuzz" / "execution.json"
     if not report.is_file():
         return []
-    rows = ["", "| fuzz target | status | executions | corpus | crashes | hangs |", "| --- | --- | ---: | ---: | ---: | ---: |"]
+    rows = [
+        "",
+        "| fuzz target | status | executions | per second | new paths | coverage | kept | crashes | hangs |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
     for target, result in json.loads(report.read_text(encoding="utf-8"))["targets"].items():
         stats = result.get("afl_stats", {})
         rows.append(
-            f"| {target} | {result['status']} | {stats.get('execs_done', '-')} | {stats.get('corpus_count', '-')} "
+            f"| {target} | {result['status']} | {stats.get('execs_done', '-')} | {stats.get('execs_per_sec', '-')} "
+            f"| {stats.get('corpus_found', '-')} | {stats.get('bitmap_cvg', '-')} | {result.get('kept', '-')} "
             f"| {result.get('crashes', '-')} | {result.get('hangs', '-')} |"
         )
     return rows

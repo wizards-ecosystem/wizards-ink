@@ -1709,6 +1709,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "wizards-ink-fuzz-mutator"
+version = "0.0.0"
+dependencies = [
+ "wizards-ink-fuzz",
+]
+
+[[package]]
 name = "wizc"
 version = "0.3.0"
 dependencies = [
