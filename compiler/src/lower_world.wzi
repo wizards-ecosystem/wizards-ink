@@ -34,13 +34,12 @@ pub enum Unlowered {
 /// The world's tables in `program`, and its roots requested in the order the host enters them:
 /// `main`, every test, then each resource's `close` in type order. `modules` are the program's
 /// modules in declaration order, `root` the project directory their paths are shown from (none
-/// for a source read alone), and `sites` each world function's site.
+/// for a source read alone).
 pub fn lower_world(
     program: inout wirm.Program,
     found: World,
     modules: List<Module>,
     root: String?,
-    sites: List<Int>,
 ) -> Result<(), Unlowered> {
     var names = List<String>()
     for at in 0..found.hosts {
@@ -54,18 +53,14 @@ pub fn lower_world(
         },
     )
     if let Some(entry) = found.main {
-        let function = wirm.function(
-            &program,
-            entry.function,
-            [],
-            try site(sites, entry.function),
-        )
+        let item = found.fns[entry.function].item
+        let function = wirm.function(&program, entry.function, [], item)
         program.main = Some(wirm.Main(function, abi: entry.abi))
     }
     for index in 0..found.tests.len() {
         let _ = wirm.test_body(&program, index)
     }
-    try type_tables(&program, found, sites)
+    try type_tables(&program, found)
     program.prelude = Some(try prelude_types(program, found))
     program.domains = domains(program, found)
     program.conformance_slots = try slots(found)
@@ -114,20 +109,9 @@ fn shown(module: Module, root: String?) -> String {
         .join("/")
 }
 
-fn site(sites: List<Int>, function: Int) -> Result<Int, Unlowered> {
-    match sites.get(function) {
-        Some(found) => Ok(found)
-        None => Err(Broken("function {function} has no site"))
-    }
-}
-
 /// The struct and enum tables in definition order, so the toolchain's built-in types, which the
 /// language source declares first, lead both.
-fn type_tables(
-    program: inout wirm.Program,
-    found: World,
-    sites: List<Int>,
-) -> Result<(), Unlowered> {
+fn type_tables(program: inout wirm.Program, found: World) -> Result<(), Unlowered> {
     for def in found.defs {
         if def.kind == EnumDef {
             let id = wirm.EnumId(index: program.enums.len())
@@ -136,7 +120,7 @@ fn type_tables(
         } else {
             let id = wirm.StructId(index: program.structs.len())
             program.nominals.push(Nominal.InStructs(id))
-            let close = try closer(&program, found, def, sites)
+            let close = try closer(&program, found, def)
             let fields = def.fields.map(fn(field) { field.name })
             program.structs.push(wirm.StructDecl(name: def.name, fields, close))
         }
@@ -164,15 +148,14 @@ fn closer(
     program: inout wirm.Program,
     found: World,
     def: world.Def,
-    sites: List<Int>,
 ) -> Result<Close?, Unlowered> {
     if def.kind != ResourceDef {
         return Ok(None)
     }
     match def.close {
         Some(ClosedBy(function)) => {
-            let at = try site(sites, function)
-            Ok(Some(Close.ClosedByFunction(wirm.function(&program, function, [], at))))
+            let item = found.fns[function].item
+            Ok(Some(Close.ClosedByFunction(wirm.function(&program, function, [], item))))
         }
         Some(Closer.ClosedByBuiltin(index)) => match found.builtins.get(index) {
             Some(builtin) =>

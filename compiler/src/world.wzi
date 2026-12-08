@@ -101,14 +101,19 @@ pub struct Function {
     body: NodeId?
     /// Each parameter's default value, by parameter.
     defaults: List<NodeId?>
+    /// Its site in its module: its outline row, or for a derived codec function a number after
+    /// the module's rows.
+    item: Int
 }
 
-/// A test block: its name, module, node, and whether it takes the root capability.
+/// A test block: its name, module, node, whether it takes the root capability, and its outline
+/// row, which is its site.
 pub struct Test {
     name: String
     module: Int
     node: NodeId
     takes_caps: Bool
+    item: Int
 }
 
 /// What a launch hands `main`: nothing, or the root capability.

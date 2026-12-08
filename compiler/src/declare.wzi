@@ -354,13 +354,17 @@ fn register(d: inout Declarer) {
                             public: items.public[index],
                             body: None,
                             defaults: [],
+                            item: index,
                         ),
                     )
             }
             TestDecl => {
                 let node = items.nodes[index]
                 let takes_caps = view.child(found.syntax, node, ParamList).is_some()
-                d.world.tests.push(world.Test(name, module, node, takes_caps))
+                d
+                    .world
+                    .tests
+                    .push(world.Test(name, module, node, takes_caps, item: index))
             }
             ValueDecl => {
                 if seen_values.contains_key(name) {
@@ -2145,10 +2149,11 @@ fn derive_codecs(d: inout Declarer, json: Int, solved: traits.Solved) {
         }
     }
     d.world.conformances.truncate(first)
+    var next = Map<Int, Int>()
     for (info, candidate) in kept {
         let id = d.world.conformances.len()
         d.world.conformances.push(info)
-        codec_functions(&d, id, candidate, contract)
+        codec_functions(&d, id, candidate, contract, &next)
     }
 }
 
@@ -2181,8 +2186,14 @@ fn parts_have_codecs(
 }
 
 /// The functions of a derived codec, one per requirement, each with the requirement's signature
-/// read for the conforming type.
-fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: Int) {
+/// read for the conforming type; each takes the next site after its module's outline rows.
+fn codec_functions(
+    d: inout Declarer,
+    id: Int,
+    candidate: Candidate,
+    contract: Int,
+    next: inout Map<Int, Int>,
+) {
     let info = d.world.conformances[id]
     let substitution = match info.target {
         Some(target) => [target]
@@ -2200,6 +2211,9 @@ fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: I
             )
         }
         let result = d.world.types.instantiate(wanted.result, substitution)
+        let rows = d.units[candidate.module - d.world.hosts].outline.items.kinds.len()
+        let item = next[candidate.module] ?? rows
+        next[candidate.module] = item + 1
         d.world.conformances[id].implementations[index] = Some(d.world.fns.len())
         d
             .world
@@ -2218,6 +2232,7 @@ fn codec_functions(d: inout Declarer, id: Int, candidate: Candidate, contract: I
                     public: false,
                     body: None,
                     defaults: [],
+                    item,
                 ),
             )
     }
