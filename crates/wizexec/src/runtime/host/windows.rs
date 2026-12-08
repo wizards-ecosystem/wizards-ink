@@ -326,7 +326,6 @@ impl Os {
         Ok(self.next)
     }
 
-    #[expect(clippy::too_many_lines, reason = "one process start, step by step")]
     pub(super) fn spawn(
         &mut self,
         spec: &SpawnSpec,

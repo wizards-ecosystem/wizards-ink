@@ -43,7 +43,7 @@ def build_skill_archive(
         staged = Path(temporary) / "wizzy-language"
         shutil.copytree(source, staged)
         language_path = staged / "references" / "language.md"
-        generator = source.resolve().parents[1] / "scripts" / "generate_agent_reference.mjs"
+        generator = Path(__file__).resolve().parent / "generate_agent_reference.mjs"
         language = subprocess.run(
             ["node", str(generator), "--stdout"], check=True, capture_output=True, encoding="utf-8"
         ).stdout
@@ -74,7 +74,7 @@ def main() -> None:
     parser.add_argument("--version", required=True)
     parser.add_argument("--language-level", required=True, action="append", dest="language_levels")
     parser.add_argument("--commit", required=True)
-    parser.add_argument("--source", type=Path, default=Path("skills/wizzy-language"))
+    parser.add_argument("--source", type=Path, default=Path("crates/wzi/skill"))
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()
     build_skill_archive(

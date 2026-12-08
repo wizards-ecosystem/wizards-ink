@@ -22,6 +22,7 @@ mod repl;
 mod run;
 mod scaffold;
 mod serve;
+mod skill;
 mod testing;
 mod wire;
 
@@ -303,6 +304,11 @@ enum Command {
     },
     /// Scaffold a new Wizzy project
     New { name: String },
+    /// The agent skill for writing Wizzy, as this toolchain carries it
+    Skill {
+        #[command(subcommand)]
+        command: skill::Command,
+    },
     #[command(flatten)]
     Package(package::Package),
     /// Apply the compiler's machine-applicable fixes: above all, `uses` clauses
@@ -552,6 +558,7 @@ fn main() -> ExitCode {
         } => capabilities(file.as_deref(), json, offline),
         Command::Test { run } => test(&run),
         Command::New { name } => new_project(&name),
+        Command::Skill { command } => command.run(),
         Command::Package(command) => command.run(),
         Command::Fmt {
             compiler,

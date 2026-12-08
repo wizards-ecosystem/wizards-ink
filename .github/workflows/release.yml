@@ -444,7 +444,7 @@ jobs:
             gh release create "$RELEASE_TAG" dist/* \
               --title "$RELEASE_TAG" \
               --generate-notes \
-              --notes $'Machine-readable documentation: https://wizzylang.org/llms.txt\n\nFull export: https://wizzylang.org/llms-full.txt\n\nInstall the portable skill: npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g' \
+              --notes $'Machine-readable documentation: https://wizzylang.org/llms.txt\n\nFull export: https://wizzylang.org/llms-full.txt\n\nGive a coding agent the Wizzy skill: wzi skill install --claude, or --codex' \
               --target "${{ needs.metadata.outputs.commit }}" \
               "${flags[@]}"
           fi

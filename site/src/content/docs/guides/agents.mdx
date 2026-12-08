@@ -51,17 +51,24 @@ query commands such as `wzi effects`.
 
 ## Install the skill
 
-The repository ships a portable skill in the open Agent Skills format. It carries
+`wzi` carries a skill in the open Agent Skills format, built into the binary so it always
+matches the toolchain that checks the code. It carries
 [Writing Wizzy](../../learn/writing-wizzy/) as `references/language.md`, the loop of
-`wzi fmt`, `wzi check --deny-warnings` and `wzi test`, and the authority rule below:
+`wzi fmt`, `wzi check --deny-warnings` and `wzi test`, and the authority rule below.
+From the project directory:
 
 ```sh
-npx skills add wizards-ecosystem/wizards-ink --skill wizzy-language -g
+wzi skill install --claude   # .claude/skills/wizzy-language/ for Claude Code
+wzi skill install --codex    # .agents/skills/wizzy-language/ for Codex
 ```
 
-Its source is
-[`skills/wizzy-language`](https://github.com/wizards-ecosystem/wizards-ink/tree/main/skills/wizzy-language).
-A release also carries it as a checksummed archive that names its toolchain.
+With no flag it writes into each agent directory the project already has. `--to DIR` writes
+the files into any directory, such as `~/.claude/skills/wizzy-language` for every project. It
+prints every file it writes, never replaces a file that differs without `--force`, and reads
+nothing from the network. `wzi skill show` prints the skill's entry, and `wzi mcp` serves the
+same files as resources under `wizzy://skill/`, so an MCP client reads the language without
+installing anything. A release also carries the skill as a checksummed archive that names its
+toolchain.
 
 ## The one rule about authority
 

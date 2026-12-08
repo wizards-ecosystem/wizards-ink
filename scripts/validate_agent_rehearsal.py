@@ -200,7 +200,7 @@ def main() -> None:
     require(COMMIT.fullmatch(arguments.commit), "invalid source commit")
     require(git(arguments.repository, "rev-parse", "HEAD").decode().strip() == arguments.commit, "trusted checkout is not the release source")
     require(not git(arguments.repository, "status", "--porcelain", "--untracked-files=all"), "trusted release checkout is dirty")
-    require(not git(arguments.repository, "ls-files", "--others", "--", "skills/wizzy-language"),
+    require(not git(arguments.repository, "ls-files", "--others", "--", "crates/wzi/skill"),
             "trusted skill source contains untracked payloads")
     result = {"schemaVersion": 1, "sourceCommit": arguments.commit, "version": arguments.version,
               "evidenceCommit": None, "archiveSha256": None, "status": "not-required-unverified",
@@ -215,7 +215,7 @@ def main() -> None:
             record = extract_evidence(arguments.repository, arguments.evidence_commit,
                                       arguments.version, root / f"v{arguments.version}")
             skill = root / "skill.zip"
-            build_skill_archive(arguments.repository / "skills/wizzy-language", skill,
+            build_skill_archive(arguments.repository / "crates/wzi/skill", skill,
                                 arguments.version, arguments.levels, arguments.commit)
             candidate = validate_record(record, arguments.version, arguments.commit,
                                         arguments.repository / "evals/agents/cases.json", arguments.levels,

@@ -279,10 +279,9 @@ fn project(root: &Path, name: &str) -> Result<(), Failure> {
     let main = "pub fn greeting() -> String {\n    \"Hello, Wizzy!\"\n}\n\nfn main() uses io {\n    print(greeting())\n}\n";
     let test = "import main\n\ntest \"the greeting names the language\" {\n    assert main.greeting() == \"Hello, Wizzy!\"\n}\n";
     let agents = "# Wizzy project\n\n\
-Write Wizzy from the `wizzy-language` agent skill and the compiler, not from other languages.\n\n\
+- Before writing Wizzy, install its skill for your agent: `wzi skill install --claude` (Claude Code) or `wzi skill install --codex` (Codex).\n\
 - After each change run `wzi fmt`, `wzi check --deny-warnings` and `wzi test`; repeat until the last two pass.\n\
-- Run `wzi explain <code>` for a diagnostic, and check `wzi capabilities` before running a program.\n\
-- Never broaden a program's authority without the user's approval.\n";
+- Never broaden a program's authority (`uses` clauses, `--allow`) without the user's approval.\n";
     let claude = "@AGENTS.md\n";
     let package_file = format!(
         "[package]

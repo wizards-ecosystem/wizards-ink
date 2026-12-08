@@ -151,10 +151,6 @@ const excludedPrefixes = [
     "site/",
     "site implementation and authored pages are loaded directly, not staged as canonical docs",
   ],
-  [
-    "skills/",
-    "portable agent skills are release artifacts, not canonical reader documentation",
-  ],
 ];
 
 for (const name of [

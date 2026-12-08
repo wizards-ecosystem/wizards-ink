@@ -8,7 +8,7 @@ Each file in `tasks/` is one task: `prompt`, `command` (`run` or `test`), `entry
 evals/agents/solutions --out <dir>` must pass them all. Run the eval by hand when the
 skill or the diagnostics change; no automatic check runs it.
 
-1. Start a fresh agent session with only `skills/wizzy-language`, one task's `prompt`, an
+1. Start a fresh agent session with only the skill (`wzi skill install --to <dir>`), one task's `prompt`, an
    empty directory and the real `wzi` on its path. Repeat per task and per agent.
 2. Gather the directories as `<attempts>/<task id>/`: the program, or the package (its
    `wzi.toml` in it or one level down), and `checks.log`: one line per `wzi check` the

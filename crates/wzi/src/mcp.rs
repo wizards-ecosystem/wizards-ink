@@ -37,6 +37,8 @@ const MAX_WORKSPACES: usize = 32;
 const CLOSE_WORKSPACE: &str = "closeWorkspace";
 const WORKSPACE_KEY: &str = "workspace";
 const HANDLE_BYTES: usize = 35;
+const RESOURCE_NOT_FOUND: i32 = -32002;
+const SKILL_RESOURCE: &str = "wizzy://skill/";
 
 const LEGACY_PROTOCOLS: &[&str] = &[LEGACY_PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -494,6 +496,17 @@ fn dispatch_legacy(
         ),
         "tools/list" => reply_legacy(output, incoming.id, &json!({ "tools": tools(false) })),
         "tools/call" => dispatch_legacy_tool_call(profile, output, incoming, service),
+        "resources/list" if has_cursor(incoming.params) => write_request_error(
+            output,
+            incoming.id,
+            INVALID_PARAMS,
+            "the resource list has no continuation cursor",
+        ),
+        "resources/list" => reply_legacy(output, incoming.id, &json!({ "resources": resources() })),
+        "resources/read" => match read_resource(incoming.params) {
+            Ok(contents) => reply_legacy(output, incoming.id, &contents),
+            Err((code, message)) => write_request_error(output, incoming.id, code, message),
+        },
         _ => match incoming.id {
             Some(id) => write_error(
                 output,
@@ -645,14 +658,63 @@ fn initialize_version(
 fn legacy_initialize_result(speaking: &str) -> Value {
     json!({
         "protocolVersion": speaking,
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": capabilities(),
         "serverInfo": server_info(),
         "instructions": format!(
-            "Ask the Wizzy compiler what it knows. Call `{OPEN}` with a project `root` for \
+            "Read the resource `{SKILL_RESOURCE}references/language.md` before writing Wizzy. \
+             Ask the Wizzy compiler what it knows. Call `{OPEN}` with a project `root` for \
              semantic rename, or with a loose `file` for file-local queries; every other tool \
              then answers about what is open."
         ),
     })
+}
+
+fn capabilities() -> Value {
+    json!({
+        "tools": { "listChanged": false },
+        "resources": { "listChanged": false },
+    })
+}
+
+// The skill this toolchain carries, so a client with no files of it can still read the language.
+fn resources() -> Vec<Value> {
+    crate::skill::files()
+        .map(|(name, _)| {
+            json!({
+                "uri": format!("{SKILL_RESOURCE}{name}"),
+                "name": name,
+                "mimeType": mime_type(name),
+            })
+        })
+        .collect()
+}
+
+fn read_resource(params: Option<&serde_json::Map<String, Value>>) -> Result<Value, (i32, String)> {
+    let uri = params
+        .and_then(|params| params.get("uri"))
+        .and_then(Value::as_str)
+        .ok_or((
+            INVALID_PARAMS,
+            "resources/read needs a string `uri`".to_string(),
+        ))?;
+    let (name, text) = uri
+        .strip_prefix(SKILL_RESOURCE)
+        .and_then(|wanted| crate::skill::files().find(|(name, _)| *name == wanted))
+        .ok_or_else(|| (RESOURCE_NOT_FOUND, format!("no resource `{uri}`")))?;
+    Ok(json!({
+        "contents": [{ "uri": uri, "mimeType": mime_type(name), "text": text }],
+    }))
+}
+
+fn mime_type(name: &str) -> &'static str {
+    if Path::new(name)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+    {
+        "text/markdown"
+    } else {
+        "text/plain"
+    }
 }
 
 fn has_cursor(params: Option<&serde_json::Map<String, Value>>) -> bool {

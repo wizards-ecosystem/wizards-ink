@@ -10,8 +10,9 @@ use super::replies::{
     prepare_modern_tool_response, publish_modern_tool_error, reply_modern, write_error,
 };
 use super::{
-    CLOSE_WORKSPACE, Incoming, MAX_WORKSPACES, MODERN_PROTOCOL, TOOL_LIST_TTL_MS, Workspaces,
-    has_cursor, tool_invocation, tools, valid_id,
+    CLOSE_WORKSPACE, Incoming, MAX_WORKSPACES, MODERN_PROTOCOL, SKILL_RESOURCE, TOOL_LIST_TTL_MS,
+    Workspaces, capabilities, has_cursor, read_resource, resources, tool_invocation, tools,
+    valid_id,
 };
 
 const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
@@ -50,6 +51,25 @@ pub(super) fn dispatch_modern(
             }),
         ),
         "tools/call" => dispatch_modern_tool_call(profile, output, id, params, workspaces),
+        "resources/list" if has_cursor(params) => write_error(
+            output,
+            id,
+            INVALID_PARAMS,
+            "the resource list has no continuation cursor",
+        ),
+        "resources/list" => reply_modern(
+            output,
+            id,
+            json!({
+                "resources": resources(),
+                "ttlMs": TOOL_LIST_TTL_MS,
+                "cacheScope": "public",
+            }),
+        ),
+        "resources/read" => match read_resource(params) {
+            Ok(contents) => reply_modern(output, id, contents),
+            Err((code, message)) => write_error(output, id, code, message),
+        },
         _ => write_error(
             output,
             id,
@@ -148,9 +168,10 @@ pub(super) fn validate_modern_metadata(
 fn discover_result() -> Value {
     json!({
         "supportedVersions": [MODERN_PROTOCOL],
-        "capabilities": { "tools": { "listChanged": false } },
+        "capabilities": capabilities(),
         "instructions": format!(
-            "Call `{OPEN}` to create an explicit workspace, pass its `workspace` handle to every \
+            "Read the resource `{SKILL_RESOURCE}references/language.md` before writing Wizzy. \
+             Call `{OPEN}` to create an explicit workspace, pass its `workspace` handle to every \
              program query, and call `{CLOSE_WORKSPACE}` when finished. Up to {MAX_WORKSPACES} \
              workspaces may be open in one compiler process."
         ),

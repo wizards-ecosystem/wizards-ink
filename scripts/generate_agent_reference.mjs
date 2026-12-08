@@ -8,8 +8,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const reference = "docs/wizzy.md";
 const output = path.join(
   root,
-  "skills",
-  "wizzy-language",
+  "crates",
+  "wzi",
+  "skill",
   "references",
   "language.md",
 );
@@ -163,7 +164,7 @@ if (isMain) {
   } else if (command === "--check") {
     const actual = await readFile(output, "utf8").catch(() => "");
     if (actual.replace(/\r\n/g, "\n") !== expected) {
-      throw new Error("skills/wizzy-language/references/language.md is out of date");
+      throw new Error("crates/wzi/skill/references/language.md is out of date");
     }
   } else if (command === "--write") {
     await writeFile(output, expected, "utf8");

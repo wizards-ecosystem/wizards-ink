@@ -107,7 +107,7 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
     };
     let mut file = open_exclusive(&path).map_err(unreadable)?;
     #[cfg(windows)]
-    reached_directly(sources, locked, &file, &triple, &unreadable)?;
+    reached_directly(sources, locked, &file, &triple, unreadable)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(unreadable)?;
     let found = crate::sha256::sha256(&bytes);
