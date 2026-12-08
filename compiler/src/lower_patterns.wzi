@@ -1,29 +1,746 @@
-// Patterns: `match`, `if let` and `while let` conditions, and the bindings a pattern makes.
+// Patterns: `match`, `let` conditions, `let` statements and the bindings a pattern makes. A
+// pattern compiles to one straight sequence of tests, left to right and arm by arm, each failing
+// to the next arm: [R-CONTROL] leaves the order of tests unobservable, so nothing is reordered.
+// Every test and binding reads the scrutinee's one register along a path, so no part of it is
+// copied out to be looked at, and a binding is one load into its slot.
 
 import lower
 import lower.Lowering
 import lower.Step
+import lower.Value
+import lower.Want
+import lower_cleanup
+import lowering
+import outline
+import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
 import typed
 import typed.Matched
+import types
+import types.Type
+import types.TypeId
 import view
+import wirm
+import wirm.IntKind
+import wirm.Label
+import wirm.Mode
+import wirm.NumKind
+import wirm.Ownership
+import wirm.Proj
+import wirm.Register
+import wirm.Rep
+import wirm.Root
+import world.DefKind
 
-/// Lowers a `match`, a `let` condition or a pattern's test.
+/// One step of testing a pattern: a pattern checked at a path of the scrutinee, failing to a
+/// label; a jump to a label; or a label placed here.
+enum Test {
+    Check(NodeId, List<Proj>, Label)
+    Pass(Label)
+    Land(Label)
+}
+
+/// How a binding takes its part: lent, for a guard to look at before the arm is chosen, or for
+/// good, copied when it is copyable and moved when it is not.
+pub enum Taking {
+    Lent
+    Kept
+}
+
+/// Lowers a `match`, a `let` condition or a `let` statement.
 pub fn pattern(l: inout Lowering, step: Step) {
-    lower.not_yet(&l, "{view.kind(l.s, step.node)}")
+    match view.kind(l.s, step.node) {
+        MatchExpr => match_expr(&l, step)
+        LetCondition => condition(&l, step)
+        LetStmt => let_statement(&l, step)
+        kind => lower.not_yet(&l, "{kind}")
+    }
 }
 
 /// The slot a pattern binds when it is one name and tests nothing, so its value can be written
 /// there directly.
 pub fn slot_of(l: Lowering, pattern: NodeId) -> Int? {
     let at = typed.row(l.typed, pattern) ?? return None
-    let words = view.words(l.s, pattern)
-    if view.kind(l.s, pattern) != PathPat || words.len() != 1 || words[0].text == "_" {
+    if view.kind(l.s, pattern) != PathPat || wildcard(l, pattern)
+        || view.words(l.s, pattern).len() != 1 {
         return None
     }
     match l.typed.matched[at] {
         Some(BindsSlot(slot)) => Some(slot)
         _ => None
     }
+}
+
+fn wildcard(l: Lowering, pattern: NodeId) -> Bool {
+    let words = view.words(l.s, pattern)
+    view.kind(l.s, pattern) == PathPat && words.len() == 1 && words[0].text == "_"
+}
+
+/// `let pattern = value`: one name takes the value straight into its slot; any other pattern
+/// takes the value apart from wherever it was computed. A `let` binding never changes, so its
+/// slots are steady; a `var`'s are not.
+fn let_statement(l: inout Lowering, step: Step) {
+    let pattern = lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `let`")
+    if step.phase == 0 {
+        var value = pattern
+        while let Some(next) = lower.next_sibling(l, value) {
+            value = next
+        }
+        if let Some(slot) = slot_of(l, pattern) {
+            lower.save(&l, slot)
+            lower.resume(&l, step, 1)
+            return lower.schedule(&l, value, Into(Register(index: slot)))
+        }
+        lower.save(&l, l.b.mark())
+        lower.resume(&l, step, 2)
+        return lower.schedule(&l, value, Anywhere)
+    }
+    let slots = if step.phase == 1 {
+        let _ = lower.value(&l)
+        [lower.restore(&l)]
+    } else {
+        let from = lower.read(l, lower.value(&l))
+        let mark = lower.restore(&l)
+        let found = take_apart(&l, pattern, from, Kept) ?? return
+        l.b.free_to(mark)
+        found
+    }
+    let steady = !view.has_token(l.s, step.node, Var)
+    for slot in slots {
+        if steady {
+            lower.settle(&l, slot)
+        }
+        lower_cleanup.own(&l, slot)
+    }
+    lower.answer(&l, Unwanted)
+}
+
+/// `let pattern = value` as the test of an `if` or a `while`: the value once, then a `Bool` in the
+/// wanted register, true with the bindings written and owned in the innermost scope, which the
+/// consumer opens before the condition and closes after the arm or pass.
+fn condition(l: inout Lowering, step: Step) {
+    let parts = view.children(l.s, step.node)
+    let pattern = parts.get(0) ?? return lower.not_yet(&l, "a `let` condition")
+    let value = parts.get(1) ?? return lower.not_yet(&l, "a `let` condition")
+    if step.phase == 0 {
+        lower.save(&l, lower.target(&l, step.want).index)
+        lower.save(&l, l.b.mark())
+        lower.resume(&l, step, 1)
+        return lower.schedule(&l, value, Anywhere)
+    }
+    let from = lower.read(l, lower.value(&l))
+    let mark = lower.restore(&l)
+    let dst = Register(index: lower.restore(&l))
+    let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped scrutinee")
+    if lower.class(&l, ty) == Ownership.Resource {
+        return lower.not_yet(&l, "a resource a failed `let` condition abandons")
+    }
+    let at = lower.span(l, step.node)
+    let fail = l.b.label()
+    let done = l.b.label()
+    tests(&l, pattern, from, fail)
+    if !bind(&l, pattern, from) {
+        return
+    }
+    let _ = l.b.bool(dst, true, at)
+    let _ = l.b.jump(done, at)
+    l.b.bind(fail)
+    let _ = l.b.bool(dst, false, at)
+    l.b.bind(done)
+    l.b.free_to(mark)
+    lower.deliver(&l, step.want, dst)
+}
+
+/// Takes a value already in `from` apart into the slots an irrefutable or already tested pattern
+/// binds, each settled and owned in the innermost scope; false once a part is not yet lowered.
+pub fn bind(l: inout Lowering, pattern: NodeId, from: Register) -> Bool {
+    let slots = match take_apart(&l, pattern, from, Kept) {
+        Some(slots) => slots
+        None => return false
+    }
+    for slot in slots {
+        lower.settle(&l, slot)
+        lower_cleanup.own(&l, slot)
+    }
+    true
+}
+
+/// What a `match` keeps across its phases: its destination (-1 for none), the temporaries' mark
+/// below the scrutinee, the label every arm ends at, and the scrutinee's register.
+struct Open {
+    dst: Int
+    mark: Int
+    end: Label
+    from: Register
+}
+
+fn keep(l: inout Lowering, open: Open) {
+    lower.save(&l, open.dst)
+    lower.save(&l, open.mark)
+    lower.save(&l, open.end.index)
+    lower.save(&l, open.from.index)
+}
+
+fn reopen(l: inout Lowering) -> Open {
+    let from = Register(index: lower.restore(&l))
+    let end = Label(index: lower.restore(&l))
+    let mark = lower.restore(&l)
+    let dst = lower.restore(&l)
+    Open(dst, mark, end, from)
+}
+
+/// A `match`: the scrutinee once, then each arm in order: its pattern's tests, failing to the next
+/// arm; its guard, over bindings lent for the look; its bindings; its body into the match's
+/// destination; and a jump to the end. Phase 1 follows the scrutinee; an arm at node `n` resumes
+/// at `2 * (n + 1)` after its guard and one more after its body.
+fn match_expr(l: inout Lowering, step: Step) {
+    if step.phase == 0 {
+        let dst = match step.want {
+            ForEffect => -1
+            want => lower.target(&l, want).index
+        }
+        lower.save(&l, dst)
+        lower.save(&l, l.b.mark())
+        lower.save(&l, l.b.label().index)
+        let scrutinee =
+            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `match`")
+        lower.resume(&l, step, 1)
+        return lower.schedule(&l, scrutinee, Anywhere)
+    }
+    if step.phase == 1 {
+        let from = lower.read(l, lower.value(&l))
+        lower.save(&l, from.index)
+        let open = reopen(&l)
+        let first =
+            view.child(l.s, step.node, MatchArm)
+                ?? return lower.not_yet(&l, "a `match` with no arms")
+        return start_arm(&l, step, open, first)
+    }
+    let arm = NodeId(index: step.phase / 2 - 1)
+    if step.phase % 2 == 0 {
+        let guard = lower.read(l, lower.value(&l))
+        let guard_mark = lower.restore(&l)
+        let next = Label(index: lower.restore(&l))
+        let open = reopen(&l)
+        let _ = l.b.branch("JumpIfFalse", guard, next, lower.span(l, arm))
+        l.b.free_to(guard_mark)
+        return enter_body(&l, step, open, arm, next)
+    }
+    let _ = lower.value(&l)
+    let next = Label(index: lower.restore(&l))
+    let open = reopen(&l)
+    lower_cleanup.close(&l, arm)
+    let at = lower.span(l, arm)
+    var following = lower.next_sibling(l, arm)
+    while let Some(node) = following {
+        if view.kind(l.s, node) == MatchArm {
+            break
+        }
+        following = lower.next_sibling(l, node)
+    }
+    if let Some(node) = following {
+        let _ = l.b.jump(open.end, at)
+        l.b.bind(next)
+        return start_arm(&l, step, open, node)
+    }
+    if l.b.waiting[next.index] >= 0 {
+        let _ = l.b.jump(open.end, at)
+        l.b.bind(next)
+        let _ = l.b.bare("Unreachable", at)
+    } else {
+        l.b.bind(next)
+    }
+    l.b.bind(open.end)
+    l.b.free_to(open.mark)
+    if open.dst < 0 {
+        lower.answer(&l, Unwanted)
+    } else {
+        lower.deliver(&l, step.want, Register(index: open.dst))
+    }
+}
+
+/// An arm's tests, then its guard over lent bindings, or straight to its body.
+fn start_arm(l: inout Lowering, step: Step, open: Open, arm: NodeId) {
+    let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
+    let next = l.b.label()
+    lower_cleanup.open(&l, arm)
+    tests(&l, pattern, open.from, next)
+    let after = lower.next_sibling(l, pattern)
+    let guard = match after {
+        Some(node) if view.kind(l.s, node) == MatchGuard => lower.first_child(l, node)
+        _ => None
+    }
+    match guard {
+        Some(condition) => {
+            let _ = take_apart(&l, pattern, open.from, Lent) ?? return
+            keep(&l, open)
+            lower.save(&l, next.index)
+            lower.save(&l, l.b.mark())
+            lower.resume(&l, step, 2 * (arm.index + 1))
+            lower.schedule(&l, condition, Anywhere)
+        }
+        None => enter_body(&l, step, open, arm, next)
+    }
+}
+
+/// An arm's bindings taken for good, then its body into the match's destination.
+fn enter_body(l: inout Lowering, step: Step, open: Open, arm: NodeId, next: Label) {
+    let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
+    if !bind(&l, pattern, open.from) {
+        return
+    }
+    var body = pattern
+    while let Some(node) = lower.next_sibling(l, body) {
+        body = node
+    }
+    keep(&l, open)
+    lower.save(&l, next.index)
+    lower.resume(&l, step, 2 * (arm.index + 1) + 1)
+    let want = if open.dst < 0 { ForEffect } else { Into(Register(index: open.dst)) }
+    lower.schedule(&l, body, want)
+}
+
+/// The tests of `pattern` against the value in `from`, each branching to `fail` when it fails.
+fn tests(l: inout Lowering, pattern: NodeId, from: Register, fail: Label) {
+    var pending = [Check(pattern, [], fail)]
+    while let Some(next) = pending.pop() {
+        if l.missing.is_some() {
+            return
+        }
+        match next {
+            Pass(label) => {
+                let _ = l.b.jump(label, lower.span(l, pattern))
+            }
+            Land(label) => l.b.bind(label)
+            Check(node, path, otherwise) =>
+                check(&l, &pending, node, path, from, otherwise)
+        }
+    }
+}
+
+fn check(
+    l: inout Lowering,
+    pending: inout List<Test>,
+    node: NodeId,
+    path: List<Proj>,
+    from: Register,
+    fail: Label,
+) {
+    let at = lower.span(l, node)
+    let mark = l.b.mark()
+    match view.kind(l.s, node) {
+        PathPat | TuplePat => {
+            let row = typed.row(l.typed, node) ?? return lower.not_yet(&l, "a pattern")
+            let parts = match l.typed.matched[row] {
+                Some(MatchesVariant(_, variant, parts)) => {
+                    let ty =
+                        lower.type_of(l, node)
+                            ?? return lower.not_yet(&l, "an untyped pattern")
+                    let id = match lower.rep(&l, ty) {
+                        EnumRep(id) => id
+                        _ => return lower.not_yet(&l, "a variant pattern over no enum")
+                    }
+                    let value = part(&l, from, path, node)
+                    let same = l.b.temp()
+                    let _ = l.b.is_variant(same, value, id, variant, at)
+                    let _ = l.b.branch("JumpIfFalse", same, fail, at)
+                    parts
+                }
+                Some(MatchesStruct(_, parts)) => parts
+                Some(BindsSlot(_)) => []
+                None if view.kind(l.s, node) == TuplePat =>
+                    numbered(view.children(l.s, node))
+                None => return lower.not_yet(&l, "a pattern the check left unresolved")
+            }
+            var index = parts.len() - 1
+            while index >= 0 {
+                let (field, inner) = parts[index]
+                pending.push(Check(inner, extended(path, field), fail))
+                index -= 1
+            }
+        }
+        LiteralPat => {
+            let value = part(&l, from, path, node)
+            let expected = l.b.temp()
+            if !literal(&l, node, expected) {
+                return
+            }
+            let same = l.b.temp()
+            let _ = l.b.binary("Eq", same, value, expected, at)
+            let _ = l.b.branch("JumpIfFalse", same, fail, at)
+        }
+        RangePat => range(&l, node, part(&l, from, path, node), fail)
+        OrPat => alternatives(&l, &pending, node, path, fail)
+        kind => return lower.not_yet(&l, "a {kind} pattern")
+    }
+    l.b.free_to(mark)
+}
+
+fn numbered(nodes: List<NodeId>) -> List<(Int, NodeId)> {
+    var found = List<(Int, NodeId)>()
+    for at in 0..nodes.len() {
+        found.push((at, nodes[at]))
+    }
+    found
+}
+
+fn extended(path: List<Proj>, field: Int) -> List<Proj> {
+    var found = path
+    found.push(ToField(field))
+    found
+}
+
+/// `a | b | c`: each alternative tested in turn, a match jumping past the rest, the last one's
+/// failure the pattern's.
+fn alternatives(
+    l: inout Lowering,
+    pending: inout List<Test>,
+    node: NodeId,
+    path: List<Proj>,
+    fail: Label,
+) {
+    let choices = view.children(l.s, node)
+    let matched = l.b.label()
+    var nexts = List<Label>()
+    for _ in 1..choices.len() {
+        nexts.push(l.b.label())
+    }
+    pending.push(Land(matched))
+    var at = choices.len() - 1
+    while at >= 0 {
+        if at < choices.len() - 1 {
+            pending.push(Land(nexts[at]))
+            pending.push(Pass(matched))
+        }
+        let otherwise = if at == choices.len() - 1 { fail } else { nexts[at] }
+        pending.push(Check(choices[at], path, otherwise))
+        at -= 1
+    }
+}
+
+/// The register a part of the scrutinee is looked at in: the scrutinee itself, or the part lent
+/// into a temporary.
+fn part(l: inout Lowering, from: Register, path: List<Proj>, node: NodeId) -> Register {
+    if path.len() == 0 {
+        return from
+    }
+    let found = l.b.temp()
+    let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
+    let pc = l.b.load(found, wirm.Operand(place, mode: Borrowed), lower.span(l, node))
+    if let Some(ty) = lower.type_of(l, node) {
+        lower.writes(&l, pc, ty)
+    }
+    found
+}
+
+/// `low..high` or `low..=high`: two comparisons in the scrutinee's integer domain.
+fn range(l: inout Lowering, node: NodeId, value: Register, fail: Label) {
+    let at = lower.span(l, node)
+    let tokens = view.tokens_of(l.s, node)
+    let (low, after) = signed(l, tokens, 0) ?? return lower.not_yet(&l, "a range pattern")
+    let inclusive = match tokens.get(after).map(fn(token) { l.s.tokens.kinds[token] }) {
+        Some(DotDotEq) => true
+        _ => false
+    }
+    let (high, _) =
+        signed(l, tokens, after + 1) ?? return lower.not_yet(&l, "a range pattern")
+    let ty = lower.type_of(l, node) ?? return lower.not_yet(&l, "an untyped pattern")
+    let rep = lower.rep(&l, ty)
+    let bound = l.b.temp()
+    let inside = l.b.temp()
+    if !integer(&l, rep, low, bound, at) {
+        return
+    }
+    let _ = l.b.binary("Ge", inside, value, bound, at)
+    let _ = l.b.branch("JumpIfFalse", inside, fail, at)
+    if !integer(&l, rep, high, bound, at) {
+        return
+    }
+    let _ = l.b.binary(if inclusive { "Le" } else { "Lt" }, inside, value, bound, at)
+    let _ = l.b.branch("JumpIfFalse", inside, fail, at)
+}
+
+/// An integer written with an optional `-` from token `from` of `tokens`: whether it is negative
+/// and its magnitude, and the token after it.
+fn signed(l: Lowering, tokens: List<Int>, from: Int) -> ((Bool, Uint128), Int)? {
+    var at = from
+    let negative =
+        tokens.get(at).map(fn(token) { l.s.tokens.kinds[token] }) == Some(Minus)
+    if negative {
+        at += 1
+    }
+    let token = tokens.get(at) ?? return None
+    match lowering.int_literal(view.word_at(l.s, token).text) {
+        lowering.IntLiteral.Value(found) => Some(((negative, found), at + 1))
+        _ => None
+    }
+}
+
+/// Writes a literal pattern's value into `dst`; false when it says not yet.
+fn literal(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
+    let at = lower.span(l, node)
+    let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
+    if let Some(string) = lower.first_child(l, node) {
+        let open =
+            view.tokens_of(l.s, string).get(0) ?? return refuse(&l, "a string pattern")
+        if view.word_at(l.s, open).text != "\"" {
+            return refuse(&l, "a raw or multi-line string pattern")
+        }
+        let text = outline.plain_text(l.s.source, l.s.tokens, l.s.tree, string)
+        let pc = l.b.str(dst, wirm.string(&l.program, text), at)
+        lower.writes(&l, pc, ty)
+        return true
+    }
+    let tokens = view.tokens_of(l.s, node)
+    match tokens.get(0).map(fn(token) { l.s.tokens.kinds[token] }) {
+        Some(True) => {
+            let _ = l.b.bool(dst, true, at)
+            true
+        }
+        Some(False) => {
+            let _ = l.b.bool(dst, false, at)
+            true
+        }
+        _ => {
+            let (value, _) =
+                signed(l, tokens, 0) ?? return refuse(&l, "a literal pattern")
+            let rep = lower.rep(&l, ty)
+            integer(&l, rep, value, dst, at)
+        }
+    }
+}
+
+/// Writes an integer into `dst` in the domain `rep` names; false when it says not yet.
+fn integer(
+    l: inout Lowering,
+    rep: Rep,
+    value: (Bool, Uint128),
+    dst: Register,
+    at: wirm.Span,
+) -> Bool {
+    let (negative, magnitude) = value
+    let largest: Uint128 = 9223372036854775807
+    match rep {
+        IntRep if !negative && magnitude <= largest => {
+            let _ = l.b.int(dst, Int(magnitude), at)
+            true
+        }
+        IntRep if negative && magnitude <= largest + 1 => {
+            let _ = l.b.int(dst, -Int(magnitude - 1) - 1, at)
+            true
+        }
+        FixedRep(kind) => {
+            let bits = if negative { complement(kind, magnitude) } else { magnitude }
+            let number = wirm.Number(kind: NumKind.IntDomain(kind), bits)
+            let _ = l.b.number_value(dst, wirm.number(&l.program, number), at)
+            true
+        }
+        _ => refuse(&l, "an integer pattern outside its domain")
+    }
+}
+
+/// The two's-complement bits of `-magnitude` in a signed domain, zero above its width.
+fn complement(kind: IntKind, magnitude: Uint128) -> Uint128 {
+    let mask: Uint128 = match kind {
+        I8 => 255
+        I16 => 65535
+        I32 => 4294967295
+        I64 => 18446744073709551615
+        _ => ~0
+    }
+    (~magnitude + 1) & mask
+}
+
+fn refuse(l: inout Lowering, what: String) -> Bool {
+    lower.not_yet(&l, what)
+    false
+}
+
+/// Takes a matched value apart into the slots its pattern binds, each by one load along its path
+/// from `from`, and gives those slots; a resource is decomposed first. A wildcard leaves a
+/// copyable part where it is ([ADR-0209]); None once a construct is not yet lowered.
+pub fn take_apart(
+    l: inout Lowering,
+    pattern: NodeId,
+    from: Register,
+    taking: Taking,
+) -> List<Int>? {
+    var bound = List<Int>()
+    var pending = [(pattern, List<Proj>())]
+    while let Some((node, path)) = pending.pop() {
+        if l.missing.is_some() {
+            return None
+        }
+        match view.kind(l.s, node) {
+            PathPat | TuplePat => {
+                let row = typed.row(l.typed, node) ?? return gone(&l, "a pattern")
+                let parts = match l.typed.matched[row] {
+                    Some(BindsSlot(slot)) => {
+                        if load_binding(&l, node, slot, from, path, taking) {
+                            bound.push(slot)
+                        }
+                        []
+                    }
+                    Some(MatchesVariant(def, variant, parts)) => {
+                        let payload = l.world.defs[def].variants[variant].payload
+                        let _ =
+                            left_behind(&l, node, payload, parts, taking) ?? return None
+                        parts
+                    }
+                    Some(MatchesStruct(def, parts)) => {
+                        let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
+                        let args =
+                            left_behind(&l, node, fields, parts, taking) ?? return None
+                        if taking == Kept && l.world.defs[def].kind == ResourceDef
+                            && !decompose(&l, node, from, path, fields, args) {
+                            return None
+                        }
+                        parts
+                    }
+                    None if view.kind(l.s, node) == TuplePat =>
+                        numbered(view.children(l.s, node))
+                    None => return gone(&l, "a pattern the check left unresolved")
+                }
+                var index = parts.len() - 1
+                while index >= 0 {
+                    let (field, inner) = parts[index]
+                    pending.push((inner, extended(path, field)))
+                    index -= 1
+                }
+            }
+            OrPat => {
+                if binds(l, node) {
+                    return gone(&l, "an or-pattern that binds")
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(bound)
+}
+
+/// Loads one binding's part into its slot; false for a wildcard, which binds nothing.
+fn load_binding(
+    l: inout Lowering,
+    node: NodeId,
+    slot: Int,
+    from: Register,
+    path: List<Proj>,
+    taking: Taking,
+) -> Bool {
+    let ty = l.typed.slots[slot]
+    let class = lower.class(&l, ty)
+    if wildcard(l, node) {
+        if taking == Kept && class == Ownership.Resource {
+            lower.not_yet(&l, "a resource a wildcard abandons")
+        }
+        return false
+    }
+    let mode = match taking {
+        Lent => Borrowed
+        Kept if class == Plain || class == Counted => Copied
+        Kept => Moved
+    }
+    let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
+    let pc = l
+        .b
+        .load(Register(index: slot), wirm.Operand(place, mode), lower.span(l, node))
+    lower.writes(&l, pc, ty)
+    true
+}
+
+/// The type arguments a nominal pattern reads its value by, once no resource is left behind in a
+/// field or payload the pattern does not name; None once that is not yet lowered.
+fn left_behind(
+    l: inout Lowering,
+    node: NodeId,
+    declared: List<TypeId>,
+    parts: List<(Int, NodeId)>,
+    taking: Taking,
+) -> List<TypeId>? {
+    let ty = lower.type_of(l, node) ?? return gone_types(&l, "an untyped pattern")
+    let args = match types.kind(l.world.types, lower.closed(&l, ty)) {
+        Nominal(_, run) => types.items(l.world.types, run)
+        _ => return gone_types(&l, "a nominal pattern over another type")
+    }
+    if taking == Lent {
+        return Some(args)
+    }
+    for at in 0..declared.len() {
+        if parts.any(fn((field, _)) { field == at }) {
+            continue
+        }
+        let part = types.instantiate(&l.world.types, declared[at], args)
+        if lower.class(&l, part) == Ownership.Resource {
+            return gone_types(&l, "a resource a pattern's `..` leaves behind")
+        }
+    }
+    Some(args)
+}
+
+/// Takes a resource matched whole apart in place, so its fields can be moved out ([ADR-0209]);
+/// false once that is not yet lowered.
+fn decompose(
+    l: inout Lowering,
+    node: NodeId,
+    from: Register,
+    path: List<Proj>,
+    fields: List<TypeId>,
+    args: List<TypeId>,
+) -> Bool {
+    if path.len() > 0 {
+        return refuse(&l, "a resource taken apart inside another pattern")
+    }
+    let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
+    let id = match lower.rep(&l, ty) {
+        StructRep(id) => id
+        _ => return refuse(&l, "a resource pattern over no struct")
+    }
+    var classes = List<Ownership>()
+    var product = Counted
+    for field in fields {
+        let class = lower.class(&l, types.instantiate(&l.world.types, field, args))
+        classes.push(class)
+        if wirm.class_code(class) > wirm.class_code(product) {
+            product = class
+        }
+    }
+    let declaration = wirm.decomposition(
+        &l.program,
+        wirm.Decomposition(nominal: id, fields: classes),
+    )
+    let source = wirm.Operand(
+        place: wirm.Place(root: Local(from), path: wirm.PathId(index: 0)),
+        mode: Moved,
+    )
+    let pc = l.b.decompose(from, source, declaration, lower.span(l, node))
+    l.b.set_class(pc, product)
+    true
+}
+
+/// Whether a pattern binds a name anywhere inside it.
+fn binds(l: Lowering, pattern: NodeId) -> Bool {
+    var pending = [pattern]
+    while let Some(node) = pending.pop() {
+        if let Some(row) = typed.row(l.typed, node) {
+            if let Some(BindsSlot(_)) = l.typed.matched[row] {
+                if !wildcard(l, node) {
+                    return true
+                }
+            }
+        }
+        pending.extend(view.children(l.s, node))
+    }
+    false
+}
+
+fn gone(l: inout Lowering, what: String) -> List<Int>? {
+    lower.not_yet(&l, what)
+    None
+}
+
+fn gone_types(l: inout Lowering, what: String) -> List<TypeId>? {
+    lower.not_yet(&l, what)
+    None
 }

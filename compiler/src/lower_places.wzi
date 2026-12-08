@@ -1,12 +1,519 @@
 // Places: a binding, field or index path a value is read from or written to, an `&` argument,
-// and assignment.
+// and assignment. A path is formed whole: its root, then each index evaluated in written order into
+// a window, then one projection list interned once, so reading or writing it is one instruction.
 
 import lower
 import lower.Lowering
 import lower.Step
+import lower.Value
+import lower.Want
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.IndexKind
+import typed.Resolution
+import types.TypeId
 import view
+import wirm
+import wirm.Mode
+import wirm.NumKind
+import wirm.NumOp
+import wirm.Ownership
+import wirm.Proj
+import wirm.Register
+import wirm.Rep
+import wirm.Root
 
-/// Lowers a node as a place under `Located`, or a field read, index read, `&` or assignment.
+/// What a place's path starts from: a frame slot, a capture of the enclosing closure, or a value
+/// computed into a temporary.
+enum Base {
+    InSlot(Int)
+    InCapture(Int)
+    Computed
+}
+
+/// Lowers a node as a place under `Located`, or a field read, index read, `&` or assignment. A
+/// place leaves its index registers allocated: its consumer frees them with the mark it took
+/// before scheduling the place.
 pub fn place(l: inout Lowering, step: Step) {
-    lower.not_yet(&l, "{view.kind(l.s, step.node)}")
+    let kind = view.kind(l.s, step.node)
+    if kind == RefExpr {
+        return match (step.want, lower.first_child(l, step.node)) {
+            (Located, Some(inner)) => lower.schedule(&l, inner, Located)
+            _ => lower.not_yet(&l, "`&` outside a call's arguments")
+        }
+    }
+    if kind == FieldExpr {
+        if let Some(at) = typed.row(l.typed, step.node) {
+            if l.typed.names[at].is_some() {
+                return lower.not_yet(&l, "a qualified name read as a value")
+            }
+        }
+        if view.has_token(l.s, step.node, QuestionDot) {
+            return lower.not_yet(&l, "an optional field `?.`")
+        }
+    }
+    match kind {
+        AssignStmt => assign(&l, step)
+        _ => path(&l, step)
+    }
+}
+
+/// A place, or a read of one: its root, its indexes in written order, then the projection.
+fn path(l: inout Lowering, step: Step) {
+    let (root, steps) = steps_of(l, step.node)
+    let base = base_of(l, root)
+    let indexes = steps.filter(fn(node) { view.kind(l.s, node) == IndexExpr })
+    if step.phase == 0 {
+        let located = match step.want {
+            Located => true
+            _ => false
+        }
+        if located && base == Computed {
+            return lower.not_yet(&l, "a place rooted in a value")
+        }
+        if !located {
+            let dst = lower.target(&l, step.want)
+            lower.save(&l, dst.index)
+        }
+        lower.save(&l, l.b.mark())
+        let window = l.b.window(indexes.len())
+        lower.save(&l, window.index)
+        lower.resume(&l, step, 1)
+        var at = indexes.len() - 1
+        while at >= 0 {
+            let index =
+                view.children(l.s, indexes[at]).get(1)
+                    ?? return lower.not_yet(&l, "an index without its expression")
+            lower.schedule(&l, index, Into(Register(index: window.index + at)))
+            at -= 1
+        }
+        if base == Computed {
+            lower.schedule(&l, root, Anywhere)
+        }
+        return
+    }
+    for _ in 0..indexes.len() {
+        let _ = lower.value(&l)
+    }
+    let start = match base {
+        InSlot(slot) => Local(Register(index: slot))
+        InCapture(index) => Captured(index)
+        Computed => Local(lower.read(l, lower.value(&l)))
+    }
+    let window = lower.restore(&l)
+    let mark = lower.restore(&l)
+    let projections = projections(&l, steps, window) ?? return
+    let found = wirm.Place(root: start, path: wirm.path(&l.program, projections))
+    match step.want {
+        Located => lower.locate(&l, found)
+        _ => {
+            let dst = Register(index: lower.restore(&l))
+            read(&l, step, found, projections, dst)
+            l.b.free_to(mark)
+        }
+    }
+}
+
+/// A read of a formed place into `dst`: a copy of a copyable value, a move of any other, which
+/// leaves a hole the cleanup plans account for; a map key reads as an `Option`.
+fn read(
+    l: inout Lowering,
+    step: Step,
+    found: wirm.Place,
+    projections: List<Proj>,
+    dst: Register,
+) {
+    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped place")
+    let copied = copyable(&l, ty)
+    if !copied && step.want == ForEffect {
+        return lower.not_yet(&l, "a moved value left unused")
+    }
+    let keyed = projections.any(
+        fn(projection) {
+            match projection {
+                AtKey(_) => true
+                _ => false
+            }
+        },
+    )
+    let at = lower.span(l, step.node)
+    let mode = if copied { Copied } else { Moved }
+    let pc = if keyed {
+        if !copied {
+            return lower.not_yet(&l, "a value moved out of a map")
+        }
+        if let Captured(_) = found.root {
+            return lower.not_yet(&l, "a map read through a capture")
+        }
+        l.b.read_path(dst, wirm.Operand(place: found, mode), at)
+    } else {
+        l.b.load(dst, wirm.Operand(place: found, mode), at)
+    }
+    lower.writes(&l, pc, ty)
+    lower.deliver(&l, step.want, dst)
+}
+
+pub fn copyable(l: inout Lowering, ty: TypeId) -> Bool {
+    match lower.class(&l, ty) {
+        Plain | Counted => true
+        _ => false
+    }
+}
+
+/// The node a place's path roots at, and the field and index steps from it outward; parentheses
+/// pass through.
+fn steps_of(l: Lowering, node: NodeId) -> (NodeId, List<NodeId>) {
+    var steps = List<NodeId>()
+    var at = node
+    loop {
+        match view.kind(l.s, at) {
+            FieldExpr if projects(l, at) => steps.push(at)
+            IndexExpr => steps.push(at)
+            ParenExpr => {}
+            _ => break
+        }
+        at = lower.first_child(l, at) ?? break
+    }
+    (at, steps.reversed())
+}
+
+/// Whether a field expression reads a field: not a qualified name, not `?.`.
+fn projects(l: Lowering, node: NodeId) -> Bool {
+    let named = match typed.row(l.typed, node) {
+        Some(at) => l.typed.names[at].is_some()
+        None => false
+    }
+    !named && !view.has_token(l.s, node, QuestionDot)
+}
+
+fn base_of(l: Lowering, root: NodeId) -> Base {
+    if view.kind(l.s, root) != NameExpr {
+        return Computed
+    }
+    let at = typed.row(l.typed, root) ?? return Computed
+    match l.typed.names[at] {
+        Some(LocalSlot(slot)) => InSlot(slot)
+        Some(CaptureIndex(index)) => InCapture(index)
+        _ => Computed
+    }
+}
+
+/// Each step's projection, the `n`th index read from the `n`th register of the window.
+fn projections(l: inout Lowering, steps: List<NodeId>, window: Int) -> List<Proj>? {
+    var found = List<Proj>()
+    var index = window
+    for node in steps {
+        let at =
+            typed.row(l.typed, node)
+                ?? return missing(&l, "a place step outside its body")
+        if view.kind(l.s, node) == FieldExpr {
+            let field =
+                l.typed.fields[at]
+                    ?? return missing(
+                        &l,
+                        "a field read, whose index `typed.fields` does not hold",
+                    )
+            found.push(ToField(field))
+            continue
+        }
+        let reg = Register(index)
+        index += 1
+        let kind =
+            l.typed.indexes[at]
+                ?? return missing(
+                    &l,
+                    "an index, whose kind `typed.indexes` does not hold",
+                )
+        found.push(
+            match kind {
+                ListIndex => AtIndex(reg)
+                MapKey => AtKey(reg)
+                ListSlice => AtSlice(reg)
+                ArenaSlot | GraphNode | GraphLink =>
+                    return missing(&l, "an arena or graph index")
+            },
+        )
+    }
+    Some(found)
+}
+
+fn missing(l: inout Lowering, what: String) -> List<Proj>? {
+    lower.not_yet(&l, what)
+    None
+}
+
+fn assign(l: inout Lowering, step: Step) {
+    let target =
+        lower.first_child(l, step.node) ?? return lower.not_yet(&l, "an assignment")
+    let value = lower.next_sibling(l, target) ?? return lower.not_yet(&l, "an assignment")
+    let op = operator(l, step.node)
+    if view.kind(l.s, target) == TupleExpr {
+        return tuple_assign(&l, step, target, value)
+    }
+    match step.phase {
+        0 => {
+            lower.save(&l, l.b.mark())
+            let (root, steps) = steps_of(l, target)
+            if op.is_some() {
+                lower.resume(&l, step, 3)
+                return lower.schedule(&l, target, Located)
+            }
+            if let InSlot(slot) = base_of(l, root) {
+                if steps.len() == 0 {
+                    if !copyable(&l, l.typed.slots[slot]) {
+                        return lower.not_yet(&l, "an assignment over a linear binding")
+                    }
+                    lower.resume(&l, step, 1)
+                    return lower.schedule(&l, value, Into(Register(index: slot)))
+                }
+            }
+            lower.resume(&l, step, 2)
+            lower.schedule(&l, value, Anywhere)
+            lower.schedule(&l, target, Located)
+        }
+        1 => {
+            let _ = lower.value(&l)
+            finish(&l)
+        }
+        2 => {
+            let found = lower.value(&l)
+            let into = lower.located(&l)
+            write(&l, into, found, lower.span(l, step.node))
+            finish(&l)
+        }
+        3 => {
+            let into = lower.located(&l)
+            let ty =
+                lower.type_of(l, target) ?? return lower.not_yet(&l, "an untyped place")
+            let current = l.b.temp()
+            let source = wirm.Operand(place: into, mode: Copied)
+            let pc = l.b.load(current, source, lower.span(l, target))
+            lower.writes(&l, pc, ty)
+            save_place(&l, into)
+            lower.save(&l, current.index)
+            lower.resume(&l, step, 4)
+            lower.schedule(&l, value, Anywhere)
+        }
+        _ => {
+            let right = lower.read(l, lower.value(&l))
+            let current = Register(index: lower.restore(&l))
+            let into = restore_place(&l)
+            let ty =
+                lower.type_of(l, target) ?? return lower.not_yet(&l, "an untyped place")
+            let at = lower.span(l, step.node)
+            let direct = match into.root {
+                Local(reg) if into.path.index == 0 => Some(reg)
+                _ => None
+            }
+            let dst = direct ?? l.b.temp()
+            let pc = arithmetic(&l, op ?? Plus, ty, dst, current, right, at) ?? return
+            lower.writes(&l, pc, ty)
+            if direct.is_none() {
+                write(&l, into, Written(dst), at)
+            }
+            finish(&l)
+        }
+    }
+}
+
+fn finish(l: inout Lowering) {
+    let mark = lower.restore(&l)
+    l.b.free_to(mark)
+    lower.answer(&l, Unwanted)
+}
+
+/// Writes a value into a place: a binding's own value is copied, a computed one moved in.
+fn write(l: inout Lowering, into: wirm.Place, found: Value, at: wirm.Span) {
+    let mode = match found {
+        Named(_) => Copied
+        _ => Moved
+    }
+    let source = wirm.Operand(
+        place: wirm.Place(root: Local(lower.read(l, found)), path: wirm.PathId(index: 0)),
+        mode,
+    )
+    if into.path.index == 0 {
+        let _ = l.b.store(into, source, at)
+    } else {
+        let _ = l.b.write_path(into, source, at)
+    }
+}
+
+/// The arithmetic a compound assignment's operator names, by the target's representation.
+fn operator(l: Lowering, node: NodeId) -> TokenKind? {
+    for token in view.tokens_of(l.s, node) {
+        match l.s.tokens.kinds[token] {
+            PlusEq => return Some(Plus)
+            MinusEq => return Some(Minus)
+            StarEq => return Some(Star)
+            SlashEq => return Some(Slash)
+            PercentEq => return Some(Percent)
+            _ => {}
+        }
+    }
+    None
+}
+
+/// One arithmetic instruction of `op` over a type's values, `Int` and `Float` by their own rows and
+/// the fixed-width domains through `Numeric`.
+pub fn arithmetic(
+    l: inout Lowering,
+    op: TokenKind,
+    ty: TypeId,
+    dst: Register,
+    left: Register,
+    right: Register,
+    at: wirm.Span,
+) -> Int? {
+    let (word, numeric) = match op {
+        Plus => ("Add", NumOp.Add)
+        Minus => ("Sub", NumOp.Sub)
+        Star => ("Mul", NumOp.Mul)
+        Slash => ("Div", NumOp.Div)
+        Percent => ("Rem", NumOp.Rem)
+        _ => {
+            lower.not_yet(&l, "the operator {op}")
+            return None
+        }
+    }
+    match lower.rep(&l, ty) {
+        IntRep => Some(l.b.binary("{word}Int", dst, left, right, at))
+        FloatRep => Some(l.b.binary("{word}Float", dst, left, right, at))
+        FixedRep(kind) => {
+            let op = wirm.Numeric(op: numeric, kind: NumKind.IntDomain(kind))
+            Some(l.b.numeric(dst, left, right, op, at))
+        }
+        RawRep(kind) => {
+            let op = wirm.Numeric(op: numeric, kind: NumKind.RawDomain(kind))
+            Some(l.b.numeric(dst, left, right, op, at))
+        }
+        _ => {
+            lower.not_yet(&l, "arithmetic on a value that is no number")
+            None
+        }
+    }
+}
+
+fn save_place(l: inout Lowering, found: wirm.Place) {
+    match found.root {
+        Local(reg) => {
+            lower.save(&l, reg.index)
+            lower.save(&l, 0)
+        }
+        Captured(index) => {
+            lower.save(&l, index)
+            lower.save(&l, 1)
+        }
+    }
+    lower.save(&l, found.path.index)
+}
+
+fn restore_place(l: inout Lowering) -> wirm.Place {
+    let path = wirm.PathId(index: lower.restore(&l))
+    let captured = lower.restore(&l) == 1
+    let index = lower.restore(&l)
+    let root = if captured { Captured(index) } else { Local(Register(index)) }
+    wirm.Place(root, path)
+}
+
+/// `(a, b) = value`: the value whole into a temporary, then each target in written order formed
+/// and written from its part, which leaves a hole there (`[E-STMT]`). The targets wait on `saved`
+/// as records, the first on top: its node, its part's path length and the path from the value;
+/// above them the temporary and the count still to write.
+fn tuple_assign(l: inout Lowering, step: Step, target: NodeId, value: NodeId) {
+    if step.phase == 0 {
+        if operator(l, step.node).is_some() {
+            return lower.not_yet(&l, "a compound assignment to a tuple")
+        }
+        lower.save(&l, l.b.mark())
+        let whole = l.b.temp()
+        lower.save(&l, whole.index)
+        lower.resume(&l, step, 1)
+        return lower.schedule(&l, value, Into(whole))
+    }
+    if step.phase == 1 {
+        let _ = lower.value(&l)
+        let whole = lower.restore(&l)
+        let leaves = leaves_of(l, target)
+        var at = leaves.len() - 1
+        while at >= 0 {
+            let (node, parts) = leaves[at]
+            for part in parts.reversed() {
+                lower.save(&l, part)
+            }
+            lower.save(&l, parts.len())
+            lower.save(&l, node.index)
+            at -= 1
+        }
+        lower.save(&l, whole)
+        lower.save(&l, leaves.len())
+        return next_target(&l, step)
+    }
+    let into = lower.located(&l)
+    let mark = lower.restore(&l)
+    let node = NodeId(index: lower.restore(&l))
+    let count = lower.restore(&l)
+    var parts = List<Proj>()
+    for _ in 0..count {
+        parts.push(ToField(lower.restore(&l)))
+    }
+    let left = lower.restore(&l)
+    let whole = Register(index: lower.restore(&l))
+    lower.save(&l, whole.index)
+    lower.save(&l, left)
+    let ty = lower.type_of(l, node) ?? return lower.not_yet(&l, "an untyped place")
+    let class = lower.class(&l, ty)
+    let source = wirm.path(&l.program, parts)
+    let at = lower.span(l, node)
+    let _ = l.b.tuple_write(into.root, into.path, whole, source, class, at)
+    l.b.free_to(mark)
+    next_target(&l, step)
+}
+
+/// Forms the next target's place, or ends the assignment when none is left.
+fn next_target(l: inout Lowering, step: Step) {
+    let left = lower.restore(&l)
+    let whole = lower.restore(&l)
+    if left == 0 {
+        return finish(&l)
+    }
+    let node = NodeId(index: lower.restore(&l))
+    let count = lower.restore(&l)
+    var parts = List<Int>()
+    for _ in 0..count {
+        parts.push(lower.restore(&l))
+    }
+    lower.save(&l, whole)
+    lower.save(&l, left - 1)
+    for part in parts.reversed() {
+        lower.save(&l, part)
+    }
+    lower.save(&l, count)
+    lower.save(&l, node.index)
+    lower.save(&l, l.b.mark())
+    lower.resume(&l, step, 2)
+    lower.schedule(&l, node, Located)
+}
+
+/// A tuple target's places in written order, each with its part's field path in the value.
+fn leaves_of(l: Lowering, target: NodeId) -> List<(NodeId, List<Int>)> {
+    var found = List<(NodeId, List<Int>)>()
+    var pending = [(target, List<Int>())]
+    while let Some((node, parts)) = pending.pop() {
+        if view.kind(l.s, node) != TupleExpr {
+            found.push((node, parts))
+            continue
+        }
+        let items = view.children(l.s, node)
+        var at = items.len() - 1
+        while at >= 0 {
+            var deeper = parts
+            deeper.push(at)
+            pending.push((items[at], deeper))
+            at -= 1
+        }
+    }
+    found
 }
