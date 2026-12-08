@@ -354,14 +354,11 @@ impl<'text> PathView<'text> {
 
     fn bytes(self) -> impl Iterator<Item = u8> + 'text {
         let relative = !self.text.starts_with(['/', '\\']);
-        relative
-            .then_some(b'/')
-            .into_iter()
-            .chain(
-                self.text.as_bytes()[..self.length]
-                    .iter()
-                    .map(|byte| if *byte == b'\\' { b'/' } else { *byte }),
-            )
+        relative.then_some(b'/').into_iter().chain(
+            self.text.as_bytes()[..self.length]
+                .iter()
+                .map(|byte| if *byte == b'\\' { b'/' } else { *byte }),
+        )
     }
 
     fn equals(self, other: Self) -> bool {
