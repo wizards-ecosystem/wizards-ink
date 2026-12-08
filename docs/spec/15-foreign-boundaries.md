@@ -68,7 +68,8 @@ clause is `foreign-missing-clause`.
 | `reentrancy` | function | `none` |
 | `uses` | function, optional | an effect row of declared effects; a name no module declares is `unknown-effect` |
 
-A function's clauses follow its signature, one per line. `read T` is borrowed for the call
+A function's clauses follow its signature, one per line, and every clause line after a function
+is that function's until the next `fn`, so the header's clauses come before the first function. `read T` is borrowed for the call
 ([chapter 5](05-functions.md#read-parameters)); `borrow` is not a word. `returns` pairs with
 the signature: `status` with `Result<(), E>`, `size-or-error` with `Result<Int, E>` where
 `E` is the header's `error` enum, `handle` with a declared resource, `nullable-handle` with

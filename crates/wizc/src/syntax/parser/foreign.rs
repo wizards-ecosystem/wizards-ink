@@ -119,18 +119,14 @@ impl<M: Budget> Parser<'_, '_, M> {
         Ok(())
     }
 
+    /// Whether the next line is one of the function's clauses: any line a clause can begin, since in
+    /// a binding only `fn` begins a member. The contract check holds the clause words.
     fn at_function_clause(&self) -> Result<bool, CompilerError> {
         let mut ahead = 0;
         while self.nth(ahead)? == T::Newline {
             ahead += 1;
         }
-        let text = self.text_at(ahead)?;
-        Ok(self.nth(ahead)? == T::Uses
-            || (self.nth(ahead)? == T::Ident
-                && wizir::language::foreign()
-                    .function
-                    .iter()
-                    .any(|clause| clause == text)))
+        Ok(matches!(self.nth(ahead)?, T::Uses | T::Ident | T::Resource))
     }
 
     fn foreign_clause(&mut self, kind: NodeKind) -> Result<(), CompilerError> {

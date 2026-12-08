@@ -676,19 +676,15 @@ fn foreign_member(p: inout Parser) {
     p.close(start, ForeignMember)
 }
 
-/// Whether the next line holds one of the clauses a binding function takes one each of.
+/// Whether the next line is one of the function's clauses: any line a clause can begin, since in
+/// a binding only `fn` begins a member. The contract check holds the clause words.
 fn at_function_clause(p: Parser) -> Bool {
     var ahead = 0
     while p.nth(ahead) == Newline {
         ahead += 1
     }
     match p.nth(ahead) {
-        Uses => true
-        Ident => {
-            p.spelled(ahead, "symbol") || p.spelled(ahead, "returns")
-                || p.spelled(ahead, "callbacks")
-                || p.spelled(ahead, "reentrancy")
-        }
+        Uses | Ident | Resource => true
         _ => false
     }
 }
