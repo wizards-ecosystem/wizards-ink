@@ -1,0 +1,875 @@
+// Disposition: the plan each instruction of a finished body names on failure, derived from the
+// code as the verifier checks it: every linear value a register holds there, and every copyable
+// binding held to its block's end, newest acquisition first (ADR-0209). One forward pass over the
+// body's blocks to a fixed point, then one more that writes each plan, narrows each `Cleanup` to
+// the candidates owned where it runs, and gives each call its pending plan and each writeback its
+// return plan. A state keeps the plan it interned, so an instruction that changes no owner costs
+// one lookup. After stage 0's `annotate_disposition` (wizir `memory/physical.rs`) and Rust's drop
+// elaboration, which also derive drops from the code rather than from the source.
+
+import instructions.Access
+import instructions.Effect
+import wirm
+import wirm.Body
+import wirm.Kind
+import wirm.Ownership
+import wirm.Place
+import wirm.Plan
+import wirm.PlanEntry
+import wirm.Proj
+import wirm.Register
+import wirm.Root
+
+/// A binding a scope released, by its slot: the instruction after which it is bound, or -1 for a
+/// parameter, and whether it is a copyable value held to its block's end.
+pub struct Binding {
+    slot: Int
+    at: Int
+    held: Bool
+}
+
+struct Owner {
+    reg: Int
+    stamp: Int
+    holds_resource: Bool
+    /// The field paths moved out of it, each ascending.
+    moved: List<List<Int>>
+}
+
+struct State {
+    /// Newest acquisition first.
+    owners: List<Owner>
+    vacancies: List<Place>
+    /// The register holding a resource `close`'s whole argument, which no plan names.
+    retiring: Int?
+    /// The scope plan of this state once interned, or -1.
+    plan: Int
+}
+
+struct Pass {
+    effects: List<List<Effect>>
+    held: List<Bool>
+    /// Binding instructions and the slots each binds.
+    bound_at: Map<Int, List<Int>>
+    /// Each bound slot's binding instruction, from which a write keeps the binding's place.
+    binding_pc: Map<Int, Int>
+    stamp_base: Int
+}
+
+/// Writes every plan of `b`, whose instruction rows have `effects`, and leaves `b.plan` the plan
+/// after its last instruction, for the `Return` that follows it.
+pub fn annotate(
+    program: inout wirm.Program,
+    b: inout Body,
+    effects: List<List<Effect>>,
+    bindings: List<Binding>,
+) {
+    var held = List<Bool>()
+    for _ in 0..b.registers {
+        held.push(false)
+    }
+    var bound_at = Map<Int, List<Int>>()
+    var binding_pc = Map<Int, Int>()
+    for binding in bindings {
+        binding_pc[binding.slot] = binding.at
+        if binding.held {
+            held[binding.slot] = true
+        }
+        if binding.at >= 0 {
+            var slots = bound_at[binding.at] ?? []
+            slots.push(binding.slot)
+            bound_at[binding.at] = slots
+        }
+    }
+    let pass = Pass(effects, held, bound_at, binding_pc, stamp_base: b.params.len() + 1)
+    let starts = block_starts(b)
+    let entries = fixed_point(program, b, pass, starts)
+    var last: State? = None
+    for block in 0..starts.len() - 1 {
+        var state = entries[block] ?? continue
+        for pc in starts[block]..starts[block + 1] {
+            annotate_one(&program, &b, pass, pc, &state)
+        }
+        last = Some(state)
+    }
+    let end = b.ops.len()
+    b.plan = 0
+    if end > 0 && falls_through(b, end - 1) {
+        if let Some(state) = last {
+            var after = state
+            b.plan = scope_plan(&program, &after)
+        }
+    }
+}
+
+fn initial(b: Body, pass: Pass) -> State {
+    var state = State(owners: [], vacancies: [], retiring: None, plan: -1)
+    if b.retires_argument {
+        state.retiring = Some(0)
+    }
+    for reg in 0..b.params.len() {
+        let param = b.params[reg]
+        let owned =
+            (is_linear(param.class) && param.mode != wirm.ParamMode.ByRead)
+                || pass.held[reg]
+        if owned && state.retiring != Some(reg) {
+            acquire(
+                &state,
+                Owner(
+                    reg,
+                    stamp: reg,
+                    holds_resource: param.class == Resource,
+                    moved: [],
+                ),
+            )
+        }
+    }
+    state
+}
+
+/// The state entering each block, joined over every path to a fixed point; a block no path
+/// reaches has none.
+fn fixed_point(
+    program: wirm.Program,
+    b: Body,
+    pass: Pass,
+    starts: List<Int>,
+) -> List<State?> {
+    let blocks = starts.len() - 1
+    var entries = List<State?>()
+    var queued = List<Bool>()
+    for _ in 0..blocks {
+        entries.push(None)
+        queued.push(false)
+    }
+    if blocks == 0 {
+        return entries
+    }
+    entries[0] = Some(initial(b, pass))
+    queued[0] = true
+    var pending = [0]
+    while let Some(block) = pending.pop() {
+        queued[block] = false
+        var state = entries[block] ?? continue
+        let end = starts[block + 1]
+        for pc in starts[block]..end {
+            let _ = transfer(program, b, pass, pc, &state)
+        }
+        for next in successors(b, end - 1) {
+            if next >= b.ops.len() {
+                continue
+            }
+            let target = block_of(starts, next)
+            let changed = match entries[target] {
+                Some(before) => {
+                    let joined = join(before, state)
+                    let moved = !same(joined, before)
+                    entries[target] = Some(joined)
+                    moved
+                }
+                None => {
+                    entries[target] = Some(state)
+                    true
+                }
+            }
+            if changed && !queued[target] {
+                queued[target] = true
+                pending.push(target)
+            }
+        }
+    }
+    entries
+}
+
+/// Writes instruction `pc`'s plan from the state before it, then steps the state past it.
+fn annotate_one(
+    program: inout wirm.Program,
+    b: inout Body,
+    pass: Pass,
+    pc: Int,
+    state: inout State,
+) {
+    let call = derived(pass, b, pc, "call")
+    if let Some(operands) = derived(pass, b, pc, "cleanup") {
+        narrow_cleanup(&program, &b, pc, word_of(b, pc, operands[0]), state)
+    }
+    var before = state
+    let resume = transfer(program, b, pass, pc, &state)
+    let plan = match resume {
+        Some(during) => {
+            var taken = during
+            let kind = wirm
+                .PlanKind
+                .PendingCall(wirm.PlanId(index: scope_plan(&program, &taken)))
+            intern(
+                &program,
+                Plan(
+                    vacancies: before.vacancies,
+                    entries: plan_entries(before),
+                    kind,
+                    retiring: register(before.retiring),
+                ),
+            )
+        }
+        None => scope_plan(&program, &before)
+    }
+    b.set_unwind(pc, wirm.PlanId(index: plan))
+    if let Some(operands) = call {
+        return_plans(&program, &b, pc, operands, before)
+    }
+}
+
+/// The operands of instruction `pc`'s derivation `name`, when its row has one.
+fn derived(pass: Pass, b: Body, pc: Int, name: String) -> List<Int>? {
+    for written in pass.effects[b.ops[pc]] {
+        if let Derived(found, operands) = written {
+            if found == name {
+                return Some(operands)
+            }
+        }
+    }
+    None
+}
+
+/// Narrows the `Cleanup` at `pc` to its candidates owned there, newest first, leaving out a value
+/// the `Return` after it takes.
+fn narrow_cleanup(
+    program: inout wirm.Program,
+    b: inout Body,
+    pc: Int,
+    at: Int,
+    state: State,
+) {
+    let candidates = program
+        .plans
+        .items[b.words[at]]
+        .entries
+        .map(fn(entry) { entry.slot.index })
+    var kept: Int? = None
+    if pc + 1 < b.ops.len() && b.table.rows[b.ops[pc + 1]].name == "Return" {
+        kept = Some(b.words[b.starts[pc + 1]])
+    }
+    var entries = List<PlanEntry>()
+    for owner in state.owners {
+        if candidates.contains(owner.reg) && kept != Some(owner.reg) {
+            entries.push(entry_of(owner))
+        }
+    }
+    var retiring: Register? = None
+    if let Some(reg) = state.retiring {
+        if candidates.contains(reg) && kept != Some(reg) {
+            retiring = Some(Register(index: reg))
+        }
+    }
+    let named = entries
+    let vacancies = state
+        .vacancies
+        .filter(
+            fn(place) {
+                match place.root {
+                    Local(reg) => named.any(fn(entry) { entry.slot == reg })
+                    Captured(_) => false
+                }
+            },
+        )
+    b.words[at] = intern(
+        &program,
+        Plan(vacancies, entries, kind: wirm.PlanKind.ScopePlan, retiring),
+    )
+}
+
+/// Each writeback's return plan of the call at `pc`: the owners left once the call took its
+/// arguments, with the writebacks before it already delivered.
+fn return_plans(
+    program: inout wirm.Program,
+    b: inout Body,
+    pc: Int,
+    operands: List<Int>,
+    before: State,
+) {
+    let at = word_of(b, pc, operands[3])
+    let list = program.writebacks.items[b.words[at]]
+    if list.len() == 0 {
+        return
+    }
+    var delivering = called(program, b, pc, operands, before)
+    var updated = List<wirm.Writeback>()
+    for writeback in list {
+        let plan = wirm.PlanId(index: scope_plan(&program, &delivering))
+        updated.push(wirm.Writeback(..writeback, return_plan: plan))
+        if writeback.source.mode == wirm.Mode.Moved {
+            restore(program, &delivering, before, writeback.source.place)
+        }
+    }
+    b.words[at] = wirm.writeback_list(&program, updated).index
+}
+
+/// Steps `state` past instruction `pc`; for one that takes owners and may fail after taking them
+/// (a call, a cleanup, a map literal, a child task), the state once they are taken.
+fn transfer(
+    program: wirm.Program,
+    b: Body,
+    pass: Pass,
+    pc: Int,
+    state: inout State,
+) -> State? {
+    let kinds = b.table.rows[b.ops[pc]].kinds
+    let class = wirm.class_of(b.classes[pc])
+    var resume: State? = None
+    var pending = false
+    var carried: Owner? = None
+    var retires = false
+    var borrows = false
+    for written in pass.effects[b.ops[pc]] {
+        match written {
+            Derived(name, operands) => {
+                match name {
+                    "operand" => {
+                        let operand = wirm.operand_at(
+                            b.words,
+                            word_of(b, pc, operands[0]),
+                        )
+                        borrows = operand.mode == wirm.Mode.Borrowed
+                        if whole_move_of(program, operand, state.retiring) {
+                            state.retiring = None
+                            state.plan = -1
+                            retires = !kinds.contains(DecompositionArg)
+                        } else {
+                            carried = move_operand(program, &state, operand)
+                        }
+                    }
+                    "take-run" => {
+                        let start = b.words[word_of(b, pc, operands[0])]
+                        let count = b.words[word_of(b, pc, operands[1])]
+                        let _ = take_range(&state, start, count)
+                    }
+                    "take-pairs" => {
+                        let start = b.words[word_of(b, pc, operands[0])]
+                        let pairs = b.words[word_of(b, pc, operands[1])]
+                        let _ = take_range(&state, start, pairs * 2)
+                        pending = true
+                    }
+                    "call" => {
+                        resume = Some(called(program, b, pc, operands, state))
+                        let start = b.words[word_of(b, pc, operands[1])]
+                        let count = b.words[word_of(b, pc, operands[2])]
+                        let _ = take_range(&state, start, count)
+                    }
+                    "cleanup" => {
+                        let plan =
+                            program.plans.items[b.words[word_of(b, pc, operands[0])]]
+                        for entry in plan.entries {
+                            let _ = take(&state, entry.slot.index)
+                            state.vacancies = state
+                                .vacancies
+                                .filter(fn(place) { place.root != Local(entry.slot) })
+                            if state.retiring == Some(entry.slot.index) {
+                                state.retiring = None
+                            }
+                        }
+                        if plan.retiring.is_some() {
+                            state.retiring = None
+                        }
+                        state.plan = -1
+                        pending = true
+                    }
+                    "captures" => {
+                        let at = b.words[word_of(b, pc, operands[0])]
+                        for source in program.captures.items[at] {
+                            if let wirm.CaptureSource.Snapshot(operand) = source {
+                                let _ = move_operand(program, &state, operand)
+                            }
+                        }
+                    }
+                    "update-place" | "assign-place" => {
+                        let place = wirm.place_at(b.words, word_of(b, pc, operands[0]))
+                        refill(program, &state, place)
+                    }
+                    "selectors" => {
+                        let path = b.words[word_of(b, pc, operands[0])]
+                        for other in pass.effects[b.ops[pc]] {
+                            if let Effect.Plain(at, Update(_)) = other {
+                                part_moved(
+                                    program,
+                                    &state,
+                                    b.words[word_of(b, pc, at)],
+                                    path,
+                                )
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Effect.Plain(at, Take(_)) => {
+                if take(&state, b.words[word_of(b, pc, at)]).is_some() {
+                    pending = true
+                }
+            }
+            Effect.Plain(at, Drop) => {
+                let _ = take(&state, b.words[word_of(b, pc, at)])
+            }
+            Effect.Plain(_, _) => {}
+        }
+    }
+    if pending && resume.is_none() {
+        resume = Some(state)
+    }
+    for written in pass.effects[b.ops[pc]] {
+        let at = match written {
+            Effect.Plain(at, Write) | Effect.Plain(at, Clobber) => at
+            _ => continue
+        }
+        let word = word_of(b, pc, at)
+        match kinds[at] {
+            RegArg => {
+                let reg = b.words[word]
+                if retires {
+                    let _ = take(&state, reg)
+                    state.retiring = Some(reg)
+                } else {
+                    wrote(&state, pass, pc, reg, class, carried, borrows)
+                }
+            }
+            PlaceArg => {
+                let place = wirm.place_at(b.words, word)
+                match place.root {
+                    Local(reg) if program.paths.items[place.path.index].len() == 0 => {
+                        let moved = match carried {
+                            Some(owner) =>
+                                if owner.holds_resource {
+                                    Ownership.Resource
+                                } else {
+                                    Ownership.Linear
+                                }
+                            None => Ownership.Plain
+                        }
+                        wrote(&state, pass, pc, reg.index, moved, carried, false)
+                    }
+                    _ => refill(program, &state, place)
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(slots) = pass.bound_at[pc] {
+        for slot in slots {
+            if let Some(owner) = take(&state, slot) {
+                acquire(&state, Owner(..owner, stamp: pass.stamp_base + pc))
+            }
+        }
+    }
+    resume
+}
+
+fn whole_move_of(program: wirm.Program, operand: wirm.Operand, retiring: Int?) -> Bool {
+    let reg = retiring ?? return false
+    operand.mode == wirm.Mode.Moved && operand.place.root == Local(Register(index: reg))
+        && program.paths.items[operand.place.path.index].len() == 0
+}
+
+/// A register written at `pc`: whatever it held is gone, and it owns the value when that is
+/// linear, carrying a moved owner's acquisition, or when it is a held binding first written.
+fn wrote(
+    state: inout State,
+    pass: Pass,
+    pc: Int,
+    reg: Int,
+    class: Ownership,
+    carried: Owner?,
+    borrows: Bool,
+) {
+    let previous = take(&state, reg)
+    let fresh = match pass.binding_pc[reg] {
+        Some(bound) if bound < 0 => reg
+        Some(bound) if bound < pc => pass.stamp_base + bound
+        _ => pass.stamp_base + pc
+    }
+    if is_linear(class) {
+        let owner = match carried {
+            Some(found) => {
+                let stamp = if pass.binding_pc[reg].is_some() {
+                    fresh
+                } else {
+                    found.stamp
+                }
+                Owner(
+                    ..found,
+                    reg,
+                    stamp,
+                    holds_resource: found.holds_resource && class == Resource,
+                )
+            }
+            None => Owner(reg, stamp: fresh, holds_resource: class == Resource, moved: [])
+        }
+        acquire(&state, owner)
+    } else if pass.held[reg] && !borrows {
+        let stamp = match previous {
+            Some(found) => found.stamp
+            None => fresh
+        }
+        acquire(&state, Owner(reg, stamp, holds_resource: false, moved: []))
+    }
+}
+
+/// The owner a moving operand takes whole, when it names a register; a part moved out is noted
+/// on its root, and a list element moved out leaves a vacancy.
+fn move_operand(
+    program: wirm.Program,
+    state: inout State,
+    operand: wirm.Operand,
+) -> Owner? {
+    if operand.mode != wirm.Mode.Moved {
+        return None
+    }
+    let reg = match operand.place.root {
+        Local(found) => found.index
+        Captured(_) => return None
+    }
+    let path = program.paths.items[operand.place.path.index]
+    if path.len() == 0 {
+        state.vacancies = state
+            .vacancies
+            .filter(fn(place) { place.root != operand.place.root })
+        return take(&state, reg)
+    }
+    if let Some(AtIndex(_)) = path.last() {
+        if owner_of(state, reg).is_some() && !state.vacancies.contains(operand.place) {
+            state.vacancies.push(operand.place)
+            state.plan = -1
+        }
+        return None
+    }
+    part_moved(program, &state, reg, operand.place.path.index)
+    None
+}
+
+/// Notes the field path `path` moved out of `reg`'s owner.
+fn part_moved(program: wirm.Program, state: inout State, reg: Int, path: Int) {
+    let fields = field_path(program.paths.items[path]) ?? return
+    for at in 0..state.owners.len() {
+        if state.owners[at].reg == reg {
+            var owner = state.owners[at]
+            owner.moved = owner.moved.filter(fn(moved) { !starts_with(moved, fields) })
+            owner.moved.push(fields)
+            state.owners[at] = owner
+            state.plan = -1
+        }
+    }
+}
+
+/// A place written back whole: the paths moved out at or below it are filled, and a vacancy
+/// there is gone.
+fn refill(program: wirm.Program, state: inout State, place: Place) {
+    if state.vacancies.contains(place) {
+        state.vacancies = state.vacancies.filter(fn(vacant) { vacant != place })
+        state.plan = -1
+    }
+    let reg = match place.root {
+        Local(found) => found.index
+        Captured(_) => return
+    }
+    let fields = field_path(program.paths.items[place.path.index]) ?? return
+    for at in 0..state.owners.len() {
+        if state.owners[at].reg == reg {
+            var owner = state.owners[at]
+            owner.moved = owner.moved.filter(fn(moved) { !starts_with(moved, fields) })
+            state.owners[at] = owner
+            state.plan = -1
+        }
+    }
+}
+
+/// The state once the call at `pc`, whose derivation names `operands`, has taken its window and
+/// every argument a writeback moves.
+fn called(
+    program: wirm.Program,
+    b: Body,
+    pc: Int,
+    operands: List<Int>,
+    before: State,
+) -> State {
+    var during = before
+    let start = b.words[word_of(b, pc, operands[1])]
+    let count = b.words[word_of(b, pc, operands[2])]
+    let _ = take_range(&during, start, count)
+    for writeback in program.writebacks.items[b.words[word_of(b, pc, operands[3])]] {
+        let _ = move_operand(program, &during, writeback.source)
+    }
+    during
+}
+
+/// A writeback delivered: its moved place is owned again as it was before the call.
+fn restore(program: wirm.Program, state: inout State, before: State, place: Place) {
+    if program.paths.items[place.path.index].len() > 0 {
+        return refill(program, &state, place)
+    }
+    if let Local(reg) = place.root {
+        if let Some(owner) = owner_of(before, reg.index) {
+            let _ = take(&state, reg.index)
+            acquire(&state, owner)
+        }
+    }
+}
+
+fn take_range(state: inout State, start: Int, count: Int) -> Bool {
+    var took = false
+    for reg in start..start + count {
+        if take(&state, reg).is_some() {
+            took = true
+        }
+    }
+    if took {
+        state.vacancies = state
+            .vacancies
+            .filter(
+                fn(place) {
+                    match place.root {
+                        Local(reg) => reg.index < start || reg.index >= start + count
+                        Captured(_) => true
+                    }
+                },
+            )
+    }
+    took
+}
+
+fn take(state: inout State, reg: Int) -> Owner? {
+    for at in 0..state.owners.len() {
+        if state.owners[at].reg == reg {
+            state.plan = -1
+            return Some(state.owners.remove(at))
+        }
+    }
+    None
+}
+
+fn owner_of(state: State, reg: Int) -> Owner? {
+    for owner in state.owners {
+        if owner.reg == reg {
+            return Some(owner)
+        }
+    }
+    None
+}
+
+/// Adds an owner in its place: newest acquisition first, a later register first among equals.
+fn acquire(state: inout State, owner: Owner) {
+    var placed = List<Owner>()
+    var done = false
+    for existing in state.owners {
+        if !done && newer(owner, existing) {
+            placed.push(owner)
+            done = true
+        }
+        placed.push(existing)
+    }
+    if !done {
+        placed.push(owner)
+    }
+    state.owners = placed
+    state.plan = -1
+}
+
+fn newer(one: Owner, other: Owner) -> Bool {
+    one.stamp > other.stamp || (one.stamp == other.stamp && one.reg > other.reg)
+}
+
+/// Both paths' owners: each owner either names, at its latest acquisition, with every part
+/// either moved; the checker leaves no linear value owned on one path and not the other.
+fn join(one: State, other: State) -> State {
+    var joined = one
+    for incoming in other.owners {
+        match take(&joined, incoming.reg) {
+            Some(found) => {
+                var moved = found.moved
+                for path in incoming.moved {
+                    if !moved.contains(path) {
+                        moved.push(path)
+                    }
+                }
+                let stamp = if incoming.stamp > found.stamp {
+                    incoming.stamp
+                } else {
+                    found.stamp
+                }
+                acquire(
+                    &joined,
+                    Owner(
+                        ..found,
+                        stamp,
+                        holds_resource: found.holds_resource || incoming.holds_resource,
+                        moved,
+                    ),
+                )
+            }
+            None => acquire(&joined, incoming)
+        }
+    }
+    for place in other.vacancies {
+        if !joined.vacancies.contains(place) {
+            joined.vacancies.push(place)
+        }
+    }
+    if joined.retiring.is_none() {
+        joined.retiring = other.retiring
+    }
+    joined.plan = -1
+    joined
+}
+
+fn same(one: State, other: State) -> Bool {
+    one.owners == other.owners && one.vacancies == other.vacancies
+        && one.retiring == other.retiring
+}
+
+fn plan_entries(state: State) -> List<PlanEntry> {
+    state.owners.map(fn(owner) { entry_of(owner) })
+}
+
+fn entry_of(owner: Owner) -> PlanEntry {
+    PlanEntry(
+        slot: Register(index: owner.reg),
+        moved: owner.moved.sorted(),
+        holds_resource: owner.holds_resource,
+    )
+}
+
+fn register(reg: Int?) -> Register? {
+    match reg {
+        Some(index) => Some(Register(index))
+        None => None
+    }
+}
+
+/// The scope plan naming the state's owners, interned once per state.
+fn scope_plan(program: inout wirm.Program, state: inout State) -> Int {
+    if state.plan < 0 {
+        state.plan = intern(
+            &program,
+            Plan(
+                vacancies: state.vacancies,
+                entries: plan_entries(state),
+                kind: wirm.PlanKind.ScopePlan,
+                retiring: register(state.retiring),
+            ),
+        )
+    }
+    state.plan
+}
+
+fn intern(program: inout wirm.Program, plan: Plan) -> Int {
+    wirm.plan(&program, plan).index
+}
+
+fn is_linear(class: Ownership) -> Bool {
+    class == Linear || class == Resource
+}
+
+fn field_path(path: List<Proj>) -> List<Int>? {
+    var fields = List<Int>()
+    for step in path {
+        match step {
+            ToField(field) => fields.push(field)
+            _ => return None
+        }
+    }
+    Some(fields)
+}
+
+fn starts_with(path: List<Int>, prefix: List<Int>) -> Bool {
+    if path.len() < prefix.len() {
+        return false
+    }
+    for at in 0..prefix.len() {
+        if path[at] != prefix[at] {
+            return false
+        }
+    }
+    true
+}
+
+/// The word holding instruction `pc`'s operand `index`.
+fn word_of(b: Body, pc: Int, index: Int) -> Int {
+    let kinds = b.table.rows[b.ops[pc]].kinds
+    var word = b.starts[pc]
+    for at in 0..index {
+        word += wirm.width(kinds[at])
+    }
+    word
+}
+
+/// The word holding instruction `pc`'s first operand of `kind`.
+fn operand_word(b: Body, pc: Int, kind: Kind) -> Int {
+    let kinds = b.table.rows[b.ops[pc]].kinds
+    var word = b.starts[pc]
+    for at in kinds {
+        if at == kind {
+            return word
+        }
+        word += wirm.width(at)
+    }
+    panic("`{b.table.rows[b.ops[pc]].name}` in `{b.name}` has no {kind} operand")
+}
+
+/// Where control goes after instruction `pc`.
+fn successors(b: Body, pc: Int) -> List<Int> {
+    let name = b.table.rows[b.ops[pc]].name
+    let next = pc + 1
+    match name {
+        "Return" | "Panic" | "Unreachable" => []
+        "Jump" | "BackEdge" | "IncrementInt" => [target(b, pc)]
+        "JumpIfFalse" | "JumpIfTrue" | "JumpIfIntGe" => [next, target(b, pc)]
+        _ => [next]
+    }
+}
+
+fn falls_through(b: Body, pc: Int) -> Bool {
+    successors(b, pc).contains(pc + 1)
+}
+
+fn target(b: Body, pc: Int) -> Int {
+    b.words[operand_word(b, pc, TargetArg)]
+}
+
+/// The first instruction of each block, then the body's end.
+fn block_starts(b: Body) -> List<Int> {
+    let end = b.ops.len()
+    var marked = List<Bool>()
+    for _ in 0..end + 1 {
+        marked.push(false)
+    }
+    marked[0] = true
+    marked[end] = true
+    for pc in 0..end {
+        let next = successors(b, pc)
+        if next != [pc + 1] {
+            marked[pc + 1] = true
+            for found in next {
+                marked[found] = true
+            }
+        }
+    }
+    var starts = List<Int>()
+    for pc in 0..end + 1 {
+        if marked[pc] {
+            starts.push(pc)
+        }
+    }
+    starts
+}
+
+/// The block holding instruction `pc`, by binary search over the starts.
+fn block_of(starts: List<Int>, pc: Int) -> Int {
+    var low = 0
+    var high = starts.len() - 1
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if starts[middle] <= pc {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+    low
+}

@@ -1,54 +1,149 @@
-// Cleanup: the owners each scope acquires, and what leaving a scope runs, at its end and on every
-// abrupt exit through it.
+// Cleanup: the owners each scope binds, and what leaving a scope releases, at its end and on every
+// abrupt exit through it, newest binding first (ADR-0209). The plan each instruction names on
+// failure is derived from the finished code, not here: a counted value needs neither, being freed
+// when its register is overwritten or its frame returns.
 
+import holds
 import lower
 import lower.Lowering
 import tree.NodeId
+import types.TypeId
+import wirm
 import wirm.Ownership
+import wirm.PlanEntry
+import wirm.Register
 
-/// A scope open in the body being lowered, and the slots that own a value to clean when it ends.
+/// An open scope: a block, or a `scope` expression whose tasks its end joins; the temporary
+/// stack's height when it opened; and the slots bound in it, in binding order.
 pub struct Scope {
     node: NodeId
-    owners: List<Int>
+    tasks: Bool
+    base: Int
+    bound: List<Int>
 }
 
+/// Opens `node`'s lexical scope.
 pub fn open(l: inout Lowering, node: NodeId) {
-    l.scopes.push(Scope(node, owners: []))
+    l.scopes.push(Scope(node, tasks: false, base: l.b.mark(), bound: []))
 }
 
-/// Notes that a slot owns its value from here to its scope's end; a copyable value needs no cleanup.
+/// Opens a `scope` expression's task scope, whose end waits for every task spawned in it.
+pub fn open_tasks(l: inout Lowering, node: NodeId) {
+    let _ = l.b.bare("ScopeEnter", lower.span(l, node))
+    l.scopes.push(Scope(node, tasks: true, base: l.b.mark(), bound: []))
+}
+
+/// Binds a slot whose value was just written to the innermost scope, which releases it at its
+/// end: a linear value, or a copyable one that may reach a channel.
 pub fn own(l: inout Lowering, slot: Int) {
     let innermost = l.scopes.len() - 1
     if innermost < 0 {
         panic("`{l.b.name}` binds slot {slot} outside every scope")
     }
-    match lower.class(&l, l.typed.slots[slot]) {
-        Linear | Resource => l.scopes[innermost].owners.push(slot)
+    if !owns(&l, l.typed.slots[slot]) {
+        return
+    }
+    lower.not_yet(&l, "a binding its scope releases")
+    l.scopes[innermost].bound.push(slot)
+}
+
+/// Releases a value an expression statement left unused, in `reg`, when its type is one cleanup
+/// answers for.
+pub fn discard(l: inout Lowering, reg: Register, ty: TypeId, node: NodeId) {
+    match lower.class(&l, ty) {
+        Linear | Resource => {
+            lower.not_yet(&l, "a linear value left unused")
+            let entry = PlanEntry(
+                slot: reg,
+                moved: [],
+                holds_resource: lower.class(&l, ty) == Resource,
+            )
+            release(&l, [entry], lower.span(l, node))
+        }
         Plain | Counted => {}
     }
 }
 
-/// Leaves the innermost scope, `node`'s, at its end.
+/// Leaves the innermost scope, `node`'s, at its end: its bindings released newest first, then its
+/// tasks joined.
 pub fn close(l: inout Lowering, node: NodeId) {
     let leaving = l.scopes.pop() ?? panic("`{l.b.name}` closes a scope it never opened")
     if leaving.node != node {
         panic("`{l.b.name}` closes its scopes out of order")
     }
-    if leaving.owners.len() > 0 {
-        lower.not_yet(&l, "the cleanup of a scope's owners")
+    let at = lower.span(l, node)
+    let entries = bindings(&l, leaving.bound)
+    release(&l, entries, at)
+    if leaving.tasks {
+        let _ = l.b.bare("ScopeExit", at)
     }
 }
 
-/// Cleans every scope above `depth` for an exit at `node` that leaves them, innermost first.
+/// Releases every scope from the innermost down to `depth` for an exit at `node`, innermost
+/// first, joining each task scope after what was bound inside it; the exit instruction follows.
 pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
-    if depth > l.scopes.len() {
+    let open = l.scopes.len()
+    if depth < 0 || open < depth {
         panic(
-            "`{l.b.name}` leaves to scope {depth} at node {node.index}, deeper than it is",
+            "`{l.b.name}` leaves to scope {depth} at node {node.index}, outside its {open}",
         )
     }
-    for at in depth..l.scopes.len() {
-        if l.scopes[at].owners.len() > 0 {
-            return lower.not_yet(&l, "the cleanup of the scopes an exit leaves")
+    let at = lower.span(l, node)
+    var leaving = List<PlanEntry>()
+    var at_scope = open
+    while at_scope > depth {
+        at_scope -= 1
+        leaving.extend(bindings(&l, l.scopes[at_scope].bound))
+        if l.scopes[at_scope].tasks {
+            release(&l, leaving, at)
+            leaving = []
+            let _ = l.b.bare("ScopeExit", at)
         }
     }
+    release(&l, leaving, at)
+}
+
+/// Whether a value of `ty` is one a scope releases: linear, or copyable and released at its
+/// block's end because it may reach a channel.
+fn owns(l: inout Lowering, ty: TypeId) -> Bool {
+    match lower.class(&l, ty) {
+        Linear | Resource => true
+        Plain => false
+        Counted =>
+            holds.release(l.world, l.held, lower.closed(&l, ty))
+                != holds.Release.Unordered
+    }
+}
+
+/// The plan entries of a scope's bindings, newest first.
+fn bindings(l: inout Lowering, bound: List<Int>) -> List<PlanEntry> {
+    var entries = List<PlanEntry>()
+    var at = bound.len()
+    while at > 0 {
+        at -= 1
+        let slot = bound[at]
+        entries.push(
+            PlanEntry(
+                slot: Register(index: slot),
+                moved: [],
+                holds_resource: lower.class(&l, l.typed.slots[slot]) == Resource,
+            ),
+        )
+    }
+    entries
+}
+
+/// One `Cleanup` of `entries`, in their order; nothing when there are none.
+fn release(l: inout Lowering, entries: List<PlanEntry>, at: wirm.Span) {
+    if entries.len() == 0 {
+        return
+    }
+    let plan = wirm.plan(
+        &l.program,
+        wirm.Plan(vacancies: [], entries, kind: wirm.PlanKind.ScopePlan, retiring: None),
+    )
+    let mark = l.b.mark()
+    let scratch = l.b.temp()
+    let _ = l.b.cleanup(scratch, plan, at)
+    l.b.free_to(mark)
 }
