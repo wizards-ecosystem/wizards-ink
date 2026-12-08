@@ -1,7 +1,8 @@
 // Cleanup: the owners each scope binds, and what leaving a scope releases, at its end and on every
-// abrupt exit through it, newest binding first (ADR-0209). The plan each instruction names on
-// failure is derived from the finished code, not here: a counted value needs neither, being freed
-// when its register is overwritten or its frame returns.
+// abrupt exit through it (ADR-0209). Each `Cleanup` names its candidates; the disposition pass
+// narrows it to those owned where it runs, newest first with their moved parts, and derives the
+// plan each instruction names on failure. A counted value needs neither, being freed when its
+// register is overwritten or its frame returns.
 
 import holds
 import lower
@@ -13,67 +14,87 @@ import wirm.Ownership
 import wirm.PlanEntry
 import wirm.Register
 
-/// An open scope: a block, or a `scope` expression whose tasks its end joins; the temporary
-/// stack's height when it opened; and the slots bound in it, in binding order.
+/// An open scope: a block, or a `scope` expression whose tasks its end joins, and the registers it
+/// releases: the slots bound in it and the temporaries it holds.
 pub struct Scope {
     node: NodeId
     tasks: Bool
-    base: Int
     bound: List<Int>
 }
 
 /// Opens `node`'s lexical scope.
 pub fn open(l: inout Lowering, node: NodeId) {
-    l.scopes.push(Scope(node, tasks: false, base: l.b.mark(), bound: []))
+    l.scopes.push(Scope(node, tasks: false, bound: []))
 }
 
 /// Opens a `scope` expression's task scope, whose end waits for every task spawned in it.
 pub fn open_tasks(l: inout Lowering, node: NodeId) {
     let _ = l.b.bare("ScopeEnter", lower.span(l, node))
-    l.scopes.push(Scope(node, tasks: true, base: l.b.mark(), bound: []))
+    l.scopes.push(Scope(node, tasks: true, bound: []))
 }
 
-/// Binds a slot whose value was just written to the innermost scope, which releases it at its
-/// end: a linear value, or a copyable one that may reach a channel.
-pub fn own(l: inout Lowering, slot: Int) {
+/// Binds a slot to the innermost scope, which releases it at its end, once instruction `at` has
+/// written its value (-1 for a parameter): a linear value, or a copyable one that may reach a
+/// channel.
+pub fn own(l: inout Lowering, slot: Int, at: Int) {
     let innermost = l.scopes.len() - 1
     if innermost < 0 {
         panic("`{l.b.name}` binds slot {slot} outside every scope")
     }
-    if !owns(&l, l.typed.slots[slot]) {
+    let ty = l.typed.slots[slot]
+    let owner = match lower.class(&l, ty) {
+        Linear | Resource => true
+        Plain => false
+        Counted =>
+            holds.release(l.world, l.held, lower.closed(&l, ty))
+                != holds.Release.Unordered
+    }
+    if !owner {
         return
     }
-    lower.not_yet(&l, "a binding its scope releases")
+    l.b.bindings.push(wirm.ScopeBinding(slot, at, held: lower.class(&l, ty) == Counted))
     l.scopes[innermost].bound.push(slot)
+}
+
+/// Makes the innermost scope release what is left of the linear value in temporary `reg` at its
+/// end and on every exit through it.
+pub fn hold(l: inout Lowering, reg: Register) {
+    let innermost = l.scopes.len() - 1
+    if innermost < 0 {
+        panic("`{l.b.name}` holds r{reg.index} outside every scope")
+    }
+    l.scopes[innermost].bound.push(reg.index)
+}
+
+/// Stops holding temporary `reg` in the innermost scope, once an instruction has taken its value.
+pub fn let_go(l: inout Lowering, reg: Register) {
+    let innermost = l.scopes.len() - 1
+    let at =
+        l.scopes[innermost].bound.index_of(reg.index)
+            ?? panic(
+                "`{l.b.name}` lets go of r{reg.index}, which its innermost scope does not hold",
+            )
+    let _ = l.scopes[innermost].bound.remove(at)
 }
 
 /// Releases a value an expression statement left unused, in `reg`, when its type is one cleanup
 /// answers for.
 pub fn discard(l: inout Lowering, reg: Register, ty: TypeId, node: NodeId) {
     match lower.class(&l, ty) {
-        Linear | Resource => {
-            lower.not_yet(&l, "a linear value left unused")
-            let entry = PlanEntry(
-                slot: reg,
-                moved: [],
-                holds_resource: lower.class(&l, ty) == Resource,
-            )
-            release(&l, [entry], lower.span(l, node))
-        }
+        Linear | Resource => release(&l, [reg.index], lower.span(l, node))
         Plain | Counted => {}
     }
 }
 
-/// Leaves the innermost scope, `node`'s, at its end: its bindings released newest first, then its
-/// tasks joined.
+/// Leaves the innermost scope, `node`'s, at its end: what it holds released, then its tasks
+/// joined.
 pub fn close(l: inout Lowering, node: NodeId) {
     let leaving = l.scopes.pop() ?? panic("`{l.b.name}` closes a scope it never opened")
     if leaving.node != node {
         panic("`{l.b.name}` closes its scopes out of order")
     }
     let at = lower.span(l, node)
-    let entries = bindings(&l, leaving.bound)
-    release(&l, entries, at)
+    release(&l, leaving.bound, at)
     if leaving.tasks {
         let _ = l.b.bare("ScopeExit", at)
     }
@@ -89,11 +110,11 @@ pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
         )
     }
     let at = lower.span(l, node)
-    var leaving = List<PlanEntry>()
+    var leaving = List<Int>()
     var at_scope = open
     while at_scope > depth {
         at_scope -= 1
-        leaving.extend(bindings(&l, l.scopes[at_scope].bound))
+        leaving.extend(l.scopes[at_scope].bound)
         if l.scopes[at_scope].tasks {
             release(&l, leaving, at)
             leaving = []
@@ -103,41 +124,16 @@ pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
     release(&l, leaving, at)
 }
 
-/// Whether a value of `ty` is one a scope releases: linear, or copyable and released at its
-/// block's end because it may reach a channel.
-fn owns(l: inout Lowering, ty: TypeId) -> Bool {
-    match lower.class(&l, ty) {
-        Linear | Resource => true
-        Plain => false
-        Counted =>
-            holds.release(l.world, l.held, lower.closed(&l, ty))
-                != holds.Release.Unordered
-    }
-}
-
-/// The plan entries of a scope's bindings, newest first.
-fn bindings(l: inout Lowering, bound: List<Int>) -> List<PlanEntry> {
-    var entries = List<PlanEntry>()
-    var at = bound.len()
-    while at > 0 {
-        at -= 1
-        let slot = bound[at]
-        entries.push(
-            PlanEntry(
-                slot: Register(index: slot),
-                moved: [],
-                holds_resource: lower.class(&l, l.typed.slots[slot]) == Resource,
-            ),
-        )
-    }
-    entries
-}
-
-/// One `Cleanup` of `entries`, in their order; nothing when there are none.
-fn release(l: inout Lowering, entries: List<PlanEntry>, at: wirm.Span) {
-    if entries.len() == 0 {
+/// One `Cleanup` of the candidates `regs`; nothing when there are none.
+fn release(l: inout Lowering, regs: List<Int>, at: wirm.Span) {
+    if regs.len() == 0 {
         return
     }
+    let entries = regs.map(
+        fn(reg) {
+            PlanEntry(slot: Register(index: reg), moved: [], holds_resource: false)
+        },
+    )
     let plan = wirm.plan(
         &l.program,
         wirm.Plan(vacancies: [], entries, kind: wirm.PlanKind.ScopePlan, retiring: None),

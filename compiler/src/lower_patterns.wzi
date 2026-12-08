@@ -98,20 +98,25 @@ fn let_statement(l: inout Lowering, step: Step) {
     }
     let slots = if step.phase == 1 {
         let _ = lower.value(&l)
-        [lower.restore(&l)]
+        [(lower.restore(&l), l.b.ops.len() - 1)]
     } else {
         let from = lower.read(l, lower.value(&l))
         let mark = lower.restore(&l)
         let found = take_apart(&l, pattern, from, Kept) ?? return
+        var value = pattern
+        while let Some(next) = lower.next_sibling(l, value) {
+            value = next
+        }
+        abandon(&l, from, value)
         l.b.free_to(mark)
         found
     }
     let steady = !view.has_token(l.s, step.node, Var)
-    for slot in slots {
+    for (slot, at) in slots {
         if steady {
             lower.settle(&l, slot)
         }
-        lower_cleanup.own(&l, slot)
+        lower_cleanup.own(&l, slot, at)
     }
     lower.answer(&l, Unwanted)
 }
@@ -143,13 +148,25 @@ fn condition(l: inout Lowering, step: Step) {
     if !bind(&l, pattern, from) {
         return
     }
+    abandon(&l, from, value)
     let _ = l.b.bool(dst, true, at)
     let _ = l.b.jump(done, at)
     l.b.bind(fail)
+    abandon(&l, from, value)
     let _ = l.b.bool(dst, false, at)
     l.b.bind(done)
     l.b.free_to(mark)
     lower.deliver(&l, step.want, dst)
+}
+
+/// Releases what a pattern's bindings left of the linear value of `value` a temporary `from`
+/// holds; a binding's slot keeps its residue to its scope's end.
+fn abandon(l: inout Lowering, from: Register, value: NodeId) {
+    if from.index < l.b.slots {
+        return
+    }
+    let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped value")
+    lower_cleanup.discard(&l, from, ty, value)
 }
 
 /// Takes a value already in `from` apart into the slots an irrefutable or already tested pattern
@@ -159,9 +176,9 @@ pub fn bind(l: inout Lowering, pattern: NodeId, from: Register) -> Bool {
         Some(slots) => slots
         None => return false
     }
-    for slot in slots {
+    for (slot, at) in slots {
         lower.settle(&l, slot)
-        lower_cleanup.own(&l, slot)
+        lower_cleanup.own(&l, slot, at)
     }
     true
 }
@@ -265,6 +282,16 @@ fn start_arm(l: inout Lowering, step: Step, open: Open, arm: NodeId) {
     let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
     let next = l.b.label()
     lower_cleanup.open(&l, arm)
+    if open.from.index >= l.b.slots {
+        let scrutinee =
+            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `match`")
+        let ty =
+            lower.type_of(l, scrutinee)
+                ?? return lower.not_yet(&l, "an untyped scrutinee")
+        if let Ownership.Linear | Ownership.Resource = lower.class(&l, ty) {
+            lower_cleanup.hold(&l, open.from)
+        }
+    }
     tests(&l, pattern, open.from, next)
     let after = lower.next_sibling(l, pattern)
     let guard = match after {
@@ -558,15 +585,15 @@ fn refuse(l: inout Lowering, what: String) -> Bool {
 }
 
 /// Takes a matched value apart into the slots its pattern binds, each by one load along its path
-/// from `from`, and gives those slots; a resource is decomposed first. A wildcard leaves a
+/// from `from`, and gives each slot with its load; a resource is decomposed first. A wildcard leaves a
 /// copyable part where it is ([ADR-0209]); None once a construct is not yet lowered.
 pub fn take_apart(
     l: inout Lowering,
     pattern: NodeId,
     from: Register,
     taking: Taking,
-) -> List<Int>? {
-    var bound = List<Int>()
+) -> List<(Int, Int)>? {
+    var bound = List<(Int, Int)>()
     var pending = [(pattern, List<Proj>())]
     while let Some((node, path)) = pending.pop() {
         if l.missing.is_some() {
@@ -577,8 +604,15 @@ pub fn take_apart(
                 let row = typed.row(l.typed, node) ?? return gone(&l, "a pattern")
                 let parts = match l.typed.matched[row] {
                     Some(BindsSlot(slot)) => {
-                        if load_binding(&l, node, slot, from, path, taking) {
-                            bound.push(slot)
+                        if let Some(at) = load_binding(
+                            &l,
+                            node,
+                            slot,
+                            from,
+                            path,
+                            taking,
+                        ) {
+                            bound.push((slot, at))
                         }
                         []
                     }
@@ -620,7 +654,8 @@ pub fn take_apart(
     Some(bound)
 }
 
-/// Loads one binding's part into its slot; false for a wildcard, which binds nothing.
+/// Loads one binding's part into its slot by the instruction it answers; none for a wildcard,
+/// which binds nothing.
 fn load_binding(
     l: inout Lowering,
     node: NodeId,
@@ -628,14 +663,14 @@ fn load_binding(
     from: Register,
     path: List<Proj>,
     taking: Taking,
-) -> Bool {
+) -> Int? {
     let ty = l.typed.slots[slot]
     let class = lower.class(&l, ty)
     if wildcard(l, node) {
         if taking == Kept && class == Ownership.Resource {
             lower.not_yet(&l, "a resource a wildcard abandons")
         }
-        return false
+        return None
     }
     let mode = match taking {
         Lent => Borrowed
@@ -647,7 +682,7 @@ fn load_binding(
         .b
         .load(Register(index: slot), wirm.Operand(place, mode), lower.span(l, node))
     lower.writes(&l, pc, ty)
-    true
+    Some(pc)
 }
 
 /// The type arguments a nominal pattern reads its value by, once no resource is left behind in a
@@ -735,7 +770,7 @@ fn binds(l: Lowering, pattern: NodeId) -> Bool {
     false
 }
 
-fn gone(l: inout Lowering, what: String) -> List<Int>? {
+fn gone(l: inout Lowering, what: String) -> List<(Int, Int)>? {
     lower.not_yet(&l, what)
     None
 }

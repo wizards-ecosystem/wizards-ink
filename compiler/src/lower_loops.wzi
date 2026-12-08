@@ -416,7 +416,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     let source = Register(index: slot)
     lower_cleanup.open(&l, step.node)
     if slot >= 0 {
-        lower_cleanup.own(&l, slot)
+        lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
     }
     let top = l.b.label()
     let exit = l.b.label()
@@ -493,7 +493,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
             let _ = l.b.assign(into, wirm.Operand(place: whole(index), mode: Copied), at)
         }
         lower.settle(&l, binder)
-        lower_cleanup.own(&l, binder)
+        lower_cleanup.own(&l, binder, l.b.ops.len() - 1)
     }
     let next = l.b.label()
     begin(&l, step, body, Loop(depth, top, next, exit, latch, base))

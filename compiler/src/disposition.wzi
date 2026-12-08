@@ -20,14 +20,6 @@ import wirm.Proj
 import wirm.Register
 import wirm.Root
 
-/// A binding a scope released, by its slot: the instruction after which it is bound, or -1 for a
-/// parameter, and whether it is a copyable value held to its block's end.
-pub struct Binding {
-    slot: Int
-    at: Int
-    held: Bool
-}
-
 struct Owner {
     reg: Int
     stamp: Int
@@ -47,7 +39,6 @@ struct State {
 }
 
 struct Pass {
-    effects: List<List<Effect>>
     held: List<Bool>
     /// Binding instructions and the slots each binds.
     bound_at: Map<Int, List<Int>>
@@ -56,21 +47,16 @@ struct Pass {
     stamp_base: Int
 }
 
-/// Writes every plan of `b`, whose instruction rows have `effects`, and leaves `b.plan` the plan
-/// after its last instruction, for the `Return` that follows it.
-pub fn annotate(
-    program: inout wirm.Program,
-    b: inout Body,
-    effects: List<List<Effect>>,
-    bindings: List<Binding>,
-) {
+/// Writes every plan of the finished body `b` from its instructions and the bindings its scopes
+/// release.
+pub fn annotate(program: inout wirm.Program, b: inout Body) {
     var held = List<Bool>()
     for _ in 0..b.registers {
         held.push(false)
     }
     var bound_at = Map<Int, List<Int>>()
     var binding_pc = Map<Int, Int>()
-    for binding in bindings {
+    for binding in b.bindings {
         binding_pc[binding.slot] = binding.at
         if binding.held {
             held[binding.slot] = true
@@ -81,23 +67,13 @@ pub fn annotate(
             bound_at[binding.at] = slots
         }
     }
-    let pass = Pass(effects, held, bound_at, binding_pc, stamp_base: b.params.len() + 1)
+    let pass = Pass(held, bound_at, binding_pc, stamp_base: b.params.len() + 1)
     let starts = block_starts(b)
     let entries = fixed_point(program, b, pass, starts)
-    var last: State? = None
     for block in 0..starts.len() - 1 {
         var state = entries[block] ?? continue
         for pc in starts[block]..starts[block + 1] {
             annotate_one(&program, &b, pass, pc, &state)
-        }
-        last = Some(state)
-    }
-    let end = b.ops.len()
-    b.plan = 0
-    if end > 0 && falls_through(b, end - 1) {
-        if let Some(state) = last {
-            var after = state
-            b.plan = scope_plan(&program, &after)
         }
     }
 }
@@ -189,8 +165,8 @@ fn annotate_one(
     pc: Int,
     state: inout State,
 ) {
-    let call = derived(pass, b, pc, "call")
-    if let Some(operands) = derived(pass, b, pc, "cleanup") {
+    let call = derived(b, pc, "call")
+    if let Some(operands) = derived(b, pc, "cleanup") {
         narrow_cleanup(&program, &b, pc, word_of(b, pc, operands[0]), state)
     }
     var before = state
@@ -220,8 +196,8 @@ fn annotate_one(
 }
 
 /// The operands of instruction `pc`'s derivation `name`, when its row has one.
-fn derived(pass: Pass, b: Body, pc: Int, name: String) -> List<Int>? {
-    for written in pass.effects[b.ops[pc]] {
+fn derived(b: Body, pc: Int, name: String) -> List<Int>? {
+    for written in b.table.rows[b.ops[pc]].effects {
         if let Derived(found, operands) = written {
             if found == name {
                 return Some(operands)
@@ -320,7 +296,7 @@ fn transfer(
     var carried: Owner? = None
     var retires = false
     var borrows = false
-    for written in pass.effects[b.ops[pc]] {
+    for written in b.table.rows[b.ops[pc]].effects {
         match written {
             Derived(name, operands) => {
                 match name {
@@ -387,7 +363,7 @@ fn transfer(
                     }
                     "selectors" => {
                         let path = b.words[word_of(b, pc, operands[0])]
-                        for other in pass.effects[b.ops[pc]] {
+                        for other in b.table.rows[b.ops[pc]].effects {
                             if let Effect.Plain(at, Update(_)) = other {
                                 part_moved(
                                     program,
@@ -415,7 +391,7 @@ fn transfer(
     if pending && resume.is_none() {
         resume = Some(state)
     }
-    for written in pass.effects[b.ops[pc]] {
+    for written in b.table.rows[b.ops[pc]].effects {
         let at = match written {
             Effect.Plain(at, Write) | Effect.Plain(at, Clobber) => at
             _ => continue
@@ -822,10 +798,6 @@ fn successors(b: Body, pc: Int) -> List<Int> {
         "JumpIfFalse" | "JumpIfTrue" | "JumpIfIntGe" => [next, target(b, pc)]
         _ => [next]
     }
-}
-
-fn falls_through(b: Body, pc: Int) -> Bool {
-    successors(b, pc).contains(pc + 1)
 }
 
 fn target(b: Body, pc: Int) -> Int {

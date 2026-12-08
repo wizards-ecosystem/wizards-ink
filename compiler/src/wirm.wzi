@@ -422,14 +422,23 @@ pub struct Body {
     shadow_cleanups: List<Int>
     holds_copies: Bool
     holds_channels: Bool
+    /// The bindings its scopes release, as the lowering made them; the disposition pass reads them.
+    bindings: List<ScopeBinding>
     top: Int
-    plan: Int
     placed: Int
     /// Per label, its instruction once bound, or -1.
     labels: List<Int>
     /// Per label, the last word still waiting for it, or -1; each waiting word holds the one
     /// before it.
     waiting: List<Int>
+}
+
+/// A binding a scope releases, by its slot: the instruction after which it is bound, or -1 for a
+/// parameter, and whether it is a copyable value held to its block's end.
+pub struct ScopeBinding {
+    slot: Int
+    at: Int
+    held: Bool
 }
 
 /// What a body is lowered from: a definition at closed type arguments.
@@ -929,8 +938,8 @@ pub fn body(
         shadow_cleanups: [],
         holds_copies: false,
         holds_channels: false,
+        bindings: [],
         top: slots,
-        plan: 0,
         placed: 0,
         labels: [],
         waiting: [],
@@ -992,13 +1001,6 @@ pub fn bind(b: inout Body, target: Label) {
         at = before
     }
     b.waiting[target.index] = -1
-}
-
-/// The abnormal-exit plan instructions emitted from now on name; answers the one it replaces.
-pub fn unwind_with(b: inout Body, next: PlanId) -> PlanId {
-    let before = PlanId(index: b.plan)
-    b.plan = next.index
-    before
 }
 
 pub fn set_unwind(b: inout Body, pc: Int, plan: PlanId) {
@@ -1073,7 +1075,7 @@ pub fn instruction(b: inout Body, name: String, span: Span) -> Int {
     b.starts.push(b.words.len())
     b.span_starts.push(span.start)
     b.span_ends.push(span.end)
-    b.unwind.push(b.plan)
+    b.unwind.push(0)
     b.classes.push(0)
     b.placed = 0
     pc

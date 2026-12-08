@@ -70,13 +70,21 @@ fn enter(l: inout Lowering, step: Step, found: typed.Call) {
         Ok(items) => items
         Err(what) => return lower.not_yet(&l, what)
     }
-    if let Some(what) = held_while_pending(&l, found, callee, items) {
-        return lower.not_yet(&l, what)
+    let defaults = found.sources.any(fn(source) { source == Defaulted })
+    if found.callee == CallsValue && (items.len() > 0 || defaults)
+        && is_linear(&l, callee) {
+        return lower.not_yet(
+            &l,
+            "a call of a linear function value with arguments after it",
+        )
     }
     let count = window_size(found, items)
     let dst = lower.target(&l, step.want)
     let mark = l.b.mark()
     let window = if count == 0 { dst } else { l.b.window(count) }
+    for reg in held(&l, items, window) {
+        lower_cleanup.hold(&l, reg)
+    }
     lower.save(&l, dst.index)
     lower.save(&l, mark)
     lower.save(&l, window.index)
@@ -198,28 +206,16 @@ fn is_linear(l: inout Lowering, node: NodeId) -> Bool {
     }
 }
 
-/// Why a call cannot be lowered while the cleanup lane gives no pending-call plan: a linear value
-/// it would hold in its window, or as its callee, while something after it is evaluated.
-fn held_while_pending(
-    l: inout Lowering,
-    found: typed.Call,
-    callee: NodeId,
-    items: List<Item>,
-) -> String? {
-    let defaults = found.sources.any(fn(source) { source == Defaulted })
-    if found.callee == CallsValue && (items.len() > 0 || defaults)
-        && is_linear(&l, callee) {
-        return Some("a call of a linear function value with arguments after it")
-    }
-    for at in 0..items.len() {
-        let later = at + 1 < items.len() || defaults
-        if items[at].seat == Owned && later && is_linear(&l, items[at].node) {
-            return Some(
-                "a call that holds a linear argument while a later one is evaluated",
-            )
+/// The window's registers that own a linear argument until the call takes them, released on any
+/// exit taken while a later argument is evaluated.
+fn held(l: inout Lowering, items: List<Item>, window: Register) -> List<Register> {
+    var regs = List<Register>()
+    for item in items {
+        if item.seat == Owned && is_linear(&l, item.node) {
+            regs.push(Register(index: window.index + item.param))
         }
     }
-    None
+    regs
 }
 
 /// The window's registers: one per parameter, or for an update one per written argument.
@@ -274,15 +270,15 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call) {
             }
         }
     }
+    for reg in held(&l, items, window) {
+        lower_cleanup.let_go(&l, reg)
+    }
     l.b.free_to(mark)
     if types.kind(l.world.types, ty) == Never {
         let _ = l.b.bare("Unreachable", at)
     }
     if let ForEffect = step.want {
-        match lower.class(&l, ty) {
-            Plain | Counted => {}
-            _ => return lower.not_yet(&l, "a linear result left unused")
-        }
+        lower_cleanup.discard(&l, dst, ty, step.node)
     }
     lower.deliver(&l, step.want, dst)
 }
@@ -527,18 +523,13 @@ fn update(
 }
 
 /// `try`: the operand into a temporary; an `Err` converted when the check recorded a conversion,
-/// the scopes it leaves cleaned, and returned; an `Ok`'s payload into the wanted register.
+/// the scopes it leaves and what conversion left of the operand cleaned, and returned; an `Ok`'s
+/// payload into the wanted register, what is left of a linear operand released.
 pub fn try_expr(l: inout Lowering, step: Step) {
     let at = lower.span(l, step.node)
     if step.phase == 0 {
         let operand =
             lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `try`")
-        if is_linear(&l, operand) {
-            return lower.not_yet(
-                &l,
-                "a `try` of a linear result, whose residue is cleaned",
-            )
-        }
         let dst = lower.target(&l, step.want)
         let mark = l.b.mark()
         let value = l.b.temp()
@@ -573,7 +564,9 @@ pub fn try_expr(l: inout Lowering, step: Step) {
         }
         None => value
     }
+    lower_cleanup.hold(&l, value)
     lower_cleanup.unwind_to(&l, 0, step.node)
+    lower_cleanup.let_go(&l, value)
     let _ = l.b.ret(returned, at)
     l.b.bind(ok)
     let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `try`")
@@ -586,6 +579,9 @@ pub fn try_expr(l: inout Lowering, step: Step) {
     if rep != AnyRep {
         l.b.narrow(pc, rep)
     }
+    let operand_ty =
+        lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped `try`")
+    lower_cleanup.discard(&l, value, operand_ty, step.node)
     l.b.free_to(mark)
     lower.deliver(&l, step.want, dst)
 }

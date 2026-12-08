@@ -5,6 +5,7 @@
 // anywhere would need.
 
 import declare.Unit
+import disposition
 import entail
 import holds
 import holds.Holds
@@ -218,9 +219,7 @@ fn function_body(l: inout Lowering, id: wirm.BodyId, index: Int, wanted: List<Ty
     l.b.entry = entry
     l.b.result = rep(&l, f.signature.result)
     frame(&l, t.root, passing)
-    if l.missing.is_none() {
-        wirm.complete(&l.program, id, l.b)
-    }
+    finish(&l, id)
 }
 
 /// A parameter's default: its own body in its function's module, typed with the function and
@@ -251,7 +250,7 @@ fn default_body(
     }
     let _ = value(&l)
     let _ = l.b.ret(result, at)
-    wirm.complete(&l.program, id, l.b)
+    finish(&l, id)
 }
 
 /// A constant's initialiser, lowered once in its own module and `Return`ed.
@@ -285,7 +284,7 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     }
     let _ = value(&l)
     let _ = l.b.ret(result, span)
-    wirm.complete(&l.program, id, l.b)
+    finish(&l, id)
 }
 
 fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
@@ -299,9 +298,16 @@ fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     let span = span(l, declared.node)
     l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())
     frame(&l, t.root, [])
-    if l.missing.is_none() {
-        wirm.complete(&l.program, id, l.b)
+    finish(&l, id)
+}
+
+/// A lowered body's plans written from its code, then the body handed to the program.
+fn finish(l: inout Lowering, id: wirm.BodyId) {
+    if l.missing.is_some() {
+        return
     }
+    disposition.annotate(&l.program, &l.b)
+    wirm.complete(&l.program, id, l.b)
 }
 
 /// Starts a body: what it is lowered from and under which substitution, and nothing pending.
@@ -341,12 +347,18 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
                         settle(&l, slot)
                     }
                     if mode == ByValue {
-                        lower_cleanup.own(&l, slot)
+                        lower_cleanup.own(&l, slot, -1)
                     }
                 }
                 _ => {
                     if !lower_patterns.bind(&l, pattern, Register(index)) {
                         return
+                    }
+                    if (passing.get(index) ?? ByValue) == ByValue {
+                        let ty =
+                            type_of(l, pattern)
+                                ?? return not_yet(&l, "an untyped parameter pattern")
+                        lower_cleanup.discard(&l, Register(index), ty, pattern)
                     }
                 }
             }
