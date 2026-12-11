@@ -1,5 +1,6 @@
 use std::fmt;
 
+use wizir::ids::EnumId;
 use wizir::numeric::IntKind;
 
 use super::{MapKey, SliceRequest, Value, WzBytes, WzList};
@@ -46,6 +47,16 @@ impl Value {
         steps: &[PlaceStep],
         visit: impl FnOnce(&Self) -> T,
     ) -> Result<T, PlaceError> {
+        self.visit_projection(steps, None, visit)
+    }
+
+    // A value lookup returns Option<V>. A place must name an occupied entry.
+    pub(crate) fn visit_projection<T>(
+        &self,
+        steps: &[PlaceStep],
+        option: Option<EnumId>,
+        visit: impl FnOnce(&Self) -> T,
+    ) -> Result<T, PlaceError> {
         let Some((first, rest)) = steps.split_first() else {
             return Ok(visit(self));
         };
@@ -53,7 +64,7 @@ impl Value {
             (PlaceStep::Field(field), value) => value
                 .field(*field)
                 .ok_or(PlaceError::Invalid)?
-                .visit_place(rest, visit),
+                .visit_projection(rest, option, visit),
             (PlaceStep::Index(at), value @ (Self::List(_) | Self::Bytes(_))) => {
                 let len = value.selected_len(&[]).ok_or(PlaceError::Invalid)?;
                 checked_index(*at, len)?;
@@ -61,16 +72,23 @@ impl Value {
                     .index_at(*at)
                     .ok_or(PlaceError::Invalid)?
                     .map_err(|_| PlaceError::Invalid)?;
-                item.visit_place(rest, visit)
+                item.visit_projection(rest, option, visit)
             }
-            (PlaceStep::Key(key), Self::Map(map)) => map
-                .get(key)
-                .ok_or(PlaceError::MissingKey)?
-                .visit_place(rest, visit),
+            (PlaceStep::Key(key), Self::Map(map)) => {
+                let found = map.get(key);
+                if let Some(id) = option {
+                    Self::new_enum(id, u32::from(found.is_none()), found.cloned())
+                        .visit_projection(rest, option, visit)
+                } else {
+                    found
+                        .ok_or(PlaceError::MissingKey)?
+                        .visit_place(rest, visit)
+                }
+            }
             (PlaceStep::Slice(request), sequence @ (Self::Bytes(_) | Self::List(_))) => request
                 .sequence(sequence)
                 .map_err(PlaceError::Slice)?
-                .visit_place(rest, visit),
+                .visit_projection(rest, option, visit),
             _ => Err(PlaceError::Invalid),
         }
     }

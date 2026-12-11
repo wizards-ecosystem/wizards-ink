@@ -288,7 +288,7 @@ pub(super) fn op_is_native(
         return false;
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
-    if cell_place_is_native(op, body, program) || closure_is_native(op, body, program) {
+    if hosted_place_is_native(op, body, program) || closure_is_native(op, body, program) {
         return true;
     }
     if let Op::TupleWrite(root, path, _, _, class) = op {
@@ -541,7 +541,7 @@ pub(super) fn indexed_path(program: &Program, path: u32) -> Option<&[Proj]> {
     .then_some(parts)
 }
 
-pub(super) fn cell_place_is_native(op: Op, body: &Body, program: &Program) -> bool {
+pub(super) fn hosted_place_is_native(op: Op, body: &Body, program: &Program) -> bool {
     let cell = |reg: Reg| body.cells.contains(&reg);
     let path_ok = |path: u32| {
         program
@@ -572,6 +572,16 @@ pub(super) fn cell_place_is_native(op: Op, body: &Body, program: &Program) -> bo
         ) => root_is_copyable(body, root),
         Op::Load(dst, operand!(root, path, OperandMode::Copy)) => {
             root_is_copyable(body, root) && (is_hosted_root(root) || cell(dst)) && path_ok(path)
+        }
+        Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
+            path_ok(path)
+                && !path_is_empty(program, path)
+                && (cell(src)
+                    || cell(dst)
+                    || !matches!(
+                        program.paths[path as usize].as_slice(),
+                        [Proj::Index(_) | Proj::Key(_) | Proj::Slice(_)]
+                    ))
         }
         Op::CheckPlace(root, path) => is_hosted_root(root) && path_ok(path),
         Op::WritePath(

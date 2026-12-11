@@ -19,7 +19,7 @@ use wizir::code::{
 
 use super::dataflow::unique_reaching_assignment;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
-use super::eligibility::{DirectParameterKind, field_path, list_index};
+use super::eligibility::{DirectParameterKind, fallthrough_only, field_path, list_index};
 use super::emit::{
     EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
     store_exit,
@@ -984,9 +984,12 @@ fn fuse_list_reads(
             && !covered[pc]
             && !covered[pc + 1]
             && !entries[pc + 1]
+            && !body.cells.contains(&src)
+            && !body.cells.contains(&dst)
             && list_index(program, path).is_some()
             && body.code[pc + 1] == Op::Release(src)
             && dst != src
+            && fallthrough_only(body, pc + 1)
             && matches!(
                 unique_reaching_assignment(body, program, pc, src),
                 Some((_, Op::Load(_, operand!(_, 0, OperandMode::Move))))

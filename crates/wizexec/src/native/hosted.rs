@@ -614,11 +614,13 @@ fn cell_place(
             let value = cell_operand(state, src, mode).ok_or(PlaceError::Invalid)?;
             *cell.borrow_mut() = value;
         }
-        Op::Load(dst, operand!(root, path, Mode::Copy)) => {
+        Op::Load(dst, operand!(root, path, Mode::Copy))
+        | Op::ReadPath(dst, operand!(root, path, Mode::Copy)) => {
             writable(state, dst)?;
             let steps = place_steps(state, program, path).ok_or(PlaceError::Invalid)?;
             let value = with_place_root(state, root, |value| {
-                value.visit_place(&steps, GuestValue::clone)
+                let option = matches!(op, Op::ReadPath(..)).then_some(program.world.option);
+                value.visit_projection(&steps, option, GuestValue::clone)
             })
             .ok_or(PlaceError::Invalid)??;
             write(state, dst, value);

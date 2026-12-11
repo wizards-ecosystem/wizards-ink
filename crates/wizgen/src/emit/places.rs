@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, types};
 
 use crate::eligibility::{
-    cell_place_is_native, field_path, indexed_path, list_index, map_key, path_is_empty,
+    field_path, hosted_place_is_native, indexed_path, list_index, map_key, path_is_empty,
     projected_move, slice_range,
 };
 use crate::registers::native_regs;
@@ -35,7 +35,7 @@ pub(super) fn emit_place_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let program = context.program;
-    if cell_place_is_native(op, context.body, program) {
+    if hosted_place_is_native(op, context.body, program) {
         emit_raising_helper_call(
             builder,
             context,

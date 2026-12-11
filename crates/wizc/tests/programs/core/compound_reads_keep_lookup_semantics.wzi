@@ -1,0 +1,21 @@
+// run
+// rules: E-EXPR
+
+struct Row {
+    values: Map<String, Int>
+    counts: List<Int>
+}
+
+fn main() uses io {
+    var values = Map<String, Int>()
+    values["fig"] = 3
+    var rows = [Row(values, counts: [1, 2, 4])]
+    let original = fn() -> Int { rows[0].counts[1] }
+    rows[0].counts[1] = 5
+    assert original() == 2
+    assert (rows[0].values["fig"] ?? 0) == 3
+    assert (rows[0].values["pear"] ?? 0) == 0
+    let middle = rows[0].counts[1..3]
+    print("{middle}")
+    print("{rows[0].counts[3]}")
+}
