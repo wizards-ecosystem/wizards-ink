@@ -130,7 +130,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
+      - name: Fill the locked dependency cache
+        run: cargo fetch --locked --offline || cargo fetch --locked
       - run: python scripts/check.py --job package
+        env:
+          CARGO_NET_OFFLINE: "true"
 
   wasm:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
