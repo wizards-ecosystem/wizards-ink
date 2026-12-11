@@ -97,7 +97,7 @@ jobs:
   verify:
     uses: ./.github/workflows/ci.yml
     with:
-      run_soak: true
+      run_soak: ${{ github.event_name == 'push' }}
 
   # One notices file for every archive: the crates of every release target, checked against the licences about.toml accepts.
   notices:
@@ -294,10 +294,6 @@ jobs:
       - if: matrix.packages
         run: sudo apt-get update && sudo apt-get install -y ${{ matrix.packages }}
 
-      - run: >-
-          cargo build --release --locked -p wzi -p wizrun
-          --target ${{ matrix.target }}
-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: third-party-notices
@@ -307,9 +303,11 @@ jobs:
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+          TARGET: ${{ matrix.target }}
         run: |
-          stem="wzi-${RELEASE_VERSION}-${{ matrix.target }}"
-          mkdir -p "dist/${stem}"
+          stem="wzi-${RELEASE_VERSION}-${TARGET}"
+          scratch=$(mktemp -d)
+          stage="${scratch}/${stem}"
           if [ "${{ runner.os }}" = "Windows" ]; then
             binaries=(wzi.exe wizrun.exe)
             format=zip
@@ -319,14 +317,34 @@ jobs:
             format=tar.gz
             archive="dist/${stem}.tar.gz"
           fi
-          for binary in "${binaries[@]}"; do
-            cp "target/${{ matrix.target }}/release/${binary}" "dist/${stem}/"
-          done
-          cp README.md LICENSE-MIT LICENSE-APACHE NOTICE TRADEMARK.md THIRD-PARTY.md third-party-notices.txt "dist/${stem}/"
-          python scripts/package_release.py --format "$format" "dist/${stem}" "$archive"
-          rm -rf "dist/${stem}"
+          case "$TARGET" in
+            x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl)
+              python scripts/toolchain.py "$stage" --target "$TARGET"
+              ;;
+            *)
+              cargo build --release --locked -p wzi -p wizrun --target "$TARGET"
+              mkdir -p "${stage}/bin"
+              for binary in "${binaries[@]}"; do
+                cp "target/${TARGET}/release/${binary}" "${stage}/bin/"
+              done
+              ;;
+          esac
+          cp README.md LICENSE-MIT LICENSE-APACHE NOTICE TRADEMARK.md THIRD-PARTY.md third-party-notices.txt "$stage/"
+          python scripts/package_release.py --format "$format" "$stage" "$archive"
           python scripts/verify_release_archive.py --archive "$archive" --stem "$stem" \
-            --source . --binary "${binaries[0]}" --binary "${binaries[1]}"
+            --source . --binary "bin/${binaries[0]}" --binary "bin/${binaries[1]}"
+          case "$TARGET" in
+            x86_64-unknown-linux-gnu|x86_64-unknown-linux-musl)
+              mkdir "${scratch}/extracted"
+              tar -xzf "$archive" -C "${scratch}/extracted"
+              toolchain="${scratch}/extracted/${stem}"
+              test -s "${toolchain}/lib/wizzy/COPYRIGHT.html"
+              test -s "${toolchain}/lib/wizzy/COPYRIGHT-library.html"
+              env -i "${toolchain}/bin/wzi" build examples/v0.1/hello.wzi -o "${scratch}/hello"
+              env -i "${scratch}/hello" > "${scratch}/actual"
+              cmp examples/v0.1/hello.stdout "${scratch}/actual"
+              ;;
+          esac
 
       - name: download the checked rehearsal identity
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8

@@ -5,6 +5,10 @@ Wizzy's own code is MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APAC
 the Rust crates that ship in a release. Every release archive also carries `third-party-notices.txt`, the
 generated inventory of those crates with their licence texts.
 
+The x86-64 Linux toolchain archives also carry the pinned Rust distribution's linker,
+LLVM library, and self-contained musl libraries and startup objects. Their Rust distribution
+notices are in `lib/wizzy/COPYRIGHT.html` and `lib/wizzy/COPYRIGHT-library.html`.
+
 ## Programs you build
 
 A program compiled with `wzi` is yours and takes no Wizzy licence, but its executable contains the runtime archive
