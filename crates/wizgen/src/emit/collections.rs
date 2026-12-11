@@ -5,7 +5,7 @@ use crate::SlotTag;
 use crate::calls::emit_tag_in;
 use crate::dataflow::unique_reaching_assignment;
 use crate::guards::ListGuard;
-use crate::registers::NativeRegisters;
+use crate::registers::{NativeRegisters, native_regs};
 use crate::sign::SignFacts;
 use crate::state::{VIEW_CAPACITY, VIEW_DATA, VIEW_DIRTY, VIEW_LEN};
 use crate::{
@@ -15,10 +15,12 @@ use crate::{
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_GUARD_FAILED,
     ScalarType,
 };
-use wizir::code::Reg;
+use wizir::code::{Op, Reg};
 
 use super::blocks::{direct_scalar_kind_at, emit_block_release};
-use super::{EmitContext, emit_state_helper_call, exit_if, fallback_if, store_reg};
+use super::{
+    EmitContext, emit_raising_helper_call, emit_state_helper_call, exit_if, fallback_if, store_reg,
+};
 
 #[derive(Clone, Copy)]
 struct BorrowClasses {
@@ -273,13 +275,13 @@ pub(super) fn emit_int_list_write(
     let fast = builder.create_block();
     let joined = builder.create_block();
     let write_helper = |builder: &mut FunctionBuilder<'_>| {
-        emit_state_helper_call(
+        emit_raising_helper_call(
             builder,
             context,
             pc,
             &object_aliases(context, pc, &[root, index, value]),
-            helpers.list_write,
-            &[i64::from(root), i64::from(index), i64::from(value)],
+            helpers.write_place,
+            &[pc as i64],
         );
         builder.ins().jump(joined, &[]);
     };
@@ -528,12 +530,24 @@ pub(super) fn emit_cleanup(
         program,
         ..
     } = context;
-    for drop in &program.cleanups[plan as usize].entries {
+    let entries = &program.cleanups[plan as usize].entries;
+    if entries.iter().any(|drop| drop.holds_resource) {
+        emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(Op::Cleanup(dst, plan), program),
+            context.helpers.cleanup,
+            &[pc as i64],
+        );
+        return;
+    }
+    for drop in entries {
         let tag = regs.tag(builder, drop.slot);
         let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
         fallback_if(builder, regs, opaque, exit, pc);
     }
-    for drop in &program.cleanups[plan as usize].entries {
+    for drop in entries {
         emit_release_register(builder, context, pc, drop.slot);
     }
     let zero = builder.ins().iconst(types::I64, 0);

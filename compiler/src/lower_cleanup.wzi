@@ -52,7 +52,9 @@ pub fn own(l: inout Lowering, slot: Int, at: Int) {
         return
     }
     l.b.bindings.push(wirm.ScopeBinding(slot, at, held: lower.class(&l, ty) == Counted))
-    l.scopes[innermost].bound.push(slot)
+    if !l.scopes[innermost].bound.contains(slot) {
+        l.scopes[innermost].bound.push(slot)
+    }
 }
 
 /// Makes the innermost scope release what is left of the linear value in temporary `reg` at its

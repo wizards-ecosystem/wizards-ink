@@ -102,6 +102,9 @@ impl Vm<'_> {
     pub(super) fn begin_unwind(&mut self, panic: Box<Panic>) {
         #[cfg(not(target_family = "wasm"))]
         self.export_resident_native();
+        for id in self.frames.iter().filter_map(|frame| frame.cache_const) {
+            self.consts.remember_panic(id, &panic);
+        }
         if panic.cause.termination().is_some() && !self.terminating {
             self.terminating = true;
             self.termination_owner = Some(self.current);

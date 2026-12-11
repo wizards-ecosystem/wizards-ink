@@ -325,15 +325,13 @@ pub(super) fn emit_field_path_helper(
     path: u32,
     mode: OperandMode,
 ) {
-    let (data, count) = context.field_paths[&path];
-    let pointer = builder.func.dfg.value_type(context.state);
-    let fields = builder.ins().symbol_value(pointer, data);
+    let [fields, count] = field_path_args(builder, context, path);
     let args = [
         context.state,
         builder.ins().iconst(types::I32, i64::from(dst)),
         builder.ins().iconst(types::I32, i64::from(src)),
         fields,
-        builder.ins().iconst(types::I32, i64::from(count)),
+        count,
         builder
             .ins()
             .iconst(types::I32, i64::from(mode == OperandMode::Move)),
@@ -347,6 +345,19 @@ pub(super) fn emit_field_path_helper(
         context.exit,
         pc,
     );
+}
+
+pub(super) fn field_path_args(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    path: u32,
+) -> [Value; 2] {
+    let (data, count) = context.field_paths[&path];
+    let pointer = builder.func.dfg.value_type(context.state);
+    [
+        builder.ins().symbol_value(pointer, data),
+        builder.ins().iconst(types::I32, i64::from(count)),
+    ]
 }
 
 /// A construction: a field-less variant is the process's one block of it; any other is built
@@ -368,7 +379,7 @@ pub(super) fn emit_block_construct(
         body,
         ..
     } = context;
-    if count == 0 {
+    if count == 0 && !context.standalone {
         let value = builder
             .ins()
             .iconst(types::I64, Block::fieldless_raw(kind, id, variant));

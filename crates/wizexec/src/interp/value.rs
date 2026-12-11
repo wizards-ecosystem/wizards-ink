@@ -4,6 +4,7 @@ mod collections;
 #[cfg(not(target_family = "wasm"))]
 mod int_map;
 mod list;
+mod places;
 mod render;
 mod secret;
 
@@ -13,6 +14,7 @@ pub use super::key::MapKey;
 pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
 pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan};
+pub use collections::SliceRequest;
 pub use collections::{WzMap, WzSet};
 pub use collections::{
     byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
@@ -21,6 +23,7 @@ pub use collections::{
 #[cfg(not(target_family = "wasm"))]
 pub use list::Scalar;
 pub use list::WzList;
+pub use places::{PlaceError, PlaceStep};
 pub use render::{format_value, render_float, repeat_text};
 pub use render::{render_debug, render_display};
 pub use secret::ZeroedBytes;
@@ -35,6 +38,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 
 use crate::runtime::observations::Crossing;
+use wizir::code::Number;
 use wizir::expr::BinOp;
 use wizir::ids::{BuiltinId, EnumId, ModuleId, StructId};
 use wizir::ids::{ClosureId, ItemId};
@@ -354,6 +358,15 @@ pub mod value_kind {
     pub const ENUM: u8 = 15;
 }
 
+impl From<Number> for Value {
+    fn from(number: Number) -> Self {
+        match number {
+            Number::Fixed(value) => Self::Fixed(value),
+            Number::Raw(value) => Self::Raw(value),
+        }
+    }
+}
+
 impl Value {
     pub fn secret(bytes: Vec<u8>) -> Self {
         Self::Secret(Heap::new(ZeroedBytes::new(bytes)))
@@ -562,17 +575,57 @@ impl Value {
         false
     }
 
-    pub fn copy_fields(&self, fields: &[u32]) -> Option<Self> {
+    pub fn field(&self, field: u32) -> Option<&Self> {
+        match self {
+            Self::Struct(block) | Self::Enum(block) | Self::Tuple(block) => {
+                block.get(field as usize)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn has_field_path(&self, fields: impl IntoIterator<Item = u32>) -> bool {
+        fields.into_iter().try_fold(self, Self::field).is_some()
+    }
+
+    pub fn index_at(&self, index: i64) -> Option<Result<Cow<'_, Self>, String>> {
+        let at = usize::try_from(index).ok();
+        let (len, item) = match self {
+            Self::List(items) => (items.len(), at.and_then(|at| items.get(at))),
+            Self::Bytes(bytes) => (
+                bytes.len(),
+                at.and_then(|at| bytes.as_slice().get(at))
+                    .map(|byte| Cow::Owned(Self::byte(*byte))),
+            ),
+            _ => return None,
+        };
+        Some(item.ok_or_else(|| format!("index {index} is out of bounds (length {len})")))
+    }
+
+    pub fn field_mut(&mut self, field: u32) -> Option<&mut Self> {
+        match self {
+            Self::Struct(block) | Self::Enum(block) | Self::Tuple(block) => {
+                block.make_mut().get_mut(field as usize)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn copy_fields(
+        &self,
+        fields: impl IntoIterator<Item = impl std::borrow::Borrow<u32>>,
+    ) -> Option<Self> {
         let mut value = Cow::Borrowed(self);
         for field in fields {
+            let field = *field.borrow();
             let Cow::Borrowed(current) = value else {
                 return None;
             };
             value = match current {
                 Self::Struct(fields) | Self::Tuple(fields) | Self::Enum(fields) => {
-                    Cow::Borrowed(fields.get(*field as usize)?)
+                    Cow::Borrowed(fields.get(field as usize)?)
                 }
-                Self::List(items) => items.get(*field as usize)?,
+                Self::List(items) => items.get(field as usize)?,
                 _ => return None,
             };
         }

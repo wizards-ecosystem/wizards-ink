@@ -11,14 +11,42 @@ use super::super::key::KeyView;
 use super::int_map::IntMap;
 use super::{HeapPayload, MapKey, Value, buffer_fits};
 
-#[derive(Clone, Copy)]
-struct SliceRequest {
+#[derive(Clone, Copy, Debug)]
+pub struct SliceRequest {
     start: i64,
     end: i64,
     inclusive: bool,
 }
 
 impl SliceRequest {
+    pub fn from_value(range: &Value, range_id: StructId) -> Option<Self> {
+        let Value::Struct(fields) = range else {
+            return None;
+        };
+        let [Value::Int(start), Value::Int(end), Value::Bool(inclusive)] = &fields[..] else {
+            return None;
+        };
+        (fields.id() == range_id.0).then_some(Self {
+            start: *start,
+            end: *end,
+            inclusive: *inclusive,
+        })
+    }
+
+    pub(crate) fn sequence(self, value: &Value) -> Result<Value, String> {
+        match value {
+            Value::List(items) => {
+                let (start, end) = self.bounds(items.len())?;
+                Ok(Value::List(items.slice(start, end)))
+            }
+            Value::Bytes(bytes) => {
+                let (start, end) = self.bounds(bytes.len())?;
+                Ok(Value::Bytes(bytes.slice(start, end)))
+            }
+            _ => unreachable!("slice base type survived checking"),
+        }
+    }
+
     fn requested_bounds(self) -> Option<(usize, usize)> {
         if self.start > self.end {
             return None;
@@ -34,7 +62,7 @@ impl SliceRequest {
             .filter(|(start, end)| start <= end)
     }
 
-    fn bounds(self, len: usize) -> Result<(usize, usize), String> {
+    pub(super) fn bounds(self, len: usize) -> Result<(usize, usize), String> {
         self.requested_bounds()
             .filter(|(_, end)| *end <= len)
             .ok_or_else(|| self.invalid(len))
@@ -423,17 +451,7 @@ impl HeapPayload for WzSet {
 }
 
 pub fn slice_sequence(value: &Value, range: &Value, range_id: StructId) -> Result<Value, String> {
-    match value {
-        Value::List(items) => {
-            let (start, end) = range_slice_bounds(range, range_id, items.len())?;
-            Ok(Value::List(items.slice(start, end)))
-        }
-        Value::Bytes(bytes) => {
-            let (start, end) = range_slice_bounds(range, range_id, bytes.len())?;
-            Ok(Value::Bytes(bytes.slice(start, end)))
-        }
-        _ => unreachable!("slice base type survived checking"),
-    }
+    slice_request(range, range_id).sequence(value)
 }
 
 pub fn slice_string(text: &str, range: &Value, range_id: StructId) -> Result<Value, String> {
@@ -536,16 +554,5 @@ fn first_live<T>(entries: &[Option<T>], mut at: usize) -> usize {
 }
 
 fn slice_request(range: &Value, range_id: StructId) -> SliceRequest {
-    let Value::Struct(fields) = range else {
-        unreachable!("slice index type survived checking")
-    };
-    let [Value::Int(start), Value::Int(end), Value::Bool(inclusive)] = &fields[..] else {
-        unreachable!("Range fields survived checking")
-    };
-    debug_assert_eq!(fields.id(), range_id.0);
-    SliceRequest {
-        start: *start,
-        end: *end,
-        inclusive: *inclusive,
-    }
+    SliceRequest::from_value(range, range_id).expect("slice index type survived checking")
 }

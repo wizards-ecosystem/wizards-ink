@@ -1201,7 +1201,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             type_holes(&c, node)
             scalar(&c, "String")
         }
-        NameExpr => name(&c, node)
+        NameExpr => name(&c, node, expected)
         TupleExpr => {
             var expected_items = List<TypeId>()
             if let Some(want) = expected {
@@ -2206,7 +2206,7 @@ fn leave(locals: inout Locals, depth: Int) {
 
 /// A name read as a value, in the order stage 0 looks: a local, a constant, a function, a
 /// payload-free variant, a prelude built-in or function, or a struct's constructor.
-fn name(c: inout Checker, node: NodeId) -> TypeId {
+fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let word = view.words(c.s, node).get(0) ?? return c.world.types.failed()
     if let Some(held) = local_held(c, word.text) {
         resolve_local(&c, node, held)
@@ -2226,8 +2226,14 @@ fn name(c: inout Checker, node: NodeId) -> TypeId {
     if let Some((def, variant)) = bare_variant(c, word.text) {
         if let Some(namesake) = c.world.modules[c.module].types[word.text] {
             if c.world.defs[namesake].kind != DefKind.EnumDef {
-                not_yet(&c, "a name both a struct and a variant read as a value")
-                return c.world.types.failed()
+                return constructor_or_variant(
+                    &c,
+                    node,
+                    word.text,
+                    namesake,
+                    (def, variant),
+                    expected,
+                )
             }
         }
         c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
@@ -2262,6 +2268,53 @@ fn name(c: inout Checker, node: NodeId) -> TypeId {
     }
     not_yet(&c, "a name stage 0 reads otherwise")
     c.world.types.failed()
+}
+
+fn constructor_or_variant(
+    c: inout Checker,
+    node: NodeId,
+    written: String,
+    structure: Int,
+    candidate: (Int, Int),
+    expected: TypeId?,
+) -> TypeId {
+    let (def, variant) = candidate
+    if let Some(wanted) = expected {
+        if !infer.unsolved(c.infer, &c.world.types, wanted) {
+            let structure_fits = value_candidate_fits(&c, Construct(structure), wanted)
+            let variant_fits = value_candidate_fits(&c, Variant(def, variant), wanted)
+            if structure_fits && !variant_fits {
+                let made = c.world.defs[structure]
+                if made.sealed && made.module != c.module {
+                    not_yet(&c, "an opaque constructor read as a value")
+                    return c.world.types.failed()
+                }
+                c.resolutions[node.index] = typed.Resolution.ConstructorRef(structure)
+                return function_value(&c, Construct(structure))
+            }
+            if variant_fits && !structure_fits {
+                c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
+                return variant_value(&c, def, variant)
+            }
+        }
+    }
+    let structure_name = c.world.defs[structure].name
+    let enum_name = c.world.defs[def].name
+    let message =
+        "`{written}` could mean the struct constructor `{structure_name}` or `{enum_name}.{written}`; qualify the variant or add a constraining type"
+    error_at(&c, "ambiguous-variant", node, message)
+    c.world.types.failed()
+}
+
+fn value_candidate_fits(c: inout Checker, target: Target, wanted: TypeId) -> Bool {
+    let before = infer.mark(c.infer)
+    let made = match target {
+        Variant(def, variant) => variant_value(&c, def, variant)
+        _ => function_value(&c, target)
+    }
+    let fits = infer.unify(&c.infer, &c.world.types, made, wanted)
+    infer.undo(&c.infer, before)
+    fits
 }
 
 /// A constant read as a value: its type, or failed while it is not typed yet, as only a cycle
@@ -2953,20 +3006,20 @@ fn call_at(
                 let ty = infer_expr(&c, callee, None)
                 return finish_call(&c, Value(ty), args, None, expected)
             }
-            let targets = named_targets(c, word.text, args)
+            let tiers = named_tiers(c, word.text, args)
             let reaches_nothing =
                 c.world.modules[c.module].failed.contains(word.text)
                     || names_nothing(c, word.text)
-            if targets.len() == 0 && reaches_nothing {
+            if tiers.len() == 0 && reaches_nothing {
                 let failed = infer_expr(&c, callee, None)
                 ignored(&c, args)
                 return failed
             }
-            if targets.len() == 0 {
+            if tiers.len() == 0 {
                 not_yet(&c, "a call stage 0 reads otherwise")
                 return c.world.types.failed()
             }
-            choose(&c, node, word.text, false, targets, args, expected)
+            choose(&c, node, word.text, false, tiers, args, expected)
         }
         _ => {
             let ty = infer_expr(&c, callee, None)
@@ -3113,36 +3166,34 @@ fn apply_written(c: inout Checker, site: NodeId, target: Target, args: List<Type
     }
 }
 
-/// What a bare name calls, in the order stage 0 looks: this module's functions, a payload
-/// variant, the prelude's built-ins and functions, then a struct's constructor.
-fn named_targets(c: Checker, written: String, args: List<Argument>) -> List<Target> {
-    if let Some(fns) = c.catalog.fns[(c.module, written)] {
-        return fns.map(fn(id) { Declared(id) })
+fn named_tiers(c: Checker, written: String, args: List<Argument>) -> List<List<Target>> {
+    let own = c.catalog.fns[(c.module, written)] ?? []
+    let local = own.map(fn(id) { Declared(id) })
+    if own.len() == 1 && c.world.fns[own[0]].signature.params.len() == 0 {
+        return [local]
     }
-    if let Some((def, variant)) = bare_variant(c, written) {
-        return match c.world.modules[c.module].types[written] {
-            Some(declared) if c.world.defs[declared].kind != DefKind.EnumDef
-                && struct_shaped(c, declared, args) => [Construct(declared)]
-            _ => [Variant(def, variant)]
-        }
-    }
-    var found = List<Target>()
-    if let Some(builtins) = c.catalog.builtins[(c.world.prelude, written)] {
-        found.extend(builtins.map(fn(id) { Provided(id) }))
-    }
-    if let Some(fns) = c.catalog.fns[(c.world.prelude, written)] {
-        for id in fns {
-            if c.world.fns[id].public {
-                found.push(Declared(id))
+    if own.len() == 0 {
+        if let Some((def, variant)) = bare_variant(c, written) {
+            let target = match c.world.modules[c.module].types[written] {
+                Some(declared) if c.world.defs[declared].kind != DefKind.EnumDef
+                    && struct_shaped(c, declared, args) => Construct(declared)
+                _ => Variant(def, variant)
             }
+            return [[target]]
         }
     }
-    if found.len() > 0 {
-        return found
+    let prelude = (c.catalog.fns[(c.world.prelude, written)] ?? [])
+        .filter(fn(id) { c.world.fns[id].public && !own.contains(id) })
+        .map(fn(id) { Declared(id) })
+    let builtins = (c.catalog.builtins[(c.world.prelude, written)] ?? []).map(
+        fn(id) { Provided(id) },
+    )
+    if local.len() + prelude.len() + builtins.len() > 0 {
+        return [local, prelude, builtins]
     }
     match value_type(c, written) {
         Some(declared) if c.world.defs[declared].kind != DefKind.EnumDef =>
-            [constructor(c, declared, args)]
+            [[constructor(c, declared, args)]]
         _ => []
     }
 }
@@ -3207,10 +3258,14 @@ fn choose(
     node: NodeId,
     name: String,
     qualified: Bool,
-    targets: List<Target>,
+    tiers: List<List<Target>>,
     args: List<Argument>,
     expected: TypeId?,
 ) -> TypeId {
+    var targets = List<Target>()
+    for tier in tiers {
+        targets.extend(tier)
+    }
     if targets.len() == 1 {
         return finish_call(&c, targets[0], args, None, expected)
     }
@@ -3258,11 +3313,27 @@ fn choose(
         return ty
     }
     let unknown = infer.unsolved(c.infer, &c.world.types, ty)
-    let candidates = if qualified && unknown { [] } else { viable(&c, targets, ty) }
-    if candidates.len() == 1 {
-        let what = if arg.by_ref { "this inout argument" } else { "this expression" }
-        let first = First(ty, node: arg.value, what, flows: !arg.by_ref, at: Some(arg.at))
-        return finish_call(&c, candidates[0], rest, Some(first), expected)
+    var matching = List<List<Target>>()
+    if !qualified || !unknown {
+        for tier in tiers {
+            let labeled = tier.filter(
+                fn(target) { arg.label.is_none() || first_label(c, target) == arg.label },
+            )
+            matching.push(viable(&c, labeled, ty))
+        }
+    }
+    if let Some(winner) = first_matching_tier(matching) {
+        if matching[winner].len() == 1 {
+            let what = if arg.by_ref { "this inout argument" } else { "this expression" }
+            let first = First(
+                ty,
+                node: arg.value,
+                what,
+                flows: !arg.by_ref,
+                at: Some(arg.at),
+            )
+            return finish_with_fallback(&c, matching, winner, rest, first, expected)
+        }
     }
     if !unknown {
         not_yet(&c, "an overloaded call its first argument does not pick")
@@ -3626,7 +3697,7 @@ fn method(
                         }
                     }
                 }
-                return choose(&c, node, member, true, targets, args, expected)
+                return choose(&c, node, member, true, [targets], args, expected)
             }
             EnumNamed(def) => {
                 return match variant_index(c, def, member) {
@@ -3999,10 +4070,6 @@ fn undo(c: inout Checker, to: Mark) {
     c.not_yet = to.not_yet
 }
 
-/// A dot call on the nearest tier that has candidates; when its one candidate does not take the
-/// arguments and exactly one candidate of a farther tier takes them as they were typed, that one,
-/// as stage 0's method fallback chooses. Only the switch to that candidate types the arguments
-/// again.
 fn tiered_call(
     c: inout Checker,
     tiers: List<List<Target>>,
@@ -4011,23 +4078,12 @@ fn tiered_call(
     receiver: TypeId,
     expected: TypeId?,
 ) -> TypeId {
-    var winner = 0
-    while winner < tiers.len() && tiers[winner].len() == 0 {
-        winner += 1
-    }
-    if winner == tiers.len() {
-        return method_call(&c, [], args, base, receiver, expected)
-    }
-    var hidden = List<Target>()
-    for at in winner + 1..tiers.len() {
-        hidden.extend(tiers[at])
-    }
-    if hidden.len() == 0 || tiers[winner].len() != 1
-        || infer.unsolved(c.infer, &c.world.types, receiver) {
+    let winner =
+        first_matching_tier(tiers)
+            ?? return method_call(&c, [], args, base, receiver, expected)
+    if tiers[winner].len() != 1 {
         return method_call(&c, tiers[winner], args, base, receiver, expected)
     }
-    let before = mark(c)
-    var arg_types = List<TypeId>()
     let first = First(
         ty: receiver,
         node: base,
@@ -4035,21 +4091,51 @@ fn tiered_call(
         flows: false,
         at: None,
     )
-    let ty = call_typed(&c, tiers[winner][0], args, Some(first), expected, &arg_types)
+    finish_with_fallback(&c, tiers, winner, args, first, expected)
+}
+
+fn first_matching_tier(tiers: List<List<Target>>) -> Int? {
+    for at in 0..tiers.len() {
+        if tiers[at].len() > 0 {
+            return Some(at)
+        }
+    }
+    None
+}
+
+fn finish_with_fallback(
+    c: inout Checker,
+    tiers: List<List<Target>>,
+    winner: Int,
+    args: List<Argument>,
+    first: First,
+    expected: TypeId?,
+) -> TypeId {
+    let target = tiers[winner][0]
+    var hidden = List<Target>()
+    for at in winner + 1..tiers.len() {
+        hidden.extend(tiers[at])
+    }
+    if hidden.len() == 0 || infer.unsolved(c.infer, &c.world.types, first.ty) {
+        return finish_call(&c, target, args, Some(first), expected)
+    }
+    let before = mark(c)
+    var arg_types = List<TypeId>()
+    let ty = call_typed(&c, target, args, Some(first), expected, &arg_types)
     if c.failures == before.failures || arg_types.len() != args.len() {
         return ty
     }
     var possible = List<Target>()
-    for target in hidden {
-        if fits(&c, target, receiver, args, arg_types) {
-            possible.push(target)
+    for other in hidden {
+        if fits(&c, other, first.ty, args, arg_types) {
+            possible.push(other)
         }
     }
     if possible.len() != 1 {
         return ty
     }
     undo(&c, before)
-    method_call(&c, possible, args, base, receiver, expected)
+    finish_call(&c, possible[0], args, Some(first), expected)
 }
 
 /// The requirements named `member` that the bounds on type parameter `param` supply.

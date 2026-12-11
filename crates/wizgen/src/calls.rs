@@ -16,7 +16,7 @@ use super::state::{STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR};
 use super::{
     CLEARED_TAGS, EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET,
     EXIT_VALUE, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_OPAQUE, SLOT_UNINIT,
-    STATUS_CALL,
+    STATUS_CALL, STATUS_VALUE_CALL,
 };
 
 #[derive(Clone, Copy)]
@@ -158,7 +158,10 @@ fn emit_argument_checks(
             .iter()
             .find(|entry| entry.param == offset as Reg)
         {
-            entry.root
+            let Some(root) = entry.whole_register() else {
+                continue;
+            };
+            root
         } else {
             start + offset as Reg
         };
@@ -368,6 +371,30 @@ fn emit_summary_conditions(
     }
 }
 
+pub(super) fn emit_value_call(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    callee: Reg,
+    start: Reg,
+    count: u32,
+) {
+    let EmitContext { regs, exit, .. } = context;
+    let mut live = published_across_call(regs, pc);
+    live[callee as usize] = true;
+    live[start as usize..(start + count) as usize].fill(true);
+    regs.spill_live(builder, &live);
+    regs.spill_fuel(builder, exit);
+    for (offset, value) in [
+        (EXIT_PC, pc as i64),
+        (EXIT_STATUS, i64::from(STATUS_VALUE_CALL)),
+    ] {
+        let value = builder.ins().iconst(types::I32, value);
+        store_exit(builder, exit, offset, value);
+    }
+    regs.return_control(builder);
+}
+
 fn emit_request(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -386,7 +413,13 @@ fn emit_request(
     let mut live = published_across_call(regs, pc);
     live[start as usize..(start + count) as usize].fill(true);
     for entry in writebacks {
-        live[entry.root as usize] = true;
+        for reg in entry
+            .register()
+            .into_iter()
+            .chain(entry.selectors(context.program))
+        {
+            live[reg as usize] = true;
+        }
     }
     regs.spill_live(builder, &live);
     regs.spill_fuel(builder, exit);
@@ -411,7 +444,14 @@ fn emit_request(
 fn summary_result(result: DirectConstant) -> (i64, i64) {
     match result {
         DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
-        DirectConstant::FieldlessBlock(raw) => (raw, SLOT_BLOCK_OBJECT),
+        DirectConstant::FieldlessBlock(id, variant) => (
+            wizexec::interp::value::Block::fieldless_raw(
+                wizexec::interp::value::BLOCK_ENUM,
+                id.0,
+                variant,
+            ),
+            SLOT_BLOCK_OBJECT,
+        ),
     }
 }
 

@@ -35,9 +35,10 @@ use wizexec::native::{
     SLOT_FLOAT, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
     SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
-    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, STATUS_YIELDED,
-    SlotTag, TRAP_RAISED, aggregates, continuation, helpers, hosted, state, tasks,
+    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CONST_REF, STATUS_FINISHED, STATUS_GUARD_FAILED,
+    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE, STATUS_VALUE_CALL,
+    STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates, continuation, helpers,
+    hosted, state, tasks,
 };
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, Reg, ScalarType};
@@ -50,7 +51,7 @@ use eligibility::{
     direct_body_candidates, direct_parameter_analysis, native_capture_kinds,
     native_capture_preloads, op_is_native, region_register_kinds, result_kind, scalar_closure_plan,
 };
-use guarded_returns::{DirectGuardedReturn, direct_guarded_returns};
+use guarded_returns::{DirectConstant, DirectGuardedReturn, direct_guarded_returns};
 use regions::{
     cyclic_instructions, function_recurses, native_computation_entries, native_cycle_entries,
 };
@@ -152,6 +153,7 @@ pub fn require_native_hot_paths(
                     }
                 }
                 Op::Closure(_, body, _) => work.push(body),
+                Op::ConstRef(_, id) => work.push(program.consts[id.0 as usize]),
                 _ => {}
             }
         }
@@ -223,7 +225,7 @@ fn lower(
     let helpers = declare_helpers(module)?;
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
-    let facts = analyze_program(program, excluded);
+    let facts = analyze_program(program, excluded, standalone);
     let mut prepared = Vec::with_capacity(program.bodies.len());
     let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
     let mut refusals = Vec::new();
@@ -293,6 +295,7 @@ struct PreparedBody {
 }
 
 struct ProgramFacts {
+    standalone: bool,
     guarded_returns: Vec<Vec<DirectGuardedReturn>>,
     direct_bodies: Vec<bool>,
     direct_parameter_kinds: Vec<Vec<DirectParameterKind>>,
@@ -340,11 +343,17 @@ fn scalar_closure_plans(
     )
 }
 
-fn analyze_program(program: &Program, excluded: &[bool]) -> ProgramFacts {
+fn analyze_program(program: &Program, excluded: &[bool], standalone: bool) -> ProgramFacts {
     let guarded_returns = program
         .bodies
         .iter()
-        .map(|body| direct_guarded_returns(body, program))
+        .map(|body| {
+            let mut summaries = direct_guarded_returns(body, program);
+            if standalone {
+                summaries.retain(|summary| matches!(summary.result, DirectConstant::Scalar(_)));
+            }
+            summaries
+        })
         .collect::<Vec<_>>();
     let direct_bodies = direct_body_candidates(program, excluded);
     let DirectParameterAnalysis {
@@ -352,6 +361,7 @@ fn analyze_program(program: &Program, excluded: &[bool]) -> ProgramFacts {
         block_results,
     } = direct_parameter_analysis(program, &direct_bodies);
     ProgramFacts {
+        standalone,
         guarded_returns,
         direct_bodies,
         direct_parameter_kinds,
@@ -369,10 +379,19 @@ fn prepare_body(
 ) -> Result<(bool, Option<PreparedBody>), String> {
     let standalone = refusals.is_some();
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
+    let resource_plans = standalone && eligibility::resource_plans_are_native(body, program);
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(pc, body, &kinds, program, classes, standalone);
+        native[pc] = op_is_native(
+            pc,
+            body,
+            &kinds,
+            program,
+            classes,
+            standalone,
+            resource_plans,
+        );
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]
@@ -400,15 +419,15 @@ fn prepare_body(
                 .all(|reg| body.typing.scalar[reg as usize])
         });
     let capture_kinds = native_capture_kinds(body);
-    let capture_preloads = native_capture_preloads(body);
-    let captures_nothing = capture_kinds.as_ref().is_some_and(Vec::is_empty);
+    let capture_preloads = native_capture_preloads(body, program);
+    let captures_nothing = body.captures.is_empty();
     let complete = scalar_complete && captures_nothing;
     // A caller's call enters a callee at its start, as an executable enters every body.
-    let wholly_native = captures_nothing && native.iter().all(|supported| *supported);
+    let wholly_native = native.iter().all(|supported| *supported);
     let closure_complete = scalar_complete
         && capture_kinds
             .as_ref()
-            .is_some_and(|captures| !captures.is_empty())
+            .is_some_and(|captures| !captures.is_empty() && captures.len() == body.captures.len())
         && capture_preloads.is_some();
     let entries = body_entries(
         body,
@@ -537,6 +556,7 @@ fn compile_prepared_bodies(
                     direct_functions,
                     machine_stride,
                     direct_entry,
+                    standalone: facts.standalone,
                     handoffs: &handoffs,
                     body: &program.bodies[index],
                     program,
@@ -644,15 +664,12 @@ fn body_entries(
     demands: &EntryDemands,
 ) -> Result<Vec<bool>, String> {
     let mut entries = native_cycle_entries(body, native);
-    if let Some(preloads) = capture_preloads {
-        for (entry, computation) in entries.iter_mut().zip(native_computation_entries(
-            body,
-            program,
-            native,
-            preloads.len(),
-        )) {
-            *entry |= computation;
-        }
+    let prefix = capture_preloads.map_or(0, <[_]>::len);
+    for (entry, computation) in entries
+        .iter_mut()
+        .zip(native_computation_entries(body, program, native, prefix))
+    {
+        *entry |= computation;
     }
     if demands.at_start {
         entries[0] = true;
@@ -666,10 +683,10 @@ fn body_entries(
     }
     for (pc, op) in body.code.iter().enumerate() {
         let entry = match op {
-            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => {
+            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _) => {
                 native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
             }
-            Op::Spawn(..) => true,
+            Op::ConstRef(..) | Op::Spawn(..) => true,
             _ => false,
         };
         if native[pc] && entry {

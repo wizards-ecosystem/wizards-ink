@@ -1,11 +1,11 @@
 use cranelift::prelude::FunctionBuilder;
 
 use crate::aggregates::Shape;
-use crate::calls::{NativeCall, emit_call};
+use crate::calls::{NativeCall, emit_call, emit_value_call};
 use crate::eligibility::inline_count_ones;
 use crate::fusion::FusedStruct;
 use crate::registers::{is_builtin, list_push_writeback, native_regs};
-use wizexec::native::{local_builtin_writeback, local_call_writebacks};
+use wizexec::native::{builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
 use wizir::code::{Callee, Op, Reg};
 use wizir::ids::{EnumId, StructId};
@@ -71,6 +71,10 @@ pub(super) fn emit_call_op(
             );
             return Ok(());
         }
+        Op::Call(_, Callee::Value(callee), start, count, 0) => {
+            emit_value_call(builder, context, pc, callee, start, count);
+            return Ok(());
+        }
         Op::Call(dst, Callee::Struct(id), start, count, 0) => {
             if !context.direct
                 && let Some(fused) = context.fused_structs[pc]
@@ -95,7 +99,9 @@ pub(super) fn emit_call_op(
             emit_variant_construct(builder, context, pc, dst, (start, count), (id, variant));
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if is_builtin(program, id, Builtin::ListPush) =>
+            if is_builtin(program, id, Builtin::ListPush)
+                && list_push_writeback(program, writebacks)
+                    .is_some_and(|root| !context.body.cells.contains(&root)) =>
         {
             let writeback = list_push_writeback(program, writebacks)
                 .ok_or_else(|| format!("instruction {pc} lost list-push eligibility"))?;
@@ -133,7 +139,7 @@ pub(super) fn emit_call_op(
             );
         }
         Op::Call(dst, Callee::Builtin(id), start, count, writebacks)
-            if writebacks == 0 || local_builtin_writeback(program, op).is_some() =>
+            if writebacks == 0 || builtin_writeback(program, op).is_some() =>
         {
             emit_raising_helper_call(
                 builder,

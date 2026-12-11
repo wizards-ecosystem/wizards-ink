@@ -7,7 +7,7 @@ pub mod value;
 
 use std::fmt;
 
-use wizir::ids::{ModuleId, Site};
+use wizir::ids::{ConstId, ModuleId, Site};
 use wizir::span::Span;
 
 use crate::execution::{ConfigurationError, FailureCause, ResourceLimit};
@@ -109,6 +109,32 @@ impl fmt::Display for ExecutionError {
 }
 
 impl std::error::Error for ExecutionError {}
+
+#[derive(Debug)]
+pub struct ConstantCache(Vec<Option<Result<value::Value, Box<Panic>>>>);
+
+impl ConstantCache {
+    pub fn new(count: usize) -> Self {
+        Self(vec![None; count])
+    }
+
+    pub fn load(&self, id: ConstId) -> Option<Result<value::Value, Box<Panic>>> {
+        self.0[id.0 as usize].clone()
+    }
+
+    pub fn remember_value(&mut self, id: ConstId, value: value::Value) {
+        self.0[id.0 as usize] = Some(Ok(value));
+    }
+
+    pub fn remember_panic(&mut self, id: ConstId, panic: &Panic) {
+        let slot = &mut self.0[id.0 as usize];
+        if panic.cause == FailureCause::Panic && slot.is_none() {
+            let mut failure = panic.clone();
+            failure.stack.clear();
+            *slot = Some(Err(Box::new(failure)));
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Panic {

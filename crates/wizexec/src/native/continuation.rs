@@ -2,11 +2,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::NonNull;
 
-use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FailureSite, TaskKey};
-use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
+use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FUEL, FailureSite, TaskKey};
+use crate::interp::value::{Capture, Heap, PlaceError, TaskResult, Value as GuestValue};
 use crate::native::SlotTag;
-use wizir::code::{BodyId, Mode, Reg};
+use wizir::code::{BodyId, Callee, Mode, Op, Place, Program, Reg, Root};
+use wizir::ids::ConstId;
+use wizir::span::Span;
 
+use super::hosted::{place_steps, with_mut_place_root, with_place_root, write_selected_place};
 use super::objects::{
     NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
     NativePendingHandle, NativeSlot, NativeSpawn, NativeSpawnDestination, NativeStartedTask,
@@ -19,11 +22,21 @@ use super::{
     SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
     SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
-    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED,
-    STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE,
-    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType, TRAP_RAISED, count_transition,
-    direct_stack_floor, stack,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CONST_REF,
+    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
+    STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
+    TRAP_RAISED, count_transition, direct_stack_floor, stack,
 };
+
+enum ReturnedWriteback {
+    Register([i64; 2]),
+    Value(GuestValue),
+}
+
+enum WritebackFailure {
+    Unavailable,
+    At(Span, PlaceError),
+}
 
 struct ExportedWindow {
     body: BodyId,
@@ -31,6 +44,7 @@ struct ExportedWindow {
     ownership: Option<CallOwnership>,
     caller: Option<NativeCaller>,
     registers: Vec<i64>,
+    captures: Vec<Capture>,
 }
 
 impl CompiledProgram {
@@ -62,7 +76,10 @@ impl CompiledProgram {
         let mut remaining = fuel;
         loop {
             if remaining == 0 {
-                return Ok((NativeChunk::Yielded, 0));
+                if !state.evaluating_constant() {
+                    return Ok((NativeChunk::Yielded, 0));
+                }
+                remaining = FUEL;
             }
             let compiled = self.compiled(state.body)?;
             let summary = state.summary.take();
@@ -82,11 +99,25 @@ impl CompiledProgram {
                 STATUS_CALL => {
                     count_transition(|count| count.call_exits += 1);
                     if let Some(refused) =
-                        self.enter_call_exit(state, host.depth(), task, active, &exit)
+                        self.enter_call_exit(state, host, task, &exit, Vec::new())
                     {
                         return Ok((refused, remaining));
                     }
                     remaining -= 1;
+                    continue;
+                }
+                STATUS_VALUE_CALL => {
+                    count_transition(|count| count.call_exits += 1);
+                    if let Some(refused) = self.enter_value_call(state, host, task, &exit) {
+                        return Ok((refused, remaining));
+                    }
+                    remaining -= 1;
+                    continue;
+                }
+                STATUS_CONST_REF => {
+                    if let Some(chunk) = self.force_constant(state, host, &exit) {
+                        return Ok((chunk, remaining));
+                    }
                     continue;
                 }
                 STATUS_SPAWN => {
@@ -100,6 +131,7 @@ impl CompiledProgram {
                     ));
                 }
                 STATUS_HANDOFF => continue,
+                STATUS_YIELDED if state.evaluating_constant() => continue,
                 STATUS_YIELDED => return Ok((NativeChunk::Yielded, remaining)),
                 STATUS_VM_FALLBACK => return Ok((NativeChunk::VmFallback, remaining)),
                 STATUS_GUARD_FAILED => return Ok((NativeChunk::GuardFailed, remaining)),
@@ -124,7 +156,7 @@ impl CompiledProgram {
                 }
             }
             if let Some(chunk) =
-                self.finished_chunk(compiled, state, host.depth(), active, &exit, summary)?
+                self.finished_chunk(compiled, state, host, active, &exit, summary)?
             {
                 return Ok((chunk, remaining));
             }
@@ -194,11 +226,12 @@ impl CompiledProgram {
     fn enter_call_exit(
         &self,
         state: &mut NativeState,
-        depth: &mut CallDepth,
+        host: &mut dyn NativeHost,
         task: TaskKey,
-        active: BodyId,
         exit: &NativeExit,
+        captures: Vec<Capture>,
     ) -> Option<NativeChunk> {
+        let active = state.body;
         let target = BodyId(exit.target);
         let Some(callee) = self
             .bodies
@@ -212,11 +245,26 @@ impl CompiledProgram {
             .as_ref()
             .and_then(|caller| caller.writebacks.get(&exit.pc))
             .map_or(&[][..], Vec::as_slice);
-        if !state.seat_writebacks(exit.start, writebacks) {
+        if writebacks.iter().any(|entry| entry.fields.is_none()) {
+            let program = host.program();
+            match state.seat_projected_writebacks(program, exit.start, writebacks) {
+                Ok(()) => {}
+                Err(WritebackFailure::Unavailable) => return Some(NativeChunk::VmFallback),
+                Err(WritebackFailure::At(span, error)) => {
+                    let module = program.body(active).module;
+                    return Some(NativeChunk::Raised(host.raise(
+                        module,
+                        span,
+                        error.to_string(),
+                    )));
+                }
+            }
+        } else if !state.seat_writebacks(exit.start, writebacks) {
             return Some(NativeChunk::VmFallback);
         }
-        state.enter_call(exit, callee.registers);
-        match depth.admit() {
+        state.enter_call(exit, callee.registers, None, captures);
+        state.box_parameters(&host.program().body(target).cells, exit.count);
+        match host.depth().admit() {
             Ok(owner) => {
                 state.ownership = Some(CallOwnership::Guest(owner));
                 None
@@ -228,12 +276,115 @@ impl CompiledProgram {
         }
     }
 
+    fn enter_value_call(
+        &self,
+        state: &mut NativeState,
+        host: &mut dyn NativeHost,
+        task: TaskKey,
+        exit: &NativeExit,
+    ) -> Option<NativeChunk> {
+        let program = host.program();
+        let Op::Call(dst, Callee::Value(reg), start, count, 0) =
+            program.body(state.body).code[exit.pc as usize]
+        else {
+            return Some(NativeChunk::VmFallback);
+        };
+        let end = start + count;
+        if !(start..end).all(|reg| state.holds_value(reg)) {
+            return Some(NativeChunk::VmFallback);
+        }
+        let Some(value) = state.with_value(reg, GuestValue::clone) else {
+            return Some(NativeChunk::VmFallback);
+        };
+        let (target, captures) = match value {
+            GuestValue::Fn(function) => {
+                let id = program
+                    .world
+                    .fn_id(function.module, function.site, function.instance);
+                (program.fns[id.0 as usize], Vec::new())
+            }
+            GuestValue::Closure(closure) => (
+                program.closure_target(closure.module, closure.site, closure.instance),
+                closure.captures.clone(),
+            ),
+            GuestValue::StructCtor(_) | GuestValue::VariantCtor(_, _) => {
+                let args =
+                    (start..end).map(|reg| state.take_value(reg).expect("a checked call argument"));
+                let result = match value {
+                    GuestValue::StructCtor(id) => GuestValue::new_struct(id, args),
+                    GuestValue::VariantCtor(id, variant) => GuestValue::new_enum(id, variant, args),
+                    _ => unreachable!(),
+                };
+                state.write_value(dst, result);
+                state.pc = exit.pc + 1;
+                return None;
+            }
+            _ => return Some(NativeChunk::VmFallback),
+        };
+        if !self.supports_region(target, 0) {
+            return Some(NativeChunk::VmFallback);
+        }
+        for reg in start..end {
+            if state.borrowed(reg) {
+                let value = state.take_value(reg).expect("a checked borrowed argument");
+                state.write_value(reg, value);
+            }
+        }
+        let call = NativeExit {
+            target: target.0,
+            dst,
+            start,
+            count,
+            ..*exit
+        };
+        self.enter_call_exit(state, host, task, &call, captures)
+    }
+
+    fn force_constant(
+        &self,
+        state: &mut NativeState,
+        host: &mut dyn NativeHost,
+        exit: &NativeExit,
+    ) -> Option<NativeChunk> {
+        let id = ConstId(exit.target);
+        match host.constants().load(id) {
+            Some(Ok(value)) => {
+                state.write_value(exit.dst, value);
+                state.pc = exit.pc + 1;
+            }
+            Some(Err(mut panic)) => {
+                let caller = host.program().body(state.body);
+                panic.unwind_module = caller.module;
+                panic.unwind_span = caller.spans[exit.pc as usize];
+                return Some(NativeChunk::Raised(panic));
+            }
+            None => {
+                let body = host.program().consts[id.0 as usize];
+                let Ok(callee) = self.compiled(body) else {
+                    return Some(NativeChunk::VmFallback);
+                };
+                if callee.facts.entries.first() != Some(&true) {
+                    return Some(NativeChunk::VmFallback);
+                }
+                let call = NativeExit {
+                    target: body.0,
+                    dst: exit.dst,
+                    pc: exit.pc,
+                    ..NativeExit::default()
+                };
+                state.enter_call(&call, callee.registers, Some(id), Vec::new());
+                state.ownership = Some(CallOwnership::Synthetic);
+            }
+        }
+        None
+    }
+
     /// The chunk for a finished body; `None` when a returning frame continues in its caller.
     fn finished_chunk(
         &self,
         compiled: &CompiledBody,
         state: &mut NativeState,
-        depth: &mut CallDepth,
+        host: &mut dyn NativeHost,
         active: BodyId,
         exit: &NativeExit,
         summary: Option<(i64, i64)>,
@@ -275,7 +426,18 @@ impl CompiledProgram {
             }) {
                 return Ok(Some(NativeChunk::VmFallback));
             }
-            state.finish_call(value, tag, source, depth, writebacks);
+            if writebacks.iter().any(|entry| entry.fields.is_none()) {
+                let source = source.expect("a projected inout call returns a register");
+                return Ok(state.finish_projected_call(source, host, writebacks));
+            }
+            let (dst, cache_const) = (caller.dst, caller.cache_const);
+            state.finish_call(value, tag, source, host.depth(), writebacks);
+            if let Some(id) = cache_const {
+                let value = state
+                    .with_value(dst, GuestValue::clone)
+                    .expect("a returned constant");
+                host.constants().remember_value(id, value);
+            }
             return Ok(None);
         }
         if compiled
@@ -329,21 +491,41 @@ impl NativeState {
             && offset + self.machine_stride <= capacity
     }
 
-    pub(super) fn seat_writebacks(&mut self, start: Reg, writebacks: &[LocalWriteback]) -> bool {
+    fn seat_writebacks(&mut self, start: Reg, writebacks: &[LocalWriteback]) -> bool {
         if writebacks.iter().any(|entry| {
             let dst = start + entry.param;
-            self.registers[dst as usize * 2 + 1] == SLOT_OPAQUE
-                || !self.holds_value(entry.root)
-                || (entry.mode == Mode::Move && self.borrowed(entry.root))
+            self.registers[dst as usize * 2 + 1] == SLOT_OPAQUE || !self.can_seat_writeback(entry)
         }) {
             return false;
         }
         for entry in writebacks {
             let dst = start + entry.param;
-            if entry.mode == Mode::Copy {
-                assert!(self.clone_object(dst, entry.root));
+            if entry.cell {
+                let cell = self
+                    .place_cell(entry.root)
+                    .expect("validated writeback cell");
+                let value = match entry.mode {
+                    Mode::Copy => cell.borrow().copy_fields(entry.fields()),
+                    Mode::Move => cell.borrow_mut().take_place(&entry.steps()).ok(),
+                    Mode::Borrow => unreachable!("writeback copies or moves"),
+                }
+                .expect("validated writeback path");
+                self.write_value(dst, value);
+                continue;
+            }
+            let root = entry.register().expect("a register writeback");
+            if !entry.fields().is_empty() {
+                let fields = entry.fields().iter().copied();
+                let value = if entry.mode == Mode::Copy {
+                    self.copy_field_path(root, fields)
+                } else {
+                    self.take_field_path(root, fields)
+                };
+                self.write_value(dst, value);
+            } else if entry.mode == Mode::Copy {
+                assert!(self.clone_object(dst, root));
             } else {
-                let slot = &mut self.registers.as_chunks_mut::<2>().0[entry.root as usize];
+                let slot = &mut self.registers.as_chunks_mut::<2>().0[root as usize];
                 let moved = std::mem::replace(slot, [0, SLOT_UNIT]);
                 self.write_slot(dst, moved);
             }
@@ -351,7 +533,81 @@ impl NativeState {
         true
     }
 
-    fn enter_call(&mut self, exit: &NativeExit, registers: u32) {
+    fn can_seat_writeback(&mut self, entry: &LocalWriteback) -> bool {
+        if entry.cell {
+            return self.place_cell(entry.root).is_some_and(|cell| {
+                let value = cell.borrow();
+                entry
+                    .fields()
+                    .iter()
+                    .try_fold(&*value, |value, &field| value.field(field))
+                    .is_some()
+            });
+        }
+        let root = entry.register().expect("a register writeback");
+        if entry.fields().is_empty() {
+            self.holds_value(root) && (entry.mode == Mode::Copy || !self.borrowed(root))
+        } else {
+            self.can_write_field_path(root, entry.fields().iter().copied())
+        }
+    }
+
+    fn seat_projected_writebacks(
+        &mut self,
+        program: &Program,
+        start: Reg,
+        writebacks: &[LocalWriteback],
+    ) -> Result<(), WritebackFailure> {
+        let prepared = writebacks
+            .iter()
+            .map(|entry| {
+                let dst = start + entry.param;
+                if self.registers[dst as usize * 2 + 1] == SLOT_OPAQUE
+                    || (entry.cell && self.place_cell(entry.root).is_none())
+                {
+                    return Err(WritebackFailure::Unavailable);
+                }
+                let steps =
+                    place_steps(self, program, entry.path).ok_or(WritebackFailure::Unavailable)?;
+                with_place_root(self, entry.root, |value| value.visit_place(&steps, |_| ()))
+                    .ok_or(WritebackFailure::Unavailable)?
+                    .map_err(|error| match error {
+                        PlaceError::Invalid => WritebackFailure::Unavailable,
+                        error => WritebackFailure::At(entry.span, error),
+                    })?;
+                Ok((entry, steps))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (entry, steps) in prepared {
+            let value = match entry.mode {
+                Mode::Copy => with_place_root(self, entry.root, |value| {
+                    value.visit_place(&steps, GuestValue::clone)
+                }),
+                Mode::Move => {
+                    with_mut_place_root(self, entry.root, |value| value.take_place(&steps))
+                }
+                Mode::Borrow => unreachable!("writeback copies or moves"),
+            }
+            .unwrap_or(Err(PlaceError::Invalid))
+            .map_err(|error| WritebackFailure::At(entry.span, error))?;
+            self.write_value(start + entry.param, value);
+        }
+        Ok(())
+    }
+
+    fn evaluating_constant(&self) -> bool {
+        self.call_frames
+            .iter()
+            .any(|frame| frame.cache_const.is_some())
+    }
+
+    fn enter_call(
+        &mut self,
+        exit: &NativeExit,
+        registers: u32,
+        cache_const: Option<ConstId>,
+        captures: Vec<Capture>,
+    ) {
         let mut child = self.register_pool.pop().unwrap_or_default();
         child.clear();
         child.resize(registers as usize * 2, 0);
@@ -362,8 +618,10 @@ impl NativeState {
         }
         let parent = std::mem::replace(&mut self.registers, child);
         self.call_frames.push(NativeCallFrame {
+            cache_const,
             body: self.body,
             registers: parent,
+            captures: std::mem::replace(&mut self.captures, captures),
             call_pc: exit.pc,
             pc: exit.pc + 1,
             dst: exit.dst,
@@ -385,10 +643,7 @@ impl NativeState {
         depth: &mut CallDepth,
         writebacks: &[LocalWriteback],
     ) {
-        let returned_inout = writebacks
-            .iter()
-            .find(|entry| Some(entry.param) == source)
-            .map(|entry| entry.root);
+        let returned_inout = writebacks.iter().find(|entry| Some(entry.param) == source);
         if let Some(reg) = source
             && returned_inout.is_none()
         {
@@ -397,14 +652,61 @@ impl NativeState {
         let finals: Vec<_> = writebacks
             .iter()
             .map(|entry| {
-                let slot = &mut self.registers.as_chunks_mut::<2>().0[entry.param as usize];
-                let mut final_slot = std::mem::replace(slot, [0, SLOT_UNINIT]);
-                if final_slot[1] == SLOT_UNINIT {
-                    final_slot = [0, SLOT_UNIT];
-                }
-                (entry.root, final_slot)
+                let detached = if let Some(cell) = self.cell(entry.param) {
+                    let value = std::mem::replace(&mut *cell.borrow_mut(), GuestValue::unit());
+                    ReturnedWriteback::Value(value)
+                } else if entry.whole_register().is_some() {
+                    let slot = &mut self.registers.as_chunks_mut::<2>().0[entry.param as usize];
+                    let mut final_slot = std::mem::replace(slot, [0, SLOT_UNINIT]);
+                    if final_slot[1] == SLOT_UNINIT {
+                        final_slot = [0, SLOT_UNIT];
+                    }
+                    ReturnedWriteback::Register(final_slot)
+                } else {
+                    let value = self
+                        .take_value(entry.param)
+                        .unwrap_or_else(GuestValue::unit);
+                    ReturnedWriteback::Value(value)
+                };
+                (entry, detached)
             })
             .collect();
+        let (dst, ownership) = self.restore_caller();
+        for (entry, detached) in finals {
+            match detached {
+                ReturnedWriteback::Register(slot) => {
+                    self.write_slot(
+                        entry.whole_register().expect("a whole register writeback"),
+                        slot,
+                    );
+                }
+                ReturnedWriteback::Value(value) => self.put_writeback(entry, value),
+            }
+        }
+        if let Some(entry) = returned_inout {
+            if let Some(root) = entry.whole_register() {
+                assert!(self.clone_object(dst, root));
+            } else {
+                let result = if entry.cell {
+                    let cell = self
+                        .place_cell(entry.root)
+                        .expect("validated writeback cell");
+                    cell.borrow()
+                        .copy_fields(entry.fields())
+                        .expect("written return place")
+                } else {
+                    let root = entry.register().expect("a register writeback");
+                    self.copy_field_path(root, entry.fields().iter().copied())
+                };
+                self.write_value(dst, result);
+            }
+        } else {
+            self.write_slot(dst, [value, tag]);
+        }
+        ownership.retire(depth);
+    }
+
+    fn restore_caller(&mut self) -> (Reg, CallOwnership) {
         for reg in 0..self.register_count() as Reg {
             self.clear_register(reg);
         }
@@ -419,17 +721,77 @@ impl NativeState {
         let child = std::mem::replace(&mut self.registers, frame.registers);
         self.register_pool.push(child);
         self.body = frame.body;
+        self.captures = frame.captures;
         self.pc = frame.pc;
-        for (root, slot) in finals {
-            self.write_slot(root, slot);
-        }
-        if let Some(root) = returned_inout {
-            assert!(self.clone_object(frame.dst, root));
-        } else {
-            self.write_slot(frame.dst, [value, tag]);
-        }
-        ownership.retire(depth);
         self.ownership = frame.ownership;
+        (frame.dst, ownership)
+    }
+
+    fn finish_projected_call(
+        &mut self,
+        source: Reg,
+        host: &mut dyn NativeHost,
+        writebacks: &[LocalWriteback],
+    ) -> Option<NativeChunk> {
+        let value = if writebacks.iter().any(|entry| entry.param == source) {
+            with_place_root(self, Root::Local(source), GuestValue::clone)
+        } else {
+            self.take_value(source)
+        }
+        .expect("a returning call has a result");
+        let finals: Vec<_> = writebacks
+            .iter()
+            .map(|entry| {
+                let value = if let Some(cell) = self.cell(entry.param) {
+                    std::mem::replace(&mut *cell.borrow_mut(), GuestValue::unit())
+                } else {
+                    self.take_value(entry.param)
+                        .unwrap_or_else(GuestValue::unit)
+                };
+                (entry, value)
+            })
+            .collect();
+        let (dst, ownership) = self.restore_caller();
+        let program = host.program();
+        let body = program.body(self.body);
+        let result = finals.into_iter().try_for_each(|(entry, value)| {
+            let place = Place {
+                root: entry.root,
+                path: entry.path,
+            };
+            write_selected_place(self, program, body, place, &mut Some(value))
+                .map_err(|error| (body.module, entry, error))
+        });
+        ownership.retire(host.depth());
+        if let Err((module, entry, error)) = result {
+            self.return_unwind = Some(entry.return_plan);
+            return Some(NativeChunk::Raised(host.raise(
+                module,
+                entry.span,
+                error.to_string(),
+            )));
+        }
+        self.write_value(dst, value);
+        None
+    }
+
+    fn put_writeback(&mut self, entry: &LocalWriteback, value: GuestValue) {
+        if entry.cell {
+            self.place_cell(entry.root)
+                .expect("validated writeback cell")
+                .borrow_mut()
+                .write_place(&entry.steps(), &mut Some(value))
+                .expect("validated writeback path");
+            return;
+        }
+        let Root::Local(root) = entry.root else {
+            unreachable!("a register writeback")
+        };
+        if entry.fields().is_empty() {
+            self.write_value(root, value);
+        } else {
+            drop(self.replace_field_path(root, entry.fields().iter().copied(), value));
+        }
     }
 
     pub fn has_started_tasks(&self) -> bool {
@@ -525,6 +887,7 @@ impl NativeState {
                     arg_count: frame.arg_count,
                 }),
                 registers: frame.registers,
+                captures: frame.captures,
             })
             .collect::<Vec<_>>();
         windows.push(ExportedWindow {
@@ -533,6 +896,7 @@ impl NativeState {
             ownership: self.ownership.take(),
             caller: None,
             registers: std::mem::take(&mut self.registers),
+            captures: std::mem::take(&mut self.captures),
         });
         let mut owners = HashMap::new();
         for (frame, window) in windows.iter().enumerate() {
@@ -592,10 +956,14 @@ impl NativeState {
                 ownership: window.ownership,
                 caller,
                 slots,
+                captures: window.captures,
             });
             caller = window.caller;
         }
-        NativeContinuation { frames }
+        NativeContinuation {
+            frames,
+            return_unwind: self.return_unwind,
+        }
     }
 
     /// Admissions for the frames compiled code staged, outermost first.
@@ -707,8 +1075,14 @@ pub unsafe extern "C" fn wizzy_native_stage_call(
         return;
     };
     state.staged.push(NativeCallFrame {
+        cache_const: None,
         body: BodyId(caller_body),
         registers,
+        captures: if root {
+            std::mem::take(&mut state.captures)
+        } else {
+            Vec::new()
+        },
         call_pc,
         pc: call_pc + 1,
         dst,

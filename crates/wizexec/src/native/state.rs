@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use crate::execution::{CallOwnership, ExecutionProfile};
 use crate::interp::Panic;
-use crate::interp::value::{BLOCK_ENUM, Block, Scalar, Value as GuestValue};
+use crate::interp::value::{BLOCK_ENUM, Block, Capture, Heap, MapKey, Scalar, Value as GuestValue};
 use crate::native::SlotTag;
-use wizir::code::{BodyId, Reg};
+use wizir::code::{BodyId, Reg, Root};
 use wizir::ids::EnumId;
 
 use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};
@@ -15,7 +15,7 @@ use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
     NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
 };
 
@@ -118,6 +118,7 @@ impl Drop for NativeViews {
 pub struct NativeState {
     pub(super) root_body: BodyId,
     pub(super) body: BodyId,
+    pub(super) captures: Vec<Capture>,
     pub(super) closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
     pub(super) call_frames: Vec<NativeCallFrame>,
     pub(super) ownership: Option<CallOwnership>,
@@ -133,6 +134,7 @@ pub struct NativeState {
     pub(super) views: NativeViews,
     pub(super) free_objects: Vec<usize>,
     pub(super) pc: u32,
+    pub(super) return_unwind: Option<u32>,
     /// Direct calls compiled code may still admit in this entry.
     pub(super) call_allowance: u32,
     /// The lowest stack pointer at which compiled code makes a direct call.
@@ -166,6 +168,7 @@ impl NativeState {
         Self {
             root_body: body,
             body,
+            captures: Vec::new(),
             closure_plans,
             call_frames: Vec::new(),
             ownership: None,
@@ -184,6 +187,7 @@ impl NativeState {
             views: NativeViews::default(),
             free_objects: Vec::new(),
             pc: 0,
+            return_unwind: None,
             call_allowance: 0,
             stack_floor: usize::MAX,
             machine_base: std::ptr::null_mut(),
@@ -219,6 +223,7 @@ impl NativeState {
     pub(super) fn restart(&mut self) {
         debug_assert!(self.owns_nothing() && self.started.is_empty());
         self.body = self.root_body;
+        self.captures.clear();
         self.registers.fill(0);
         self.objects.clear();
         self.views.clear();
@@ -226,11 +231,13 @@ impl NativeState {
         self.ownership = None;
         self.summary = None;
         self.pc = 0;
+        self.return_unwind = None;
     }
 
     /// Whether a finished state holds nothing its frame must take back.
     pub fn owns_nothing(&self) -> bool {
         self.call_frames.is_empty()
+            && self.captures.is_empty()
             && self.objects.iter().all(Option::is_none)
             && !holds_block(&self.registers)
     }
@@ -244,6 +251,10 @@ impl NativeState {
         self.call_frames
             .first()
             .map_or(self.pc, |frame| frame.call_pc)
+    }
+
+    pub fn set_captures(&mut self, captures: Vec<Capture>) {
+        self.captures = captures;
     }
 
     pub fn set_pc(&mut self, pc: usize) {
@@ -275,12 +286,12 @@ impl NativeState {
         ScalarType::from_tag(self.registers[at + 1]).map(|kind| kind.decode(self.registers[at]))
     }
 
-    /// Native code reads an aggregate's block in place whatever its fields hold.
     pub fn can_own(value: &GuestValue) -> bool {
         match value {
             GuestValue::List(values) => values.is_empty() || values.flat() == Some(Scalar::Int),
             GuestValue::Map(map) => map.integers().is_some(),
             GuestValue::Struct(_) | GuestValue::Enum(_) => true,
+            GuestValue::Fixed(number) => number.kind().bits() > 64,
             _ => false,
         }
     }
@@ -303,7 +314,7 @@ impl NativeState {
     }
 
     pub fn write_borrowed(&mut self, reg: Reg, owner: Reg) -> bool {
-        if !self.owned(owner) {
+        if !self.owned(owner) || self.cell(owner).is_some() {
             return false;
         }
         let handle = self.registers[owner as usize * 2];
@@ -319,6 +330,44 @@ impl NativeState {
             _ => SLOT_BORROWED,
         };
         true
+    }
+
+    pub(super) fn cell(&self, reg: Reg) -> Option<&Heap<RefCell<GuestValue>>> {
+        match self.objects.get(self.object_handle(reg)?)?.as_ref()? {
+            NativeObject::Cell(cell) => Some(cell),
+            _ => None,
+        }
+    }
+
+    pub(super) fn place_cell(&self, root: Root) -> Option<&Heap<RefCell<GuestValue>>> {
+        match root {
+            Root::Local(reg) => self.cell(reg),
+            Root::Capture(index) => match self.captures.get(index as usize)? {
+                Capture::Cell(cell) => Some(cell),
+                Capture::Snapshot(_) => None,
+            },
+        }
+    }
+
+    pub(super) fn cell_writable(&self, reg: Reg) -> bool {
+        self.registers[reg as usize * 2 + 1] == SLOT_UNINIT || self.cell(reg).is_some()
+    }
+
+    pub(super) fn write_cell(&mut self, reg: Reg, value: GuestValue) {
+        debug_assert!(self.cell_writable(reg));
+        if let Some(cell) = self.cell(reg) {
+            *cell.borrow_mut() = value;
+        } else {
+            self.write_object(reg, NativeObject::Cell(Heap::new(RefCell::new(value))));
+        }
+    }
+
+    pub fn box_parameters(&mut self, cells: &[Reg], count: u32) {
+        for reg in cells.iter().copied().take_while(|reg| *reg < count) {
+            if let Some(value) = self.take_value(reg) {
+                self.write_cell(reg, value);
+            }
+        }
     }
 
     pub(super) fn take_owned(&mut self, reg: Reg) -> Option<GuestValue> {
@@ -467,6 +516,32 @@ impl NativeState {
         true
     }
 
+    pub(super) fn insert_guest_map(&mut self, handle: usize, key: MapKey, value: GuestValue) {
+        let object = &mut self.objects[handle];
+        if let Some(NativeObject::Guest(GuestValue::Map(map))) = object {
+            map.make_mut().insert(key, value);
+            return;
+        }
+        let Some(NativeObject::IntMap(map)) = object.take() else {
+            unreachable!("a checked native map");
+        };
+        let mut map = map.into_map();
+        map.make_mut().insert(key, value);
+        *object = Some(NativeObject::Guest(GuestValue::Map(map)));
+        let address = self.views.address(handle);
+        for [bits, tag] in self.registers.as_chunks_mut::<2>().0 {
+            if *bits == address {
+                *tag = match *tag {
+                    SLOT_INT_MAP_OBJECT | SLOT_SHARED_INT_MAP_OBJECT => SLOT_OBJECT,
+                    SLOT_INT_MAP_BORROWED | SLOT_SHARED_INT_MAP_BORROWED => SLOT_BORROWED,
+                    _ => continue,
+                };
+                *bits = handle as i64;
+            }
+        }
+        self.refresh_view(handle);
+    }
+
     pub(super) fn retag_int_list(&mut self, handle: usize) {
         let Some(object) = self.objects[handle].as_ref() else {
             return;
@@ -559,6 +634,49 @@ impl NativeState {
         };
         self.registers[at] = block.into_raw();
         selected.map(NativeOwned::from_value)
+    }
+
+    pub(super) fn can_write_field_path(
+        &mut self,
+        root: Reg,
+        fields: impl IntoIterator<Item = u32>,
+    ) -> bool {
+        self.owned(root)
+            && self.with_value(root, |value| value.has_field_path(fields)) == Some(true)
+    }
+
+    pub(super) fn copy_field_path(
+        &mut self,
+        root: Reg,
+        fields: impl IntoIterator<Item = u32>,
+    ) -> GuestValue {
+        self.with_value(root, |value| value.copy_fields(fields))
+            .flatten()
+            .expect("validated native field path")
+    }
+
+    pub(super) fn take_field_path(
+        &mut self,
+        root: Reg,
+        fields: impl IntoIterator<Item = u32>,
+    ) -> GuestValue {
+        self.replace_field_path(root, fields, GuestValue::unit())
+    }
+
+    pub(super) fn replace_field_path(
+        &mut self,
+        root: Reg,
+        fields: impl IntoIterator<Item = u32>,
+        replacement: GuestValue,
+    ) -> GuestValue {
+        let mut target = self.take_owned(root).expect("validated native field root");
+        let mut slot = &mut target;
+        for field in fields {
+            slot = slot.field_mut(field).expect("validated native field path");
+        }
+        let previous = std::mem::replace(slot, replacement);
+        self.write_value(root, target);
+        previous
     }
 
     /// The enum and variant of the block in `reg`; `None` when `reg` holds no enum block.

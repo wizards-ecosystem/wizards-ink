@@ -6,10 +6,10 @@ use wizexec::authority::Launch;
 use wizexec::execution::{CallAdmission, CallDepth, ExecutionProfile, FailureSite};
 #[cfg(not(target_family = "wasm"))]
 use wizexec::foreign::native::libraries::Refusal;
-use wizexec::interp::LoadedModule;
 use wizexec::interp::StackEntry;
 use wizexec::interp::heap::{self, FrameContext, TaskActivation, TaskContext};
 use wizexec::interp::value::{Heap, TaskKey, TaskResult, Value};
+use wizexec::interp::{ConstantCache, LoadedModule};
 use wizir::code::Program;
 use wizir::ids::{FnId, ModuleId};
 use wizir::run_world::RunWorld;
@@ -310,7 +310,7 @@ impl<'program> Vm<'program> {
             matrix_control: None,
             capability_state: wizexec::interp::builtins::CapabilityState::default(),
             root: None,
-            consts: vec![None; program.consts.len()],
+            consts: ConstantCache::new(program.consts.len()),
             literals: vec![None; program.strings.len()],
             stack: Rc::new(Vec::new()),
             frames: Vec::new(),

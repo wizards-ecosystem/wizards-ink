@@ -109,6 +109,7 @@ pub struct Lowering {
     places: List<wirm.Place>
     /// What a construct keeps between its phases, popped in the order it was pushed back.
     saved: List<Int>
+    pattern_selectors: Map<Int, Register>
     /// Per frame slot, whether nothing can write it while it is in scope, so a read may name it.
     steady: List<Bool>
     scopes: List<lower_cleanup.Scope>
@@ -176,6 +177,7 @@ pub fn lower(
         values: [],
         places: [],
         saved: [],
+        pattern_selectors: Map<Int, Register>(),
         steady: [],
         scopes: [],
         loops: [],
@@ -477,6 +479,7 @@ fn begin(
     l.values = []
     l.places = []
     l.saved = []
+    l.pattern_selectors = Map<Int, Register>()
     l.steady = t.slots.map(fn(_) { false })
     l.scopes = []
     l.loops = []

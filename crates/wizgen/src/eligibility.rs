@@ -1,12 +1,11 @@
 use wizexec::interp::builtins::runs_on_host;
-use wizexec::native::{local_builtin_writeback, local_call_writebacks};
-use wizir::builtin::Builtin;
+use wizexec::native::{builtin_writeback, local_call_writebacks};
+use wizir::builtin::{Builtin, CapOp};
 use wizir::code::Program;
 use wizir::code::{
     Body, BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, OwnershipClass, PlanKind, Proj, Reg,
     Rep, Root, local_operand, local_place, operand,
 };
-use wizir::ids::EnumId;
 
 use super::ScalarType;
 use super::dataflow::{
@@ -15,7 +14,7 @@ use super::dataflow::{
 };
 use super::emit::{native_number, native_numeric};
 use super::preparation::scalar_kind_at;
-use super::registers::{is_builtin, list_push_writeback, native_regs};
+use super::registers::{is_builtin, native_regs};
 use super::tasks::{ScalarCapture, ScalarClosurePlan};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -220,6 +219,59 @@ pub(super) fn value_refusal(
     }
 }
 
+pub(super) fn resource_plans_are_native(body: &Body, program: &Program) -> bool {
+    fn supported(program: &Program, plan: u32) -> bool {
+        let plan = &program.cleanups[plan as usize];
+        plan.retiring.is_none() && plan.vacancies.is_empty()
+    }
+
+    wizexec::native::has_native_resource_releases(program)
+        && body.unwind.iter().all(|&plan| {
+            supported(program, plan)
+                && supported(program, wizir::code::resume_plan(&program.cleanups, plan))
+        })
+}
+
+fn resource_op_is_native(
+    pc: usize,
+    body: &Body,
+    program: &Program,
+    classes: &[OwnershipClass],
+) -> bool {
+    let op = body.code[pc];
+    if body.holds_channels
+        || std::iter::once(body.result_ownership[pc])
+            .chain(
+                native_regs(op, program)
+                    .into_iter()
+                    .map(|reg| classes[reg as usize]),
+            )
+            .any(|class| class == OwnershipClass::Linear)
+    {
+        return false;
+    }
+    match op {
+        Op::Call(_, Callee::Builtin(id), _, _, 0) => {
+            is_builtin(program, id, Builtin::Cap(CapOp::OpenRead))
+        }
+        Op::Call(_, Callee::Builtin(id), _, _, _) => {
+            is_builtin(program, id, Builtin::Cap(CapOp::FileRead))
+                && builtin_writeback(program, op)
+                    .is_some_and(|entry| entry.ownership == OwnershipClass::Resource)
+        }
+        Op::Load(_, local_operand!(_, path, OperandMode::Copy | OperandMode::Move)) => {
+            (path == 0 || field_path(program, path).is_some())
+                && (body.result_ownership[pc] != OwnershipClass::Resource
+                    || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
+        }
+        Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
+        | Op::IsVariant(..)
+        | Op::Cleanup(..)
+        | Op::Return(..) => true,
+        _ => false,
+    }
+}
+
 pub(super) fn op_is_native(
     pc: usize,
     body: &Body,
@@ -227,58 +279,110 @@ pub(super) fn op_is_native(
     program: &Program,
     classes: &[OwnershipClass],
     standalone: bool,
+    resource_plans: bool,
 ) -> bool {
     let op = body.code[pc];
-    if value_refusal(pc, body, program, classes).is_some() {
+    if value_refusal(pc, body, program, classes).is_some()
+        && !(resource_plans && resource_op_is_native(pc, body, program, classes))
+    {
         return false;
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
+    if cell_place_is_native(op, body, program) || closure_is_native(op, body, program) {
+        return true;
+    }
+    if let Op::TupleWrite(root, path, _, _, class) = op {
+        return !class.is_linear()
+            && root_is_writable(body, root)
+            && selectors_are_local(&program.paths[path as usize], local);
+    }
+    if !body.cells.is_empty()
+        && op
+            .assigned_reg()
+            .into_iter()
+            .chain(native_regs(op, program))
+            .any(|reg| !local(reg))
+        && !matches!(
+            op,
+            Op::Release(_)
+                | Op::Call(
+                    _,
+                    Callee::Fn(_) | Callee::Dictionary(_) | Callee::Builtin(_),
+                    _,
+                    _,
+                    1..
+                )
+        )
+    {
+        return false;
+    }
     if plain_op_is_native(op, program) {
         return true;
     }
     match op {
+        Op::Number(..) | Op::Numeric(..) | Op::NumericUnary(..) | Op::None(..) => true,
+        Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+            local(dst) && local(src)
+        }
         Op::Cleanup(scratch, plan) => {
             local(scratch) && {
                 let plan = &program.cleanups[plan as usize];
-                plan.vacancies.is_empty() && plan.entries.iter().all(|drop| local(drop.slot))
+                plan.vacancies.is_empty()
+                    && plan.entries.iter().all(|drop| local(drop.slot))
+                    && (!plan.entries.iter().any(|drop| drop.holds_resource)
+                        || resource_plans && plan.retiring.is_none())
             }
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
-        | Op::List(dst, _, 0)
-        | Op::Str(dst, _) => local(dst),
+        | Op::ConstRef(dst, _)
+        | Op::Str(dst, _)
+        | Op::FnRef(dst, _)
+        | Op::StructCtorRef(dst, _)
+        | Op::VariantRef(dst, _, _) => local(dst),
         Op::CheckPlace(Root::Local(root), path) => {
             local(root)
-                && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
+                && program
+                    .paths
+                    .get(path as usize)
+                    .is_some_and(|parts| selectors_are_local(parts, local))
         }
         Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
             local(dst)
                 && local(src)
                 && (list_index(program, path).is_some_and(local)
-                    || (map_key(program, path).is_some_and(local)
-                        && map_read_option(body, pc, dst).is_some()))
+                    || map_key(program, path).is_some_and(local)
+                    || slice_range(program, path).is_some_and(local))
         }
-        Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
+        Op::WritePath(
+            local_place!(root, path),
+            local_operand!(value, mode @ (OperandMode::Copy | OperandMode::Move)),
+        ) => {
             local(root)
                 && local(value)
-                && (list_index(program, path).is_some_and(local)
-                    || map_key(program, path).is_some_and(local))
-        }
-        Op::Closure(dst, closure, captures) => {
-            local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
+                && (root != value || mode == OperandMode::Copy)
+                && program
+                    .paths
+                    .get(path as usize)
+                    .is_some_and(|parts| !parts.is_empty() && selectors_are_local(parts, local))
         }
         Op::Spawn(dst, src) => !standalone && local(dst) && local(src),
-        Op::IterLen(dst, src) | Op::IsVariant(dst, src, _, _) | Op::Format(dst, src, _) => {
-            local(dst) && local(src)
-        }
+        Op::IterLen(dst, src)
+        | Op::IterAdvance(dst, src)
+        | Op::IsVariant(dst, src, _, _)
+        | Op::Format(dst, src, _) => local(dst) && local(src),
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), index) => {
             local(dst) && local(src) && local(index)
         }
-        Op::VariantRef(dst, id, variant) => {
-            local(dst) && program.enum_variant_arity(id, variant) == Some(0)
+        Op::Call(dst, Callee::Value(callee), start, count, 0) => {
+            local(dst) && local(callee) && window_is_local(body, start, count)
         }
-        Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
-            local(dst) && window_is_local(body, start, count)
+        Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0)
+        | Op::List(dst, start, count)
+        | Op::Tuple(dst, start, count)
+        | Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
+        Op::MapLit(dst, start, pairs, false) => {
+            local(dst) && window_is_local(body, start, pairs * 2)
         }
         Op::Call(
             dst,
@@ -296,20 +400,23 @@ pub(super) fn op_is_native(
         }
         Op::Call(_, Callee::Builtin(_), _, _, _) => {
             builtin_call_is_native(op, body, kinds, program)
+                && (resource_plans
+                    || !builtin_writeback(program, op)
+                        .is_some_and(|entry| entry.ownership.is_linear()))
         }
-        Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
         Op::Panic(src) | Op::Return(src) => local(src),
         _ => false,
     }
 }
 
-pub(super) fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
+pub(super) fn native_capture_preloads(body: &Body, program: &Program) -> Option<Vec<(Reg, usize)>> {
     let mut loads = Vec::new();
     let mut prefix = true;
     for op in &body.code {
         match capture_copy(*op) {
             Some((dst, index)) if prefix => loads.push((dst, index as usize)),
             Some(_) => return None,
+            None if accesses_capture(*op, program) => return None,
             None => prefix = false,
         }
     }
@@ -352,6 +459,69 @@ pub(super) fn scalar_closure_plan(
     })
 }
 
+fn accesses_capture(op: Op, program: &Program) -> bool {
+    match op {
+        Op::Load(_, operand!(Root::Capture(_), _, _))
+        | Op::CheckPlace(Root::Capture(_), _)
+        | Op::Store(
+            wizir::code::Place {
+                root: Root::Capture(_),
+                ..
+            },
+            _,
+        )
+        | Op::WritePath(
+            wizir::code::Place {
+                root: Root::Capture(_),
+                ..
+            },
+            _,
+        ) => true,
+        Op::Closure(_, _, captures) => program.captures[captures as usize].iter().any(|source| {
+            matches!(
+                source,
+                CaptureSrc::Shared(Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Capture(_))
+                    | CaptureSrc::Snapshot(operand!(Root::Capture(_), _, _))
+            )
+        }),
+        _ => false,
+    }
+}
+
+fn closure_is_native(op: Op, body: &Body, program: &Program) -> bool {
+    let Op::Closure(dst, target, captures) = op else {
+        return false;
+    };
+    !body.cells.contains(&dst)
+        && !program.body(target).has_linear()
+        && program.captures[captures as usize].iter().all(|source| match *source {
+            CaptureSrc::Shared(root)
+            | CaptureSrc::Boxed(root)
+            | CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy | OperandMode::Move)) => {
+                root_is_copyable(body, root)
+            }
+            CaptureSrc::Snapshot(_) => false,
+        })
+}
+
+fn root_is_writable(body: &Body, root: Root) -> bool {
+    root_is_copyable(body, root)
+        && match root {
+            Root::Local(_) => true,
+            Root::Capture(index) => {
+                body.captures[index as usize].storage == wizir::code::CaptureStorage::Cell
+            }
+        }
+}
+
+fn root_is_copyable(body: &Body, root: Root) -> bool {
+    match root {
+        Root::Local(_) => true,
+        Root::Capture(index) => !body.captures[index as usize].ownership.is_linear(),
+    }
+}
+
 pub(super) fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {
     let fields = program.paths.get(path as usize)?;
     (!fields.is_empty() && fields.iter().all(|field| matches!(field, Proj::Field(_))))
@@ -360,6 +530,74 @@ pub(super) fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {
 
 pub(super) fn path_is_empty(program: &Program, path: u32) -> bool {
     program.paths.get(path as usize).is_some_and(Vec::is_empty)
+}
+
+pub(super) fn indexed_path(program: &Program, path: u32) -> Option<&[Proj]> {
+    let parts = program.paths.get(path as usize)?;
+    (parts.iter().any(|part| matches!(part, Proj::Index(_)))
+        && parts
+            .iter()
+            .all(|part| matches!(part, Proj::Field(_) | Proj::Index(_))))
+    .then_some(parts)
+}
+
+pub(super) fn cell_place_is_native(op: Op, body: &Body, program: &Program) -> bool {
+    let cell = |reg: Reg| body.cells.contains(&reg);
+    let path_ok = |path: u32| {
+        program
+            .paths
+            .get(path as usize)
+            .is_some_and(|parts| selectors_are_local(parts, |reg| !cell(reg)))
+    };
+    let is_hosted_root = |root: Root| match root {
+        Root::Local(reg) => cell(reg),
+        Root::Capture(_) => root_is_copyable(body, root),
+    };
+    match op {
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+        | Op::Store(
+            local_place!(dst),
+            local_operand!(src, OperandMode::Copy | OperandMode::Move),
+        ) => cell(dst) || cell(src),
+        Op::Store(
+            wizir::code::Place {
+                root: root @ Root::Capture(_),
+                path: 0,
+            },
+            local_operand!(_, OperandMode::Copy | OperandMode::Move),
+        )
+        | Op::Load(
+            _,
+            operand!(root @ Root::Capture(_), 0, OperandMode::Move | OperandMode::Borrow),
+        ) => root_is_copyable(body, root),
+        Op::Load(dst, operand!(root, path, OperandMode::Copy)) => {
+            root_is_copyable(body, root) && (is_hosted_root(root) || cell(dst)) && path_ok(path)
+        }
+        Op::CheckPlace(root, path) => is_hosted_root(root) && path_ok(path),
+        Op::WritePath(
+            wizir::code::Place { root, path },
+            local_operand!(src, mode @ (OperandMode::Copy | OperandMode::Move)),
+        ) => {
+            is_hosted_root(root)
+                && (root != Root::Local(src) || mode == OperandMode::Copy)
+                && path_ok(path)
+        }
+        _ => false,
+    }
+}
+
+fn selectors_are_local(parts: &[Proj], local: impl Fn(Reg) -> bool) -> bool {
+    parts.iter().all(|part| match *part {
+        Proj::Field(_) => true,
+        Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => local(reg),
+    })
+}
+
+pub(super) fn projected_move(program: &Program, path: u32) -> bool {
+    program
+        .paths
+        .get(path as usize)
+        .is_some_and(|parts| parts.iter().any(|part| !matches!(part, Proj::Field(_))))
 }
 
 pub(super) fn list_index(program: &Program, path: u32) -> Option<Reg> {
@@ -376,15 +614,11 @@ pub(super) fn map_key(program: &Program, path: u32) -> Option<Reg> {
     }
 }
 
-pub(super) fn map_read_option(body: &Body, pc: usize, result: Reg) -> Option<EnumId> {
-    for op in body.code.iter().skip(pc + 1) {
-        match *op {
-            Op::Release(reg) if reg != result => {}
-            Op::IsVariant(_, src, id, _) if src == result => return Some(id),
-            _ => return None,
-        }
+pub(super) fn slice_range(program: &Program, path: u32) -> Option<Reg> {
+    match program.paths.get(path as usize)?.as_slice() {
+        [Proj::Slice(reg)] => Some(*reg),
+        _ => None,
     }
-    None
 }
 
 pub(super) fn call_retains_linear_cleanup(
@@ -625,6 +859,19 @@ fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarType>], program: &P
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Load(_, local_operand!(src, _)) => local(src),
+        Op::Load(dst, local_operand!(src, path, OperandMode::Copy))
+            if indexed_path(program, path).is_some() =>
+        {
+            local(dst)
+                && local(src)
+                && indexed_path(program, path)
+                    .is_some_and(|parts| selectors_are_local(parts, local))
+        }
+        Op::Load(dst, local_operand!(src, path, OperandMode::Move))
+            if projected_move(program, path) =>
+        {
+            local(dst) && local(src) && selectors_are_local(&program.paths[path as usize], local)
+        }
         Op::Load(dst, local_operand!(src, path, _)) if list_index(program, path).is_some() => {
             local(dst)
                 && local(src)
@@ -633,9 +880,6 @@ fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarType>], program: &P
         }
         Op::Load(dst, local_operand!(src, path, _)) => {
             local(dst) && local(src) && field_path(program, path).is_some() && dst != src
-        }
-        Op::Load(dst, _) if capture_copy(op).is_some() => {
-            kinds[dst as usize].is_some() && native_capture_preloads(body).is_some()
         }
         _ => false,
     }
@@ -655,13 +899,6 @@ fn builtin_call_is_native(
 ) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
-        Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if is_builtin(program, id, Builtin::ListPush) =>
-        {
-            local(dst)
-                && start.checked_add(1).is_some_and(local)
-                && list_push_writeback(program, writebacks).is_some_and(local)
-        }
         Op::Call(dst, Callee::Builtin(id), _, 0, 0) if is_builtin(program, id, Builtin::MapNew) => {
             local(dst)
         }
@@ -676,10 +913,14 @@ fn builtin_call_is_native(
         {
             local(dst) && local(start)
         }
-        Op::Call(dst, Callee::Builtin(_), start, 1, 1..) => {
+        Op::Call(dst, Callee::Builtin(_), start, count, 1..) => {
             local(dst)
-                && local(start)
-                && local_builtin_writeback(program, op).is_some_and(|entry| local(entry.root))
+                && window_is_local(body, start, count)
+                && builtin_writeback(program, op).is_some_and(|entry| {
+                    let place = entry.source.place;
+                    root_is_writable(body, place.root)
+                        && selectors_are_local(&program.paths[place.path as usize], local)
+                })
         }
         Op::Call(dst, Callee::Builtin(id), start, count, 0) => {
             local(dst)

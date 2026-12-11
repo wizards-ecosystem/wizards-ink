@@ -16,11 +16,13 @@ use wizexec::execution::{
 use wizexec::interp::builtins::{CapabilityState, Host};
 use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
 use wizexec::interp::value::{Value, load_literal};
-use wizexec::interp::{Panic, RunOutcome, StackEntry};
-use wizexec::native::{CompiledProgram, NativeChunk, NativeHost, NativeState, facts};
+use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
+use wizexec::native::hosted::release_resources;
+use wizexec::native::{CompiledProgram, NativeChunk, NativeHost, NativeSlot, NativeState, facts};
 use wizexec::runtime::host::{HostSignal, signals};
 use wizexec::runtime::{ProductionDriver, RuntimeDriver, fresh_seed};
-use wizir::code::{BodyId, Program, Reg};
+use wizir::code::resume_plan;
+use wizir::code::{BodyId, Op, Program, Reg};
 use wizir::ids::{MainEntry, ModuleId};
 use wizir::run_world::RunWorld;
 use wizir::span::Span;
@@ -182,6 +184,7 @@ fn run_main(
         capability_state: CapabilityState::default(),
         root: root_value(program.world.caps, &record.launch),
         literals: vec![None; program.strings.len()],
+        constants: ConstantCache::new(program.consts.len()),
         depth: CallDepth::new(record.profile),
     };
     let admission = match root.depth.enter(CallAdmission::Guest) {
@@ -200,6 +203,8 @@ fn run_main(
             NEEDS_VM.to_string(),
         )));
     };
+    let body = program.body(body);
+    state.box_parameters(&body.cells, body.param_count());
     loop {
         let (chunk, _) = native.run_chunk(&mut state, &mut root, TaskKey::ROOT, FUEL)?;
         match chunk {
@@ -227,35 +232,29 @@ fn run_main(
                             failure
                         }
                     };
-                    return Ok(Err(failure));
+                    return Ok(Err(root.finish_panic(state, failure)));
                 }
             }
             NativeChunk::Trapped(trap) => {
-                root.unwound(state);
                 let info = program.body(trap.body);
                 let span = *info
                     .spans
                     .get(trap.pc as usize)
                     .ok_or("a trap at an instruction its body lacks")?;
-                return Ok(Err(root.panic(
-                    info.module,
-                    span,
-                    trap.kind.message().to_string(),
-                )));
+                let panic = root.panic(info.module, span, trap.kind.message().to_string());
+                return Ok(Err(root.finish_panic(state, panic)));
             }
-            NativeChunk::Raised(mut panic) => {
-                root.unwound(state);
-                panic.stack.clone_from(&root.stack);
-                return Ok(Err(panic));
+            NativeChunk::Raised(panic) => {
+                return Ok(Err(root.finish_panic(state, panic)));
             }
             NativeChunk::ResourceLimit(cause) => {
                 let (body, _) = state.current();
-                root.unwound(state);
+                root.unwound(state, None);
                 return Ok(Err(root.resource_limit(body, cause)));
             }
             NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. } => {
                 let (module, span) = root.current(&state);
-                root.unwound(state);
+                root.unwound(state, None);
                 return Ok(Err(root.panic(module, span, NEEDS_VM.to_string())));
             }
         }
@@ -283,6 +282,7 @@ struct Machine<'run> {
     capability_state: CapabilityState,
     root: Value,
     literals: Vec<Option<Value>>,
+    constants: ConstantCache,
     depth: CallDepth,
 }
 
@@ -320,6 +320,10 @@ impl NativeHost for Machine<'_> {
         )
     }
 
+    fn constants(&mut self) -> &mut ConstantCache {
+        &mut self.constants
+    }
+
     fn depth(&mut self) -> &mut CallDepth {
         &mut self.depth
     }
@@ -344,11 +348,25 @@ impl Machine<'_> {
         )
     }
 
+    fn finish_panic(&mut self, state: NativeState, mut panic: Box<Panic>) -> Box<Panic> {
+        self.unwound(state, Some(&panic));
+        panic.stack.clone_from(&self.stack);
+        panic
+    }
+
     /// Adds a frame for each call compiled code had entered when it stopped, named by its callee at its call site.
-    fn unwound(&mut self, state: NativeState) {
-        for frame in state.into_continuation().frames {
+    fn unwound(&mut self, state: NativeState, panic: Option<&Panic>) {
+        let continuation = state.into_continuation();
+        let mut frames = continuation.frames;
+        for frame in &frames {
             if let Some(caller) = frame.caller {
                 let site = self.program.body(caller.body);
+                if let Some(Op::ConstRef(_, id)) = site.code.get(caller.call_pc as usize) {
+                    if let Some(panic) = panic {
+                        self.constants.remember_panic(*id, panic);
+                    }
+                    continue;
+                }
                 self.stack.push(StackEntry {
                     name: self.program.body(frame.body).name.as_str().into(),
                     module: site.module,
@@ -359,6 +377,29 @@ impl Machine<'_> {
                         .unwrap_or(site.span),
                 });
             }
+        }
+        let mut caller = None;
+        let mut return_unwind = continuation.return_unwind;
+        let program = self.program;
+        while let Some(mut frame) = frames.pop() {
+            let body = program.body(frame.body);
+            let suspended = caller.take();
+            let pc = suspended.unwrap_or(frame.pc) as usize;
+            let mut plan = body.unwind.get(pc).copied().unwrap_or(0);
+            if suspended.is_some() {
+                plan = resume_plan(&program.cleanups, plan);
+            }
+            let plan = &program.cleanups[return_unwind.take().unwrap_or(plan) as usize];
+            let span = body.spans.get(pc).copied().unwrap_or(body.span);
+            for entry in &plan.entries {
+                if entry.holds_resource
+                    && let NativeSlot::Owned(value) =
+                        std::mem::replace(&mut frame.slots[entry.slot as usize], NativeSlot::Uninit)
+                {
+                    release_resources(self, value.into_value(), &entry.moved, body.module, span);
+                }
+            }
+            caller = frame.caller.map(|site| site.call_pc);
         }
     }
 

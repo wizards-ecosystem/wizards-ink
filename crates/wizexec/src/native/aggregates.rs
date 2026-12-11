@@ -1,4 +1,4 @@
-use crate::interp::value::{BLOCK_ENUM, BLOCK_STRUCT, Heap, WzMap};
+use crate::interp::value::{BLOCK_ENUM, BLOCK_STRUCT, BLOCK_TUPLE, Heap, WzMap};
 use wizir::ids::{EnumId, StructId};
 
 use super::objects::NativeObject;
@@ -83,6 +83,7 @@ impl NativeIntMap {
 pub enum Shape {
     Struct(StructId),
     Enum(EnumId, u32),
+    Tuple,
 }
 
 impl Shape {
@@ -90,6 +91,7 @@ impl Shape {
         match self {
             Self::Struct(id) => (BLOCK_STRUCT, id.0, 0),
             Self::Enum(id, variant) => (BLOCK_ENUM, id.0, variant),
+            Self::Tuple => (BLOCK_TUPLE, 0, 0),
         }
     }
 }
@@ -111,6 +113,7 @@ impl NativeObject {
             | Self::IntMap(_)
             | Self::Guest(_)
             | Self::Block(_)
+            | Self::Cell(_)
             | Self::ScalarClosure(_)
             | Self::ScalarTask(_)
             | Self::TaskList(_) => {}

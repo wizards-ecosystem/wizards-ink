@@ -1,5 +1,6 @@
 use wizexec::interp::value::{
-    Capture, MapKey, Value, ValueProjection, WzBytes, WzList, range_slice_bounds, slice_sequence,
+    Capture, MapKey, PlaceStep, SliceRequest, Value, ValueProjection, WzBytes, range_slice_bounds,
+    slice_sequence,
 };
 use wizir::code::{Place, Proj, Reg, Root};
 
@@ -102,33 +103,21 @@ impl Vm<'_> {
         };
         let Site { module, span } = site;
         match (proj, value) {
-            (Proj::Field(index), Value::Struct(fields)) => {
-                self.project_ref(&fields[*index as usize], rest, base, site, as_place)
+            (Proj::Field(index), Value::Struct(_) | Value::Tuple(_) | Value::Enum(_)) => {
+                let field = value.field(*index).expect("a checked field");
+                self.project_ref(field, rest, base, site, as_place)
             }
-            (Proj::Field(index), Value::Tuple(items)) => {
-                self.project_ref(&items[*index as usize], rest, base, site, as_place)
-            }
-            (Proj::Field(index), Value::Enum(payload)) => {
-                self.project_ref(&payload[*index as usize], rest, base, site, as_place)
-            }
-            (Proj::Index(reg), Value::List(items)) => {
-                let at = self.read_int(base, *reg);
-                match usize::try_from(at)
-                    .ok()
-                    .filter(|index| *index < items.len())
-                {
-                    Some(index) => {
-                        let item = items.get(index).expect("a checked index");
-                        self.project_ref(&item, rest, base, site, as_place)
-                    }
-                    None => Err(self.raise_boxed(
-                        module,
-                        span,
-                        format!("index {at} is out of bounds (length {})", items.len()),
-                    )),
+            (Proj::Index(reg), Value::List(_) | Value::Bytes(_)) => {
+                let item = value
+                    .index_at(self.read_int(base, *reg))
+                    .expect("a checked index base")
+                    .map_err(|message| self.raise_boxed(module, span, message))?;
+                if rest.is_empty() || matches!(value, Value::Bytes(_)) {
+                    Ok(item.into_owned())
+                } else {
+                    self.project_ref(&item, rest, base, site, as_place)
                 }
             }
-            (Proj::Index(reg), Value::Bytes(bytes)) => self.read_byte(bytes, *reg, base, site),
             (Proj::Key(reg), Value::Map(map)) => {
                 let key = self.read_reg(base, *reg);
                 let key = MapKey::of(&key).expect("the checker proved this key hashes");
@@ -247,13 +236,13 @@ impl Vm<'_> {
             self.write_root(root, new);
             return Ok(());
         }
+        let projs = self.place_steps(&self.program.paths[path as usize], base);
         let mut target = self.take_root(frame, root);
-        let projs = self.program.paths[path as usize].clone();
         let mut new = Some(new);
-        let done = self.write_projected(&mut target, &projs, &mut new, base, site);
+        let done = target.write_place(&projs, &mut new);
         self.write_root(root, target);
-        done.map_err(|panic| WriteFailure {
-            panic,
+        done.map_err(|error| WriteFailure {
+            panic: self.raise_boxed(site.module, site.span, error.to_string()),
             value: new.expect("a failed place write has not consumed its value"),
         })
     }
@@ -272,88 +261,34 @@ impl Vm<'_> {
         previous
     }
 
-    /// Moves the value at a path out of `target`, leaving a hole; each hop is uniquified exactly
-    /// once.
+    fn place_steps(&self, projs: &[Proj], base: usize) -> Vec<PlaceStep> {
+        projs
+            .iter()
+            .map(|projection| match *projection {
+                Proj::Field(field) => PlaceStep::Field(field),
+                Proj::Index(reg) => PlaceStep::Index(self.read_int(base, reg)),
+                Proj::Key(reg) => PlaceStep::Key(
+                    MapKey::of(&self.read_reg(base, reg))
+                        .expect("the checker proved this key hashes"),
+                ),
+                Proj::Slice(reg) => PlaceStep::Slice(
+                    SliceRequest::from_value(&self.read_reg(base, reg), self.program.world.range)
+                        .expect("a checked range"),
+                ),
+            })
+            .collect()
+    }
+
     pub(super) fn take_projected(
-        &mut self,
+        &self,
         target: &mut Value,
         projs: &[Proj],
         base: usize,
         site: Site,
     ) -> Trap<Value> {
-        let Site { module, span } = site;
-        let Some((first, rest)) = projs.split_first() else {
-            return Ok(std::mem::replace(target, Value::unit()));
-        };
-        match (first, target) {
-            (
-                Proj::Field(index),
-                Value::Struct(fields) | Value::Tuple(fields) | Value::Enum(fields),
-            ) => {
-                let fields = fields.make_mut();
-                self.take_projected(&mut fields[*index as usize], rest, base, site)
-            }
-            (Proj::Index(reg), Value::List(items)) => {
-                let at = self.read_int(base, *reg);
-                let len = items.len();
-                match usize::try_from(at).ok().filter(|index| *index < len) {
-                    Some(index) if items.flat().is_some() => {
-                        debug_assert!(rest.is_empty(), "a scalar element ends its path");
-                        Ok(items.take(index))
-                    }
-                    Some(index) => {
-                        let item = items.get_mut(index).expect("a general element");
-                        self.take_projected(item, rest, base, site)
-                    }
-                    None => Err(self.raise_boxed(
-                        module,
-                        span,
-                        format!("index {at} is out of bounds (length {len})"),
-                    )),
-                }
-            }
-            (Proj::Key(reg), Value::Map(map)) => {
-                let key = self.read_reg(base, *reg);
-                let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                let map = map.make_mut();
-                match map.get_mut(&key) {
-                    Some(slot) => {
-                        if rest.is_empty() {
-                            return Ok(std::mem::replace(slot, Value::unit()));
-                        }
-                        let mut inner = std::mem::replace(slot, Value::unit());
-                        let taken = self.take_projected(&mut inner, rest, base, site);
-                        if let Some(slot) = map.get_mut(&key) {
-                            *slot = inner;
-                        }
-                        taken
-                    }
-                    None => {
-                        Err(self.raise_boxed(module, span, "no value for this key".to_string()))
-                    }
-                }
-            }
-            (Proj::Index(_) | Proj::Slice(_), bytes @ Value::Bytes(_)) => {
-                self.project_ref(bytes, projs, base, site, true)
-            }
-            // A slice is a value window; writeback replaces the selected range.
-            (Proj::Slice(range), Value::List(items)) => {
-                let len = items.len();
-                let (start, end) = self.slice_bounds(base, *range, len, site)?;
-                let selected = (start..end).map(|at| items.take(at)).collect();
-                if rest.is_empty() {
-                    return Ok(Value::List(WzList::new(selected)));
-                }
-                let mut inner = Value::List(WzList::new(selected));
-                let taken = self.take_projected(&mut inner, rest, base, site);
-                let Value::List(segment) = inner else {
-                    unreachable!("a slice window stays a list")
-                };
-                items.replace_range(start..end, segment);
-                taken
-            }
-            (proj, value) => unreachable!("{proj:?} through {value:?} survived checking"),
-        }
+        target
+            .take_place(&self.place_steps(projs, base))
+            .map_err(|error| self.raise_boxed(site.module, site.span, error.to_string()))
     }
 
     pub(super) fn retire_vacancy(&mut self, place: Place, site: Site) -> Trap<()> {
@@ -442,93 +377,6 @@ impl Vm<'_> {
         }
     }
 
-    fn write_projected(
-        &mut self,
-        target: &mut Value,
-        projs: &[Proj],
-        new: &mut Option<Value>,
-        base: usize,
-        site: Site,
-    ) -> Trap<()> {
-        let Site { module, span } = site;
-        let Some((first, rest)) = projs.split_first() else {
-            *target = new.take().expect("a write has a value");
-            return Ok(());
-        };
-        match (first, target) {
-            (
-                Proj::Field(index),
-                Value::Struct(fields) | Value::Tuple(fields) | Value::Enum(fields),
-            ) => {
-                let fields = fields.make_mut();
-                self.write_projected(&mut fields[*index as usize], rest, new, base, site)
-            }
-            (Proj::Index(reg), Value::List(items)) => {
-                let at = self.read_int(base, *reg);
-                let len = items.len();
-                match usize::try_from(at).ok().filter(|index| *index < len) {
-                    Some(index) if items.flat().is_some() => {
-                        debug_assert!(rest.is_empty(), "a scalar element ends its path");
-                        items.set(index, new.take().expect("a write has a value"));
-                        Ok(())
-                    }
-                    Some(index) => {
-                        let item = items.get_mut(index).expect("a general element");
-                        self.write_projected(item, rest, new, base, site)
-                    }
-                    None => Err(self.raise_boxed(
-                        module,
-                        span,
-                        format!("index {at} is out of bounds (length {len})"),
-                    )),
-                }
-            }
-            (Proj::Key(reg), Value::Map(map)) => {
-                let key = self.read_reg(base, *reg);
-                let key = MapKey::of(&key).expect("the checker proved this key hashes");
-                let map = map.make_mut();
-                if rest.is_empty() {
-                    let _ = map.insert(key, new.take().expect("a write has a value"));
-                    return Ok(());
-                }
-                match map.get(&key) {
-                    Some(existing) => {
-                        let mut inner = existing.clone();
-                        self.write_projected(&mut inner, rest, new, base, site)?;
-                        let _ = map.insert(key, inner);
-                        Ok(())
-                    }
-                    None => {
-                        Err(self.raise_boxed(module, span, "no value for this key".to_string()))
-                    }
-                }
-            }
-            (Proj::Index(_) | Proj::Slice(_), Value::Bytes(bytes)) => {
-                let len = bytes.len();
-                self.write_bytes(bytes, (0, len), projs, new, base, site)
-            }
-            (Proj::Slice(range), Value::List(items)) => {
-                let len = items.len();
-                let (start, end) = self.slice_bounds(base, *range, len, site)?;
-                if rest.is_empty() {
-                    let Value::List(segment) = new.take().expect("a write has a value") else {
-                        unreachable!("slice assignment type survived checking")
-                    };
-                    items.replace_range(start..end, segment);
-                    return Ok(());
-                }
-                let mut inner = Value::List(items.slice(start, end));
-                self.write_projected(&mut inner, rest, new, base, site)?;
-                let Value::List(segment) = inner else {
-                    unreachable!("a slice window stays a list")
-                };
-                items.replace_range(start..end, segment);
-                Ok(())
-            }
-            (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
-        }
-    }
-
     fn swap_tuple_path(target: &mut Value, path: &[Proj], value: Value) -> Value {
         let Some((first, rest)) = path.split_first() else {
             return std::mem::replace(target, value);
@@ -577,47 +425,6 @@ impl Vm<'_> {
             Ok(())
         } else {
             Err(invalid())
-        }
-    }
-
-    /// Writes `new` through the rest of a path into the visible `window` of `bytes`.
-    fn write_bytes(
-        &self,
-        bytes: &mut WzBytes,
-        window: (usize, usize),
-        projs: &[Proj],
-        new: &mut Option<Value>,
-        base: usize,
-        site: Site,
-    ) -> Trap<()> {
-        let (start, end) = window;
-        match projs {
-            [] => {
-                let Some(Value::Bytes(segment)) = new.take() else {
-                    unreachable!("slice assignment type survived checking")
-                };
-                bytes.replace_range(start..end, segment.as_slice());
-                Ok(())
-            }
-            [Proj::Index(reg)] => {
-                let at = self.read_int(base, *reg);
-                let len = end - start;
-                let Some(index) = usize::try_from(at).ok().filter(|index| *index < len) else {
-                    return Err(self.raise_boxed(
-                        site.module,
-                        site.span,
-                        format!("index {at} is out of bounds (length {len})"),
-                    ));
-                };
-                let byte = new.take().expect("a write has a value").as_byte();
-                bytes.as_mut_slice()[start + index] = byte;
-                Ok(())
-            }
-            [Proj::Slice(range), rest @ ..] => {
-                let (lower, upper) = self.slice_bounds(base, *range, end - start, site)?;
-                self.write_bytes(bytes, (start + lower, start + upper), rest, new, base, site)
-            }
-            _ => unreachable!("a byte has no place below it"),
         }
     }
 }

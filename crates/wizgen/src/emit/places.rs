@@ -1,25 +1,30 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, types};
 
-use crate::eligibility::{field_path, list_index, map_key, map_read_option, path_is_empty};
+use crate::eligibility::{
+    cell_place_is_native, field_path, indexed_path, list_index, map_key, path_is_empty,
+    projected_move, slice_range,
+};
+use crate::registers::native_regs;
 use crate::{
     SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED,
     SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
 };
-use wizir::code::{Mode as OperandMode, Op, Proj, Reg, Root, local_operand, local_place, operand};
+use wizir::code::{Mode as OperandMode, Op, Proj, Reg, Root, local_operand, local_place};
 
 use super::blocks::{
     direct_scalar_kind_at, emit_block_field_load, emit_block_retain, emit_field_path_helper,
-    emit_is_block, emit_release_held,
+    emit_is_block, emit_release_held, field_path_args,
 };
 use super::collections::{
     emit_borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read,
     emit_int_list_write, emit_int_map_write, emit_tags_equal,
 };
 use super::{
-    EmitContext, Targets, emit_state_helper_call, fallback_if, lost_scalar_eligibility, store_reg,
+    EmitContext, Targets, emit_helper_call, emit_raising_helper_call, emit_state_helper_call,
+    fallback_if, lost_scalar_eligibility, store_reg,
 };
 
 pub(super) fn emit_place_op(
@@ -30,16 +35,49 @@ pub(super) fn emit_place_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let program = context.program;
+    if cell_place_is_native(op, context.body, program) {
+        emit_raising_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            context.helpers.cell_place,
+            &[pc as i64],
+        );
+        return targets.next(builder, pc);
+    }
     if let Some((dst, src, take)) = register_copy(op) {
         copy_reg(builder, context, pc, dst, src, take);
         return targets.next(builder, pc);
     }
     match op {
-        Op::Load(_, operand!(Root::Capture(_), 0, OperandMode::Copy)) => {}
         Op::Load(dst, local_operand!(src, OperandMode::Borrow)) => {
             emit_borrow_load(builder, context, pc, dst, src);
         }
         Op::CheckPlace(Root::Local(_), path) if path_is_empty(program, path) => {}
+        Op::CheckPlace(Root::Local(root), path) if field_path(program, path).is_some() => {
+            let [fields, count] = field_path_args(builder, context, path);
+            let args = [
+                context.state,
+                builder.ins().iconst(types::I32, i64::from(root)),
+                fields,
+                count,
+            ];
+            emit_helper_call(
+                builder,
+                context.regs,
+                &[root],
+                context.helpers.check_fields,
+                &args,
+                context.exit,
+                pc,
+            );
+        }
+        Op::CheckPlace(Root::Local(_), path)
+            if context.standalone || list_index(program, path).is_none() =>
+        {
+            emit_indexed_place(builder, context, op, pc);
+        }
         Op::CheckPlace(Root::Local(root), path) => {
             let index = list_index(program, path)
                 .ok_or_else(|| format!("instruction {pc} lost list-place eligibility"))?;
@@ -50,14 +88,56 @@ pub(super) fn emit_place_op(
             let covered = if context.fused_list_reads[pc] { 2 } else { 1 };
             return targets.continue_at(builder, pc, pc + covered);
         }
+        Op::WritePath(
+            local_place!(root, path),
+            local_operand!(value, mode @ (OperandMode::Copy | OperandMode::Move)),
+        ) if field_path(program, path).is_some() => {
+            let [fields, count] = field_path_args(builder, context, path);
+            let args = [
+                context.state,
+                builder.ins().iconst(types::I32, i64::from(root)),
+                builder.ins().iconst(types::I32, i64::from(value)),
+                fields,
+                count,
+                builder
+                    .ins()
+                    .iconst(types::I32, i64::from(mode == OperandMode::Move)),
+            ];
+            emit_helper_call(
+                builder,
+                context.regs,
+                &[root, value],
+                context.helpers.write_fields,
+                &args,
+                context.exit,
+                pc,
+            );
+        }
         Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
             if let Some(index) = list_index(program, path) {
                 emit_int_list_write(builder, context, pc, root, index, value);
-            } else {
-                let key = map_key(program, path)
-                    .ok_or_else(|| format!("instruction {pc} lost map-write eligibility"))?;
+            } else if let Some(key) = map_key(program, path) {
                 emit_int_map_write(builder, context, pc, root, key, value);
+            } else {
+                emit_place_write(builder, context, op, pc);
             }
+        }
+        Op::WritePath(..) | Op::TupleWrite(..) => emit_place_write(builder, context, op, pc),
+        Op::Load(dst, local_operand!(_, path, OperandMode::Copy))
+            if indexed_path(program, path).is_some()
+                && (context.standalone
+                    || list_index(program, path).is_none()
+                    || context.kinds[dst as usize] != Some(ScalarType::Int)) =>
+        {
+            emit_indexed_place(builder, context, op, pc);
+        }
+        Op::Load(dst, local_operand!(_, path, OperandMode::Move))
+            if projected_move(program, path)
+                && (context.standalone
+                    || list_index(program, path).is_none()
+                    || context.kinds[dst as usize] != Some(ScalarType::Int)) =>
+        {
+            emit_indexed_place(builder, context, op, pc);
         }
         Op::Load(
             dst,
@@ -202,10 +282,20 @@ fn emit_read_path(
         emit_int_list_read(builder, context, pc, dst, src, index);
         return Ok(());
     }
+    if let Some(range) = slice_range(program, path) {
+        emit_raising_helper_call(
+            builder,
+            context,
+            pc,
+            &[dst, src, range],
+            context.helpers.slice,
+            &[i64::from(dst), i64::from(src), i64::from(range), pc as i64],
+        );
+        return Ok(());
+    }
     let key = map_key(program, path)
         .ok_or_else(|| format!("instruction {pc} lost map-read eligibility"))?;
-    let option = map_read_option(context.body, pc, dst)
-        .ok_or_else(|| format!("instruction {pc} lost its option result"))?;
+    let option = program.world.option;
     emit_state_helper_call(
         builder,
         context,
@@ -220,6 +310,38 @@ fn emit_read_path(
         ],
     );
     Ok(())
+}
+
+fn emit_indexed_place(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    op: Op,
+    pc: usize,
+) {
+    emit_raising_helper_call(
+        builder,
+        context,
+        pc,
+        &native_regs(op, context.program),
+        context.helpers.indexed_place,
+        &[pc as i64],
+    );
+}
+
+fn emit_place_write(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    op: Op,
+    pc: usize,
+) {
+    emit_raising_helper_call(
+        builder,
+        context,
+        pc,
+        &native_regs(op, context.program),
+        context.helpers.write_place,
+        &[pc as i64],
+    );
 }
 
 fn emit_list_element_load(

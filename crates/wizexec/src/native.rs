@@ -23,14 +23,17 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use wizir::builtin::Builtin;
-use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType, Writeback};
+use wizir::builtin::{Builtin, CapOp};
+use wizir::code::{
+    Body, BodyId, Callee, Mode, Op, OwnershipClass, Program, Reg, Root, ScalarType, Writeback,
+};
+use wizir::ids::Close;
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
-use crate::interp::Panic;
 use crate::interp::builtins::Host;
 use crate::interp::value::Value as GuestValue;
+use crate::interp::{ConstantCache, Panic};
 
 use tasks::ScalarClosurePlan;
 
@@ -142,6 +145,8 @@ pub const STATUS_HANDOFF: u32 = 6;
 pub const STATUS_GUARD_FAILED: u32 = 7;
 /// Control reached the instruction after a diverging one, which only a wrong lowering can do.
 pub const STATUS_UNREACHABLE: u32 = 8;
+pub const STATUS_CONST_REF: u32 = 9;
+pub const STATUS_VALUE_CALL: u32 = 10;
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -151,6 +156,7 @@ pub trait NativeHost: Host {
     fn program(&self) -> &Program;
     /// The literal at `index` of the program's string pool, made once and shared after.
     fn literal(&mut self, index: u32) -> GuestValue;
+    fn constants(&mut self) -> &mut ConstantCache;
     fn depth(&mut self) -> &mut CallDepth;
 }
 
@@ -342,11 +348,58 @@ struct CompiledBody {
     writebacks: HashMap<u32, Vec<LocalWriteback>>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct LocalWriteback {
     pub param: Reg,
-    pub root: Reg,
+    pub root: Root,
+    fields: Option<Vec<u32>>,
+    path: u32,
+    span: wizir::span::Span,
+    return_plan: u32,
+    cell: bool,
     mode: Mode,
+}
+
+impl LocalWriteback {
+    pub fn register(&self) -> Option<Reg> {
+        match self.root {
+            Root::Local(reg) => Some(reg),
+            Root::Capture(_) => None,
+        }
+    }
+
+    pub fn whole_register(&self) -> Option<Reg> {
+        if self.cell || !self.fields.as_ref().is_some_and(Vec::is_empty) {
+            return None;
+        }
+        self.register()
+    }
+
+    pub fn selectors<'program>(
+        &self,
+        program: &'program Program,
+    ) -> impl Iterator<Item = Reg> + 'program {
+        program.paths[self.path as usize]
+            .iter()
+            .filter_map(|projection| match *projection {
+                wizir::code::Proj::Field(_) => None,
+                wizir::code::Proj::Index(reg)
+                | wizir::code::Proj::Key(reg)
+                | wizir::code::Proj::Slice(reg) => Some(reg),
+            })
+    }
+
+    fn fields(&self) -> &[u32] {
+        self.fields.as_deref().expect("a static writeback path")
+    }
+
+    fn steps(&self) -> Vec<crate::interp::value::PlaceStep> {
+        self.fields()
+            .iter()
+            .copied()
+            .map(crate::interp::value::PlaceStep::Field)
+            .collect()
+    }
 }
 
 pub fn local_call_writebacks(
@@ -357,15 +410,19 @@ pub fn local_call_writebacks(
     let Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, id) = op else {
         return None;
     };
-    let target = program.body(program.callee_body(callee)?);
+    program.callee_body(callee)?;
     let window = start..start.checked_add(count)?;
     let mut locals: Vec<LocalWriteback> = Vec::new();
     for entry in &program.writebacks[id as usize] {
-        let local = local_writeback(program, &window, entry)?;
-        if body.cells.contains(&local.root)
-            || target.cells.contains(&local.param)
-            || locals.iter().any(|earlier| earlier.root == local.root)
-        {
+        let local = local_writeback(program, body, &window, entry)?;
+        if locals.iter().any(|earlier| {
+            if earlier.root != local.root {
+                return false;
+            }
+            let earlier = &program.paths[earlier.path as usize];
+            let current = &program.paths[local.path as usize];
+            earlier.starts_with(current) || current.starts_with(earlier)
+        }) {
             return None;
         }
         locals.push(local);
@@ -373,38 +430,99 @@ pub fn local_call_writebacks(
     Some(locals)
 }
 
-pub fn local_builtin_writeback(program: &Program, op: Op) -> Option<LocalWriteback> {
-    let Op::Call(_, Callee::Builtin(id), start, 1, writebacks) = op else {
+pub fn has_native_resource_releases(program: &Program) -> bool {
+    program.world.structs.iter().all(|info| match info.close {
+        None => true,
+        Some(Close::Builtin(id)) => matches!(
+            program.world.builtins[id.0 as usize].row.kind,
+            Builtin::Cap(
+                CapOp::FileRelease
+                    | CapOp::Revoke
+                    | CapOp::PipeRelease
+                    | CapOp::ChildRelease
+                    | CapOp::ListenerRelease
+                    | CapOp::SocketRelease
+            )
+        ),
+        Some(Close::Fn(_)) => false,
+    })
+}
+
+pub fn builtin_writeback(program: &Program, op: Op) -> Option<Writeback> {
+    let Op::Call(_, Callee::Builtin(id), start, count @ 1.., writebacks) = op else {
         return None;
     };
-    if !matches!(
-        program.world.builtins.get(id.0 as usize)?.row.kind,
-        Builtin::ListPop | Builtin::ListSort
-    ) {
+    let kind = program.world.builtins.get(id.0 as usize)?.row.kind;
+    if !crate::interp::builtins::runs_on_host(kind) {
         return None;
     }
     let [entry] = program.writebacks.get(writebacks as usize)?.as_slice() else {
         return None;
     };
-    local_writeback(program, &(start..start.checked_add(1)?), entry)
+    let window = start..start.checked_add(count)?;
+    let local_in_window =
+        matches!(entry.source.place.root, Root::Local(reg) if window.contains(&reg));
+    let file = kind == Builtin::Cap(CapOp::FileRead)
+        && entry.ownership == OwnershipClass::Resource
+        && entry.source.mode == Mode::Move
+        && entry.source.place.path == 0
+        && matches!(entry.source.place.root, Root::Local(_));
+    (entry.param == 0
+        && (!entry.ownership.is_linear() || file)
+        && matches!(entry.source.mode, Mode::Copy | Mode::Move)
+        && !local_in_window)
+        .then_some(*entry)
 }
 
 fn local_writeback(
     program: &Program,
+    body: &Body,
     window: &std::ops::Range<Reg>,
     entry: &Writeback,
 ) -> Option<LocalWriteback> {
-    let Root::Local(root) = entry.source.place.root else {
-        return None;
+    let root = entry.source.place.root;
+    let cell = match root {
+        Root::Local(reg) if !window.contains(&reg) => body.cells.contains(&reg),
+        Root::Capture(index)
+            if body.captures.get(index as usize).is_some_and(|capture| {
+                capture.storage == wizir::code::CaptureStorage::Cell
+                    && !capture.ownership.is_linear()
+            }) =>
+        {
+            true
+        }
+        _ => return None,
     };
-    (entry.param < window.end - window.start
-        && program.paths[entry.source.place.path as usize].is_empty()
-        && !window.contains(&root))
-    .then_some(LocalWriteback {
+    if entry.param >= window.end - window.start
+        || entry.ownership.is_linear()
+        || !matches!(entry.source.mode, Mode::Copy | Mode::Move)
+    {
+        return None;
+    }
+    let path = entry.source.place.path;
+    let fields = program
+        .paths
+        .get(path as usize)?
+        .iter()
+        .map(|part| match *part {
+            wizir::code::Proj::Field(field) => Some(field),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let local = LocalWriteback {
         param: entry.param,
         root,
+        fields,
+        path,
+        span: entry.span,
+        return_plan: entry.return_plan,
+        cell,
         mode: entry.source.mode,
-    })
+    };
+    local
+        .selectors(program)
+        .all(|reg| !window.contains(&reg) && !body.cells.contains(&reg))
+        .then_some(local)
 }
 
 #[derive(Debug)]
@@ -637,7 +755,6 @@ impl CompiledProgram {
         self.bodies
             .get(body.0 as usize)
             .and_then(Option::as_ref)
-            .filter(|body| !body.facts.closure_complete || pc >= body.facts.capture_preloads.len())
             .and_then(|body| body.facts.entries.get(pc))
             .copied()
             .unwrap_or(false)

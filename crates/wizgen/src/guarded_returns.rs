@@ -2,8 +2,6 @@ use wizir::code::Program;
 use wizir::code::{Body, Mode as OperandMode, Op, local_operand, local_place};
 use wizir::ids::EnumId;
 
-use wizexec::interp::value::{BLOCK_ENUM, Block};
-
 use super::NativeValue;
 
 #[derive(Clone, Copy)]
@@ -11,8 +9,7 @@ enum DirectAbstract {
     Unknown,
     Param(u32),
     Scalar(NativeValue),
-    /// The process's block of a field-less variant, at its address.
-    FieldlessBlock(i64),
+    FieldlessBlock(EnumId, u32),
     Predicate(DirectPredicate),
 }
 
@@ -41,7 +38,7 @@ pub(super) enum DirectPredicate {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum DirectConstant {
     Scalar(NativeValue),
-    FieldlessBlock(i64),
+    FieldlessBlock(EnumId, u32),
 }
 
 #[derive(Clone, PartialEq)]
@@ -151,7 +148,7 @@ fn guarded_summary(
 ) -> Option<DirectGuardedReturn> {
     let result = match value {
         DirectAbstract::Scalar(value) => DirectConstant::Scalar(value),
-        DirectAbstract::FieldlessBlock(raw) => DirectConstant::FieldlessBlock(raw),
+        DirectAbstract::FieldlessBlock(id, variant) => DirectConstant::FieldlessBlock(id, variant),
         _ => return None,
     };
     let path_conditions = conditions.clone();
@@ -206,8 +203,7 @@ fn interpret_constant_op(state: &mut GuardedPath, op: Op, program: &Program) -> 
             state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Unit);
         }
         Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
-            state.registers[dst as usize] =
-                DirectAbstract::FieldlessBlock(Block::fieldless_raw(BLOCK_ENUM, id.0, variant));
+            state.registers[dst as usize] = DirectAbstract::FieldlessBlock(id, variant);
         }
         Op::Assign(dst, local_operand!(src, OperandMode::Copy))
         | Op::Load(dst, local_operand!(src, OperandMode::Copy))

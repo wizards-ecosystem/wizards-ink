@@ -5,7 +5,7 @@ use cranelift::frontend::Variable;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
 
 use crate::SlotTag;
-use wizexec::native::local_builtin_writeback;
+use wizexec::native::builtin_writeback;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -288,7 +288,8 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::Store(..)
         | Op::CheckPlace(..)
         | Op::ReadPath(..)
-        | Op::WritePath(..) => place_op_regs(op, program),
+        | Op::WritePath(..)
+        | Op::TupleWrite(..) => place_op_regs(op, program),
         Op::Call(..) => call_regs(op, program),
         Op::Cleanup(scratch, plan) => std::iter::once(scratch)
             .chain(
@@ -302,16 +303,24 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::Float(reg, _)
         | Op::Bool(reg, _)
         | Op::Unit(reg)
-        | Op::List(reg, _, 0)
         | Op::VariantRef(reg, _, _)
+        | Op::FnRef(reg, _)
+        | Op::StructCtorRef(reg, _)
         | Op::Release(reg)
         | Op::JumpIfFalse(reg, _)
         | Op::JumpIfTrue(reg, _)
         | Op::IncrementInt(reg, _)
+        | Op::ConstRef(reg, _)
+        | Op::Number(reg, _)
+        | Op::None(reg)
         | Op::Str(reg, _)
         | Op::Panic(reg)
         | Op::Return(reg) => vec![reg],
-        Op::Concat(dst, start, count) => std::iter::once(dst).chain(start..start + count).collect(),
+        Op::Concat(dst, start, count)
+        | Op::List(dst, start, count)
+        | Op::Tuple(dst, start, count) => {
+            std::iter::once(dst).chain(start..start + count).collect()
+        }
         #[expect(
             clippy::unnested_or_patterns,
             reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
@@ -319,10 +328,17 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         unary!(dst, src)
         | Op::Spawn(dst, src)
         | Op::IterLen(dst, src)
+        | Op::IterAdvance(dst, src)
         | Op::IsVariant(dst, src, _, _)
-        | Op::Format(dst, src, _) => vec![dst, src],
+        | Op::Format(dst, src, _)
+        | Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+            vec![dst, src]
+        }
         Op::Closure(dst, _, captures) => std::iter::once(dst)
-            .chain(closure_snapshot_regs(program, captures))
+            .chain(closure_source_regs(program, captures))
+            .collect(),
+        Op::MapLit(dst, start, pairs, _) => std::iter::once(dst)
+            .chain(start..start + pairs * 2)
             .collect(),
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), at) => vec![dst, src, at],
         Op::AddInt(dst, a, b)
@@ -393,7 +409,7 @@ fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
         Op::Load(dst, local_operand!(src, path, _)) if path != 0 => std::iter::once(dst)
             .chain(std::iter::once(src))
-            .chain(path_regs(program, path).into_iter().flatten())
+            .chain(path_regs(program, path))
             .collect(),
         Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
         | Op::Load(
@@ -407,72 +423,105 @@ fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
             local_place!(dst),
             local_operand!(src, OperandMode::Copy | OperandMode::Move),
         ) => vec![dst, src],
-        Op::Load(dst, operand!(Root::Capture(_), 0, OperandMode::Copy)) => vec![dst],
+        Op::Load(dst, operand!(Root::Capture(_), path, _)) => std::iter::once(dst)
+            .chain(path_regs(program, path))
+            .collect(),
+        Op::Store(
+            wizir::code::Place {
+                root: Root::Capture(_),
+                ..
+            },
+            local_operand!(src, _),
+        ) => vec![src],
+        Op::WritePath(
+            wizir::code::Place {
+                root: Root::Capture(_),
+                path,
+            },
+            local_operand!(src, _),
+        ) => std::iter::once(src)
+            .chain(path_regs(program, path))
+            .collect(),
+        Op::CheckPlace(Root::Capture(_), path) => path_regs(program, path).collect(),
+        Op::TupleWrite(root, path, source, _, _) => {
+            let destination = match root {
+                Root::Local(reg) => Some(reg),
+                Root::Capture(_) => None,
+            };
+            std::iter::once(source)
+                .chain(destination)
+                .chain(path_regs(program, path))
+                .collect()
+        }
         Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
-            .chain(path_regs(program, path).into_iter().flatten())
+            .chain(path_regs(program, path))
             .collect(),
         Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => std::iter::once(dst)
             .chain(std::iter::once(src))
-            .chain(path_regs(program, path).into_iter().flatten())
+            .chain(path_regs(program, path))
             .collect(),
-        Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
-            std::iter::once(root)
-                .chain(std::iter::once(value))
-                .chain(path_regs(program, path).into_iter().flatten())
-                .collect()
-        }
+        Op::WritePath(
+            local_place!(root, path),
+            local_operand!(value, OperandMode::Copy | OperandMode::Move),
+        ) => std::iter::once(root)
+            .chain(std::iter::once(value))
+            .chain(path_regs(program, path))
+            .collect(),
         _ => Vec::new(),
     }
 }
 
 fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
+        Op::Call(dst, Callee::Value(callee), start, count, _) => [dst, callee]
+            .into_iter()
+            .chain(start..start + count)
+            .collect(),
         Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 1..) => {
             op.effects(program.tables()).changes().collect()
         }
         Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
         }
-        Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if is_builtin(program, id, Builtin::ListPush) =>
-        {
-            std::iter::once(dst)
-                .chain(start.checked_add(1))
-                .chain(list_push_writeback(program, writebacks))
-                .collect()
+        Op::Call(dst, Callee::Builtin(_), start, count, _) => {
+            let mut registers: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
+            if let Some(entry) = builtin_writeback(program, op) {
+                let place = entry.source.place;
+                if let Root::Local(root) = place.root {
+                    registers.push(root);
+                }
+                registers.extend(path_regs(program, place.path));
+            }
+            registers
         }
-        Op::Call(dst, Callee::Builtin(_), start, count, writebacks) => std::iter::once(dst)
-            .chain(start..start + count)
-            .chain(
-                local_builtin_writeback(program, op)
-                    .map(|entry| entry.root)
-                    .or_else(|| list_push_writeback(program, writebacks)),
-            )
-            .collect(),
         _ => Vec::new(),
     }
 }
 
-fn closure_snapshot_regs(program: &Program, captures: u32) -> impl Iterator<Item = Reg> + '_ {
+fn closure_source_regs(program: &Program, captures: u32) -> impl Iterator<Item = Reg> + '_ {
     program
         .captures
         .get(captures as usize)
         .into_iter()
         .flatten()
         .filter_map(|source| match source {
-            CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Copy | OperandMode::Move)) => {
+            CaptureSrc::Shared(Root::Local(reg))
+            | CaptureSrc::Boxed(Root::Local(reg))
+            | CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Copy | OperandMode::Move)) => {
                 Some(*reg)
             }
             _ => None,
         })
 }
 
-fn path_regs(program: &Program, path: u32) -> Option<Vec<Reg>> {
-    let path = program.paths.get(path as usize)?;
-    path.iter()
-        .map(|projection| match projection {
+fn path_regs(program: &Program, path: u32) -> impl Iterator<Item = Reg> + '_ {
+    program
+        .paths
+        .get(path as usize)
+        .into_iter()
+        .flatten()
+        .filter_map(|projection| match projection {
             Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => Some(*reg),
             Proj::Field(_) => None,
         })
-        .collect()
 }

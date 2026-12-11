@@ -13,7 +13,9 @@ use cranelift::prelude::{
 
 use crate::SlotTag;
 use wizir::code::Program;
-use wizir::code::{Body, BodyId, Callee, Mode as OperandMode, Op, Proj, local_operand, operand};
+use wizir::code::{
+    Body, BodyId, Callee, Mode as OperandMode, Op, Proj, local_operand, local_place, operand,
+};
 
 use super::dataflow::unique_reaching_assignment;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
@@ -36,6 +38,7 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) direct_functions: &'direct_functions [Option<cranelift::module::FuncId>],
     pub(super) machine_stride: usize,
     pub(super) direct_entry: bool,
+    pub(super) standalone: bool,
     /// Where the direct entry hands its frame to the resumable entry, which must resume there.
     pub(super) handoffs: &'direct_functions [usize],
     pub(super) body: &'direct_functions Body,
@@ -129,18 +132,22 @@ macro_rules! native_helpers {
 native_helpers! {
     construct_project: helpers::wizzy_native_construct_project_struct as fn(_, _, _, _, _, _, _) -> _;
     field: helpers::wizzy_native_field as fn(_, _, _, _, _, _) -> _;
+    check_fields: helpers::wizzy_native_check_fields as fn(_, _, _, _) -> _;
+    write_fields: helpers::wizzy_native_write_fields as fn(_, _, _, _, _, _) -> _;
     list_push: helpers::wizzy_native_list_push as fn(_, _, _, _, _) -> _;
     clone_object: helpers::wizzy_native_clone_object as fn(_, _, _) -> _;
+    equality: helpers::wizzy_native_equality as fn(_, _, _, _, _) -> _;
     list_read: helpers::wizzy_native_list_read as fn(_, _, _, _, _) -> _;
-    list_write: helpers::wizzy_native_list_write as fn(_, _, _, _) -> _;
-    list_new: helpers::wizzy_native_list_new as fn(_, _) -> _;
+    list_construct: helpers::wizzy_native_list_construct as fn(_, _, _, _) -> _;
     map_new: helpers::wizzy_native_map_new as fn(_, _) -> _;
+    map_construct: helpers::wizzy_native_map_construct as fn(_, _, _, _) -> _;
     map_read: helpers::wizzy_native_map_read as fn(_, _, _, _, _) -> _;
     map_write: helpers::wizzy_native_map_write as fn(_, _, _, _, _) -> _;
     is_variant: helpers::wizzy_native_is_variant as fn(_, _, _, _, _) -> _;
     release: helpers::wizzy_native_release as fn(_, _) -> _;
     closure: helpers::wizzy_native_closure as fn(_, _, _, _) -> _;
     iter_len: helpers::wizzy_native_iter_len as fn(_, _, _) -> _;
+    iter_advance: helpers::wizzy_native_iter_advance as fn(_, _, _) -> _;
     iter_element: helpers::wizzy_native_iter_element as fn(_, _, _, _) -> _;
     task_join: helpers::wizzy_native_task_join as fn(_, _, _) -> _;
     block_construct: helpers::wizzy_native_block_construct as fn(_, _, _, _, _, _, _, _, _) -> _;
@@ -151,6 +158,15 @@ native_helpers! {
     concat: hosted::wizzy_native_concat as fn(_, _, _, _) -> _;
     format: hosted::wizzy_native_format as fn(_, _, _, _) -> _;
     builtin: hosted::wizzy_native_builtin as fn(_, _, _, _, _, _) -> _;
+    cleanup: hosted::wizzy_native_cleanup as fn(_, _) -> _;
+    indexed_place: hosted::wizzy_native_indexed_place as fn(_, _) -> _;
+    cell_place: hosted::wizzy_native_cell_place as fn(_, _) -> _;
+    function_ref: hosted::wizzy_native_function_ref as fn(_, _) -> _;
+    numeric: hosted::wizzy_native_numeric as fn(_, _) -> _;
+    option_some: hosted::wizzy_native_some as fn(_, _) -> _;
+    capture_closure: hosted::wizzy_native_capture_closure as fn(_, _) -> _;
+    write_place: hosted::wizzy_native_write_place as fn(_, _) -> _;
+    slice: hosted::wizzy_native_slice as fn(_, _, _, _, _) -> _;
     panic: hosted::wizzy_native_panic as fn(_, _, _) -> _;
 }
 
@@ -366,13 +382,16 @@ fn declare_field_paths(
     } = *plan;
     let mut field_paths = HashMap::new();
     for (pc, op) in body.code.iter().enumerate() {
-        let Op::Load(_, operand!(_, path, _)) = op else {
+        let (Op::Load(_, operand!(_, path, _))
+        | Op::CheckPlace(_, path)
+        | Op::WritePath(local_place!(_, path), _)) = *op
+        else {
             continue;
         };
-        if !native[pc] || field_paths.contains_key(path) {
+        if !native[pc] || field_paths.contains_key(&path) {
             continue;
         }
-        let Some(fields) = field_path(program, *path) else {
+        let Some(fields) = field_path(program, path) else {
             continue;
         };
         let count = u32::try_from(fields.len()).map_err(|_| "field path count exceeds u32")?;
@@ -401,7 +420,7 @@ fn declare_field_paths(
         if let GlobalValueData::Symbol { colocated, .. } = &mut function.global_values[global] {
             *colocated = false;
         }
-        field_paths.insert(*path, (global, count));
+        field_paths.insert(path, (global, count));
     }
     Ok(field_paths)
 }
@@ -472,6 +491,7 @@ fn emit_function(
         allowance,
         machine_stride: plan.machine_stride,
         direct: plan.direct,
+        standalone: plan.standalone,
     };
     emit_entry_dispatch(
         &mut builder,
@@ -1017,7 +1037,8 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
             Op::Return(_)
             | Op::Panic(_)
             | Op::Unreachable
-            | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _)
+            | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _)
+            | Op::ConstRef(..)
             | Op::Spawn(..) => {
                 if let Some(leader) = leaders.get_mut(pc + 1) {
                     *leader = true;

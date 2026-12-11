@@ -5,7 +5,7 @@ use wizexec::execution::{FailureCause, FailureSite};
 use wizexec::interp::heap::{TaskActivation, TaskContext};
 use wizexec::interp::value::{Capture, Value};
 use wizexec::interp::{StackEntry, heap};
-use wizexec::native::{NativeChunk, NativeSlot, NativeValue};
+use wizexec::native::{NativeChunk, NativeObject, NativeSlot, NativeValue};
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::{CrossingSite, NativeTransition};
 use wizir::code::{BodyId, Callee, Op, Reg, resume_plan};
@@ -113,6 +113,7 @@ impl Vm<'_> {
             .start_region(body)
             .expect("a supported native region has compiled state");
         state.set_pc(pc);
+        state.set_captures(std::mem::take(&mut self.frames[index].captures));
         let body_info = self.program.body(body);
         let registers = body_info.registers as usize;
         let field_owners: BTreeSet<_> = self.regs[base..base + registers]
@@ -127,6 +128,10 @@ impl Vm<'_> {
             let at = base + reg;
             if linear.contains(&(reg as Reg)) || field_owners.contains(&at) {
                 state.mark_opaque(reg as Reg);
+                continue;
+            }
+            if let Slot::Cell(cell) = &self.regs[at] {
+                state.write_object(reg as Reg, NativeObject::Cell(cell.clone()));
                 continue;
             }
             if matches!(self.regs[at], Slot::Native(_)) {
@@ -160,7 +165,8 @@ impl Vm<'_> {
                     continue;
                 }
                 Slot::Borrowed(_) => continue,
-                Slot::Direct(_) | Slot::Cell(_) => {
+                Slot::Cell(_) => unreachable!("cell slots were imported first"),
+                Slot::Direct(_) => {
                     state.mark_opaque(reg as Reg);
                     None
                 }
@@ -259,21 +265,38 @@ impl Vm<'_> {
                 assert_eq!(parent.pc, caller.pc as usize);
                 let parent_base = parent.base;
                 let caller_info = self.program.body(caller.body);
-                let Op::Call(
-                    dst,
-                    callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
-                    start,
-                    count,
-                    writebacks,
-                ) = caller_info.code[caller.call_pc as usize]
-                else {
-                    unreachable!("handoff retains the original call")
+                let (writebacks, cache_const) = match caller_info.code[caller.call_pc as usize] {
+                    Op::Call(
+                        dst,
+                        callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
+                        start,
+                        count,
+                        writebacks,
+                    ) => {
+                        assert_eq!(
+                            (dst, start, count),
+                            (caller.dst, caller.arg_start, caller.arg_count)
+                        );
+                        assert_eq!(self.program.callee_body(callee), Some(frame.body));
+                        (writebacks, None)
+                    }
+                    Op::Call(dst, Callee::Value(_), start, count, 0) => {
+                        assert_eq!(
+                            (dst, start, count),
+                            (caller.dst, caller.arg_start, caller.arg_count)
+                        );
+                        (0, None)
+                    }
+                    Op::ConstRef(dst, id) => {
+                        assert_eq!(
+                            (dst, 0, 0),
+                            (caller.dst, caller.arg_start, caller.arg_count)
+                        );
+                        assert_eq!(self.program.consts[id.0 as usize], frame.body);
+                        (0, Some(id))
+                    }
+                    _ => unreachable!("handoff retains the original call"),
                 };
-                assert_eq!(
-                    (dst, start, count),
-                    (caller.dst, caller.arg_start, caller.arg_count)
-                );
-                assert_eq!(self.program.callee_body(callee), Some(frame.body));
                 parent.plan = resume_plan(
                     &self.program.cleanups,
                     caller_info.unwind[caller.call_pc as usize],
@@ -283,18 +306,21 @@ impl Vm<'_> {
                     module: caller_info.module,
                     span: caller_info.spans[caller.call_pc as usize],
                 };
-                let callee = self.program.body(frame.body);
-                Rc::make_mut(&mut self.stack).push(StackEntry {
-                    name: callee.name.as_str().into(),
-                    module: site.module,
-                    span: site.span,
-                });
+                let named = cache_const.is_none();
+                if named {
+                    let callee = self.program.body(frame.body);
+                    Rc::make_mut(&mut self.stack).push(StackEntry {
+                        name: callee.name.as_str().into(),
+                        module: site.module,
+                        span: site.span,
+                    });
+                }
                 let ret = Ret {
                     dst: caller.dst,
                     caller_base: parent_base,
                     writebacks,
-                    named: true,
-                    cache_const: None,
+                    named,
+                    cache_const,
                 };
                 self.push_owned_frame(
                     frame.body,
@@ -314,6 +340,7 @@ impl Vm<'_> {
                 self.program.body(frame.body).registers as usize
             );
             self.export_slots(base, frame.slots, offset, &bases);
+            self.frames[at].captures = frame.captures;
             self.frames[at].pc = frame.pc as usize;
             self.frames[at].native_resident = false;
             if frame.pc != 0 {
@@ -323,7 +350,7 @@ impl Vm<'_> {
                 self.frames[at].entry_params = Some(params);
             }
         }
-        self.restore_active_plan();
+        self.restore_active_plan(continuation.return_unwind);
         self.frames.len() - 1
     }
 
@@ -394,9 +421,10 @@ impl Vm<'_> {
             .map(|value| Capture::Snapshot(value.into_guest()))
             .collect();
         self.enter_task(pending.body, captures, pending.site);
-        if let Some((state, entry, chunk)) = started {
+        if let Some((mut state, entry, chunk)) = started {
             let frame = self.frames.last_mut().expect("the admitted child root");
             frame.pc = entry as usize;
+            state.set_captures(std::mem::take(&mut frame.captures));
             frame.native_chunk = Some(chunk);
             if frame.pc != 0 {
                 frame.entry_params = None;
@@ -560,6 +588,7 @@ impl Vm<'_> {
                 NativeSlot::Scalar(NativeValue::Bool(value)) => Slot::Bool(value),
                 NativeSlot::Scalar(NativeValue::Unit) => Slot::Unit,
                 NativeSlot::Scalar(value) => Slot::Direct(value.into_guest()),
+                NativeSlot::Owned(NativeObject::Cell(cell)) => Slot::Cell(cell),
                 NativeSlot::Owned(value) => Slot::Native(value),
                 NativeSlot::Borrowed { frame, reg } => Slot::Borrowed(bases[frame] + reg as usize),
             };
@@ -567,15 +596,16 @@ impl Vm<'_> {
         }
     }
 
-    fn restore_active_plan(&mut self) {
+    fn restore_active_plan(&mut self, return_unwind: Option<u32>) {
         let active = self.frames.last_mut().expect("an exported continuation");
-        active.plan = self
-            .program
-            .body(active.body)
-            .unwind
-            .get(active.pc)
-            .copied()
-            .unwrap_or(0);
+        active.plan = return_unwind.unwrap_or_else(|| {
+            self.program
+                .body(active.body)
+                .unwind
+                .get(active.pc)
+                .copied()
+                .unwrap_or(0)
+        });
         active.taken.clear();
     }
 

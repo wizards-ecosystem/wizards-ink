@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use crate::execution::{CallDepth, CallOwnership};
 use crate::interp::value::{
-    BLOCK_ENUM, Block, Heap, NativeIntList, TaskResult, Value as GuestValue,
+    BLOCK_ENUM, Block, Capture, Heap, NativeIntList, TaskResult, Value as GuestValue,
 };
 use wizir::code::{BodyId, Reg, ScalarType};
 use wizir::ids::EnumId;
@@ -24,6 +24,7 @@ pub enum NativePendingHandle {
 #[derive(Clone, Debug)]
 pub enum NativeObject {
     Guest(GuestValue),
+    Cell(Heap<RefCell<GuestValue>>),
     IntList(NativeIntList),
     IntMap(NativeIntMap),
     /// A struct or enum value, which a register holds as a pointer to its block.
@@ -43,7 +44,9 @@ impl NativeObject {
             GuestValue::Map(map) if map.integers().is_some() => {
                 Self::IntMap(NativeIntMap::from_map(map))
             }
-            GuestValue::Struct(block) | GuestValue::Enum(block) => Self::Block(block),
+            GuestValue::Struct(block) | GuestValue::Enum(block) | GuestValue::Tuple(block) => {
+                Self::Block(block)
+            }
             value => Self::Guest(value),
         }
     }
@@ -78,6 +81,7 @@ impl NativeObject {
                 }
             }
             Self::Guest(_)
+            | Self::Cell(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
             | Self::ScalarTask(_)
@@ -89,6 +93,7 @@ impl NativeObject {
         self.sync(view);
         match self {
             Self::Guest(value) => value,
+            Self::Cell(cell) => cell.borrow().clone(),
             Self::IntList(list) => GuestValue::List(list.into_list()),
             Self::IntMap(map) => GuestValue::Map(map.into_map()),
             Self::Block(block) => GuestValue::of_block(block),
@@ -121,6 +126,7 @@ impl NativeObject {
                 Some((EnumId(block.id()), block.variant()))
             }
             Self::Guest(_)
+            | Self::Cell(_)
             | Self::Block(_)
             | Self::IntList(_)
             | Self::IntMap(_)
@@ -143,6 +149,7 @@ impl NativeObject {
         match self {
             Self::IntList(list) => Some(list),
             Self::Guest(_)
+            | Self::Cell(_)
             | Self::IntMap(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
@@ -155,6 +162,7 @@ impl NativeObject {
         match self {
             Self::IntMap(map) => Some(map),
             Self::Guest(_)
+            | Self::Cell(_)
             | Self::IntList(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
@@ -167,6 +175,7 @@ impl NativeObject {
         match self {
             Self::IntMap(map) => Some(map),
             Self::Guest(_)
+            | Self::Cell(_)
             | Self::IntList(_)
             | Self::Block(_)
             | Self::ScalarClosure(_)
@@ -177,9 +186,11 @@ impl NativeObject {
 
     pub(super) fn slot_tag(&self) -> i64 {
         match self {
-            Self::Guest(_) | Self::ScalarClosure(_) | Self::ScalarTask(_) | Self::TaskList(_) => {
-                SLOT_OBJECT
-            }
+            Self::Guest(_)
+            | Self::Cell(_)
+            | Self::ScalarClosure(_)
+            | Self::ScalarTask(_)
+            | Self::TaskList(_) => SLOT_OBJECT,
             Self::Block(_) => SLOT_BLOCK_OBJECT,
             Self::IntMap(map) if map.is_unique() => SLOT_INT_MAP_OBJECT,
             Self::IntMap(_) => SLOT_SHARED_INT_MAP_OBJECT,
@@ -207,6 +218,7 @@ impl NativeOwned {
 #[derive(Debug)]
 pub struct NativeContinuation {
     pub frames: Vec<NativeContinuationFrame>,
+    pub return_unwind: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -216,6 +228,7 @@ pub struct NativeContinuationFrame {
     pub ownership: Option<CallOwnership>,
     pub caller: Option<NativeCaller>,
     pub slots: Vec<NativeSlot>,
+    pub captures: Vec<Capture>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -266,8 +279,10 @@ pub struct NativeStartedTask {
 
 #[derive(Debug)]
 pub(super) struct NativeCallFrame {
+    pub(super) cache_const: Option<wizir::ids::ConstId>,
     pub(super) body: BodyId,
     pub(super) registers: Vec<i64>,
+    pub(super) captures: Vec<Capture>,
     pub(super) call_pc: u32,
     pub(super) pc: u32,
     pub(super) dst: Reg,

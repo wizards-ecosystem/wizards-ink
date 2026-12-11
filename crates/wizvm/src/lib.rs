@@ -38,7 +38,7 @@ use wizexec::interp::value::{
     compare_values, drain_deferred, float_binary, format_value, iter_advance, iter_element,
     iter_len, render_display, take_iter_element, values_equal,
 };
-use wizexec::interp::{Panic, StackEntry};
+use wizexec::interp::{ConstantCache, Panic, StackEntry};
 use wizexec::runtime::RuntimeDriver;
 use wizir::code::{
     BodyId, Callee, CleanupDrop, Op, OwnershipClass, ParamDecl, PlanKind, Program, Proj, Reg, Root,
@@ -209,7 +209,7 @@ pub struct Vm<'program> {
     capability_state: wizexec::interp::builtins::CapabilityState,
     root: Option<Value>,
     driver: crate::coverage::Driver<'program>,
-    consts: Vec<Option<Value>>,
+    consts: ConstantCache,
     /// Each program string's rooted literal, resolved by its first load.
     literals: Vec<Option<Value>>,
     stack: Rc<Vec<StackEntry>>,
@@ -457,11 +457,7 @@ impl Vm<'_> {
                 checked_float(value).expect("lowering admits only finite Float literals"),
             ),
             Op::Number(dst, index) => {
-                let value = match self.program.numbers[index as usize] {
-                    wizir::code::Number::Fixed(value) => Value::Fixed(value),
-                    wizir::code::Number::Raw(value) => Value::Raw(value),
-                };
-                self.set_reg(base, dst, value);
+                self.set_reg(base, dst, self.program.numbers[index as usize].into());
             }
             Op::Bool(dst, value) => self.set_bool(base, dst, value),
             Op::Str(dst, index) => {
@@ -536,14 +532,19 @@ impl Vm<'_> {
                 };
                 self.set_reg(base, dst, value);
             }
-            Op::ConstRef(dst, id) => {
-                if let Some(value) = &self.consts[id.0 as usize] {
-                    self.set_reg(base, dst, value.clone());
-                } else {
+            Op::ConstRef(dst, id) => match self.consts.load(id) {
+                Some(Ok(value)) => self.set_reg(base, dst, value),
+                Some(Err(mut panic)) => {
+                    panic.stack.clone_from(self.stack.as_ref());
+                    panic.unwind_module = module;
+                    panic.unwind_span = span;
+                    return Err(panic);
+                }
+                None => {
                     self.enter_const(id, dst, base, Site { module, span })?;
                     return Ok(Step::Leave(None));
                 }
-            }
+            },
             Op::Decompose(
                 dst,
                 Operand {
@@ -1692,6 +1693,10 @@ impl wizexec::native::NativeHost for Vm<'_> {
             &mut self.literals[index as usize],
             &self.program.strings[index as usize],
         )
+    }
+
+    fn constants(&mut self) -> &mut ConstantCache {
+        &mut self.consts
     }
 
     fn depth(&mut self) -> &mut wizexec::execution::CallDepth {

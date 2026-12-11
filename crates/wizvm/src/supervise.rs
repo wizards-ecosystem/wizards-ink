@@ -241,7 +241,7 @@ fn contained(panic: &Panic) -> Vec<&Panic> {
 
 /// The verifier cannot see a register's type, so a policy that is not a `Restart` traps.
 fn restart_limit(policy: &Value) -> Option<u32> {
-    match (policy, policy.copy_fields(&[0])) {
+    match (policy, policy.copy_fields([0])) {
         (Value::Struct(_), Some(Value::Int(limit))) => u32::try_from(limit).ok(),
         _ => None,
     }

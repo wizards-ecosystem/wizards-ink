@@ -15,6 +15,8 @@ use cranelift::codegen::ir::{FuncRef, MemFlagsData};
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::SlotTag;
+use crate::aggregates::Shape;
+use crate::eligibility::scalar_closure_plan;
 use wizir::code::Program;
 use wizir::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 
@@ -25,11 +27,12 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind,
-    STATUS_FINISHED, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
+    EXIT_DST, EXIT_PC, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS,
+    NativeTrapKind, STATUS_CONST_REF, STATUS_FINISHED, STATUS_UNREACHABLE, STATUS_VM_FALLBACK,
+    ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
-use blocks::emit_is_variant;
+use blocks::{emit_block_construct, emit_is_variant};
 use collections::{emit_cleanup, emit_release_register};
 use constructs::{emit_call_op, emit_variant_construct};
 use control::{
@@ -63,6 +66,7 @@ pub(super) struct EmitContext<'regs> {
     pub(super) allowance: Option<Value>,
     pub(super) machine_stride: usize,
     pub(super) direct: bool,
+    pub(super) standalone: bool,
 }
 
 /// Every way into a loop except its back edges meets in the preheader, so the header carries only what the loop changes.
@@ -123,8 +127,22 @@ pub(super) fn emit_op(
         | Op::Store(..)
         | Op::CheckPlace(..)
         | Op::ReadPath(..)
-        | Op::WritePath(..) => emit_place_op(builder, op, pc, targets, context),
+        | Op::WritePath(..)
+        | Op::TupleWrite(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
+        Op::ConstRef(dst, id) => {
+            if regs.direct_entry {
+                let always = builder.ins().iconst(types::I8, 1);
+                regs.handoff_if(builder, always, context.exit, pc);
+                return targets.next(builder, pc);
+            }
+            let dst = builder.ins().iconst(types::I32, i64::from(dst));
+            let id = builder.ins().iconst(types::I32, i64::from(id.0));
+            store_exit(builder, context.exit, EXIT_DST, dst);
+            store_exit(builder, context.exit, EXIT_TARGET, id);
+            emit_vm_exit(builder, regs, context.exit, pc, STATUS_CONST_REF);
+            Ok(())
+        }
         Op::Jump(target) => {
             builder.ins().jump(targets.branch(pc, target)?, &[]);
             Ok(())
@@ -230,9 +248,44 @@ fn emit_value_op(
         }
         Op::Unit(dst) => store_constant(builder, regs, dst, 0, ScalarType::Unit),
         Op::Number(dst, index) => {
-            let number = native_number(program, index)
-                .ok_or_else(|| format!("native Number {index} is not a machine word"))?;
-            store_constant(builder, regs, dst, number.bits(), number.kind());
+            if let Some(number) = native_number(program, index) {
+                store_constant(builder, regs, dst, number.bits(), number.kind());
+            } else {
+                emit_state_helper_call(builder, context, pc, &[dst], helpers.numeric, &[pc as i64]);
+            }
+        }
+        Op::Numeric(.., numeric) | Op::NumericUnary(.., numeric) if !native_numeric(numeric) => {
+            emit_raising_helper_call(
+                builder,
+                context,
+                pc,
+                &native_regs(op, program),
+                helpers.numeric,
+                &[pc as i64],
+            );
+        }
+        Op::None(dst) => {
+            emit_variant_construct(builder, context, pc, dst, (0, 0), (program.world.option, 1));
+        }
+        Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+            emit_state_helper_call(
+                builder,
+                context,
+                pc,
+                &[dst, src],
+                helpers.option_some,
+                &[pc as i64],
+            );
+        }
+        Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) != Some(0) => {
+            emit_state_helper_call(
+                builder,
+                context,
+                pc,
+                &[dst],
+                helpers.function_ref,
+                &[pc as i64],
+            );
         }
         Op::VariantRef(dst, id, variant) => {
             if program.enum_variant_arity(id, variant) != Some(0) {
@@ -240,26 +293,62 @@ fn emit_value_op(
             }
             emit_variant_construct(builder, context, pc, dst, (0, 0), (id, variant));
         }
+        Op::Release(reg) if context.body.cells.contains(&reg) => {}
         Op::Release(reg) => emit_release_register(builder, context, pc, reg),
         Op::Cleanup(scratch, plan) => emit_cleanup(builder, context, pc, scratch, plan),
-        Op::List(dst, _, 0) => {
+        Op::List(dst, start, count) => emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            helpers.list_construct,
+            &[i64::from(dst), i64::from(start), i64::from(count)],
+        ),
+        Op::Tuple(dst, start, count) => {
+            emit_block_construct(builder, context, pc, dst, (start, count), Shape::Tuple);
+        }
+        Op::MapLit(dst, start, pairs, false) => emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            helpers.map_construct,
+            &[i64::from(dst), i64::from(start), i64::from(pairs)],
+        ),
+        Op::Closure(dst, body, captures) => {
+            let affected = native_regs(op, program);
+            if scalar_closure_plan(context.body, context.kinds, pc, body, captures, program)
+                .is_some()
+            {
+                emit_state_helper_call(
+                    builder,
+                    context,
+                    pc,
+                    &affected,
+                    helpers.closure,
+                    &[i64::from(dst), i64::from(body.0), i64::from(captures)],
+                );
+            } else {
+                emit_state_helper_call(
+                    builder,
+                    context,
+                    pc,
+                    &affected,
+                    helpers.capture_closure,
+                    &[pc as i64],
+                );
+            }
+        }
+        Op::FnRef(dst, _) | Op::StructCtorRef(dst, _) => {
             emit_state_helper_call(
                 builder,
                 context,
                 pc,
                 &[dst],
-                helpers.list_new,
-                &[i64::from(dst)],
+                helpers.function_ref,
+                &[pc as i64],
             );
         }
-        Op::Closure(dst, body, captures) => emit_state_helper_call(
-            builder,
-            context,
-            pc,
-            &native_regs(op, program),
-            helpers.closure,
-            &[i64::from(dst), i64::from(body.0), i64::from(captures)],
-        ),
         Op::Spawn(dst, src) => emit_spawn(builder, context, pc, dst, src),
         Op::IterLen(dst, src) => emit_state_helper_call(
             builder,
@@ -267,6 +356,14 @@ fn emit_value_op(
             pc,
             &[dst, src],
             helpers.iter_len,
+            &[i64::from(dst), i64::from(src)],
+        ),
+        Op::IterAdvance(dst, src) => emit_state_helper_call(
+            builder,
+            context,
+            pc,
+            &[dst, src],
+            helpers.iter_advance,
             &[i64::from(dst), i64::from(src)],
         ),
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), at) => emit_state_helper_call(

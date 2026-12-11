@@ -3,7 +3,10 @@
     reason = "the helper ABI: compiled code is the only caller, passing what each helper's SAFETY comments rely on"
 )]
 
-use crate::interp::value::{Block, NativeIntList, TaskResult, Value as GuestValue};
+use crate::interp::value::{
+    Block, Heap, MapKey, NativeIntList, TaskResult, Value as GuestValue, WzList, WzMap,
+    iter_advance, iter_element, iter_len,
+};
 use crate::native::SlotTag;
 use wizir::ids::EnumId;
 
@@ -197,6 +200,67 @@ pub unsafe extern "C" fn wizzy_native_construct_project_struct(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_check_fields(
+    state: *mut NativeState,
+    root: u32,
+    fields: *const u32,
+    count: u32,
+) -> i32 {
+    // SAFETY: compiled callers pass exclusive access to a live state.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return HELPER_FALLBACK;
+    };
+    if root as usize >= state.register_count() || count == 0 || fields.is_null() {
+        return HELPER_FALLBACK;
+    }
+    // SAFETY: compiled callers keep the encoded path alive and aligned.
+    let path = unsafe { std::slice::from_raw_parts(fields, count as usize) };
+    match state.with_value(root, |value| value.has_field_path(path.iter().copied())) {
+        Some(true) => HELPER_SUCCESS,
+        _ => HELPER_FALLBACK,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_write_fields(
+    state: *mut NativeState,
+    root: u32,
+    src: u32,
+    fields: *const u32,
+    count: u32,
+    transfer: u32,
+) -> i32 {
+    // SAFETY: compiled callers pass exclusive access to a live state.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return HELPER_FALLBACK;
+    };
+    if root as usize >= state.register_count()
+        || src as usize >= state.register_count()
+        || !state.owned(root)
+        || (root == src && transfer != 0)
+        || count == 0
+        || fields.is_null()
+    {
+        return HELPER_FALLBACK;
+    }
+    // SAFETY: compiled callers keep the encoded path alive and aligned.
+    let path = unsafe { std::slice::from_raw_parts(fields, count as usize) };
+    if state.with_value(root, |value| value.has_field_path(path.iter().copied())) != Some(true) {
+        return HELPER_FALLBACK;
+    }
+    let value = if transfer == 0 {
+        state.with_value(src, GuestValue::clone)
+    } else {
+        state.take_value(src)
+    };
+    let Some(value) = value else {
+        return HELPER_FALLBACK;
+    };
+    drop(state.replace_field_path(root, path.iter().copied(), value));
+    HELPER_SUCCESS
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_native_field(
     state: *mut NativeState,
     dst: u32,
@@ -277,28 +341,51 @@ pub unsafe extern "C" fn wizzy_native_list_push(
     let Some(handle) = state.object_handle(list) else {
         return HELPER_FALLBACK;
     };
-    if !state.owned(list) {
+    if !state.owned(list) || !state.holds_value(value) || list == value {
         return HELPER_FALLBACK;
     }
-    let Some(NativeValue::Int(value_to_push)) = state.read(value) else {
-        return push_object(state, dst, list, value, writeback, handle);
-    };
-    let Some(view) = state.views.get(handle) else {
+    if let Some(NativeValue::Int(value_to_push)) = state.read(value)
+        && let Some(view) = state.views.get(handle)
+        && let Some(object) = state.objects[handle].as_mut()
+        && object.push_int(view, value_to_push)
+    {
+        state.refresh_view(handle);
+        state.retag_int_list(handle);
+        state.clear_scalar(value);
+        assert!(state.move_owned(writeback, list));
+        state.write(dst, NativeValue::Unit);
+        return HELPER_SUCCESS;
+    }
+    push_list_element(state, dst, list, value, writeback, handle)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_equality(
+    state: *mut NativeState,
+    dst: u32,
+    left: u32,
+    right: u32,
+    negated: u32,
+) -> i32 {
+    // SAFETY: the helper ABI requires exclusive access to a live state.
+    let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let Some(object) = state.objects[handle].as_mut() else {
-        return HELPER_FALLBACK;
-    };
-    if !object.push_int(view, value_to_push) {
+    if [dst, left, right]
+        .into_iter()
+        .any(|reg| reg as usize >= state.register_count())
+    {
         return HELPER_FALLBACK;
     }
-    state.refresh_view(handle);
-    state.retag_int_list(handle);
-    state.clear_scalar(value);
-    if !state.move_owned(writeback, list) {
+    let Some(rhs) = state.with_value(right, GuestValue::clone) else {
         return HELPER_FALLBACK;
-    }
-    state.write(dst, NativeValue::Unit);
+    };
+    let equal = state.with_value(left, |lhs| crate::interp::value::values_equal(lhs, &rhs));
+    drop(rhs);
+    let Some(equal) = equal else {
+        return HELPER_FALLBACK;
+    };
+    state.write(dst, NativeValue::Bool(equal ^ (negated != 0)));
     HELPER_SUCCESS
 }
 
@@ -343,18 +430,19 @@ pub unsafe extern "C" fn wizzy_native_list_read(
         return HELPER_FALLBACK;
     };
     let value = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::List(list))) => list
-            .get(index)
-            .and_then(|value| NativeValue::of_guest(&value)),
-        Some(NativeObject::IntList(list)) => {
-            list.values().get(index).copied().map(NativeValue::Int)
+        Some(NativeObject::Guest(GuestValue::List(list))) => {
+            list.get(index).map(std::borrow::Cow::into_owned)
         }
+        Some(NativeObject::Guest(GuestValue::Bytes(bytes))) => {
+            bytes.as_slice().get(index).copied().map(GuestValue::byte)
+        }
+        Some(NativeObject::IntList(list)) => list.values().get(index).copied().map(GuestValue::Int),
         _ => None,
     };
     let Some(value) = value else {
         return HELPER_FALLBACK;
     };
-    state.write(dst, value);
+    state.write_value(dst, value);
     if retire == 1 {
         state.clear_register(src);
     }
@@ -362,56 +450,12 @@ pub unsafe extern "C" fn wizzy_native_list_read(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_list_write(
+pub unsafe extern "C" fn wizzy_native_list_construct(
     state: *mut NativeState,
-    root: u32,
-    index: u32,
-    value: u32,
+    dst: u32,
+    start: u32,
+    count: u32,
 ) -> i32 {
-    // SAFETY: callers pass either null or an aligned, live NativeState to which
-    // this helper has exclusive access for the duration of the call.
-    let Some(state) = (unsafe { state.as_mut() }) else {
-        return HELPER_FALLBACK;
-    };
-    if [root, index, value]
-        .into_iter()
-        .any(|reg| reg as usize >= state.register_count())
-    {
-        return HELPER_FALLBACK;
-    }
-    let (Some(NativeValue::Int(index)), Some(NativeValue::Int(new_value))) =
-        (state.read(index), state.read(value))
-    else {
-        return HELPER_FALLBACK;
-    };
-    let Ok(index) = usize::try_from(index) else {
-        return HELPER_FALLBACK;
-    };
-    let Some(handle) = state.object_handle(root) else {
-        return HELPER_FALLBACK;
-    };
-    if !state.owned(root) || !state.sync_object(handle) {
-        return HELPER_FALLBACK;
-    }
-    let written = match state.objects[handle].as_mut() {
-        Some(NativeObject::Guest(GuestValue::List(list))) if index < list.len() => {
-            list.set(index, GuestValue::Int(new_value));
-            true
-        }
-        Some(NativeObject::IntList(list)) => list.write(index, new_value),
-        _ => false,
-    };
-    if !written {
-        return HELPER_FALLBACK;
-    }
-    state.refresh_view(handle);
-    state.retag_int_list(handle);
-    state.clear_scalar(value);
-    HELPER_SUCCESS
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_list_new(state: *mut NativeState, dst: u32) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
     let Some(state) = (unsafe { state.as_mut() }) else {
@@ -420,7 +464,23 @@ pub unsafe extern "C" fn wizzy_native_list_new(state: *mut NativeState, dst: u32
     if dst as usize >= state.register_count() {
         return HELPER_FALLBACK;
     }
-    state.write_object(dst, NativeObject::IntList(NativeIntList::new()));
+    if count == 0 {
+        state.write_object(dst, NativeObject::IntList(NativeIntList::new()));
+        return HELPER_SUCCESS;
+    }
+    let Some(end) = start.checked_add(count) else {
+        return HELPER_FALLBACK;
+    };
+    let window = start..end;
+    if end as usize > state.register_count() || !window.clone().all(|reg| state.holds_value(reg)) {
+        return HELPER_FALLBACK;
+    }
+    let items = WzList::from_values(window.map(|reg| {
+        state
+            .take_value(reg)
+            .expect("validated native list element")
+    }));
+    state.write_guest(dst, GuestValue::List(items));
     HELPER_SUCCESS
 }
 
@@ -435,6 +495,50 @@ pub unsafe extern "C" fn wizzy_native_map_new(state: *mut NativeState, dst: u32)
         return HELPER_FALLBACK;
     }
     state.write_object(dst, NativeObject::IntMap(NativeIntMap::new()));
+    HELPER_SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_map_construct(
+    state: *mut NativeState,
+    dst: u32,
+    start: u32,
+    pairs: u32,
+) -> i32 {
+    // SAFETY: the helper ABI requires exclusive access to a live state.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return HELPER_FALLBACK;
+    };
+    let Some(end) = pairs
+        .checked_mul(2)
+        .and_then(|count| start.checked_add(count))
+    else {
+        return HELPER_FALLBACK;
+    };
+    if dst as usize >= state.register_count() || end as usize > state.register_count() {
+        return HELPER_FALLBACK;
+    }
+    let Some(keys) = (start..end)
+        .step_by(2)
+        .map(|reg| {
+            state
+                .with_value(reg, MapKey::of)
+                .flatten()
+                .filter(|_| state.holds_value(reg + 1))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        return HELPER_FALLBACK;
+    };
+    let mut map = WzMap::default();
+    for (reg, key) in (start..end).step_by(2).zip(keys) {
+        state.clear_register(reg);
+        let value = state
+            .take_value(reg + 1)
+            .expect("a checked map literal operand");
+        map.insert(key, value);
+    }
+    state.write_guest(dst, GuestValue::Map(Heap::new(map)));
     HELPER_SUCCESS
 }
 
@@ -457,27 +561,37 @@ pub unsafe extern "C" fn wizzy_native_map_write(
     {
         return HELPER_FALLBACK;
     }
-    let (Some(NativeValue::Int(key)), Some(NativeValue::Int(value_to_write))) =
-        (state.read(key), state.read(value))
-    else {
-        return HELPER_FALLBACK;
-    };
     let Some(handle) = state.object_handle(root) else {
         return HELPER_FALLBACK;
     };
-    if !state.owned(root) || !state.sync_object(handle) {
+    if root == value || !state.owned(root) || !state.sync_object(handle) {
         return HELPER_FALLBACK;
     }
-    let Some(map) = state.objects[handle]
-        .as_mut()
-        .and_then(NativeObject::int_map_mut)
-    else {
+    if let (Some(NativeValue::Int(key)), Some(NativeValue::Int(payload))) =
+        (state.read(key), state.read(value))
+        && let Some(map) = state.objects[handle]
+            .as_mut()
+            .and_then(NativeObject::int_map_mut)
+    {
+        map.insert(key, payload, capacity as usize);
+        state.refresh_view(handle);
+        state.retag_int_map(handle);
+        state.clear_scalar(value);
+        return HELPER_SUCCESS;
+    }
+    if !matches!(
+        state.objects[handle],
+        Some(NativeObject::IntMap(_) | NativeObject::Guest(GuestValue::Map(_)))
+    ) {
+        return HELPER_FALLBACK;
+    }
+    let Some(key) = state.with_value(key, MapKey::of).flatten() else {
         return HELPER_FALLBACK;
     };
-    map.insert(key, value_to_write, capacity as usize);
-    state.refresh_view(handle);
-    state.retag_int_map(handle);
-    state.clear_scalar(value);
+    let Some(payload) = state.take_value(value) else {
+        return HELPER_FALLBACK;
+    };
+    state.insert_guest_map(handle, key, payload);
     HELPER_SUCCESS
 }
 
@@ -500,28 +614,28 @@ pub unsafe extern "C" fn wizzy_native_map_read(
     {
         return HELPER_FALLBACK;
     }
-    let Some(NativeValue::Int(key)) = state.read(key) else {
-        return HELPER_FALLBACK;
-    };
     let Some(handle) = state.object_handle(src) else {
         return HELPER_FALLBACK;
     };
     if !state.sync_object(handle) {
         return HELPER_FALLBACK;
     }
-    let Some(map) = state.objects[handle]
-        .as_ref()
-        .and_then(NativeObject::int_map)
-    else {
-        return HELPER_FALLBACK;
+    let value = if let (Some(NativeObject::IntMap(map)), Some(NativeValue::Int(key))) =
+        (state.objects[handle].as_ref(), state.read(key))
+    {
+        map.get(key).map(GuestValue::Int)
+    } else {
+        let Some(key) = state.with_value(key, MapKey::of).flatten() else {
+            return HELPER_FALLBACK;
+        };
+        match state.objects[handle].as_ref() {
+            Some(NativeObject::Guest(GuestValue::Map(map))) => map.get(&key).cloned(),
+            Some(NativeObject::IntMap(_)) => None,
+            _ => return HELPER_FALLBACK,
+        }
     };
-    let value = map.get(key);
-    let found = GuestValue::new_enum(
-        EnumId(option),
-        u32::from(value.is_none()),
-        value.into_iter().map(GuestValue::Int),
-    );
-    state.write_object(dst, NativeObject::from_value(found));
+    let variant = u32::from(value.is_none());
+    state.write_guest(dst, GuestValue::new_enum(EnumId(option), variant, value));
     HELPER_SUCCESS
 }
 
@@ -626,7 +740,8 @@ pub unsafe extern "C" fn wizzy_native_iter_len(state: *mut NativeState, dst: u32
         return HELPER_FALLBACK;
     }
     let len = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::List(list))) => Some(list.len()),
+        Some(NativeObject::Guest(value)) if iterable_guest(value) => Some(iter_len(value)),
+        Some(NativeObject::IntMap(map)) => Some(map.entries().len()),
         Some(NativeObject::IntList(list)) => Some(list.values().len()),
         Some(NativeObject::TaskList(list)) => Some(list.len()),
         _ => None,
@@ -636,6 +751,44 @@ pub unsafe extern "C" fn wizzy_native_iter_len(state: *mut NativeState, dst: u32
     };
     state.write(dst, NativeValue::Int(len));
     HELPER_SUCCESS
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_iter_advance(
+    state: *mut NativeState,
+    dst: u32,
+    src: u32,
+) -> i32 {
+    // SAFETY: the helper ABI requires exclusive access to a live state.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return HELPER_FALLBACK;
+    };
+    let Some((handle, index)) = synced_indexed_source(state, dst, src, dst) else {
+        return HELPER_FALLBACK;
+    };
+    let next = match state.objects[handle].as_ref() {
+        Some(NativeObject::Guest(value)) if iterable_guest(value) => iter_advance(value, index),
+        Some(NativeObject::IntMap(_) | NativeObject::IntList(_) | NativeObject::TaskList(_)) => {
+            index
+        }
+        _ => return HELPER_FALLBACK,
+    };
+    let Ok(next) = i64::try_from(next) else {
+        return HELPER_FALLBACK;
+    };
+    state.write(dst, NativeValue::Int(next));
+    HELPER_SUCCESS
+}
+
+fn iterable_guest(value: &GuestValue) -> bool {
+    matches!(
+        value,
+        GuestValue::List(_)
+            | GuestValue::Map(_)
+            | GuestValue::Set(_)
+            | GuestValue::Deque(_)
+            | GuestValue::Bytes(_)
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -654,9 +807,19 @@ pub unsafe extern "C" fn wizzy_native_iter_element(
         return HELPER_FALLBACK;
     };
     let value = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::List(list))) => list
-            .get(index)
-            .map(|value| NativeObject::from_value(value.into_owned())),
+        Some(NativeObject::Guest(value))
+            if iterable_guest(value)
+                && index < iter_len(value)
+                && iter_advance(value, index) == index =>
+        {
+            Some(NativeObject::from_value(iter_element(value, index)))
+        }
+        Some(NativeObject::IntMap(map)) => map.entries().get(index).map(|&(key, value)| {
+            NativeObject::from_value(GuestValue::new_tuple([
+                GuestValue::Int(key),
+                GuestValue::Int(value),
+            ]))
+        }),
         Some(NativeObject::IntList(list)) => list
             .values()
             .get(index)
@@ -712,7 +875,7 @@ pub unsafe extern "C" fn wizzy_native_task_join(
     HELPER_SUCCESS
 }
 
-fn push_object(
+fn push_list_element(
     state: &mut NativeState,
     dst: u32,
     list: u32,
@@ -720,15 +883,16 @@ fn push_object(
     writeback: u32,
     handle: usize,
 ) -> i32 {
-    if !state.owned(value) || !state.sync_object(handle) {
+    if !state.sync_object(handle) {
         return HELPER_FALLBACK;
     }
-    let compact_task = state.object_handle(value).is_some_and(|handle| {
-        matches!(
-            state.objects[handle].as_ref(),
-            Some(NativeObject::ScalarTask(_))
-        )
-    });
+    let compact_task = state.owned(value)
+        && state.object_handle(value).is_some_and(|handle| {
+            matches!(
+                state.objects[handle].as_ref(),
+                Some(NativeObject::ScalarTask(_))
+            )
+        });
     let list_object = state.objects[handle].as_ref();
     let takes_compact_task = match list_object {
         Some(NativeObject::IntList(items)) => items.values().is_empty() && items.is_unique(),
@@ -815,13 +979,12 @@ fn push_guest_value(
     value: u32,
     writeback: u32,
 ) -> i32 {
-    let Some(value) = state.take_native_object(value) else {
+    let Some(value) = state.take_value(value) else {
         return HELPER_FALLBACK;
     };
-    let value = value.into_value();
-    let Some(list) = state.take_native_object(list) else {
-        return HELPER_FALLBACK;
-    };
+    let list = state
+        .take_native_object(list)
+        .expect("validated native list");
     let mut list = match list {
         NativeObject::IntList(list) => list.into_list(),
         NativeObject::Guest(GuestValue::List(list)) => list,

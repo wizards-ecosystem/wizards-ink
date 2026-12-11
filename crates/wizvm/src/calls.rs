@@ -176,7 +176,7 @@ impl Vm<'_> {
                 &held
             }
         };
-        let declaration = match value.copy_fields(&[0]) {
+        let declaration = match value.copy_fields([0]) {
             Some(Value::Int(conformance)) => usize::try_from(conformance)
                 .ok()
                 .and_then(|conformance| self.program.conformance_slots.get(conformance))
@@ -193,7 +193,7 @@ impl Vm<'_> {
                 .params
                 .len() as u32;
             (0..params - call.count)
-                .map(|field| value.copy_fields(&[1 + field]))
+                .map(|field| value.copy_fields([1 + field]))
                 .collect::<Option<Vec<Value>>>()
         });
         let (Some(declaration), Some(bounds)) = (declaration, nested) else {
@@ -704,7 +704,8 @@ impl Vm<'_> {
             .collect();
         let retired = self.pop_frame();
         if let Some(id) = cache_const {
-            self.consts[id.0 as usize] = Some(self.slot_value(&value));
+            let cached = self.slot_value(&value);
+            self.consts.remember_value(id, cached);
         }
         if caller_base == usize::MAX {
             let value = self.materialize(value);

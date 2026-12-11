@@ -8,8 +8,8 @@ use wizir::code::{Op, Reg, ScalarType};
 use wizir::numeric::{FloatKind, IntKind, NumKind, NumOp};
 
 use super::{
-    EmitContext, fallback_if, load_float, lost_scalar_eligibility, store_condition, store_float,
-    store_reg, trap_if,
+    EmitContext, emit_state_helper_call, fallback_if, load_float, lost_scalar_eligibility,
+    store_condition, store_float, store_reg, trap_if,
 };
 
 #[derive(Clone, Copy)]
@@ -28,15 +28,10 @@ pub(super) enum CheckedOp {
 }
 
 pub(crate) fn native_number(program: &Program, index: u32) -> Option<NativeValue> {
-    let number = program.numbers.get(index as usize)?;
-    let value = match *number {
-        wizir::code::Number::Fixed(value) => wizexec::interp::value::Value::Fixed(value),
-        wizir::code::Number::Raw(value) => wizexec::interp::value::Value::Raw(value),
-    };
-    NativeValue::of_guest(&value)
+    NativeValue::of_guest(&(*program.numbers.get(index as usize)?).into())
 }
 
-/// Cranelift has no raw float remainder, and a 64-bit negation or signed quotient has no wider word to range-check, so those stay on the VM.
+/// Numeric operations emitted inline without the shared arithmetic helper.
 pub(crate) fn native_numeric(numeric: wizir::code::Numeric) -> bool {
     match (numeric.kind, numeric.op) {
         (NumKind::Raw(_), op) => op != NumOp::Rem,
@@ -147,8 +142,7 @@ pub(super) fn emit_arithmetic_op(
             store_condition(builder, regs, dst, value);
         }
         Op::Eq(dst, a, b) | Op::Ne(dst, a, b) => {
-            let value = emit_equality(builder, context, pc, a, b, matches!(op, Op::Ne(..)));
-            store_condition(builder, regs, dst, value);
+            emit_equality(builder, context, pc, dst, (a, b), matches!(op, Op::Ne(..)));
         }
         Op::Lt(dst, a, b) => emit_ordering_op(
             builder,
@@ -442,40 +436,40 @@ fn emit_equality(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     pc: usize,
-    a: Reg,
-    b: Reg,
+    dst: Reg,
+    (a, b): (Reg, Reg),
     negated: bool,
-) -> Value {
+) {
     let EmitContext {
-        regs, exit, kinds, ..
+        regs,
+        helpers,
+        kinds,
+        ..
     } = context;
-    let kind = kinds[a as usize];
-    if let Some(kind) = kind {
-        if kind == ScalarType::Float {
+    let integer = if negated {
+        IntCC::NotEqual
+    } else {
+        IntCC::Equal
+    };
+    let float = if negated {
+        FloatCC::NotEqual
+    } else {
+        FloatCC::Equal
+    };
+    if let Some(kind) = kinds[a as usize] {
+        let same = if kind == ScalarType::Float {
             let a = load_float(builder, regs, a);
             let b = load_float(builder, regs, b);
-            return builder.ins().fcmp(
-                if negated {
-                    FloatCC::NotEqual
-                } else {
-                    FloatCC::Equal
-                },
-                a,
-                b,
-            );
-        }
-        let a = regs.value(builder, a);
-        let b = regs.value(builder, b);
-        return builder.ins().icmp(
-            if negated {
-                IntCC::NotEqual
-            } else {
-                IntCC::Equal
-            },
-            a,
-            b,
-        );
+            builder.ins().fcmp(float, a, b)
+        } else {
+            let a = regs.value(builder, a);
+            let b = regs.value(builder, b);
+            builder.ins().icmp(integer, a, b)
+        };
+        store_condition(builder, regs, dst, same);
+        return;
     }
+
     let a_tag = regs.tag(builder, a);
     let b_tag = regs.tag(builder, b);
     let matching = builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
@@ -485,48 +479,48 @@ fn emit_equality(
         scalar = builder.ins().bor(scalar, matches);
     }
     let supported = builder.ins().band(matching, scalar);
-    let unsupported = builder.ins().icmp_imm_s(IntCC::Equal, supported, 0);
-    fallback_if(builder, regs, unsupported, exit, pc);
-
-    let floating = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_FLOAT);
+    let fast = builder.create_block();
+    let slow = builder.create_block();
     let floats = builder.create_block();
     let integers = builder.create_block();
     let joined = builder.create_block();
-    builder.append_block_param(joined, types::I8);
+    builder.ins().brif(supported, fast, &[], slow, &[]);
+
+    builder.switch_to_block(slow);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[dst, a, b],
+        helpers.equality,
+        &[
+            i64::from(dst),
+            i64::from(a),
+            i64::from(b),
+            i64::from(negated),
+        ],
+    );
+    builder.ins().jump(joined, &[]);
+
+    builder.switch_to_block(fast);
+    let floating = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_FLOAT);
     builder.ins().brif(floating, floats, &[], integers, &[]);
 
     builder.switch_to_block(floats);
     let a_float = load_float(builder, regs, a);
     let b_float = load_float(builder, regs, b);
-    let value = builder.ins().fcmp(
-        if negated {
-            FloatCC::NotEqual
-        } else {
-            FloatCC::Equal
-        },
-        a_float,
-        b_float,
-    );
-    let value = [value.into()];
-    builder.ins().jump(joined, &value);
+    let equal = builder.ins().fcmp(float, a_float, b_float);
+    store_condition(builder, regs, dst, equal);
+    builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(integers);
     let a = regs.value(builder, a);
     let b = regs.value(builder, b);
-    let value = builder.ins().icmp(
-        if negated {
-            IntCC::NotEqual
-        } else {
-            IntCC::Equal
-        },
-        a,
-        b,
-    );
-    let value = [value.into()];
-    builder.ins().jump(joined, &value);
+    let equal = builder.ins().icmp(integer, a, b);
+    store_condition(builder, regs, dst, equal);
+    builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
-    builder.block_params(joined)[0]
 }
 
 fn emit_ordering_op(
@@ -537,7 +531,7 @@ fn emit_ordering_op(
     (a, b): (Reg, Reg),
     (integer, float): (IntCC, FloatCC),
 ) {
-    let value = emit_ordering(builder, context, pc, a, b, integer, float);
+    let value = emit_ordering(builder, context, pc, dst, (a, b), (integer, float));
     store_condition(builder, context.regs, dst, value);
 }
 
@@ -700,14 +694,11 @@ fn emit_ordering(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     pc: usize,
-    a: Reg,
-    b: Reg,
-    integer: IntCC,
-    float: FloatCC,
+    dst: Reg,
+    (a, b): (Reg, Reg),
+    (integer, float): (IntCC, FloatCC),
 ) -> Value {
-    let EmitContext {
-        regs, exit, kinds, ..
-    } = context;
+    let EmitContext { regs, kinds, .. } = context;
     let kind = kinds[a as usize];
     match kind {
         Some(ScalarType::Int) => {
@@ -734,18 +725,34 @@ fn emit_ordering(
     }
     let a_tag = regs.tag(builder, a);
     let b_tag = regs.tag(builder, b);
-    let different = builder.ins().icmp(IntCC::NotEqual, a_tag, b_tag);
+    let matching = builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
     let integer_tag = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT);
     let float_tag = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_FLOAT);
     let scalar = builder.ins().bor(integer_tag, float_tag);
-    let unsupported_tag = builder.ins().icmp_imm_s(IntCC::Equal, scalar, 0);
-    let unsupported = builder.ins().bor(different, unsupported_tag);
-    fallback_if(builder, regs, unsupported, exit, pc);
+    let fast_path = builder.ins().band(matching, scalar);
 
+    let fast = builder.create_block();
+    let other = builder.create_block();
     let floats = builder.create_block();
     let integers = builder.create_block();
     let joined = builder.create_block();
     builder.append_block_param(joined, types::I8);
+    builder.ins().brif(fast_path, fast, &[], other, &[]);
+
+    builder.switch_to_block(other);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[dst, a, b],
+        context.helpers.numeric,
+        &[pc as i64],
+    );
+    let result = regs.value(builder, dst);
+    let result = builder.ins().ireduce(types::I8, result);
+    builder.ins().jump(joined, &[result.into()]);
+
+    builder.switch_to_block(fast);
     builder.ins().brif(float_tag, floats, &[], integers, &[]);
 
     builder.switch_to_block(floats);

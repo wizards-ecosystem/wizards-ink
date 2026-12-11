@@ -518,9 +518,9 @@ fn absorb(w: inout Walk, frame: Int, found: Summary) {
 }
 
 fn bind(w: inout Walk, place: (Int, Int), found: Summary) {
-    let before = w.slots[place] ?? nothing()
-    let after = join(before, found)
-    if after != before {
+    let before = w.slots[place]
+    let after = join(before ?? nothing(), found)
+    if before != Some(after) {
         w.slots[place] = after
         if w.read.contains(place) {
             w.again = true
