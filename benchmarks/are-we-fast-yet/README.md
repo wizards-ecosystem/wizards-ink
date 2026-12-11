@@ -8,12 +8,9 @@ Queens, Sieve, Storage and Towers.
 
 Stefan Marr, Benoit Daloze and Hanspeter Mössenböck, "Cross-Language Compiler Benchmarking: Are
 We Fast Yet?", DLS 2016, [doi:10.1145/2989225.2989232](https://doi.org/10.1145/2989225.2989232).
-The reference implementations are at
-[smarr/are-we-fast-yet](https://github.com/smarr/are-we-fast-yet). Its `LICENSE.md` gives each
-benchmark its source's licence: the suite's own code is MIT (the file headers), Richards and
-DeltaBlue derive from Mario Wolczko's Smalltalk sources under his terms, and NBody and Mandelbrot
-come from the Computer Language Benchmarks Game under the Revised BSD licence. These programs are
-new Wizzy code; the Json input document is the one text they share with the suite.
+The reference implementations and their notices are in [Are We Fast Yet](https://github.com/smarr/are-we-fast-yet).
+The [Wizzy third-party notices](../../THIRD-PARTY.md) record the terms for the ports and
+the unresolved redistribution permission for Richards and DeltaBlue.
 
 ## Running one
 

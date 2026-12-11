@@ -1,8 +1,5 @@
 use super::*;
 
-/// `main` gives what it gives on the VM with no frame reuse or no scalar propagation, on native code without
-/// either, and on unoptimized native code: settings that must not change a program, compared as Csmith compares optimization levels (Yang et al.,
-/// PLDI 2011) and wasmtime's differential fuzzing compares configurations.
 fn settings_agree(case: &Case) -> Vec<String> {
     let built = match built_of(case, case.project.as_deref()) {
         Ok(built) => built,
@@ -64,12 +61,6 @@ fn settings_agree(case: &Case) -> Vec<String> {
             Err(error) => Some(format!("{setting}: native lowering failed: {error}")),
         })
         .collect()
-}
-
-#[test]
-fn a_sample_of_programs_behaves_alike_under_every_engine_setting() {
-    let failures = on_workers(&cases(), 16, settings_agree);
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

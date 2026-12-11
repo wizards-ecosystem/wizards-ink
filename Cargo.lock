@@ -1803,7 +1803,6 @@ name = "wizgen"
 version = "0.3.0"
 dependencies = [
  "cranelift",
- "object",
  "wizc",
  "wizexec",
  "wizir",

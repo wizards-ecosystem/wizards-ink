@@ -22,4 +22,3 @@ cranelift = { workspace = true, features = ["object"] }
 
 [dev-dependencies]
 wizc = { path = "../wizc" }
-object = { version = "0.40", default-features = false, features = ["read"] }
