@@ -1,0 +1,166 @@
+import disposition
+import instructions.Kind
+import ownership_flow
+import ownership_flow.Flow
+import strengthen
+import wirm
+import wirm.Body
+import wirm.Ownership
+import wirm.Register
+import wirm.Span
+
+pub fn branches(program: wirm.Program, b: inout Body) {
+    let next = ownership_flow.control_edges(b)
+    let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
+    if splits.len() == 0 {
+        return
+    }
+    let flows = ownership_flow.flows_with_plans(program, b)
+    var fallthrough = b.ops.map(fn(_) { List<Int>() })
+    var taken = b.ops.map(fn(_) { List<Int>() })
+    for reg in candidates(program, b, flows) {
+        let live = ownership_flow.live_in(next, flows, reg)
+        for pc in splits {
+            match (live[next[pc][0]], live[next[pc][1]]) {
+                (true, false) => taken[pc].push(reg)
+                (false, true) => fallthrough[pc].push(reg)
+                _ => {}
+            }
+        }
+    }
+    if fallthrough.any(fn(regs) { regs.len() > 0 })
+        || taken.any(fn(regs) { regs.len() > 0 }) {
+        rewrite(&b, fallthrough, taken)
+    }
+}
+
+fn candidates(program: wirm.Program, b: Body, flows: List<Flow>) -> List<Int> {
+    var pinned = strengthen.retained(program, b)
+    var counted = Set<Int>()
+    for pc in 0..b.ops.len() {
+        let plan = program.plans.items[b.unwind[pc]]
+        for entry in plan.entries {
+            pinned.add(entry.slot.index)
+        }
+        if let Some(reg) = plan.retiring {
+            pinned.add(reg.index)
+        }
+        match wirm.class_of(b.classes[pc]) {
+            Plain => {}
+            Counted => {
+                for reg in flows[pc].changes {
+                    counted.add(reg)
+                }
+            }
+            Linear | Resource => {
+                for reg in flows[pc].changes {
+                    pinned.add(reg)
+                }
+            }
+        }
+    }
+    counted.to_list().filter(fn(reg) { !pinned.contains(reg) }).sorted()
+}
+
+fn rewrite(b: inout Body, fallthrough: List<List<Int>>, taken: List<List<Int>>) {
+    let original = b
+    let count = b.ops.len()
+    var remap = List<Int>()
+    var next = 0
+    for pc in 0..count {
+        remap.push(next)
+        next += 1 + fallthrough[pc].len()
+    }
+    var edges = List<Int>()
+    for regs in taken {
+        if regs.len() == 0 {
+            edges.push(-1)
+        } else {
+            edges.push(next)
+            next += regs.len() + 1
+        }
+    }
+    remap.push(next)
+    b.ops = []
+    b.starts = []
+    b.words = []
+    b.span_starts = []
+    b.span_ends = []
+    b.unwind = []
+    b.classes = []
+    b.labels = original
+        .labels
+        .map(
+            fn(pc) {
+                if pc < 0 { pc } else { remap[pc] }
+            },
+        )
+    b.narrow_pcs = original.narrow_pcs.map(fn(pc) { remap[pc] })
+    b.frame_pcs = original.frame_pcs.map(fn(pc) { remap[pc] })
+    b.bindings = original
+        .bindings
+        .map(
+            fn(binding) {
+                wirm.ScopeBinding(
+                    ..binding,
+                    at: if binding.at < 0 { binding.at } else { remap[binding.at] },
+                )
+            },
+        )
+    var destinations = List<(Int, Int)>()
+    for pc in 0..count {
+        let row = original.table.rows[original.ops[pc]]
+        let span = span_at(original, pc)
+        let written = wirm.instruction(&b, row.name, span)
+        b.unwind[written] = original.unwind[pc]
+        b.classes[written] = original.classes[pc]
+        b.placed = row.operands.len()
+        let start = original.starts[pc]
+        let end = original.starts.get(pc + 1) ?? original.words.len()
+        b.words.extend(original.words[start..end])
+        for operand in 0..row.operands.len() {
+            if row.operands[operand].kind != TargetArg {
+                continue
+            }
+            let before = disposition.word_of(original, pc, operand)
+            let target = original.words[before]
+            let after = b.starts[written] + before - start
+            if edges[pc] >= 0 {
+                destinations.push((pc, target))
+                b.words[after] = edges[pc]
+            } else {
+                b.words[after] = remap[target]
+            }
+        }
+        if fallthrough[pc].len() > 0 {
+            emit(&b, fallthrough[pc], span, original.unwind[pc + 1])
+        }
+    }
+    for (pc, target) in destinations {
+        let span = span_at(original, pc)
+        let plan = original.unwind[target]
+        emit(&b, taken[pc], span, plan)
+        let label = wirm.label(&b)
+        b.labels[label.index] = remap[target]
+        let jump = wirm.jump(&b, label, span)
+        b.unwind[jump] = plan
+    }
+    if let Some(failures) = original.failures {
+        var probes = b.ops.map(fn(_) { List<wirm.Probe>() })
+        for pc in 0..count {
+            probes[remap[pc]] = failures.instructions[pc]
+        }
+        b.failures = Some(wirm.Failures(..failures, instructions: probes))
+    }
+}
+
+fn emit(b: inout Body, regs: List<Int>, span: Span, plan: Int) {
+    for reg in regs {
+        let pc = wirm.release(&b, Register(index: reg), span)
+        b.unwind[pc] = plan
+    }
+}
+
+fn span_at(b: Body, pc: Int) -> Span {
+    Span(start: b.span_starts[pc], end: b.span_ends[pc])
+}

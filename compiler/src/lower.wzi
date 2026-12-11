@@ -17,6 +17,7 @@ import lower_patterns
 import lower_places
 import lower_tasks
 import lower_world
+import releases
 import seating
 import strengthen
 import traits
@@ -455,6 +456,7 @@ fn finish(l: inout Lowering, id: wirm.BodyId) {
     seating.seat(&l.program, &l.b, l.pinned)
     disposition.annotate(&l.program, &l.b)
     strengthen.copies(l.program, &l.b)
+    releases.branches(l.program, &l.b)
     wirm.complete(&l.program, id, l.b)
 }
 
