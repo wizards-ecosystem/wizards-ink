@@ -328,8 +328,14 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
                 }
             }
         }
-        TupleExpr | ListExpr | RangeExpr | UnaryExpr | ScopeExpr | SpawnExpr =>
-            each(&w, parts, Value)
+        UnaryExpr => {
+            let mode = match operator(w, node) {
+                Bang | Tilde | Minus => Value
+                _ => Borrow
+            }
+            each(&w, parts, mode)
+        }
+        TupleExpr | ListExpr | RangeExpr | ScopeExpr | SpawnExpr => each(&w, parts, Value)
         MapExpr => {
             for entry in parts {
                 each(&w, view.children(w.s, entry), Value)
