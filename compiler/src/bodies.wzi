@@ -549,8 +549,9 @@ fn finish(c: inout Checker) {
         }
     }
     for (index, pending) in c.calls {
-        if let Some(at) = typed.row(body, NodeId(index)) {
-            body.calls[at] = Some(settled_call(&c, &memo, pending))
+        let site = NodeId(index)
+        if let Some(at) = typed.row(body, site) {
+            body.calls[at] = Some(settled_call(&c, &memo, pending, site))
         }
     }
     for (index, made) in c.closures {
@@ -737,6 +738,7 @@ fn settled_call(
     c: inout Checker,
     memo: inout Map<Int, TypeId>,
     pending: Pending,
+    site: NodeId,
 ) -> typed.Call {
     var type_args = List<TypeId>()
     for ty in pending.type_args {
@@ -760,7 +762,30 @@ fn settled_call(
         let wanted = witness
             .args
             .map(fn(arg) { c.world.types.instantiate(arg, type_args) })
-        evidence.push(evidence_for(&c, held, subject, witness.wanted, wanted))
+        let answer = entail.entails(
+            &c.world,
+            c.known,
+            subject,
+            witness.wanted,
+            wanted,
+            held,
+        )
+        match answer {
+            entail.Entailment.Holds =>
+                evidence.push(evidence_for(&c, held, subject, witness.wanted, wanted))
+            entail.Entailment.Missing => {
+                missing_interface(
+                    &c,
+                    site,
+                    pending.callee,
+                    subject,
+                    witness.wanted,
+                    wanted,
+                )
+                evidence.push(typed.Evidence.Unmet)
+            }
+            entail.Entailment.Unknown => evidence.push(typed.Evidence.Unmet)
+        }
     }
     typed.Call(
         callee: pending.callee,
@@ -769,6 +794,43 @@ fn settled_call(
         type_args,
         evidence,
     )
+}
+
+fn missing_interface(
+    c: inout Checker,
+    site: NodeId,
+    target: typed.Callee,
+    subject: TypeId,
+    contract: Int,
+    args: List<TypeId>,
+) {
+    let callee = match target {
+        CallsFunction(id) => c.world.fns[id].name
+        CallsBuiltin(id) => c.world.builtins[id].name
+        _ => return
+    }
+    let shown = c.world.display(c.generics, subject)
+    let interface_name = c.world.interfaces[contract].name
+    let wanted = if args.len() == 0 {
+        interface_name
+    } else {
+        let written = args.map(fn(arg) { c.world.display(c.generics, arg) }).join(", ")
+        "{interface_name}<{written}>"
+    }
+    let detail = match c.world.types.kind(subject) {
+        Generic(_) => "`{shown}` is a type parameter without a `{wanted}` bound"
+        _ => "no conformance of `{shown}` to `{wanted}` holds"
+    }
+    c
+        .diagnostics
+        .push(
+            report.error(
+                "missing-bound",
+                view.start(c.s, site),
+                view.end(c.s, site),
+                "`{shown}` must conform to `{wanted}` here: `{callee}` needs it, but {detail}",
+            ),
+        )
 }
 
 /// How a type meets the bound `contract<args>`: a bound of the definition on that type parameter,

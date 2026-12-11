@@ -573,6 +573,41 @@ fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
 }
 
 #[test]
+fn the_wizzy_compiler_checks_the_bounds_of_a_calls_conformance() {
+    let source = r#"
+interface Measure {
+    fn measure(value: Self) -> Int
+}
+
+struct Bundle<T> {
+    item: T
+}
+
+conform Bundle<T: Measure> to Measure {
+    fn measure(value: Bundle<T>) -> Int {
+        value.item.measure()
+    }
+}
+
+fn amount<T: Measure>(value: T) -> Int {
+    value.measure()
+}
+
+fn main() uses io {
+    print("{amount(Bundle(item: 4))}")
+}
+"#;
+    let dump = frontend_run(&["bodies", "/std"], &standard_files(), source)
+        .expect("the body pass reports diagnostics");
+    assert!(
+        dump.lines()
+            .any(|line| line.starts_with("diagnostic error missing-bound ")
+                && line.contains("`Bundle<Int>`")),
+        "{dump}"
+    );
+}
+
+#[test]
 #[ignore = "every input, run by the nightly soak"]
 fn every_input_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Bodies);
