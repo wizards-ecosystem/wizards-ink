@@ -32,7 +32,7 @@ use super::{
     ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
-use blocks::{emit_block_construct, emit_is_variant};
+use blocks::{emit_block_construct, emit_is_variant, emit_release_held};
 use collections::{emit_cleanup, emit_release_register};
 use constructs::{emit_call_op, emit_variant_construct};
 use control::{
@@ -58,6 +58,7 @@ pub(super) struct EmitContext<'regs> {
     pub(super) direct_parameter_kinds: &'regs [Vec<DirectParameterKind>],
     pub(super) block_results: &'regs [bool],
     pub(super) guarded_returns: &'regs [Vec<DirectGuardedReturn>],
+    pub(super) owners: &'regs [Vec<bool>],
     pub(super) kinds: &'regs [Option<ScalarType>],
     pub(super) fused_structs: &'regs [Option<FusedStruct>],
     pub(super) fused_list_reads: &'regs [bool],
@@ -227,29 +228,34 @@ fn emit_value_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let EmitContext {
-        regs,
-        helpers,
-        program,
-        ..
+        helpers, program, ..
     } = context;
     match op {
-        Op::Int(dst, value) => store_constant(builder, regs, dst, value, ScalarType::Int),
+        Op::Int(dst, value) => store_constant(builder, context, pc, dst, value, ScalarType::Int),
         Op::Float(dst, value) => {
             store_constant(
                 builder,
-                regs,
+                context,
+                pc,
                 dst,
                 value.to_bits() as i64,
                 ScalarType::Float,
             );
         }
         Op::Bool(dst, value) => {
-            store_constant(builder, regs, dst, i64::from(value), ScalarType::Bool);
+            store_constant(
+                builder,
+                context,
+                pc,
+                dst,
+                i64::from(value),
+                ScalarType::Bool,
+            );
         }
-        Op::Unit(dst) => store_constant(builder, regs, dst, 0, ScalarType::Unit),
+        Op::Unit(dst) => store_constant(builder, context, pc, dst, 0, ScalarType::Unit),
         Op::Number(dst, index) => {
             if let Some(number) = native_number(program, index) {
-                store_constant(builder, regs, dst, number.bits(), number.kind());
+                store_constant(builder, context, pc, dst, number.bits(), number.kind());
             } else {
                 emit_state_helper_call(builder, context, pc, &[dst], helpers.numeric, &[pc as i64]);
             }
@@ -440,13 +446,14 @@ fn exit_if(
 
 fn store_constant(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
+    context: EmitContext<'_>,
+    pc: usize,
     reg: Reg,
     value: i64,
     kind: ScalarType,
 ) {
     let value = builder.ins().iconst(types::I64, value);
-    store_reg(builder, regs, reg, value, kind);
+    store_scalar_result(builder, context, pc, reg, value, kind);
 }
 
 fn emit_state_helper_call(
@@ -527,6 +534,21 @@ fn store_reg(
     regs.set(builder, reg, value, tag);
 }
 
+/// A scalar result may reuse a register that still owns a boxed value.
+pub(super) fn store_scalar_result(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    reg: Reg,
+    value: Value,
+    kind: ScalarType,
+) {
+    if context.owners[pc][reg as usize] {
+        emit_release_held(builder, context, pc, reg);
+    }
+    store_reg(builder, context.regs, reg, value, kind);
+}
+
 fn helper_args(builder: &mut FunctionBuilder<'_>, state: Value, operands: &[i64]) -> Vec<Value> {
     let mut args = vec![state];
     args.extend(
@@ -580,12 +602,13 @@ fn lost_scalar_eligibility(pc: usize) -> String {
 
 fn store_condition(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
+    context: EmitContext<'_>,
+    pc: usize,
     reg: Reg,
     value: Value,
 ) {
     let value = builder.ins().uextend(types::I64, value);
-    store_reg(builder, regs, reg, value, ScalarType::Bool);
+    store_scalar_result(builder, context, pc, reg, value, ScalarType::Bool);
 }
 
 /// Terminal traps publish owners and operands of their active cleanup plan.
@@ -629,9 +652,15 @@ fn load_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Re
     builder.ins().bitcast(types::F64, MemFlagsData::new(), bits)
 }
 
-fn store_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg, value: Value) {
+fn store_float(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    reg: Reg,
+    value: Value,
+) {
     let bits = builder
         .ins()
         .bitcast(types::I64, MemFlagsData::new(), value);
-    store_reg(builder, regs, reg, bits, ScalarType::Float);
+    store_scalar_result(builder, context, pc, reg, bits, ScalarType::Float);
 }

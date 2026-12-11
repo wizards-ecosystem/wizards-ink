@@ -73,6 +73,7 @@ struct BodyAnalysis {
     guarded_entries: Vec<bool>,
     fused: FusedInstructions,
     initialized: Vec<Option<Vec<bool>>>,
+    owners: Vec<Vec<bool>>,
     published: Vec<Vec<bool>>,
     unwind: Vec<Vec<bool>>,
 }
@@ -364,6 +365,7 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
         guarded_entries,
         fused,
         initialized,
+        owners: preserved,
         published,
         unwind,
     })
@@ -484,6 +486,7 @@ fn emit_function(
         direct_parameter_kinds,
         block_results: plan.block_results,
         guarded_returns: plan.guarded_returns,
+        owners: &analysis.owners,
         kinds: plan.kinds,
         fused_structs: &analysis.fused.structs,
         fused_list_reads: &analysis.fused.list_reads,

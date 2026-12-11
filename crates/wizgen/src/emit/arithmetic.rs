@@ -1,7 +1,6 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FloatCC, FunctionBuilder, Ieee64, InstBuilder, IntCC, Value, types};
 
-use crate::registers::NativeRegisters;
 use crate::{NativeTrapKind, NativeValue, SLOT_BOOL, SLOT_FLOAT, SLOT_INT, SLOT_UNIT};
 use wizir::code::Program;
 use wizir::code::{Op, Reg, ScalarType};
@@ -9,7 +8,7 @@ use wizir::numeric::{FloatKind, IntKind, NumKind, NumOp};
 
 use super::{
     EmitContext, emit_state_helper_call, fallback_if, load_float, lost_scalar_eligibility,
-    store_condition, store_float, store_reg, trap_if,
+    store_condition, store_float, store_scalar_result, trap_if,
 };
 
 #[derive(Clone, Copy)]
@@ -70,6 +69,7 @@ pub(super) fn emit_checked(
 pub(super) fn emit_count_ones(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
+    pc: usize,
     dst: Reg,
     start: Reg,
 ) {
@@ -83,7 +83,7 @@ pub(super) fn emit_count_ones(
         _ => value,
     };
     let count = builder.ins().popcnt(value);
-    store_reg(builder, regs, dst, count, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, count, ScalarType::Int);
 }
 
 pub(super) fn emit_arithmetic_op(
@@ -128,7 +128,7 @@ pub(super) fn emit_arithmetic_op(
         Op::NegFloat(dst, src) => {
             let value = load_float(builder, regs, src);
             let value = builder.ins().fneg(value);
-            store_float(builder, regs, dst, value);
+            store_float(builder, context, pc, dst, value);
         }
         Op::Numeric(dst, a, b, numeric) => {
             emit_numeric(builder, context, pc, dst, (a, Some(b)), numeric);
@@ -139,7 +139,7 @@ pub(super) fn emit_arithmetic_op(
         Op::Not(dst, src) => {
             let value = regs.value(builder, src);
             let value = builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
-            store_condition(builder, regs, dst, value);
+            store_condition(builder, context, pc, dst, value);
         }
         Op::Eq(dst, a, b) | Op::Ne(dst, a, b) => {
             emit_equality(builder, context, pc, dst, (a, b), matches!(op, Op::Ne(..)));
@@ -193,7 +193,7 @@ fn emit_checked_int(
     let a = regs.value(builder, a);
     let b = regs.value(builder, b);
     let value = emit_checked(builder, context, pc, op, a, b);
-    store_reg(builder, regs, dst, value, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
 }
 
 fn emit_checked_imm(
@@ -228,7 +228,7 @@ fn emit_checked_imm(
         let immediate = builder.ins().iconst(types::I64, immediate);
         emit_checked(builder, context, pc, op, value, immediate)
     });
-    store_reg(builder, regs, dst, value, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
 }
 
 fn emit_div(
@@ -286,7 +286,7 @@ fn emit_div_imm(
                 quotient
             }
         };
-        store_reg(builder, regs, dst, value, ScalarType::Int);
+        store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
         return;
     }
     let rhs = builder.ins().iconst(types::I64, immediate);
@@ -306,7 +306,7 @@ fn emit_int_negate(
     let overflow = builder.ins().icmp(IntCC::Equal, value, minimum);
     trap_if(builder, context, overflow, pc, NativeTrapKind::NegOverflow);
     let value = builder.ins().ineg(value);
-    store_reg(builder, regs, dst, value, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
 }
 
 fn emit_float(
@@ -347,7 +347,7 @@ fn emit_float(
     let masked = builder.ins().band(bits, exponent);
     let non_finite = builder.ins().icmp(IntCC::Equal, masked, exponent);
     trap_if(builder, context, non_finite, pc, kind);
-    store_reg(builder, regs, dst, bits, ScalarType::Float);
+    store_scalar_result(builder, context, pc, dst, bits, ScalarType::Float);
 }
 
 /// A result outside the domain, a zero divisor or a wide shift hands the instruction back to the VM.
@@ -362,7 +362,7 @@ fn emit_numeric(
     let EmitContext { regs, exit, .. } = context;
     let kind = match numeric.kind {
         NumKind::Raw(kind) => {
-            emit_raw(builder, regs, dst, (a, b), numeric.op, kind);
+            emit_raw(builder, context, pc, dst, (a, b), numeric.op, kind);
             return;
         }
         NumKind::Int(kind) => kind,
@@ -429,7 +429,7 @@ fn emit_numeric(
         IntKind::I64 => ScalarType::Int,
         kind => ScalarType::Fixed(kind),
     };
-    store_reg(builder, regs, dst, value, stored);
+    store_scalar_result(builder, context, pc, dst, value, stored);
 }
 
 fn emit_equality(
@@ -466,7 +466,7 @@ fn emit_equality(
             let b = regs.value(builder, b);
             builder.ins().icmp(integer, a, b)
         };
-        store_condition(builder, regs, dst, same);
+        store_condition(builder, context, pc, dst, same);
         return;
     }
 
@@ -510,14 +510,14 @@ fn emit_equality(
     let a_float = load_float(builder, regs, a);
     let b_float = load_float(builder, regs, b);
     let equal = builder.ins().fcmp(float, a_float, b_float);
-    store_condition(builder, regs, dst, equal);
+    store_condition(builder, context, pc, dst, equal);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(integers);
     let a = regs.value(builder, a);
     let b = regs.value(builder, b);
     let equal = builder.ins().icmp(integer, a, b);
-    store_condition(builder, regs, dst, equal);
+    store_condition(builder, context, pc, dst, equal);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -532,7 +532,7 @@ fn emit_ordering_op(
     (integer, float): (IntCC, FloatCC),
 ) {
     let value = emit_ordering(builder, context, pc, dst, (a, b), (integer, float));
-    store_condition(builder, context.regs, dst, value);
+    store_condition(builder, context, pc, dst, value);
 }
 
 fn emit_checked_div(
@@ -581,18 +581,20 @@ fn emit_checked_div(
         trap_if(builder, context, overflow, pc, NativeTrapKind::DivOverflow);
         builder.ins().sdiv(lhs, rhs)
     };
-    store_reg(builder, context.regs, dst, value, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
 }
 
 /// A NaN result becomes the canonical quiet NaN ([ADR-0157]).
 fn emit_raw(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
+    context: EmitContext<'_>,
+    pc: usize,
     dst: Reg,
     (a, b): (Reg, Option<Reg>),
     op: NumOp,
     kind: FloatKind,
 ) {
+    let regs = context.regs;
     let (float, word) = match kind {
         FloatKind::F32 => (types::F32, types::I32),
         FloatKind::F64 => (types::F64, types::I64),
@@ -630,7 +632,7 @@ fn emit_raw(
         .ins()
         .iconst(types::I64, kind.canonical_nan() as i64);
     let bits = builder.ins().select(nan, canonical, bits);
-    store_reg(builder, regs, dst, bits, ScalarType::Raw(kind));
+    store_scalar_result(builder, context, pc, dst, bits, ScalarType::Raw(kind));
 }
 
 /// The result and its overflow flag.

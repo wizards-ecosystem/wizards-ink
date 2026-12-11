@@ -17,9 +17,10 @@ use crate::{
 };
 use wizir::code::{Op, Reg};
 
-use super::blocks::{direct_scalar_kind_at, emit_block_release};
+use super::blocks::{direct_scalar_kind_at, emit_block_release, emit_release_held};
 use super::{
-    EmitContext, emit_raising_helper_call, emit_state_helper_call, exit_if, fallback_if, store_reg,
+    EmitContext, emit_raising_helper_call, emit_state_helper_call, exit_if, fallback_if,
+    store_scalar_result,
 };
 
 #[derive(Clone, Copy)]
@@ -60,17 +61,21 @@ pub(super) fn emit_clone_object(
 
 pub(super) fn emit_borrow_reg(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
+    context: EmitContext<'_>,
     pc: usize,
     dst: Reg,
     src: Reg,
 ) {
+    let EmitContext { regs, exit, .. } = context;
     let tag = regs.tag(builder, src);
     let uninitialized = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_UNINIT);
     let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
     let unsupported = builder.ins().bor(uninitialized, opaque);
     fallback_if(builder, regs, unsupported, exit, pc);
+    let value = regs.value(builder, src);
+    if dst != src && context.owners[pc][dst as usize] {
+        emit_release_held(builder, context, pc, dst);
+    }
 
     let classes = emit_borrow_source_classes(builder, tag);
     let objects = builder.create_block();
@@ -81,13 +86,11 @@ pub(super) fn emit_borrow_reg(
         .brif(classes.object_like, objects, &[], scalars, &[]);
 
     builder.switch_to_block(objects);
-    let handle = regs.value(builder, src);
     let borrowed = emit_borrowed_tag(builder, classes);
-    regs.set(builder, dst, handle, borrowed);
+    regs.set(builder, dst, value, borrowed);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(scalars);
-    let value = regs.value(builder, src);
     regs.set(builder, dst, value, tag);
     builder.ins().jump(joined, &[]);
 
@@ -204,7 +207,7 @@ pub(super) fn emit_int_list_read(
         let value = builder
             .ins()
             .load(types::I64, MemFlagsData::trusted(), element, 0);
-        store_reg(builder, regs, dst, value, ScalarType::Int);
+        store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
         return;
     }
     let slow = builder.create_block();
@@ -238,7 +241,7 @@ pub(super) fn emit_int_list_read(
     let value = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), element, 0);
-    store_reg(builder, regs, dst, value, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -487,7 +490,7 @@ pub(super) fn emit_int_list_push(
         .store(MemFlagsData::trusted(), dirty, view, VIEW_DIRTY);
     regs.clear(builder, value);
     let zero = builder.ins().iconst(types::I64, 0);
-    store_reg(builder, regs, dst, zero, ScalarType::Unit);
+    store_scalar_result(builder, context, pc, dst, zero, ScalarType::Unit);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -551,7 +554,7 @@ pub(super) fn emit_cleanup(
         emit_release_register(builder, context, pc, drop.slot);
     }
     let zero = builder.ins().iconst(types::I64, 0);
-    store_reg(builder, regs, dst, zero, ScalarType::Unit);
+    store_scalar_result(builder, context, pc, dst, zero, ScalarType::Unit);
 }
 
 pub(super) fn emit_release_register(
@@ -615,7 +618,7 @@ pub(super) fn emit_tags_equal<const N: usize>(
 }
 
 /// The operands and every live register holding the same object, which the helper retags in memory.
-fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
+pub(super) fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
     let mut affected = operands.to_vec();
     for (reg, live) in context.regs.published[pc].iter().copied().enumerate() {
         let reg = reg as Reg;

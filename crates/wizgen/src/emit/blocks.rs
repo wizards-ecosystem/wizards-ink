@@ -19,6 +19,7 @@ use wizir::ids::EnumId;
 
 use super::{
     EmitContext, emit_helper_call, emit_register_helper_call, emit_state_helper_call, store_reg,
+    store_scalar_result,
 };
 
 /// The value kind byte of a scalar compiled code reads from a field in place.
@@ -380,6 +381,9 @@ pub(super) fn emit_block_construct(
         ..
     } = context;
     if count == 0 && !context.standalone {
+        if context.owners[pc][dst as usize] {
+            emit_release_held(builder, context, pc, dst);
+        }
         let value = builder
             .ins()
             .iconst(types::I64, Block::fieldless_raw(kind, id, variant));
@@ -525,7 +529,7 @@ pub(super) fn emit_is_variant(
     let pointer = regs.value(builder, src);
     let matches = emit_block_variant_match(builder, pointer, id, variant);
     let matches = builder.ins().uextend(types::I64, matches);
-    store_reg(builder, regs, dst, matches, ScalarType::Bool);
+    store_scalar_result(builder, context, pc, dst, matches, ScalarType::Bool);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);

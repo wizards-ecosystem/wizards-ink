@@ -13,14 +13,14 @@ mod scalars;
 pub use liveness::live_in;
 pub use physical::{annotate_disposition, annotate_vacancies, register_holds_resource};
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::Range;
 
 use crate::code::{Mode as OperandMode, Operand, Place, local_operand, local_place, operand};
 
 use crate::code::{
-    Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg, Root,
-    Tables, shadow_in,
+    Access, Body, BodyId, DictionaryCallDecl, Op, OwnershipClass, ParamMode, Program, Proj, Reg,
+    Root, Tables, shadow_in,
 };
 use crate::types::Context;
 use crate::verify;
@@ -346,6 +346,97 @@ fn root_class(body: &Body, classes: &[OwnershipClass], root: Root) -> OwnershipC
     }
 }
 
+#[derive(Clone, Default)]
+struct SeatingLoans(BTreeMap<Reg, Vec<Root>>);
+
+impl SeatingLoans {
+    fn step(&mut self, op: Op, tables: Tables<'_>) {
+        let loan = match op {
+            Op::Load(dst, operand!(root, _, OperandMode::Borrow)) => {
+                let mut roots = root_local(root)
+                    .and_then(|src| self.0.get(&src))
+                    .cloned()
+                    .unwrap_or_default();
+                if !roots.contains(&root) {
+                    roots.push(root);
+                }
+                Some((dst, roots))
+            }
+            Op::Assign(dst, local_operand!(src, OperandMode::Move))
+            | Op::Load(dst, local_operand!(src, OperandMode::Move))
+            | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
+                self.0.get(&src).cloned().map(|roots| (dst, roots))
+            }
+            _ => None,
+        };
+        if !self.0.is_empty() {
+            for (reg, access) in op.effects(tables).accesses {
+                if access.changes() && !matches!(access, Access::Update(_)) {
+                    self.0.remove(&reg);
+                }
+            }
+        }
+        if let Some((dst, roots)) = loan {
+            self.0.insert(dst, roots);
+        }
+    }
+
+    fn join(&mut self, other: &Self) -> bool {
+        let mut changed = false;
+        for (&reg, roots) in &other.0 {
+            let held = self.0.entry(reg).or_default();
+            for &root in roots {
+                if !held.contains(&root) {
+                    held.push(root);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+}
+
+fn loans_at_calls(program: &Program, body: &Body, live_in: &[Vec<bool>]) -> Vec<Vec<Root>> {
+    let tables = program.tables();
+    let mut used = vec![Vec::new(); body.code.len()];
+    if !body
+        .code
+        .iter()
+        .any(|op| matches!(op, Op::Load(_, operand!(_, _, OperandMode::Borrow))))
+    {
+        return used;
+    }
+    let starts = block_heads(body);
+    let entries = forward_blocks(
+        &body.code,
+        &starts,
+        SeatingLoans::default(),
+        |_, pcs, loans| {
+            for pc in pcs {
+                loans.step(body.code[pc], tables);
+            }
+        },
+        SeatingLoans::join,
+    );
+    for (block, entry) in entries.into_iter().enumerate() {
+        let Some(mut loans) = entry else { continue };
+        for pc in block_range(&starts, block, body.code.len()) {
+            let op = body.code[pc];
+            if let Op::Call(_, _, _, _, writebacks) = op
+                && !tables.writebacks[writebacks as usize].is_empty()
+            {
+                for (&reg, roots) in &loans.0 {
+                    if live_in[pc][reg as usize] {
+                        used[pc].extend(roots);
+                    }
+                }
+            }
+            loans.step(op, tables);
+        }
+    }
+    used
+}
+
 /// Runs before the frame's plans are placed, so a linear owner's plans name the path it moves. A
 /// place stays whole while a borrow of its root is live, when a resource's `close` would see it
 /// after a failure, and when its value may reach a channel and its owner is held to its block's
@@ -357,8 +448,8 @@ pub fn strengthen_inout_seating(
 ) {
     let body = program.body(id);
     let registers = body.registers as usize;
-    let borrows = borrowed_values(&body.code, registers);
     let (live_in, _) = solve_liveness(&body.code, &body_flows(body, program.tables()), registers);
+    let loans = loans_at_calls(program, body, &live_in);
     let plan_held = plan_owned_registers(program.tables(), body);
     let mut replacements = Vec::new();
     OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
@@ -383,10 +474,7 @@ pub fn strengthen_inout_seating(
                 .any(|proj| matches!(proj, Proj::Slice(_)))
                 && !closed.contains(&entry.source.place)
                 && (!held || !reaching.contains(&entry.source.place))
-                && !borrows
-                    .iter()
-                    .enumerate()
-                    .any(|(view, roots)| live_in[pc][view] && roots.contains(&root))
+                && !loans[pc].contains(&root)
             {
                 entry.source.mode = OperandMode::Move;
                 changed = true;

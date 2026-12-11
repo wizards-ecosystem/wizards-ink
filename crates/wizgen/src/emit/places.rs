@@ -20,11 +20,11 @@ use super::blocks::{
 };
 use super::collections::{
     emit_borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read,
-    emit_int_list_write, emit_int_map_write, emit_tags_equal,
+    emit_int_list_write, emit_int_map_write, emit_tags_equal, object_aliases,
 };
 use super::{
     EmitContext, Targets, emit_helper_call, emit_raising_helper_call, emit_state_helper_call,
-    fallback_if, lost_scalar_eligibility, store_reg,
+    fallback_if, lost_scalar_eligibility, store_reg, store_scalar_result,
 };
 
 pub(super) fn emit_place_op(
@@ -40,7 +40,7 @@ pub(super) fn emit_place_op(
             builder,
             context,
             pc,
-            &native_regs(op, program),
+            &projection_registers(context, pc, op),
             context.helpers.cell_place,
             &[pc as i64],
         );
@@ -247,9 +247,7 @@ fn emit_borrow_load(
     dst: Reg,
     src: Reg,
 ) {
-    let EmitContext {
-        regs, exit, kinds, ..
-    } = context;
+    let EmitContext { regs, kinds, .. } = context;
     if kinds[src as usize].is_some() {
         copy_reg(builder, context, pc, dst, src, false);
     } else if context.guarded_borrows[pc] {
@@ -263,9 +261,12 @@ fn emit_borrow_load(
             .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
         let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
         let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
+        if dst != src && context.owners[pc][dst as usize] {
+            emit_release_held(builder, context, pc, dst);
+        }
         regs.set(builder, dst, view, borrowed);
     } else {
-        emit_borrow_reg(builder, regs, exit, pc, dst, src);
+        emit_borrow_reg(builder, context, pc, dst, src);
     }
 }
 
@@ -287,7 +288,7 @@ fn emit_read_path(
             builder,
             context,
             pc,
-            &[dst, src, range],
+            &object_aliases(context, pc, &[dst, src, range]),
             context.helpers.slice,
             &[i64::from(dst), i64::from(src), i64::from(range), pc as i64],
         );
@@ -312,6 +313,20 @@ fn emit_read_path(
     Ok(())
 }
 
+fn projection_registers(context: EmitContext<'_>, pc: usize, op: Op) -> Vec<Reg> {
+    let registers = native_regs(op, context.program);
+    // A slice can turn the packed list shared through a borrow of its owner.
+    if let Op::ReadPath(_, operand) | Op::Load(_, operand) = op
+        && matches!(
+            context.program.paths[operand.place.path as usize].first(),
+            Some(Proj::Slice(_))
+        )
+    {
+        return object_aliases(context, pc, &registers);
+    }
+    registers
+}
+
 fn emit_indexed_place(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -322,7 +337,7 @@ fn emit_indexed_place(
         builder,
         context,
         pc,
-        &native_regs(op, context.program),
+        &projection_registers(context, pc, op),
         context.helpers.indexed_place,
         &[pc as i64],
     );
@@ -356,7 +371,7 @@ fn emit_list_element_load(
     let value = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), element, 0);
-    store_reg(builder, context.regs, dst, value, ScalarType::Int);
+    store_scalar_result(builder, context, pc, dst, value, ScalarType::Int);
 }
 
 fn emit_field_load(

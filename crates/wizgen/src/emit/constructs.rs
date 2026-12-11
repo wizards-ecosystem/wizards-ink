@@ -124,7 +124,7 @@ pub(super) fn emit_call_op(
             if is_builtin(program, id, Builtin::CountOnes)
                 && inline_count_ones(context.kinds, dst, start) =>
         {
-            emit_count_ones(builder, context, dst, start);
+            emit_count_ones(builder, context, pc, dst, start);
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
             if is_builtin(program, id, Builtin::TaskJoin) =>
