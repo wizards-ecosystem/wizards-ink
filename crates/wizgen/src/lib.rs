@@ -371,13 +371,8 @@ fn prepare_body(
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
-    let main = program
-        .main
-        .and_then(|main| program.fns.get(main.function.0 as usize))
-        .is_some_and(|main| main.0 as usize == index);
-    let object_results = direct_bodies[index] || !main;
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(pc, body, &kinds, program, object_results, classes);
+        native[pc] = op_is_native(pc, body, &kinds, program, classes);
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]

@@ -203,9 +203,12 @@ fn run_main(
     loop {
         let (chunk, _) = native.run_chunk(&mut state, &mut root, TaskKey::ROOT, FUEL)?;
         match chunk {
-            NativeChunk::Returned(value) => {
+            NativeChunk::Returned(register) => {
+                let value = state
+                    .take_value(register)
+                    .ok_or("native return has no value")?;
                 admission.retire(&mut root.depth);
-                return Ok(Ok(value.into_guest()));
+                return Ok(Ok(value));
             }
             NativeChunk::Yielded => {
                 if let Some(signal) = root.driver.signal() {

@@ -188,6 +188,8 @@ runtime rebuilds from the native frames.
 Calls that need tagged values use the trampoline's register windows, including calls to
 compiled bodies that have no direct machine entry. A return names the exact result register,
 so the caller receives its owner or borrow before the callee's remaining owners are released.
+The same register carries a standalone entry's `Result` to the executable runtime. The VM uses
+the executed return instruction when it resumes a compiled frame to retire it or write back arguments.
 Packed integer maps keep the same heap node when code hands them to the VM or a host builtin.
 A write separates shared storage under the same copy-on-write rule as other maps.
 Projected VM loans and their aliases stay backed by the VM's slots when execution enters compiled code.

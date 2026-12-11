@@ -609,7 +609,7 @@ impl NativeState {
     }
 
     /// The value in `reg` moved out as the VM takes an argument: a borrowed register gives a copy.
-    pub(super) fn take_value(&mut self, reg: Reg) -> Option<GuestValue> {
+    pub fn take_value(&mut self, reg: Reg) -> Option<GuestValue> {
         if let Some(value) = self.read(reg) {
             self.clear_scalar(reg);
             return Some(value.into_guest());

@@ -33,6 +33,10 @@ fn an_executable_runs_main_as_the_vm_does() {
         ("tests/programs/overflow.wzi", 1),
         ("tests/programs/text.wzi", 1),
         (
+            "../wizc/tests/programs/core/an_entry_error_is_the_programs_outcome.wzi",
+            1,
+        ),
+        (
             "../wizc/tests/programs/core/a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi",
             1,
         ),

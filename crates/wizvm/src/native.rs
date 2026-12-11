@@ -56,11 +56,22 @@ impl Vm<'_> {
                 }
                 Ok(None)
             }
-            NativeChunk::Returned(value) => {
-                let value = value.into_guest();
-                let writebacks = self.frames[index].writebacks as usize;
-                if state.owns_nothing() && self.program.writebacks[writebacks].is_empty() {
+            NativeChunk::Returned(register) => {
+                let pc = state.current().1 as usize;
+                let frame = &self.frames[index];
+                let retires_root =
+                    frame.caller_base == usize::MAX && frame.persistent_slots.is_none();
+                let writebacks = &self.program.writebacks[frame.writebacks as usize];
+                if let Some(value) = state.read(register)
+                    && state.owns_nothing()
+                    && writebacks.is_empty()
+                {
+                    let base = frame.base;
                     self.frames[index].native_resident = false;
+                    if !retires_root {
+                        return Ok(Some(self.finish_frame(value.into_guest())?));
+                    }
+                    self.set_reg(base, register, value.into_guest());
                 } else {
                     let active = self.export_state(index, state);
                     assert_eq!(
@@ -68,27 +79,9 @@ impl Vm<'_> {
                         "nested native calls retire before the root returns"
                     );
                 }
-                let frame = &self.frames[index];
-                if frame.caller_base == usize::MAX && frame.persistent_slots.is_none() {
-                    // A task's last frame returns through the VM's return, which closes
-                    // what it retires.
-                    let body = self.program.body(frame.body);
-                    if let Some((pc, Op::Return(reg))) = body
-                        .code
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .find(|(_, op)| matches!(op, Op::Return(_)))
-                    {
-                        let base = frame.base;
-                        let reg = *reg;
-                        self.frames[index].pc = pc;
-                        self.frames[index].native_suppressed_pc = Some(pc);
-                        self.set_reg(base, reg, value);
-                        return Ok(None);
-                    }
-                }
-                Ok(Some(self.finish_frame(value)?))
+                self.frames[index].pc = pc;
+                self.frames[index].native_suppressed_pc = Some(pc);
+                Ok(None)
             }
             NativeChunk::Trapped(trap) => {
                 self.export_state(index, state);
@@ -352,20 +345,20 @@ impl Vm<'_> {
             let chunk = native
                 .run_chunk(&mut state, self, key, fuel)
                 .expect("native closure eligibility and execution agree");
-            let returned = matches!(chunk, (NativeChunk::Returned(_), _))
-                && state.owns_nothing()
-                && !state.has_started_tasks();
+            let returned = match chunk {
+                (NativeChunk::Returned(register), _) => state.read(register),
+                _ => None,
+            }
+            .filter(|_| state.owns_nothing() && !state.has_started_tasks());
             if span.is_some() {
-                self.observe_separations(Some(if returned {
+                self.observe_separations(Some(if returned.is_some() {
                     self.observed_site(pending.site)
                 } else {
                     self.native_site(&state)
                 }));
             }
             drop(span);
-            if let (NativeChunk::Returned(value), left) = chunk
-                && returned
-            {
+            if let Some(value) = returned {
                 self.observe_transition(
                     self.current_key(),
                     wizexec::runtime::observations::Kind::Native {
@@ -373,7 +366,7 @@ impl Vm<'_> {
                     },
                     Some(pending.site),
                 );
-                self.fuel = left;
+                self.fuel = chunk.1;
                 let root = self
                     .task_mut(id)
                     .entry

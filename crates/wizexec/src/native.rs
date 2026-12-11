@@ -306,7 +306,7 @@ pub struct NativeExit {
 
 #[derive(Debug)]
 pub enum NativeChunk {
-    Returned(NativeValue),
+    Returned(Reg),
     Trapped(NativeTrap),
     /// A panic or a builtin failed; the panic's stack holds only the frames outside compiled code.
     Raised(Box<Panic>),

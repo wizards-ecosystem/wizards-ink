@@ -260,20 +260,18 @@ impl CompiledProgram {
         if state.finish_call(value, tag, source, depth) {
             return Ok(None);
         }
-        let Some(kind) = ScalarType::from_tag(tag) else {
-            return Ok(Some(NativeChunk::VmFallback));
-        };
         if compiled
             .facts
             .result
-            .is_some_and(|expected| expected != kind)
+            .is_some_and(|expected| Some(expected) != ScalarType::from_tag(tag))
         {
             return Err(format!(
                 "body {} returned a different native scalar kind",
                 active.0
             ));
         }
-        Ok(Some(NativeChunk::Returned(kind.decode(value))))
+        let register = source.ok_or_else(|| format!("body {} returned no register", active.0))?;
+        Ok(Some(NativeChunk::Returned(register)))
     }
 
     fn refused_call(

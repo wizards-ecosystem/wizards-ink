@@ -219,13 +219,11 @@ pub(super) fn value_refusal(
     }
 }
 
-/// `object_results`: whether a returned object reaches a caller, which only `main` lacks in an executable.
 pub(super) fn op_is_native(
     pc: usize,
     body: &Body,
     kinds: &[Option<ScalarType>],
     program: &Program,
-    object_results: bool,
     classes: &[OwnershipClass],
 ) -> bool {
     let op = body.code[pc];
@@ -291,8 +289,7 @@ pub(super) fn op_is_native(
             builtin_call_is_native(op, body, kinds, program)
         }
         Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
-        Op::Panic(src) => local(src),
-        Op::Return(reg) => object_results || kinds.get(reg as usize).is_some_and(Option::is_some),
+        Op::Panic(src) | Op::Return(src) => local(src),
         _ => false,
     }
 }
