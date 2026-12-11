@@ -15,4 +15,11 @@ fn main() uses io {
     var count = 40
     let result = update(&text, &count)
     print("{old} {text} {count} {result}")
+    var values: List<Int> = []
+    values.push(3)
+    values.push(1)
+    values.push(2)
+    values.sort()
+    let last = values.pop() ?? 0
+    print("{values} {last}")
 }

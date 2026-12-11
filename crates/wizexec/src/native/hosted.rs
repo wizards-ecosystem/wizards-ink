@@ -5,10 +5,10 @@
 
 use crate::interp::builtins::{Host, runs_on_host};
 use crate::interp::value::{Value as GuestValue, format_value, render_display};
-use wizir::code::BodyId;
+use wizir::code::{BodyId, Callee, Op};
 
 use super::state::NativeState;
-use super::{HELPER_FALLBACK, HELPER_RAISED, HELPER_SUCCESS, NativeHost};
+use super::{HELPER_FALLBACK, HELPER_RAISED, HELPER_SUCCESS, NativeHost, local_builtin_writeback};
 
 /// The live state and the host its entry installed, when every register named is in range.
 ///
@@ -136,19 +136,40 @@ pub unsafe extern "C" fn wizzy_native_builtin(
     ) else {
         return HELPER_FALLBACK;
     };
-    if !runs_on_host(kind) || !arguments.clone().all(|reg| state.holds_value(reg)) {
+    let op = program.body(state.body).code[pc as usize];
+    let Op::Call(target, Callee::Builtin(builtin), first, len, writebacks) = op else {
+        return HELPER_FALLBACK;
+    };
+    if (target, builtin.0, first, len) != (dst, id, start, count) || !runs_on_host(kind) {
         return HELPER_FALLBACK;
     }
+    let writeback = if writebacks == 0 {
+        if !arguments.clone().all(|reg| state.holds_value(reg)) {
+            return HELPER_FALLBACK;
+        }
+        None
+    } else {
+        let Some(entry) = local_builtin_writeback(program, op) else {
+            return HELPER_FALLBACK;
+        };
+        if !state.seat_writebacks(start, std::slice::from_ref(&entry)) {
+            return HELPER_FALLBACK;
+        }
+        Some(entry)
+    };
     let args = arguments
         .map(|reg| state.take_value(reg).expect("a held argument"))
         .collect();
     let host: &mut dyn Host = host;
-    match host.builtin(kind, args, &[], module, span) {
+    let retain: &[bool] = if writeback.is_some() { &[true] } else { &[] };
+    match host.builtin(kind, args, retain, module, span) {
         Ok(success) => {
-            debug_assert!(
-                success.writeback.is_none() && success.owned.is_empty(),
-                "a builtin call without writebacks retains nothing"
-            );
+            debug_assert!(success.owned.is_empty());
+            match (writeback, success.writeback) {
+                (Some(entry), Some(value)) => state.write_value(entry.root, value),
+                (None, None) => {}
+                _ => unreachable!("the builtin delivers the checked writeback"),
+            }
             state.write_value(dst, success.value);
             HELPER_SUCCESS
         }

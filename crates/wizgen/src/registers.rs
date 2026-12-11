@@ -5,6 +5,7 @@ use cranelift::frontend::Variable;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
 
 use crate::SlotTag;
+use wizexec::native::local_builtin_writeback;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -442,7 +443,11 @@ fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
         }
         Op::Call(dst, Callee::Builtin(_), start, count, writebacks) => std::iter::once(dst)
             .chain(start..start + count)
-            .chain(list_push_writeback(program, writebacks))
+            .chain(
+                local_builtin_writeback(program, op)
+                    .map(|entry| entry.root)
+                    .or_else(|| list_push_writeback(program, writebacks)),
+            )
             .collect(),
         _ => Vec::new(),
     }

@@ -1,5 +1,5 @@
 use wizexec::interp::builtins::runs_on_host;
-use wizexec::native::local_call_writebacks;
+use wizexec::native::{local_builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -675,6 +675,11 @@ fn builtin_call_is_native(
             if is_builtin(program, id, Builtin::TaskJoin) =>
         {
             local(dst) && local(start)
+        }
+        Op::Call(dst, Callee::Builtin(_), start, 1, 1..) => {
+            local(dst)
+                && local(start)
+                && local_builtin_writeback(program, op).is_some_and(|entry| local(entry.root))
         }
         Op::Call(dst, Callee::Builtin(id), start, count, 0) => {
             local(dst)

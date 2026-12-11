@@ -329,7 +329,7 @@ impl NativeState {
             && offset + self.machine_stride <= capacity
     }
 
-    fn seat_writebacks(&mut self, start: Reg, writebacks: &[LocalWriteback]) -> bool {
+    pub(super) fn seat_writebacks(&mut self, start: Reg, writebacks: &[LocalWriteback]) -> bool {
         if writebacks.iter().any(|entry| {
             let dst = start + entry.param;
             self.registers[dst as usize * 2 + 1] == SLOT_OPAQUE

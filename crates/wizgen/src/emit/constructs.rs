@@ -5,7 +5,7 @@ use crate::calls::{NativeCall, emit_call};
 use crate::eligibility::inline_count_ones;
 use crate::fusion::FusedStruct;
 use crate::registers::{is_builtin, list_push_writeback, native_regs};
-use wizexec::native::local_call_writebacks;
+use wizexec::native::{local_builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
 use wizir::code::{Callee, Op, Reg};
 use wizir::ids::{EnumId, StructId};
@@ -132,20 +132,24 @@ pub(super) fn emit_call_op(
                 &[i64::from(dst), i64::from(start)],
             );
         }
-        Op::Call(dst, Callee::Builtin(id), start, count, 0) => emit_raising_helper_call(
-            builder,
-            context,
-            pc,
-            &native_regs(op, program),
-            helpers.builtin,
-            &[
-                i64::from(dst),
-                i64::from(id.0),
-                i64::from(start),
-                i64::from(count),
-                pc as i64,
-            ],
-        ),
+        Op::Call(dst, Callee::Builtin(id), start, count, writebacks)
+            if writebacks == 0 || local_builtin_writeback(program, op).is_some() =>
+        {
+            emit_raising_helper_call(
+                builder,
+                context,
+                pc,
+                &native_regs(op, program),
+                helpers.builtin,
+                &[
+                    i64::from(dst),
+                    i64::from(id.0),
+                    i64::from(start),
+                    i64::from(count),
+                    pc as i64,
+                ],
+            );
+        }
         _ => return Err(lost_scalar_eligibility(pc)),
     }
     targets.next(builder, pc)

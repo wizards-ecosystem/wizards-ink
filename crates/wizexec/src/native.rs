@@ -23,7 +23,8 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType};
+use wizir::builtin::Builtin;
+use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType, Writeback};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
@@ -360,24 +361,50 @@ pub fn local_call_writebacks(
     let window = start..start.checked_add(count)?;
     let mut locals: Vec<LocalWriteback> = Vec::new();
     for entry in &program.writebacks[id as usize] {
-        let Root::Local(root) = entry.source.place.root else {
-            return None;
-        };
-        if !program.paths[entry.source.place.path as usize].is_empty()
-            || body.cells.contains(&root)
-            || target.cells.contains(&entry.param)
-            || window.contains(&root)
-            || locals.iter().any(|local| local.root == root)
+        let local = local_writeback(program, &window, entry)?;
+        if body.cells.contains(&local.root)
+            || target.cells.contains(&local.param)
+            || locals.iter().any(|earlier| earlier.root == local.root)
         {
             return None;
         }
-        locals.push(LocalWriteback {
-            param: entry.param,
-            root,
-            mode: entry.source.mode,
-        });
+        locals.push(local);
     }
     Some(locals)
+}
+
+pub fn local_builtin_writeback(program: &Program, op: Op) -> Option<LocalWriteback> {
+    let Op::Call(_, Callee::Builtin(id), start, 1, writebacks) = op else {
+        return None;
+    };
+    if !matches!(
+        program.world.builtins.get(id.0 as usize)?.row.kind,
+        Builtin::ListPop | Builtin::ListSort
+    ) {
+        return None;
+    }
+    let [entry] = program.writebacks.get(writebacks as usize)?.as_slice() else {
+        return None;
+    };
+    local_writeback(program, &(start..start.checked_add(1)?), entry)
+}
+
+fn local_writeback(
+    program: &Program,
+    window: &std::ops::Range<Reg>,
+    entry: &Writeback,
+) -> Option<LocalWriteback> {
+    let Root::Local(root) = entry.source.place.root else {
+        return None;
+    };
+    (entry.param < window.end - window.start
+        && program.paths[entry.source.place.path as usize].is_empty()
+        && !window.contains(&root))
+    .then_some(LocalWriteback {
+        param: entry.param,
+        root,
+        mode: entry.source.mode,
+    })
 }
 
 #[derive(Debug)]
