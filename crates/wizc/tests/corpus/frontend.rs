@@ -644,7 +644,10 @@ fn the_wirm_self_test_image_decodes_and_verifies() {
 /// Run programs the Wizzy compiler's images must run, by label, whether or not the sample reaches them: a sample
 /// whose every program is outside the compared subset would otherwise pass comparing nothing.
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
+    "benchmarks/are-we-fast-yet/nbody.wzi",
+    "benchmarks/benchmarks-game/nbody.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
+    "evals/exercism/house.wzi",
     "examples/site/query_target.wzi",
     "examples/v0.1/errors.wzi",
     "examples/v0.1/hello.wzi",

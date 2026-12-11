@@ -365,11 +365,18 @@ fn for_loop(l: inout Lowering, step: Step) {
         return head_for(&l, step, pattern, body, walk)
     }
     let found = finish(&l)
+    let iterable_slot = lower.restore(&l)
     let at = lower.span(l, step.node)
     lower_cleanup.close(&l, pattern)
     pass(&l, found, at)
     l.b.bind(found.exit)
+    let held =
+        l.scopes.last().map(fn(leaving) { leaving.bound.contains(iterable_slot) })
+            ?? false
     lower_cleanup.close(&l, step.node)
+    if iterable_slot >= 0 && !held {
+        let _ = l.b.release(Register(index: iterable_slot), at)
+    }
     l.b.free_to(found.base)
     statement(&l, step, at)
 }
@@ -536,6 +543,7 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
         }
     }
     let next = l.b.label()
+    lower.save(&l, slot)
     begin(&l, step, body, Loop(depth, top, next, exit, latch, base))
 }
 

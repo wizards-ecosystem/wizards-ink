@@ -148,16 +148,31 @@ fn read(
     )
     let at = lower.span(l, step.node)
     let mode = if copied { Copied } else { Moved }
-    let pc = if keyed {
+    let local = match found.root {
+        Local(_) => true
+        Captured(_) => false
+    }
+    if keyed {
         if !copied {
             return lower.not_yet(&l, "a value moved out of a map")
         }
-        if let Captured(_) = found.root {
+        if !local {
             return lower.not_yet(&l, "a map read through a capture")
         }
-        l.b.read_path(dst, wirm.Operand(place: found, mode), at)
+    }
+    let indexed = projections.any(
+        fn(projection) {
+            match projection {
+                ToField(_) => false
+                _ => true
+            }
+        },
+    )
+    let source = wirm.Operand(place: found, mode)
+    let pc = if copied && indexed && local {
+        l.b.read_path(dst, source, at)
     } else {
-        l.b.load(dst, wirm.Operand(place: found, mode), at)
+        l.b.load(dst, source, at)
     }
     lower.writes(&l, pc, ty)
     lower.deliver(&l, step.want, dst)

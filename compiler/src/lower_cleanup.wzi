@@ -1,8 +1,7 @@
 // Cleanup: the owners each scope binds, and what leaving a scope releases, at its end and on every
 // abrupt exit through it (ADR-0209). Each `Cleanup` names its candidates; the disposition pass
 // narrows it to those owned where it runs, newest first with their moved parts, and derives the
-// plan each instruction names on failure. A counted value needs neither, being freed when its
-// register is overwritten or its frame returns.
+// plan each instruction names on failure.
 
 import holds
 import lower
