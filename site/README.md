@@ -124,8 +124,9 @@ and promotes that version. Do not connect the repository to Cloudflare Workers B
 
 Only a validated `v*` tag from a public repository can reach production deployment.
 Native and crate publication, the retained agent rehearsal, archive checksum agreement,
-and the required `production` environment approval precede promotion. `main` and pull
-requests build noindex artifacts and have no deploy job.
+and the required `production` environment approval precede promotion. Pushes to `main`
+and pull requests build noindex artifacts. A manual release rehearsal can deploy an
+Access-protected candidate after the review described in the operations runbook.
 
 The [website operations runbook](../docs/launch/site-operations.md) owns account setup,
 credentials, protected previews, domain attachment, publication, rollback, and removal.
