@@ -82,9 +82,10 @@ Run from another directory, `try` returns `NotFound("examples/site")` and the au
 
 ## Status
 
-Wizzy is experimental, source-only and not for production use; there is no release. Programs run
-on a bytecode VM on one host thread; ahead-of-time native executables, multicore and an OS
-sandbox are not built, and the compiler written in Wizzy types programs but generates no code yet.
+Wizzy is experimental and distributed as source. `wzi run` uses a single-threaded bytecode
+VM. On x86-64 Linux, `wzi build` can link a standalone executable for programs the native
+backend supports. The compiler written in Wizzy already emits runnable bytecode for a
+subset of the language. The self-hosting fixed point is still ahead.
 [STATUS.md](STATUS.md) states each fact with its evidence; [ROADMAP.md](ROADMAP.md#program-map)
 says what comes next.
 
