@@ -1,8 +1,14 @@
+#[cfg(not(target_family = "wasm"))]
+use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use crate::interp::heap::Elements;
 use wizir::ids::StructId;
 
+#[cfg(not(target_family = "wasm"))]
+use super::super::key::KeyView;
+#[cfg(not(target_family = "wasm"))]
+use super::int_map::IntMap;
 use super::{HeapPayload, MapKey, Value, buffer_fits};
 
 #[derive(Clone, Copy)]
@@ -47,32 +53,170 @@ impl SliceRequest {
 /// Insertion-ordered map: updating a key keeps its position; removing and reinserting moves it to
 /// the end (spec 03). A removed entry leaves a tombstone, so removal is O(1) ([ADR-0095]); every
 /// position below `front` is dead, so the oldest entry is read without walking them ([ADR-0097]).
-#[derive(Clone, Default, Debug)]
-pub struct WzMap {
-    pub(super) entries: Vec<Option<(MapKey, Value)>>,
-    pub(super) index: HashMap<MapKey, usize>,
-    pub(super) live: usize,
-    pub(super) front: usize,
+#[derive(Default, Debug)]
+pub struct WzMap(MapStorage);
+
+#[derive(Debug)]
+enum MapStorage {
+    Ordered(OrderedMap),
+    #[cfg(not(target_family = "wasm"))]
+    Packed(IntMap, OnceCell<Box<OrderedMap>>),
+}
+
+impl Default for MapStorage {
+    fn default() -> Self {
+        Self::Ordered(OrderedMap::default())
+    }
+}
+
+impl Clone for WzMap {
+    fn clone(&self) -> Self {
+        match &self.0 {
+            MapStorage::Ordered(map) => Self(MapStorage::Ordered(map.clone())),
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(map, _) => Self(MapStorage::Packed(map.clone(), OnceCell::new())),
+        }
+    }
 }
 
 impl WzMap {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn packed() -> Self {
+        Self(MapStorage::Packed(IntMap::default(), OnceCell::new()))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn integers(&self) -> Option<&IntMap> {
+        match &self.0 {
+            MapStorage::Ordered(_) => None,
+            MapStorage::Packed(map, _) => Some(map),
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn integers_mut(&mut self) -> Option<&mut IntMap> {
+        match &mut self.0 {
+            MapStorage::Ordered(_) => None,
+            MapStorage::Packed(map, ordered) => {
+                ordered.take();
+                Some(map)
+            }
+        }
+    }
+
+    fn ordered(&self) -> &OrderedMap {
+        match &self.0 {
+            MapStorage::Ordered(map) => map,
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(map, ordered) => ordered.get_or_init(|| Box::new(unpack(map))),
+        }
+    }
+
+    fn ordered_mut(&mut self) -> &mut OrderedMap {
+        #[cfg(not(target_family = "wasm"))]
+        if let MapStorage::Packed(map, ordered) = &mut self.0 {
+            let map = ordered.take().map_or_else(|| unpack(map), |map| *map);
+            self.0 = MapStorage::Ordered(map);
+        }
+        match &mut self.0 {
+            MapStorage::Ordered(map) => map,
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(..) => unreachable!("mutable guest access unpacks the map"),
+        }
+    }
+
     pub fn get(&self, key: &MapKey) -> Option<&Value> {
-        let at = *self.index.get(key)?;
-        self.entries[at].as_ref().map(|(_, value)| value)
+        let map = self.ordered();
+        let at = *map.index.get(key)?;
+        map.entries[at].as_ref().map(|(_, value)| value)
     }
 
     /// The value in place: rewriting a key's value keeps its position, and this cannot move it.
     pub fn get_mut(&mut self, key: &MapKey) -> Option<&mut Value> {
-        let at = *self.index.get(key)?;
-        self.entries[at].as_mut().map(|(_, value)| value)
+        self.entry_mut(key).map(|(_, value)| value)
     }
 
     pub fn entry_mut(&mut self, key: &MapKey) -> Option<(&mut MapKey, &mut Value)> {
-        let at = *self.index.get(key)?;
-        self.entries[at].as_mut().map(|(key, value)| (key, value))
+        let map = self.ordered_mut();
+        let at = *map.index.get(key)?;
+        map.entries[at].as_mut().map(|(key, value)| (key, value))
     }
 
     pub fn insert(&mut self, key: MapKey, value: Value) -> Option<Value> {
+        self.ordered_mut().insert(key, value)
+    }
+
+    pub fn remove(&mut self, key: &MapKey) -> Option<Value> {
+        self.ordered_mut().remove(key)
+    }
+
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            MapStorage::Ordered(map) => map.live,
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(map, _) => map.entries.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn contains(&self, key: &MapKey) -> bool {
+        match &self.0 {
+            MapStorage::Ordered(map) => map.index.contains_key(key),
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(map, _) => {
+                matches!(key.root_ref().view(), KeyView::Int(key) if map.get(key).is_some())
+            }
+        }
+    }
+
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &(MapKey, Value)> {
+        let map = self.ordered();
+        map.entries[map.front..].iter().filter_map(Option::as_ref)
+    }
+
+    pub(super) fn physical_len(&self) -> usize {
+        match &self.0 {
+            MapStorage::Ordered(map) => map.entries.len(),
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(map, _) => map.entries.len(),
+        }
+    }
+
+    pub(super) fn live_at_or_after(&self, at: usize) -> usize {
+        match &self.0 {
+            MapStorage::Ordered(map) => first_live(&map.entries, at.max(map.front)),
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(..) => at,
+        }
+    }
+
+    pub(super) fn entry_at(&self, at: usize) -> &(MapKey, Value) {
+        self.ordered().entries[at]
+            .as_ref()
+            .expect("a live position")
+    }
+
+    fn take_value_at(&mut self, at: usize) -> (MapKey, Value) {
+        let (key, value) = self.ordered_mut().entries[at]
+            .as_mut()
+            .expect("a live position");
+        (key.clone(), std::mem::replace(value, Value::unit()))
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+struct OrderedMap {
+    entries: Vec<Option<(MapKey, Value)>>,
+    index: HashMap<MapKey, usize>,
+    live: usize,
+    front: usize,
+}
+
+impl OrderedMap {
+    fn insert(&mut self, key: MapKey, value: Value) -> Option<Value> {
         if let Some(&at) = self.index.get(&key) {
             let entry = self.entries[at].as_mut().expect("an indexed entry is live");
             let previous = std::mem::replace(&mut entry.1, value);
@@ -86,7 +230,7 @@ impl WzMap {
         }
     }
 
-    pub fn remove(&mut self, key: &MapKey) -> Option<Value> {
+    fn remove(&mut self, key: &MapKey) -> Option<Value> {
         let at = self.index.remove(key)?;
         let (_, value) = self.entries[at].take()?;
         self.live -= 1;
@@ -95,35 +239,6 @@ impl WzMap {
         }
         self.compact_if_mostly_dead();
         Some(value)
-    }
-
-    pub fn len(&self) -> usize {
-        self.live
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.live == 0
-    }
-
-    pub fn contains(&self, key: &MapKey) -> bool {
-        self.index.contains_key(key)
-    }
-
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &(MapKey, Value)> {
-        self.entries[self.front..].iter().filter_map(Option::as_ref)
-    }
-
-    /// How many positions the iteration protocol walks, tombstones included.
-    pub(super) fn physical_len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(super) fn live_at_or_after(&self, at: usize) -> usize {
-        first_live(&self.entries, at.max(self.front))
-    }
-
-    pub(super) fn entry_at(&self, at: usize) -> &(MapKey, Value) {
-        self.entries[at].as_ref().expect("a live position")
     }
 
     /// The compaction that amortizes removal, bounding the physical length at about twice the live count.
@@ -139,11 +254,16 @@ impl WzMap {
         }
         self.front = 0;
     }
+}
 
-    fn take_value_at(&mut self, at: usize) -> (MapKey, Value) {
-        let (key, value) = self.entries[at].as_mut().expect("a live position");
-        (key.clone(), std::mem::replace(value, Value::unit()))
+#[cfg(not(target_family = "wasm"))]
+fn unpack(packed: &IntMap) -> OrderedMap {
+    let mut map = OrderedMap::default();
+    for &(key, value) in &packed.entries {
+        let key = MapKey::of(&Value::Int(key)).expect("Int is hashable");
+        map.insert(key, Value::Int(value));
     }
+    map
 }
 
 impl Elements for WzMap {
@@ -153,6 +273,24 @@ impl Elements for WzMap {
 }
 
 impl HeapPayload for WzMap {
+    fn drain_into(&mut self, work: &mut Vec<Value>) {
+        match &mut self.0 {
+            MapStorage::Ordered(map) => map.drain_into(work),
+            #[cfg(not(target_family = "wasm"))]
+            MapStorage::Packed(..) => self.0 = MapStorage::default(),
+        }
+    }
+
+    fn reset(&mut self, value: Self) {
+        match (&mut self.0, value.0) {
+            (MapStorage::Ordered(map), MapStorage::Ordered(value)) => map.reset(value),
+            #[cfg(not(target_family = "wasm"))]
+            (_, value) => self.0 = value,
+        }
+    }
+}
+
+impl HeapPayload for OrderedMap {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
         work.extend(
             self.entries

@@ -27,7 +27,8 @@ pub(super) struct NativeCall {
     pub(super) target: BodyId,
 }
 
-/// A machine call when allowance, stack, fuel and destination permit; otherwise the trampoline.
+/// A machine call when the callee is direct and allowance, stack, fuel and destination permit;
+/// otherwise the trampoline, which enters the callee's resumable entry at its start.
 pub(super) fn emit_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -46,6 +47,10 @@ pub(super) fn emit_call(
     } = context;
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
     emit_argument_checks(builder, context, call);
+    let Some(callee) = context.direct_functions[target.0 as usize] else {
+        emit_request(builder, context, call, None);
+        return;
+    };
 
     let allowance = context.allowance.unwrap_or_else(|| {
         builder.ins().load(
@@ -82,8 +87,6 @@ pub(super) fn emit_call(
     for reg in start..start + count {
         regs.clear(builder, reg);
     }
-    let callee =
-        context.direct_functions[target.0 as usize].expect("a direct body has a direct call entry");
     let inst = builder.ins().call(callee, &arguments);
     let &[value, metadata] = builder.inst_results(inst) else {
         unreachable!("a direct call entry returns a value and its metadata")

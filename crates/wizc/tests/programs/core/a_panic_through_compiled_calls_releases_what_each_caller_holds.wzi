@@ -1,0 +1,23 @@
+// run
+// rules: R-UNWIND
+struct Pair {
+    low: Int
+    high: Int
+}
+
+fn describe(pair: Pair) -> String {
+    "{pair.low}..{pair.high}"
+}
+
+fn deepen(depth: Int, held: Pair) -> Int uses io {
+    print("at {depth}: {describe(held)}")
+    assert depth < 3, "too deep at {describe(held)}"
+    let next = Pair(low: held.low + depth, high: held.high)
+    deepen(depth + 1, next) + held.high
+}
+
+fn main() uses io {
+    let start = Pair(low: 1, high: 2)
+    let reached = deepen(0, start)
+    print("{reached} from {describe(start)}")
+}

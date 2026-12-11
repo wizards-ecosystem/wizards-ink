@@ -153,10 +153,10 @@ from the benchmark and allocation runners that link the library. The tree walker
 test-only reference, in-process, until the independent Core references cover what it
 checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
-The object an executable is linked from is built: `wizgen::object(program, launch)` takes a
-verified mono program and the launch record's bytes and returns a relocatable object for the
-host's architecture and object format at ADR-0230's CPU baseline, position-independent, the same
-bytes for the same input. It runs the hot-region tier's lowering with every body entered at its
+`wizgen::object(program, launch, target)` takes a verified mono program, the launch record's
+bytes and the target. It produces the same relocatable object for the same inputs at ADR-0230's
+CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
+Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
 instruction has no native lowering. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
 they call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
@@ -184,6 +184,12 @@ which the VM and `wizbin` each implement: the builtins' host, the program, its s
 depth. Text (`Str`, `Concat`, `Format`) and every builtin `Host::builtin` runs alone are helper
 calls; a builtin's failure is raised through the trap exit and delivered with the stack the
 runtime rebuilds from the native frames.
+
+Calls that need tagged values use the trampoline's register windows, including calls to
+compiled bodies that have no direct machine entry. A return names the exact result register,
+so the caller receives its owner or borrow before the callee's remaining owners are released.
+Packed integer maps keep the same heap node when code hands them to the VM or a host builtin.
+A write separates shared storage under the same copy-on-write rule as other maps.
 
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines

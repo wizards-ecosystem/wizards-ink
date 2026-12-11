@@ -60,6 +60,7 @@ pub const EXIT_TARGET: i32 = std::mem::offset_of!(NativeExit, target) as i32;
 pub const EXIT_DST: i32 = std::mem::offset_of!(NativeExit, dst) as i32;
 pub const EXIT_START: i32 = std::mem::offset_of!(NativeExit, start) as i32;
 pub const EXIT_COUNT: i32 = std::mem::offset_of!(NativeExit, count) as i32;
+pub const EXIT_RESULT: i32 = std::mem::offset_of!(NativeExit, result) as i32;
 
 pub const SLOT_UNINIT: i64 = 0;
 pub const SLOT_INT: i64 = 1;
@@ -300,6 +301,7 @@ pub struct NativeExit {
     dst: u32,
     start: u32,
     count: u32,
+    result: Reg,
 }
 
 #[derive(Debug)]

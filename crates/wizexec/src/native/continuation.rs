@@ -64,10 +64,9 @@ impl CompiledProgram {
                 return Ok((NativeChunk::Yielded, 0));
             }
             let compiled = self.compiled(state.body)?;
-            let exit = if let Some((value, tag)) = state.summary.take() {
+            let summary = state.summary.take();
+            let exit = if summary.is_some() {
                 NativeExit {
-                    value,
-                    tag: tag as u32,
                     fuel: remaining,
                     ..NativeExit::default()
                 }
@@ -82,7 +81,7 @@ impl CompiledProgram {
                 STATUS_CALL => {
                     count_transition(|count| count.call_exits += 1);
                     if let Some(refused) =
-                        self.enter_call_exit(state, host.depth(), task, active, &exit)?
+                        self.enter_call_exit(state, host.depth(), task, active, &exit)
                     {
                         return Ok((refused, remaining));
                     }
@@ -123,7 +122,8 @@ impl CompiledProgram {
                     ));
                 }
             }
-            if let Some(chunk) = Self::finished_chunk(compiled, state, host.depth(), active, &exit)?
+            if let Some(chunk) =
+                Self::finished_chunk(compiled, state, host.depth(), active, &exit, summary)?
             {
                 return Ok((chunk, remaining));
             }
@@ -188,7 +188,8 @@ impl CompiledProgram {
         Ok(exit)
     }
 
-    /// The chunk that ends a refused call; `None` when the callee's frame was entered.
+    /// The chunk that ends a refused call; `None` when the callee's frame was entered. A callee
+    /// compiled code cannot enter at its start is left to the VM, which makes the call itself.
     fn enter_call_exit(
         &self,
         state: &mut NativeState,
@@ -196,20 +197,25 @@ impl CompiledProgram {
         task: TaskKey,
         active: BodyId,
         exit: &NativeExit,
-    ) -> Result<Option<NativeChunk>, String> {
+    ) -> Option<NativeChunk> {
         let target = BodyId(exit.target);
-        let callee = self.compiled(target)?;
+        let Some(callee) = self
+            .bodies
+            .get(target.0 as usize)
+            .and_then(Option::as_ref)
+            .filter(|callee| callee.facts.entries.first() == Some(&true))
+        else {
+            return Some(NativeChunk::VmFallback);
+        };
         state.enter_call(exit, callee.registers);
         match depth.admit() {
             Ok(owner) => {
                 state.ownership = Some(CallOwnership::Guest(owner));
-                Ok(None)
+                None
             }
             Err(refusal) => {
                 state.ownership = Some(CallOwnership::Refused);
-                Ok(Some(
-                    self.refused_call(refusal, task, active, exit.pc, target),
-                ))
+                Some(self.refused_call(refusal, task, active, exit.pc, target))
             }
         }
     }
@@ -221,6 +227,7 @@ impl CompiledProgram {
         depth: &mut CallDepth,
         active: BodyId,
         exit: &NativeExit,
+        summary: Option<(i64, i64)>,
     ) -> Result<Option<NativeChunk>, String> {
         if exit.trap == TRAP_RAISED {
             return state
@@ -242,13 +249,18 @@ impl CompiledProgram {
                 active.0, exit.trap
             ));
         }
-        if i64::from(exit.tag) == SLOT_UNINIT || i64::from(exit.tag) == SLOT_OPAQUE {
+        let source = summary.is_none().then_some(exit.result);
+        let (value, tag) = summary.unwrap_or_else(|| {
+            let [value, tag] = state.registers.as_chunks::<2>().0[exit.result as usize];
+            (value, tag)
+        });
+        if matches!(tag, SLOT_UNINIT | SLOT_OPAQUE) {
             return Ok(Some(NativeChunk::VmFallback));
         }
-        if state.finish_call(exit.value, i64::from(exit.tag), depth) {
+        if state.finish_call(value, tag, source, depth) {
             return Ok(None);
         }
-        let Some(kind) = ScalarType::from_tag(i64::from(exit.tag)) else {
+        let Some(kind) = ScalarType::from_tag(tag) else {
             return Ok(Some(NativeChunk::VmFallback));
         };
         if compiled
@@ -261,7 +273,7 @@ impl CompiledProgram {
                 active.0
             ));
         }
-        Ok(Some(NativeChunk::Returned(kind.decode(exit.value))))
+        Ok(Some(NativeChunk::Returned(kind.decode(value))))
     }
 
     fn refused_call(
@@ -329,29 +341,15 @@ impl NativeState {
 
     pub(super) fn finish_call(
         &mut self,
-        mut value: i64,
-        mut tag: i64,
+        value: i64,
+        tag: i64,
+        source: Option<Reg>,
         depth: &mut CallDepth,
     ) -> bool {
         if self.call_frames.is_empty() {
             return false;
         }
-        if let Some(reg) = self
-            .registers
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .position(|slot| slot[0] == value && slot[1] == tag)
-        {
-            let reg = reg as Reg;
-            if self.borrowed(reg) {
-                assert!(
-                    self.clone_object(reg, reg),
-                    "a native returned borrow retains its owner"
-                );
-                value = self.registers[reg as usize * 2];
-                tag = self.registers[reg as usize * 2 + 1];
-            }
+        if let Some(reg) = source {
             self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
         }
         for reg in 0..self.register_count() as Reg {

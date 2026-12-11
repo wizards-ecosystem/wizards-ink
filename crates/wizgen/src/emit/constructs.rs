@@ -40,8 +40,9 @@ pub(super) fn emit_call_op(
             let body = &program
                 .callee_body(callee)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
-            context.direct_functions[body.0 as usize]
-                .ok_or_else(|| format!("instruction {pc} lost its native target"))?;
+            if context.regs.direct_entry && context.direct_functions[body.0 as usize].is_none() {
+                return Err(format!("instruction {pc} lost its native target"));
+            }
             if program.body(*body).param_count() != count {
                 return Err(format!("instruction {pc} has an invalid argument run"));
             }

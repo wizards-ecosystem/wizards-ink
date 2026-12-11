@@ -1,0 +1,8 @@
+panic: too deep at 4..2
+  --> a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi:14:5
+  in deepen at a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi:16:5
+  in deepen at a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi:16:5
+  in deepen at a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi:16:5
+  in deepen at a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi:21:19
+  in main at a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi:19:1
+

@@ -1,6 +1,8 @@
 mod bytes;
 mod cleanup;
 mod collections;
+#[cfg(not(target_family = "wasm"))]
+mod int_map;
 mod list;
 mod render;
 mod secret;

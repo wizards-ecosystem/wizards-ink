@@ -279,6 +279,7 @@ impl NativeState {
     pub fn can_own(value: &GuestValue) -> bool {
         match value {
             GuestValue::List(values) => values.is_empty() || values.flat() == Some(Scalar::Int),
+            GuestValue::Map(map) => map.integers().is_some(),
             GuestValue::Struct(_) | GuestValue::Enum(_) => true,
             _ => false,
         }

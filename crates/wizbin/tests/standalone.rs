@@ -36,6 +36,10 @@ fn an_executable_runs_main_as_the_vm_does() {
             "../wizc/tests/programs/core/a_failed_assert_deep_in_compiled_calls_releases_what_each_frame_holds.wzi",
             1,
         ),
+        (
+            "../wizc/tests/programs/core/a_panic_through_compiled_calls_releases_what_each_caller_holds.wzi",
+            1,
+        ),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
         let source = std::fs::read_to_string(&path).expect("the program is readable");

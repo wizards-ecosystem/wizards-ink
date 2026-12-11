@@ -29,15 +29,15 @@ use cranelift::prelude::{AbiParam, Configurable, settings};
 use wizexec::native::tasks::ScalarClosurePlan;
 use wizexec::native::{
     BORROWED_TAGS, BodyFacts, CLEARED_TAGS, CompiledParts, CompiledProgram, EXIT_COUNT, EXIT_DST,
-    EXIT_FUEL, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_TRAP, EXIT_TRAP_BODY,
-    EXIT_VALUE, HELPER_RAISED, HELPER_SUCCESS, NativeFn, NativeTrapKind, NativeValue, OWNED_TAGS,
-    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL, SLOT_BORROWED, SLOT_FLOAT, SLOT_INT,
-    SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
-    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL,
-    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
-    STATUS_UNREACHABLE, STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates,
-    continuation, helpers, hosted, state, tasks,
+    EXIT_FUEL, EXIT_PC, EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_TRAP,
+    EXIT_TRAP_BODY, EXIT_VALUE, HELPER_RAISED, HELPER_SUCCESS, NativeFn, NativeTrapKind,
+    NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL, SLOT_BORROWED,
+    SLOT_FLOAT, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
+    SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
+    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
+    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, STATUS_YIELDED,
+    SlotTag, TRAP_RAISED, aggregates, continuation, helpers, hosted, state, tasks,
 };
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, Reg, ScalarType};
@@ -371,16 +371,13 @@ fn prepare_body(
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
+    let main = program
+        .main
+        .and_then(|main| program.fns.get(main.function.0 as usize))
+        .is_some_and(|main| main.0 as usize == index);
+    let object_results = direct_bodies[index] || !main;
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(
-            pc,
-            body,
-            &kinds,
-            program,
-            direct_bodies,
-            direct_bodies[index],
-            classes,
-        );
+        native[pc] = op_is_native(pc, body, &kinds, program, object_results, classes);
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]
@@ -409,7 +406,10 @@ fn prepare_body(
         });
     let capture_kinds = native_capture_kinds(body);
     let capture_preloads = native_capture_preloads(body);
-    let complete = scalar_complete && capture_kinds.as_ref().is_some_and(Vec::is_empty);
+    let captures_nothing = capture_kinds.as_ref().is_some_and(Vec::is_empty);
+    let complete = scalar_complete && captures_nothing;
+    // A caller's call enters a callee at its start, as an executable enters every body.
+    let wholly_native = captures_nothing && native.iter().all(|supported| *supported);
     let closure_complete = scalar_complete
         && capture_kinds
             .as_ref()
@@ -423,7 +423,7 @@ fn prepare_body(
         &retained_linear_calls,
         capture_preloads.as_deref(),
         &EntryDemands {
-            at_start: standalone || complete || closure_complete || direct_bodies[index],
+            at_start: standalone || wholly_native || closure_complete || direct_bodies[index],
             after_captures: closure_complete,
         },
     )?;

@@ -4,8 +4,8 @@ use crate::SlotTag;
 use crate::calls::emit_tag_in;
 use crate::registers::NativeRegisters;
 use crate::{
-    EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TRAP, EXIT_VALUE, HELPER_SUCCESS,
-    OWNED_TAGS, SLOT_BLOCK_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
+    EXIT_DST, EXIT_PC, EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TRAP, HELPER_SUCCESS, OWNED_TAGS,
+    SLOT_BLOCK_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
 };
 use wizir::code::Reg;
 
@@ -108,22 +108,18 @@ pub(super) fn emit_finish_return(
     reg: Reg,
 ) {
     let EmitContext { regs, exit, .. } = context;
-    let value = regs.value(builder, reg);
-
     regs.spill_return(
         builder,
         &context.regs.published[pc],
         context.body.param_count(),
     );
     regs.spill_fuel(builder, exit);
-    store_exit(builder, exit, EXIT_VALUE, value);
+    let result = builder.ins().iconst(types::I32, i64::from(reg));
+    store_exit(builder, exit, EXIT_RESULT, result);
     let zero = builder.ins().iconst(types::I32, 0);
     store_exit(builder, exit, EXIT_TRAP, zero);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
-    let kind = regs.tag(builder, reg);
-    let kind = builder.ins().ireduce(types::I32, kind);
-    store_exit(builder, exit, EXIT_TAG, kind);
     let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);

@@ -40,6 +40,9 @@ impl NativeObject {
                 Ok(list) => Self::IntList(list),
                 Err(list) => Self::Guest(GuestValue::List(list)),
             },
+            GuestValue::Map(map) if map.integers().is_some() => {
+                Self::IntMap(NativeIntMap::from_map(map))
+            }
             GuestValue::Struct(block) | GuestValue::Enum(block) => Self::Block(block),
             value => Self::Guest(value),
         }
