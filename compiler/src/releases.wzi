@@ -5,14 +5,17 @@ import ownership_flow.Flow
 import strengthen
 import wirm
 import wirm.Body
+import wirm.Mode
 import wirm.Ownership
 import wirm.Register
+import wirm.Root
 import wirm.Span
 
-pub fn branches(program: wirm.Program, b: inout Body) {
+pub fn last_uses(program: wirm.Program, b: inout Body) {
     let next = ownership_flow.control_edges(b)
     let splits = (0..next.len()).to_list().filter(fn(pc) { next[pc].len() == 2 })
-    if splits.len() == 0 {
+    let projections = projected_bases(b)
+    if splits.len() == 0 && projections.len() == 0 {
         return
     }
     let flows = ownership_flow.flows_with_plans(program, b)
@@ -24,7 +27,16 @@ pub fn branches(program: wirm.Program, b: inout Body) {
     var fallthrough = b.ops.map(fn(_) { List<Int>() })
     var taken = b.ops.map(fn(_) { List<Int>() })
     for reg in registers {
+        let reads = projections[reg] ?? []
+        if splits.len() == 0 && reads.len() == 0 {
+            continue
+        }
         let live = ownership_flow.live_in(indexed, reg)
+        for pc in reads {
+            if !live.contains(pc + 1) {
+                fallthrough[pc].push(reg)
+            }
+        }
         for pc in splits {
             match (live.contains(next[pc][0]), live.contains(next[pc][1])) {
                 (true, false) => taken[pc].push(reg)
@@ -37,6 +49,25 @@ pub fn branches(program: wirm.Program, b: inout Body) {
         || taken.any(fn(regs) { regs.len() > 0 }) {
         rewrite(&b, fallthrough, taken)
     }
+}
+
+/// A projection copies its result from the base. A dead base can go before that copy is used.
+fn projected_bases(b: Body) -> Map<Int, List<Int>> {
+    var found = Map<Int, List<Int>>()
+    for pc in 0..b.ops.len() - 1 {
+        if b.table.rows[b.ops[pc]].name != "ReadPath" {
+            continue
+        }
+        let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
+        if let Local(reg) = source.place.root {
+            if source.mode == Copied && reg.index != b.words[b.starts[pc]] {
+                var reads = found[reg.index] ?? []
+                reads.push(pc)
+                found[reg.index] = reads
+            }
+        }
+    }
+    found
 }
 
 fn candidates(program: wirm.Program, b: Body, flows: List<Flow>) -> List<Int> {

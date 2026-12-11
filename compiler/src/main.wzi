@@ -1,5 +1,3 @@
-// The frontend as a tool: it reads one source from standard input and writes what it makes of it.
-
 import std.env
 import std.fs
 import std.io
@@ -7,6 +5,7 @@ import bodies
 import constants
 import declare
 import declare.Unit
+import diagnostics
 import dump
 import effects
 import entry
@@ -57,87 +56,181 @@ fn arguments() -> List<String> uses env {
     found
 }
 
-fn main(caps: Caps) uses env, fs.read, io {
-    let source = read_all()
+fn main(caps: Caps) uses env, fs.read, io, proc {
     let args = arguments()
     let mode = args.get(0) ?? ""
-    match source.decode_utf8() {
-        Ok(text) if args.len() == 1 && mode == "lex" => {
-            for line in dump.lexed(lexer.lex(text)) {
+    match (mode, args.len()) {
+        ("", 0) => dump_source(read_source())
+        ("--help", 1) | ("-h", 1) => {
+            io.write("{usage}\n")
+            io.flush()
+        }
+        ("fmt", 1) => format_source(read_source(), false)
+        ("fmt", 2) if args[1] == "--check" => format_source(read_source(), true)
+        ("check", 2) => check_source(caps, args[1], read_source())
+        ("lex", 1) => {
+            for line in dump.lexed(lexer.lex(read_source())) {
                 io.write("{line}\n")
             }
             io.flush()
         }
-        Ok(text) if args.len() == 2 && mode == "outline" => {
-            write_lines(outline_source(caps, args[1], text), "the standard sources")
+        ("outline", 2) => {
+            write_lines(
+                outline_source(caps, args[1], read_source()),
+                "the standard sources",
+            )
         }
-        Ok(_) if args.len() == 5 && mode == "project" => {
-            write_lines(outline_project(caps, args), "the workspace")
+        ("project", 5) => {
+            write_lines(outline_project(caps, project(args)), "the workspace")
         }
-        Ok(text) if args.len() == 2 && mode == "signatures" => {
-            write_lines(signatures_source(caps, args[1], text), "the standard sources")
+        ("signatures", 2) => {
+            write_lines(
+                signatures_source(caps, args[1], read_source()),
+                "the standard sources",
+            )
         }
-        Ok(_) if args.len() == 5 && mode == "project-signatures" => {
-            write_lines(signatures_project(caps, args), "the workspace")
+        ("project-signatures", 5) => {
+            write_lines(signatures_project(caps, project(args)), "the workspace")
         }
-        Ok(text) if args.len() == 2 && mode == "bodies" => {
-            write_lines(bodies_source(caps, args[1], text), "the standard sources")
+        ("bodies", 2) => {
+            write_lines(
+                bodies_source(caps, args[1], read_source()),
+                "the standard sources",
+            )
         }
-        Ok(_) if args.len() == 5 && mode == "project-bodies" => {
-            write_lines(bodies_project(caps, args), "the workspace")
+        ("project-bodies", 5) => {
+            write_lines(bodies_project(caps, project(args)), "the workspace")
         }
-        Ok(text) if args.len() == 2 && mode == "wirm-sample" => {
-            match try_sample(caps, args[1], text) {
+        ("wirm-sample", 2) => {
+            match try_sample(caps, args[1], read_source()) {
                 Ok(program) => write_lines(Ok(wirm.dump(program)), "the standard sources")
-                Err(why) => io.eprint("{why}\n")
+                Err(why) => fail(why)
             }
         }
-        Ok(text) if args.len() == 2 && mode == "wirm-sample-image" => {
-            match try_sample(caps, args[1], text) {
+        ("wirm-sample-image", 2) => {
+            match try_sample(caps, args[1], read_source()) {
                 Ok(program) => {
                     io.write_bytes(image.encode(program))
                     io.flush()
                 }
-                Err(why) => io.eprint("{why}\n")
+                Err(why) => fail(why)
             }
         }
-        Ok(text) if args.len() == 3 && mode == "image" => {
+        ("image", 3) => {
             write_image(
-                image_source(caps, args[1], args[2], text),
+                image_source(caps, args[1], args[2], read_source()),
                 "the standard sources",
             )
         }
-        Ok(_) if args.len() == 5 && mode == "project-image" => {
-            write_image(image_project(caps, args), "the workspace")
+        ("project-image", 5) => {
+            write_image(image_project(caps, project(args)), "the workspace")
         }
-        Ok(text) => {
-            let input = format_check.read(text)
-            if tree.text(input.parsed.tree, input.lexed.tokens, source) != source {
-                panic("the syntax tree does not give back its source")
-            }
-            for line in dump.lexed(input.lexed) {
-                io.write("{line}\n")
-            }
-            let diagnostics = syntax.diagnostics(input.lexed, input.parsed)
-            for line in dump.parsed(input.parsed.tree, input.lexed.tokens, diagnostics) {
-                io.write("{line}\n")
-            }
-            var written: String? = None
-            if let Some((once, output)) = canonical(text, input) {
-                match canonical(once, output) {
-                    Some((twice, _)) if twice == once => {}
-                    _ => panic("formatting the formatter's output changes it")
-                }
-                written = Some(once)
-            }
-            io.write("{dump.formatted(written)}\n")
-            io.flush()
+        _ => {
+            let command = diagnostics.visible(mode)
+            io.eprint(
+                "error: unrecognized command or arguments for `{command}`\n\n{usage}\n",
+            )
+            exit(2)
         }
-        Err(_) => io.eprint("the source is not UTF-8\n")
     }
 }
 
-fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io {
+let usage =
+    "Usage:\n  compiler check <standard-sources>\n  compiler fmt [--check]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+
+fn read_source() -> String uses io, proc {
+    match read_all().decode_utf8() {
+        Ok(text) => text
+        Err(_) => {
+            io.eprint("the source is not UTF-8\n")
+            exit(1)
+        }
+    }
+}
+
+fn fail(message: String) uses io, proc {
+    io.eprint("{message}\n")
+    exit(1)
+}
+
+fn dump_source(text: String) uses io {
+    let input = format_check.read(text)
+    if tree.text(input.parsed.tree, input.lexed.tokens, input.bytes) != input.bytes {
+        panic("the syntax tree does not give back its source")
+    }
+    for line in dump.lexed(input.lexed) {
+        io.write("{line}\n")
+    }
+    let found = syntax.diagnostics(input.lexed, input.parsed)
+    for line in dump.parsed(input.parsed.tree, input.lexed.tokens, found) {
+        io.write("{line}\n")
+    }
+    var written: String? = None
+    if let Ok((once, output)) = canonical(text, input) {
+        match canonical(once, output) {
+            Ok((twice, _)) if twice == once => {}
+            _ => panic("formatting the formatter's output changes it")
+        }
+        written = Some(once)
+    }
+    io.write("{dump.formatted(written)}\n")
+    io.flush()
+}
+
+fn format_source(text: String, check: Bool) uses io, proc {
+    let input = format_check.read(text)
+    match canonical(text, input) {
+        Ok((output, _)) => {
+            if check {
+                if output != text {
+                    fail("<stdin> would be reformatted")
+                }
+            } else {
+                io.write(output)
+                io.flush()
+            }
+        }
+        Err(found) => {
+            write_diagnostics(input.bytes, found)
+            exit(1)
+        }
+    }
+}
+
+fn check_source(caps: Caps, standard: String, text: String) uses fs.read, io, proc {
+    match source_issues(caps, standard, text) {
+        Ok(Ok(found)) => {
+            var sorted = found
+            sorted.sort_by_key(fn(issue) { (issue.start, issue.end) })
+            var unique = List<report.Diagnostic>()
+            var previous: (String, Int, Int, String)? = None
+            for issue in sorted {
+                let key = Some((issue.code, issue.start, issue.end, issue.message))
+                if key != previous {
+                    unique.push(issue)
+                    previous = key
+                }
+            }
+            write_diagnostics(text.encode_utf8(), unique)
+            if found.any(fn(issue) { !issue.warning }) {
+                exit(1)
+            }
+        }
+        Ok(Err(why)) => fail(why)
+        Err(error) => fail("cannot read the standard sources: {error}")
+    }
+}
+
+fn write_diagnostics(bytes: Bytes, found: List<report.Diagnostic>) uses io {
+    if found.len() > 0 {
+        let source = diagnostics.source("<stdin>", bytes)
+        for diagnostic in found {
+            io.eprint("{diagnostics.render(source, diagnostic)}\n\n")
+        }
+    }
+}
+
+fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io, proc {
     match found {
         Ok(lines) => {
             for line in lines {
@@ -145,22 +238,45 @@ fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io {
             }
             io.flush()
         }
-        Err(error) => io.eprint("cannot read {read}: {error}\n")
+        Err(error) => fail("cannot read {read}: {error}")
     }
 }
 
-/// The canonical text of a source, with its reading, or None when it has a syntax complaint or the
-/// formatter's output is not the same program; a blank source stays as it is.
-fn canonical(text: String, input: Reading) -> (String, Reading)? {
+/// The canonical text of a source and its reading, or the diagnostics that prevented formatting.
+fn canonical(
+    text: String,
+    input: Reading,
+) -> Result<(String, Reading), List<report.Diagnostic>> {
     if text.trim() == "" {
-        return Some((text, input))
+        return Ok((text, input))
     }
-    if syntax.diagnostics(input.lexed, input.parsed).len() > 0 {
-        return None
+    let found = syntax.diagnostics(input.lexed, input.parsed)
+    if found.len() > 0 {
+        return Err(found)
     }
     let output = format.format(input.bytes, input.lexed.tokens, input.parsed.tree)
     let reread = format_check.read(output)
-    if format_check.same_program(input, reread) { Some((output, reread)) } else { None }
+    if format_check.same_program(input, reread) {
+        return Ok((output, reread))
+    }
+    let reason = if reread.lexed.diagnostics.len() > 0
+        || reread.parsed.diagnostics.len() > 0 {
+        "the result does not parse"
+    } else if input.shape != reread.shape {
+        "the result is a different program"
+    } else {
+        "a comment was moved or lost"
+    }
+    Err(
+        [
+            report.error(
+                "fmt-unstable",
+                0,
+                0,
+                "`wzi fmt` refused to rewrite this file: {reason}. This is a formatter bug: please report it with the file.",
+            ),
+        ],
+    )
 }
 
 /// The language source among the standard sources, or the dump line of why it does not read.
@@ -224,10 +340,17 @@ struct Project {
     toolchain: manifest.Toolchain
 }
 
-fn project(args: List<String>) -> Project {
+fn project(args: List<String>) -> Project uses io, proc {
     match manifest.toolchain(args[3], args[4]) {
         Some(toolchain) => Project(root: args[1], standard: args[2], toolchain)
-        None => panic("`{args[3]}` and `{args[4]}` are no toolchain release and levels")
+        None => {
+            let release = diagnostics.visible(args[3])
+            let levels = diagnostics.visible(args[4])
+            io.eprint(
+                "error: invalid toolchain release `{release}` or levels `{levels}`\n\n{usage}\n",
+            )
+            exit(2)
+        }
     }
 }
 
@@ -243,13 +366,12 @@ struct Opened {
 
 fn open_project(
     caps: Caps,
-    args: List<String>,
+    wanted: Project,
     prelude: Bool,
 ) -> Result<Result<Opened, String>, fs.Error>
     uses fs.read
 {
-    let wanted = project(args)
-    let workspace = try fs.read_only(caps, "/")
+    let workspace = try fs.read_only(caps, ".")
     let sources = try fs.read_only(caps, wanted.standard)
     let found = match try language_of(sources) {
         Ok(found) => found
@@ -279,10 +401,10 @@ fn open_project(
 
 /// The outline of every program module of a project, read from the simulated host's root with
 /// the standard sources, or the reason it did not load.
-fn outline_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Error>
+fn outline_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    let opened = match try open_project(caps, args, false) {
+    let opened = match try open_project(caps, wanted, false) {
         Ok(opened) => opened
         Err(line) => return Ok([line])
     }
@@ -350,10 +472,10 @@ fn signatures_source(
 }
 
 /// The resolved signatures of every program module of a project.
-fn signatures_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Error>
+fn signatures_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    match try open_project(caps, args, true) {
+    match try open_project(caps, wanted, true) {
         Ok(o) => {
             Ok(signature_lines(declared_units(o.modules, o.program, o.language), o.count))
         }
@@ -419,6 +541,41 @@ fn declaration_diagnostics(d: Declaration, index: Int) -> List<report.Diagnostic
     )
 }
 
+fn source_issues(
+    caps: Caps,
+    standard: String,
+    text: String,
+) -> Result<Result<List<report.Diagnostic>, String>, fs.Error>
+    uses fs.read
+{
+    let sources = try fs.read_only(caps, standard)
+    let found = match try language_of(sources) {
+        Ok(found) => found
+        Err(why) => return Ok(Err(why))
+    }
+    let (modules, program) = try source_program(sources, text, found.names, true)
+    let syntax = modules[0].outlined.shown
+    if syntax.any(fn(issue) { !issue.warning }) {
+        return Ok(Ok(syntax))
+    }
+    let d = declared_units(modules, program, found)
+    for index in 1..modules.len() {
+        for issue in declaration_diagnostics(d, index) {
+            if !issue.warning {
+                let path = modules[index].path
+                return Ok(Err("{path}: error[{issue.code}]: {issue.message}"))
+            }
+        }
+    }
+    Ok(
+        match analyze(d, 1, found, 0) {
+            Ok(analysis) => Ok(analysis.issues[0])
+            Err(Broken(why)) => Err(why)
+            Err(NotYet(what)) => Err("not-yet {what}")
+        },
+    )
+}
+
 /// The typed bodies of one source read as module `main` of a program of its own.
 fn bodies_source(
     caps: Caps,
@@ -437,10 +594,10 @@ fn bodies_source(
 }
 
 /// The typed bodies of every program module of a project.
-fn bodies_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Error>
+fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    match try open_project(caps, args, true) {
+    match try open_project(caps, wanted, true) {
         Ok(o) =>
             Ok(
                 body_lines(
@@ -453,30 +610,43 @@ fn bodies_project(caps: Caps, args: List<String>) -> Result<List<String>, fs.Err
     }
 }
 
-/// The body dump of the first `shown` modules, with the built-ins read from the language source;
-/// a construct the body pass does not type yet is named alone.
-fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
+struct Analysis {
+    program: bodies.Program
+    order: constants.Order
+    entry_unit: Int
+    effects: effects.Analysis
+    issues: List<List<report.Diagnostic>>
+}
+
+/// Dumps and images accept the same program. Only a dump needs the rendered types.
+fn analyze(
+    d: Declaration,
+    shown: Int,
+    source: language.Language,
+    dump_count: Int,
+) -> Result<Analysis, Unlowered> {
     var found = d.declared.world
     if let Err(why) = language.read(source, &found) {
-        return ["language.toml:{why}"]
+        return Err(Broken("language.toml:{why}"))
     }
     holds.builtin_closes(&found)
     let owned = match bodies.owned(found) {
         Ok(owned) => owned
-        Err(why) => return ["defect {why}"]
+        Err(why) => return Err(Broken("defect {why}"))
     }
     let ordered = constants.order(found, d.units)
     let solved = d.declared.solved
+    let hosts = found.hosts
     var program = bodies.check_program(
         found,
         owned,
         d.units,
-        d.units.len(),
+        dump_count,
         solved,
         ordered.order.order,
     )
     let entry_unit = entry.module_of(d.units, shown)
-    let refused = entry.validate(&program.world, owned, solved, found.hosts + entry_unit)
+    let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
     var settled = refused
     for found_in in ordered.diagnostics {
         settled.extend(found_in)
@@ -498,11 +668,11 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
                 program.world,
                 solved,
                 syntax,
-                found.hosts + index,
+                hosts + index,
                 module.bodies,
             )
             if let Some(what) = walked.not_yet {
-                return ["not-yet {what}"]
+                return Err(NotYet(what))
             }
             refusals = walked.diagnostics
         }
@@ -511,7 +681,7 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
                 program.world,
                 solved,
                 syntax,
-                found.hosts + index,
+                hosts + index,
                 module.bodies,
             ),
         )
@@ -519,16 +689,16 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
     }
     let reporting = checking && escaped.all(fn(found_in) { found_in.len() == 0 })
     let effected = effects.check(program.world, d.units, program.modules, reporting)
-    var lines = List<String>()
+    var issues = List<List<report.Diagnostic>>()
     for index in 0..shown {
         let checked = program.modules[index]
         if let Some(what) = checked.not_yet {
-            return ["not-yet {what}"]
+            return Err(NotYet(what))
         }
         let unit = d.units[index]
-        let module = found.hosts + index
+        let module = hosts + index
         if let Some(what) = effects.pending_in(program.world, effected.analysis, module) {
-            return ["not-yet {what}"]
+            return Err(NotYet(what))
         }
         var diagnostics = declaration_diagnostics(d, index)
         diagnostics.extend(ordered.diagnostics[index])
@@ -538,24 +708,53 @@ fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<Str
         diagnostics.extend(checked.diagnostics)
         diagnostics.extend(escaped[index])
         diagnostics.extend(effected.diagnostics[index])
+        if index == entry_unit {
+            diagnostics.extend(refused)
+        }
+        issues.push(diagnostics)
+    }
+    Ok(
+        Analysis(
+            program,
+            order: ordered.order,
+            entry_unit,
+            effects: effected.analysis,
+            issues,
+        ),
+    )
+}
+
+/// The body dump of the first `shown` modules, with the built-ins read from the language source;
+/// a construct the body pass does not type yet is named alone.
+fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
+    let analysis = match analyze(d, shown, source, shown) {
+        Ok(analysis) => analysis
+        Err(Broken(why)) => return [why]
+        Err(NotYet(what)) => return ["not-yet {what}"]
+    }
+    let program = analysis.program
+    var lines = List<String>()
+    for index in 0..shown {
+        let unit = d.units[index]
+        let module = program.world.hosts + index
+        let checked = program.modules[index]
         var typed = checked.lines
         typed.extend(
             constants.lines(
                 program.world,
-                ordered.order,
+                analysis.order,
                 module,
-                found.hosts,
-                found.hosts + shown,
+                program.world.hosts,
+                program.world.hosts + shown,
             ),
         )
-        if index == entry_unit {
-            diagnostics.extend(refused)
+        if index == analysis.entry_unit {
             if let Some(entered) = program.world.main {
                 typed.push(entry.line(entered))
             }
         }
-        typed.extend(effects.lines(program.world, d.units, effected.analysis, module))
-        lines.extend(dump.bodies(unit.name, typed, diagnostics))
+        typed.extend(effects.lines(program.world, d.units, analysis.effects, module))
+        lines.extend(dump.bodies(unit.name, typed, analysis.issues[index]))
     }
     lines
 }
@@ -568,18 +767,15 @@ enum Imaged {
     Refused(String)
 }
 
-fn write_image(found: Result<Imaged, fs.Error>, read: String) uses io {
+fn write_image(found: Result<Imaged, fs.Error>, read: String) uses io, proc {
     match found {
         Ok(Encoded(bytes)) => {
             io.write_bytes(bytes)
             io.flush()
         }
-        Ok(Pending(what)) => {
-            io.write("not-yet {what}\n")
-            io.flush()
-        }
-        Ok(Refused(why)) => io.eprint("{why}\n")
-        Err(error) => io.eprint("cannot read {read}: {error}\n")
+        Ok(Pending(what)) => fail("not-yet {what}")
+        Ok(Refused(why)) => fail(why)
+        Err(error) => fail("cannot read {read}: {error}")
     }
 }
 
@@ -609,17 +805,15 @@ fn image_source(
 }
 
 /// The image of a project, its module paths shown from its root.
-fn image_project(caps: Caps, args: List<String>) -> Result<Imaged, fs.Error>
-    uses fs.read
-{
-    let table = match try table_of(try fs.read_only(caps, project(args).standard)) {
+fn image_project(caps: Caps, wanted: Project) -> Result<Imaged, fs.Error> uses fs.read {
+    let table = match try table_of(try fs.read_only(caps, wanted.standard)) {
         Ok(table) => table
         Err(line) => return Ok(Refused(line))
     }
-    match try open_project(caps, args, true) {
+    match try open_project(caps, wanted, true) {
         Ok(o) => {
             let d = declared_units(o.modules, o.program, o.language)
-            Ok(image_of(d, o.count, o.language, table, Some(args[1])))
+            Ok(image_of(d, o.count, o.language, table, Some(wanted.root)))
         }
         Err(line) => Ok(Refused(line))
     }
@@ -645,60 +839,24 @@ fn image_of(
     table: wirm.Instructions,
     root: String?,
 ) -> Imaged {
-    var found = d.declared.world
-    if let Err(why) = language.read(source, &found) {
-        return Refused("language.toml:{why}")
+    let analysis = match analyze(d, shown, source, 0) {
+        Ok(analysis) => analysis
+        Err(Broken(why)) => return Refused(why)
+        Err(NotYet(what)) => return Pending(what)
     }
-    holds.builtin_closes(&found)
-    let owned = match bodies.owned(found) {
-        Ok(owned) => owned
-        Err(why) => return Refused("defect {why}")
-    }
-    let ordered = constants.order(found, d.units)
-    let solved = d.declared.solved
-    var program = bodies.check_program(
-        found,
-        owned,
-        d.units,
-        d.units.len(),
-        solved,
-        ordered.order.order,
-    )
-    let entry_unit = entry.module_of(d.units, shown)
-    var errors = entry.validate(&program.world, owned, solved, found.hosts + entry_unit)
-    var settled = errors
-    for found_in in ordered.diagnostics {
-        settled.extend(found_in)
-    }
-    let reporting =
-        sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
-    let effected = effects.check(program.world, d.units, program.modules, reporting)
-    var typed_bodies = List<typed.Body>()
-    for index in 0..d.units.len() {
-        let checked = program.modules[index]
-        if index < shown {
-            if let Some(what) = checked.not_yet {
-                return Pending(what)
+    for diagnostics in analysis.issues {
+        for error in diagnostics {
+            if !error.warning {
+                return Refused("error[{error.code}]: {error.message}")
             }
-            errors.extend(declaration_diagnostics(d, index))
-            errors.extend(ordered.diagnostics[index])
-            errors.extend(
-                constants.linear(
-                    program.world,
-                    solved,
-                    d.units[index].syntax,
-                    checked.bodies,
-                ),
-            )
-            errors.extend(checked.diagnostics)
-            errors.extend(effected.diagnostics[index])
         }
+    }
+    let program = analysis.program
+    var typed_bodies = List<typed.Body>()
+    for checked in program.modules {
         if checked.not_yet.is_none() {
             typed_bodies.extend(checked.bodies)
         }
-    }
-    if let Some(error) = errors.filter(fn(diagnostic) { !diagnostic.warning }).get(0) {
-        return Refused("error[{error.code}]: {error.message}")
     }
     var made = wirm.new(table)
     match lower_world.lower_world(&made, program.world, d.modules, root) {
@@ -711,7 +869,7 @@ fn image_of(
         made,
         program.world,
         held,
-        solved,
+        d.declared.solved,
         d.units,
         typed_bodies,
     ) {
@@ -720,7 +878,7 @@ fn image_of(
     }
     lowered.entry_effects = match lower_world.entry_effects(
         program.world,
-        effected.analysis,
+        analysis.effects,
     ) {
         Ok(effects) => effects
         Err(Broken(why)) => return Refused("defect {why}")

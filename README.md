@@ -84,8 +84,10 @@ Run from another directory, `try` returns `NotFound("examples/site")` and the au
 
 Wizzy is experimental and distributed as source. `wzi run` uses a single-threaded bytecode
 VM. On x86-64 Linux, `wzi build` can link a standalone executable for programs the native
-backend supports. The compiler written in Wizzy already emits runnable bytecode for a
-subset of the language. The self-hosting fixed point is still ahead.
+backend supports. The [compiler written in Wizzy](compiler/) can compile its own source.
+The [bootstrap check](docs/design/compiler-architecture.md#reproducing-the-compiler)
+compares two generations of images and native executables. Rust still supplies the
+production frontend and tools.
 [STATUS.md](STATUS.md) states each fact with its evidence; [ROADMAP.md](ROADMAP.md#program-map)
 says what comes next.
 
@@ -104,14 +106,15 @@ wzi run examples/site/audit.wzi
 
 ## Where to go next
 
-[Writing Wizzy](docs/wizzy.md) teaches the language on one page and the
-[specification](docs/spec/README.md) has the exact rules. `crates/wzi` is the command, `crates/wizc` the compiler, `crates/wizir` the
-program image both runtimes read, `crates/wizexec` the runtime, `crates/wizgen` the native code
-generator, `crates/wizbin` the start of every executable, `crates/wizcore` the reference oracle, and
-`compiler/` the compiler written in Wizzy; the [documentation map](docs/README.md) names the owner of
-every other fact. To contribute, read
-[CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md); [SUPPORT.md](SUPPORT.md)
-and [SECURITY.md](SECURITY.md) say where to ask and how to report.
+- [Writing Wizzy](docs/wizzy.md) teaches the language on one page. The
+  [specification](docs/spec/README.md) gives the exact rules.
+- Working with an agent? Start with `wzi skill show`. Try
+  `wzi query expectedType --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21`
+  to ask the compiler what belongs in the blank. The [agent guide](site/src/content/docs/guides/agents.mdx)
+  walks through the repair.
+- The [documentation map](docs/README.md) points to each subsystem.
+  Read [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md) to contribute.
+  [SUPPORT.md](SUPPORT.md) and [SECURITY.md](SECURITY.md) explain how to ask for help or report an issue.
 
 Wizzy is licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE), at your option. The
 [trademark policy](TRADEMARK.md) governs the names "Wizzy" and "The Wizard's Ink", the `wzi`

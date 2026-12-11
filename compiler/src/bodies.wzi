@@ -127,6 +127,7 @@ struct Checker {
     typed: List<Typed>
     /// The constants typed so far, by index in the world's.
     consts: Map<Int, TypeId>
+    dump_count: Int
     lines: List<(Int, Int, String, String)>
     not_yet: String?
     failures: Int
@@ -225,14 +226,13 @@ struct Pending {
     witnesses: List<world.Witness>
 }
 
-/// Every body of the first `shown` modules, typed against the declared world after every
-/// constant, each typed once in `order` (the constants' evaluation order) so that it reads those
-/// before it. The world is the pass's own while it types, so it is never copied.
+/// Every body typed against the declared world, with dump text for the first `dump_count` modules.
+/// Constants are checked first in dependency order.
 pub fn check_program(
     found: World,
     owned: Owned,
     units: List<Unit>,
-    shown: Int,
+    dump_count: Int,
     solved: traits.Solved,
     order: List<Int>,
 ) -> Program {
@@ -274,6 +274,7 @@ pub fn check_program(
         returns,
         typed: [],
         consts: Map<Int, TypeId>(),
+        dump_count,
         lines: [],
         not_yet: None,
         failures: 0,
@@ -322,7 +323,7 @@ pub fn check_program(
         written[left] = kept(c)
     }
     var checked = List<Checked>()
-    for index in 0..shown {
+    for index in 0..units.len() {
         resume(&c, units[index], hosts + index, written[index])
         checked.push(check_module(&c, units[index], declared))
     }
@@ -403,6 +404,10 @@ fn enter(c: inout Checker, unit: Unit, module: Int) {
 struct Definitions {
     functions: Map<(Int, Int), Int>
     tests: Map<(Int, Int), Int>
+}
+
+fn dumping(c: Checker) -> Bool {
+    c.module - c.world.hosts < c.dump_count
 }
 
 /// Every body of the module `c` has entered.
@@ -518,17 +523,26 @@ fn finish(c: inout Checker) {
     let float = scalar(&c, "Float")
     for entry in c.typed {
         let ty = infer.resolved_in(c.infer, &c.world.types, &memo, entry.ty)
-        let kind = if entry.pattern { "pat" } else { "expr" }
-        c
-            .lines
-            .push((entry.start, entry.end, kind, types.display(c.world.types, names, ty)))
         let linear = !traits.holds(c.world, copy, ty, c.bounds)
         let floats = !entry.pattern && ty == float
-        if linear {
-            c.lines.push((entry.start, entry.end, "linear", ""))
-        }
-        if floats {
-            c.lines.push((entry.start, entry.end, "float", ""))
+        if dumping(c) {
+            let kind = if entry.pattern { "pat" } else { "expr" }
+            c
+                .lines
+                .push(
+                    (
+                        entry.start,
+                        entry.end,
+                        kind,
+                        types.display(c.world.types, names, ty),
+                    ),
+                )
+            if linear {
+                c.lines.push((entry.start, entry.end, "linear", ""))
+            }
+            if floats {
+                c.lines.push((entry.start, entry.end, "float", ""))
+            }
         }
         if let Some(node) = entry.node {
             if let Some(at) = typed.row(body, node) {
@@ -582,15 +596,23 @@ fn finish(c: inout Checker) {
         let node = NodeId(index)
         if let Some(at) = typed.row(body, node) {
             body.fields[at] = Some(field)
-            c.lines.push((view.start(c.s, node), view.end(c.s, node), "field", "{field}"))
+            if dumping(c) {
+                c
+                    .lines
+                    .push(
+                        (view.start(c.s, node), view.end(c.s, node), "field", "{field}"),
+                    )
+            }
         }
     }
     for (index, kind) in c.indexes {
         let node = NodeId(index)
         if let Some(at) = typed.row(body, node) {
             body.indexes[at] = Some(kind)
-            let text = index_text(kind)
-            c.lines.push((view.start(c.s, node), view.end(c.s, node), "index", text))
+            if dumping(c) {
+                let text = index_text(kind)
+                c.lines.push((view.start(c.s, node), view.end(c.s, node), "index", text))
+            }
         }
     }
     for (index, (slot, held)) in c.iterations {
@@ -599,12 +621,19 @@ fn finish(c: inout Checker) {
         if let Some(at) = typed.row(body, node) {
             body.iterations[at] = Some(slot)
             let ty = infer.resolved_in(c.infer, &c.world.types, &memo, held)
-            let text = types.display(c.world.types, names, ty)
-            c
-                .lines
-                .push(
-                    (view.start(c.s, iterable), view.end(c.s, iterable), "iterate", text),
-                )
+            if dumping(c) {
+                let text = types.display(c.world.types, names, ty)
+                c
+                    .lines
+                    .push(
+                        (
+                            view.start(c.s, iterable),
+                            view.end(c.s, iterable),
+                            "iterate",
+                            text,
+                        ),
+                    )
+            }
         }
     }
     for at in 0..body.types.len() {
@@ -618,6 +647,9 @@ fn finish(c: inout Checker) {
                     body.floats[at] = body.floats[from]
                 }
             }
+        }
+        if !dumping(c) {
+            continue
         }
         if let Some(found) = body.names[at] {
             let text = name_text(c, found)
@@ -714,7 +746,7 @@ fn call_text(c: Checker, found: typed.Call) -> String {
             Constructs(def) => "new {c.world.defs[def].name}"
             Updates(def) => "update {c.world.defs[def].name}"
             CallsVariant(def, variant) => variant_text(c, def, variant)
-            CallsValue => "value"
+            CallsValue(_) => "value"
             CallsRequirement(contract, requirement, _) => {
                 let info = c.world.interfaces[contract]
                 "requirement {info.name}.{info.requirements[requirement].name}"
@@ -788,13 +820,12 @@ fn settled_call(
             entail.Entailment.Unknown => evidence.push(typed.Evidence.Unmet)
         }
     }
-    typed.Call(
-        callee: pending.callee,
-        sources: pending.sources,
-        inouts,
-        type_args,
-        evidence,
-    )
+    let callee = match pending.callee {
+        CallsValue(ty) =>
+            CallsValue(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
+        other => other
+    }
+    typed.Call(callee, sources: pending.sources, inouts, type_args, evidence)
 }
 
 fn require_call_traits(
@@ -3495,7 +3526,7 @@ fn callee_of(c: Checker, target: Target) -> typed.Callee {
         Provided(id) => typed.Callee.CallsBuiltin(id)
         Construct(def) => typed.Callee.Constructs(def)
         Variant(def, variant) => typed.Callee.CallsVariant(def, variant)
-        Value(_) => typed.Callee.CallsValue
+        Value(ty) => typed.Callee.CallsValue(ty)
         Required(contract, requirement, _, bound) =>
             typed.Callee.CallsRequirement(contract, requirement, bound)
     }
@@ -4260,7 +4291,9 @@ fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
 fn else_arm(c: inout Checker, start: Int, scrutinee: TypeId) {
     record_at(&c, start, start, true, scrutinee)
     let _ = new_slot(&c, scrutinee)
-    c.lines.push((start, start, "match", "bind _"))
+    if dumping(c) {
+        c.lines.push((start, start, "match", "bind _"))
+    }
 }
 
 /// Leaves a closure's frame and its scope, and writes down what the closure holds.

@@ -461,7 +461,7 @@ fn wrote(
         Some(bound) if bound < pc => pass.stamp_base + bound
         _ => pass.stamp_base + pc
     }
-    if is_linear(class) {
+    if is_linear(class) && !borrows {
         let owner = match carried {
             Some(found) => {
                 let stamp = if pass.binding_pc[reg].is_some() {

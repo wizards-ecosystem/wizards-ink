@@ -1,0 +1,136 @@
+import std.unicode
+import report.Diagnostic
+import utf8
+
+let excerpt_width = 100
+
+pub struct Source {
+    name: String
+    bytes: Bytes
+    starts: List<Int>
+}
+
+pub fn source(name: String, bytes: Bytes) -> Source {
+    var starts = [0]
+    for at in 0..bytes.len() {
+        let byte = Int(bytes[at])
+        if byte == 0x0a || (byte == 0x0d && utf8.byte_at(bytes, at + 1) != 0x0a) {
+            starts.push(at + 1)
+        }
+    }
+    Source(name, bytes, starts)
+}
+
+pub fn render(source: Source, diagnostic: Diagnostic) -> String {
+    let severity = if diagnostic.warning { "warning" } else { "error" }
+    let (primary, gutter) = excerpt(source, diagnostic.start, diagnostic.end)
+    var lines = ["{severity}[{diagnostic.code}]: {visible(diagnostic.message)}", primary]
+    for label in diagnostic.labels {
+        let (note, padding) = excerpt(source, label.start, label.end)
+        lines.push("{padding} note: {visible(label.message)}")
+        lines.push(note)
+    }
+    for fix in diagnostic.fixits {
+        lines.push("{gutter} = help: {visible(fix.message)}")
+    }
+    lines.join("\n")
+}
+
+fn excerpt(source: Source, start: Int, end: Int) -> (String, String) {
+    let bytes = source.bytes
+    let at = boundary(bytes, start)
+    let line = line_of(source.starts, at)
+    let first = source.starts[line]
+    var last = source.starts.get(line + 1) ?? bytes.len()
+    while last > first && (bytes[last - 1] == 0x0a || bytes[last - 1] == 0x0d) {
+        last -= 1
+    }
+    let mark = min(at, last)
+    let mark_end = min(last, boundary(bytes, mark + max(0, end - start)))
+    let column = text(bytes[first..mark]).len()
+    let span_width = max(1, text(bytes[mark..mark_end]).len())
+    let chars = text(bytes[first..last]).chars()
+    // A very long line shows only the window around the primary or related span.
+    let clipped = chars.len() > excerpt_width
+    let width = if clipped { min(span_width, excerpt_width / 2) } else { span_width }
+    let from = if clipped { max(0, column - (excerpt_width - width) / 2) } else { 0 }
+    let to = min(from + excerpt_width, chars.len())
+    let head = if from > 0 { "..." } else { "" }
+    let tail = if to < chars.len() { "..." } else { "" }
+    let before = chars[from..column].join("")
+    let under = chars[column..min(column + width, to)].join("")
+    let shown = visible(chars[from..to].join(""))
+    let spaces = marks(before, " ")
+    let underlined = marks(under, "^")
+    let carets = if underlined.contains("^") { underlined } else { "^" }
+    let number = "{line + 1}"
+    let gutter = " ".repeat(number.len())
+    let indent = " ".repeat(head.len())
+    (
+        "{gutter}--> {visible(source.name)}:{number}:{column + 1}\n{number} | {head}{shown}{tail}\n{gutter} | {indent}{spaces}{carets}",
+        gutter,
+    )
+}
+
+fn line_of(starts: List<Int>, at: Int) -> Int {
+    var left = 0
+    var right = starts.len()
+    while left + 1 < right {
+        let mid = left + (right - left) / 2
+        if starts[mid] <= at {
+            left = mid
+        } else {
+            right = mid
+        }
+    }
+    left
+}
+
+fn boundary(bytes: Bytes, at: Int) -> Int {
+    var found = min(max(0, at), bytes.len())
+    while (utf8.byte_at(bytes, found) & 0xc0) == 0x80 {
+        found -= 1
+    }
+    found
+}
+
+fn text(bytes: Bytes) -> String {
+    match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => panic("the diagnostic excerpt split a UTF-8 character")
+    }
+}
+
+pub fn visible(text: String) -> String {
+    text
+        .chars()
+        .map(
+            fn(c) {
+                let code = c.code_point()
+                if control(code) { "<U+{code:04X}>" } else { "{c}" }
+            },
+        )
+        .join("")
+}
+
+fn marks(text: String, mark: String) -> String {
+    text
+        .chars()
+        .map(
+            fn(c) {
+                let code = c.code_point()
+                if code == 0x09 {
+                    "\t"
+                } else if control(code) {
+                    mark.repeat(8)
+                } else {
+                    mark.repeat(unicode.width("{c}"))
+                }
+            },
+        )
+        .join("")
+}
+
+fn control(code: Int) -> Bool {
+    (code < 0x20 && code != 0x09) || (code >= 0x7f && code <= 0x9f)
+}

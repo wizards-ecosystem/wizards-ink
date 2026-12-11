@@ -1,6 +1,7 @@
 """Run the checks a moment needs, by trigger (CONTRIBUTING.md, "When each check runs").
 
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
+`bootstrap` builds the compiler through three generations in a fresh directory.
 `land` is the landing check a batch passes before `main` moves. `night` runs unattended on Linux
 at a clean HEAD: it writes `<out>/<revision>/manifest.json`, with the digest of every retained
 file, and `findings.md`, compared with the previous night. `--dry` prints a plan and runs nothing.
@@ -167,6 +168,7 @@ LAND: tuple[check.Step, ...] = (
 
 SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
+BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
 
 # The soak sweeps the corpus under engine settings that must not change a program (Csmith,
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
@@ -174,7 +176,7 @@ LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 NIGHT: dict[str, tuple[Command, ...]] = {
     "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "5", "--seconds-per-target", "5400"),),
-    "soak": ((*SOAK, "--skip", LINKED_EXECUTABLES),),
+    "soak": ((*SOAK, "--skip", LINKED_EXECUTABLES, "--skip", BOOTSTRAP),),
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -294,6 +296,27 @@ def changed(args: argparse.Namespace) -> int:
             print(check.shown(step))
         return 0
     return execute("changed", plan)
+
+
+def bootstrap(args: argparse.Namespace) -> int:
+    out = args.out.resolve()
+    if out.is_relative_to(ROOT / "compiler"):
+        raise VerifyError("the bootstrap directory must be outside the compiler package")
+    toolchain = out / "toolchain"
+    stage = (PY, "scripts/toolchain.py", str(toolchain))
+    compare = (
+        "env", f"WIZZY_TOOLCHAIN={toolchain}", f"WIZZY_BOOTSTRAP={out / 'builds'}",
+        "cargo", "test", "--locked", "--release", "-p", "wizc", "--test", "corpus",
+        "--", "--ignored", "--exact", BOOTSTRAP, "--nocapture",
+    )
+    if args.dry:
+        for step in (stage, compare):
+            print(check.shown(step))
+        return 0
+    if out.exists():
+        raise VerifyError(f"{out} already exists; choose a new directory")
+    print(f"$ {check.shown(stage)}", flush=True)
+    return run_step(stage) or execute("bootstrap", (compare,))
 
 
 def land(args: argparse.Namespace) -> int:
@@ -555,6 +578,9 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--since", default="main", help="compare with the merge base of this revision (default main)")
     one.add_argument("paths", nargs="*", help="these paths instead of the changes since --since")
     one.set_defaults(run=changed)
+    one = moments.add_parser("bootstrap", parents=[dry], help="rebuild the compiler twice and compare exact bytes")
+    one.add_argument("--out", type=Path, required=True, help="new directory for the toolchain, inputs, images and executables")
+    one.set_defaults(run=bootstrap)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
     one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")

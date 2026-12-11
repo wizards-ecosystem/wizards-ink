@@ -312,8 +312,8 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
     }
     let parts = view.children(w.s, node)
     let kind = view.kind(w.s, node)
-    if usage != Value && kind != NameExpr && kind != ParenExpr
-        && is_linear_node(&w, node) {
+    if usage != Value && kind != NameExpr && kind != ParenExpr && is_linear_node(&w, node)
+        && !(usage == Borrow && typed.is_place(w.s, w.body, node)) {
         return not_yet(&w, "a linear temporary a scope cleans")
     }
     match kind {
@@ -407,17 +407,8 @@ fn name(w: inout Walk, node: NodeId, usage: Use) {
 fn take(w: inout Walk, slot: Int, node: NodeId, retires: Bool) {
     let start = view.start(w.s, node)
     let end = view.end(w.s, node)
-    if w.loans.contains(slot) {
-        w
-            .diagnostics
-            .push(
-                report.error(
-                    "resource-borrow-conflict",
-                    start,
-                    end,
-                    "this place is read by an argument until its call returns",
-                ),
-            )
+    if w.loans.any(fn(loan) { storage.overlap(w.places, slot, loan) }) {
+        conflict(&w, node)
     }
     let hold = w.holds[slot] ?? Untracked
     if argument(w) == Some(slot) && !retires && hold == Owned
@@ -443,8 +434,14 @@ fn take(w: inout Walk, slot: Int, node: NodeId, retires: Bool) {
         )
     }
     if w.guard {
-        // Stage 0 leaves the refused move's temporary live to the arm's end, in its plan.
-        return not_yet(&w, "a move a guard refuses, whose temporary the arm cleans")
+        return refuse(
+            &w,
+            "resource-moved-in-guard",
+            start,
+            end,
+            "a `match` guard cannot move a linear value: it runs on arms that are not taken",
+            "test something that does not consume it, and move it inside the arm",
+        )
     }
     if hold == Lent {
         return refuse(
@@ -580,11 +577,17 @@ fn destructuring(w: Walk, value: NodeId, patterns: List<NodeId>) -> Use {
 
 fn block(w: inout Walk, node: NodeId) {
     w.scopes.push(w.live.len())
-    for statement in view.children(w.s, node) {
+    let statements = view.children(w.s, node)
+    for at in 0..statements.len() {
         if w.diverged {
             break
         }
-        walk_statement(&w, statement)
+        let statement = statements[at]
+        if at == statements.len() - 1 && view.kind(w.s, statement) == ExprStmt {
+            each(&w, view.children(w.s, statement), Value)
+        } else {
+            walk_statement(&w, statement)
+        }
     }
     close_scope(&w, node)
 }
@@ -829,14 +832,14 @@ fn match_expr(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         if let Some(guard) = sides.get(1) {
             if view.kind(w.s, guard) == MatchGuard {
                 body_at = 2
-                if binds_linear(&w, pattern) {
-                    return not_yet(&w, "a guard over linear bindings")
-                }
                 if let Some(condition) = view.children(w.s, guard).get(0) {
+                    w.scopes.push(w.live.len())
+                    lend_pattern(&w, pattern)
                     let outer = w.guard
                     w.guard = true
                     expr(&w, condition, Value)
                     w.guard = outer
+                    close_scope(&w, condition)
                 }
             }
         }
@@ -865,15 +868,15 @@ fn arm(w: inout Walk, pattern: NodeId, taken: NodeId) {
     close_scope(&w, taken)
 }
 
-fn binds_linear(w: inout Walk, pattern: NodeId) -> Bool {
+fn lend_pattern(w: inout Walk, pattern: NodeId) {
     for index in pattern.index - w.s.tree.size[pattern.index] + 1..=pattern.index {
-        if let Some(BindsSlot(_)) = w.body.matched[index - w.body.first] {
-            if is_linear_node(&w, NodeId(index)) {
-                return true
+        let node = NodeId(index)
+        if let Some(BindsSlot(slot)) = w.body.matched[index - w.body.first] {
+            if view.text(w.s, node) != "_" && is_linear_node(&w, node) {
+                declare(&w, slot, Lent)
             }
         }
     }
-    false
 }
 
 /// An operand that runs on some paths only: its moves join the state it began from.
@@ -926,14 +929,20 @@ fn field(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
     if usage == Place {
         return expr(&w, base, Place)
     }
-    if !view.has_token(w.s, node, QuestionDot) {
-        if let Some(slot) = root_slot(w, base, false) {
-            if tracks(w, slot) {
-                return not_yet(&w, "a field of a linear value (fields)")
-            }
+    if view.has_token(w.s, node, QuestionDot) {
+        return expr(&w, base, optional_read(w, base))
+    }
+    if let Some(slot) = root_slot(w, base, false) {
+        if tracks(w, slot) && usage != Borrow && is_linear_node(&w, node) {
+            return not_yet(&w, "a field of a linear value (fields)")
         }
     }
     expr(&w, base, Borrow)
+}
+
+/// Optional access lends a named receiver or holds an owned temporary through the access.
+fn optional_read(w: Walk, base: NodeId) -> Use {
+    if typed.is_place(w.s, w.body, base) { Borrow } else { Value }
 }
 
 /// The tracked place an expression names at its root, through fields, and indexes when
@@ -1014,7 +1023,9 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         }
     }
     let loans = w.loans.len()
-    let base = if view.kind(w.s, callee) == FieldExpr && receiver.is_some() {
+    let field = view.kind(w.s, callee) == FieldExpr
+    let optional = field && view.has_token(w.s, callee, QuestionDot)
+    let base = if field && (receiver.is_some() || optional) {
         view.children(w.s, callee).get(0)
     } else {
         None
@@ -1026,6 +1037,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
             }
             let usage = match passing {
                 ByValue => Value
+                Read if optional => optional_read(w, taken)
                 Read => Borrow
                 Passing.Inout => Place
             }
@@ -1034,19 +1046,15 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                 lend(&w, taken)
             }
         }
-        _ => {
-            if view.kind(w.s, callee) != FieldExpr {
-                expr(&w, callee, Borrow)
-            }
-        }
+        (Some(taken), None) => expr(&w, taken, optional_read(w, taken))
+        _ if !field => expr(&w, callee, Borrow)
+        _ => {}
     }
     for arg in args {
         if arg.by_ref {
             mutation(&w, arg.value)
         }
     }
-    let optional =
-        view.kind(w.s, callee) == FieldExpr && view.has_token(w.s, callee, QuestionDot)
     let mark = w.moves.mark()
     let entered = w.diverged
     for index in 0..args.len() {
@@ -1084,25 +1092,51 @@ fn passings(w: Walk, callee: Callee) -> List<Passing> {
 
 /// A `read` argument that is a linear place stays lent until its call returns.
 fn lend(w: inout Walk, value: NodeId) {
-    var at = value
-    while view.kind(w.s, at) == ParenExpr {
-        at = view.children(w.s, at).get(0) ?? return
-    }
-    if view.kind(w.s, at) != NameExpr {
+    if !is_linear_node(&w, value) {
         return
     }
-    if let Some(LocalSlot(slot)) = w.body.names[row(w, at)] {
-        let place = place_of(w, slot) ?? return
-        if tracks(w, place) {
-            w.loans.push(place)
+    if let Some(place) = tracked_path(&w, value) {
+        w.loans.push(place)
+    }
+}
+
+/// A tracked place with its field path. An index holds the collection it reaches into.
+fn tracked_path(w: inout Walk, value: NodeId) -> Int? {
+    var fields = List<Int>()
+    var at = value
+    loop {
+        match view.kind(w.s, at) {
+            NameExpr => {
+                if let Some(LocalSlot(slot)) = w.body.names[row(w, at)] {
+                    var place = place_of(w, slot) ?? return None
+                    for field in fields.reversed() {
+                        place = storage.intern(&w.places, place, Field("{field}"))
+                    }
+                    return Some(place)
+                }
+                return None
+            }
+            FieldExpr if !view.has_token(w.s, at, QuestionDot) => {
+                let field = w.body.fields[row(w, at)] ?? return None
+                fields.push(field)
+            }
+            IndexExpr => {
+                fields = []
+            }
+            ParenExpr => {}
+            _ => return None
         }
+        at = view.children(w.s, at).get(0) ?? return None
     }
 }
 
 /// An `inout` place may not reach what a `read` argument still lends.
 fn mutation(w: inout Walk, place: NodeId) {
-    let slot = root_slot(w, place, true) ?? return
-    if w.loans.contains(slot) {
+    if w.loans.len() == 0 {
+        return
+    }
+    let path = tracked_path(&w, place) ?? return
+    if w.loans.any(fn(loan) { storage.overlap(w.places, path, loan) }) {
         conflict(&w, place)
     }
 }
@@ -1110,14 +1144,15 @@ fn mutation(w: inout Walk, place: NodeId) {
 /// An `inout` argument once the call's arguments are evaluated: its place must still hold its
 /// value, and no `read` argument of this call may lend it.
 fn access(w: inout Walk, place: NodeId, own: Int) {
-    let slot = root_slot(w, place, true) ?? return
+    let path = tracked_path(&w, place) ?? return
+    let slot = storage.root_of(w.places, path)
     let start = view.start(w.s, place)
     let end = view.end(w.s, place)
     if w.holds[slot] == Some(Owned) {
         moved_use(&w, slot, start, end)
     }
     for at in own..w.loans.len() {
-        if w.loans[at] == slot {
+        if storage.overlap(w.places, path, w.loans[at]) {
             return conflict(&w, place)
         }
     }

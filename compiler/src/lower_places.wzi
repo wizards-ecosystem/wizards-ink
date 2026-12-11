@@ -7,6 +7,7 @@ import lower.Lowering
 import lower.Step
 import lower.Value
 import lower.Want
+import lower_cleanup
 import lower_exprs
 import token.TokenKind
 import tree.NodeId
@@ -20,6 +21,7 @@ import types.Type
 import types.TypeId
 import view
 import wirm
+import wirm.Label
 import wirm.Mode
 import wirm.NumKind
 import wirm.NumOp
@@ -59,13 +61,172 @@ pub fn place(l: inout Lowering, step: Step) {
             }
         }
         if view.has_token(l.s, step.node, QuestionDot) {
-            return lower.not_yet(&l, "an optional field `?.`")
+            return optional_field(&l, step)
         }
     }
     match kind {
         AssignStmt => assign(&l, step)
         _ => path(&l, step)
     }
+}
+
+/// The result of an optional member access, before and after wrapping.
+pub struct Optional {
+    enumeration: wirm.EnumId
+    ty: TypeId
+    payload: TypeId?
+}
+
+pub fn optional_result(l: inout Lowering, node: NodeId) -> Result<Optional, String> {
+    let row =
+        typed.row(l.typed, node) ?? return Err("an optional member outside its body")
+    let ty = l.typed.types[row] ?? return Err("an untyped optional member")
+    let prelude =
+        l.program.prelude ?? return Err("an optional member before the type tables")
+    let payload = if l.typed.flattened[row] {
+        None
+    } else {
+        Some(
+            option_inner(&l, ty)
+                ?? return Err("an optional member with no result payload"),
+        )
+    }
+    Ok(Optional(enumeration: prelude.option, ty, payload))
+}
+
+pub fn option_inner(l: inout Lowering, ty: TypeId) -> TypeId? {
+    let closed = lower.closed(&l, ty)
+    let option = l.world.owned["Option"] ?? return None
+    match types.kind(l.world.types, closed) {
+        Nominal(def, run) if def == option => types.items(l.world.types, run).get(0)
+        _ => None
+    }
+}
+
+/// Starts the `Some` arm after writing the result of the `None` arm and jumping to the join.
+pub fn optional_branch(
+    l: inout Lowering,
+    node: NodeId,
+    result: Optional,
+    value: Register,
+    owner: TypeId?,
+    dst: Register,
+) -> Label {
+    let at = lower.span(l, node)
+    let some = l.b.label()
+    let mark = l.b.mark()
+    let is_some = l.b.temp()
+    let _ = l.b.is_variant(is_some, value, result.enumeration, 0, at)
+    let _ = l.b.branch("JumpIfTrue", is_some, some, at)
+    l.b.free_to(mark)
+    if let Some(ty) = owner {
+        lower_cleanup.discard(&l, value, ty, node)
+    }
+    let pc = l.b.none(dst, at)
+    lower.writes(&l, pc, result.ty)
+    let end = l.b.label()
+    let _ = l.b.jump(end, at)
+    l.b.bind(some)
+    end
+}
+
+pub fn optional_join(
+    l: inout Lowering,
+    node: NodeId,
+    result: Optional,
+    dst: Register,
+    value: Register,
+    end: Label,
+) {
+    if let Some(ty) = result.payload {
+        let at = lower.span(l, node)
+        if types.kind(l.world.types, ty) == Never {
+            let _ = l.b.bare("Unreachable", at)
+        } else {
+            let source = wirm.Operand(
+                place: wirm.Place(root: Local(value), path: wirm.PathId(index: 0)),
+                mode: Moved,
+            )
+            let pc = l.b.some(dst, source, at)
+            lower.writes(&l, pc, result.ty)
+        }
+    }
+    l.b.bind(end)
+}
+
+/// Schedules the receiver of `?.`, locating a borrowed place or evaluating into a temporary.
+pub fn optional_receiver(
+    l: inout Lowering,
+    base: NodeId,
+    value: Register,
+    borrowed: Bool,
+) {
+    lower.schedule(&l, base, if borrowed { Located } else { Into(value) })
+}
+
+pub fn optional_value(
+    l: inout Lowering,
+    base: NodeId,
+    value: Register,
+    ty: TypeId,
+    borrowed: Bool,
+) {
+    if borrowed {
+        let place = lower.located(&l)
+        let source = wirm.Operand(place, mode: Borrowed)
+        let pc = l.b.load(value, source, lower.span(l, base))
+        lower.lends(&l, pc, ty)
+    } else {
+        let _ = lower.value(&l)
+    }
+}
+
+fn optional_field(l: inout Lowering, step: Step) {
+    let row =
+        typed.row(l.typed, step.node) ?? return lower.not_yet(&l, "an optional field")
+    let field =
+        l.typed.fields[row] ?? return lower.not_yet(&l, "an unresolved optional field")
+    let base =
+        lower.first_child(l, step.node) ?? return lower.not_yet(&l, "an optional field")
+    let ty =
+        lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped optional receiver")
+    let borrowed = !copyable(&l, ty) && typed.is_place(l.s, l.typed, base)
+    if step.phase == 0 {
+        let dst = lower.target(&l, step.want)
+        let mark = l.b.mark()
+        let value = l.b.temp()
+        lower.save(&l, dst.index)
+        lower.save(&l, mark)
+        lower.save(&l, value.index)
+        lower.resume(&l, step, 1)
+        return optional_receiver(&l, base, value, borrowed)
+    }
+    let result = match optional_result(&l, step.node) {
+        Ok(result) => result
+        Err(what) => return lower.not_yet(&l, what)
+    }
+    let member = result.payload ?? result.ty
+    if !copyable(&l, member) {
+        return lower.not_yet(&l, "an optional field that would copy a linear value")
+    }
+    let value = Register(index: lower.restore(&l))
+    let mark = lower.restore(&l)
+    let dst = Register(index: lower.restore(&l))
+    optional_value(&l, base, value, ty, borrowed)
+    let owner = if borrowed { None } else { Some(ty) }
+    let end = optional_branch(&l, step.node, result, value, owner, dst)
+    let read = if result.payload.is_some() { l.b.temp() } else { dst }
+    let path = wirm.path(&l.program, [ToField(0), ToField(field)])
+    let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode: Copied)
+    let at = lower.span(l, step.node)
+    let pc = l.b.load(read, source, at)
+    lower.writes(&l, pc, member)
+    if let Some(ty) = owner {
+        lower_cleanup.discard(&l, value, ty, step.node)
+    }
+    optional_join(&l, step.node, result, dst, read, end)
+    l.b.free_to(mark)
+    lower.deliver(&l, step.want, dst)
 }
 
 /// A place, or a read of one: its root, its indexes in written order, then the projection.

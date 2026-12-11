@@ -234,9 +234,10 @@ fixtures do not create an earlier compatibility epoch
 
 ## v0.4: Self-hosting (M4)
 
-- Self-hosted lexer → parser → full compiler (`wzi build compiler.wzi`; A builds B builds
-  C, B ≡ C). **Gated on the declared Foundation Baseline and a language level**, not on a
-  calendar and not on one full version of stability
+- [Rebuild the compiler](docs/design/compiler-architecture.md#reproducing-the-compiler)
+  with `python3 scripts/verify.py bootstrap --out ../wizzy-bootstrap` in a fresh directory.
+  Rust stage 0 builds A, A builds B and B builds C. The check requires identical B and C
+  images and executables. **M4 requires the declared Foundation Baseline and a language level**
   ([ADR-0126](docs/decisions/0126-stability-is-earned-in-stages.md)): the freeze point is
   the baseline, a form that compiles there has its spelling and meaning frozen for that
   level, and the syntax faucet closes under
@@ -252,7 +253,7 @@ fixtures do not create an earlier compatibility epoch
   ([ADR-0225](docs/decisions/0225-the-fixed-point-is-held-with-the-checks-it-cannot-replace-and-the-frozen-seed-keeps-running.md)).
   Removing a spelling the language never accepted does not move the baseline
   ([ADR-0118](docs/decisions/0118-unreleased-migrations-close-with-their-spelling.md)).
-- `wzi build compiler.wzi` needs an executable, so ahead-of-time native (G-109) and the value
+- Building A with `wzi build --output ../A` from `compiler/` needs ahead-of-time native (G-109). It and the value
   layout it builds on (G-108) come before the fixed point ([ADR-0180](docs/decisions/0180-two-engines-with-separate-jobs.md)).
 - Reproducible builds: the deterministic resolver, source and artifact hashes, toolchain
   identity, target matrix, and reproducibility logs are what make the fixed point a

@@ -11,7 +11,7 @@ Wizzy is **experimental, source-only, and not for production use.** The workspac
 | --- | --- | --- |
 | Program milestone | M0 held at `57a1d77` ([declaration](docs/declarations/m0.md)), M1 at `80cf76c` ([declaration](docs/declarations/m1.md)) with the later stages of G-029, G-092, G-110 and G-120 still open, and M2 at `6af4707` on the Linux reference host ([declaration](docs/declarations/m2.md)) with its Windows and macOS clauses moved to G-139; no later milestone is held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root, and `std.fs`, `std.env`, `std.time`, `std.random`, `std.io`, `std.process`, `std.net` and `std.secrets` narrow it into capability values that their operations take; the ambient forms of those operations remain, so a program that takes no `Caps` is still ambient, and only a dependency's public functions are refused ambient authority | [ADR-0184](docs/decisions/0184-a-capability-is-a-value-its-minting-module-narrows.md) |
-| Self-hosting | The Wizzy compiler in `compiler/` lexes, parses, formats, resolves declarations, checks bodies and emits WIR-M images for a subset of programs. The corpus runner includes frontend and image execution comparisons against Rust stage 0. The bootstrap fixed point remains open. | [compiler architecture](docs/design/compiler-architecture.md#stage-0-and-self-hosting) |
+| Self-hosting | The compiler in `compiler/` formats, checks and emits WIR-M for a subset that includes its own source. The bootstrap check compares two native generations. Production tools, full parity and the frozen seed remain open. | [bootstrap procedure](docs/design/compiler-architecture.md#reproducing-the-compiler) |
 | Packages | Held on Linux with M2: `wzi.toml`, minimal-version resolution, `wzi.lock`, a directory registry with signed provenance, the install diff with `allow`, `warn` and `deny` policy, and build plugins whose Wizzy code runs in a declared sandbox while the tools they start run with host authority; the registry is a local directory, nothing fetches over a network, and no Windows or macOS run exists | [chapter 14](docs/spec/14-packages.md) |
 | WebAssembly and native | A Wizzy program instantiates Wasm components and calls native C-ABI libraries through declared bindings, on the VM and on Linux only, held with M2; nothing emits Wasm from Wizzy (CI type-checks `wizc` for `wasm32` with `cargo clippy` and generates no code), a native aggregate by value is refused, and opaque native code is full-authority-equivalent: a restricted launch runs a native binding of either class only under `--allow native:<module>.<binding>` | [chapter 15](docs/spec/15-foreign-boundaries.md) |
 | Multicore | One host thread; the scheduler is single-threaded and reproducible under controlled inputs, which is a property of this scheduler, not a language guarantee, and a program cannot ask for the same result under a different schedule ([ADR-0182](docs/decisions/0182-scope-deterministic-leaves-the-language.md)) | [ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md) |
@@ -192,15 +192,13 @@ has no spec chapter yet, and it lands at M6, after the first public preview
 Tagged strings are deferred from active scope. The theory track's evidence classes are the
 [Proofs row](#wizzy-status) above.
 
-**Self-hosting** (the row above): the corpus runner checks `compiler/` with warnings denied,
-holds it to canonical format, and compares its dump of tokens, syntax tree, syntax diagnostics
-and canonical text, its outline and declaration dumps of each input and each package root its loader reads, and its typed-body dump of each input whose diagnostic codes it already emits, with
-stage 0's on a sample in the commit tier and on every input and root in the ignored sweeps
-([ADR-0220](docs/decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md)).
-The gate it waits on, Gate 1, is not held; the integrator holds it when every Gate 1 item holds
-at one revision
-([readiness](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline),
-[ADR-0218](docs/decisions/0218-the-integrator-holds-a-milestone-on-retained-evidence-and-fresh-agents-stand-in-for-outside-readers.md)).
+**Self-hosting.** The [corpus runner](crates/wizc/tests/corpus/frontend.rs) checks the compiler
+with warnings denied and compares its syntax, formatting, declarations and typed bodies with
+stage 0. It runs supported images on the VM and native tier. Named cases must run even when
+the sample changes. The [bootstrap check](docs/design/compiler-architecture.md#reproducing-the-compiler)
+compares builds from two directories. It still uses Rust for source verification, launch
+authorization, code generation and linking. [Gate 1](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)
+and the [M4 checks](ROADMAP.md#v04-self-hosting-m4) remain open.
 
 ## Accepted and not yet specified
 

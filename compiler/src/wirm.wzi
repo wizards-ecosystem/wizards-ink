@@ -1845,6 +1845,12 @@ pub fn some(b: inout Body, dst: Register, source: Operand, span: Span) -> Int {
     pc
 }
 
+pub fn none(b: inout Body, dst: Register, span: Span) -> Int {
+    let pc = instruction(&b, "None", span)
+    put_register(&b, dst)
+    pc
+}
+
 pub fn iter_elem(
     b: inout Body,
     dst: Register,

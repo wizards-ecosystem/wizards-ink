@@ -1082,13 +1082,38 @@ The runtime substrate (the scheduler, reference-counting primitives, the allocat
 code generation) may stay Rust until replacing a component creates concrete value:
 self-hosting means the compiler, not zero Rust.
 
+### Reproducing the compiler
+
+On x86-64 Linux with the pinned Rust toolchain and the `x86_64-unknown-linux-musl` target,
+run from the checkout with a new output directory.
+
+```sh
+python3 scripts/verify.py bootstrap --out ../wizzy-bootstrap
+```
+
+The [runner](../../crates/wizc/tests/corpus/bootstrap.rs) stages the linker and runtime,
+copies the compiler and standard sources into `builds/first` and `builds/second`, then
+builds A twice with `wzi build`. A emits B's image in the first directory. B emits C's
+in the second. Rust checks each image against its own source tree, authorizes the launch
+from that source and lowers and links the verified program. Neither generation reads an
+image from disk as its input.
+
+Both A executables, the B and C images and the B and C executables must match in pairs,
+byte for byte. The runner prints SHA-256 digests and compares all three compilers with
+the VM on syntax, formatting, diagnostics and a program with nested lookups. The full
+corpus, alternate schedules and offline replay from a frozen seed remain separate
+requirements of [G-113](../../ROADMAP.md#v04-self-hosting-m4).
+
 ### The compiler in Wizzy
 
-The production compiler written in Wizzy lives in [`compiler/`](../../compiler), a package
-the corpus runner checks, formats, tests and runs like any project
+The [Wizzy compiler](../../compiler) reads a single source on stdin for `fmt`,
+`fmt --check`, `check <standard-sources>` and `image <standard-sources> <source-path>`.
+Use the adjacent `std` directory in a bootstrap build for the standard sources.
+Checks, body dumps and image emission share one analysis of declarations, types,
+linearity, task escape and effects. Only a body dump requests rendered types.
+The [corpus runner](../../crates/wizc/tests/corpus/frontend.rs) compares each implemented
+stage with stage 0
 ([ADR-0220](../decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md)).
-It is a new program, not a translation of stage 0, and it is built front to back; a stage
-holds when its observable output equals stage 0's.
 
 - **Graphs are tables of scalars.** Every compiler graph is a struct of column `List`s
   indexed by a typed id struct per table (`TokenId`, `NodeId`, `TypeId`), as
@@ -1247,7 +1272,9 @@ and a trusted build step.
 
 The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once the plans are
 in place, it can turn last-use copies into moves. The liveness analysis counts reads by unwind
-plans, including the plan a pending call resumes.
+plans, including the plan a pending call resumes. It indexes reads once and walks
+predecessors from each read until a write kills the old value. Branches query the
+resulting set of live instructions for each register.
 
 Each stage is compared with stage 0 through a canonical text dump that both write:
 `wizc::syntax::dump` in stage 0, and the Wizzy frontend's `main` over standard input. The

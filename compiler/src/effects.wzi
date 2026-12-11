@@ -627,9 +627,12 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
                 absorb(&w, frame, found)
             }
         }
-        CallsValue => {
+        CallsValue(ty) => {
             let callee = view.children(s, node).get(0)
-            absorb(&w, frame, valued(r, w, callee) ?? unknown(untyped_value))
+            let summary =
+                valued(r, w, callee)
+                    ?? (structural(r.p.found, Some(ty)) ?? unknown(untyped_value))
+            absorb(&w, frame, summary)
         }
         Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
     }

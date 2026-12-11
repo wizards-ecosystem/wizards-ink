@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "bootstrap.rs"]
+mod bootstrap;
+
 /// Every source the Wizzy frontend is compared on, by label: the corpus programs and project modules, the
 /// standard sources, and the lexer and parser fuzz seeds read as those targets read them.
 fn frontend_inputs() -> Vec<(String, String)> {
@@ -106,7 +109,20 @@ fn frontend_run(args: &[&str], host: &Host, source: &str) -> Result<String, Stri
 
 /// The bytes the Wizzy compiler writes for `stdin`, run with `args` over `host`.
 fn frontend_output(args: &[&str], host: &Host, stdin: &[u8]) -> Result<Vec<u8>, String> {
-    let program = frontend();
+    dump_output(frontend_driver(args, host, stdin))
+}
+
+fn dump_output(mut driver: SimulationDriver) -> Result<Vec<u8>, String> {
+    let outcome = run_frontend(&mut driver);
+    match outcome.failure.or(outcome.entry_error) {
+        Some(failure) => Err(failure),
+        None if outcome.code == 0 && driver.stderr.is_empty() => Ok(driver.stdout),
+        None if driver.stderr.is_empty() => Err(format!("Wizzy compiler exited {}", outcome.code)),
+        None => Err(driver.stderr),
+    }
+}
+
+fn frontend_driver(args: &[&str], host: &Host, stdin: &[u8]) -> SimulationDriver {
     let profile = ExecutionProfile::default();
     let mut driver = SimulationDriver::with_profile(interp::eval::TEST_SEED, profile);
     driver.strategy = ScheduleStrategy::Fifo;
@@ -133,35 +149,123 @@ fn frontend_output(args: &[&str], host: &Host, stdin: &[u8]) -> Result<Vec<u8>, 
         }
     }
     driver.stdin = stdin.iter().copied().collect();
-    let outcome = vm::run_compiled_main(
+    driver
+}
+
+fn run_frontend(driver: &mut SimulationDriver) -> wizexec::interp::RunOutcome {
+    let program = frontend();
+    vm::run_compiled_main(
         program,
         &Launch::unflagged_for(program),
-        &mut driver,
-        profile,
-    );
-    match outcome.failure.or(outcome.entry_error) {
-        Some(failure) => Err(failure),
-        None if driver.stderr.is_empty() => Ok(std::mem::take(&mut driver.stdout)),
-        None => Err(driver.stderr.clone()),
+        driver,
+        ExecutionProfile::default(),
+    )
+}
+
+#[test]
+fn the_wizzy_formatter_uses_stdin_only_for_valid_commands() {
+    use std::io::ErrorKind;
+    use wizexec::runtime::ScriptedFault;
+
+    let host = Host::default();
+    let source = "fn main(){print(\"café\")}\r\n";
+    let expected = wizc::fmt::format(source).expect("stage 0 formats");
+    let actual = frontend_run(&["fmt"], &host, source).expect("fmt formats");
+    assert_eq!(actual, expected);
+
+    let mut check = frontend_driver(&["fmt", "--check"], &host, source.as_bytes());
+    assert_eq!(run_frontend(&mut check).code, 1);
+    assert!(check.stdout.is_empty());
+    let mut clean = frontend_driver(&["fmt", "--check"], &host, expected.as_bytes());
+    assert_eq!(run_frontend(&mut clean).code, 0);
+    assert!(clean.stdout.is_empty());
+
+    let source = b"fn main(){print(1);}";
+    let mut invalid = frontend_driver(&["fmt"], &host, source);
+    assert_eq!(run_frontend(&mut invalid).code, 1);
+    assert!(invalid.stdout.is_empty());
+    assert!(invalid.stderr.contains("no-semicolons"));
+
+    let mut non_utf8 = frontend_driver(&["fmt"], &host, b"\xff");
+    let outcome = run_frontend(&mut non_utf8);
+    assert_eq!(outcome.code, 1);
+    assert!(outcome.failure.is_none());
+    assert!(non_utf8.stdout.is_empty());
+
+    for args in [["fomt", "--check"], ["fmt", "--unknown"]] {
+        let mut malformed = frontend_driver(&args, &host, source);
+        assert_eq!(run_frontend(&mut malformed).code, 2);
+        assert!(malformed.stdout.is_empty());
+        assert_eq!(malformed.stdin.make_contiguous(), source);
     }
+
+    let mut broken = frontend_driver(&["fmt"], &host, source);
+    broken.script_fault(ScriptedFault::new(
+        "stdin.read_bytes",
+        1,
+        ErrorKind::BrokenPipe,
+        "test input failure",
+    ));
+    let failure = run_frontend(&mut broken);
+    assert_eq!(broken.applied_faults(), 1);
+    assert_eq!(failure.code, 1);
+    assert!(failure.failure.is_some());
+    assert!(broken.stdout.is_empty());
+}
+
+#[test]
+fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
+    let standard = standard_files();
+    let args = ["check", "/std"];
+    let mut clean = frontend_driver(&args, &standard, b"fn main() {}\n");
+    assert_eq!(run_frontend(&mut clean).code, 0, "{}", clean.stderr);
+    assert!(clean.stdout.is_empty() && clean.stderr.is_empty());
+
+    let source = "fn main() {\n    let _: Int = \"café\"\n}\n";
+    let mut mismatch = frontend_driver(&args, &standard, source.as_bytes());
+    assert_eq!(run_frontend(&mut mismatch).code, 1);
+    assert!(mismatch.stdout.is_empty());
+    assert!(mismatch.stderr.contains("error[type-mismatch]"));
+    assert!(mismatch.stderr.contains("<stdin>:2:18"));
+
+    let mut unsupported = frontend_driver(&args, &standard, b"fn answer() -> Int { ??? }");
+    let outcome = run_frontend(&mut unsupported);
+    assert_eq!(outcome.code, 1);
+    assert!(outcome.failure.is_none());
+    assert!(unsupported.stdout.is_empty());
+    assert!(unsupported.stderr.contains("not-yet"));
+
+    let mut unavailable = frontend_driver(&args, &Host::default(), b"fn main() {}\n");
+    let outcome = run_frontend(&mut unavailable);
+    assert_eq!(outcome.code, 1);
+    assert!(outcome.failure.is_none());
+    assert!(unavailable.stdout.is_empty() && !unavailable.stderr.is_empty());
 }
 
 /// What the Wizzy compiler writes for the project at `root` in project `mode`, beside the standard sources in
 /// `standard`.
 fn project_output(mode: &str, root: &Path, standard: &Host) -> Result<Vec<u8>, String> {
+    dump_output(project_driver(mode, root, standard))
+}
+
+fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver {
     let mut seeded = standard.clone();
     let project = project_files(root);
     seeded.files.extend(project.files);
     seeded.links.extend(project.links);
     seeded.others.extend(project.others);
-    let levels = Level::SUPPORTED
+    let levels = supported_levels();
+    let label = label_of(root);
+    let args = [mode, &label, "/std", env!("CARGO_PKG_VERSION"), &levels];
+    frontend_driver(&args, &seeded, b"")
+}
+
+fn supported_levels() -> String {
+    Level::SUPPORTED
         .iter()
         .map(|level| level.name())
         .collect::<Vec<_>>()
-        .join(",");
-    let label = label_of(root);
-    let args = [mode, &label, "/std", env!("CARGO_PKG_VERSION"), &levels];
-    frontend_output(&args, &seeded, b"")
+        .join(",")
 }
 
 /// Every `sample`th input's tokens, syntax tree, syntax diagnostics and canonical format from the Wizzy
@@ -638,6 +742,75 @@ fn every_input_types_its_bodies_alike_in_wizzy_and_stage_0() {
     declarations_agree(1, Stage::Bodies);
 }
 
+#[test]
+fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
+    let mut standard = standard_files();
+    for (file, code) in [
+        ("a_resource_is_closed_once.wzi", "use-after-move"),
+        (
+            "a_task_handle_does_not_outlive_its_scope.wzi",
+            "task-escapes-scope",
+        ),
+    ] {
+        let source = read(
+            &repo()
+                .join("crates/wizc/tests/programs/refusals")
+                .join(file),
+        );
+        let mut driver = frontend_driver(&["image", "/std", file], &standard, source.as_bytes());
+        let outcome = run_frontend(&mut driver);
+        assert_eq!(outcome.code, 1, "{file}: {outcome:?}");
+        assert!(outcome.failure.is_none(), "{file}: {outcome:?}");
+        assert!(driver.stdout.is_empty(), "{file}: emitted an image");
+        assert!(
+            driver.stderr.starts_with(&format!("error[{code}]:")),
+            "{file}: {}",
+            driver.stderr
+        );
+    }
+
+    let source = b"fn main() { let _: Int = ??? }\n";
+    let stdin = frontend_driver(&["image", "/std", "main.wzi"], &standard, source);
+    standard.files.insert(
+        "/limited/wzi.toml".into(),
+        b"[package]\nname = \"limited\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n".to_vec(),
+    );
+    standard
+        .files
+        .insert("/limited/src/main.wzi".into(), source.to_vec());
+    let levels = supported_levels();
+    let project = frontend_driver(
+        &[
+            "project-image",
+            "limited",
+            "/std",
+            env!("CARGO_PKG_VERSION"),
+            &levels,
+        ],
+        &standard,
+        b"",
+    );
+    for driver in [stdin, project] {
+        assert!(matches!(
+            image_output(driver),
+            Err(ImageFailure::Unsupported(_))
+        ));
+    }
+
+    for (release, levels) in [("bad-release", "2026"), ("0.3.0", "2026,")] {
+        let mut driver = frontend_driver(
+            &["project-image", "limited", "/missing", release, levels],
+            &Host::default(),
+            b"unread",
+        );
+        let outcome = run_frontend(&mut driver);
+        assert_eq!(outcome.code, 2, "{outcome:?}");
+        assert!(outcome.failure.is_none());
+        assert!(driver.stdout.is_empty());
+        assert_eq!(driver.stdin.make_contiguous(), b"unread");
+    }
+}
+
 /// The image the Wizzy compiler builds by hand for `fn main() {}`, a body of three instructions,
 /// decodes and verifies in stage 0.
 #[test]
@@ -659,7 +832,10 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "benchmarks/are-we-fast-yet/nbody.wzi",
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",
+    "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi",
+    "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
+    "crates/wizc/tests/programs/laws/a_guarded_or_pattern_lends_the_selected_resource.wzi",
     "evals/exercism/house.wzi",
     "examples/site/query_target.wzi",
     "examples/v0.1/errors.wzi",
@@ -668,17 +844,48 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "examples/v0.3/root_capability.wzi",
 ];
 
-/// What the Wizzy compiler answers for a run program or project: its image, or `not-yet` and the construct it does
-/// not lower yet.
-fn wizzy_image(case: &Case) -> Result<Vec<u8>, String> {
-    match &case.project {
-        Some(root) => project_output("project-image", root, &standard_files()),
-        None => frontend_output(
+enum ImageFailure {
+    Unsupported(String),
+    Refused(String),
+    Failed(String),
+}
+
+fn wizzy_image(case: &Case) -> Result<Vec<u8>, ImageFailure> {
+    let standard = standard_files();
+    let driver = match &case.project {
+        Some(root) => project_driver("project-image", root, &standard),
+        None => frontend_driver(
             &["image", "/std", &case.file],
-            &standard_files(),
+            &standard,
             case.source.as_bytes(),
         ),
+    };
+    image_output(driver)
+}
+
+fn image_output(mut driver: SimulationDriver) -> Result<Vec<u8>, ImageFailure> {
+    let outcome = run_frontend(&mut driver);
+    if let Some(failure) = outcome.failure.or(outcome.entry_error) {
+        return Err(ImageFailure::Failed(failure));
     }
+    if outcome.code == 0 && driver.stderr.is_empty() && !driver.stdout.is_empty() {
+        return Ok(driver.stdout);
+    }
+    let message = driver.stderr.trim_end();
+    if outcome.code != 1 || !driver.stdout.is_empty() || message.is_empty() {
+        return Err(ImageFailure::Failed(format!(
+            "image command exited {} with {} stdout bytes: {message}",
+            outcome.code,
+            driver.stdout.len()
+        )));
+    }
+    if let Some(what) = message.strip_prefix("not-yet ") {
+        return Err(ImageFailure::Unsupported(what.to_string()));
+    }
+    if message.starts_with("error[") || message.starts_with("error ") {
+        return Err(ImageFailure::Refused(message.to_string()));
+    }
+    Err(ImageFailure::Failed(message.to_string()))
 }
 
 /// How a case's run from the Wizzy compiler's image went: compared, with what differed, or outside the subset and why.
@@ -687,24 +894,15 @@ enum ImageRun {
     Outside(String),
 }
 
-/// The construct an answer of `not-yet` names, as a case outside the subset.
-fn outside_subset(answer: &[u8]) -> Option<ImageRun> {
-    let what = answer.strip_prefix(b"not-yet ")?;
-    Some(ImageRun::Outside(format!(
-        "not yet: {}",
-        String::from_utf8_lossy(what).trim_end()
-    )))
-}
-
 /// A case stage 0 refuses to build has no image to run: the Wizzy compiler refuses it too.
 fn refused_alike(case: &Case, refusal: &str) -> ImageRun {
     match wizzy_image(case) {
-        Err(_) => ImageRun::Compared(Vec::new()),
-        Ok(answer) => outside_subset(&answer).unwrap_or_else(|| {
-            ImageRun::Compared(vec![format!(
-                "stage 0 refuses it and the Wizzy compiler writes an image: {refusal}"
-            )])
-        }),
+        Err(ImageFailure::Refused(_)) => ImageRun::Compared(Vec::new()),
+        Err(ImageFailure::Unsupported(what)) => ImageRun::Outside(format!("not yet: {what}")),
+        Err(ImageFailure::Failed(error)) => ImageRun::Compared(vec![error]),
+        Ok(_) => ImageRun::Compared(vec![format!(
+            "stage 0 refuses it and the Wizzy compiler writes an image: {refusal}"
+        )]),
     }
 }
 
@@ -721,11 +919,13 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
     }
     let bytes = match wizzy_image(case) {
         Ok(bytes) => bytes,
-        Err(error) => return ImageRun::Compared(vec![error]),
+        Err(ImageFailure::Unsupported(what)) => {
+            return ImageRun::Outside(format!("not yet: {what}"));
+        }
+        Err(ImageFailure::Refused(error) | ImageFailure::Failed(error)) => {
+            return ImageRun::Compared(vec![error]);
+        }
     };
-    if let Some(outside) = outside_subset(&bytes) {
-        return outside;
-    }
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
     let program = match vm::decode_for(&bytes, &built.checked, &units) {
         Ok(program) => program,
@@ -742,13 +942,26 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
         && image.exit == reference.exit
         && image.counted.allocations == image.counted.logical_frees
         && image.counted.unpaired_releases == reference.counted.unpaired_releases;
-    ImageRun::Compared(if alike {
-        Vec::new()
-    } else {
-        vec![format!(
+    let mut failures = Vec::new();
+    if !alike {
+        failures.push(format!(
             "the run from its image diverged\n  stage 0 mono: {reference:?}\n  Wizzy image:  {image:?}"
-        )]
-    })
+        ));
+    }
+    match wizgen::compile(&program) {
+        Ok(native) => {
+            let run = observe(&built, case, Engine::CompiledNative(&program, &native));
+            if run != image {
+                failures.push(format!(
+                    "the Wizzy image diverged on the native tier\n  VM: {image:?}\n  native: {run:?}"
+                ));
+            }
+        }
+        Err(error) => failures.push(format!(
+            "native lowering of the Wizzy image failed: {error}"
+        )),
+    }
+    ImageRun::Compared(failures)
 }
 
 /// Every `sample`th run program and project, and each of `RUN_FROM_WIZZY_IMAGES`, among those `WIZZY_CASES` selects,

@@ -4,8 +4,11 @@
 // `n.index - first`. Types are interned ids with generic parameters left in, so a consumer reads
 // them under any substitution.
 
+import token.TokenKind
 import tree.NodeId
+import tree.NodeKind
 import types.TypeId
+import view
 import world.Witness
 
 /// What a typed body belongs to: a function, a test or a constant, by index in the world's
@@ -38,7 +41,7 @@ pub enum Callee {
     Constructs(Int)
     Updates(Int)
     CallsVariant(Int, Int)
-    CallsValue
+    CallsValue(TypeId)
     CallsRequirement(Int, Int, Int)
 }
 
@@ -192,4 +195,29 @@ pub fn row(body: Body, node: NodeId) -> Int? {
         return None
     }
     Some(node.index - body.first)
+}
+
+/// A binding or a projection into one, including through parentheses.
+pub fn is_place(s: view.Syntax, body: Body, node: NodeId) -> Bool {
+    var at = node
+    loop {
+        match view.kind(s, at) {
+            NameExpr => {
+                let index = row(body, at) ?? return false
+                return match body.names[index] {
+                    Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
+                    _ => false
+                }
+            }
+            FieldExpr => {
+                let index = row(body, at) ?? return false
+                if body.names[index].is_some() || view.has_token(s, at, QuestionDot) {
+                    return false
+                }
+            }
+            ParenExpr | IndexExpr => {}
+            _ => return false
+        }
+        at = view.children(s, at).get(0) ?? return false
+    }
 }

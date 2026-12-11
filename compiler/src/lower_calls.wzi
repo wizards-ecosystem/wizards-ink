@@ -16,7 +16,6 @@ import typed
 import typed.Callee
 import typed.Owner
 import typed.Passed
-import typed.Resolution
 import typed.Source
 import types
 import types.Type
@@ -24,6 +23,7 @@ import types.TypeId
 import view
 import wirm
 import wirm.Definition
+import wirm.Label
 import wirm.Mode
 import wirm.Nominal
 import wirm.Ownership
@@ -57,23 +57,33 @@ pub fn call(l: inout Lowering, step: Step) {
             ?? return lower.not_yet(&l, "a call outside its body")
     let found =
         l.typed.calls[at] ?? return lower.not_yet(&l, "a call the check left unresolved")
-    if step.phase == 0 { enter(&l, step, found) } else { finish(&l, step, found) }
-}
-
-fn enter(l: inout Lowering, step: Step, found: typed.Call) {
     let callee = lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a call")
-    if view.kind(l.s, callee) == FieldExpr && view.has_token(l.s, callee, QuestionDot) {
-        return lower.not_yet(&l, "a `?.` call")
-    }
-    if found.callee == CallsValue && view.kind(l.s, callee) == FieldExpr {
-        return lower.not_yet(&l, "a call of a function a field holds")
-    }
-    let items = match plan(&l, step.node, found) {
+    let field = view.kind(l.s, callee) == FieldExpr
+    let optional = field && view.has_token(l.s, callee, QuestionDot)
+    let items = match plan(&l, step.node, found, include_receiver: !optional) {
         Ok(items) => items
         Err(what) => return lower.not_yet(&l, what)
     }
+    if optional {
+        optional_call(&l, step, found, callee, items)
+    } else if value_type(found).is_some() && field {
+        return lower.not_yet(&l, "a call of a function a field holds")
+    } else if step.phase == 0 {
+        enter(&l, step, found, callee, items)
+    } else {
+        finish(&l, step, found, items)
+    }
+}
+
+fn enter(
+    l: inout Lowering,
+    step: Step,
+    found: typed.Call,
+    callee: NodeId,
+    items: List<Item>,
+) {
     let defaults = found.sources.any(fn(source) { source == Defaulted })
-    if found.callee == CallsValue && (items.len() > 0 || defaults)
+    if value_type(found).is_some() && (items.len() > 0 || defaults)
         && is_linear(&l, callee) {
         return lower.not_yet(
             &l,
@@ -84,13 +94,20 @@ fn enter(l: inout Lowering, step: Step, found: typed.Call) {
     let dst = lower.target(&l, step.want)
     let mark = l.b.mark()
     let window = if count == 0 { dst } else { l.b.window(count) }
-    for reg in held(&l, items, window) {
-        lower_cleanup.hold(&l, reg)
-    }
     lower.save(&l, dst.index)
     lower.save(&l, mark)
     lower.save(&l, window.index)
     lower.resume(&l, step, 1)
+    schedule_arguments(&l, items, window)
+    if value_type(found).is_some() {
+        lower.schedule(&l, callee, Anywhere)
+    }
+}
+
+fn schedule_arguments(l: inout Lowering, items: List<Item>, window: Register) {
+    for reg in held(&l, items, window) {
+        lower_cleanup.hold(&l, reg)
+    }
     for item in items.reversed() {
         let want = match item.seat {
             Owned => Into(Register(index: window.index + item.param))
@@ -98,8 +115,184 @@ fn enter(l: inout Lowering, step: Step, found: typed.Call) {
         }
         lower.schedule(&l, item.node, want)
     }
-    if found.callee == CallsValue {
-        lower.schedule(&l, callee, Anywhere)
+}
+
+/// Tests the receiver before seating it or evaluating any of the written arguments.
+fn optional_call(
+    l: inout Lowering,
+    step: Step,
+    found: typed.Call,
+    callee: NodeId,
+    items: List<Item>,
+) {
+    let base =
+        lower.first_child(l, callee) ?? return lower.not_yet(&l, "an optional receiver")
+    let ty =
+        lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped optional receiver")
+    let inner =
+        lower_places.option_inner(&l, ty)
+            ?? return lower.not_yet(&l, "a receiver that is no Option")
+    let result = match lower_places.optional_result(&l, step.node) {
+        Ok(result) => result
+        Err(what) => return lower.not_yet(&l, what)
+    }
+    let param = found.sources.index_of(FromReceiver)
+    let passing = passing_of(l, found.callee)
+    let reads = match param {
+        Some(param) if passing.get(param) == Some(Passing.Inout) =>
+            return lower.not_yet(&l, "an `inout` receiver through `?.`")
+        Some(param) => passing.get(param) == Some(Read)
+        None if value_type(found).is_some() => true
+        None => return lower.not_yet(&l, "an optional call without a receiver")
+    }
+    let linear = !lower_places.copyable(&l, ty)
+    let borrowed = reads && linear && typed.is_place(l.s, l.typed, base)
+    let retained = reads && linear && !borrowed
+    let at = lower.span(l, step.node)
+    match step.phase {
+        0 => {
+            let dst = lower.target(&l, step.want)
+            let mark = l.b.mark()
+            let value = l.b.temp()
+            lower.save(&l, dst.index)
+            lower.save(&l, mark)
+            lower.save(&l, value.index)
+            lower.resume(&l, step, 1)
+            lower_places.optional_receiver(&l, base, value, borrowed)
+        }
+        1 => {
+            let value = Register(index: lower.restore(&l))
+            let mark = lower.restore(&l)
+            let dst = Register(index: lower.restore(&l))
+            lower_places.optional_value(&l, base, value, ty, borrowed)
+            let owner = if borrowed { None } else { Some(ty) }
+            let end = lower_places.optional_branch(
+                &l,
+                step.node,
+                result,
+                value,
+                owner,
+                dst,
+            )
+            let count = found.sources.len()
+            let window = if count == 0 { dst } else { l.b.window(count) }
+            if retained {
+                lower_cleanup.hold(&l, value)
+            }
+            match param {
+                Some(param) => {
+                    let seated = Register(index: window.index + param)
+                    let mode = if !linear {
+                        Copied
+                    } else if reads {
+                        Borrowed
+                    } else {
+                        Moved
+                    }
+                    let path = wirm.path(&l.program, [ToField(0)])
+                    let source = wirm.Operand(
+                        place: wirm.Place(root: Local(value), path),
+                        mode,
+                    )
+                    let pc = l.b.load(seated, source, at)
+                    if reads && linear {
+                        lower.lends(&l, pc, inner)
+                    } else {
+                        lower.writes(&l, pc, inner)
+                        if linear {
+                            lower_cleanup.hold(&l, seated)
+                            lower_cleanup.discard(&l, value, ty, step.node)
+                        }
+                    }
+                }
+                None => {
+                    let row =
+                        typed.row(l.typed, step.node)
+                            ?? return lower.not_yet(&l, "an optional call")
+                    let field =
+                        l.typed.fields[row]
+                            ?? return lower.not_yet(&l, "an unresolved callable field")
+                    let field_ty =
+                        value_type(found)
+                            ?? return lower.not_yet(&l, "an untyped callable field")
+                    if !lower_places.copyable(&l, field_ty) {
+                        return lower.not_yet(
+                            &l,
+                            "an optional call of a linear function a field holds",
+                        )
+                    }
+                    let function = l.b.temp()
+                    let path = wirm.path(&l.program, [ToField(0), ToField(field)])
+                    let source = wirm.Operand(
+                        place: wirm.Place(root: Local(value), path),
+                        mode: Copied,
+                    )
+                    let pc = l.b.load(function, source, at)
+                    lower.writes(&l, pc, field_ty)
+                    lower.save(&l, function.index)
+                }
+            }
+            lower.save(&l, dst.index)
+            lower.save(&l, mark)
+            lower.save(&l, value.index)
+            lower.save(&l, window.index)
+            lower.save(&l, end.index)
+            lower.resume(&l, step, 2)
+            schedule_arguments(&l, items, window)
+        }
+        _ => {
+            let places = argument_places(&l, items, found.sources.len())
+            let end = Label(index: lower.restore(&l))
+            let window = Register(index: lower.restore(&l))
+            let value = Register(index: lower.restore(&l))
+            let mark = lower.restore(&l)
+            let dst = Register(index: lower.restore(&l))
+            let function = if param.is_none() {
+                Some(Register(index: lower.restore(&l)))
+            } else {
+                None
+            }
+            let payload = if result.payload.is_some() { l.b.temp() } else { dst }
+            let member = result.payload ?? result.ty
+            if let Err(what) = invoke(
+                &l,
+                found,
+                items,
+                places,
+                window,
+                payload,
+                member,
+                at,
+                function,
+            ) {
+                return lower.not_yet(&l, what)
+            }
+            for reg in held(&l, items, window) {
+                lower_cleanup.let_go(&l, reg)
+            }
+            if linear && !reads {
+                if let Some(param) = param {
+                    lower_cleanup.let_go(&l, Register(index: window.index + param))
+                }
+            }
+            if retained {
+                lower_cleanup.let_go(&l, value)
+                lower_cleanup.discard(&l, value, ty, step.node)
+            }
+            lower_places.optional_join(&l, step.node, result, dst, payload, end)
+            if let ForEffect = step.want {
+                lower_cleanup.discard(&l, dst, result.ty, step.node)
+            }
+            l.b.free_to(mark)
+            lower.deliver(&l, step.want, dst)
+        }
+    }
+}
+
+fn value_type(found: typed.Call) -> TypeId? {
+    match found.callee {
+        CallsValue(ty) => Some(ty)
+        _ => None
     }
 }
 
@@ -109,6 +302,7 @@ fn plan(
     l: inout Lowering,
     node: NodeId,
     found: typed.Call,
+    include_receiver: Bool,
 ) -> Result<List<Item>, String> {
     let written = match view.child(l.s, node, ArgList) {
         Some(list) => view.children_of(l.s, list, Arg)
@@ -123,10 +317,12 @@ fn plan(
         return Ok(items)
     }
     let passing = passing_of(l, found.callee)
-    if let Some(param) = found.sources.index_of(FromReceiver) {
-        let callee = lower.first_child(l, node) ?? return Err("a call")
-        let receiver = lower.first_child(l, callee) ?? return Err("a call's receiver")
-        items.push(try item(&l, found, passing, receiver, param))
+    if include_receiver {
+        if let Some(param) = found.sources.index_of(FromReceiver) {
+            let callee = lower.first_child(l, node) ?? return Err("a call")
+            let receiver = lower.first_child(l, callee) ?? return Err("a call's receiver")
+            items.push(try item(&l, found, passing, receiver, param))
+        }
     }
     for at in 0..written.len() {
         let param =
@@ -156,7 +352,7 @@ fn item(
         return Ok(Item(node, param, seat: Placed))
     }
     if passing.get(param) == Some(Read) && is_linear(&l, node) {
-        if !is_place(l, node) {
+        if !typed.is_place(l.s, l.typed, node) {
             return Err(
                 "a linear argument to a `read` parameter that is no place, which the call cleans after it",
             )
@@ -176,26 +372,6 @@ fn passing_of(l: Lowering, callee: Callee) -> List<Passing> {
         _ => []
     }
     params.map(fn(param) { param.passing })
-}
-
-/// A binding, or a field or index path into one, which a call can lend where it stands.
-fn is_place(l: Lowering, node: NodeId) -> Bool {
-    var at = node
-    loop {
-        match view.kind(l.s, at) {
-            NameExpr => {
-                let row = typed.row(l.typed, at) ?? return false
-                return match l.typed.names[row] {
-                    Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
-                    _ => false
-                }
-            }
-            FieldExpr | IndexExpr => {
-                at = lower.first_child(l, at) ?? return false
-            }
-            _ => return false
-        }
-    }
 }
 
 fn is_linear(l: inout Lowering, node: NodeId) -> Bool {
@@ -228,13 +404,13 @@ fn window_size(found: typed.Call, items: List<Item>) -> Int {
     }
 }
 
-fn finish(l: inout Lowering, step: Step, found: typed.Call) {
-    let items = match plan(&l, step.node, found) {
-        Ok(items) => items
-        Err(what) => return lower.not_yet(&l, what)
-    }
+fn argument_places(
+    l: inout Lowering,
+    items: List<Item>,
+    count: Int,
+) -> List<(wirm.Place, NodeId)?> {
     var places = List<(wirm.Place, NodeId)?>()
-    for _ in 0..window_size(found, items) {
+    for _ in 0..count {
         places.push(None)
     }
     for item in items.reversed() {
@@ -247,7 +423,16 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call) {
             }
         }
     }
-    let value = if found.callee == CallsValue { Some(lower.value(&l)) } else { None }
+    places
+}
+
+fn finish(l: inout Lowering, step: Step, found: typed.Call, items: List<Item>) {
+    let places = argument_places(&l, items, window_size(found, items))
+    let value = if value_type(found).is_some() {
+        Some(lower.read(l, lower.value(&l)))
+    } else {
+        None
+    }
     let window = Register(index: lower.restore(&l))
     let mark = lower.restore(&l)
     let dst = Register(index: lower.restore(&l))
@@ -255,16 +440,18 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call) {
     let at = lower.span(l, step.node)
     if let Updates(_) = found.callee {
         update(&l, found, dst, window, ty, at)
-    } else {
-        let target = match callee_of(&l, found, value) {
-            Ok(target) => target
-            Err(what) => return lower.not_yet(&l, what)
-        }
-        lend(&l, items, places, window, at)
-        let writebacks = writebacks_of(&l, found, places)
-        fill_defaults(&l, found, window, at)
-        let pc = l.b.call(dst, target, window, found.sources.len(), writebacks, at)
-        lower.writes(&l, pc, ty)
+    } else if let Err(what) = invoke(
+        &l,
+        found,
+        items,
+        places,
+        window,
+        dst,
+        ty,
+        at,
+        value,
+    ) {
+        return lower.not_yet(&l, what)
     }
     for reg in held(&l, items, window) {
         lower_cleanup.let_go(&l, reg)
@@ -279,13 +466,33 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call) {
     lower.deliver(&l, step.want, dst)
 }
 
+fn invoke(
+    l: inout Lowering,
+    found: typed.Call,
+    items: List<Item>,
+    places: List<(wirm.Place, NodeId)?>,
+    window: Register,
+    dst: Register,
+    ty: TypeId,
+    at: wirm.Span,
+    value: Register?,
+) -> Result<(), String> {
+    let target = try callee_of(&l, found, value)
+    lend(&l, items, places, window, at)
+    let writebacks = writebacks_of(&l, found, places)
+    fill_defaults(&l, found, window, at)
+    let pc = l.b.call(dst, target, window, found.sources.len(), writebacks, at)
+    lower.writes(&l, pc, ty)
+    Ok(())
+}
+
 /// What a call reaches, its body requested: a function at its instance, which is what
 /// monomorphization is here; a requirement through the conformance its closed type has, called
 /// directly; a built-in; a constructor; a variant; or the function value it evaluated.
 fn callee_of(
     l: inout Lowering,
     found: typed.Call,
-    value: lower.Value?,
+    value: Register?,
 ) -> Result<wirm.Callee, String> {
     match found.callee {
         CallsFunction(index) => {
@@ -310,8 +517,8 @@ fn callee_of(
             Some(InEnums(id)) => Ok(wirm.Callee.ToVariant(id, variant))
             _ => Err("a variant before the type tables")
         }
-        CallsValue => match value {
-            Some(evaluated) => Ok(wirm.Callee.ToValue(lower.read(l, evaluated)))
+        CallsValue(_) => match value {
+            Some(evaluated) => Ok(wirm.Callee.ToValue(evaluated))
             None => Err("a function value no step evaluated")
         }
         Updates(_) => Err("an update called as a function")

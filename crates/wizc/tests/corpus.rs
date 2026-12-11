@@ -816,6 +816,7 @@ enum Engine<'program> {
     Vm,
     /// The VM on a program compiled already, which a sweep may have altered.
     Compiled(&'program Program),
+    CompiledNative(&'program Program, &'program CompiledProgram),
     Native(&'program Program, &'program CompiledProgram),
 }
 
@@ -862,6 +863,9 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
         Engine::Vm => vm::run_main_on(&built.checked, &units, launch, driver, profile, None),
         Engine::Compiled(program) => vm::run_compiled_main(program, launch, driver, profile),
+        Engine::CompiledNative(program, native) => {
+            vm::run_compiled_main_native(program, native, launch, driver, profile)
+        }
         Engine::Native(program, native) => vm::run_main_on(
             &built.checked,
             &units,
@@ -1761,7 +1765,15 @@ fn executable_against_vm(case: &Case, toolchain: &wizgen::Toolchain) -> Executab
         Ok(mono) => mono,
         Err(error) => return Executable::Failed(format!("mono image does not compile: {error}")),
     };
-    drop(units);
+    compiled_against_vm(case, toolchain, &built, &mono)
+}
+
+fn compiled_against_vm(
+    case: &Case,
+    toolchain: &wizgen::Toolchain,
+    built: &Built,
+    mono: &Program,
+) -> Executable {
     let record = wizexec::authority::record::LaunchRecord {
         launch: built.launch.clone(),
         profile: ExecutionProfile::default(),
@@ -1770,7 +1782,7 @@ fn executable_against_vm(case: &Case, toolchain: &wizgen::Toolchain) -> Executab
         Ok(record) => record,
         Err(error) => return Executable::Refused(error.to_string()),
     };
-    let object = match wizgen::object(&mono, &record, toolchain.target()) {
+    let object = match wizgen::object(mono, &record, toolchain.target()) {
         Ok(object) => object,
         Err(refusal) => return Executable::Refused(refused_classes(&refusal)),
     };
@@ -1779,7 +1791,7 @@ fn executable_against_vm(case: &Case, toolchain: &wizgen::Toolchain) -> Executab
         Err(error) => return Executable::Failed(error),
     };
     let (program, ran) = run_alone(&executable, toolchain.target(), case);
-    let vm = reported_by_wzi_run(&built, case, program);
+    let vm = reported_by_wzi_run(built, case, program);
     Executable::Ran(if ran == vm {
         Vec::new()
     } else {

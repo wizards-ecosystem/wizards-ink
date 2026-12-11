@@ -1,0 +1,218 @@
+use super::*;
+use std::fs;
+use std::process::Command;
+use wizexec::authority::record::LaunchRecord;
+use wizexec::sha256::sha256_hex;
+use wizgen::{Target, Toolchain};
+
+#[test]
+#[ignore = "requires a staged WIZZY_TOOLCHAIN and a new WIZZY_BOOTSTRAP output directory"]
+fn the_compiler_reproduces_its_image_and_executable() {
+    let target = Target::host().expect("a native target");
+    let root = directory("WIZZY_TOOLCHAIN")
+        .canonicalize()
+        .expect("the staged toolchain");
+    let toolchain = Toolchain::at(&root, target).expect("the runtime and linker");
+    let out = directory("WIZZY_BOOTSTRAP");
+    fs::create_dir(&out).expect("a fresh directory for this run");
+    let out = out.canonicalize().expect("the bootstrap directory");
+    let archive = root
+        .join("lib/wizzy")
+        .join(target.triple())
+        .join("libwizbin.a");
+    let stage_zero = root
+        .join("bin")
+        .join(format!("wzi{}", target.executable_suffix()));
+    fingerprint(&archive);
+    fingerprint(&stage_zero);
+
+    let standard = standard_files();
+    let left = out.join("first");
+    let right = out.join("second");
+    copy_tree(&repo().join("compiler"), &left.join("compiler"));
+    let sources = left.join("std");
+    fs::create_dir(&sources).unwrap();
+    for (name, bytes) in &standard.files {
+        fs::write(sources.join(name.strip_prefix("/std/").unwrap()), bytes).unwrap();
+    }
+    copy_tree(&left, &right);
+    let (a, again) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| seed(&stage_zero, &left, target));
+        let again = seed(&stage_zero, &right, target);
+        (first.join().expect("the first seed build"), again)
+    });
+    compare(
+        "A executables",
+        &fs::read(&a).unwrap(),
+        &fs::read(&again).unwrap(),
+    );
+
+    let b = rebuild(&a, &left, "B", &toolchain);
+    let c = rebuild(&b.executable, &right, "C", &toolchain);
+    compare("B and C images", &b.image, &c.image);
+    compare(
+        "B and C executables",
+        &fs::read(&b.executable).unwrap(),
+        &fs::read(&c.executable).unwrap(),
+    );
+    let probe = |input: &Path, args: &[&str], code| {
+        let mut driver = frontend_driver(args, &standard, &fs::read(input).unwrap());
+        let outcome =
+            vm::run_compiled_main(&b.program, &b.record.launch, &mut driver, b.record.profile);
+        assert_eq!(outcome.code, code, "{args:?}: {}", driver.stderr);
+        assert!(outcome.failure.is_none());
+        for compiler in [&a, &b.executable, &c.executable] {
+            let output = Command::new(compiler)
+                .current_dir(&right)
+                .env_clear()
+                .args(args)
+                .stdin(fs::File::open(input).unwrap())
+                .output()
+                .expect("run the compiler on the probe");
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(code)),
+                "{} {args:?}: {}",
+                compiler.display(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            compare("compiler stdout and VM", &driver.stdout, &output.stdout);
+            compare(
+                "compiler stderr and VM",
+                driver.stderr.as_bytes(),
+                &output.stderr,
+            );
+        }
+        driver.stdout
+    };
+    let hello = repo().join("examples/v0.1/hello.wzi");
+    probe(&hello, &[], 0);
+    probe(&hello, &["fmt"], 0);
+    let lookup = cases()
+        .into_iter()
+        .find(|case| {
+            case.label == "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi"
+        })
+        .expect("the nested lookup case");
+    let bytes = probe(
+        &repo().join(&lookup.label),
+        &["image", "std", &lookup.file],
+        0,
+    );
+    let built = built_of(&lookup, None).expect("stage 0 checks the probe");
+    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+    let program = vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
+    match compiled_against_vm(&lookup, &toolchain, &built, &program) {
+        Executable::Ran(failures) => assert!(failures.is_empty(), "{}", failures.join("\n")),
+        Executable::Failed(why) | Executable::Refused(why) => {
+            panic!("cannot build the probe: {why}")
+        }
+        Executable::NoMain => panic!("the probe needs a main function"),
+    }
+    let invalid = right.join("invalid.wzi");
+    fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
+    probe(&invalid, &["check", "std"], 1);
+}
+
+fn directory(name: &str) -> PathBuf {
+    std::env::var_os(name)
+        .unwrap_or_else(|| panic!("set {name}"))
+        .into()
+}
+
+fn fingerprint(file: &Path) {
+    let bytes = fs::read(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    eprintln!("{}  {}", sha256_hex(&bytes), file.display());
+}
+
+fn success(command: &Path, output: std::process::Output) -> Vec<u8> {
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{} exited with {}: {}",
+        command.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+fn seed(wzi: &Path, dir: &Path, target: Target) -> PathBuf {
+    let a = dir.join(format!("A{}", target.executable_suffix()));
+    let output = Command::new(wzi)
+        .current_dir(dir.join("compiler"))
+        .env_clear()
+        .args(["build", "--output"])
+        .arg(&a)
+        .output()
+        .expect("build the first compiler");
+    success(wzi, output);
+    fingerprint(&a);
+    a
+}
+
+struct Generation {
+    image: Vec<u8>,
+    executable: PathBuf,
+    program: Program,
+    record: LaunchRecord,
+}
+
+fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Generation {
+    let output = Command::new(parent)
+        .current_dir(dir)
+        .env_clear()
+        .args([
+            "project-image",
+            "compiler",
+            "std",
+            env!("CARGO_PKG_VERSION"),
+            &supported_levels(),
+        ])
+        .output()
+        .expect("run the previous compiler");
+    let bytes = success(parent, output);
+    let (modules, entry) = project::load_project(&dir.join("compiler")).expect("load the compiler");
+    let checked = project::check_modules(&modules, entry).expect("check the compiler");
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let program = vm::decode_for(&bytes, &checked, &units)
+        .unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
+    let record = LaunchRecord {
+        launch: Launch::authorize(&checked, &modules, &Allowance::default())
+            .expect("authorize the compiler"),
+        profile: ExecutionProfile::default(),
+    };
+    let launch = record.encode().expect("encode the launch");
+    let path = dir.join(format!("{stage}.wzm"));
+    fs::write(&path, &bytes).unwrap();
+    fingerprint(&path);
+
+    let target = toolchain.target();
+    let object = wizgen::object(&program, &launch, target)
+        .unwrap_or_else(|e| panic!("{stage} did not lower: {e}"));
+    let executable = wizgen::link(toolchain, &object).expect("link the compiler");
+    let path = dir.join(format!("{stage}{}", target.executable_suffix()));
+    fs::write(&path, executable).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    fingerprint(&path);
+    Generation {
+        image: bytes,
+        executable: path,
+        program,
+        record,
+    }
+}
+
+fn compare(what: &str, first: &[u8], second: &[u8]) {
+    if first != second {
+        let at = first.iter().zip(second).take_while(|(a, b)| a == b).count();
+        panic!(
+            "{what} differ at byte {at} (lengths {} and {})",
+            first.len(),
+            second.len()
+        );
+    }
+}

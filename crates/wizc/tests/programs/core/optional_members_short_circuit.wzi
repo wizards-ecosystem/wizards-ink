@@ -1,0 +1,91 @@
+// run
+// rules: E-EXPR
+
+struct Point {
+    x: Int
+    y: Int?
+    f: fn(Int) -> Int
+}
+
+resource Ticket {
+    amount: Int
+}
+
+struct Parcel {
+    ticket: Ticket?
+    total: Int
+}
+
+fn close(ticket: Ticket) {
+    match ticket {
+        Ticket(amount: _) => {}
+    }
+}
+
+fn issue(amount: Int) -> Ticket? {
+    Some(Ticket(amount))
+}
+
+fn inspect(ticket: read Ticket, by: Int) -> Int {
+    ticket.amount + by
+}
+
+fn record(ticket: read Ticket, total: inout Int) -> Int {
+    total += ticket.amount
+    total
+}
+
+fn redeem(ticket: Ticket) -> Int {
+    ticket.amount
+}
+
+fn translate(point: Point, dx: Int, dy: Int = 4) -> Int {
+    point.x + dx + dy
+}
+
+fn ordinate(point: Point) -> Int? {
+    point.y
+}
+
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+fn tick(count: inout Int) -> Int {
+    count += 1
+    count
+}
+
+fn observed(point: Point?, count: inout Int) -> Point? {
+    count += 10
+    point
+}
+
+fn main() {
+    let missing: Point? = None
+    let point = Some(Point(x: 2, y: Some(3), f: double))
+    let no_y = Some(Point(x: 2, y: None, f: double))
+    var count = 0
+    assert (missing?.x ?? 0) == 0
+    assert (point?.x ?? 0) == 2
+    assert (point?.y ?? 0) == 3
+    assert (no_y?.ordinate() ?? 0) == 0
+    assert (point?.ordinate() ?? 0) == 3
+    assert (observed(missing, &count)?.translate(tick(&count)) ?? 0) == 0
+    assert count == 10
+    assert (observed(point, &count)?.translate(tick(&count)) ?? 0) == 27
+    assert count == 21
+    assert (missing?.f(tick(&count)) ?? 0) == 0
+    assert (point?.f(tick(&count)) ?? 0) == 44
+    assert count == 22
+
+    let ticket = issue(2)
+    assert (ticket?.amount ?? 0) == 2
+    assert (ticket?.inspect(3) ?? 0) == 5
+    assert (ticket?.redeem() ?? 0) == 2
+    assert (issue(4)?.inspect(5) ?? 0) == 9
+    let no_ticket: Ticket? = None
+    assert (no_ticket?.redeem() ?? 0) == 0
+    var parcel = Parcel(ticket: issue(2), total: 3)
+    assert (parcel.ticket?.record(&parcel.total) ?? 0) == 5
+}
