@@ -546,28 +546,31 @@ pub fn try_expr(l: inout Lowering, step: Step) {
     let dst = Register(index: lower.restore(&l))
     let row = typed.row(l.typed, step.node) ?? return lower.not_yet(&l, "a `try`")
     let operand = lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `try`")
+    let operand_ty =
+        lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped `try`")
     let result = match l.program.prelude {
         Some(prelude) => prelude.result
         None => return lower.not_yet(&l, "a `try` before the type tables")
-    }
-    let error = match error_type(&l, operand) {
-        Some(found) => found
-        None => return lower.not_yet(&l, "a `try` of no `Result`")
     }
     let is_err = l.b.temp()
     let _ = l.b.is_variant(is_err, value, result, 1, at)
     let ok = l.b.label()
     let _ = l.b.branch("JumpIfFalse", is_err, ok, at)
     let returned = match l.typed.calls[row] {
-        Some(conversion) => match convert(&l, conversion, value, error, result, at) {
+        Some(conversion) => match convert(
+            &l,
+            conversion,
+            value,
+            operand_ty,
+            result,
+            step.node,
+        ) {
             Ok(converted) => converted
             Err(what) => return lower.not_yet(&l, what)
         }
         None => value
     }
-    lower_cleanup.hold(&l, value)
     lower_cleanup.unwind_to(&l, 0, step.node)
-    lower_cleanup.let_go(&l, value)
     let _ = l.b.ret(returned, at)
     l.b.bind(ok)
     let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `try`")
@@ -576,42 +579,42 @@ pub fn try_expr(l: inout Lowering, step: Step) {
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path: payload), mode)
     let pc = l.b.load(dst, source, at)
     lower.writes(&l, pc, ty)
-    let operand_ty =
-        lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped `try`")
     lower_cleanup.discard(&l, value, operand_ty, step.node)
     l.b.free_to(mark)
     lower.deliver(&l, step.want, dst)
 }
 
-/// The error type of a `Result` operand, under the instance's substitution.
-fn error_type(l: inout Lowering, operand: NodeId) -> TypeId? {
-    let ty = lower.type_of(l, operand) ?? return None
-    let closed = lower.closed(&l, ty)
-    match types.kind(l.world.types, closed) {
-        Nominal(_, run) => types.items(l.world.types, run).get(1)
-        _ => None
-    }
-}
-
-/// The `Err` a converting `try` returns: the operand's error, its variant's payload, copied into a
-/// window, converted as the check chose, and wrapped.
 fn convert(
     l: inout Lowering,
     conversion: typed.Call,
     value: Register,
-    error: TypeId,
+    operand_ty: TypeId,
     result: wirm.EnumId,
-    at: wirm.Span,
+    node: NodeId,
 ) -> Result<Register, String> {
+    let closed = lower.closed(&l, operand_ty)
+    let error =
+        match types.kind(l.world.types, closed) {
+            Nominal(_, run) => types.items(l.world.types, run).get(1)
+            _ => None
+        }
+            ?? return Err("a `try` of no `Result`")
     let target = try callee_of(&l, conversion, None)
+    let at = lower.span(l, node)
     let window = l.b.temp()
     let payload = wirm.path(&l.program, [Proj.ToField(0)])
+    let copied = lower_places.copyable(&l, operand_ty)
     let source = wirm.Operand(
         place: wirm.Place(root: Local(value), path: payload),
-        mode: Copied,
+        mode: if copied { Copied } else { Moved },
     )
     let pc = l.b.load(window, source, at)
     lower.writes(&l, pc, error)
+    if !copied {
+        lower_cleanup.hold(&l, window)
+        lower_cleanup.discard(&l, value, operand_ty, node)
+        lower_cleanup.let_go(&l, window)
+    }
     let converted = l.b.temp()
     let none = wirm.WritebacksId(index: 0)
     let call = l.b.call(converted, target, window, 1, none, at)

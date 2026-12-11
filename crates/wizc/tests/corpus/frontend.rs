@@ -644,6 +644,7 @@ fn the_wirm_self_test_image_decodes_and_verifies() {
 /// Run programs the Wizzy compiler's images must run, by label, whether or not the sample reaches them: a sample
 /// whose every program is outside the compared subset would otherwise pass comparing nothing.
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
+    "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
     "examples/site/query_target.wzi",
     "examples/v0.1/errors.wzi",
     "examples/v0.1/hello.wzi",
@@ -714,18 +715,22 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
         Ok(program) => program,
         Err(error) => return ImageRun::Compared(vec![error.to_string()]),
     };
-    let vm = observe(&built, case, Engine::Vm);
+    let mono = match vm::compile_mono(&built.checked, &units) {
+        Ok(program) => program,
+        Err(error) => return ImageRun::Compared(vec![format!("stage 0 mono: {error}")]),
+    };
+    let reference = observe(&built, case, Engine::Compiled(&mono));
     let image = observe(&built, case, Engine::Compiled(&program));
-    let alike = image.stdout == vm.stdout
-        && image.stderr == vm.stderr
-        && image.exit == vm.exit
+    let alike = image.stdout == reference.stdout
+        && image.stderr == reference.stderr
+        && image.exit == reference.exit
         && image.counted.allocations == image.counted.logical_frees
-        && image.counted.unpaired_releases == vm.counted.unpaired_releases;
+        && image.counted.unpaired_releases == reference.counted.unpaired_releases;
     ImageRun::Compared(if alike {
         Vec::new()
     } else {
         vec![format!(
-            "the run from its image diverged\n  vm:    {vm:?}\n  image: {image:?}"
+            "the run from its image diverged\n  stage 0 mono: {reference:?}\n  Wizzy image:  {image:?}"
         )]
     })
 }

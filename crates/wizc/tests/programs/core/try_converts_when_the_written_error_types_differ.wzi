@@ -18,10 +18,40 @@ fn lift<E: ConvertsTo<Oops>>(result: Result<Int, E>) -> Result<Int, Oops> {
     Ok(value)
 }
 
+resource Ticket {
+    name: String
+}
+
+fn close(ticket: Ticket) {
+    match ticket {
+        Ticket(name: _) => {}
+    }
+}
+
+conform Ticket to ConvertsTo<String> {
+    fn convert(ticket: Ticket) -> String {
+        match ticket {
+            Ticket(name: name) => name
+        }
+    }
+}
+
+fn failure() -> Result<Int, Ticket> {
+    Err(Ticket(name: "original"))
+}
+
+fn forward() -> Result<Int, String> {
+    Ok(try failure())
+}
+
 fn main() uses io {
     match lift(Err(Oops.Bad)) {
         Ok(n) => print("{n}")
         Err(Oops.Bad) => print("not converted")
         Err(Oops.Converted) => print("converted")
+    }
+    match forward() {
+        Err(name) => print("received {name}")
+        Ok(value) => print("{value}")
     }
 }
