@@ -1236,6 +1236,10 @@ imports, `traits` and `entail` check derived traits and conformances, and `bodie
 bidirectional inference with `exhaust` checking matches. The loader answers `not-yet` for a registry
 package, a member at another level and a trusted build step.
 
+The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once the plans are
+in place, it can turn last-use copies into moves. The liveness analysis counts reads by unwind
+plans, including the plan a pending call resumes.
+
 Each stage is compared with stage 0 through a canonical text dump that both write:
 `wizc::syntax::dump` in stage 0, and the Wizzy frontend's `main` over standard input. The
 dump is structural: the tree is written depth first from its root with no node numbers, so

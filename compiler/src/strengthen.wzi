@@ -1,0 +1,81 @@
+import disposition
+import ownership_flow
+import wirm
+import wirm.Body
+import wirm.Mode
+import wirm.Root
+
+pub fn copies(program: wirm.Program, b: inout Body) {
+    let kept = retained(program, b)
+    var candidates = Map<Int, List<(Int, Int)>>()
+    for pc in 0..b.ops.len() {
+        let name = b.table.rows[b.ops[pc]].name
+        if name != "Assign" && name != "Load" && name != "Store" && name != "WritePath"
+            && name != "Some" {
+            continue
+        }
+        let word = disposition.word_of(b, pc, 1)
+        let source = wirm.operand_at(b.words, word)
+        let reg = match source.place.root {
+            Local(reg) => reg
+            Captured(_) => continue
+        }
+        if source.mode != Copied || kept.contains(reg.index)
+            || (name != "Load" && source.place.path.index != 0) {
+            continue
+        }
+        if name == "Store" {
+            let target = wirm.place_at(b.words, b.starts[pc])
+            if target.path.index != 0 || target.root == source.place.root {
+                continue
+            }
+        }
+        var sites = candidates[reg.index] ?? []
+        sites.push((pc, word))
+        candidates[reg.index] = sites
+    }
+    if candidates.len() == 0 {
+        return
+    }
+    let next = ownership_flow.control_edges(b)
+    let flows = ownership_flow.flows_with_plans(program, b)
+    for (reg, sites) in candidates {
+        let live = ownership_flow.live_in(next, flows, reg)
+        for (pc, word) in sites {
+            if !next[pc].any(fn(successor) { live[successor] }) {
+                wirm.set_operand_mode(&b, word, Moved)
+            }
+        }
+    }
+}
+
+fn retained(program: wirm.Program, b: Body) -> Set<Int> {
+    var kept = Set<Int>()
+    for reg in 0..b.params.len() {
+        kept.add(reg)
+    }
+    for reg in b.cells {
+        kept.add(reg)
+    }
+    for reg in 0..b.shadows.len() {
+        if b.shadows[reg] >= 0 {
+            kept.add(reg)
+        }
+    }
+    for pc in 0..b.ops.len() {
+        let cleanup = disposition.derived(b, pc, "cleanup") ?? continue
+        let plan = b.words[disposition.word_of(b, pc, cleanup[0])]
+        for entry in program.plans.items[plan].entries {
+            kept.add(entry.slot.index)
+        }
+    }
+    for (reg, roots) in ownership_flow.borrowed_values(b) {
+        kept.add(reg)
+        for root in roots {
+            if let Local(source) = root {
+                kept.add(source.index)
+            }
+        }
+    }
+    kept
+}

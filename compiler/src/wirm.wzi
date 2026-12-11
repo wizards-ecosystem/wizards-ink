@@ -1149,6 +1149,10 @@ pub fn mode_code(mode: Mode) -> Int {
     }
 }
 
+pub fn set_operand_mode(b: inout Body, word: Int, mode: Mode) {
+    b.words[word + width(OperandArg) - 1] = mode_code(mode)
+}
+
 fn operand_words(b: inout Body, operand: Operand) {
     place_words(&b, operand.place)
     b.words.push(mode_code(operand.mode))

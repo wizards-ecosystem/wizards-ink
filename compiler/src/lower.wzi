@@ -18,6 +18,7 @@ import lower_places
 import lower_tasks
 import lower_world
 import seating
+import strengthen
 import traits
 import tree.NodeId
 import tree.NodeKind
@@ -447,14 +448,13 @@ pub fn capture_root(l: Lowering, index: Int) -> wirm.Root {
     l.captured[index].root
 }
 
-/// A lowered body's writebacks seated and its plans written from its code, then the body handed
-/// to the program.
 fn finish(l: inout Lowering, id: wirm.BodyId) {
     if l.missing.is_some() {
         return
     }
     seating.seat(&l.program, &l.b, l.pinned)
     disposition.annotate(&l.program, &l.b)
+    strengthen.copies(l.program, &l.b)
     wirm.complete(&l.program, id, l.b)
 }
 
