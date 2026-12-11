@@ -217,7 +217,9 @@ fn the_wizzy_formatter_uses_stdin_only_for_valid_commands() {
 fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     let standard = standard_files();
     let args = ["check", "/std"];
-    let mut clean = frontend_driver(&args, &standard, b"fn main() {}\n");
+    let source =
+        b"import std.json\nfn keep(value: json.Value) -> json.Value { value }\nfn main() {}\n";
+    let mut clean = frontend_driver(&args, &standard, source);
     assert_eq!(run_frontend(&mut clean).code, 0, "{}", clean.stderr);
     assert!(clean.stdout.is_empty() && clean.stderr.is_empty());
 

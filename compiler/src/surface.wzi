@@ -387,11 +387,11 @@ fn conformances(
             continue
         }
         let owns_type = match head_owner(found, target) {
-            Some(owner) => same_package(packages, owner, module)
+            Some(owner) => same_package(found, packages, owner, module)
             None => false
         }
         let owns_interface =
-            same_package(packages, interface_module, module)
+            same_package(found, packages, interface_module, module)
                 || (!owns_type && owns_an_argument(found, packages, module, info.args))
         let first = first_overlap(&found, index)
         if !owns_type || !owns_interface || first.is_some() {
@@ -438,9 +438,12 @@ fn head_owner(found: World, target: TypeId) -> Int? {
     }
 }
 
-fn same_package(packages: List<String>, owner: Int, module: Int) -> Bool {
+fn same_package(found: World, packages: List<String>, owner: Int, module: Int) -> Bool {
+    if owner < found.hosts || owner == found.prelude {
+        return false
+    }
     match (packages.get(owner), packages.get(module)) {
-        (Some(left), Some(right)) => left == right && left != "std"
+        (Some(left), Some(right)) => left == right
         _ => false
     }
 }
@@ -453,7 +456,7 @@ fn owns_an_argument(
 ) -> Bool {
     for arg in args {
         if let Nominal(def, _) = found.types.kind(arg) {
-            if same_package(packages, found.defs[def].module, module) {
+            if same_package(found, packages, found.defs[def].module, module) {
                 return true
             }
         }
