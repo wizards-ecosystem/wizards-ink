@@ -34,7 +34,7 @@ SUITES = ("runtime", "memory", "compiler")
 
 Command = tuple[str, ...]
 
-TEST: Command = ("cargo", "test", "--locked", "--no-fail-fast", "--profile", "fuzz")
+TEST: Command = check.TEST
 
 
 def sweep(*names: str) -> Command:
@@ -158,7 +158,7 @@ LAND: tuple[check.Step, ...] = (
     *check.JOBS["lint"],
     *check.JOBS["wasm"],
     check.AGENT_REFERENCE,
-    (*TEST, "--workspace"),
+    *check.JOBS["test"],
 )
 
 # The soak sweeps the corpus under engine settings that must not change a program (Csmith,

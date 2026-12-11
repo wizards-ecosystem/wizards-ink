@@ -37,6 +37,7 @@ WRANGLER = "wrangler@4.129.0"
 Step = tuple[str, ...] | Callable[[Path], str | None]
 
 RELEASE_WZI = ("cargo", "build", "--release", "--locked", "-p", "wzi")
+TEST = ("cargo", "test", "--locked", "--no-fail-fast", "--profile", "fuzz")
 AGENT_REFERENCE = ("node", "scripts/generate_agent_reference.mjs", "--check")
 
 
@@ -165,11 +166,11 @@ JOBS: dict[str, tuple[Step, ...]] = {
     ),
     "lint": (("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"),),
     "test": (
-        ("cargo", "test", "--locked", "--workspace", "--no-fail-fast"),
+        (*TEST, "--workspace"),
     ),
     "rehearsal-level": (
-        ("cargo", "test", "--locked", "-p", "wizc", "--test", "corpus", "--features", "rehearsal-level", "--no-fail-fast"),
-        ("cargo", "test", "--locked", "-p", "wzi", "--features", "rehearsal-level", "--no-fail-fast"),
+        (*TEST, "-p", "wizc", "--test", "corpus", "--features", "rehearsal-level"),
+        (*TEST, "-p", "wzi", "--features", "rehearsal-level"),
     ),
     "actionlint": (("actionlint",),),
     "wasm": (
