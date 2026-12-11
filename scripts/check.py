@@ -41,10 +41,6 @@ TEST = ("cargo", "test", "--locked", "--no-fail-fast", "--profile", "fuzz")
 AGENT_REFERENCE = ("node", "scripts/generate_agent_reference.mjs", "--check")
 
 
-def patch(crate: str, root: Path) -> tuple[str, str]:
-    return ("--config", f"patch.crates-io.{crate}.path='{(root / 'crates' / crate).as_posix()}'")
-
-
 def run(argv: list[str], cwd: Path, env: dict[str, str] | None = None, **kwargs) -> subprocess.CompletedProcess:
     resolved = shutil.which(argv[0], path=(env or os.environ).get("PATH")) or argv[0]
     return subprocess.run([resolved, *argv[1:]], cwd=cwd, env=env, **kwargs)
@@ -187,26 +183,7 @@ JOBS: dict[str, tuple[Step, ...]] = {
     "corpus": (RELEASE_WZI, examples_check, reproducible_artifact),
     "standalone": (RELEASE_WZI, standalone),
     "package": (
-        ("cargo", "package", "-p", "wizrt", "--locked"),
-        ("cargo", "package", "-p", "wizir", "--locked"),
-        ("cargo", "package", "-p", "wizexec", "--locked", *patch("wizir", ROOT)),
-        ("cargo", "package", "-p", "wizcomp", "--locked", *patch("wizir", ROOT), *patch("wizexec", ROOT)),
-        ("cargo", "package", "-p", "wizgen", "--locked", *patch("wizir", ROOT), *patch("wizexec", ROOT)),
-        (
-            "cargo", "package", "-p", "wizvm", "--locked",
-            *patch("wizir", ROOT), *patch("wizexec", ROOT), *patch("wizcomp", ROOT),
-        ),
-        (
-            "cargo", "package", "-p", "wizc", "--locked",
-            *patch("wizir", ROOT), *patch("wizrt", ROOT), *patch("wizexec", ROOT),
-            *patch("wizcomp", ROOT), *patch("wizgen", ROOT), *patch("wizvm", ROOT),
-        ),
-        ("cargo", "package", "-p", "wizrun", "--locked", *patch("wizrt", ROOT)),
-        (
-            "cargo", "package", "-p", "wzi", "--locked",
-            *patch("wizc", ROOT), *patch("wizir", ROOT), *patch("wizrt", ROOT), *patch("wizexec", ROOT),
-            *patch("wizcomp", ROOT), *patch("wizgen", ROOT), *patch("wizvm", ROOT),
-        ),
+        ("cargo", "package", "--locked", *(flag for crate in PUBLISHED for flag in ("-p", crate))),
         licence_texts,
     ),
     "security": (

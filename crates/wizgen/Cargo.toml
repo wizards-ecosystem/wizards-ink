@@ -21,5 +21,5 @@ wizir.workspace = true
 cranelift = { workspace = true, features = ["object"] }
 
 [dev-dependencies]
-wizc.workspace = true
+wizc = { path = "../wizc" }
 object = { version = "0.40", default-features = false, features = ["read"] }
