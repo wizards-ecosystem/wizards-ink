@@ -47,7 +47,7 @@ inline only when the complete chain fits; otherwise every branch is multiline
 
 ## Declared compiler profile
 
-`check`, `fmt`, `fix`, `serve`, `lsp`, and `mcp` accept `--compiler-limits JSON`.
+`check`, `fmt`, `fix`, `query`, `serve`, `lsp`, and `mcp` accept `--compiler-limits JSON`.
 The value is one JSON object whose fields select the existing `CompilerLimits`
 profile. Omitted fields use `CompilerLimits::V1`; every field is a nonnegative
 integer no greater than its supported ceiling. Unknown fields, duplicate fields,
@@ -119,6 +119,9 @@ program and leaves the connection available for later requests. MCP applies the
 profile to both supported protocol eras; LSP cancellation still stops the affected
 request under that same profile. Compiler limits do not replace wire framing limits,
 execution limits, or filesystem authority.
+
+`wzi query` uses the selected profile twice, with separate budgets for opening the local
+source and answering the question. Only the latter prepares an answer for output.
 
 Fresh request budgets are not lifetime storage budgets. Every shared query service also
 admits its complete prospective resident state before publication: at most 128 program
@@ -597,10 +600,19 @@ stay on the ordinary test path.
 | `wzi effects [path]` | Effect tree of a module/function, with each function's inferred `fip` clause. |
 | `wzi explain <code>` | Long-form explanation + examples for a diagnostic. |
 | `wzi levels` | The language levels this toolchain reads, the current one first; `--json` gives `current`, `previous` and `supported`, which a release reads instead of naming its levels by hand. |
+| `wzi query <question>` | Ask about saved source and receive the same answer as `wzi serve`, as one JSON value. `--help` lists the questions and arguments. |
 | `wzi serve` | The query service over stdio: one JSON object per line. |
 | `wzi lsp` | The Language Server Protocol, over the same queries. |
 | `wzi mcp` | The Model Context Protocol, over the same queries. Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
-| `wzi skill` | `install` writes the agent skill compiled into the binary from `crates/wzi/skill/` into `.claude/skills/wizzy-language/` (`--claude`), `.agents/skills/wizzy-language/` (`--codex`), each of those agent directories the project already has, or `--to DIR`. It prints every path it writes, never follows a link out of the target, refuses a differing file without `--force`, and leaves an installed copy as it is; `show` prints `SKILL.md`. `wzi mcp` serves the same files as resources under `wizzy://skill/`. |
+| `wzi skill` | `install` writes the embedded skill to `.claude/skills/wizzy-language/` (`--claude`), `.agents/skills/wizzy-language/` (`--codex`), or `--to DIR`. With no flags it infers which agents to install for from `.claude`, `.agents` or `.codex`. It prints every path it writes and refuses differing files without `--force`. `show [FILE]` prints an embedded file and defaults to `SKILL.md`. `wzi mcp` serves the same files under `wizzy://skill/`. |
+
+`wzi query holes` opens the working directory as a project. `--file PATH` alone opens an
+entry file and its imports, and `--root DIR` opens a whole project. For a position query
+with `--root`, pass `--file` relative to the working directory or as an absolute path.
+`--line` and `--column` are one-based, as in the human output of `wzi check`, and count
+Unicode scalar values for columns. Positions in its JSON answers remain zero-based.
+Queries use saved source and cached packages. Use `wzi serve` or `wzi mcp` to reuse an
+open program or query unsaved source via `edit`.
 | `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items and the program's diagnostics as data. |
 | `wzi repl` | Interactive session on the VM. Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
 | `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). |
@@ -668,8 +680,8 @@ CLI surface), and fuzzing.
 
 ## Design rules for all tooling
 
-1. Every command whose output is an *answer* has a `--json` twin (the human text is a
-   rendering of it), and diagnostics also emit `--format sarif` for
+1. Every command that renders an *answer* as human text has a `--json` twin, and
+   `wzi query` prints the answer as JSON directly. Diagnostics also emit `--format sarif` for
    CI/code-scanning interop. The twin is the *query's* answer rather than a second
    rendering of it, so the two cannot drift. Three commands are outside the rule because their output is not the
    compiler's: `wzi run` prints what the *program* prints, `wzi repl` is a session rather

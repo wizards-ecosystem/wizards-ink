@@ -39,6 +39,7 @@ const WORKSPACE_KEY: &str = "workspace";
 const HANDLE_BYTES: usize = 35;
 const RESOURCE_NOT_FOUND: i32 = -32002;
 const SKILL_RESOURCE: &str = "wizzy://skill/";
+const SKILL_ENTRY: &str = crate::skill::ENTRY;
 
 const LEGACY_PROTOCOLS: &[&str] = &[LEGACY_PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -661,10 +662,9 @@ fn legacy_initialize_result(speaking: &str) -> Value {
         "capabilities": capabilities(),
         "serverInfo": server_info(),
         "instructions": format!(
-            "Read the resource `{SKILL_RESOURCE}references/language.md` before writing Wizzy. \
-             Ask the Wizzy compiler what it knows. Call `{OPEN}` with a project `root` for \
-             semantic rename, or with a loose `file` for file-local queries; every other tool \
-             then answers about what is open."
+            "Start with the Wizzy quickstart at `{SKILL_RESOURCE}{SKILL_ENTRY}`. \
+             Call `{OPEN}` with a project `root` or a loose `file` before asking about source. \
+             Use `members` after a dot, `holes` to find `???`, and `contextFor` at a hole."
         ),
     })
 }
@@ -678,8 +678,8 @@ fn capabilities() -> Value {
 
 // The skill this toolchain carries, so a client with no files of it can still read the language.
 fn resources() -> Vec<Value> {
-    crate::skill::files()
-        .map(|(name, _)| {
+    crate::skill::names()
+        .map(|name| {
             json!({
                 "uri": format!("{SKILL_RESOURCE}{name}"),
                 "name": name,
@@ -699,7 +699,7 @@ fn read_resource(params: Option<&serde_json::Map<String, Value>>) -> Result<Valu
         ))?;
     let (name, text) = uri
         .strip_prefix(SKILL_RESOURCE)
-        .and_then(|wanted| crate::skill::files().find(|(name, _)| *name == wanted))
+        .and_then(|name| crate::skill::read(name).map(|text| (name, text)))
         .ok_or_else(|| (RESOURCE_NOT_FOUND, format!("no resource `{uri}`")))?;
     Ok(json!({
         "contents": [{ "uri": uri, "mimeType": mime_type(name), "text": text }],

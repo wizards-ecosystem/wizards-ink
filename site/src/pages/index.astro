@@ -59,11 +59,11 @@ const structuredData = {
           public yet
         </p>
         <div class="actions">
-          <a class="button primary" href={sitePath("learn/writing-wizzy/")}>
-            Read Writing Wizzy
+          <a class="button primary" href={sitePath("learn/first-project/")}>
+            Write your first project
           </a>
-          <a class="button secondary" href={sitePath("design/vision/")}>
-            Why the parts belong together
+          <a class="button secondary" href={sitePath("learn/writing-wizzy/")}>
+            Read the language guide
           </a>
         </div>
       </div>
@@ -151,8 +151,8 @@ const structuredData = {
             <code>fits</code> and the other queries are <code>implemented</code>
             .
           </p>
-          <a href={sitePath("concepts/compiler-as-service/")}>
-            How compiler queries fit together
+          <a href={sitePath("guides/agents/")}>
+            Query the compiler from a shell or agent
           </a>
         </div>
         <div class="code-card">
@@ -294,15 +294,11 @@ const structuredData = {
 
   <section class="section soft" aria-labelledby="status-title">
     <div class="shell">
-      <p class="section-kicker">Status</p>
-      <h2 id="status-title">What runs today, and what does not</h2>
+      <h2 id="status-title">Toolchain status</h2>
       <p class="section-intro">
-        Wizzy is experimental, source-only and not for production use; there is
-        no release. Programs run on a bytecode VM on one host thread;
-        ahead-of-time native executables, multicore and an OS sandbox are not
-        built, and the compiler written in Wizzy types programs but generates no
-        code yet. The <a href={sitePath("project/status/")}>status page</a>{" "}
-        states each fact with its evidence.
+        Build the experimental toolchain from source. <code>wzi run</code>{" "}
+        executes on the bytecode VM. The status page lists supported targets,
+        verified behavior, and known limitations.
       </p>
       <div class="actions">
         <a class="button primary" href={sitePath("project/status/")}>

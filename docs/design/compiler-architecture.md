@@ -902,14 +902,14 @@ warning[hole]: `???` here is Int
  --> examples/site/diagnostics/typed_hole.wzi:6:21
 6 |     let port: Int = ???
   |                     ^^^
-  = help: `wzi serve` and `wzi mcp` answer `fits` with what would go here
+  = help: ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`
 
 examples/site/diagnostics/typed_hole.wzi: ok
 ```
 
-The `holes` query answers with one entry per hole: its location, the same type, the clause in
-force, and candidates. Here `in_scope` and `fits` are cut to one entry each and `...` marks the
-omissions:
+`wzi query holes --file examples/site/diagnostics/typed_hole.wzi` answers with the location,
+type, authority ceiling and candidates for each hole. Here `in_scope` and `fits` each show
+one entry, and `...` marks the omitted entries:
 
 ```text
 [{"at":{"file":"examples/site/diagnostics/typed_hole.wzi",...},

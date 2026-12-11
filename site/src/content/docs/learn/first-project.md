@@ -1,76 +1,64 @@
 ---
 title: Your first project
-description: Scaffold a project with wzi new, then format, check, test, run, and inspect its authority.
+description: Scaffold a project, run it with an explicit grant, and use a diagnostic to repair a type error.
 sidebar:
   order: 4
 ---
 
-This page assumes `wzi` is on your `PATH`. From a source checkout,
-`cargo install --path crates/wzi --locked` puts it there;
-[Installation](../installation/) (`site/src/content/docs/learn/installation.md` in the
-checkout) lists what that needs.
+Create a greeting program and use `wzi check` to fix your first type error.
+You need `wzi` on your `PATH`. [Build and install wzi](../installation/).
 
-## Scaffold and run
+## Create the project
 
-Run these from any directory outside the checkout:
+Start in the directory where you want the new project.
 
 ```sh
 wzi new hello_wizzy
 cd hello_wizzy
-wzi fmt --check
-wzi check --deny-warnings
-wzi test
-wzi run
 ```
 
-`wzi new` prints `created hello_wizzy/` and writes `wzi.toml` with the package name and version.
-`src/main.wzi` defines and prints the greeting, and `tests/main_test.wzi` checks it.
-`AGENTS.md` gives coding agents the project's workflow and authority rules.
-The [packages guide](../../guides/packages/) explains the manifest.
+`wzi new` prints `created hello_wizzy/`. Open `src/main.wzi` to see the greeting
+and `tests/main_test.wzi` to see its test. The package manifest is `wzi.toml`.
+If you use a coding agent, give it the project's `AGENTS.md` and the
+[agent skill](../../guides/agents/).
 
-Inside the project, every command finds the sources itself:
+## Check, test and run
 
-- `wzi fmt --check` exits 0 silently when every file is in the one canonical style.
-- `wzi check --deny-warnings` prints `.: ok`. With `--deny-warnings`, an unused name or a
-  typed hole fails the command, which is the setting to use in CI.
-- `wzi test` runs every `test "..."` block under `src/` and `tests/` and prints:
-
-  ```text
-  running 1 test
-  test the greeting names the language ... ok
-
-  test result: ok. 1 passed; 0 failed
-  ```
-
-- `wzi run` runs `fn main()` and prints `Hello, Wizzy!`.
-
-If `fmt --check` fails, run `wzi fmt` to rewrite the files, then rerun the three checks.
-
-## Inspect authority before granting it
-
-Before running a program you did not write, ask the compiler what it can do:
+Run these commands from `hello_wizzy/`.
 
 ```sh
+wzi fmt --check
+wzi check --deny-warnings
+wzi test --deny-all
 wzi capabilities
-wzi run --deny-all
+wzi run --allow io
 ```
 
-For the scaffolded project, `wzi capabilities` reports that running it can use `io` and
-that its public API uses nothing. `wzi run --deny-all` grants no authority, so it refuses
-to start:
+- `fmt --check` exits 0 silently. If formatting is out of date, run `wzi fmt`.
+- `check --deny-warnings` prints `.: ok`. It fails on warnings as well as errors.
+- `test --deny-all` prints `test result: ok. 1 passed; 0 failed`. This test needs
+  no authority. `--deny-all` grants none.
+- `capabilities` reports `io` under the inferred requirements for running the program.
+  `io` permits console input and output.
+- `run --allow io` grants `io` and the program prints `Hello, Wizzy!`.
+
+Try `wzi run --deny-all`. It prints
+`error: this program uses io, which you did not allow` before `main` runs.
+Check a program's required authority with `wzi capabilities` before choosing grants.
+[Authority and launch grants](../../reference/authority/) explains what those grants cover.
+
+## Repair a type error
+
+In `src/main.wzi`, replace the greeting string `"Hello, Wizzy!"` with `42`. Save the
+file and run `wzi check --deny-warnings` again from `hello_wizzy/`. The first line identifies the two types.
 
 ```text
-error: this program uses io, which you did not allow
-  = help: add --allow io, or drop the flags to grant everything it declares
+error[type-mismatch]: this function's body has type Int, but String is required here
 ```
 
-`--allow` and `--deny-all` check the whole program's inferred authority before `main`
-runs. They are not an operating-system sandbox; the grants are in
-[Authority and launch grants](../../reference/authority/).
+The `greeting` function declares a `String` result. Its last expression is now an
+`Int`. Run `wzi explain type-mismatch` for the rule. Restore `"Hello, Wizzy!"`,
+save, then rerun the formatter check, compiler check and test.
 
-## Next
-
-- Add a function with a `uses` clause and watch `wzi check` hold it to what the body does;
-  `wzi fix` writes the clause for you.
-- Read the [testing guide](../../guides/testing/) for filters and JSON output.
-- Read the [CLI reference](../../reference/cli/) for every command.
+The [editor extension](../../guides/editor-setup/) shows the same error as you type.
+[Writing Wizzy](../writing-wizzy/) covers the syntax and the standard library.

@@ -83,8 +83,32 @@
         "command": "wizzy.restartServer",
         "title": "Restart Language Server",
         "category": "Wizzy"
+      },
+      {
+        "command": "wizzy.explainDiagnostic",
+        "title": "Explain Diagnostic",
+        "category": "Wizzy"
+      },
+      {
+        "command": "wizzy.showOutput",
+        "title": "Show Language Server Output",
+        "category": "Wizzy"
       }
-    ]
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "wizzy.explainDiagnostic",
+          "when": "editorLangId == wzi && isWorkspaceTrusted"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "wizzy.explainDiagnostic",
+          "when": "editorLangId == wzi && isWorkspaceTrusted"
+        }
+      ]
+    }
   },
   "scripts": {
     "check": "tsc --noEmit",

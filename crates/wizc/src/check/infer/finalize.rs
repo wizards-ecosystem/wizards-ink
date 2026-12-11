@@ -135,7 +135,7 @@ impl Checker<'_> {
                     self.budget,
                     diagnostic,
                     &mut fixit_capacity,
-                    format_args!("`wzi serve` and `wzi mcp` answer `fits` with what would go here"),
+                    format_args!("ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`"),
                     edits,
                     crate::diagnostics::Applicability::MaybeIncorrect,
                 )

@@ -5,18 +5,14 @@ sidebar:
   order: 3
 ---
 
-Wizzy has no published binaries or released crates. The four crate names on crates.io are `0.0.0`
-placeholders that install nothing ([release readiness](../../project/status/#release-readiness)).
-Do not run `cargo install wzi`.
-
-Build the compiler from source:
+Install `wzi` from a source checkout using the Rust version pinned in `rust-toolchain.toml`.
+Installation requires access to the repository. The crates.io entries are placeholders
+([release readiness](../../project/status/#release-readiness)).
 
 1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup
-   installer, because it asks about the linker. The checked-in `rust-toolchain.toml` selects the
-   exact Rust version when you run Cargo inside the checkout. On Windows, choose a
-   shallow checkout path; [contributor setup](../../project/contributing/#getting-set-up)
-   explains Git's long-path option.
-2. Get a system linker:
+   installer, because it asks about the linker. Choose a shallow checkout path on Windows.
+   [Contributor setup](../../project/contributing/#getting-set-up) explains Git's long-path option.
+2. Get a system linker for your platform.
    - Linux: `cc` from your distribution's `build-essential` or `gcc` package.
    - Windows: the `x86_64-pc-windows-gnu` host, the route every retained Windows run used.
      On a machine with no Visual Studio, `rustup-init` first offers the Visual C++
@@ -27,37 +23,23 @@ Build the compiler from source:
      build tools the rustup installer offers, and it has not been run.
    - macOS: `xcode-select --install`, which opens an installer that must finish before you
      build. macOS has never been exercised.
-3. Clone and build:
+3. Clone the repository and install the toolchain.
 
    ```sh
    git clone https://github.com/wizards-ecosystem/wizards-ink
    cd wizards-ink
-   cargo build --locked
-   cargo run -p wzi -- --help
-   ```
-
-   The last command prints the command list. The binary is at `target/debug/wzi`
-   (`target\debug\wzi.exe` on Windows).
-
-4. Put `wzi` on your `PATH`, which the rest of this documentation assumes. From the
-   repository root:
-
-   ```sh
    cargo install --path crates/wzi --locked
    wzi --version
    ```
 
-   The first command builds in release mode and copies `wzi` to `~/.cargo/bin`, which rustup
-   adds to `PATH`. The second prints `wzi` and the workspace version in `Cargo.toml`. Rerun
-   the install after pulling a new revision, because the installed binary does not follow the
-   checkout.
+   Cargo installs the binary in its install root, usually `~/.cargo/bin`. The last
+   command prints `wzi 0.3.0` at this revision. If your shell cannot find `wzi`, open a
+   new terminal or add Cargo's binary directory to `PATH`. Rerun the install from
+   the checkout after pulling a revision you want to use.
 
-If `cargo build` stops with ``error: linker `cc` not found``, step 2 is missing: install the
-linker and run the command again. The untested routes should fail differently. On the MSVC host,
-expect an error naming `link.exe`; under Git Bash that name is Git's own `link` command, so
-expect ``linking with `link.exe` failed``. On a Mac without the Command Line Tools, expect
-``linking with `cc` failed`` with `xcrun: error: invalid active developer path`, or an install
-dialog.
+If Cargo reports ``error: linker `cc` not found``, install the linker in step 2 and retry.
+The linker named on Windows MSVC is `link.exe`. On macOS, `xcrun: error: invalid active
+developer path` points to missing Command Line Tools.
 
 The source-build contribution checks are in
 [Contributing](../../project/contributing/#getting-set-up). For highlighting and

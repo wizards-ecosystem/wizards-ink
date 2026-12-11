@@ -2303,8 +2303,10 @@ broken one. Everything around it is still checked, and the message says what
 type belongs there, or says that nothing has pinned one down yet, which is
 also an answer rather than a failure.
 
-`wzi serve` and `wzi mcp` answer `fits` with what is in scope that would go
-there, ranked by whether it already has the type or would after a call.
+Run `wzi query fits --file PATH --line LINE --column COLUMN` with the position
+shown in the diagnostic. The compiler ranks candidates that have that type
+already or can return it. The same `fits` question is available in `wzi serve`
+and `wzi mcp`, which accept zero-based positions.
 
 See docs/spec/04-expressions-and-control-flow.md.",
     ),

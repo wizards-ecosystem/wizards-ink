@@ -12,15 +12,18 @@ mod embedded {
 }
 
 const NAME: &str = "wizzy-language";
-const ENTRY: &str = include_str!("../skill/SKILL.md");
+pub(super) const ENTRY: &str = "SKILL.md";
 
 #[derive(clap::Subcommand)]
 pub(super) enum Command {
-    /// Write the skill this toolchain carries where coding agents read it: by default into
-    /// each agent directory this project already has (`.claude`, `.agents` or `.codex`)
+    /// Install the embedded skill; infer the agent from `.claude`, `.agents` or `.codex`
     Install(Install),
-    /// Print the skill's entry, `SKILL.md`
-    Show,
+    /// Print an embedded skill file, such as `references/language.md`
+    Show {
+        /// Path in the skill
+        #[arg(default_value = ENTRY, value_name = "FILE")]
+        file: String,
+    },
 }
 
 #[derive(clap::Args)]
@@ -43,7 +46,19 @@ pub(super) struct Install {
 impl Command {
     pub(super) fn run(self) -> ExitCode {
         match self {
-            Self::Show => console::exit(out!("{ENTRY}"), ExitCode::SUCCESS),
+            Self::Show { file } => match read(&file) {
+                Some(text) => console::exit(out!("{text}"), ExitCode::SUCCESS),
+                None => fail(
+                    Format::Human,
+                    Failure::Message {
+                        code: "unknown-skill-file",
+                        message: format!(
+                            "no skill file `{file}`; choose {}",
+                            names().collect::<Vec<_>>().join(", ")
+                        ),
+                    },
+                ),
+            },
             Self::Install(install) => match install.run() {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(failure) => fail(Format::Human, failure),
@@ -52,24 +67,38 @@ impl Command {
     }
 }
 
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    embedded::FILES.iter().map(|&(name, _)| name)
+}
+
+pub(super) fn read(name: &str) -> Option<Cow<'static, str>> {
+    embedded::FILES
+        .iter()
+        .find(|&&(path, _)| path == name)
+        .map(|&(path, text)| contents(path, text))
+}
+
+fn files() -> impl Iterator<Item = (&'static str, Cow<'static, str>)> {
+    embedded::FILES
+        .iter()
+        .map(|&(name, text)| (name, contents(name, text)))
+}
+
 // The reference names the toolchain that carries it, as a release archive's copy does.
-pub(super) fn files() -> impl Iterator<Item = (&'static str, Cow<'static, str>)> {
-    embedded::FILES.iter().map(|(name, text)| {
-        let text = if *name == "references/language.md" {
-            Cow::Owned(text.replacen(
-                embedded::SCOPE,
-                &format!(
-                    "This copy tracks Wizzy toolchain {}, language level {}.",
-                    env!("CARGO_PKG_VERSION"),
-                    wizc::level::Level::CURRENT
-                ),
-                1,
-            ))
-        } else {
-            Cow::Borrowed(*text)
-        };
-        (*name, text)
-    })
+fn contents(name: &str, text: &'static str) -> Cow<'static, str> {
+    if name == "references/language.md" {
+        Cow::Owned(text.replacen(
+            embedded::SCOPE,
+            &format!(
+                "This copy tracks Wizzy toolchain {}, language level {}.",
+                env!("CARGO_PKG_VERSION"),
+                wizc::level::Level::CURRENT
+            ),
+            1,
+        ))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 struct Target {

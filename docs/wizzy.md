@@ -459,6 +459,7 @@ Every signature, with its effect, is in the [prelude inventory](spec/prelude-inv
 | `wzi capabilities [file]` | Report the authority of running the program, calling its public API and running its tests |
 | `wzi interface [file]` | Print every `pub` item with its signature and `uses` ceiling |
 | `wzi explain <code>` | Print the long explanation of a diagnostic code |
+| `wzi query <question>` | Ask about saved source and receive JSON. Use `--help` for position queries such as `members` and `fits`. |
 | `wzi levels` | List the language levels this toolchain reads, the current one first |
 
 ## Habits from other languages

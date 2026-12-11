@@ -18,6 +18,7 @@ mod mcp;
 mod merge;
 mod observations;
 mod package;
+mod query;
 mod reduce;
 mod repl;
 mod run;
@@ -483,6 +484,13 @@ enum Command {
         #[command(flatten)]
         compiler: CompilerArgs,
     },
+    /// Ask the compiler about types, members, definitions or typed holes
+    #[command(
+        long_about = "Ask about saved Wizzy source and print the compiler's answer as JSON.\n\n\
+        Use `wzi query holes` in a project, or `wzi query hover --file main.wzi --line 3 --column 5`. \
+        Positions use the numbers shown by `wzi check`. Queries read local files and cached packages."
+    )]
+    Query(query::Args),
     /// Speak the Language Server Protocol over stdio
     Lsp {
         #[command(flatten)]
@@ -674,6 +682,7 @@ fn main() -> ExitCode {
         Command::Serve { compiler } => stdio(|mut input, output| {
             serve::run_with_profile(compiler.profile(), &mut input, output)
         }),
+        Command::Query(args) => args.run(),
         Command::Lsp { compiler } => {
             stdio(|input, output| lsp::run_with_profile(compiler.profile(), input, output))
         }

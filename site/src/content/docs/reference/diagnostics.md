@@ -5,33 +5,33 @@ sidebar:
   order: 3
 ---
 
-Every diagnostic is a structured object with a code, a severity, source spans with labels,
-a message, and zero or more fix-its. The human rendering is one view of that object; JSON
-and SARIF are the others, and no view has information the object lacks.
+Run `wzi check` to see what's wrong, where it is, and any edit the compiler suggests.
+Each diagnostic has a code, severity, message, source span, and optional edits.
+Check the typed hole example from the repository root.
 
 ```sh
-wzi check src/main.wzi
-wzi check --format json src/main.wzi
-wzi check --format sarif src/main.wzi
+wzi check examples/site/diagnostics/typed_hole.wzi
+wzi check --format json examples/site/diagnostics/typed_hole.wzi
+wzi check --format sarif examples/site/diagnostics/typed_hole.wzi
 ```
 
-For a file with a typed hole, the human rendering is:
+The human report names the type and the source location.
 
 ```text
 warning[hole]: `???` here is Int
  --> examples/site/diagnostics/typed_hole.wzi:6:21
 6 |     let port: Int = ???
   |                     ^^^
-  = help: `wzi serve` and `wzi mcp` answer `fits` with what would go here
+  = help: ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`
 
 examples/site/diagnostics/typed_hole.wzi: ok
 ```
 
-The JSON form carries the same fields as data: `file`, `start` and `end` (line and column
-counted from zero, as an editor counts), `span` (byte offsets), `code`, `severity`,
-`message`, `labels`, and `fixits`. Human text and SARIF count lines from one. When the
-program does not check, `--format json` still answers with the diagnostics as data, and a
-command that cannot do its job at all answers with an `error` object in the same format.
+Use `--format json` for a diagnostic array with `file`, `start`, `end`, `span`,
+`code`, `severity`, `message`, `labels`, and `fixits`. The start and end use zero-based
+lines and Unicode scalar columns. The span uses byte offsets. A failed invocation
+that cannot produce diagnostics returns an `error` object. The human and SARIF
+formats use one-based positions.
 
 ## Warnings
 
@@ -44,9 +44,9 @@ finished change.
 A fix-it carries an applicability. `wzi fix` applies only the machine-applicable ones,
 above all inserting, removing, and canonicalizing `uses` clauses, and removing an `as`
 that repeats the last segment of its import (`redundant-import-alias`), as one project
-transaction that is checked before any file is written; a fix that might be wrong is
-shown and left to you. Semantic rename and the edits an editor negotiates through
-`wzi lsp` use the same transaction.
+transaction that is checked before any file is written. A fix that might change
+meaning is shown for review. The [editor](../../guides/editor-setup/#understand-a-diagnostic)
+offers machine-applicable edits as quick fixes.
 
 ## Ambient authority across a package boundary
 
@@ -68,5 +68,5 @@ and `wzi explain --list` lists every code that has one:
 wzi explain missing-effect
 ```
 
-JSON, SARIF, the language server, MCP, and the JSON-line service all read the same
-compiler database; see [The compiler is a service](../../concepts/compiler-as-service/).
+[Visual Studio Code](../../guides/editor-setup/#understand-a-diagnostic) can open
+the explanation for the diagnostic under the cursor.

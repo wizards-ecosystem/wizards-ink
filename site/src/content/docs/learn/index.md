@@ -1,14 +1,16 @@
 ---
 title: Learn Wizzy
-description: Build the toolchain, make a project, and learn the language from one page.
+description: Install wzi, write and check your first project, or find the language and editor guides.
 sidebar:
   order: 1
 ---
 
-- [Writing Wizzy](./writing-wizzy/): the whole language on one page, with the standard
-  library, the commands and the habits from other languages the compiler refuses.
-- [Installation](./installation/): build `wzi` from a source checkout.
-- [Your first project](./first-project/): scaffold, check, test and run a program.
+Start with [Your first project](./first-project/) to see a program run and repair a
+type error. Use the [installation guide](./installation/) to put `wzi` on your `PATH`.
 
-The exact rules are the [language specification](../reference/spec/) and the
-[accepted decisions](../design/decisions/).
+| What you want to do                                         | Where to start                                   |
+| ----------------------------------------------------------- | ------------------------------------------------ |
+| Look up syntax, types, or the standard library              | [Writing Wizzy](./writing-wizzy/)                |
+| See errors while typing                                     | [Editor setup](../guides/editor-setup/)          |
+| Give a coding agent the language and the compiler's answers | [Compiler queries for agents](../guides/agents/) |
+| Read the exact language rules                               | [Language specification](../reference/spec/)     |

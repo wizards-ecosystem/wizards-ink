@@ -1,37 +1,86 @@
 ---
 title: Compiler queries for agents
-description: Give a coding agent the compiler's answers through wzi serve or wzi mcp, install the portable skill, and keep authority decisions with the user.
+description: Give a coding agent the Wizzy skill and use the compiler to check syntax, look up types, and repair a typed hole.
 sidebar:
   order: 7
 ---
 
 import WizzyExample from "../../../components/WizzyExample.astro";
 
-A coding agent working on Wizzy source should ask the compiler rather than guess, because
-Wizzy is new enough that no model's training data is authoritative for its syntax. Two
-commands expose the compiler's queries to tools:
+Give the agent this toolchain's skill before it writes a `.wzi` file. It contains
+the editing workflow, the language reference, and examples of querying the compiler.
+[Install wzi](../../learn/installation/) first.
+
+## Load the skill
+
+From the project directory, run `wzi skill install --codex` for Codex or
+`wzi skill install --claude` for Claude Code. The commands create
+`.agents/skills/wizzy-language/` and `.claude/skills/wizzy-language/`, respectively.
+The install prints the files it writes and refuses to replace a different file
+without `--force`.
+
+For a shell-based agent, `wzi skill show` prints the entry point without installing
+anything. `wzi skill show references/language.md` prints the language reference and
+`wzi skill show references/tooling.md` prints the query examples. The website's
+[Writing Wizzy](../../learn/writing-wizzy/) page gives the same language reference.
+
+## Check before running
+
+Format and check each change from the project root.
 
 ```sh
-wzi serve
-wzi mcp
+wzi fmt
+wzi check --deny-warnings
+wzi capabilities
 ```
 
-`wzi serve` reads one JSON request per line on standard input and answers on standard
-output. `wzi mcp` exposes the same queries through the Model Context Protocol, confined
-to the directory given by `--root` (the current directory by default): a path outside the
-root is refused rather than read. Both advertise their query names and schemas, so a
-client inspects those instead of assuming request shapes. The queries include
-diagnostics, the type and expected type at a position, symbols, members, definition,
-holes, ranked fits, the context of a position, effects, the capability manifest,
-formatting, explanation, and SARIF. `prefixTypability` answers whether the text before a position can still be
-completed into a program that checks: `possible` with a suffix that does, `impossible`
-with the diagnostic no suffix can remove, or `unknown` with the reason. A suffix that
-checks establishes only that the program type-checks, not that it does what was meant.
-A malformed request is answered as a protocol error; it does not terminate the server.
+A compiler message identifies a source range and a code, such as `type-mismatch`.
+Ask `wzi explain type-mismatch` for the rule and check again after editing.
+If an edit needs a new effect in a `uses` clause or a broader launch grant, ask
+the user to approve that authority change. Run the relevant tests with grants that
+match the task. For tests that need no authority, use `wzi test --deny-all`.
 
-## Configure a client
+## Ask what belongs at a typed hole
 
-For Codex, add the server to `.codex/config.toml` in the project:
+A typed hole, written `???`, lets the compiler check the surrounding code while
+you decide what expression belongs there.
+
+<WizzyExample name="typed_hole" title="typed_hole.wzi" />
+
+Check the example and query the hole from the Wizzy repository root.
+
+```sh
+wzi check --deny-warnings examples/site/diagnostics/typed_hole.wzi
+wzi query expectedType --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21
+wzi query fits --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21
+```
+
+The check exits 1 and prints ``warning[hole]: `???` here is Int``. The expected type query
+prints `{"expected_type":"Int"}`. The first candidate in `fits` is `default_port(_)`,
+where `_` is a placeholder for the argument.
+
+Save a copy as `typed_hole.wzi` and replace `???` with `default_port(false)`. From the
+directory with the copy, check it and run it with the console grant.
+
+```sh
+wzi check --deny-warnings typed_hole.wzi
+wzi run --allow io typed_hole.wzi
+```
+
+The check prints `typed_hole.wzi: ok`, and the program prints `port 80`.
+Use `wzi query members` at a member access to ask which names a value offers.
+Run `wzi query --help` for the full list.
+
+## Connect a persistent client
+
+`wzi query` reads saved source in one invocation. For repeated requests and
+unsaved edits, `wzi serve` reads one JSON request per line and gives the query
+catalogue on its first line. `wzi mcp --root .` serves the same compiler to MCP
+clients for paths inside the project. Discover the tools, open the project or
+entry file with `open`, then call the queries. Protocol positions use zero-based
+lines and columns. The CLI uses the one-based positions shown by `wzi check`.
+
+For Codex, add a server entry to the project's `.codex/config.toml`.
 
 ```toml
 [mcp_servers.wizzy]
@@ -39,53 +88,12 @@ command = "wzi"
 args = ["mcp", "--root", "."]
 ```
 
-For Claude Code, register the same project-scoped server:
+For Claude Code, register the server from the project root.
 
 ```sh
 claude mcp add --transport stdio --scope project wizzy -- wzi mcp --root .
 ```
 
-When MCP is unavailable, the equivalent CLI commands answer the same questions:
-`wzi fmt --check`, `wzi check --deny-warnings`, `wzi test`, `wzi capabilities`, and the
-query commands such as `wzi effects`.
-
-## Install the skill
-
-`wzi` carries a skill in the open Agent Skills format, built into the binary so it always
-matches the toolchain that checks the code. It carries
-[Writing Wizzy](../../learn/writing-wizzy/) as `references/language.md`, the loop of
-`wzi fmt`, `wzi check --deny-warnings` and `wzi test`, and the authority rule below.
-From the project directory:
-
-```sh
-wzi skill install --claude   # .claude/skills/wizzy-language/ for Claude Code
-wzi skill install --codex    # .agents/skills/wizzy-language/ for Codex
-```
-
-With no flag it writes into each agent directory the project already has. `--to DIR` writes
-the files into any directory, such as `~/.claude/skills/wizzy-language` for every project. It
-prints every file it writes, never replaces a file that differs without `--force`, and reads
-nothing from the network. `wzi skill show` prints the skill's entry, and `wzi mcp` serves the
-same files as resources under `wizzy://skill/`, so an MCP client reads the language without
-installing anything. A release also carries the skill as a checksummed archive that names its
-toolchain.
-
-## The one rule about authority
-
-An agent must not widen a program's authority to make an edit compile. Adding an effect
-to a `uses` clause, or a flag to `--allow`, changes the program's security contract.
-Inspect `wzi capabilities` before running a program, and leave any widening to the user.
-
-## A repair loop on a typed hole
-
-<WizzyExample name="typed_hole" title="typed_hole.wzi" />
-
-This program carries one warning on purpose. An agent queries the expected type (`Int`)
-and the ranked `fits`, applies an edit, then runs `wzi fmt --check`,
-`wzi check --deny-warnings`, and `wzi test`.
-
-The compiler remains the authority on syntax, types, effects, and edits, and no LLM is
-required to write, compile, or run Wizzy. For context without the skill, give an agent
-[`llms-small.txt`](../../llms-small.txt), the reference as one file; [`llms.txt`](../../llms.txt)
-indexes the writer's pages and the [full export](../../llms-full.txt) concatenates them.
-[Tooling](../../design/tooling/) describes the shared query architecture.
+The MCP server serves the built-in skill under `wizzy://skill/`. The website has
+Markdown twins of all docs pages and plain-text exports at `/llms.txt` (index),
+`/llms-small.txt` (language reference), and `/llms-full.txt` (writer's pages).

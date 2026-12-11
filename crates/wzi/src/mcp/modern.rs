@@ -10,9 +10,9 @@ use super::replies::{
     prepare_modern_tool_response, publish_modern_tool_error, reply_modern, write_error,
 };
 use super::{
-    CLOSE_WORKSPACE, Incoming, MAX_WORKSPACES, MODERN_PROTOCOL, SKILL_RESOURCE, TOOL_LIST_TTL_MS,
-    Workspaces, capabilities, has_cursor, read_resource, resources, tool_invocation, tools,
-    valid_id,
+    CLOSE_WORKSPACE, Incoming, MAX_WORKSPACES, MODERN_PROTOCOL, SKILL_ENTRY, SKILL_RESOURCE,
+    TOOL_LIST_TTL_MS, Workspaces, capabilities, has_cursor, read_resource, resources,
+    tool_invocation, tools, valid_id,
 };
 
 const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
@@ -170,10 +170,10 @@ fn discover_result() -> Value {
         "supportedVersions": [MODERN_PROTOCOL],
         "capabilities": capabilities(),
         "instructions": format!(
-            "Read the resource `{SKILL_RESOURCE}references/language.md` before writing Wizzy. \
-             Call `{OPEN}` to create an explicit workspace, pass its `workspace` handle to every \
-             program query, and call `{CLOSE_WORKSPACE}` when finished. Up to {MAX_WORKSPACES} \
-             workspaces may be open in one compiler process."
+            "Start with the Wizzy quickstart at `{SKILL_RESOURCE}{SKILL_ENTRY}`. \
+             Call `{OPEN}` with a project `root` or a loose `file`. Pass its `workspace` handle to \
+             source queries such as `members`, `holes` and `contextFor`. Call `{CLOSE_WORKSPACE}` \
+             when finished; one compiler process holds up to {MAX_WORKSPACES} workspaces."
         ),
         "ttlMs": TOOL_LIST_TTL_MS,
         "cacheScope": "public",
