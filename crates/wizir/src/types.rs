@@ -1,7 +1,9 @@
-//! Register types derived forward from a body's entry, its narrowings and the program's tables, joining
-//! where paths meet; stage 0 writes the frames this computes ([ADR-0228] item 9).
+//! Register types derived forward from a body's entry, its narrowings and the program's tables: stage 0
+//! computes frames by joining where paths meet ([ADR-0228] item 9), and the verifier checks them in one
+//! pass (item 3).
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use crate::code::{
     Access, Body, BodyId, Callee, Decomposition, DictionaryCallDecl, Frame, Mode, Number, Op,
@@ -55,7 +57,7 @@ pub fn settle(program: &mut Program) {
         program
             .bodies
             .iter()
-            .map(|body| infer(&context, body, |_, _| {}))
+            .map(|body| infer(&context, body))
             .collect()
     };
     for (body, inferred) in program.bodies.iter_mut().zip(inferred) {
@@ -69,14 +71,9 @@ pub fn settle(program: &mut Program) {
     }
 }
 
-/// The least types that hold on every path, computed over the body's frame points until they settle;
-/// `visit` sees each instruction a path reaches once afterwards, with the types before it. A frame
-/// point no path reaches holds nothing and passes nothing on.
-pub fn infer(
-    context: &Context<'_>,
-    body: &Body,
-    mut visit: impl FnMut(usize, &[Type]),
-) -> Inferred {
+/// The least types that hold on every path at each frame point, computed until they settle, as
+/// ASM's `COMPUTE_FRAMES` does; a frame point no path reaches holds nothing and passes nothing on.
+pub fn infer(context: &Context<'_>, body: &Body) -> Inferred {
     let length = body.code.len();
     let registers = body.registers as usize;
     let points = frame_points(&body.code);
@@ -86,23 +83,81 @@ pub fn infer(
     }
     let mut states: Vec<Option<Vec<Type>>> = vec![None; length];
     let mut pending = BTreeSet::new();
-    let walker = Walker {
-        context,
-        body,
-        points: &points,
-    };
+    let walker = Walker { context, body };
     if length > 0 {
         if points[0] {
-            states[0] = Some(entry.clone());
+            states[0] = Some(entry);
             pending.insert(0);
         } else {
-            walker.propagate(0, entry.clone(), &mut states, &mut pending);
+            walker.propagate(0, entry, &points, &mut states, &mut pending);
         }
     }
     while let Some(start) = pending.pop_first() {
         let state = states[start].clone().unwrap_or_default();
-        walker.propagate(start, state, &mut states, &mut pending);
+        walker.propagate(start, state, &points, &mut states, &mut pending);
     }
+    let frames: Vec<Frame> = (0..length)
+        .filter(|&pc| points[pc])
+        .map(|pc| Frame {
+            pc: pc as u32,
+            registers: states[pc].as_deref().map_or_else(Vec::new, |state| {
+                state
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, ty)| **ty != Type::Void)
+                    .map(|(reg, ty)| (reg as Reg, *ty))
+                    .collect()
+            }),
+        })
+        .collect();
+    let Ok(walked) = walk(context, body, &frames, |_| Ok::<(), Infallible>(()));
+    Inferred {
+        frames,
+        typing: walked.typing,
+        narrows: walked.narrows,
+    }
+}
+
+/// What the one pass over a body shows its checker.
+#[derive(Clone, Copy, Debug)]
+pub enum Event<'walk> {
+    /// The types before an instruction a path reaches.
+    Before(usize, &'walk [Type]),
+    /// Control arrives at a frame by falling through, or from the entry at the first instruction.
+    Arrives(&'walk [Type], &'walk Frame),
+    /// A branch a path reaches leaves these types for its target's frame, if it has one.
+    Branches(usize, &'walk [Type], Option<&'walk Frame>),
+}
+
+#[derive(Debug)]
+pub struct Walked {
+    pub typing: Typing,
+    /// Per instruction, whether its narrowing narrows a result its operands leave `Any`.
+    pub narrows: Vec<bool>,
+}
+
+/// One pass in instruction order over one type per register, from the entry, taking each frame as
+/// the types where it stands ([ADR-0228] item 3): its work is linear in the instructions' operands,
+/// the frames' entries and the registers. `check` sees each instruction a path from the entry
+/// reaches; the types of one no path reaches come from its frame, unchecked.
+pub fn walk<E>(
+    context: &Context<'_>,
+    body: &Body,
+    frames: &[Frame],
+    mut check: impl FnMut(Event<'_>) -> Result<(), E>,
+) -> Result<Walked, E> {
+    let length = body.code.len();
+    let registers = body.registers as usize;
+    let mut framed = vec![None; length];
+    for frame in frames {
+        if let Some(slot) = framed.get_mut(frame.pc as usize) {
+            *slot = Some(frame);
+        }
+    }
+    let live = reachable(&body.code);
+    let walker = Walker { context, body };
+    let mut state = vec![Type::Void; registers];
+    let mut set: Vec<Reg> = Vec::new();
     let mut record = Record {
         typing: Typing {
             reps: vec![None; registers],
@@ -111,44 +166,85 @@ pub fn infer(
         },
         held: vec![false; registers],
         narrows: vec![false; length],
-        visit: &mut visit,
     };
-    for (reg, ty) in entry.iter().enumerate() {
-        if let Some(rep) = ty.rep() {
-            record.note(reg, rep);
+    for (reg, &ty) in body.entry.iter().enumerate() {
+        if let Some(slot) = state.get_mut(reg) {
+            *slot = ty;
+            set.push(reg as Reg);
+            if let Some(rep) = ty.rep() {
+                record.note(reg, rep);
+            }
         }
     }
-    let mut frames = Vec::new();
-    let mut start = 0;
-    while start < length {
-        let live = !points[start] || states[start].is_some();
-        let state = if points[start] {
-            let state = states[start]
-                .clone()
-                .unwrap_or_else(|| vec![Type::Void; registers]);
-            frames.push(Frame {
-                pc: start as u32,
-                registers: state
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, ty)| **ty != Type::Void)
-                    .map(|(reg, ty)| (reg as Reg, *ty))
-                    .collect(),
-            });
-            state
-        } else {
-            entry.clone()
-        };
-        start = walker.record(start, state, live, &mut record);
+    for pc in 0..length {
+        let op = body.code[pc];
+        if let Some(frame) = framed[pc] {
+            let arrives = pc == 0 || (live[pc - 1] && falls_through(body.code[pc - 1]));
+            if arrives && live[pc] {
+                check(Event::Arrives(&state, frame))?;
+            }
+            for reg in set.drain(..) {
+                state[reg as usize] = Type::Void;
+            }
+            for &(reg, ty) in &frame.registers {
+                if let Some(slot) = state.get_mut(reg as usize) {
+                    *slot = ty;
+                    set.push(reg);
+                }
+            }
+        }
+        if live[pc] {
+            check(Event::Before(pc, &state))?;
+        }
+        let (written, narrowed) = walker.step(pc, &mut state);
+        record.typing.results[pc] = written.map(|(_, ty)| ty);
+        record.narrows[pc] = narrowed;
+        if let Some((reg, ty)) = written {
+            set.push(reg);
+            if let Some(rep) = ty.rep() {
+                record.note(reg as usize, rep);
+            }
+        }
+        if live[pc]
+            && let Some(target) = branch_target(op)
+        {
+            check(Event::Branches(
+                pc,
+                &state,
+                framed.get(target as usize).copied().flatten(),
+            ))?;
+        }
     }
     for (scalar, held) in record.typing.scalar.iter_mut().zip(&record.held) {
         *scalar &= held;
     }
-    Inferred {
-        frames,
+    Ok(Walked {
         typing: record.typing,
         narrows: record.narrows,
+    })
+}
+
+/// Every instruction a path from the entry reaches.
+pub fn reachable(code: &[Op]) -> Vec<bool> {
+    let mut live = vec![false; code.len()];
+    let mut pending = vec![0];
+    while let Some(pc) = pending.pop() {
+        let Some(seen) = live.get_mut(pc) else {
+            continue;
+        };
+        if *seen {
+            continue;
+        }
+        *seen = true;
+        let op = code[pc];
+        if falls_through(op) {
+            pending.push(pc + 1);
+        }
+        if let Some(target) = branch_target(op) {
+            pending.push(target as usize);
+        }
     }
+    live
 }
 
 /// Every instruction a branch targets or that follows one with no fall-through.
@@ -193,14 +289,13 @@ pub const fn falls_through(op: Op) -> bool {
     )
 }
 
-struct Record<'visit, Visit> {
+struct Record {
     typing: Typing,
     held: Vec<bool>,
     narrows: Vec<bool>,
-    visit: &'visit mut Visit,
 }
 
-impl<Visit: FnMut(usize, &[Type])> Record<'_, Visit> {
+impl Record {
     fn note(&mut self, reg: usize, rep: Rep) {
         let Some(known) = self.typing.reps.get_mut(reg) else {
             return;
@@ -218,7 +313,6 @@ impl<Visit: FnMut(usize, &[Type])> Record<'_, Visit> {
 struct Walker<'walk, 'program> {
     context: &'walk Context<'program>,
     body: &'walk Body,
-    points: &'walk [bool],
 }
 
 impl Walker<'_, '_> {
@@ -228,6 +322,7 @@ impl Walker<'_, '_> {
         &self,
         start: usize,
         mut state: Vec<Type>,
+        points: &[bool],
         states: &mut [Option<Vec<Type>>],
         pending: &mut BTreeSet<usize>,
     ) {
@@ -238,48 +333,14 @@ impl Walker<'_, '_> {
             if let Some(target) = branch_target(op) {
                 join(states, pending, target as usize, &state);
             }
-            if falls_through(op) && self.points.get(pc + 1) == Some(&true) {
+            if falls_through(op) && points.get(pc + 1) == Some(&true) {
                 join(states, pending, pc + 1, &state);
             }
             pc += 1;
-            if self.ends_region(op, pc) {
+            if !falls_through(op) || pc >= self.body.code.len() || points[pc] {
                 return;
             }
         }
-    }
-
-    /// Steps from `start` to the end of its region, recording each instruction; answers where the
-    /// next region starts.
-    fn record<Visit: FnMut(usize, &[Type])>(
-        &self,
-        start: usize,
-        mut state: Vec<Type>,
-        live: bool,
-        record: &mut Record<'_, Visit>,
-    ) -> usize {
-        let mut pc = start;
-        loop {
-            if live {
-                (record.visit)(pc, &state);
-            }
-            let op = self.body.code[pc];
-            let (written, narrowed) = self.step(pc, &mut state);
-            record.typing.results[pc] = written.map(|(_, ty)| ty);
-            record.narrows[pc] = narrowed;
-            if let Some((reg, ty)) = written
-                && let Some(rep) = ty.rep()
-            {
-                record.note(reg as usize, rep);
-            }
-            pc += 1;
-            if self.ends_region(op, pc) {
-                return pc;
-            }
-        }
-    }
-
-    fn ends_region(&self, op: Op, next: usize) -> bool {
-        !falls_through(op) || next >= self.body.code.len() || self.points[next]
     }
 
     /// Applies one instruction: answers the register it writes, with its type, and whether a

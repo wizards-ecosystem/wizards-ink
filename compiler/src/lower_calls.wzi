@@ -265,12 +265,6 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call) {
         fill_defaults(&l, found, window, at)
         let pc = l.b.call(dst, target, window, found.sources.len(), writebacks, at)
         lower.writes(&l, pc, ty)
-        if result_is_erased(l, found.callee) {
-            let rep = lower.rep(&l, ty)
-            if rep != AnyRep {
-                l.b.narrow(pc, rep)
-            }
-        }
     }
     for reg in held(&l, items, window) {
         lower_cleanup.let_go(&l, reg)
@@ -391,23 +385,6 @@ fn implementation(
     Ok(wirm.Callee.ToFunction(try instance(&l, made, args)))
 }
 
-/// Whether the engines derive a call's result as `Any`, so the lowering states its
-/// representation: a function value's, and a built-in's whose declared result is a type
-/// parameter.
-fn result_is_erased(l: Lowering, callee: Callee) -> Bool {
-    match callee {
-        CallsValue => true
-        CallsBuiltin(index) => match types.kind(
-            l.world.types,
-            l.world.builtins[index].signature.result,
-        ) {
-            Generic(_) => true
-            _ => false
-        }
-        _ => false
-    }
-}
-
 /// Each linear place a `read` parameter borrows, lent into its window register.
 fn lend(
     l: inout Lowering,
@@ -425,7 +402,7 @@ fn lend(
         let source = wirm.Operand(place, mode: Borrowed)
         let pc = l.b.load(Register(index: window.index + item.param), source, at)
         if let Some(ty) = lower.type_of(l, item.node) {
-            lower.writes(&l, pc, ty)
+            lower.lends(&l, pc, ty)
         }
     }
 }
@@ -599,10 +576,6 @@ pub fn try_expr(l: inout Lowering, step: Step) {
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path: payload), mode)
     let pc = l.b.load(dst, source, at)
     lower.writes(&l, pc, ty)
-    let rep = lower.rep(&l, ty)
-    if rep != AnyRep {
-        l.b.narrow(pc, rep)
-    }
     let operand_ty =
         lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped `try`")
     lower_cleanup.discard(&l, value, operand_ty, step.node)

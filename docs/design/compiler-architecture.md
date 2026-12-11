@@ -190,6 +190,7 @@ compiled bodies that have no direct machine entry. A return names the exact resu
 so the caller receives its owner or borrow before the callee's remaining owners are released.
 Packed integer maps keep the same heap node when code hands them to the VM or a host builtin.
 A write separates shared storage under the same copy-on-write rule as other maps.
+Projected VM loans and their aliases stay backed by the VM's slots when execution enters compiled code.
 
 The independent reference is `crates/wizcore`, Core run as a machine one rule per step,
 which shares no table, value or primitive with the engines
@@ -581,12 +582,12 @@ of a body, of its failure sites and of its calls' writebacks renders at a charac
 its module's source. A failed check is `ImageError::Malformed` with the byte where reading
 stopped.
 
-The verifier proves structure, initialization, places and ownership, and derives every
-register's type at every instruction from the entry and the narrowings as stage 0 does; the frames
-must state exactly the derived types, and a narrowing must narrow a result its operands leave any.
-It checks an operand against its instruction's requirement, a return against the result and a
-call's argument against its callee's entry where the derived representation is not any, so a value
-left any, or narrowed wrongly, is still taken on trust. An image is therefore as trusted as the
+The verifier checks structure, initialization, places and ownership. Its type pass scans reachable
+instructions from the entry and checks each arriving state against the destination frame. It checks
+each operand against its instruction, each return against its declared result, and arguments to a
+known callee against its entry. `Any` is accepted only where the instruction does not require a
+specific representation. A narrowing is accepted where the instruction leaves the result `Any`,
+and its declared representation still depends on the compiler. An image is therefore as trusted as the
 compiler that produced it, and `wzi` never runs an image from a source it would not run a native
 executable from. Today every image the VM or the native tier runs is one the toolchain's own
 compiler just wrote, and none is read from a file. On the VM, a hostile image that verifies could

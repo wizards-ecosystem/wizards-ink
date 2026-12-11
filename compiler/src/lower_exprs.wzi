@@ -852,10 +852,6 @@ fn or_else(l: inout Lowering, step: Step) {
             let ty =
                 lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `??`")
             lower.writes(&l, pc, ty)
-            let rep = lower.rep(&l, ty)
-            if rep != AnyRep {
-                l.b.narrow(pc, rep)
-            }
             let end = l.b.label()
             let _ = l.b.jump(end, at)
             l.b.bind(otherwise)

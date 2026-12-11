@@ -39,6 +39,11 @@ impl Compiler<'_> {
         let at = self.at(site);
         let module = self.module();
         let source_mode = self.source_mode(value);
+        let target_rep = self
+            .tables(module)
+            .expr_tys
+            .get(&target)
+            .map(|ty| self.rep_of(ty));
         if let ExprKind::Tuple(targets) = self.ast(module).expr(target).kind.clone() {
             self.after_temp(value, move |this, source| {
                 let targets = this.flatten_tuple_targets(&targets);
@@ -71,10 +76,13 @@ impl Compiler<'_> {
                 this.note_ownership(current, OwnershipClass::Counted);
                 let read_path = if direct { 0 } else { path };
                 this.emit_slot_guards(root, &guards, at);
-                this.emit(
+                let load = this.emit(
                     Op::Load(current, Operand::at(root, read_path, OperandMode::Copy)),
                     at,
                 );
+                if let Some(rep) = target_rep {
+                    this.narrow(load, rep);
+                }
                 this.after_temp(value, move |this, rhs| {
                     let dst = this.temp();
                     let compound = this.compound_op(op, value, dst, current, rhs);

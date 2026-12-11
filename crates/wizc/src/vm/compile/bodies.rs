@@ -523,6 +523,7 @@ impl Compiler<'_> {
                 .map(|body| body.slot_tys.iter().map(|ty| self.scalar_of(ty)).collect())
                 .unwrap_or_default(),
             scalar_hints: Vec::new(),
+            boxed_hints: Vec::new(),
             narrowings: Vec::new(),
             result_ownership: Vec::new(),
             ownership: info

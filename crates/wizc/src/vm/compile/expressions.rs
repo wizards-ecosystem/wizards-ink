@@ -142,10 +142,10 @@ impl Compiler<'_> {
         }
     }
 
-    fn note_expr_block_field(&mut self, pc: usize, expr: ExprId) {
+    fn note_expr_field(&mut self, pc: usize, expr: ExprId) {
         let module = self.module();
         if let Some(ty) = self.tables(module).expr_tys.get(&expr) {
-            self.note_block_field(pc, ty);
+            self.note_field(pc, ty);
         }
     }
 
@@ -160,7 +160,7 @@ impl Compiler<'_> {
                 expr,
                 Box::new(move |this, (root, path)| {
                     let load = this.emit(Op::Load(dst, Operand::at(root, path, mode)), at);
-                    this.note_expr_block_field(load, expr);
+                    this.note_expr_field(load, expr);
                     this.complete_expr(expr, dst, Site::Expr(expr), false);
                 }),
             );
@@ -171,7 +171,7 @@ impl Compiler<'_> {
             let index = this.tables(module).field_resolutions[&expr];
             if !optional {
                 let load = this.emit_field(dst, base_reg, OperandMode::Copy, index, at);
-                this.note_expr_block_field(load, expr);
+                this.note_expr_field(load, expr);
                 this.complete_expr(expr, dst, Site::Expr(expr), false);
                 this.release(mark);
                 return;

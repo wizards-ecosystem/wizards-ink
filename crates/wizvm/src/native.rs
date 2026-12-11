@@ -182,6 +182,10 @@ impl Vm<'_> {
                 Slot::Borrowed(owner) => *owner,
                 _ => continue,
             };
+            if matches!(self.resolved_slot(owner), Slot::BorrowedPlace { .. }) {
+                state.mark_opaque(reg as Reg);
+                continue;
+            }
             let value = if (base..base + registers).contains(&owner) {
                 let owner_reg = (owner - base) as Reg;
                 if state.write_borrowed(reg as Reg, owner_reg) {

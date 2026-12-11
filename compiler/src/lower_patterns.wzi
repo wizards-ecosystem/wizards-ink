@@ -459,7 +459,7 @@ fn part(l: inout Lowering, from: Register, path: List<Proj>, node: NodeId) -> Re
     let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
     let pc = l.b.load(found, wirm.Operand(place, mode: Borrowed), lower.span(l, node))
     if let Some(ty) = lower.type_of(l, node) {
-        lower.writes(&l, pc, ty)
+        lower.lends(&l, pc, ty)
     }
     found
 }
@@ -689,7 +689,11 @@ fn load_binding(
     }
     let into = if cell { l.b.temp() } else { Register(index: slot) }
     let pc = l.b.load(into, wirm.Operand(place, mode), at)
-    lower.writes(&l, pc, ty)
+    if taking == Lent {
+        lower.lends(&l, pc, ty)
+    } else {
+        lower.writes(&l, pc, ty)
+    }
     if cell {
         return Some(lower.store_cell(&l, slot, into, at))
     }

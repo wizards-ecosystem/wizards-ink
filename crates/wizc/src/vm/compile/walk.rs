@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use crate::ast::ExprKind;
 use crate::check::world::CleanupHold;
-use wizir::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use wizir::code::{Access, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Rep};
 use wizir::ids::ExprId;
+use wizir::types::{branch_target, falls_through};
 
 use super::{At, Compiler};
 
@@ -34,6 +35,8 @@ impl<'checked> Compiler<'checked> {
                     let module = self.module();
                     let ty = self.tables(module).expr_tys.get(&expr);
                     let scalar = ty.and_then(|ty| self.scalar_of(ty));
+                    let rep = ty.map(|ty| self.rep_of(ty));
+                    let start = self.frame().code.len();
                     if crate::check::never_yields(self.tables(module), self.ast(module), expr) {
                         let call = matches!(
                             self.ast(module).expr(expr).kind,
@@ -57,6 +60,9 @@ impl<'checked> Compiler<'checked> {
                             leave_context(&mut this.frame_mut().held_results, dst);
                         }
                         this.clear_scalar_hint(dst);
+                        if let Some(rep) = rep {
+                            this.narrow_final_writes(start, dst, rep);
+                        }
                     });
                     self.expr_inner(expr, dst);
                 }
@@ -80,6 +86,50 @@ impl<'checked> Compiler<'checked> {
             }
             this.note_ownership(dst, declared);
         });
+    }
+
+    fn narrow_final_writes(&mut self, start: usize, dst: Reg, rep: Rep) {
+        if rep == Rep::Any {
+            return;
+        }
+        let tables = self.program.tables();
+        let code = &self.frame().code;
+        let mut jumps = HashMap::<usize, Vec<usize>>::new();
+        let mut work = Vec::new();
+        let mut writes = Vec::new();
+        for (pc, &op) in code.iter().enumerate().skip(start) {
+            if let Some(target) = branch_target(op).map(|target| target as usize)
+                && (start..code.len()).contains(&target)
+            {
+                jumps.entry(target).or_default().push(pc);
+            }
+            let effects = op.effects(tables);
+            let writes_dst =
+                op.assigned_reg() == Some(dst) || effects.accesses.contains(&(dst, Access::Write));
+            if writes_dst {
+                writes.push(pc);
+            }
+            if writes_dst || effects.accesses.iter().any(|&(reg, _)| reg == dst) {
+                work.push(pc);
+            }
+        }
+        let mut later_access = vec![false; code.len() - start];
+        while let Some(pc) = work.pop() {
+            let fallthrough = pc
+                .checked_sub(1)
+                .filter(|&previous| previous >= start && falls_through(code[previous]));
+            let incoming = jumps.get(&pc).into_iter().flatten().copied();
+            for predecessor in fallthrough.into_iter().chain(incoming) {
+                if !std::mem::replace(&mut later_access[predecessor - start], true) {
+                    work.push(predecessor);
+                }
+            }
+        }
+        for pc in writes {
+            if !later_access[pc - start] {
+                self.narrow(pc, rep);
+            }
+        }
     }
 
     pub(super) fn defer(&mut self, next: impl FnOnce(&mut Self) + 'checked) {
@@ -135,14 +185,16 @@ impl<'checked> Compiler<'checked> {
         let at = self.at_expr(expr);
         let ty = &self.tables(self.module()).expr_tys[&expr];
         let class = self.ownership_class(self.module(), ty, &self.frame().param_bounds);
+        let rep = self.rep_of(ty);
         self.note_ownership(dst, class);
         self.place_of(
             expr,
             Box::new(move |this, (root, path)| {
-                this.emit(
+                let pc = this.emit(
                     Op::Load(dst, Operand::at(root, path, OperandMode::Borrow)),
                     at,
                 );
+                this.narrow(pc, rep);
                 next(this);
             }),
         );

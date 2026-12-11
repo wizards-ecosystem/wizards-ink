@@ -667,9 +667,9 @@ impl Reader<'_> {
         let cells = self.seq(4, Reader::u32)?;
         let instructions = self.u32()?;
         self.at -= 4;
-        self.cells = self
-            .cells
-            .saturating_add((u64::from(instructions) + 1) * u64::from(registers));
+        self.cells = self.cells.saturating_add(
+            (u64::from(instructions) + 1) * u64::from(registers) + u64::from(instructions),
+        );
         if instructions > MAX_BODY_INSTRUCTIONS || self.cells > MAX_VERIFIER_CELLS {
             return self.fail("a body's instructions are within the format's limits");
         }
@@ -701,6 +701,15 @@ impl Reader<'_> {
         if !framed {
             return self
                 .fail("frames name ascending instructions and the registers that are not void");
+        }
+        self.cells = self.cells.saturating_add(
+            frames
+                .iter()
+                .map(|frame| frame.registers.len() as u64)
+                .sum(),
+        );
+        if self.cells > MAX_VERIFIER_CELLS {
+            return self.fail("a body's frames are within the format's limits");
         }
         let retires_argument = self.bool()?;
         let shadows = self.seq(4, Reader::u32)?;

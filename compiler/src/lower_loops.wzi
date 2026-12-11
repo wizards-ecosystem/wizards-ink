@@ -516,10 +516,6 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
             let element = wirm.Operand(place: whole(source), mode: Copied)
             let pc = l.b.iter_elem(into, element, index, at)
             lower.writes(&l, pc, ty)
-            let rep = lower.rep(&l, ty)
-            if rep != AnyRep {
-                l.b.narrow(pc, rep)
-            }
         } else {
             let _ = l.b.assign(into, wirm.Operand(place: whole(index), mode: Copied), at)
         }

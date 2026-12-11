@@ -926,8 +926,8 @@ pub fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
     entry_arities(program)?;
     closure_maps(program)?;
     instructions(program)?;
-    initialization::verify(program)?;
     let typings = types::verify(program)?;
+    initialization::verify(program)?;
     ownership::verify(program)?;
     for (index, body) in program.bodies.iter().enumerate() {
         BodyVerifier {

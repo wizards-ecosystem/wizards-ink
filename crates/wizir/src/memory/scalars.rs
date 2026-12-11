@@ -59,7 +59,7 @@ fn round(body: &mut Body, context: &Context<'_>) -> bool {
     let tables = context.tables;
     let flows = body_flows(body, tables);
     let (_, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
-    let typing = infer(context, body, |_, _| {}).typing;
+    let typing = infer(context, body).typing;
     let held = held_before(body, &typing, &flows, tables);
     let mut starts = vec![false; body.code.len() + 1];
     for start in verify::block_starts(body) {

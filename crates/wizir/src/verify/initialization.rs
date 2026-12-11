@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::code::{Access, Mode, Operand, Place, Writeback, local_operand, operand};
+use crate::code::{Access, Frame, Mode, Operand, Place, Type, Writeback, local_operand, operand};
 
 use super::borrows::{Provenance, Summary};
 use super::places::{Places, Slots};
@@ -268,13 +268,7 @@ impl State {
 
     fn meet(&mut self, other: &Self) -> bool {
         let mut changed = false;
-        for (ours, theirs) in self
-            .initialized
-            .iter_mut()
-            .zip(&other.initialized)
-            .chain(self.cells.iter_mut().zip(&other.cells))
-            .chain(self.borrowed.iter_mut().zip(&other.borrowed))
-        {
+        for (ours, theirs) in self.cells.iter_mut().zip(&other.cells) {
             let common = *ours & *theirs;
             changed |= common != *ours;
             *ours = common;
@@ -289,6 +283,22 @@ impl State {
         }
         changed |= self.places.meet(&other.places);
         changed
+    }
+
+    /// Where paths meet, what is initialized and what is lent are the frame's: the type pass has
+    /// checked every incoming state is within it ([ADR-0228] item 3).
+    fn arrive(&mut self, body: &Body, frame: &Frame) {
+        self.initialized.fill(0);
+        self.borrowed.fill(0);
+        for shadow in body.shadow_start..body.shadow_end {
+            Self::insert(&mut self.initialized, shadow);
+        }
+        for &(reg, ty) in &frame.registers {
+            Self::insert(&mut self.initialized, reg);
+            if matches!(ty, Type::Lent(_)) && !Self::contains(&self.may_cells, reg) {
+                Self::insert(&mut self.borrowed, reg);
+            }
+        }
     }
 
     fn step(
@@ -699,12 +709,19 @@ fn verify_body(
     incoming[0] = Some(State::entry(body));
     let mut queued = vec![false; blocks];
     queued[0] = true;
+    let mut framed = vec![None; body.code.len()];
+    for frame in &body.frames {
+        framed[frame.pc as usize] = Some(frame);
+    }
     let mut pending = VecDeque::from([0]);
     while let Some(block) = pending.pop_front() {
         queued[block] = false;
         let mut state = incoming[block]
             .clone()
             .expect("a queued block is reachable");
+        if let Some(frame) = framed[starts[block]] {
+            state.arrive(body, frame);
+        }
         let end = starts[block + 1];
         for pc in starts[block]..end {
             let site = site.at(pc);

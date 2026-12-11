@@ -741,10 +741,27 @@ pub fn builtin_id(l: inout Lowering, index: Int) -> wirm.BuiltinId {
     wirm.builtin(&l.program, l.world.builtins[index].identity)
 }
 
-/// Records that instruction `pc` writes a value of `ty`, by the ownership class it has here.
+/// Records that instruction `pc` writes a value of `ty`, by the ownership class it has here, and
+/// the representation it has for the frame pass to narrow an `Any` to (ADR-0228 item 9).
 pub fn writes(l: inout Lowering, pc: Int, ty: TypeId) {
     let found = class(&l, ty)
     l.b.set_class(pc, found)
+    let rep = rep(&l, ty)
+    if rep != AnyRep {
+        l.b.narrow(pc, rep)
+    }
+}
+
+/// Records that instruction `pc` lends a value of `ty`; the engines keep a lent value boxed, so
+/// only a boxed representation narrows it.
+pub fn lends(l: inout Lowering, pc: Int, ty: TypeId) {
+    let found = class(&l, ty)
+    l.b.set_class(pc, found)
+    let rep = rep(&l, ty)
+    match rep {
+        AnyRep | IntRep | FloatRep | FixedRep(_) | RawRep(_) | BoolRep | UnitRep => {}
+        _ => l.b.narrow(pc, rep)
+    }
 }
 
 /// A type of the body under the instance's substitution.

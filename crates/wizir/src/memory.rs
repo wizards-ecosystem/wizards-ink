@@ -192,13 +192,13 @@ struct RetainedRegisters<'body> {
 impl RetainedRegisters<'_> {
     /// The register a dead copy may move out of instead: one nothing reads again, not even a plan.
     fn dead_copy(&self, source: Operand, live: &[bool]) -> Option<Reg> {
-        let local_operand!(src, path, OperandMode::Copy) = source else {
+        let local_operand!(src, _, OperandMode::Copy) = source else {
             return None;
         };
         (!live[src as usize]
             && shadow_in(self.shadows, src).is_none()
             && src >= self.params
-            && (path == 0 || self.borrowed_values[src as usize].is_empty())
+            && self.borrowed_values[src as usize].is_empty()
             && !self.cells.contains(&src)
             && !self.cleanup_slots.contains(&src)
             && !self.borrowed_roots.contains(&src))

@@ -2,7 +2,7 @@ use crate::ast::{self, ExprKind};
 use crate::check::CallTarget;
 use crate::check::types::Ty;
 use crate::check::world::CleanupHold;
-use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+use wizir::code::{Callee, Mode as OperandMode, Op, Operand, OwnershipClass, Reg, Rep};
 use wizir::ids::FnId;
 use wizir::ids::{ExprId, PatId, Site};
 
@@ -249,14 +249,21 @@ impl Compiler<'_> {
         let at = self.at(site);
         let inclusive = self.temp();
         self.after_expr(iterable, collection, move |this| {
-            for bound in [index, limit, inclusive] {
-                this.note_ownership(bound, OwnershipClass::Counted);
-            }
-            this.emit_field(index, collection, OperandMode::Copy, 0, at);
-            this.emit_field(limit, collection, OperandMode::Copy, 1, at);
-            this.emit_field(inclusive, collection, OperandMode::Copy, 2, at);
+            this.read_range(collection, [index, limit, inclusive], at);
             this.enter_for_body(for_loop, LoopLimit::Dynamic(inclusive), Vec::new());
         });
+    }
+
+    fn read_range(&mut self, range: Reg, fields: [Reg; 3], at: At) {
+        for (field, (dst, rep)) in fields
+            .into_iter()
+            .zip([Rep::Int, Rep::Int, Rep::Bool])
+            .enumerate()
+        {
+            self.note_ownership(dst, OwnershipClass::None);
+            let pc = self.emit_field(dst, range, OperandMode::Copy, field as u32, at);
+            self.narrow(pc, rep);
+        }
     }
 
     fn literal_reversed_range(&self, iterable: ExprId) -> Option<ExprId> {
@@ -354,14 +361,10 @@ impl Compiler<'_> {
         self.after_expr(iterable, collection, move |this| {
             let module = this.module();
             this.note_ownership(window, OwnershipClass::Counted);
-            for bound in [index, limit, end] {
-                this.declare_value(bound, module, &Ty::Int);
-            }
-            this.declare_value(inclusive, module, &Ty::Bool);
-            this.emit_field(window, collection, OperandMode::Copy, 0, at);
-            this.emit_field(limit, window, OperandMode::Copy, 0, at);
-            this.emit_field(end, window, OperandMode::Copy, 1, at);
-            this.emit_field(inclusive, window, OperandMode::Copy, 2, at);
+            this.declare_value(index, module, &Ty::Int);
+            let pc = this.emit_field(window, collection, OperandMode::Copy, 0, at);
+            this.narrow(pc, Rep::Struct(this.checked.world.range));
+            this.read_range(window, [limit, end, inclusive], at);
             this.enter_descent(for_loop, end, inclusive);
         });
     }

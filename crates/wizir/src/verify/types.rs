@@ -1,11 +1,15 @@
-use crate::code::{Need, Op, OwnershipClass, Rep, Type, Typing};
-use crate::types::{Context, infer};
+use crate::code::{
+    Access, BodyId, Callee, Frame, Mode, Need, Op, OwnershipClass, ParamMode, Rep, Root, Type,
+    Typing,
+};
+use crate::ids::{Close, MainAbi, StructId};
+use crate::types::{Context, Event, falls_through, walk};
 
 use super::{Body, CodeLocation, InvalidBytecode, Program};
 
-/// Each body's register types from its entry and narrowings, which its frames must state, checked
-/// against every operand whose representation they fix.
+/// Each body's frames checked in one pass, every operand against its types ([ADR-0228] item 3).
 pub(super) fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
+    entries(program)?;
     let context = program.context();
     program
         .bodies
@@ -15,24 +19,81 @@ pub(super) fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> 
         .collect()
 }
 
+/// A parameter is lent exactly when it is `read`, a persistent local is owned, and the bodies the
+/// host enters take what it passes.
+fn entries(program: &Program) -> Result<(), InvalidBytecode> {
+    for (id, body) in program.bodies.iter().enumerate() {
+        CodeLocation::in_body(id).require(
+            body.entry.iter().enumerate().all(|(slot, ty)| {
+                let lent = body
+                    .params
+                    .get(slot)
+                    .is_some_and(|param| param.mode == ParamMode::Read);
+                matches!((ty, lent), (Type::Owned(_), false) | (Type::Lent(_), true))
+            }),
+            "an entry lends exactly the read parameters",
+        )?;
+    }
+    if let Some(main) = program.main
+        && main.abi == MainAbi::RootCaps
+    {
+        takes(
+            program,
+            program.fns.get(main.function.0 as usize).copied(),
+            program.world.caps,
+            "the entry takes the root capabilities",
+        )?;
+    }
+    for (id, info) in program.world.structs.iter().enumerate() {
+        if let Some(Close::Fn(close)) = info.close {
+            takes(
+                program,
+                program.fns.get(close.0 as usize).copied(),
+                StructId(id as u32),
+                "a resource's close takes the resource",
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn takes(
+    program: &Program,
+    body: Option<BodyId>,
+    id: StructId,
+    invariant: &'static str,
+) -> Result<(), InvalidBytecode> {
+    let site = CodeLocation::default();
+    let body = site.present(
+        body.and_then(|body| program.bodies.get(body.0 as usize)),
+        invariant,
+    )?;
+    site.require(
+        body.entry
+            .first()
+            .is_some_and(|&ty| Type::Owned(Rep::of_struct(id)).le(ty)),
+        invariant,
+    )
+}
+
 fn body_types(
     program: &Program,
     context: &Context<'_>,
     body: &Body,
     site: CodeLocation,
 ) -> Result<Typing, InvalidBytecode> {
-    let mut failure = Ok(());
-    let inferred = infer(context, body, |pc, state| {
-        if failure.is_ok() {
-            failure = operands(program, body, state, site.at(pc), pc);
-        }
-    });
-    failure?;
-    site.require(
-        body.frames == inferred.frames,
-        "a frame states the register types where control arrives",
-    )?;
-    for (pc, (narrowing, &narrows)) in body.narrowings.iter().zip(&inferred.narrows).enumerate() {
+    let walked = walk(context, body, &body.frames, |event| match event {
+        Event::Before(pc, state) => operands(program, body, state, site.at(pc), pc),
+        Event::Arrives(state, frame) => site.at(frame.pc as usize).require(
+            within(state, frame),
+            "the types that fall into a frame are within it",
+        ),
+        Event::Branches(pc, state, frame) => site.at(pc).require(
+            frame.is_some_and(|frame| within(state, frame)),
+            "a branch reaches a frame its types are within",
+        ),
+    })?;
+    for (pc, (narrowing, &narrows)) in body.narrowings.iter().zip(&walked.narrows).enumerate() {
         site.at(pc).require(
             narrowing.is_none() || narrows,
             "a narrowing narrows a result its operands leave Any",
@@ -44,11 +105,18 @@ fn body_types(
             class == OwnershipClass::None
                 || (op.assigned_reg().is_some()
                     && !matches!(op, Op::Store(..))
-                    && inferred.typing.result_kind(pc).is_none()),
+                    && walked.typing.result_kind(pc).is_none()),
             "non-results and scalar results have no ownership",
         )?;
     }
-    Ok(inferred.typing)
+    Ok(walked.typing)
+}
+
+fn within(state: &[Type], frame: &Frame) -> bool {
+    frame
+        .registers
+        .iter()
+        .all(|&(reg, ty)| state.get(reg as usize).is_some_and(|&held| held.le(ty)))
 }
 
 fn operands(
@@ -58,53 +126,103 @@ fn operands(
     site: CodeLocation,
     pc: usize,
 ) -> Result<(), InvalidBytecode> {
-    let held = |reg: u32| {
-        state
-            .get(reg as usize)
-            .and_then(|ty| ty.rep())
-            .filter(|&rep| rep != Rep::Any)
-    };
+    let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
     let op = body.code[pc];
+    site.require(
+        !falls_through(op) || pc + 1 < body.code.len(),
+        "the last instruction of a body does not fall through",
+    )?;
+    let window = match op {
+        Op::Call(_, _, start, count, _) => start..start + count,
+        _ => 0..0,
+    };
     for (reg, access) in op.effects(program.tables()).accesses {
-        if let Some(rep) = held(reg) {
-            site.require(
-                satisfies(rep, access.need()),
-                "a typed operation reads its pointwise representation",
-            )?;
+        let ty = held(reg);
+        match access {
+            Access::Drop | Access::Write | Access::Clobber => {}
+            Access::Take(_) if window.contains(&reg) => {}
+            Access::Take(need) if !transfers(op) => site.require(
+                matches!(ty, Type::Owned(rep) if satisfies(rep, need)),
+                "a consumed operand is owned and has its representation",
+            )?,
+            Access::Read(need) | Access::Take(need) | Access::Update(need) => site.require(
+                ty.rep().is_some_and(|rep| satisfies(rep, need)),
+                "an operand holds its representation",
+            )?,
+            Access::Inspect => {
+                site.require(ty != Type::Void, "an inspected operand holds a value")?;
+            }
         }
     }
     match op {
-        Op::Return(src) => {
-            if let Some(rep) = held(src) {
-                site.require(
-                    rep.le(body.result),
-                    "a return delivers its body's result representation",
-                )?;
-            }
-        }
+        Op::Return(src) => site.require(
+            held(src).rep().is_some_and(|rep| rep.le(body.result)),
+            "a return delivers its body's result representation",
+        ),
+        Op::Spawn(_, closure) | Op::Supervise(_, closure, _) => site.require(
+            held(closure) == Type::Owned(Rep::Closure),
+            "a task runs an owned closure",
+        ),
         Op::Call(_, callee, start, count, writebacks) => {
-            let Some(target) = program
-                .function(callee)
-                .and_then(|function| program.fns.get(function.0 as usize))
-                .and_then(|&target| program.bodies.get(target.0 as usize))
-            else {
-                return Ok(());
-            };
-            let seated = &program.writebacks[writebacks as usize];
-            for slot in 0..count {
-                if seated.iter().any(|writeback| writeback.param == slot) {
-                    continue;
-                }
-                let expected = target.entry.get(slot as usize).and_then(|ty| ty.rep());
-                if let (Some(rep), Some(expected)) = (held(start + slot), expected) {
-                    site.require(
-                        rep.le(expected),
-                        "a call's argument has its parameter's representation",
-                    )?;
-                }
-            }
+            call(program, state, site, callee, start, count, writebacks)
         }
-        _ => {}
+        _ => Ok(()),
+    }
+}
+
+/// A whole local moved into a register keeps its type, a lent one included.
+fn transfers(op: Op) -> bool {
+    match op {
+        Op::Assign(_, source) | Op::Load(_, source) | Op::Store(_, source) => {
+            source.has_empty_path()
+                && source.mode == Mode::Move
+                && matches!(source.place.root, Root::Local(_))
+        }
+        _ => false,
+    }
+}
+
+/// A known callee's parameters take its arguments' representations; a lent argument stays lent in the
+/// callee's slot whatever the parameter. A value, bound or builtin callee's arguments are checked at its
+/// entry.
+fn call(
+    program: &Program,
+    state: &[Type],
+    site: CodeLocation,
+    callee: Callee,
+    start: u32,
+    count: u32,
+    writebacks: u32,
+) -> Result<(), InvalidBytecode> {
+    let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
+    let seated = &program.writebacks[writebacks as usize];
+    let target = program
+        .function(callee)
+        .and_then(|function| program.fns.get(function.0 as usize))
+        .and_then(|&target| program.bodies.get(target.0 as usize));
+    for slot in 0..count {
+        if seated.iter().any(|writeback| writeback.param == slot) {
+            continue;
+        }
+        let argument = held(start + slot);
+        let taken = match (target, callee) {
+            (Some(target), _) => target
+                .entry
+                .get(slot as usize)
+                .and_then(|param| param.rep())
+                .is_some_and(|expected| argument.rep().is_some_and(|rep| rep.le(expected))),
+            (None, Callee::Struct(_) | Callee::Variant(..)) => {
+                matches!(argument, Type::Owned(_))
+            }
+            (None, _) => argument != Type::Void,
+        };
+        site.require(taken, "a call's argument has its parameter's type")?;
+    }
+    if let Callee::Value(reg) = callee {
+        site.require(
+            held(reg).rep().is_some_and(|rep| rep.le(Rep::Callable)),
+            "a value call's callee is callable",
+        )?;
     }
     Ok(())
 }
@@ -116,6 +234,6 @@ fn satisfies(rep: Rep, need: Need) -> bool {
         Need::Float => rep == Rep::Float,
         Need::Bool => rep == Rep::Bool,
         Need::Number(kind) => rep == Rep::of_number(kind),
-        Need::Boxed => rep.scalar().is_none(),
+        Need::Boxed => rep != Rep::Any && rep.scalar().is_none(),
     }
 }

@@ -289,7 +289,10 @@ impl<'checked> Compiler<'checked> {
             Mode::Bind if self.frame_tables().linear_pat(pat) => OperandMode::Move,
             Mode::Bind => OperandMode::Copy,
         };
-        self.emit_field(part, value, operand_mode, index, at);
+        let pc = self.emit_field(part, value, operand_mode, index, at);
+        if let Some(ty) = ty {
+            self.note_field(pc, ty);
+        }
         walk.pending.push(Step::Visit(pat, part));
     }
 

@@ -20,7 +20,8 @@ pub const FIRST_LEVEL: &str = "";
 pub const MAX_IMAGE_BYTES: usize = 256 << 20;
 pub const MAX_BODY_REGISTERS: u32 = 1 << 20;
 pub const MAX_BODY_INSTRUCTIONS: u32 = 1 << 20;
-/// Registers times instructions plus one, summed over bodies: what the dataflow verifier's state grows with.
+/// Summed over bodies: registers times instructions for the dataflow passes, and the registers,
+/// instructions and frame entries the type pass reads once each.
 pub const MAX_VERIFIER_CELLS: u64 = 1 << 30;
 pub const MAX_FOREIGN_TYPE_DEPTH: u32 = 512;
 

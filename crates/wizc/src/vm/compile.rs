@@ -75,6 +75,8 @@ struct FrameBuilder {
         reason = "outer: whether a hint is set; inner: the scalar it names, or none"
     )]
     scalar_hints: Vec<Option<Option<ScalarType>>>,
+    /// The boxed representation a declared register's next write narrows to.
+    boxed_hints: Vec<Option<Rep>>,
     narrowings: Vec<Option<Rep>>,
     result_ownership: Vec<OwnershipClass>,
     /// The class each register's writes declare; a temporary has none until its producer notes one.
