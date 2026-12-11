@@ -1241,9 +1241,9 @@ reported with stage 0's load errors and package diagnostics.
 After the outline, `declare` registers items and resolves signatures to interned types, `resolve` binds
 imports, `traits` and `entail` check derived traits and conformances, and `bodies` types every body by
 bidirectional inference with `exhaust` checking matches. Once a call's type arguments resolve, the
-body pass checks its interface bounds, including the bounds of any conditional conformance it
-uses. The loader answers `not-yet` for a registry package, a member at another level and a trusted
-build step.
+body pass checks its declared trait and interface bounds, including the bounds of any conditional
+conformance it uses. The loader answers `not-yet` for a registry package, a member at another level
+and a trusted build step.
 
 The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once the plans are
 in place, it can turn last-use copies into moves. The liveness analysis counts reads by unwind

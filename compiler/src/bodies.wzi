@@ -744,6 +744,7 @@ fn settled_call(
     for ty in pending.type_args {
         type_args.push(infer.resolved_in(c.infer, &c.world.types, &memo, ty))
     }
+    require_call_traits(&c, site, pending.callee, type_args)
     var inouts = List<typed.Inout>()
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
     for (param, written) in pending.inouts {
@@ -794,6 +795,121 @@ fn settled_call(
         type_args,
         evidence,
     )
+}
+
+fn require_call_traits(
+    c: inout Checker,
+    site: NodeId,
+    target: typed.Callee,
+    type_args: List<TypeId>,
+) {
+    if type_args.len() == 0 {
+        return
+    }
+    let (name, generics, can_widen) = match target {
+        CallsFunction(id) => {
+            let function = c.world.fns[id]
+            (
+                function.name,
+                function.generics,
+                function.module >= c.world.hosts
+                    && !c.world.modules[function.module].standard,
+            )
+        }
+        CallsBuiltin(id) => {
+            let builtin = c.world.builtins[id]
+            (builtin.name, builtin.generics, false)
+        }
+        Constructs(id) | Updates(id) => {
+            let def = c.world.defs[id]
+            (def.name, def.generics, false)
+        }
+        CallsVariant(id, variant) => {
+            let def = c.world.defs[id]
+            (def.variants[variant].name, def.generics, false)
+        }
+        _ => return
+    }
+    for at in 0..type_args.len() {
+        let ty = type_args[at]
+        let bounds = generics.bounds.get(at) ?? 0
+        let other = bounds & (world.show | world.eq | world.ord | world.hash)
+        for wanted in world.traits_of(bounds) {
+            if wanted == world.Trait.Copy && other != 0 {
+                continue
+            }
+            let table = traits.table(c.known.traits, wanted, c.module)
+            if traits.holds(c.world, table, ty, c.bounds) {
+                continue
+            }
+            let culprit = traits.blame(&c.world, table, ty, c.bounds)
+            let shown = c.world.display(c.generics, ty)
+            let blamed = c.world.display(c.generics, culprit)
+            if wanted == world.Trait.Copy {
+                let param = if can_widen { generics.names.get(at) } else { None }
+                require_copyable(
+                    &c,
+                    site,
+                    name,
+                    shown,
+                    blamed,
+                    c.world.types.kind(culprit),
+                    param,
+                )
+            } else {
+                let bound = world.trait_name(wanted)
+                let article = if wanted == world.Trait.Eq || wanted == world.Trait.Ord {
+                    "an"
+                } else {
+                    "a"
+                }
+                let detail = match c.world.types.kind(culprit) {
+                    Generic(_) =>
+                        "`{blamed}` is a type parameter without {article} `{bound}` bound"
+                    Scalar("Float") if wanted == world.Trait.Hash =>
+                        "`Float` is deliberately not hashable"
+                    Callable(_, _, _) => "`{blamed}` is a function"
+                    _ => "`{blamed}` does not"
+                }
+                error_at(
+                    &c,
+                    "missing-bound",
+                    site,
+                    "`{shown}` must {world.trait_requirement(wanted)} here: `{name}` needs it, but {detail}",
+                )
+            }
+        }
+    }
+}
+
+fn require_copyable(
+    c: inout Checker,
+    site: NodeId,
+    name: String,
+    shown: String,
+    blamed: String,
+    culprit: Type,
+    param: String?,
+) {
+    let detail = match culprit {
+        Generic(_) if shown == blamed => "`{blamed}` is marked `resource`"
+        Generic(_) => "`{shown}` holds `{blamed}`, which is marked `resource`"
+        _ if shown == blamed => "`{blamed}` is a resource"
+        _ => "`{shown}` holds the resource `{blamed}`"
+    }
+    let help = match param {
+        Some(parameter) =>
+            "if `{name}` uses each value exactly once, its author can write `<resource {parameter}>`"
+        None =>
+            "`{name}` comes with the language and takes only copyable values: consume the resources with a `for` loop, `pop` or `remove`"
+    }
+    let diagnostic = report.error(
+        "copyable-type-argument",
+        view.start(c.s, site),
+        view.end(c.s, site),
+        "`{name}` takes copyable values, and {detail}",
+    )
+    c.diagnostics.push(report.with_fix(diagnostic, report.suggest(help, [])))
 }
 
 fn missing_interface(

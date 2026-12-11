@@ -177,6 +177,7 @@ pub struct Effect {
 /// the modules its imports bind, and the aliases of imports that failed, which stay quiet.
 pub struct Scope {
     name: String
+    standard: Bool
     types: Map<String, Int>
     interfaces: Map<String, Int>
     imports: Map<String, Int>
@@ -314,6 +315,17 @@ pub fn trait_name(wanted: Trait) -> String {
         Hash => "Hash"
         Transfer => "Transfer"
         Copy => "Copy"
+    }
+}
+
+pub fn trait_requirement(wanted: Trait) -> String {
+    match wanted {
+        Show => "have a text form"
+        Eq => "be compared with `==`"
+        Ord => "be ordered"
+        Hash => "be a map key"
+        Transfer => "cross between tasks"
+        Copy => "be copied"
     }
 }
 
@@ -465,6 +477,7 @@ fn is_built_in(found: BuiltinTypes, name: String) -> Bool {
 pub fn scope_named(name: String) -> Scope {
     Scope(
         name,
+        standard: false,
         types: Map<String, Int>(),
         interfaces: Map<String, Int>(),
         imports: Map<String, Int>(),

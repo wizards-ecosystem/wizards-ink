@@ -573,7 +573,7 @@ fn a_sample_of_inputs_types_its_bodies_alike_in_wizzy_and_stage_0() {
 }
 
 #[test]
-fn the_wizzy_compiler_checks_the_bounds_of_a_calls_conformance() {
+fn the_wizzy_compiler_checks_generic_call_bounds() {
     let source = r#"
 interface Measure {
     fn measure(value: Self) -> Int
@@ -593,6 +593,14 @@ fn amount<T: Measure>(value: T) -> Int {
     value.measure()
 }
 
+fn copyable<T>(value: T) -> T {
+    value
+}
+
+fn forward<resource T>(value: T) -> T {
+    copyable(value)
+}
+
 fn main() uses io {
     print("{amount(Bundle(item: 4))}")
 }
@@ -603,6 +611,11 @@ fn main() uses io {
         dump.lines()
             .any(|line| line.starts_with("diagnostic error missing-bound ")
                 && line.contains("`Bundle<Int>`")),
+        "{dump}"
+    );
+    assert!(
+        dump.lines()
+            .any(|line| line.starts_with("diagnostic error copyable-type-argument ")),
         "{dump}"
     );
 }

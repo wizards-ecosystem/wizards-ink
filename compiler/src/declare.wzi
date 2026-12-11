@@ -233,6 +233,7 @@ fn register(d: inout Declarer) {
     let declared = found.outline.declared
     let module = module_of(d, d.at)
     var names = world.scope_named(found.name)
+    names.standard = found.key.package == "std"
     var rows = Rows(
         defs: Map<Int, Int>(),
         fns: Map<Int, Int>(),
@@ -2042,21 +2043,9 @@ fn validate(d: inout Declarer, solved: traits.Solved, check: Check) {
                 "missing-bound",
                 check.start,
                 check.end,
-                "`{shown}` must {requirement(wanted)} here: `{owner}` needs it, but it does not",
+                "`{shown}` must {world.trait_requirement(wanted)} here: `{owner}` needs it, but it does not",
             )
         }
-    }
-}
-
-/// What a type with the trait can do, as the clause after "must".
-fn requirement(wanted: Trait) -> String {
-    match wanted {
-        Show => "have a text form"
-        Trait.Eq => "be compared with `==`"
-        Ord => "be ordered"
-        Hash => "be a map key"
-        Transfer => "cross between tasks"
-        Copy => "be copied"
     }
 }
 
