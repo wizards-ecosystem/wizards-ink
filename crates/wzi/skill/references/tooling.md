@@ -26,6 +26,10 @@ wzi query expectedType --file main.wzi --line 2 --column 5
 {"expected_type":"Int"}
 ```
 
+For ranked candidates without the full scope, run
+`wzi query fits --brief --file main.wzi --line 2 --column 5`. To find every gap in
+the project, run `wzi query holes --brief`.
+
 Replace the hole with `words.` and ask `wzi query members --file main.wzi --line 2 --column 11`.
 One answer is `len`. Complete the call as `words.len()` and run
 `wzi check --deny-warnings main.wzi` to see `main.wzi: ok`. Run `wzi test main.wzi` to

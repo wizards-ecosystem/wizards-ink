@@ -2,8 +2,9 @@ use std::process::ExitCode;
 
 use clap::builder::{PossibleValue, PossibleValuesParser};
 use serde_json::{Value, json};
+use wizc::api::{Fit, HoleAt, Location};
 use wizc::compiler_control::CompilerRequest;
-use wizc::service::{OPEN, QUERIES, Query, QueryError, Service, request_error};
+use wizc::service::{OPEN, QUERIES, Query, QueryAnswer, QueryError, Service, request_error};
 
 use crate::compiler::{CompilerArgs, Output};
 use crate::{Failure, Format, console, fail_request};
@@ -28,6 +29,9 @@ pub(super) struct Args {
     /// Compiler question to ask
     #[arg(value_parser = questions())]
     question: String,
+    /// For fits and holes, omit the full catalogue of names in scope
+    #[arg(long)]
+    brief: bool,
     /// Source path relative to the working directory, or an absolute path
     #[arg(long, value_name = "PATH")]
     file: Option<String>,
@@ -73,7 +77,15 @@ impl Args {
         let request = CompilerRequest::new(profile);
         match service.call_prepared_with_request(&request, question.name, &params, &[], |answer| {
             let mut output = Output::new(&request)?;
-            output.stdout().push_json(answer)?;
+            match (self.brief, answer) {
+                (true, QueryAnswer::Fits(hole)) => {
+                    output.stdout().push_json(&hole.as_ref().map(Brief::from))?;
+                }
+                (true, QueryAnswer::Holes(holes)) => {
+                    output.stdout().push_json(&BriefHoles(holes))?;
+                }
+                _ => output.stdout().push_json(answer)?,
+            }
             output.stdout().push_str("\n")?;
             Ok(output.finish()?)
         }) {
@@ -87,6 +99,12 @@ impl Args {
         request: &CompilerRequest,
         question: &Query,
     ) -> Result<(Value, Value), QueryError> {
+        if self.brief && !matches!(question.name, "fits" | "holes") {
+            return Err(request_error(
+                request,
+                format_args!("`--brief` applies to `fits` and `holes`"),
+            ));
+        }
         let position = self.line.zip(self.column).zip(self.file.as_deref());
         let params = match (question.params.is_empty(), position) {
             (false, Some(((line, column), file))) => {
@@ -118,6 +136,33 @@ impl Args {
             (None, None) => json!({ "root": "." }),
         };
         Ok((target, params))
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Brief<'answer> {
+    at: &'answer Location,
+    expected: &'answer str,
+    allowed_effects: &'answer [String],
+    fits: &'answer [Fit],
+}
+
+impl<'answer> From<&'answer HoleAt> for Brief<'answer> {
+    fn from(hole: &'answer HoleAt) -> Self {
+        Self {
+            at: &hole.at,
+            expected: &hole.expected,
+            allowed_effects: &hole.allowed_effects,
+            fits: &hole.fits,
+        }
+    }
+}
+
+struct BriefHoles<'answer>(&'answer [HoleAt]);
+
+impl serde::Serialize for BriefHoles<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(Brief::from))
     }
 }
 

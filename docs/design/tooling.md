@@ -605,6 +605,9 @@ stay on the ordinary test path.
 | `wzi lsp` | The Language Server Protocol, over the same queries. |
 | `wzi mcp` | The Model Context Protocol, over the same queries. Confined to `--root` (the current directory by default): its client is a model, and a model reading a repository can be steered by what it reads, so a path outside the root is refused rather than opened. |
 | `wzi skill` | `install` writes the embedded skill to `.claude/skills/wizzy-language/` (`--claude`), `.agents/skills/wizzy-language/` (`--codex`), or `--to DIR`. With no flags it infers which agents to install for from `.claude`, `.agents` or `.codex`. It prints every path it writes and refuses differing files without `--force`. `show [FILE]` prints an embedded file and defaults to `SKILL.md`. `wzi mcp` serves the same files under `wizzy://skill/`. |
+| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items and the program's diagnostics as data. |
+| `wzi repl` | Interactive session on the VM. Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
+| `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). |
 
 `wzi query holes` opens the working directory as a project. `--file PATH` alone opens an
 entry file and its imports, and `--root DIR` opens a whole project. For a position query
@@ -613,9 +616,8 @@ with `--root`, pass `--file` relative to the working directory or as an absolute
 Unicode scalar values for columns. Positions in its JSON answers remain zero-based.
 Queries use saved source and cached packages. Use `wzi serve` or `wzi mcp` to reuse an
 open program or query unsaved source via `edit`.
-| `wzi doc` | Render the `///` docs of a program's `pub` items to one self-contained HTML page; `--private` for the rest too, `--json` for the same items and the program's diagnostics as data. |
-| `wzi repl` | Interactive session on the VM. Takes `--allow` and `--deny-all`, applied to every entry before it runs. A name written again takes the name over, and what held it keeps its value under a fresh one, which is the session's one rule of its own, and the reason `:source` stays a file that does what the session did. |
-| `wzi merge` | The semantic merge driver for `uses` clauses (rule 4 below). |
+For `fits` and `holes`, `--brief` omits `in_scope` while preserving each location,
+expected type, allowed effects and ranked candidates.
 
 MCP source reads are relative to one retained root directory. Relative symbolic links may
 name another location inside that root; absolute links and links that escape it are refused

@@ -52,12 +52,12 @@ Check the example and query the hole from the Wizzy repository root.
 ```sh
 wzi check --deny-warnings examples/site/diagnostics/typed_hole.wzi
 wzi query expectedType --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21
-wzi query fits --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21
+wzi query fits --brief --file examples/site/diagnostics/typed_hole.wzi --line 6 --column 21
 ```
 
 The check exits 1 and prints ``warning[hole]: `???` here is Int``. The expected type query
 prints `{"expected_type":"Int"}`. The first candidate in `fits` is `default_port(_)`,
-where `_` is a placeholder for the argument.
+where `_` is a placeholder for the argument. Omit `--brief` to see every name in scope.
 
 Save a copy as `typed_hole.wzi` and replace `???` with `default_port(false)`. From the
 directory with the copy, check it and run it with the console grant.

@@ -9,7 +9,7 @@ const documentSelector = [
 ];
 const explain = promisify(execFile);
 const serverSetting = "wizzy.server.path";
-let server: { client: LanguageClient; command: string } | undefined;
+let server: { client: LanguageClient; command: string; cwd: string } | undefined;
 let transition = Promise.resolve();
 let output: vscode.LogOutputChannel;
 let status: vscode.LanguageStatusItem;
@@ -49,41 +49,52 @@ export function deactivate(): Promise<void> {
 
 function changeServer(action: "start" | "restart" | "stop"): Promise<void> {
   transition = transition.then(async () => {
-    if (action !== "start" && server) {
-      const { client } = server;
-      server = undefined;
+    if (action !== "start") await stopServer();
+    if (action !== "stop" && !server && vscode.workspace.isTrusted) {
       try {
-        await client.dispose();
+        await startServer();
       } catch (error) {
-        output.warn("Could not stop the Wizzy language server.", error);
+        await stopServer();
+        output.error("Could not start the Wizzy language server.", error);
+        showState(State.Stopped);
       }
     }
-    if (action !== "stop" && !server && vscode.workspace.isTrusted)
-      await startServer();
   });
   return transition;
 }
 
+async function stopServer(): Promise<void> {
+  const stopping = server;
+  server = undefined;
+  if (!stopping) return;
+  try {
+    await stopping.client.dispose();
+  } catch (error) {
+    output.warn("Could not stop the Wizzy language server.", error);
+  }
+}
+
 async function startServer(): Promise<void> {
-  const command =
-    vscode.workspace.getConfiguration().get<string>(serverSetting, "").trim() ||
-    "wzi";
+  const configured = vscode.workspace
+    .getConfiguration()
+    .get<unknown>(serverSetting, "");
+  if (typeof configured !== "string")
+    throw new TypeError(`${serverSetting} must be a string.`);
+  const command = configured.trim() || "wzi";
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+  const cwd = folder?.scheme === "file" ? folder.fsPath : process.cwd();
   const client = new LanguageClient(
     "wizzy",
     "Wizzy",
-    { command, args: ["lsp"] },
+    { command, args: ["lsp"], options: { cwd } },
     { documentSelector, outputChannel: output },
   );
-  server = { client, command };
+  server = { client, command, cwd };
   output.info(`Starting the language server with ${command}`);
   client.onDidChangeState(({ newState }) => {
     if (server?.client === client) showState(newState);
   });
-  try {
-    await client.start();
-  } catch {
-    showState(State.Stopped);
-  }
+  await client.start();
 }
 
 function showState(state: State): void {
@@ -119,7 +130,7 @@ async function explainDiagnostic(): Promise<void> {
   )
     return;
 
-  const { client, command } = server;
+  const { client, command, cwd } = server;
   const diagnostics = client.diagnostics?.get(editor.document.uri) ?? [];
   const codes = [
     ...new Set(
@@ -143,6 +154,7 @@ async function explainDiagnostic(): Promise<void> {
 
   try {
     const { stdout } = await explain(command, ["explain", code], {
+      cwd,
       timeout: 10_000,
     });
     output.appendLine(stdout.trimEnd());

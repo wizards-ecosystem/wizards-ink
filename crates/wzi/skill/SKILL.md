@@ -44,7 +44,8 @@ After editing a project, run `wzi fmt`, `wzi check --deny-warnings`, and `wzi te
 For a loose file, pass its path to each command. Use `wzi explain <code>` for a diagnostic
 and `wzi query --help` for compiler questions. Put the cursor after a dot for `members`,
 or on `???` for `expectedType`, `fits` and `contextFor`. CLI coordinates come from the
-one-based location in the human diagnostic.
+one-based location in the human diagnostic. Use `--brief` with `fits` or `holes` to skip
+the full list of names in scope.
 
 Read only the relevant section of [Writing Wizzy](references/language.md) for syntax and
 the standard library. [Tooling](references/tooling.md) shows a repair and the serve/MCP

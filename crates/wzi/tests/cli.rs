@@ -49,6 +49,57 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
 }
 
 #[test]
+fn a_query_uses_diagnostic_positions_and_keeps_ranked_fits_in_brief_answers() {
+    let root = project("query");
+    write_main(&root, "fn main() {\n    let _: Int = ???\n}\n");
+    let ask = |question, column, flags: &[&str]| {
+        let mut args = vec![
+            "query",
+            question,
+            "--file",
+            "src/main.wzi",
+            "--line",
+            "2",
+            "--column",
+            column,
+        ];
+        args.extend_from_slice(flags);
+        let output = wzi(&root, &args);
+        assert!(output.status.success(), "{}", text(&output));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).expect("one answer")
+    };
+    assert_eq!(ask("expectedType", "18", &[])["expected_type"], "Int");
+    let mut full = ask("fits", "18", &[]);
+    assert!(full.as_object_mut().unwrap().remove("in_scope").is_some());
+    assert_eq!(ask("fits", "18", &["--brief"]), full);
+    let holes = wzi(
+        &root,
+        &["query", "holes", "--file", "src/main.wzi", "--brief"],
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&holes.stdout).unwrap(),
+        serde_json::json!([full])
+    );
+    for flags in [
+        &[
+            "query",
+            "fits",
+            "--file",
+            "src/main.wzi",
+            "--line",
+            "0",
+            "--column",
+            "1",
+        ][..],
+        &["query", "symbols", "--brief"],
+        &["skill", "show", "missing.md"],
+    ] {
+        assert!(!wzi(&root, flags).status.success(), "{flags:?}");
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn a_reader_that_stops_reading_ends_the_command_quietly() {
     let root = project("closed-pipe");
     let mut page = String::new();
