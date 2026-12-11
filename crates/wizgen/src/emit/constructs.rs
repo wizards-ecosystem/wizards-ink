@@ -5,6 +5,7 @@ use crate::calls::{NativeCall, emit_call};
 use crate::eligibility::inline_count_ones;
 use crate::fusion::FusedStruct;
 use crate::registers::{is_builtin, list_push_writeback, native_regs};
+use wizexec::native::local_call_writebacks;
 use wizir::builtin::Builtin;
 use wizir::code::{Callee, Op, Reg};
 use wizir::ids::{EnumId, StructId};
@@ -36,7 +37,7 @@ pub(super) fn emit_call_op(
         helpers, program, ..
     } = context;
     match op {
-        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, id) => {
             let body = &program
                 .callee_body(callee)
                 .ok_or_else(|| format!("instruction {pc} has an invalid function"))?;
@@ -49,6 +50,12 @@ pub(super) fn emit_call_op(
             let continuation = targets
                 .get(pc, pc + 1)
                 .ok_or_else(|| format!("instruction {pc} falls off the end of its body"))?;
+            let writebacks = if id == 0 {
+                Vec::new()
+            } else {
+                local_call_writebacks(program, context.body, op)
+                    .ok_or_else(|| format!("instruction {pc} lost local writeback eligibility"))?
+            };
             emit_call(
                 builder,
                 context,
@@ -58,6 +65,7 @@ pub(super) fn emit_call_op(
                     start,
                     count,
                     target: *body,
+                    writebacks: &writebacks,
                 },
                 continuation,
             );

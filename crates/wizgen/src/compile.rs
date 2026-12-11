@@ -1017,7 +1017,7 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
             Op::Return(_)
             | Op::Panic(_)
             | Op::Unreachable
-            | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0)
+            | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _)
             | Op::Spawn(..) => {
                 if let Some(leader) = leaders.get_mut(pc + 1) {
                     *leader = true;

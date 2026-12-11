@@ -426,6 +426,9 @@ fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
 
 fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
+        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 1..) => {
+            op.effects(program.tables()).changes().collect()
+        }
         Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
         }

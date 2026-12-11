@@ -121,7 +121,7 @@ pub(super) fn native_resume_points(body: &Body, native: &[bool], entries: &[bool
         }
         let call = matches!(
             op,
-            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0)
+            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _)
         );
         if call {
             resumable[pc] = true;

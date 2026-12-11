@@ -2,6 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::SlotTag;
+use wizexec::native::LocalWriteback;
 use wizir::code::{BodyId, Reg};
 
 use super::eligibility::DirectParameterKind;
@@ -19,12 +20,13 @@ use super::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct NativeCall {
+pub(super) struct NativeCall<'writebacks> {
     pub(super) pc: usize,
     pub(super) dst: Reg,
     pub(super) start: Reg,
     pub(super) count: u32,
     pub(super) target: BodyId,
+    pub(super) writebacks: &'writebacks [LocalWriteback],
 }
 
 /// A machine call when the callee is direct and allowance, stack, fuel and destination permit;
@@ -32,7 +34,7 @@ pub(super) struct NativeCall {
 pub(super) fn emit_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
     continuation: Block,
 ) {
     let NativeCall {
@@ -47,6 +49,10 @@ pub(super) fn emit_call(
     } = context;
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
     emit_argument_checks(builder, context, call);
+    if !call.writebacks.is_empty() {
+        emit_request(builder, context, call, None);
+        return;
+    }
     let Some(callee) = context.direct_functions[target.0 as usize] else {
         emit_request(builder, context, call, None);
         return;
@@ -135,7 +141,7 @@ pub(super) fn emit_tag_in(builder: &mut FunctionBuilder<'_>, tag: Value, tags: &
 fn emit_argument_checks(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
 ) {
     let NativeCall {
         pc,
@@ -147,7 +153,15 @@ fn emit_argument_checks(
     let EmitContext { regs, exit, .. } = context;
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
     for (offset, kind) in kinds.iter().copied().enumerate().take(count as usize) {
-        let source = start + offset as Reg;
+        let source = if let Some(entry) = call
+            .writebacks
+            .iter()
+            .find(|entry| entry.param == offset as Reg)
+        {
+            entry.root
+        } else {
+            start + offset as Reg
+        };
         let valid = match kind {
             DirectParameterKind::Scalar(kind)
                 if direct_scalar_kind_at(context, pc, source) != Some(kind) =>
@@ -209,7 +223,7 @@ fn emit_machine_call_permitted(
 fn emit_trampoline_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
 ) {
     for summary in &context.guarded_returns[call.target.0 as usize] {
         let next_summary = builder.create_block();
@@ -223,7 +237,7 @@ fn emit_trampoline_call(
 fn emit_guarded_returns(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
     continuation: Block,
     remaining: Value,
 ) {
@@ -292,7 +306,7 @@ fn emit_callee_window(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_
 fn emit_staged_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
     window: Value,
 ) {
     let NativeCall {
@@ -301,6 +315,7 @@ fn emit_staged_call(
         start,
         count,
         target,
+        ..
     } = call;
     let EmitContext { state, regs, .. } = context;
     let published = published_across_call(regs, pc);
@@ -333,7 +348,7 @@ fn emit_staged_call(
 fn emit_summary_conditions(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
     summary: &DirectGuardedReturn,
     next_summary: Block,
 ) {
@@ -356,7 +371,7 @@ fn emit_summary_conditions(
 fn emit_request(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
     summary: Option<(i64, i64)>,
 ) {
     let NativeCall {
@@ -365,10 +380,14 @@ fn emit_request(
         start,
         count,
         target,
+        writebacks,
     } = call;
     let EmitContext { regs, exit, .. } = context;
     let mut live = published_across_call(regs, pc);
     live[start as usize..(start + count) as usize].fill(true);
+    for entry in writebacks {
+        live[entry.root as usize] = true;
+    }
     regs.spill_live(builder, &live);
     regs.spill_fuel(builder, exit);
     let (value, tag) = summary.unwrap_or((0, SLOT_UNINIT));
@@ -401,7 +420,7 @@ fn summary_result(result: DirectConstant) -> (i64, i64) {
 fn emit_block_argument_releases(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
-    call: NativeCall,
+    call: NativeCall<'_>,
     releases: &[u32],
 ) {
     let regs = context.regs;

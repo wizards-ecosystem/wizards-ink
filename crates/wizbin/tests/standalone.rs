@@ -32,6 +32,7 @@ fn an_executable_runs_main_as_the_vm_does() {
         ("tests/programs/towers.wzi", 0),
         ("tests/programs/overflow.wzi", 1),
         ("tests/programs/text.wzi", 1),
+        ("tests/programs/inout.wzi", 0),
         (
             "../wizc/tests/programs/core/an_entry_error_is_the_programs_outcome.wzi",
             1,

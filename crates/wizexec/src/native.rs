@@ -23,7 +23,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use wizir::code::{BodyId, Program, Reg, ScalarType};
+use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
@@ -338,6 +338,46 @@ struct CompiledBody {
     entry: NativeFn,
     registers: u32,
     facts: BodyFacts,
+    writebacks: HashMap<u32, Vec<LocalWriteback>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct LocalWriteback {
+    pub param: Reg,
+    pub root: Reg,
+    mode: Mode,
+}
+
+pub fn local_call_writebacks(
+    program: &Program,
+    body: &Body,
+    op: Op,
+) -> Option<Vec<LocalWriteback>> {
+    let Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, id) = op else {
+        return None;
+    };
+    let target = program.body(program.callee_body(callee)?);
+    let window = start..start.checked_add(count)?;
+    let mut locals: Vec<LocalWriteback> = Vec::new();
+    for entry in &program.writebacks[id as usize] {
+        let Root::Local(root) = entry.source.place.root else {
+            return None;
+        };
+        if !program.paths[entry.source.place.path as usize].is_empty()
+            || body.cells.contains(&root)
+            || target.cells.contains(&entry.param)
+            || window.contains(&root)
+            || locals.iter().any(|local| local.root == root)
+        {
+            return None;
+        }
+        locals.push(LocalWriteback {
+            param: entry.param,
+            root,
+            mode: entry.source.mode,
+        });
+    }
+    Some(locals)
 }
 
 #[derive(Debug)]
@@ -409,6 +449,19 @@ impl CompiledProgram {
                     entry,
                     registers: body.registers,
                     facts,
+                    writebacks: body
+                        .code
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter_map(|(pc, op)| {
+                            let Op::Call(_, _, _, _, 1..) = op else {
+                                return None;
+                            };
+                            local_call_writebacks(program, body, op)
+                                .map(|locals| (pc as u32, locals))
+                        })
+                        .collect(),
                 })),
                 (None, None) => Ok(None),
                 _ => Err(format!(

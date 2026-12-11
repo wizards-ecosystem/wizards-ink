@@ -1,0 +1,18 @@
+fn bump(count: inout Int) -> Int {
+    count += 1
+    count
+}
+
+fn update(text: inout String, count: inout Int) -> String {
+    let next = bump(&count)
+    text = "{text}:{next}"
+    text
+}
+
+fn main() uses io {
+    var text = "guest"
+    let old = text
+    var count = 40
+    let result = update(&text, &count)
+    print("{old} {text} {count} {result}")
+}

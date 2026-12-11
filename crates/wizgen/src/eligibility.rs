@@ -1,4 +1,5 @@
 use wizexec::interp::builtins::runs_on_host;
+use wizexec::native::local_call_writebacks;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -279,12 +280,19 @@ pub(super) fn op_is_native(
         Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
             local(dst) && window_is_local(body, start, count)
         }
-        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+        Op::Call(
+            dst,
+            callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
+            start,
+            count,
+            writebacks,
+        ) => {
             local(dst)
                 && window_is_local(body, start, count)
                 && program
                     .callee_body(callee)
                     .is_some_and(|target| program.body(target).param_count() == count)
+                && (writebacks == 0 || local_call_writebacks(program, body, op).is_some())
         }
         Op::Call(_, Callee::Builtin(_), _, _, _) => {
             builtin_call_is_native(op, body, kinds, program)
@@ -385,7 +393,7 @@ pub(super) fn call_retains_linear_cleanup(
     pc: usize,
     classes: &[OwnershipClass],
 ) -> bool {
-    let Some(&Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), start, count, 0)) =
+    let Some(&Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), start, count, _)) =
         body.code.get(pc)
     else {
         return false;
@@ -547,7 +555,8 @@ fn every_call_passes_block(
     let mut all_blocks = true;
     for (caller, caller_body) in program.bodies.iter().enumerate() {
         for (pc, op) in caller_body.code.iter().copied().enumerate() {
-            let Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) = op
+            let Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, id) =
+                op
             else {
                 continue;
             };
@@ -559,7 +568,10 @@ fn every_call_passes_block(
                 continue;
             }
             saw_call = true;
-            all_blocks &= block_argument(facts, BodyId(caller as u32), pc, start + param as u32);
+            all_blocks &= !program.writebacks[id as usize]
+                .iter()
+                .any(|entry| entry.param as usize == param)
+                && block_argument(facts, BodyId(caller as u32), pc, start + param as u32);
         }
     }
     saw_call && all_blocks

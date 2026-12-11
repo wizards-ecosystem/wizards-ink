@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FailureSite, TaskKey};
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
 use crate::native::SlotTag;
-use wizir::code::{BodyId, Reg};
+use wizir::code::{BodyId, Mode, Reg};
 
 use super::objects::{
     NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
@@ -14,14 +14,15 @@ use super::objects::{
 use super::state::{NativeState, is_owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
-    CompiledBody, CompiledProgram, HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH,
-    NativeChunk, NativeExit, NativeHost, NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED,
-    SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
-    SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
+    CompiledBody, CompiledProgram, HELPER_FALLBACK, HELPER_SUCCESS, LocalWriteback,
+    NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeTrap, NativeTrapKind,
+    SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
+    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
-    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED,
-    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE, STATUS_VM_FALLBACK,
-    STATUS_YIELDED, ScalarType, TRAP_RAISED, count_transition, direct_stack_floor, stack,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED,
+    STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE,
+    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType, TRAP_RAISED, count_transition,
+    direct_stack_floor, stack,
 };
 
 struct ExportedWindow {
@@ -123,7 +124,7 @@ impl CompiledProgram {
                 }
             }
             if let Some(chunk) =
-                Self::finished_chunk(compiled, state, host.depth(), active, &exit, summary)?
+                self.finished_chunk(compiled, state, host.depth(), active, &exit, summary)?
             {
                 return Ok((chunk, remaining));
             }
@@ -207,6 +208,13 @@ impl CompiledProgram {
         else {
             return Some(NativeChunk::VmFallback);
         };
+        let writebacks = self.bodies[active.0 as usize]
+            .as_ref()
+            .and_then(|caller| caller.writebacks.get(&exit.pc))
+            .map_or(&[][..], Vec::as_slice);
+        if !state.seat_writebacks(exit.start, writebacks) {
+            return Some(NativeChunk::VmFallback);
+        }
         state.enter_call(exit, callee.registers);
         match depth.admit() {
             Ok(owner) => {
@@ -222,6 +230,7 @@ impl CompiledProgram {
 
     /// The chunk for a finished body; `None` when a returning frame continues in its caller.
     fn finished_chunk(
+        &self,
         compiled: &CompiledBody,
         state: &mut NativeState,
         depth: &mut CallDepth,
@@ -257,7 +266,16 @@ impl CompiledProgram {
         if matches!(tag, SLOT_UNINIT | SLOT_OPAQUE) {
             return Ok(Some(NativeChunk::VmFallback));
         }
-        if state.finish_call(value, tag, source, depth) {
+        if let Some(caller) = state.call_frames.last() {
+            let writebacks = self.compiled(caller.body)?.writebacks.get(&caller.call_pc);
+            let writebacks = writebacks.map_or(&[][..], Vec::as_slice);
+            if writebacks.iter().any(|entry| {
+                let tag = state.registers[entry.param as usize * 2 + 1];
+                tag == SLOT_OPAQUE || owner_tag(tag).is_some()
+            }) {
+                return Ok(Some(NativeChunk::VmFallback));
+            }
+            state.finish_call(value, tag, source, depth, writebacks);
             return Ok(None);
         }
         if compiled
@@ -311,7 +329,29 @@ impl NativeState {
             && offset + self.machine_stride <= capacity
     }
 
-    pub(super) fn enter_call(&mut self, exit: &NativeExit, registers: u32) {
+    fn seat_writebacks(&mut self, start: Reg, writebacks: &[LocalWriteback]) -> bool {
+        if writebacks.iter().any(|entry| {
+            let dst = start + entry.param;
+            self.registers[dst as usize * 2 + 1] == SLOT_OPAQUE
+                || !self.holds_value(entry.root)
+                || (entry.mode == Mode::Move && self.borrowed(entry.root))
+        }) {
+            return false;
+        }
+        for entry in writebacks {
+            let dst = start + entry.param;
+            if entry.mode == Mode::Copy {
+                assert!(self.clone_object(dst, entry.root));
+            } else {
+                let slot = &mut self.registers.as_chunks_mut::<2>().0[entry.root as usize];
+                let moved = std::mem::replace(slot, [0, SLOT_UNIT]);
+                self.write_slot(dst, moved);
+            }
+        }
+        true
+    }
+
+    fn enter_call(&mut self, exit: &NativeExit, registers: u32) {
         let mut child = self.register_pool.pop().unwrap_or_default();
         child.clear();
         child.resize(registers as usize * 2, 0);
@@ -337,19 +377,34 @@ impl NativeState {
             (exit.tag != SLOT_UNINIT as u32).then_some((exit.value, i64::from(exit.tag)));
     }
 
-    pub(super) fn finish_call(
+    fn finish_call(
         &mut self,
         value: i64,
         tag: i64,
         source: Option<Reg>,
         depth: &mut CallDepth,
-    ) -> bool {
-        if self.call_frames.is_empty() {
-            return false;
-        }
-        if let Some(reg) = source {
+        writebacks: &[LocalWriteback],
+    ) {
+        let returned_inout = writebacks
+            .iter()
+            .find(|entry| Some(entry.param) == source)
+            .map(|entry| entry.root);
+        if let Some(reg) = source
+            && returned_inout.is_none()
+        {
             self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
         }
+        let finals: Vec<_> = writebacks
+            .iter()
+            .map(|entry| {
+                let slot = &mut self.registers.as_chunks_mut::<2>().0[entry.param as usize];
+                let mut final_slot = std::mem::replace(slot, [0, SLOT_UNINIT]);
+                if final_slot[1] == SLOT_UNINIT {
+                    final_slot = [0, SLOT_UNIT];
+                }
+                (entry.root, final_slot)
+            })
+            .collect();
         for reg in 0..self.register_count() as Reg {
             self.clear_register(reg);
         }
@@ -365,13 +420,16 @@ impl NativeState {
         self.register_pool.push(child);
         self.body = frame.body;
         self.pc = frame.pc;
-        self.discard_object(frame.dst);
-        let at = frame.dst as usize * 2;
-        self.registers[at] = value;
-        self.registers[at + 1] = tag;
+        for (root, slot) in finals {
+            self.write_slot(root, slot);
+        }
+        if let Some(root) = returned_inout {
+            assert!(self.clone_object(frame.dst, root));
+        } else {
+            self.write_slot(frame.dst, [value, tag]);
+        }
         ownership.retire(depth);
         self.ownership = frame.ownership;
-        true
     }
 
     pub fn has_started_tasks(&self) -> bool {

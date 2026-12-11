@@ -666,7 +666,7 @@ fn body_entries(
     }
     for (pc, op) in body.code.iter().enumerate() {
         let entry = match op {
-            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) => {
+            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => {
                 native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
             }
             Op::Spawn(..) => true,

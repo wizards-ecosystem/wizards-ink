@@ -191,8 +191,7 @@ fn setup_op(body: &Body, program: &Program, op: Op) -> bool {
         | Op::Release(..)
         | Op::Jump(..)
         | Op::BackEdge(..)
-        | Op::Return(..)
-        | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
+        | Op::Return(..) => true,
         Op::Load(_, local_operand!(_, path, OperandMode::Borrow))
             if path_is_empty(program, path) =>
         {

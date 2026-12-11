@@ -259,12 +259,21 @@ impl Vm<'_> {
                 assert_eq!(parent.pc, caller.pc as usize);
                 let parent_base = parent.base;
                 let caller_info = self.program.body(caller.body);
-                assert!(
-                    matches!(caller_info.code[caller.call_pc as usize],
-                    Op::Call(dst, Callee::Fn(_) | Callee::Dictionary(_), start, count, 0)
-                    if dst == caller.dst && start == caller.arg_start && count == caller.arg_count),
-                    "handoff retains the original call delivery"
+                let Op::Call(
+                    dst,
+                    callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
+                    start,
+                    count,
+                    writebacks,
+                ) = caller_info.code[caller.call_pc as usize]
+                else {
+                    unreachable!("handoff retains the original call")
+                };
+                assert_eq!(
+                    (dst, start, count),
+                    (caller.dst, caller.arg_start, caller.arg_count)
                 );
+                assert_eq!(self.program.callee_body(callee), Some(frame.body));
                 parent.plan = resume_plan(
                     &self.program.cleanups,
                     caller_info.unwind[caller.call_pc as usize],
@@ -283,7 +292,7 @@ impl Vm<'_> {
                 let ret = Ret {
                     dst: caller.dst,
                     caller_base: parent_base,
-                    writebacks: 0,
+                    writebacks,
                     named: true,
                     cache_const: None,
                 };
