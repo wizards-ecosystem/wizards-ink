@@ -306,7 +306,7 @@ def bootstrap(args: argparse.Namespace) -> int:
     stage = (PY, "scripts/toolchain.py", str(toolchain))
     compare = (
         "env", f"WIZZY_TOOLCHAIN={toolchain}", f"WIZZY_BOOTSTRAP={out / 'builds'}",
-        "cargo", "test", "--locked", "--release", "-p", "wizc", "--test", "corpus",
+        *TEST, "--workspace", "--test", "corpus",
         "--", "--ignored", "--exact", BOOTSTRAP, "--nocapture",
     )
     if args.dry:
