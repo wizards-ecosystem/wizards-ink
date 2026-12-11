@@ -638,7 +638,7 @@ impl Vm<'_> {
                     mode: OperandMode::Borrow,
                 },
             ) => {
-                self.regs[base + dst as usize] = Slot::Borrowed(base + slot as usize);
+                self.borrow_reg(base, dst, slot);
             }
             Op::Load(
                 dst,

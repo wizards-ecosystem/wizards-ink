@@ -269,6 +269,18 @@ impl Vm<'_> {
         .expect("a verified field borrow reaches its live selected value")
     }
 
+    pub(super) fn borrow_reg(&mut self, base: usize, dst: Reg, src: Reg) {
+        let source = self.resolved_slot_index(base + src as usize);
+        let loan = match &self.regs[source] {
+            Slot::BorrowedPlace { owner, path } => Slot::BorrowedPlace {
+                owner: *owner,
+                path: path.clone(),
+            },
+            _ => Slot::Borrowed(source),
+        };
+        self.regs[base + dst as usize] = loan;
+    }
+
     pub(super) fn borrow_place(
         &mut self,
         base: usize,
@@ -376,13 +388,15 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn resolved_slot(&self, mut slot: usize) -> &Slot {
-        loop {
-            match &self.regs[slot] {
-                Slot::Borrowed(owner) => slot = *owner,
-                value => return value,
-            }
+    pub(super) fn resolved_slot(&self, slot: usize) -> &Slot {
+        &self.regs[self.resolved_slot_index(slot)]
+    }
+
+    fn resolved_slot_index(&self, mut slot: usize) -> usize {
+        while let Slot::Borrowed(owner) = &self.regs[slot] {
+            slot = *owner;
         }
+        slot
     }
 
     pub(super) fn scalar_equal(&self, base: usize, left: Reg, right: Reg) -> Option<bool> {

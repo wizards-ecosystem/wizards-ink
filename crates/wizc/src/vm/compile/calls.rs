@@ -151,7 +151,7 @@ impl<'checked> Compiler<'checked> {
             let mut none_jump = None;
             if optional {
                 none_jump = Some(this.jump_unless_some(callee, at));
-                callee = this.borrow_payload(callee, at);
+                callee = this.borrow_payload(base, callee, at);
             }
             let field = this.tables(module).field_resolutions[&expr];
             let function = this.temp();
@@ -463,7 +463,7 @@ impl<'checked> Compiler<'checked> {
         self.after_borrow(base, state, move |this, mut state, reg| {
             if optional {
                 state.none_jump = Some((this.jump_unless_some(reg, at), None));
-                state.receiver_reg = Some(this.borrow_payload(reg, at));
+                state.receiver_reg = Some(this.borrow_payload(base, reg, at));
             } else {
                 state.receiver_reg = Some(reg);
             }
@@ -772,10 +772,7 @@ impl<'checked> Compiler<'checked> {
         let jump = self.jump_unless_some(reg, at);
         state.none_jump = Some((jump, (mode == OperandMode::Move).then_some(reg)));
         let payload = self.temp();
-        let Ty::Enum(_, types) = &self.tables(module).expr_tys[&base] else {
-            unreachable!("checked optional receiver")
-        };
-        let ty = &types[0];
+        let ty = self.optional_receiver_ty(base);
         self.declare_value(payload, module, ty);
         self.emit_field(payload, reg, mode, 0, at);
         if mode == OperandMode::Move {

@@ -307,10 +307,18 @@ impl<'checked> Compiler<'checked> {
         self.emit(Op::JumpIfFalse(is_some, 0), at)
     }
 
-    fn borrow_payload(&mut self, value: Reg, at: At) -> Reg {
+    fn optional_receiver_ty(&self, receiver: ExprId) -> &'checked Ty {
+        let Some(Ty::Enum(_, types)) = self.expr_ty(receiver) else {
+            unreachable!("checked optional receiver")
+        };
+        &types[0]
+    }
+
+    fn borrow_payload(&mut self, receiver: ExprId, value: Reg, at: At) -> Reg {
         let payload = self.temp();
         self.copy_ownership(payload, value);
-        self.emit_field(payload, value, OperandMode::Borrow, 0, at);
+        let pc = self.emit_field(payload, value, OperandMode::Borrow, 0, at);
+        self.note_field(pc, self.optional_receiver_ty(receiver));
         payload
     }
 

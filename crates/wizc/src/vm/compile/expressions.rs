@@ -177,7 +177,7 @@ impl Compiler<'_> {
                 return;
             }
             let to_none = this.jump_unless_some(base_reg, at);
-            let payload = this.borrow_payload(base_reg, at);
+            let payload = this.borrow_payload(base, base_reg, at);
             this.emit_field(dst, payload, OperandMode::Copy, index, at);
             this.join_optional(expr, dst, to_none, at);
             this.complete_expr(expr, dst, Site::Expr(expr), false);
