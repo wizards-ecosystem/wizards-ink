@@ -400,15 +400,17 @@ fn prepare_body(
             object::refuse(refusals, program, index, pc, classes);
         }
     });
-    let hot_loop_complete = cyclic_instructions(body)
-        .iter()
-        .enumerate()
-        .all(|(pc, cyclic)| !cyclic || native[pc]);
+    let wholly_native = native.iter().all(|supported| *supported);
+    let hot_loop_complete = wholly_native
+        || cyclic_instructions(body)
+            .iter()
+            .enumerate()
+            .all(|(pc, cyclic)| !cyclic || native[pc]);
     if !native.iter().any(|supported| *supported) {
         return Ok((hot_loop_complete, None));
     }
     // Includes a parameter no instruction reads, such as a dictionary an implementation ignores.
-    let scalar_complete = native.iter().all(|supported| *supported)
+    let scalar_complete = wholly_native
         && kinds[..body.param_count() as usize]
             .iter()
             .all(Option::is_some)
@@ -422,8 +424,6 @@ fn prepare_body(
     let capture_preloads = native_capture_preloads(body, program);
     let captures_nothing = body.captures.is_empty();
     let complete = scalar_complete && captures_nothing;
-    // A caller's call enters a callee at its start, as an executable enters every body.
-    let wholly_native = native.iter().all(|supported| *supported);
     let closure_complete = scalar_complete
         && capture_kinds
             .as_ref()

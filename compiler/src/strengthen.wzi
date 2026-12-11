@@ -39,10 +39,11 @@ pub fn copies(program: wirm.Program, b: inout Body) {
     }
     let next = ownership_flow.control_edges(b)
     let flows = ownership_flow.flows_with_plans(program, b)
+    let indexed = ownership_flow.liveness(next, flows, b.registers)
     for (reg, sites) in candidates {
-        let live = ownership_flow.live_in(next, flows, reg)
+        let live = ownership_flow.live_in(indexed, reg)
         for (pc, word) in sites {
-            if !next[pc].any(fn(successor) { live[successor] }) {
+            if !next[pc].any(fn(successor) { live.contains(successor) }) {
                 wirm.set_operand_mode(&b, word, Moved)
             }
         }

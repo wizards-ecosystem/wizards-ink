@@ -16,12 +16,17 @@ pub fn branches(program: wirm.Program, b: inout Body) {
         return
     }
     let flows = ownership_flow.flows_with_plans(program, b)
+    let registers = candidates(program, b, flows)
+    if registers.len() == 0 {
+        return
+    }
+    let indexed = ownership_flow.liveness(next, flows, b.registers)
     var fallthrough = b.ops.map(fn(_) { List<Int>() })
     var taken = b.ops.map(fn(_) { List<Int>() })
-    for reg in candidates(program, b, flows) {
-        let live = ownership_flow.live_in(next, flows, reg)
+    for reg in registers {
+        let live = ownership_flow.live_in(indexed, reg)
         for pc in splits {
-            match (live[next[pc][0]], live[next[pc][1]]) {
+            match (live.contains(next[pc][0]), live.contains(next[pc][1])) {
                 (true, false) => taken[pc].push(reg)
                 (false, true) => fallthrough[pc].push(reg)
                 _ => {}

@@ -8,13 +8,11 @@ use super::dataflow::op_successors;
 use super::eligibility::path_is_empty;
 
 pub(super) fn native_cycle_entries(body: &Body, native: &[bool]) -> Vec<bool> {
-    let cycle: Vec<_> = (0..native.len())
-        .map(|start| native[start] && on_cycle(body, start, |pc| native.get(pc) == Some(&true)))
-        .collect();
+    let cycles = components(body, |pc| native[pc]).cycle_members();
     let mut entries = vec![false; native.len()];
     for pc in (0..native.len()).filter(|&pc| native[pc]) {
         for successor in op_successors(body, pc) {
-            if successor <= pc && cycle.get(successor) == Some(&true) {
+            if successor <= pc && cycles.get(successor) == Some(&true) {
                 entries[successor] = true;
             }
         }
@@ -78,9 +76,7 @@ pub(super) fn native_computation_entries(
 }
 
 pub(super) fn cyclic_instructions(body: &Body) -> Vec<bool> {
-    (0..body.code.len())
-        .map(|start| on_cycle(body, start, |pc| pc < body.code.len()))
-        .collect()
+    components(body, |_| true).cycle_members()
 }
 
 pub(super) fn function_recurses(program: &Program, start: BodyId) -> bool {
@@ -101,70 +97,79 @@ pub(super) fn function_recurses(program: &Program, start: BodyId) -> bool {
 
 /// The strongly connected component of every instruction (Tarjan).
 pub(super) fn loop_regions(body: &Body) -> Vec<usize> {
+    components(body, |_| true).by_instruction
+}
+
+struct Components {
+    by_instruction: Vec<usize>,
+    cyclic: Vec<bool>,
+}
+
+impl Components {
+    fn cycle_members(&self) -> Vec<bool> {
+        self.by_instruction
+            .iter()
+            .map(|&region| self.cyclic.get(region) == Some(&true))
+            .collect()
+    }
+}
+
+fn components(body: &Body, included: impl Fn(usize) -> bool) -> Components {
     let len = body.code.len();
     let mut order = vec![usize::MAX; len];
     let mut low = vec![0; len];
     let mut regions = vec![usize::MAX; len];
     let mut open = Vec::new();
     let mut visited = 0;
-    let mut count = 0;
+    let mut cyclic = Vec::new();
     for root in 0..len {
-        if order[root] != usize::MAX {
+        if order[root] != usize::MAX || !included(root) {
             continue;
         }
         order[root] = visited;
         low[root] = visited;
         visited += 1;
         open.push(root);
-        let mut work = vec![(root, op_successors(body, root).into_iter())];
-        while let Some((pc, successors)) = work.last_mut() {
+        let mut work = vec![(root, op_successors(body, root).into_iter(), false)];
+        while let Some((pc, successors, self_edge)) = work.last_mut() {
             let pc = *pc;
             if let Some(next) = successors.next() {
-                if next >= len {
+                if next >= len || !included(next) {
                     continue;
                 }
+                *self_edge |= next == pc;
                 if order[next] == usize::MAX {
                     order[next] = visited;
                     low[next] = visited;
                     visited += 1;
                     open.push(next);
-                    work.push((next, op_successors(body, next).into_iter()));
+                    work.push((next, op_successors(body, next).into_iter(), false));
                 } else if regions[next] == usize::MAX {
                     low[pc] = low[pc].min(order[next]);
                 }
                 continue;
             }
+            let self_edge = *self_edge;
             work.pop();
-            if let Some((parent, _)) = work.last() {
+            if let Some((parent, ..)) = work.last() {
                 low[*parent] = low[*parent].min(low[pc]);
             }
             if low[pc] == order[pc] {
+                let region = cyclic.len();
+                cyclic.push(self_edge || open.last() != Some(&pc));
                 while let Some(member) = open.pop() {
-                    regions[member] = count;
+                    regions[member] = region;
                     if member == pc {
                         break;
                     }
                 }
-                count += 1;
             }
         }
     }
-    regions
-}
-
-fn on_cycle(body: &Body, start: usize, passable: impl Fn(usize) -> bool) -> bool {
-    let mut seen = vec![false; body.code.len()];
-    let mut work = op_successors(body, start);
-    while let Some(pc) = work.pop() {
-        if pc == start {
-            return true;
-        }
-        if !passable(pc) || std::mem::replace(&mut seen[pc], true) {
-            continue;
-        }
-        work.extend(op_successors(body, pc));
+    Components {
+        by_instruction: regions,
+        cyclic,
     }
-    false
 }
 
 fn reachable_instructions(successors: &[Vec<usize>]) -> Vec<bool> {

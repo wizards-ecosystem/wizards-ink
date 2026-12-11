@@ -6,7 +6,7 @@
 
 import disposition
 import ownership_flow
-import ownership_flow.Flow
+import ownership_flow.Liveness
 import wirm
 import wirm.Body
 import wirm.Mode
@@ -34,16 +34,21 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
     }
     let views = ownership_flow.borrowed_values(b)
     let next = ownership_flow.control_edges(b)
-    var flows = List<Flow>()
-    var live = Map<Int, List<Bool>>()
+    var indexed: Liveness? = None
+    var live = Map<Int, Set<Int>>()
     for (view, roots) in views {
         if roots.any(fn(root) { seated.contains(root) }) {
-            if flows.len() == 0 {
-                flows = (0..b.ops.len()).map(
-                    fn(pc) { ownership_flow.flow(program, b, pc) },
-                )
-            }
-            live[view] = ownership_flow.live_in(next, flows, view)
+            let analysis =
+                indexed
+                    ?? ownership_flow.liveness(
+                        next,
+                        (0..b.ops.len()).map(
+                            fn(pc) { ownership_flow.flow(program, b, pc) },
+                        ),
+                        b.registers,
+                    )
+            indexed = Some(analysis)
+            live[view] = ownership_flow.live_in(analysis, view)
         }
     }
     for pc in calls {
@@ -54,7 +59,11 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
             let place = writeback.source.place
             var lent = false
             for (view, holds) in live {
-                lent = lent || (holds[pc] && (views[view] ?? []).contains(place.root))
+                lent =
+                    lent
+                        || (
+                            holds.contains(pc) && (views[view] ?? []).contains(place.root)
+                        )
             }
             if writeback.source.mode == Copied && !slices(program, place)
                 && !pinned.contains(place)

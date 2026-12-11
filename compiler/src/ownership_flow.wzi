@@ -65,24 +65,39 @@ pub fn borrowed_values(b: Body) -> Map<Int, List<Root>> {
     values
 }
 
-/// Before each instruction, whether `reg`'s value is read on some path from it before it changes.
-pub fn live_in(next: List<List<Int>>, flows: List<Flow>, reg: Int) -> List<Bool> {
-    let count = flows.len()
-    var live = (0..count).map(fn(_) { false })
-    var changed = true
-    while changed {
-        changed = false
-        var pc = count - 1
-        while pc >= 0 {
-            var before = flows[pc].reads.contains(reg)
-            if !before && !flows[pc].changes.contains(reg) {
-                before = next[pc].any(fn(successor) { live[successor] })
+pub struct Liveness {
+    previous: List<List<Int>>
+    readers: List<List<Int>>
+    flows: List<Flow>
+}
+
+pub fn liveness(next: List<List<Int>>, flows: List<Flow>, registers: Int) -> Liveness {
+    var previous = next.map(fn(_) { List<Int>() })
+    var readers = (0..registers).map(fn(_) { List<Int>() })
+    for pc in 0..next.len() {
+        for successor in next[pc] {
+            previous[successor].push(pc)
+        }
+        for reg in flows[pc].reads {
+            if readers[reg].last() != Some(pc) {
+                readers[reg].push(pc)
             }
-            if before != live[pc] {
-                live[pc] = before
-                changed = true
+        }
+    }
+    Liveness(previous, readers, flows)
+}
+
+/// Each read is live even if it changes the register. Earlier values stop at changes.
+pub fn live_in(indexed: Liveness, reg: Int) -> Set<Int> {
+    var pending = indexed.readers[reg]
+    var live = pending.to_set()
+    while let Some(pc) = pending.pop() {
+        for previous in indexed.previous[pc] {
+            if !live.contains(previous)
+                && !indexed.flows[previous].changes.contains(reg) {
+                live.add(previous)
+                pending.push(previous)
             }
-            pc -= 1
         }
     }
     live
