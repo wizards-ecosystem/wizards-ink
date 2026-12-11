@@ -1,0 +1,59 @@
+// run
+// rules: R-CONTROL, R-CLEAN, R-DROP
+resource Ticket {
+    name: String
+}
+
+fn close(Ticket(name): Ticket) uses io {
+    print("closed {name}")
+    if name == "failing" {
+        panic("close failed")
+    }
+}
+
+enum Reply {
+    Entry(Ticket, Ticket, Int)
+    Single(Ticket)
+}
+
+fn record(lead: Ticket, reply: Reply, last: Ticket) uses io {
+    match (lead, reply, last) {
+        (_, Entry(_, kept, 0) | Entry(kept, _, 1) | Single(kept), _) => {
+            print("selected arm")
+            close(kept)
+        }
+        (lead, Entry(first, second, _), last) => {
+            close(last)
+            close(second)
+            close(first)
+            close(lead)
+        }
+    }
+}
+
+fn main() uses io {
+    record(
+        Ticket(name: "older"),
+        Entry(Ticket(name: "kept"), Ticket(name: "discarded"), 1),
+        Ticket(name: "newer"),
+    )
+    record(
+        Ticket(name: "older with no entry"),
+        Single(Ticket(name: "only")),
+        Ticket(name: "newer with no entry"),
+    )
+    match supervise {
+        record(
+            Ticket(name: "older on failure"),
+            Entry(
+                Ticket(name: "kept on failure"),
+                Ticket(name: "discarded on failure"),
+                1,
+            ),
+            Ticket(name: "failing"),
+        )
+    } {
+        Ok(_) => panic("expected a failure")
+        Err(fault) => print(fault.message())
+    }
+}

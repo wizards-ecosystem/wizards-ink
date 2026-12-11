@@ -155,9 +155,6 @@ impl Compiler<'_> {
             return;
         };
         let mut fails = Vec::new();
-        if arm.guard.is_some() {
-            self.initialize_wildcards(arm.pat, at);
-        }
         self.pattern(arm.pat, value, &mut fails, at, arm.guard.is_some());
         let body = move |this: &mut Self, fails: Vec<usize>| {
             this.bind(arm.pat, value, at);

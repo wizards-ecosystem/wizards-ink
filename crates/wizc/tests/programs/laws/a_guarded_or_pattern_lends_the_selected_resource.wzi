@@ -1,0 +1,41 @@
+// run
+// rules: R-CONTROL, R-CLEAN
+resource Ticket {
+    serial: Int
+}
+
+fn close(Ticket(serial): Ticket) {
+    assert (serial > 0)
+}
+
+enum Reply {
+    Fast(Ticket)
+    Slow(Bool, Ticket)
+}
+
+fn status(reply: Reply) -> String {
+    match reply {
+        Fast(ticket) | Slow(true, ticket) if {
+            if ticket.serial == 3 {
+                return "guard returned"
+            }
+            ticket.serial > 1
+        } => {
+            let serial = ticket.serial
+            close(ticket)
+            "first arm {serial}"
+        }
+        Fast(ticket) | Slow(_, ticket) => {
+            let serial = ticket.serial
+            close(ticket)
+            "fallback arm {serial}"
+        }
+    }
+}
+
+fn main() uses io {
+    print(status(Fast(Ticket(serial: 2))))
+    print(status(Slow(true, Ticket(serial: 1))))
+    print(status(Slow(false, Ticket(serial: 4))))
+    print(status(Slow(true, Ticket(serial: 3))))
+}

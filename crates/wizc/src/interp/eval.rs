@@ -310,15 +310,31 @@ impl<'checked> Interp<'checked> {
         machine::evaluate(self, frame, expr)
     }
 
-    fn match_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
-        let module = frame.module;
+    fn match_pattern(&self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
+        let mut bindings = Vec::new();
+        if !self.test_pattern(frame.module, pat, value, &mut bindings) {
+            return false;
+        }
+        for (slot, value) in bindings {
+            frame.write_slot(slot, value.clone());
+        }
+        true
+    }
+
+    fn test_pattern<'value>(
+        &self,
+        module: ModuleId,
+        pat: PatId,
+        value: &'value Value,
+        bindings: &mut Vec<(u32, &'value Value)>,
+    ) -> bool {
         match self.ast(module).pat(pat).kind.clone() {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Wildcard(_) => {
                 if let Some(PatRes::Binding(slot)) =
                     self.tables(module).pattern_resolutions.get(&pat)
                 {
-                    frame.write_slot(*slot, value.clone());
+                    bindings.push((*slot, value));
                 }
                 true
             }
@@ -343,13 +359,21 @@ impl<'checked> Interp<'checked> {
                 Value::Tuple(values) => elems
                     .iter()
                     .zip(values.iter())
-                    .all(|(pattern, part)| self.match_pattern(frame, *pattern, part)),
+                    .all(|(pattern, part)| self.test_pattern(module, *pattern, part, bindings)),
                 _ => false,
             },
-            ast::PatKind::Or(alternatives) => alternatives
-                .iter()
-                .any(|alternative| self.match_pattern(frame, *alternative, value)),
-            ast::PatKind::Path { .. } => self.match_path_pattern(frame, pat, value),
+            ast::PatKind::Or(alternatives) => {
+                let mark = bindings.len();
+                alternatives.iter().any(|alternative| {
+                    if self.test_pattern(module, *alternative, value, bindings) {
+                        true
+                    } else {
+                        bindings.truncate(mark);
+                        false
+                    }
+                })
+            }
+            ast::PatKind::Path { .. } => self.test_path_pattern(module, pat, value, bindings),
         }
     }
 
@@ -363,11 +387,16 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    fn match_path_pattern(&mut self, frame: &mut Frame, pat: PatId, value: &Value) -> bool {
-        let module = frame.module;
+    fn test_path_pattern<'value>(
+        &self,
+        module: ModuleId,
+        pat: PatId,
+        value: &'value Value,
+        bindings: &mut Vec<(u32, &'value Value)>,
+    ) -> bool {
         match self.tables(module).pattern_resolutions.get(&pat).cloned() {
             Some(PatRes::Binding(slot)) => {
-                frame.write_slot(slot, value.clone());
+                bindings.push((slot, value));
                 true
             }
             Some(PatRes::Variant {
@@ -379,14 +408,14 @@ impl<'checked> Interp<'checked> {
                     if payload.id() == enumeration.0 && payload.variant() == variant =>
                 {
                     fields.iter().all(|(index, pattern)| {
-                        self.match_pattern(frame, *pattern, &payload[*index as usize])
+                        self.test_pattern(module, *pattern, &payload[*index as usize], bindings)
                     })
                 }
                 _ => false,
             },
             Some(PatRes::Struct { fields, .. }) => match value {
                 Value::Struct(values) => fields.iter().all(|(index, pattern)| {
-                    self.match_pattern(frame, *pattern, &values[*index as usize])
+                    self.test_pattern(module, *pattern, &values[*index as usize], bindings)
                 }),
                 _ => false,
             },
