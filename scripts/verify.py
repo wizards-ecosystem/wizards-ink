@@ -21,8 +21,10 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import check
 
@@ -99,6 +101,8 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/wizir/src/image*", ("images",)),
     ("crates/wizir/src/code*", ("images",)),
     ("crates/wizir/src/instructions.toml", ("images",)),
+    ("crates/wizir/src/types.rs", ("images",)),
+    ("crates/wizir/src/verify*", ("images",)),
     ("crates/wizir/build.rs", ("images",)),
     ("crates/wizc/src/vm/verify*", ("images",)),
     ("crates/wizc/src/vm/compile*", ("images",)),
@@ -107,10 +111,10 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/wizc/src/mono*", ("images",)),
     ("compiler/src/lowering.wzi", ("images",)),
     ("compiler/src/layout.wzi", ("images",)),
-    ("crates/wizc/src/vm/exec/scheduler.rs", ("schedules",)),
-    ("crates/wizc/src/vm/exec/channels.rs", ("schedules",)),
-    ("crates/wizc/src/vm/exec/tasks.rs", ("schedules",)),
-    ("crates/wizc/src/vm/exec/supervise.rs", ("schedules",)),
+    ("crates/wizvm/src/scheduler.rs", ("schedules",)),
+    ("crates/wizvm/src/channels.rs", ("schedules",)),
+    ("crates/wizvm/src/tasks.rs", ("schedules",)),
+    ("crates/wizvm/src/supervise.rs", ("schedules",)),
     ("crates/wizexec/src/native/tasks.rs", ("schedules",)),
     ("crates/wizexec/src/native/continuation.rs", ("schedules",)),
     ("crates/wizcore/*", ("oracle",)),
@@ -161,13 +165,16 @@ LAND: tuple[check.Step, ...] = (
     *check.JOBS["test"],
 )
 
+SOAK = (*TEST, "--workspace", "--", "--ignored")
+LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
+
 # The soak sweeps the corpus under engine settings that must not change a program (Csmith,
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 NIGHT: dict[str, tuple[Command, ...]] = {
     "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "5", "--seconds-per-target", "5400"),),
-    "soak": ((*TEST, "--workspace", "--", "--ignored"),),
+    "soak": ((*SOAK, "--skip", LINKED_EXECUTABLES),),
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -447,10 +454,20 @@ def write_findings(out: Path, manifest: dict, previous_dir: Path | None) -> None
     (out / "findings.md").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+def soak_commands(toolchain: Path) -> tuple[Command, ...]:
+    return (
+        *NIGHT["soak"],
+        (PY, "scripts/toolchain.py", str(toolchain)),
+        ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
+    )
+
+
 def night(args: argparse.Namespace) -> int:
     jobs = {name: NIGHT[name] for name in args.job} if args.job else NIGHT
     if args.dry:
         for name, commands in jobs.items():
+            if name == "soak":
+                commands = soak_commands(Path("<temporary>") / "toolchain")
             for command in commands:
                 print(f"{name}: {' '.join(command)}")
         return 0
@@ -485,8 +502,12 @@ def night(args: argparse.Namespace) -> int:
         "status": "running",
     }
     status = "pass"
+    resources = ExitStack()
     try:
         for job, commands in jobs.items():
+            if job == "soak":
+                directory = resources.enter_context(TemporaryDirectory(prefix="wizzy-soak-"))
+                commands = soak_commands(Path(directory) / "toolchain")
             record = {"name": job, "status": "pass", "commands": []}
             manifest["jobs"].append(record)
             for path in retained(job):
@@ -515,6 +536,8 @@ def night(args: argparse.Namespace) -> int:
             status = "unstable"
     except KeyboardInterrupt:
         status = "interrupted"
+    finally:
+        resources.close()
     manifest["status"] = status
     manifest["finished"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     write_findings(out, manifest, previous_night(args.out, label))

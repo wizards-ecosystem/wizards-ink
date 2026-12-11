@@ -16,7 +16,8 @@ wzi audit --trust
 wzi run --allow io --allow env --allow fs --allow ambient --allow native:sqlite_sys.sqlite_binding.sqlite --allow native:zstd_sys.zstd_binding.zstd -- notes.db out 'put:hello' 'get:<key>'
 ```
 
-`wzi run` cannot yet run a `put`: the lock holds no digest for `formatter.wasm`, so the plugin call refuses (`component-unlocked`). `crates/wizc/tests/package_interop.rs` supplies the digest of the artifact it assembles.
+`notes/wzi.lock` pins the shipped `formatter.wasm`. The compiler interop tests substitute other components
+and their digests in the scratch workspace to exercise refusal cases.
 
 `crates/wizc/tests/package_interop.rs` (Linux) runs the crucible in a scratch copy:
 

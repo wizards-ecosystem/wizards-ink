@@ -19,6 +19,18 @@ fn frontend_inputs() -> Vec<(String, String)> {
                         }
                     }
                 }
+                if let Ok((modules, _)) = project::load_project(root) {
+                    for module in modules.into_iter().filter(|module| {
+                        !module.is_standard()
+                            && !module.in_root_package()
+                            && module.level() == Level::CURRENT
+                    }) {
+                        inputs.insert(
+                            label_of(Path::new(&module.path)),
+                            module.source.replace("\r\n", "\n"),
+                        );
+                    }
+                }
             }
             None => {
                 inputs.insert(case.label.clone(), case.source.clone());
