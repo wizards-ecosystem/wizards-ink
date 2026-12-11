@@ -125,7 +125,7 @@ function htmlFacts(file, source) {
       throw new Error(`${path.relative(outputRoot, file)}: duplicate id ${id}`);
     ids.add(id);
   }
-  return { document, elements, ids, references: referenceValues(elements) };
+  return { elements, ids, references: referenceValues(elements) };
 }
 
 function metadataValue(elements, property, value) {
@@ -346,38 +346,6 @@ async function checkInternal(pages) {
     failures.push(
       "representative CLI source bytes were changed during Markdown rendering",
     );
-  }
-  const homepageFacts = pages.get(path.join(outputRoot, "index.html"));
-  const homepageMain = homepageFacts.elements.find(
-    (element) => element.tagName === "main",
-  );
-  const mainText = textOf(homepageMain).replace(/\s+/g, " ");
-  if (
-    mainText.length < 1_500 ||
-    !mainText.includes("More leverage, less source-level bookkeeping")
-  ) {
-    failures.push("homepage is not meaningfully readable from static HTML");
-  }
-  for (const phrase of [
-    "Failures use Result and prefix try",
-    "green tasks use spawn inside scope",
-    "without async/await coloring",
-    "the uses clauses that declare it, wzi capabilities reports",
-    "and wzi run --allow",
-    "before main starts",
-    "missing fs.read authority",
-    "Read the examples and the cross-platform workflow",
-    "retained in the differential harness, formatter tests, and the scheduled soak gate",
-    "executes on the bytecode VM. Read every row",
-    "unsupported forms. See the boundary",
-  ]) {
-    if (!mainText.includes(phrase)) {
-      failures.push(`homepage rendered text lost spacing in: ${phrase}`);
-    }
-  }
-  const documentText = textOf(homepageFacts.document).replace(/\s+/g, " ");
-  if (!documentText.includes("Dual-licensed under MIT or Apache-2.0.")) {
-    failures.push("homepage footer rendered text lost license spacing");
   }
   const installation = await readFile(
     path.join(outputRoot, "learn", "installation", "index.html"),

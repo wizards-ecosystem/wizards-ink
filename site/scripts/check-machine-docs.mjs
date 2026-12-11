@@ -11,6 +11,7 @@ import {
   optionalIds,
   writerSections,
 } from "../src/lib/agent-docs.ts";
+import { normalizedBase } from "./route-manifest.mjs";
 import {
   validateSnapshotIndex,
   validateSnapshotManifest,
@@ -21,6 +22,8 @@ const siteRoot = path.resolve(
   "..",
 );
 const dist = path.join(siteRoot, "dist");
+const base = normalizedBase(process.env.BASE_PATH);
+const routePrefix = base === "/" ? "/" : `${base}/`;
 const documentationRoots = new Set(
   (
     await readdir(path.join(siteRoot, "src", "content", "docs"), {
@@ -60,7 +63,7 @@ export async function checkMachineDocs(root = dist) {
       path.join(root, ...htmlName.split("/")),
       "utf8",
     );
-    const expectedHref = `/${markdownName}`;
+    const expectedHref = `${routePrefix}${markdownName}`;
     assert.match(
       html,
       new RegExp(
@@ -80,12 +83,18 @@ export async function checkMachineDocs(root = dist) {
   }
 
   const llms = await readFile(path.join(root, "llms.txt"), "utf8");
-  const routes = [
-    ...llms.matchAll(/\]\(https?:\/\/[^/]+\/([^)#?]+\.md)(?:[?#][^)]*)?\)/g),
-  ];
-  for (const match of routes)
-    assert.ok(names.has(match[1]), `llms.txt target is missing: ${match[1]}`);
-  const linked = new Set(routes.map((match) => match[1]));
+  const linked = new Set();
+  for (const [, pathname] of llms.matchAll(
+    /\]\(https?:\/\/[^/]+(\/[^)#?]+\.md)(?:[?#][^)]*)?\)/g,
+  )) {
+    assert.ok(
+      pathname.startsWith(routePrefix),
+      `llms.txt target escapes the site base: ${pathname}`,
+    );
+    const relative = pathname.slice(routePrefix.length);
+    assert.ok(names.has(relative), `llms.txt target is missing: ${relative}`);
+    linked.add(relative);
+  }
   const indexed = [
     ...files.filter(
       (name) =>
