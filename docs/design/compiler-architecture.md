@@ -162,7 +162,8 @@ bytes and the target. It produces the same relocatable object for the same input
 CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
 Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
-instruction has no native lowering. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
+instruction has no standalone lowering. Spawning a task needs the VM scheduler, so the build
+reports the spawn where it occurs. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
 they call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
 the JIT resolves to addresses. The object defines the executable's C `main`, which makes one
 call, `return wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch);` (C ABI,

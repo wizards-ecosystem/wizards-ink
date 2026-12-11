@@ -225,6 +225,7 @@ pub(super) fn op_is_native(
     kinds: &[Option<ScalarType>],
     program: &Program,
     classes: &[OwnershipClass],
+    standalone: bool,
 ) -> bool {
     let op = body.code[pc];
     if value_refusal(pc, body, program, classes).is_some() {
@@ -265,10 +266,10 @@ pub(super) fn op_is_native(
         Op::Closure(dst, closure, captures) => {
             local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
         }
-        Op::Spawn(dst, src)
-        | Op::IterLen(dst, src)
-        | Op::IsVariant(dst, src, _, _)
-        | Op::Format(dst, src, _) => local(dst) && local(src),
+        Op::Spawn(dst, src) => !standalone && local(dst) && local(src),
+        Op::IterLen(dst, src) | Op::IsVariant(dst, src, _, _) | Op::Format(dst, src, _) => {
+            local(dst) && local(src)
+        }
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), index) => {
             local(dst) && local(src) && local(index)
         }

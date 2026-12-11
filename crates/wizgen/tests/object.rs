@@ -11,6 +11,17 @@ const PROGRAMS: [&str; 3] = [
     "overloads_declared_after_main_check_through_an_archive",
 ];
 
+#[test]
+fn an_executable_refuses_a_spawn_that_requires_the_vm_scheduler() {
+    let program = mono("a_join_after_its_scope_exits_panics");
+    let error = wizgen::object(&program, b"", wizgen::Target::LinuxMusl)
+        .expect_err("an executable cannot schedule a task");
+    assert!(
+        error.lines().any(|line| line.ends_with(": Spawn")),
+        "{error}"
+    );
+}
+
 fn mono(name: &str) -> wizir::code::Program {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../wizc/tests/programs/core")

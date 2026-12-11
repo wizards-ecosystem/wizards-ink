@@ -372,7 +372,7 @@ fn prepare_body(
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(pc, body, &kinds, program, classes);
+        native[pc] = op_is_native(pc, body, &kinds, program, classes, standalone);
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]
