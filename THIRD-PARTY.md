@@ -46,9 +46,10 @@ cargo about generate --locked --fail --manifest-path crates/wzi/Cargo.toml -o th
 | Svelte runtime in Pagefind's default UI | `_astro/ui-core.*.js` and `pagefind/pagefind-ui.js` in the site build | [Svelte 4.2.20](https://github.com/sveltejs/svelte/blob/svelte@4.2.20/LICENSE.md), pinned by [Pagefind 1.6.0](https://github.com/Pagefind/pagefind/blob/v1.6.0/pagefind_ui/default/package-lock.json) | MIT, Copyright (c) 2016-23 [Svelte contributors](https://github.com/sveltejs/svelte/graphs/contributors) |
 
 `evals/leetcode/` holds problem titles and numbers only. The published site's `client-licenses.md`
-lists the package modules Vite bundled into browser scripts. Pagefind also ships prebuilt JavaScript,
-styles and WebAssembly, whose contents have to be traced through the Pagefind release sources.
-The editor extension in `editors/vscode/` is not released.
+lists the package modules Vite bundled into browser scripts. The site also publishes the
+[Pagefind browser notices](site/public/pagefind-licenses.txt) for its prebuilt JavaScript, styles,
+and WebAssembly, including Snowball and the Rust standard library. The editor extension in
+`editors/vscode/` is not released.
 
 ## Licence texts
 

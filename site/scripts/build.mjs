@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -56,5 +56,18 @@ function runNode(args) {
 await assertSocialCard();
 runNode(["scripts/check.mjs"]);
 runNode([astroCli, "build"]);
+const pagefindNoticeVersion = "1.6.0";
+const output = path.join(root, "dist");
+const pagefind = JSON.parse(
+  await readFile(path.join(output, "pagefind", "pagefind-entry.json"), "utf8"),
+);
+if (pagefind.version !== pagefindNoticeVersion) {
+  throw new Error(
+    `Pagefind ${pagefind.version} needs refreshed browser asset notices in public/pagefind-licenses.txt`,
+  );
+}
+if (!(await stat(path.join(output, "pagefind-licenses.txt"))).size) {
+  throw new Error("The Pagefind browser asset notices are empty");
+}
 runNode(["scripts/finalize-machine-docs.mjs"]);
 runNode(["scripts/check-machine-docs.mjs"]);
