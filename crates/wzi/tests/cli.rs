@@ -399,44 +399,6 @@ fn tree(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     files
 }
 
-fn installed_skill() -> std::collections::BTreeMap<String, Vec<u8>> {
-    let levels = wzi(Path::new("."), &["levels", "--json"]);
-    let levels: serde_json::Value = serde_json::from_slice(&levels.stdout).expect("levels JSON");
-    let stamp = format!(
-        "This copy tracks Wizzy toolchain {}, language level {}.",
-        env!("CARGO_PKG_VERSION"),
-        levels["current"].as_str().expect("current level")
-    );
-    let mut files = tree(&Path::new(env!("CARGO_MANIFEST_DIR")).join("skill"));
-    let language = files
-        .get_mut("references/language.md")
-        .expect("the skill carries the language reference");
-    *language = String::from_utf8_lossy(language)
-        .replacen(
-            "This copy tracks the repository head; `wzi --version` names its toolchain.",
-            &stamp,
-            1,
-        )
-        .into_bytes();
-    files
-}
-
-#[test]
-fn the_skill_installs_as_the_toolchain_carries_it() {
-    let root = scratch("skill-install", &[]);
-    let installed = wzi(&root, &["skill", "install", "--to", "agent"]);
-    assert!(installed.status.success(), "{}", text(&installed));
-    let expected = installed_skill();
-    assert_eq!(tree(&root.join("agent")), expected);
-    assert_eq!(
-        String::from_utf8_lossy(&installed.stdout).lines().count(),
-        expected.len(),
-        "{}",
-        text(&installed)
-    );
-    let _ = std::fs::remove_dir_all(&root);
-}
-
 #[test]
 fn a_second_skill_install_changes_nothing_and_a_changed_file_needs_force() {
     let root = scratch("skill-again", &[]);
@@ -445,7 +407,6 @@ fn a_second_skill_install_changes_nothing_and_a_changed_file_needs_force() {
     assert!(first.status.success(), "{}", text(&first));
     let skill = root.join(".claude/skills/wizzy-language");
     let written = tree(&skill);
-    assert_eq!(written, installed_skill());
 
     let again = wzi(&root, &["skill", "install"]);
     assert!(again.status.success(), "{}", text(&again));

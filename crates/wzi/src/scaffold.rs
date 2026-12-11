@@ -282,7 +282,6 @@ fn project(root: &Path, name: &str) -> Result<(), Failure> {
 - Before writing Wizzy, install its skill for your agent: `wzi skill install --claude` (Claude Code) or `wzi skill install --codex` (Codex).\n\
 - After each change run `wzi fmt`, `wzi check --deny-warnings` and `wzi test`; repeat until the last two pass.\n\
 - Never broaden a program's authority (`uses` clauses, `--allow`) without the user's approval.\n";
-    let claude = "@AGENTS.md\n";
     let package_file = format!(
         "[package]
 name = \"{name}\"
@@ -304,7 +303,6 @@ toolchain = \"{}\"
     let progress = progress
         .and_then(|()| scaffold.file(root.join("tests/main_test.wzi"), test.as_bytes()))
         .and_then(|()| scaffold.file(root.join("AGENTS.md"), agents.as_bytes()))
-        .and_then(|()| scaffold.file(root.join("CLAUDE.md"), claude.as_bytes()))
         .and_then(|()| scaffold.sync());
 
     match progress {

@@ -23,11 +23,10 @@ wzi test
 wzi run
 ```
 
-`wzi new` prints `created hello_wizzy/` and writes five files: `wzi.toml`, which
-names the package and its version; `src/main.wzi`, which defines `greeting()` and prints it;
-`tests/main_test.wzi`, with one test block that checks the greeting; and `AGENTS.md` and `CLAUDE.md`, which give a
-coding agent the project's workflow and authority rules. The [packages guide](../../guides/packages/)
-shows what `wzi.toml` is for.
+`wzi new` prints `created hello_wizzy/` and writes `wzi.toml` with the package name and version.
+`src/main.wzi` defines and prints the greeting, and `tests/main_test.wzi` checks it.
+`AGENTS.md` gives coding agents the project's workflow and authority rules.
+The [packages guide](../../guides/packages/) explains the manifest.
 
 Inside the project, every command finds the sources itself:
 
