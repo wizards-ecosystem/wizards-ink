@@ -43,10 +43,12 @@ cargo about generate --locked --fail --manifest-path crates/wzi/Cargo.toml -o th
 | Instrument Sans (`instrument-sans.woff2`) | `site/public/brand/`, served by the site | [Instrument/instrument-sans](https://github.com/Instrument/instrument-sans) | SIL Open Font License 1.1, Copyright 2022 The Instrument Sans Project Authors |
 | Newsreader (`newsreader-*.woff2`) | `site/public/brand/`, served by the site | [productiontype/Newsreader](https://github.com/productiontype/Newsreader) | SIL Open Font License 1.1, Copyright 2020 The Newsreader Project Authors |
 | Client scripts and styles in the published pages | `site/`, built from `site/pnpm-lock.yaml` | `astro`, `@astrojs/starlight`, Expressive Code, Pagefind | MIT, Copyright (c) 2021 Fred K. Schott; (c) 2023 Astro contributors; (c) 2023 Tibor Schiemann; 2022 Pagefind |
+| Svelte runtime in Pagefind's default UI | `_astro/ui-core.*.js` and `pagefind/pagefind-ui.js` in the site build | [Svelte 4.2.20](https://github.com/sveltejs/svelte/blob/svelte@4.2.20/LICENSE.md), pinned by [Pagefind 1.6.0](https://github.com/Pagefind/pagefind/blob/v1.6.0/pagefind_ui/default/package-lock.json) | MIT, Copyright (c) 2016-23 [Svelte contributors](https://github.com/sveltejs/svelte/graphs/contributors) |
 
-`evals/leetcode/` holds problem titles and numbers only. The rest of the site's npm closure is build tooling
-and does not reach the published pages; `pnpm --dir site licenses list --prod` lists it. The editor
-extension in `editors/vscode/` is not released.
+`evals/leetcode/` holds problem titles and numbers only. The published site's `client-licenses.md`
+lists the package modules Vite bundled into browser scripts. Pagefind also ships prebuilt JavaScript,
+styles and WebAssembly, whose contents have to be traced through the Pagefind release sources.
+The editor extension in `editors/vscode/` is not released.
 
 ## Licence texts
 

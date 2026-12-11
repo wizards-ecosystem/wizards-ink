@@ -16,6 +16,12 @@ import { sitePath } from "../../lib/urls";
   <a href={sitePath("llms-full.txt")}>Full Markdown export</a>
   <span aria-hidden="true">&middot;</span>
   <a href={sitePath("guides/agents/")}>Agent skill</a>
+  {import.meta.env.PROD && (
+    <>
+      <span aria-hidden="true">&middot;</span>
+      <a href={sitePath("client-licenses.md")}>Client bundle licenses</a>
+    </>
+  )}
   <span aria-hidden="true">&middot;</span>
   <a href="https://github.com/wizards-ecosystem/wizards-ink">Source</a>
   <span aria-hidden="true">·</span>

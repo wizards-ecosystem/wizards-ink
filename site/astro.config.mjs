@@ -51,6 +51,20 @@ export default defineConfig({
   },
   integrations: [
     canonicalDocsIntegration(),
+    {
+      name: "client-license-inventory",
+      hooks: {
+        "astro:build:setup": ({ updateConfig }) => {
+          updateConfig({
+            environments: {
+              client: {
+                build: { license: { fileName: "client-licenses.md" } },
+              },
+            },
+          });
+        },
+      },
+    },
     starlight({
       title: "Wizzy",
       description: siteDescription,
