@@ -228,7 +228,23 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert!(mismatch.stderr.contains("error[type-mismatch]"));
     assert!(mismatch.stderr.contains("<stdin>:2:18"));
 
-    let mut unsupported = frontend_driver(&args, &standard, b"fn answer() -> Int { ??? }");
+    let mut hole = frontend_driver(&args, &standard, b"fn answer() -> Int uses io { ??? }");
+    assert_eq!(run_frontend(&mut hole).code, 0, "{}", hole.stderr);
+    assert!(hole.stdout.is_empty());
+    assert!(
+        hole.stderr.contains("warning[hole]: `???` here is Int"),
+        "{}",
+        hole.stderr
+    );
+    assert!(hole.stderr.contains("wzi query fits"));
+
+    let case = typed_hole_example();
+    match runs_alike_from_its_image(&case) {
+        ImageRun::Compared(errors) => assert!(errors.is_empty(), "{}", errors.join("\n")),
+        ImageRun::Outside(reason) => panic!("typed hole: {reason}"),
+    }
+
+    let mut unsupported = frontend_driver(&args, &standard, b"fn main() { let _ = ??? }");
     let outcome = run_frontend(&mut unsupported);
     assert_eq!(outcome.code, 1);
     assert!(outcome.failure.is_none());
@@ -769,7 +785,7 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
         );
     }
 
-    let source = b"fn main() { let _: Int = ??? }\n";
+    let source = b"fn main() { let _ = ??? }\n";
     let stdin = frontend_driver(&["image", "/std", "main.wzi"], &standard, source);
     standard.files.insert(
         "/limited/wzi.toml".into(),
@@ -828,11 +844,23 @@ fn the_wirm_self_test_image_decodes_and_verifies() {
 
 /// Run programs the Wizzy compiler's images must run, by label, whether or not the sample reaches them: a sample
 /// whose every program is outside the compared subset would otherwise pass comparing nothing.
+fn typed_hole_example() -> Case {
+    let source = repo().join("examples/site/diagnostics/typed_hole.wzi");
+    program_case(
+        &source,
+        Some(Mode::Run),
+        Golden::Beside(source.with_extension("")),
+        Vec::new(),
+    )
+}
+
+const LINKED_IMAGE: &str =
+    "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "benchmarks/are-we-fast-yet/nbody.wzi",
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",
-    "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi",
+    LINKED_IMAGE,
     "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
     "crates/wizc/tests/programs/laws/a_guarded_or_pattern_lends_the_selected_resource.wzi",
@@ -926,17 +954,22 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
             return ImageRun::Compared(vec![error]);
         }
     };
-    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
+    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let program = match vm::decode_for(&bytes, &built.checked, &units) {
         Ok(program) => program,
         Err(error) => return ImageRun::Compared(vec![error.to_string()]),
     };
+    ImageRun::Compared(compare_image(case, &built, &program))
+}
+
+fn compare_image(case: &Case, built: &Built, program: &Program) -> Vec<String> {
+    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let mono = match vm::compile_mono(&built.checked, &units) {
         Ok(program) => program,
-        Err(error) => return ImageRun::Compared(vec![format!("stage 0 mono: {error}")]),
+        Err(error) => return vec![format!("stage 0 mono: {error}")],
     };
-    let reference = observe(&built, case, Engine::Compiled(&mono));
-    let image = observe(&built, case, Engine::Compiled(&program));
+    let reference = observe(built, case, Engine::Compiled(&mono));
+    let image = observe(built, case, Engine::Compiled(program));
     let alike = image.stdout == reference.stdout
         && image.stderr == reference.stderr
         && image.exit == reference.exit
@@ -948,9 +981,9 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
             "the run from its image diverged\n  stage 0 mono: {reference:?}\n  Wizzy image:  {image:?}"
         ));
     }
-    match wizgen::compile(&program) {
+    match wizgen::compile(program) {
         Ok(native) => {
-            let run = observe(&built, case, Engine::CompiledNative(&program, &native));
+            let run = observe(built, case, Engine::CompiledNative(program, &native));
             if run != image {
                 failures.push(format!(
                     "the Wizzy image diverged on the native tier\n  VM: {image:?}\n  native: {run:?}"
@@ -961,7 +994,7 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
             "native lowering of the Wizzy image failed: {error}"
         )),
     }
-    ImageRun::Compared(failures)
+    failures
 }
 
 /// Every `sample`th run program and project, and each of `RUN_FROM_WIZZY_IMAGES`, among those `WIZZY_CASES` selects,

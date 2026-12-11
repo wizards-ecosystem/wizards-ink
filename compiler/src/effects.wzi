@@ -1166,6 +1166,11 @@ fn emit(
     }
 }
 
+fn has_hole(p: Program, function: Int) -> Bool {
+    let at = p.functions[function] ?? return false
+    p.bodies[at].holes.len() > 0
+}
+
 /// Each written function's clause against its ground set: a private one names exactly the
 /// canonical set, a public one is a canonical ceiling that may reserve more.
 fn clauses(
@@ -1180,7 +1185,7 @@ fn clauses(
     }
     for function in 0..p.found.fns.len() {
         let found = analysis.functions[function]
-        if found.pending.is_some() {
+        if found.pending.is_some() || has_hole(p, function) {
             continue
         }
         let at = written(p, function) ?? continue
@@ -1307,7 +1312,8 @@ fn ceilings(
                 _ => continue
             }
             let found = analysis.functions[implementation]
-            if found.pending.is_some() || p.found.fns[implementation].body.is_none() {
+            if found.pending.is_some() || p.found.fns[implementation].body.is_none()
+                || has_hole(p, implementation) {
                 continue
             }
             let requirement = contract_info.requirements[index]

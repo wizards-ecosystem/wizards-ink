@@ -1100,8 +1100,11 @@ image from disk as its input.
 
 Both A executables, the B and C images and the B and C executables must match in pairs,
 byte for byte. The runner prints SHA-256 digests and compares all three compilers with
-the VM on syntax, formatting, diagnostics and a program with nested lookups. The full
-corpus, alternate schedules and offline replay from a frozen seed remain separate
+the VM on syntax, formatting, diagnostics and every image the
+[frontend tests](../../crates/wizc/tests/corpus/frontend.rs) pin. Each image has to
+verify and run alike on the VM and native tier, including a program that reaches a typed
+hole. The nested lookup case must also link and run alone. The full corpus, alternate
+schedules and offline replay from a frozen seed remain separate
 requirements of [G-113](../../ROADMAP.md#v04-self-hosting-m4).
 
 ### The compiler in Wizzy

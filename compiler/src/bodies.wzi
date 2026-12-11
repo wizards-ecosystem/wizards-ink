@@ -546,6 +546,25 @@ fn finish(c: inout Checker) {
         }
         if let Some(node) = entry.node {
             if let Some(at) = typed.row(body, node) {
+                if view.kind(c.s, node) == HoleExpr {
+                    if is_failed(&c, ty) {
+                        not_yet(&c, "a hole without a settled type")
+                    } else {
+                        let text = types.display(c.world.types, names, ty)
+                        body.holes[node.index] = text
+                        let warning = report.warning(
+                            "hole",
+                            entry.start,
+                            entry.end,
+                            "`???` here is {text}",
+                        )
+                        let ask = report.suggest(
+                            "ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`",
+                            [],
+                        )
+                        c.diagnostics.push(report.with_fix(warning, ask))
+                    }
+                }
                 body.types[at] = Some(ty)
                 body.linear[at] = linear
                 body.floats[at] = floats
@@ -1332,10 +1351,7 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             let result = c.owned.result
             c.world.types.nominal(result, [ty, fault])
         }
-        HoleExpr => {
-            not_yet(&c, "a typed hole")
-            c.world.types.failed()
-        }
+        HoleExpr => expected ?? fresh(&c)
         RejectedStringExpr => {
             type_holes(&c, node)
             c.world.types.failed()

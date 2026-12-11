@@ -243,8 +243,9 @@ plugins, `supervise` and graph domains.
   source it matches, with the launch computed from that source
   ([ADR-0230](docs/decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)), and only the corpus uses it.
 - **The compiler written in Wizzy is partial.** Its loader refuses a registry package, a member at another
-  language level and a trusted build step with `not-yet`. Its body pass reports `not-yet` for typed holes and
-  other constructs outside its coverage.
+  language level and a trusted build step with `not-yet`. It checks and lowers a `???` with a settled type.
+  A hole without an inferred type, a move from a linear field and effectful cleanup that needs a drop
+  plan can still return `not-yet`.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a
   private copy of the verified bytes from the temporary directory, as Linux maps a sealed copy, so a
   library's `@loader_path` or `$ORIGIN` dependencies resolve beside the copy, not the original, and a

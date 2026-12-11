@@ -46,6 +46,7 @@ pub fn expression(l: inout Lowering, step: Step) {
         LiteralExpr => literal(&l, step)
         StringExpr => string(&l, step)
         StringHole => hole(&l, step)
+        HoleExpr => typed_hole(&l, step)
         NameExpr => name(&l, step)
         ParenExpr => paren(&l, step)
         UnaryExpr => unary(&l, step)
@@ -72,6 +73,19 @@ fn open(l: inout Lowering, want: Want) {
 fn opened(l: inout Lowering) -> (Register, Int) {
     let mark = lower.restore(&l)
     (Register(index: lower.restore(&l)), mark)
+}
+
+fn typed_hole(l: inout Lowering, step: Step) {
+    let expected =
+        l.typed.holes[step.node.index]
+            ?? return lower.not_yet(&l, "a hole without a settled type")
+    let at = lower.span(l, step.node)
+    let text = wirm.string(&l.program, "reached a hole: `???` here has to be {expected}")
+    let message = l.b.temp()
+    let _ = l.b.str(message, text, at)
+    let _ = l.b.panic(message, at)
+    let dst = lower.target(&l, step.want)
+    lower.deliver(&l, step.want, dst)
 }
 
 fn literal(l: inout Lowering, step: Step) {

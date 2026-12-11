@@ -88,26 +88,37 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let hello = repo().join("examples/v0.1/hello.wzi");
     probe(&hello, &[], 0);
     probe(&hello, &["fmt"], 0);
-    let lookup = cases()
-        .into_iter()
-        .find(|case| {
-            case.label == "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi"
-        })
-        .expect("the nested lookup case");
-    let bytes = probe(
-        &repo().join(&lookup.label),
-        &["image", "std", &lookup.file],
-        0,
-    );
-    let built = built_of(&lookup, None).expect("stage 0 checks the probe");
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-    let program = vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
-    match compiled_against_vm(&lookup, &toolchain, &built, &program) {
-        Executable::Ran(failures) => assert!(failures.is_empty(), "{}", failures.join("\n")),
-        Executable::Failed(why) | Executable::Refused(why) => {
-            panic!("cannot build the probe: {why}")
+    let cases = cases();
+    let hole = typed_hole_example();
+    probe(&repo().join(&hole.label), &["check", "std"], 0);
+    let pinned = RUN_FROM_WIZZY_IMAGES.iter().map(|&label| {
+        cases
+            .iter()
+            .find(|case| case.label == label)
+            .unwrap_or_else(|| panic!("missing image case: {label}"))
+    });
+    for case in pinned.chain([&hole]) {
+        let label = &case.label;
+        eprintln!("comparing {label}");
+        let bytes = probe(&repo().join(label), &["image", "std", &case.file], 0);
+        let built = built_of(case, None).expect("stage 0 checks the probe");
+        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+        let program =
+            vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
+        let failures = compare_image(case, &built, &program);
+        assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
+        if label != LINKED_IMAGE {
+            continue;
         }
-        Executable::NoMain => panic!("the probe needs a main function"),
+        match compiled_against_vm(case, &toolchain, &built, &program) {
+            Executable::Ran(failures) => {
+                assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
+            }
+            Executable::Failed(why) | Executable::Refused(why) => {
+                panic!("cannot build {label}: {why}")
+            }
+            Executable::NoMain => panic!("{label} needs a main function"),
+        }
     }
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
