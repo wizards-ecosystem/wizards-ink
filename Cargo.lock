@@ -1814,6 +1814,10 @@ name = "wizir"
 version = "0.3.0"
 
 [[package]]
+name = "wizir-instructions"
+version = "0.3.0"
+
+[[package]]
 name = "wizrt"
 version = "0.3.0"
 

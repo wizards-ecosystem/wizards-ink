@@ -3,7 +3,7 @@ use std::fmt::{self, Write as _};
 use std::path::Path;
 use std::{env, fs};
 
-#[path = "src/toml.rs"]
+#[path = "../../../crates/wizir/src/toml.rs"]
 #[expect(
     dead_code,
     unreachable_pub,
@@ -116,18 +116,31 @@ struct Row {
     result: Option<(u32, String)>,
 }
 
-fn main() {
-    println!("cargo::rerun-if-changed=src/instructions.toml");
-    println!("cargo::rerun-if-changed=src/toml.rs");
-    let manifest = env::var("CARGO_MANIFEST_DIR")
-        .unwrap_or_else(|_| defect(0, format_args!("Cargo names the crate's directory")));
-    let source = fs::read_to_string(Path::new(&manifest).join("src/instructions.toml"))
+fn main() -> std::process::ExitCode {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = root.join("crates/wizir/src/instructions.rs");
+    let source = fs::read_to_string(root.join(PATH))
         .unwrap_or_else(|error| defect(0, format_args!("{error}")));
-    let rows = read(&source);
-    let out = env::var("OUT_DIR")
-        .unwrap_or_else(|_| defect(0, format_args!("Cargo names the output directory")));
-    fs::write(Path::new(&out).join("instructions.rs"), generate(&rows))
-        .unwrap_or_else(|error| defect(0, format_args!("{error}")));
+    let generated = generate(&read(&source));
+    match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => {
+            fs::write(output, generated).unwrap_or_else(|error| defect(0, format_args!("{error}")));
+        }
+        [flag] if flag == "--check" => {
+            if fs::read_to_string(output)
+                .is_ok_and(|current| current.replace("\r\n", "\n") == generated)
+            {
+                return std::process::ExitCode::SUCCESS;
+            }
+            eprintln!("instructions.rs is stale. Run cargo run --locked -p wizir-instructions.");
+            return std::process::ExitCode::FAILURE;
+        }
+        _ => {
+            eprintln!("usage: cargo run --locked -p wizir-instructions -- [--check]");
+            return std::process::ExitCode::FAILURE;
+        }
+    }
+    std::process::ExitCode::SUCCESS
 }
 
 fn defect(line: u32, message: fmt::Arguments<'_>) -> ! {

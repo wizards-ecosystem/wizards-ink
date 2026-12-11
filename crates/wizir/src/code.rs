@@ -293,7 +293,7 @@ pub struct Numeric {
 }
 
 // The instruction rows of `instructions.toml`, a row's place its opcode: `instructions!` and `Op::effects`.
-include!(concat!(env!("OUT_DIR"), "/instructions.rs"));
+include!("instructions.rs");
 
 pub(crate) use instructions;
 

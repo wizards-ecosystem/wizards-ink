@@ -164,7 +164,10 @@ JOBS: dict[str, tuple[Step, ...]] = {
     "format": (
         ("cargo", "fmt", "--all", "--check"),
     ),
-    "lint": (("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"),),
+    "lint": (
+        ("cargo", "run", "--locked", "-p", "wizir-instructions", "--", "--check"),
+        ("cargo", "clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"),
+    ),
     "test": (
         (*TEST, "--workspace"),
     ),
