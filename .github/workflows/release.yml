@@ -12,11 +12,6 @@ on:
       evidence_commit:
         description: "Full retained agent evidence commit SHA; optional for build-only rehearsal"
         required: false
-      deploy_preview:
-        description: "Deploy the checked artifact to a protected candidate branch"
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -168,6 +163,8 @@ jobs:
     permissions:
       contents: read
     env:
+      BASE_PATH: /
+      SITE_URL: https://wizzylang.org
       WIZZY_DOCS_VERSION: ${{ needs.metadata.outputs.version }}
       WIZZY_LANGUAGE_LEVEL: ${{ needs.metadata.outputs.language-level }}
       WIZZY_SOURCE_COMMIT: ${{ needs.metadata.outputs.commit }}
@@ -242,12 +239,15 @@ jobs:
           pnpm docs:snapshots:retain -- --origin https://wizzylang.org
           pnpm docs:machine:check
           npx --yes wrangler@4.129.0 deploy --dry-run
-      - name: retain the checked production artifact
+      - name: package the checked publication artifact
+        if: github.event_name == 'push' && github.event.repository.private == false
+        run: python scripts/package_release.py --format zip site/dist site-package/wizzy-site.zip
+      - name: retain the publication archive for approval
         if: github.event_name == 'push' && github.event.repository.private == false
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: wizzy-site
-          path: site/dist
+          name: wizzy-site-build
+          path: site-package/wizzy-site.zip
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -552,130 +552,29 @@ jobs:
           cargo package -p wzi --locked
           publish_once wzi
 
-  deploy-preview:
-    needs: [metadata, build-site]
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.deploy_preview) ||
-      (github.event_name == 'push' && github.event.repository.private == false)
-    runs-on: ubuntu-24.04
-    environment: production
-    permissions:
-      contents: read
-      deployments: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: wizzy-site-preview
-          path: site/dist
-      - id: deploy
-        name: deploy the checked candidate artifact
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          workingDirectory: site
-          wranglerVersion: "4.129.0"
-          command: >-
-            versions upload
-            --preview-alias=preview-${{ needs.metadata.outputs.commit }}
-            --tag=candidate-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
-            --message="candidate ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
-      - name: probe the protected candidate
-        env:
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
-          DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url }}
-        run: >-
-          node site/scripts/probe-deployment.mjs
-          --origin "$DEPLOYMENT_URL"
-          --artifact-root site/dist
-          --version "${{ needs.metadata.outputs.version }}"
-          --source-commit "${{ needs.metadata.outputs.commit }}"
-          --language-level "${{ needs.metadata.outputs.language-level }}"
-          --expect-access
-
-  deploy-production:
-    needs:
-      [
-        metadata,
-        build-site,
-        publish,
-        crates-io,
-        agent-rehearsal,
-        deploy-preview,
-      ]
+  approve-site:
+    needs: [metadata, build-site, publish, crates-io, agent-rehearsal]
     if: github.event_name == 'push' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     environment: production
     permissions:
       contents: read
-      deployments: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          name: wizzy-site-build
+          path: site-package
+      - name: attest the approved publication archive
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: site-package/wizzy-site.zip
+      - name: retain the approved archive for Cloudflare promotion
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
           name: wizzy-site
-          path: site/dist
-      - name: recheck the downloaded publication artifact
-        working-directory: site
-        run: node scripts/check-machine-docs.mjs
-      - id: upload
-        name: upload the checked publication artifact
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          workingDirectory: site
-          wranglerVersion: "4.129.0"
-          command: >-
-            versions upload
-            --preview-alias=release-${{ needs.metadata.outputs.commit }}
-            --tag=release-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}
-            --message="release ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
-      - name: probe the exact publication version before promotion
-        env:
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CLOUDFLARE_ACCESS_CLIENT_SECRET }}
-          DEPLOYMENT_URL: ${{ steps.upload.outputs.deployment-url }}
-        run: >-
-          node site/scripts/probe-deployment.mjs
-          --origin "$DEPLOYMENT_URL"
-          --artifact-root site/dist
-          --version "${{ needs.metadata.outputs.version }}"
-          --source-commit "${{ needs.metadata.outputs.commit }}"
-          --language-level "${{ needs.metadata.outputs.language-level }}"
-          --public
-          --expect-access
-      - name: promote the checked Worker version
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          workingDirectory: site
-          wranglerVersion: "4.129.0"
-          command: >-
-            versions deploy
-            --version-tag=release-${{ needs.metadata.outputs.version }}-${{ github.run_id }}-${{ github.run_attempt }}@100%
-            --message="release ${{ needs.metadata.outputs.tag }} at ${{ needs.metadata.outputs.commit }}"
-            --yes
-      - name: probe production, redirects, TLS, and immutable routes
-        run: >-
-          node site/scripts/probe-deployment.mjs
-          --origin https://wizzylang.org
-          --artifact-root site/dist
-          --version "${{ needs.metadata.outputs.version }}"
-          --source-commit "${{ needs.metadata.outputs.commit }}"
-          --language-level "${{ needs.metadata.outputs.language-level }}"
-          --public
-          --redirect-origin http://www.wizzylang.org
-          --redirect-origin https://www.wizzylang.org
+          path: site-package/wizzy-site.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -118,15 +118,13 @@ existing version.
 
 ## Cloudflare Workers Static Assets
 
-Production uses the asset-only Worker `wizzylang-site`. GitHub Actions builds and
-checks the artifact, uploads an immutable Worker version, probes its protected preview,
-and promotes that version. Do not connect the repository to Cloudflare Workers Builds.
-
-Only a validated `v*` tag from a public repository can reach production deployment.
-Native and crate publication, the retained agent rehearsal, archive checksum agreement,
-and the required `production` environment approval precede promotion. Pushes to `main`
-and pull requests build noindex artifacts. A manual release rehearsal can deploy an
-Access-protected candidate after the review described in the operations runbook.
+Cloudflare Workers Builds uploads a noindex version of the asset-only Worker
+`wizzylang-site` on pushes to `main`. Its version URLs require Cloudflare Access.
+GitHub Actions builds the release artifacts and attests the site archive after the
+tag, native and crate publication, agent rehearsal, and `production` approval pass.
+The release operator verifies that archive, uploads it to Cloudflare, checks its
+protected version URL, and promotes the same version. Cloudflare credentials stay
+with Cloudflare and the release operator.
 
 The [website operations runbook](../docs/launch/site-operations.md) owns account setup,
 credentials, protected previews, domain attachment, publication, rollback, and removal.

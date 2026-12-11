@@ -1,178 +1,109 @@
 # Wizzy website operations
 
-This is the maintainer runbook for the Cloudflare and GitHub resources behind
-`wizzylang.org`: the launch procedure, rollback and take-down. It does not authorize
-publication; the checklist of
-[ADR-0235](../decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)
-and [Gate 2](readiness.md#gate-2-public-preview) do that.
+Cloudflare Workers Builds uploads protected versions of `wizzylang-site` from `main`.
+The release operator promotes the attested site archive for a reviewed release tag.
+The [release checklist](readiness.md#gate-2-public-preview) governs public launch.
 
-Never paste a Cloudflare credential into this file, an issue, a workflow input, or a
-shell command. Account, zone, token and Access identifiers are kept in the maintainer's
-private record, not in the repository.
+## Worker configuration
 
-## Current state
+Open **Builds** under **Settings** for **wizzylang-site** in Cloudflare. Connect
+`wizards-ecosystem/wizards-ink` on `main` with the repository root `site` and branch
+preview builds disabled. Select the **Wizzy Workers Builds** token, which has Workers
+Scripts Write on the account.
 
-The site is not deployed. The apex and `www` DNS records are not changed, no Worker Custom
-Domain is attached, the Worker's production `workers.dev` route is off, and Cloudflare
-Workers Builds is not connected. GitHub Actions is the only builder. A deployed preview
-sits behind a Cloudflare Access application, which redirects an anonymous request; the
-build carries `noindex, nofollow` and its `robots.txt` disallows crawling.
+| Setting | Value |
+| --- | --- |
+| Build command | `corepack pnpm install --frozen-lockfile && WIZZY_SOURCE_COMMIT="$WORKERS_CI_COMMIT_SHA" corepack pnpm build` |
+| Deploy command | `npx --yes wrangler@4.129.0 versions upload` |
+| Build variables | `NODE_VERSION=24.20.0`, `SKIP_DEPENDENCY_INSTALL=1`, `SITE_URL=https://wizzylang.org`, `BASE_PATH=/`, `SITE_PUBLIC=0` |
 
-The deployment token has only Workers Scripts Write on the one account. Do not broaden it to
-manage DNS or Access. Custom Domain, redirect, and Access changes remain deliberate
-maintainer operations, independent from a release artifact upload.
-
-The repository configuration is owned by:
-
-- `site/wrangler.jsonc`: asset directory and Worker identity;
-- `.github/workflows/site.yml`: site verification;
-- `.github/workflows/release.yml`: candidate upload, protected route probe, immutable
-  production upload, promotion, and public probes;
-- `site/scripts/probe-deployment.mjs`: hosted-route, Access, indexing, Markdown,
-  snapshot, TLS, and redirect assertions; and
-- `site/README.md`: build and hosting contract.
+Keep the production `workers.dev` route disabled and version URLs behind the existing
+Cloudflare Access application. `site/wrangler.jsonc` defines the Worker. For operator
+uploads, use a Workers Scripts Write credential. For the authenticated preview probe,
+use a service token admitted only by the preview policy. Keep credentials and account
+identifiers in the maintainer's private store.
 
 ## Finish the launch
 
-Perform these steps for one reviewed candidate source commit C. Retain agent evidence
-afterward in a separate commit E as described in the [rehearsal runbook](../../evals/agents/README.md).
-Stop if a step fails; do not work around a gate or upload a locally modified replacement artifact.
+Use one reviewed candidate source commit C. Retain agent evidence in a separate commit
+E. [Rehearsal instructions](../../evals/agents/README.md)
 
-### 1. Close the release gates
+Release rehearsals read the live snapshot index. At the first launch, verify the
+current bootstrap through its protected version URL before approving public routes.
+Attach `wizzylang.org` as a Worker Custom Domain and add a proxied `www` record with a
+301 or 308 to the apex for both schemes, preserving path and query. The apex should
+serve the noindex bootstrap and return 404 at `/versions/index.json`. Route attachment
+is the first public exposure. Wait until you have approved that exposure before making
+these Cloudflare changes.
 
-1. Prepare the official candidate archives with a manual release workflow at C, omitting
-   `evidence_commit` and leaving `deploy_preview=false`. Download the retained
-   `release-rehearsal-v<version>` bundle. Complete the Gate 2 installation checks and the
-   Codex and Claude Code rehearsal using those exact archives, then retain their original
-   `dist/SHA256SUMS` and `candidate-build.json` with the rehearsal evidence in E. Inspect
-   the synthetic prompts, complete transcripts, project snapshots, build provenance, and
-   graders retained at E before E is pushed; a branch in a public repository is public.
-2. Confirm the intended `v<toolchain-semver>` equals the `wzi` workspace version and the
-   released language level has a checked-in generated skill reference.
-   Prepare the required 1200 by 630 site social card. Rasterize the canonical artwork
-   separately at 1280 by 640 for the GitHub repository social preview and set that preview
-   in repository settings.
-3. Rotate any Cloudflare credential that was ever broader than the deployment token's scope.
-   Confirm that no credential value exists in shell history, workflow logs, repository
-   files, or issues.
-4. Confirm the repository checklist of
-   [Making the repository public](readiness.md#making-the-repository-public) still holds at C.
+### 1. Rehearse the candidate
 
-### 2. Protect the production environment
+1. Dispatch the manual release workflow at C with the intended tag. Download
+   `release-rehearsal-v<version>` and `wizzy-site-preview` from that run.
+2. Complete the installation and agent rehearsals using those exact archives. Retain
+   the original `dist/SHA256SUMS` and `candidate-build.json` with the evidence in E.
+   Review the prompts, transcripts, project snapshots, and graders before pushing E.
+3. From a clean checkout at C, upload the downloaded `wizzy-site-preview` directory
+   with the Wrangler upload command below and a candidate message. Run the preview
+   probe below with the candidate directory and omit `--public`. Confirm sign-in
+   using the maintainer's browser.
+4. Confirm the tag and advertised language levels match C. Prepare the 1200 by 630
+   site social card and set the repository's 1280 by 640 social preview. Complete the
+   repository publication checklist and rotate any broader deployment credentials.
 
-1. Add the release owner as a required reviewer for the GitHub `production` environment.
-   Enable “prevent self-review” only when a second authorized reviewer is available.
-   Disable administrator bypass if the repository's plan exposes that control.
-2. Recheck that only `main` and `v*` may deploy to the environment.
-3. Copy the following values into environment secrets without displaying them in logs:
-   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
-   `CLOUDFLARE_ACCESS_CLIENT_ID`, and `CLOUDFLARE_ACCESS_CLIENT_SECRET`.
-   Read the values from the maintainer's private record.
-4. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full lowercase SHA of E. Its record
-   must name C, the intended release version, and the levels `wzi levels` at C reports,
-   which are the ones the release advertises.
-5. Run a secret-free configuration review: the deployment token must still have only
-   Workers Scripts Write, and the Access service token must still be admitted only by the probe policy.
+### 2. Approve the public archive
 
-### 3. Rehearse the hosted candidate
+1. Restrict GitHub's `production` environment to `main` and `v*`. Add the release owner
+   as required reviewer and disable administrator bypass when available. Require review
+   for the `release` environment used by crates.io Trusted Publishing.
+2. Set `WIZZY_AGENT_EVIDENCE_COMMIT` to the full SHA of E. Verify that E binds the tag
+   to C and to the exact rehearsal archives.
+3. Push the signed tag at C. GitHub compares the complete rebuilt native and skill
+   archive set with the rehearsal manifest before public attestation and publication.
+   Review and approve the `approve-site` job after the GitHub Release and crates.io
+   jobs finish and the candidate preview passes. This job attests and retains
+   `wizzy-site`.
 
-Run the release workflow manually from the exact candidate branch:
+### 3. Upload and probe the exact archive
 
-```sh
-gh workflow run release.yml \
-  --ref main \
-  -f tag=vX.Y.Z \
-\
-  -f evidence_commit=FULL_EVIDENCE_COMMIT_SHA \
-  -f deploy_preview=true
-```
-
-Replace `FULL_EVIDENCE_COMMIT_SHA` with E. Approve the environment only after checking
-that the workflow source is C and the rehearsal validated E. The workflow must build
-and retain the noindex artifact, upload a new immutable Worker version, and probe its
-Access-protected version URL. Check the reported candidate URL both anonymously and with
-the maintainer login. Anonymous access must not return the site.
-
-Retain the workflow's `agent-rehearsal-identity` artifact and summary, which bind C, E,
-the version, validation status, candidate workflow provenance, expected archive map, and
-deterministic evidence archive digest. The trusted
-validator at C reads only the versioned evidence subtree from E and executes no evidence
-code. An earlier manual build may omit `evidence_commit` to prepare artifacts; its
-`not-required-unverified` result does not close the agent gate. Manual input is independent
-of the public-tag evidence variable.
-
-### 4. Attach the public routes
-
-Do this only after the candidate and human release review pass. Attaching the apex makes
-the current noindex bootstrap deployment reachable immediately, so treat this step as the
-beginning of publication and proceed directly to the tag promotion.
-
-1. In Cloudflare Workers & Pages, open `wizzylang-site` and add
-   `wizzylang.org` as a Worker Custom Domain. Do not create a second Worker, Pages
-   project, Worker route, or Cloudflare build.
-2. Add one proxied `www` DNS record in the `wizzylang.org` zone and one zone-scoped
-   Redirect Rule. It must redirect both HTTP and HTTPS requests from
-   `www.wizzylang.org` to `https://wizzylang.org`, preserving the full path and query
-   string. It must not match any other hostname.
-3. Leave the production `workers.dev` route disabled and leave preview URLs behind the
-   existing Access application.
-4. Confirm that the apex currently returns the expected noindex bootstrap and that `www`
-   performs a 301 or 308 redirect to the same path on the apex. If either routes
-   elsewhere, detach what was just added and stop.
-
-### 5. Promote the tag
-
-Push the reviewed tag. Do not dispatch a substitute production deployment manually:
+From a clean checkout at C, use a current authenticated GitHub CLI. Set `run` to the
+successful tag workflow run ID, `tag` to its tag, `commit` to C, `level` to the released
+language level, and `artifact` to a new directory path.
 
 ```sh
-git tag -s vX.Y.Z -m "Wizzy vX.Y.Z"
-git push origin vX.Y.Z
+python scripts/fetch_release_site.py --run "$run" --tag "$tag" \
+  --commit "$commit" --output "$artifact"
+npx --yes wrangler@4.129.0 versions upload --config site/wrangler.jsonc \
+  --assets "$artifact" --message "release $tag at $commit"
 ```
 
-The tag workflow must validate E against C and compare the complete rebuilt native/skill
-archive set with the retained candidate manifest before any public artifact attestation,
-GitHub Release, or crates.io publication. Any byte difference blocks promotion; resolve
-the build difference and repeat the candidate process. It must then publish the release and
-crates, download the exact checked public site artifact, upload it as an immutable Worker
-version, probe the version URL through Access, promote that version by its unique tag, and
-then probe the apex, redirect, TLS, sitemap, robots policy, Markdown routes, and versioned
-snapshots. Publication is incomplete until every job is green.
+Set `preview` to Wrangler's immutable version URL. Provide `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET` from the private store to the probe's environment.
+The probe checks the anonymous Access challenge and compares authenticated responses
+with the archive.
 
-After the first green public deployment:
+```sh
+node site/scripts/probe-deployment.mjs --origin "$preview" \
+  --artifact-root "$artifact" --version "${tag#v}" --source-commit "$commit" \
+  --language-level "$level" --public --expect-access
+```
 
-1. Download the checked `wizzy-site` artifact from the exact release workflow run to
-   `site/dist` on a clean machine. Use that run's trusted source commit and language
-   level, then run the public probe:
+### 4. Promote
+
+1. Promote the version ID checked in step 3 at 100 percent in the Worker deployment
+   history. Verify the apex and both redirect schemes.
 
    ```sh
-   node site/scripts/probe-deployment.mjs \
-     --origin https://wizzylang.org \
-     --artifact-root site/dist \
-     --version X.Y.Z \
-     --source-commit <40-character-source-commit> \
-     --language-level 0.1 \
-     --public \
+   node site/scripts/probe-deployment.mjs --origin https://wizzylang.org \
+     --artifact-root "$artifact" --version "${tag#v}" --source-commit "$commit" \
+     --language-level "$level" --public \
      --redirect-origin http://www.wizzylang.org \
      --redirect-origin https://www.wizzylang.org
    ```
 
-   Both protected and public probes require this checked artifact and exact release
-   identity. They compare the deployed index and requested manifest byte for byte,
-   hash every requested version payload, and compare the homepage and selected
-   current machine-documentation assets to the artifact. This does not verify every
-   HTML, CSS, or JavaScript asset or every historical version payload. The artifact
-   must come from the trusted workflow; a locally authored manifest is not release
-   evidence. Access probes also require anonymous denial followed by successful
-   credentialed content checks; credentialed requests reject redirects and have
-   deadlines.
-
-2. Confirm an anonymous preview URL is still blocked by Access.
-3. Set the GitHub repository homepage to `https://wizzylang.org`.
-4. Delete every local copy of the four credentials after GitHub has the four protected
-   environment secrets and a successful release proves they work.
-
-5. Record the promoted Worker version ID, deployment time, release SHA, route checks,
-   and preceding rollback version in the retained launch record.
+2. Confirm the preview URL still requires Access. Set the repository homepage to
+   `https://wizzylang.org`. Retain the promoted and preceding version IDs, tested
+   source SHA, deployment time, and probe results in the launch record.
 
 ## Roll back a bad release
 
@@ -197,13 +128,13 @@ preserve evidence, and follow the security-reporting process.
 This operation is broader because public routing exists. Preserve the final artifact and
 deployment record first.
 
-1. Disable release deployments by removing the four GitHub environment secrets.
+1. Disable the Worker's Git builds in Cloudflare and stop production approvals in GitHub.
 2. Detach the `wizzylang.org` Custom Domain from only `wizzylang-site`.
 3. Delete only the zone-scoped `www.wizzylang.org` Redirect Rule and the `www` DNS record
    created for it. Do not delete the zone or domain registration.
 4. Delete the preview Access application and its service token.
-5. Delete `wizzylang-site`, revoke its deployment API token, remove its GitHub
-   environment, and remove any remaining local copies of the credentials.
+5. Delete `wizzylang-site`, revoke its Cloudflare build and upload credentials, and
+   remove its production approval environment in GitHub.
 6. Verify the apex no longer serves Worker content, `www` no longer redirects through the
    removed rule, the protected preview is gone, and no unrelated Cloudflare resource was
    changed.
