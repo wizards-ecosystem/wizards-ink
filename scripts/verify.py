@@ -170,6 +170,7 @@ LAND: tuple[check.Step, ...] = (
 
 SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
+LINKED_COMPONENT = "standalone_component_uses_its_locked_artifact"
 BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
 GENERATIONS = "frontend::bootstrap::retained_generations_compare_single_file_run_corpus"
 
@@ -179,7 +180,10 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_single_file_run
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 NIGHT: dict[str, tuple[Command, ...]] = {
     "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "5", "--seconds-per-target", "5400"),),
-    "soak": ((*SOAK, "--skip", LINKED_EXECUTABLES, "--skip", BOOTSTRAP, "--skip", GENERATIONS),),
+    "soak": ((
+        *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
+        "--skip", BOOTSTRAP, "--skip", GENERATIONS,
+    ),),
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -301,16 +305,20 @@ def changed(args: argparse.Namespace) -> int:
     return execute("changed", plan)
 
 
+def linked_component(toolchain: Path) -> Command:
+    return (
+        "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wizc", "--test", "component",
+        "--", "--ignored", "--exact", LINKED_COMPONENT, "--nocapture",
+    )
+
+
 def bootstrap(args: argparse.Namespace) -> int:
     out = args.out.resolve()
     if out.is_relative_to(ROOT / "compiler"):
         raise VerifyError("the bootstrap directory must be outside the compiler package")
     toolchain = out / "toolchain"
     stage = (PY, "scripts/toolchain.py", str(toolchain))
-    component = (
-        "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wizc", "--test", "component",
-        "--", "--ignored", "--exact", "standalone_component_uses_its_locked_artifact", "--nocapture",
-    )
+    component = linked_component(toolchain)
     compare = (
         "env", f"WIZZY_TOOLCHAIN={toolchain}", f"WIZZY_BOOTSTRAP={out / 'builds'}",
         *TEST, "--workspace", "--test", "corpus",
@@ -535,6 +543,7 @@ def soak_commands(toolchain: Path) -> tuple[Command, ...]:
     return (
         *NIGHT["soak"],
         (PY, "scripts/toolchain.py", str(toolchain)),
+        linked_component(toolchain),
         ("env", f"WIZZY_TOOLCHAIN={toolchain}", *SOAK, "--exact", LINKED_EXECUTABLES),
     )
 
