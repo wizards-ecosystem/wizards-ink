@@ -28,7 +28,7 @@ use std::sync::Arc;
 use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType, Writeback};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
-use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
+use crate::execution::{CallDepth, ResourceLimit};
 use crate::interp::builtins::Host;
 use crate::interp::value::Value as GuestValue;
 use crate::interp::{ConstantCache, Panic};
@@ -658,8 +658,6 @@ pub struct CompiledParts {
 
 pub struct CompiledProgram {
     bodies: Vec<Option<CompiledBody>>,
-    identities: Vec<CallableIdentity>,
-    spans: Vec<Vec<wizir::span::Span>>,
     hot_loop_complete: Vec<bool>,
     direct_bodies: Vec<bool>,
     closure_plans: Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>>,
@@ -737,20 +735,6 @@ impl CompiledProgram {
             .collect::<Result<_, String>>()?;
         Ok(Self {
             bodies,
-            identities: program
-                .bodies
-                .iter()
-                .map(|body| CallableIdentity {
-                    module: body.module,
-                    span: body.span,
-                    name: body.name.clone(),
-                })
-                .collect(),
-            spans: program
-                .bodies
-                .iter()
-                .map(|body| body.spans.clone())
-                .collect(),
             hot_loop_complete,
             direct_bodies,
             closure_plans,

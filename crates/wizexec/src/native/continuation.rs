@@ -2,7 +2,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::NonNull;
 
-use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FUEL, FailureSite, TaskKey};
+use crate::execution::{
+    CallDepth, CallOwnership, CallableIdentity, DepthRefusal, FUEL, FailureSite, TaskKey,
+};
 use crate::interp::heap::deactivate_frame;
 use crate::interp::value::{
     Capture, Heap, PlaceError, TaskResult, Value as GuestValue, cleanup_plan, cleanup_values,
@@ -380,7 +382,14 @@ impl CompiledProgram {
             }
             Err(refusal) => {
                 state.ownership = Some(CallOwnership::Refused);
-                Some(self.refused_call(refusal, task, active, exit.pc, target))
+                Some(refused_call(
+                    host.program(),
+                    refusal,
+                    task,
+                    active,
+                    exit.pc,
+                    target,
+                ))
             }
         }
     }
@@ -632,26 +641,31 @@ impl CompiledProgram {
         let register = source.ok_or_else(|| format!("body {} returned no register", active.0))?;
         Ok(Some(NativeChunk::Returned(register)))
     }
+}
 
-    fn refused_call(
-        &self,
-        refusal: DepthRefusal,
-        task: TaskKey,
-        caller: BodyId,
-        pc: u32,
-        target: BodyId,
-    ) -> NativeChunk {
-        let identity = &self.identities[caller.0 as usize];
-        let site = FailureSite::Source {
-            module: identity.module,
-            span: self.spans[caller.0 as usize][pc as usize],
-        };
-        NativeChunk::ResourceLimit(refusal.at(
-            task,
-            site,
-            self.identities[target.0 as usize].clone(),
-        ))
-    }
+fn refused_call(
+    program: &Program,
+    refusal: DepthRefusal,
+    task: TaskKey,
+    caller: BodyId,
+    pc: u32,
+    target: BodyId,
+) -> NativeChunk {
+    let caller = program.body(caller);
+    let site = FailureSite::Source {
+        module: caller.module,
+        span: caller.spans[pc as usize],
+    };
+    let target = program.body(target);
+    NativeChunk::ResourceLimit(refusal.at(
+        task,
+        site,
+        CallableIdentity {
+            module: target.module,
+            span: target.span,
+            name: target.name.clone(),
+        },
+    ))
 }
 
 impl NativeState {
