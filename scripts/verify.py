@@ -181,6 +181,7 @@ LAND: tuple[check.Step, ...] = (
     *check.JOBS["lint"],
     *check.JOBS["wasm"],
     check.AGENT_REFERENCE,
+    (PY, "-m", "unittest", "discover", "-s", "scripts"),
     *check.JOBS["test"],
 )
 
@@ -219,7 +220,8 @@ RETAIN: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
-RAN = re.compile(r"^running (\d+) tests?$", re.MULTILINE)
+PASSED = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed;", re.MULTILINE)
+CUSTOM_PASSED = re.compile(r"^test \S+ \.\.\. ok$", re.MULTILINE)
 FAILURE_LINE = re.compile(r"panicked|FAILED|^failures:|^error|^test result: FAILED|timed out|AddressSanitizer|Undefined Behavior")
 
 
@@ -266,7 +268,12 @@ def runs_tests(step: check.Step) -> bool:
 
 
 def tests_ran(output: str) -> int:
-    return sum(int(count) for count in RAN.findall(output))
+    text = re.sub(r"\x1b\[[0-9;]*m", "", output)
+    summaries = PASSED.findall(text)
+    if summaries:
+        return sum(map(int, summaries))
+    # Custom harnesses print test lines without libtest's final summary.
+    return len(CUSTOM_PASSED.findall(text))
 
 
 def run_step(step: check.Step) -> int:
@@ -288,7 +295,14 @@ def run_step(step: check.Step) -> int:
     return code
 
 
+def require_unfiltered() -> None:
+    for name in ("WIZZY_CASES", "WIZZY_COMPILER", "WIZZY_BLESS"):
+        if name in os.environ:
+            raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
+
+
 def execute(label: str, plan: tuple[check.Step, ...]) -> int:
+    require_unfiltered()
     failed = 0
     for step in plan:
         print(f"$ {check.shown(step)}", flush=True)
@@ -349,6 +363,7 @@ def bootstrap(args: argparse.Namespace) -> int:
         if args.against:
             print(f"compare with {args.against}")
         return 0
+    require_unfiltered()
     if out.exists():
         raise VerifyError(f"{out} already exists; choose a new directory")
     try:
@@ -359,6 +374,10 @@ def bootstrap(args: argparse.Namespace) -> int:
         source = {"tree": git("rev-parse", "HEAD^{tree}"), "dirty": bool(git("status", "--porcelain"))}
     except (OSError, VerifyError):
         source = None  # A source archive has no checkout.
+    try:
+        bootstrap_artifacts.capture_inputs(out)
+    except (OSError, ValueError) as error:
+        raise VerifyError(str(error)) from error
     for step in probes:
         print(f"$ {check.shown(step)}", flush=True)
         try:
@@ -393,8 +412,10 @@ def generations(args: argparse.Namespace) -> int:
         for step in plan:
             print(check.shown(step))
         return 0
+    require_unfiltered()
     try:
         bootstrap_artifacts.verify_retained(out)
+        bootstrap_artifacts.verify_checkout(out)
     except (OSError, ValueError) as error:
         raise VerifyError(str(error)) from error
     return execute("generations", plan)
@@ -576,6 +597,7 @@ def night(args: argparse.Namespace) -> int:
             for command in commands:
                 print(f"{name}: {' '.join(command)}")
         return 0
+    require_unfiltered()
     if sys.platform != "linux":
         print("the night runs on Linux; on Windows run it inside WSL", file=sys.stderr)
         return 2

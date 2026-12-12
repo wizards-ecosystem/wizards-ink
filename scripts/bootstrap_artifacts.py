@@ -3,6 +3,7 @@
 import hashlib
 import json
 import platform
+import shutil
 from pathlib import Path
 
 from toolchain import EXE, ROOT, RUNTIME_ARCHIVES, TARGETS
@@ -42,11 +43,12 @@ def artifacts(out):
     linker = substrate.parent / "bin" / f"rust-lld{EXE}"
     items = {
         "target": target,
-        "Cargo.lock": fingerprint(ROOT / "Cargo.lock"),
-        "rust-toolchain.toml": fingerprint(ROOT / "rust-toolchain.toml"),
+        "Cargo.lock": fingerprint(out / "inputs" / "Cargo.lock"),
+        "rust-toolchain.toml": fingerprint(out / "inputs" / "rust-toolchain.toml"),
         "compiler": tree_fingerprint(first / "compiler"),
         "std": tree_fingerprint(first / "std"),
         "rust-lld": fingerprint(linker),
+        "linker-bin": tree_fingerprint(substrate.parent / "bin"),
         "linker-libraries": tree_fingerprint(substrate.parent / "lib"),
         **{f"link/{path.name}": fingerprint(path) for path in sorted(substrate.iterdir())
            if path.name not in RUNTIME_ARCHIVES.values()},
@@ -65,6 +67,24 @@ def artifacts(out):
         if items[name] != tree_fingerprint(second / name):
             raise ValueError(f"bootstrap source copies differ: {name}")
     return items
+
+
+INPUTS = ("Cargo.lock", "rust-toolchain.toml")
+
+
+def capture_inputs(out: Path):
+    """Retain the checkout inputs before any build starts."""
+    inputs = out / "inputs"
+    inputs.mkdir(parents=True)
+    for name in INPUTS:
+        shutil.copyfile(ROOT / name, inputs / name)
+
+
+def verify_checkout(out: Path):
+    """The generation comparison uses the current checkout as well as retained artifacts."""
+    for name in INPUTS:
+        if fingerprint(ROOT / name) != fingerprint(out / "inputs" / name):
+            raise ValueError(f"the current checkout differs from the bootstrap input: {name}")
 
 
 def read_manifest(path: Path):
@@ -92,6 +112,7 @@ def verify_retained(out: Path):
 
 
 def record(out, provenance, reference):
+    verify_checkout(out)
     items = artifacts(out)
     # The host tool is provenance only. Compare its outputs and both runtime archives.
     host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")

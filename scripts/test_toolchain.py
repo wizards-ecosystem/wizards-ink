@@ -24,6 +24,7 @@ class ToolchainStaging(unittest.TestCase):
                 return path
 
             file(f"sysroot/lib/rustlib/{host}/bin/rust-lld{toolchain.EXE}")
+            file("sysroot/bin/libLLVM-test.dll")
             for notice in ("COPYRIGHT.html", "COPYRIGHT-library.html"):
                 file(f"sysroot/share/doc/rust/{notice}")
             target_lib = f"sysroot/lib/rustlib/{target}/lib"
@@ -60,9 +61,26 @@ class ToolchainStaging(unittest.TestCase):
                     for source in ("compiler", "std"):
                         file(f"out/builds/{build}/{source}/main.wzi")
 
+                bootstrap_artifacts.capture_inputs(out)
                 bootstrap_artifacts.record(out, None, None)
                 bootstrap_artifacts.verify_retained(out)
-                for name in (f"bin/rust-lld{toolchain.EXE}", f"{target}/libc.a", f"{target}/libwizbin_component.a"):
+                bootstrap_artifacts.verify_checkout(out)
+                for name in ("Cargo.lock", "rust-toolchain.toml"):
+                    current = checkout / name
+                    original = current.read_bytes()
+                    current.write_bytes(b"changed checkout")
+                    bootstrap_artifacts.verify_retained(out)
+                    with self.assertRaises(ValueError, msg=name):
+                        bootstrap_artifacts.verify_checkout(out)
+                    with self.assertRaises(ValueError, msg=name):
+                        bootstrap_artifacts.record(out, None, None)
+                    current.write_bytes(original)
+                    retained = out / "inputs" / name
+                    retained.write_bytes(b"changed snapshot")
+                    with self.assertRaises(ValueError, msg=name):
+                        bootstrap_artifacts.verify_retained(out)
+                    retained.write_bytes(original)
+                for name in (f"bin/rust-lld{toolchain.EXE}", "bin/libLLVM-test.dll", f"{target}/libc.a", f"{target}/libwizbin_component.a"):
                     staged = root / "lib" / "wizzy" / name
                     original = staged.read_bytes()
                     staged.write_bytes(b"changed input")

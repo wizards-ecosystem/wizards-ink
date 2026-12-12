@@ -162,19 +162,24 @@ def explain(left, right):
 
 def compare(directory):
     source = directory / "source.tar"
-    checkout = directory / "checkout"
-    subprocess.run(["git", "archive", "--format=tar", "-o", source, "HEAD"], cwd=ROOT, check=True)
-    extract(source, checkout)
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    tree = subprocess.check_output(["git", "rev-parse", f"{commit}^{{tree}}"], cwd=ROOT, text=True).strip()
+    print(f"source commit {commit}, tree {tree}", flush=True)
+    subprocess.run(["git", "archive", "--format=tar", "-o", source, commit], cwd=ROOT, check=True)
+    registry_checkout = directory / "registry-src"
+    vendor_checkout = directory / "vendor-src"
+    extract(source, registry_checkout)
+    extract(source, vendor_checkout)
     home = directory / "cargo-home"
     home.mkdir()
     with (home / "config.toml").open("wb") as config:
         subprocess.run(["cargo", "vendor", "--locked", "--versioned-dirs", directory / "vendor"],
-                       cwd=checkout, stdout=config, check=True)
+                       cwd=vendor_checkout, stdout=config, check=True)
     original = directory / "registry"
     rebuilt = directory / "replay"
     env = dict(os.environ)
-    build(ROOT, original, directory / "registry-target", env)
-    build(checkout, rebuilt, directory / "vendor-target",
+    build(registry_checkout, original, directory / "registry-target", env)
+    build(vendor_checkout, rebuilt, directory / "vendor-target",
           {**env, "CARGO_HOME": str(home), "CARGO_NET_OFFLINE": "true"})
     differences = []
     for name in RUNTIME_ARCHIVES.values():
