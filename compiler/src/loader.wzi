@@ -202,30 +202,129 @@ conform LoadError to ConvertsTo<Unloaded> {
     }
 }
 
-/// The project at `root` in `workspace`: the root package's `src/` then `tests/`, then the `src/`
-/// of each package its lock names, then the standard modules any of them imports.
+/// All a load may read: the root package's directory, which paths show as `shown`, and the
+/// directory of each path dependency its package file names, opened before anything else is read.
+pub struct Root {
+    folder: fs.Dir
+    shown: String
+    paths: Map<String, Result<fs.Dir, LoadError>>
+}
+
+/// The root at `folder`, with each path dependency resolved lexically from `shown` and opened by
+/// `open`; a package file that does not read names none, and the load reports why.
+pub fn reach(
+    folder: fs.Dir,
+    shown: String,
+    toolchain: Toolchain,
+    open: fn(String) -> Result<fs.Dir, fs.Error> uses fs.read,
+) -> Root
+    uses fs.read
+{
+    var paths = Map<String, Result<fs.Dir, LoadError>>()
+    let text = match fs.read_text(folder, "wzi.toml") {
+        Ok(text) => text
+        Err(_) => return Root(folder, shown, paths)
+    }
+    let package = match manifest.read("wzi.toml", text, true, toolchain) {
+        Ok(package) => package
+        Err(_) => return Root(folder, shown, paths)
+    }
+    for dependency in package.dependencies {
+        if let manifest.Requirement.Path(relative) = dependency.requirement {
+            paths[relative] = dependency_folder(shown, relative, open)
+        }
+    }
+    Root(folder, shown, paths)
+}
+
+/// `relative` from `shown` as stage 0 reaches it: never absolute, and a `..` leaves a real
+/// directory, never a link, and never climbs above an absolute root.
+fn dependency_folder(
+    shown: String,
+    relative: String,
+    open: fn(String) -> Result<fs.Dir, fs.Error> uses fs.read,
+) -> Result<fs.Dir, LoadError>
+    uses fs.read
+{
+    let denied = cannot_read(relative, "permission denied")
+    let climbs = relative.split("/").contains("..")
+    if absolute_path(relative) || (climbs && relative.contains("\\")) {
+        return Err(denied)
+    }
+    let path = tool_paths.under(shown, relative)
+    if !climbs {
+        return reached(open(path), relative)
+    }
+    let absolute = path.starts_with("/")
+    var above = List<String>()
+    var held = List<String>()
+    for part in path.split("/") {
+        match part {
+            "" | "." => {}
+            ".." if held.len() == 0 => {
+                if absolute {
+                    return Err(denied)
+                }
+                above.push("..")
+            }
+            ".." => {
+                let name = held.pop() ?? ""
+                let parent = spelled(absolute, above, held)
+                let found = match open(parent) {
+                    Ok(folder) => fs.lstat(folder, name)
+                    Err(error) => Err(error)
+                }
+                match found {
+                    Ok(entry) if entry.kind == fs.Kind.Dir => {}
+                    Ok(entry) if entry.kind == fs.Kind.Link => return Err(denied)
+                    Ok(_) => return Err(cannot_read(relative, "I/O error"))
+                    Err(error) =>
+                        return Err(cannot_read(relative, manifest.reason(error)))
+                }
+            }
+            _ => held.push(part)
+        }
+    }
+    reached(open(spelled(absolute, above, held)), relative)
+}
+
+fn spelled(absolute: Bool, above: List<String>, held: List<String>) -> String {
+    var parts = above
+    parts.extend(held)
+    if absolute {
+        "/{parts.join("/")}"
+    } else if parts.len() == 0 {
+        "."
+    } else {
+        parts.join("/")
+    }
+}
+
+fn reached(
+    opened: Result<fs.Dir, fs.Error>,
+    relative: String,
+) -> Result<fs.Dir, LoadError> {
+    match opened {
+        Ok(folder) => Ok(folder)
+        Err(error) => Err(cannot_read(relative, manifest.reason(error)))
+    }
+}
+
+/// The project at `root`: the root package's `src/` then `tests/`, then the `src/` of each package
+/// its lock names, then the standard modules any of them imports.
 pub fn load_project(
-    workspace: fs.Dir,
-    root: String,
+    root: Root,
     standard: fs.Dir,
     toolchain: Toolchain,
     names: world.Names,
 ) -> Result<Loaded, Unloaded>
     uses fs.read
 {
-    load_project_with_sources(
-        workspace,
-        root,
-        standard,
-        toolchain,
-        names,
-        Map<String, String>(),
-    )
+    load_project_with_sources(root, standard, toolchain, names, Map<String, String>())
 }
 
 pub fn load_project_with_sources(
-    workspace: fs.Dir,
-    root: String,
+    root: Root,
     standard: fs.Dir,
     toolchain: Toolchain,
     names: world.Names,
@@ -233,13 +332,14 @@ pub fn load_project_with_sources(
 ) -> Result<Loaded, Unloaded>
     uses fs.read
 {
-    let graph = try package_graph(workspace, root, toolchain, names, sources)
+    let graph = try package_graph(root, toolchain, names, sources)
     let level = graph.map(fn(found) { found.package.level })
     var modules = List<Module>()
     for directory in ["src", "tests"] {
         try load_directory(
-            workspace,
-            "{root}/{directory}",
+            root.folder,
+            directory,
+            tool_paths.under(root.shown, directory),
             &modules,
             names,
             sources,
@@ -247,14 +347,15 @@ pub fn load_project_with_sources(
         )
     }
     if modules.len() == 0 {
-        let why = "no .wzi files under {root}/src or {root}/tests"
-        return Err(Unloaded.Refused(manifest.refusal("no-sources", root, None, why)))
+        let shown = root.shown
+        let why = "no .wzi files under {shown}/src or {shown}/tests"
+        return Err(Unloaded.Refused(manifest.refusal("no-sources", shown, None, why)))
     }
     finish_program(modules, graph, standard, toolchain, names)
 }
 
 pub fn load_entry(
-    workspace: fs.Dir,
+    root: Root,
     standard: fs.Dir,
     toolchain: Toolchain,
     names: world.Names,
@@ -263,7 +364,7 @@ pub fn load_entry(
 ) -> Result<Loaded, Unloaded>
     uses fs.read
 {
-    let graph = try package_graph(workspace, ".", toolchain, names, sources)
+    let graph = try package_graph(root, toolchain, names, sources)
     let level = graph.map(fn(found) { found.package.level })
     let modules = if level == Some("rehearsal") {
         modules.map(
@@ -337,10 +438,12 @@ fn is_source(name: String) -> Bool {
     name.ends_with(".wzi") && name != ".wzi"
 }
 
-/// The `.wzi` files directly in `directory`, in path order, as modules of the root package.
+/// The `.wzi` files directly in `directory` of `folder`, shown under `shown`, in path order, as
+/// modules of the root package.
 fn load_directory(
-    workspace: fs.Dir,
+    folder: fs.Dir,
     directory: String,
+    shown: String,
     modules: inout List<Module>,
     names: world.Names,
     sources: Map<String, String>,
@@ -348,9 +451,10 @@ fn load_directory(
 ) -> Result<(), LoadError>
     uses fs.read
 {
-    let files = try source_names(workspace, directory, sources)
+    let files = try source_names(folder, "./{directory}", sources)
     for name in files.sorted() {
-        let path = "{directory}/{name}"
+        let relative = "./{directory}/{name}"
+        let path = tool_paths.under(shown, name)
         let key = ModuleKey(package: "", name: stem(name))
         for known in modules {
             if known.key == key {
@@ -360,9 +464,9 @@ fn load_directory(
                 return Err(manifest.refusal("duplicate-module", path, None, why))
             }
         }
-        let text = match sources[path] {
+        let text = match sources[relative] {
             Some(text) => text
-            None => try read_source(workspace, path, path)
+            None => try read_source(folder, relative, path)
         }
         modules.push(Module(key, path, outlined: outlined_at(text, names, level)))
     }
@@ -418,11 +522,10 @@ pub fn read_source(
     }
 }
 
-/// The text at `path`, or None where there is no such file.
-fn optional_text(workspace: fs.Dir, path: String) -> Result<String?, LoadError>
-    uses fs.read
-{
-    let bytes = match fs.read_bytes(workspace, path) {
+/// The text of the root's file `name`, or None where there is no such file.
+fn optional_text(root: Root, name: String) -> Result<String?, LoadError> uses fs.read {
+    let path = tool_paths.under(root.shown, name)
+    let bytes = match fs.read_bytes(root.folder, name) {
         Ok(bytes) => bytes
         Err(fs.Error.NotFound(_)) => return Ok(None)
         Err(error) => return Err(cannot_read(path, manifest.reason(error)))
@@ -478,17 +581,16 @@ struct Member {
 
 /// The checked graph of the root's lock, or None when the root has no package file.
 fn package_graph(
-    workspace: fs.Dir,
-    root: String,
+    root: Root,
     toolchain: Toolchain,
     names: world.Names,
     sources: Map<String, String>,
 ) -> Result<Graph?, Unloaded>
     uses fs.read
 {
-    let text = (try optional_text(workspace, "{root}/wzi.toml")) ?? return Ok(None)
+    let text = (try optional_text(root, "wzi.toml")) ?? return Ok(None)
     let package = try manifest.read("wzi.toml", text, true, toolchain)
-    let locked_text = try optional_text(workspace, "{root}/wzi.lock")
+    let locked_text = try optional_text(root, "wzi.lock")
     let held = match locked_text {
         Some(found) => Some(try lock.read("wzi.lock", found))
         None if package.dependencies.len() > 0 =>
@@ -498,10 +600,10 @@ fn package_graph(
         None => None
     }
     let resolved = match held {
-        Some(found) => try locked(workspace, root, package, found, toolchain, names)
+        Some(found) => try locked(root, package, found, toolchain, names)
         None => Resolution(members: [], roots: [], edges: [])
     }
-    try check_shadows(package.name, package, try root_stems(workspace, root, sources))
+    try check_shadows(package.name, package, try root_stems(root.folder, sources))
     for member in resolved.members {
         let stems = member.sources.map(fn(name) { stem(name) }).to_set()
         try check_shadows(member.name, member.file, stems)
@@ -511,7 +613,7 @@ fn package_graph(
         direct[resolved.members[at].name] = at
     }
     try check_plugins(package, resolved.members, direct)
-    try check_trust(workspace, root, package, resolved.members, direct, held)
+    try check_trust(root.folder, package, resolved.members, direct, held)
     let (members, imports) = try activate(package, resolved, toolchain.target)
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
@@ -548,8 +650,7 @@ struct Resolution {
 /// every row and its recorded facts, then the build list the root's own requirements reach, the
 /// imports each row records and the evidence the root admits.
 fn locked(
-    workspace: fs.Dir,
-    root: String,
+    root: Root,
     package: PackageFile,
     held: lock.Lock,
     toolchain: Toolchain,
@@ -563,7 +664,7 @@ fn locked(
     }
     var members = List<Member>()
     for row in held.packages {
-        let member = try locked_member(workspace, root, package, row, toolchain, names)
+        let member = try locked_member(root, package, row, toolchain, names)
         try check_recorded_facts(row, member)
         members.push(member)
     }
@@ -670,8 +771,7 @@ fn active_dependencies(
 /// Read the tree once. The manifest, foreign facts and modules all come from
 /// these bytes, including when two imports reach the same cached release.
 fn locked_member(
-    workspace: fs.Dir,
-    root: String,
+    root: Root,
     package: PackageFile,
     row: lock.Row,
     toolchain: Toolchain,
@@ -679,31 +779,32 @@ fn locked_member(
 ) -> Result<Member, Unloaded>
     uses fs.read
 {
-    let (relative, source, registry) = match row.source {
+    let (relative, source, registry, folder, directory) = match row.source {
         lock.Source.Path(path) => {
             if path_of(package, row.name) != Some(path) {
                 let why = "the path dependency `{row.name}` changed since it was locked"
                 return Err(Unloaded.Refused(stale(why)))
             }
-            (path, "path:{path}", "")
+            let opened = root.paths[path] ?? Err(cannot_read(path, "permission denied"))
+            (path, "path:{path}", "", try opened, ".")
         }
         lock.Source.Registry(name) => {
             if name == "" {
                 return Err(Unloaded.Refused(stale("a registry source has no name")))
             }
             let cache = ".wzi/cache/{row.tree}"
-            if !(try exists(workspace, "{root}/{cache}")) {
+            if !(try exists(root.folder, cache)) {
                 let why =
                     "the artifact is not cached: run without `--offline` once, with its registry reachable"
                 return Err(
                     Unloaded.Refused(manifest.refusal("not-cached", cache, None, why)),
                 )
             }
-            (cache, "registry:{name}", name)
+            (cache, "registry:{name}", name, root.folder, cache)
         }
     }
-    let directory = try dependency_directory(workspace, root, relative)
-    let files = try package_tree(workspace, directory, relative)
+    let files = try package_tree(folder, directory, relative)
+    let shown = tool_paths.under(tool_paths.under(root.shown, relative), "src")
     let matches = tree_digest(files) == row.tree
     if let lock.Source.Registry(name) = row.source {
         if !matches {
@@ -777,7 +878,7 @@ fn locked_member(
         }
         if is_source(name) {
             modules.push(
-                Module(key, path: "{root}/{relative}/src/{name}", outlined: found),
+                Module(key, path: tool_paths.under(shown, name), outlined: found),
             )
         }
     }
@@ -814,51 +915,7 @@ fn locked_member(
     )
 }
 
-/// Resolves parents of real directories within the workspace before reading a locked dependency.
-fn dependency_directory(
-    workspace: fs.Dir,
-    root: String,
-    relative: String,
-) -> Result<String, LoadError>
-    uses fs.read
-{
-    let path = "{root}/{relative}"
-    if absolute_path(relative) {
-        return Err(cannot_read(relative, "permission denied"))
-    }
-    let components = path.split("/")
-    if !components.contains("..") {
-        return Ok(path)
-    }
-    if path.contains("\\") {
-        return Err(cannot_read(relative, "permission denied"))
-    }
-    var directories = List<String>()
-    for part in components {
-        match part {
-            "" | "." => {}
-            ".." => {
-                if directories.len() == 0 {
-                    return Err(cannot_read(relative, "permission denied"))
-                }
-                match fs.lstat(workspace, directories.join("/")) {
-                    Ok(found) if found.kind == fs.Kind.Dir => {
-                        let _ = directories.pop()
-                    }
-                    Ok(found) if found.kind == fs.Kind.Link =>
-                        return Err(cannot_read(relative, "permission denied"))
-                    Ok(_) => return Err(cannot_read(relative, "I/O error"))
-                    Err(error) =>
-                        return Err(cannot_read(relative, manifest.reason(error)))
-                }
-            }
-            _ => directories.push(part)
-        }
-    }
-    Ok(if directories.len() == 0 { "." } else { directories.join("/") })
-}
-
-pub fn absolute_path(path: String) -> Bool {
+fn absolute_path(path: String) -> Bool {
     let bytes = path.encode_utf8()
     let first = bytes.get(0) ?? 0
     first == 0x2f || first == 0x5c
@@ -1108,15 +1165,14 @@ fn enforce_evidence(package: PackageFile, member: Member) -> Result<(), LoadErro
 
 /// The module stems of the root's `src/` and `tests/`, as their listings name them.
 fn root_stems(
-    workspace: fs.Dir,
-    root: String,
+    folder: fs.Dir,
     sources: Map<String, String>,
 ) -> Result<Set<String>, LoadError>
     uses fs.read
 {
     var stems = Set<String>()
     for directory in ["src", "tests"] {
-        for name in try source_names(workspace, "{root}/{directory}", sources) {
+        for name in try source_names(folder, "./{directory}", sources) {
             stems.add(stem(name))
         }
     }
@@ -1240,8 +1296,7 @@ fn plugin_of(
 
 /// Every step is covered by a lock row for the files the project still holds.
 fn check_trust(
-    workspace: fs.Dir,
-    root: String,
+    project: fs.Dir,
     package: PackageFile,
     members: List<Member>,
     imports: Map<String, Int>,
@@ -1257,14 +1312,6 @@ fn check_trust(
                 "`[[trust]]` holds the step `{row.step}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows"
             return Err(Unloaded.Refused(stale(why)))
         }
-    }
-    if package.steps.len() == 0 {
-        return Ok(())
-    }
-    let project = match fs.read_only(workspace, root) {
-        Ok(project) => project
-        Err(error) =>
-            return Err(Unloaded.Refused(cannot_read(root, manifest.reason(error))))
     }
     for step in package.steps {
         let index = try plugin_of(package, members, imports, step)

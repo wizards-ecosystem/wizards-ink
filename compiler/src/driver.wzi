@@ -138,35 +138,28 @@ pub fn read_project(
 ) -> Result<Result<Opened, ProjectFailure>, fs.Error>
     uses fs.read
 {
-    let absolute = loader.absolute_path(wanted.root)
-    let workspace = try fs.read_only(caps, if absolute { wanted.root } else { "." })
-    let root = if absolute { "." } else { wanted.root }
+    let folder = try fs.read_only(caps, wanted.root)
     let sources = try fs.read_only(caps, wanted.standard)
     let found = match try language_of(sources) {
         Ok(found) => found
         Err(message) =>
             return Ok(Err(ProjectFailure(code: "invalid-language", message, path: None)))
     }
-    let loaded = match loader.load_project(
-        workspace,
-        root,
-        sources,
+    let root = loader.reach(
+        folder,
+        wanted.root,
         wanted.toolchain,
-        found.names,
-    ) {
+        fn(path) { fs.read_only(caps, path) },
+    )
+    let loaded = match loader.load_project(root, sources, wanted.toolchain, found.names) {
         Ok(loaded) => loaded
         Err(loader.Unloaded.Refused(error)) => {
-            let path = if absolute && error.path.starts_with("./") {
-                tool_paths.join(wanted.root, tool_paths.lexical(error.path))
-            } else {
-                error.path
-            }
-            let message = if path == error.path {
-                error.message
-            } else {
-                error.message.replace(error.path, path)
-            }
-            return Ok(Err(ProjectFailure(code: error.code, message, path: Some(path))))
+            let failure = ProjectFailure(
+                code: error.code,
+                message: error.message,
+                path: Some(error.path),
+            )
+            return Ok(Err(failure))
         }
         Err(loader.Unloaded.NotYet(what)) => {
             return Ok(
@@ -182,16 +175,6 @@ pub fn read_project(
     }
     var program = loaded.program
     var modules = loaded.modules
-    if absolute {
-        modules = modules.map(
-            fn(module) {
-                Module(
-                    ..module,
-                    path: tool_paths.join(wanted.root, tool_paths.lexical(module.path)),
-                )
-            },
-        )
-    }
     let count = modules.len()
     if prelude {
         modules.push(try loader.add_prelude(sources, &program))
