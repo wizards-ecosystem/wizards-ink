@@ -17,7 +17,7 @@ pub struct Infer {
     bound: List<TypeId?>
     rows: List<Row?>
     nested: List<NestedRow>
-    flows: List<(NodeId, Row)>
+    flows: List<(NodeId, Row?)>
     trail: List<Change>
 }
 
@@ -132,7 +132,7 @@ pub fn flowing(
 ) -> TypeId {
     let found = copy_rows(&infer, &types, node, ty, top: true, widens: true)
     if let Callable(_, _, row) = types.kind(found) {
-        infer.flows.push((node, row))
+        infer.flows.push((node, Some(row)))
     }
     found
 }

@@ -1,0 +1,430 @@
+import std.json
+import query_facts
+import query_facts.Cursor
+import query_facts.Hole
+import query_inputs.Snapshot
+import query_symbols
+import query_symbols.Meaning
+import query_symbols.Symbol
+import tool_json
+import tool_locations
+import traits
+import typed
+import types
+import types.Type
+import types.TypeId
+import types.Types
+import world
+import world.World
+
+pub struct Fit {
+    text: String
+    kind: String
+    symbol: Symbol
+}
+
+pub struct Answer {
+    hole: Hole
+    allowed: List<String>
+    names: List<Symbol>
+    fits: List<Fit>
+}
+
+pub fn all(snapshot: Snapshot) -> List<json.Value> {
+    let found = snapshot.analysis.program.world
+    var holes = List<json.Value>()
+    for index in 0..snapshot.count {
+        for hole in query_facts.holes_in(snapshot, index) {
+            holes.push(tool_json.object(fields(found, describe(snapshot, index, hole))))
+        }
+    }
+    holes
+}
+
+pub fn at(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    context: Bool,
+) -> Result<json.Value, String> {
+    let probed =
+        (try query_facts.probe_hole(snapshot, cursor)) ?? return Ok(json.Value.Null)
+    if probed.hole.expected.is_none() && (!probed.written || context) {
+        return Ok(json.Value.Null)
+    }
+    let result = describe(probed.snapshot, cursor.index, probed.hole)
+    let found = probed.snapshot.analysis.program.world
+    var members = fields(found, result)
+    if context {
+        let revision = snapshot.revisions[cursor.index]
+        members.extend(contextual(probed.snapshot, cursor.index, result, revision))
+    }
+    Ok(tool_json.object(members))
+}
+
+pub fn describe(snapshot: Snapshot, index: Int, hole: Hole) -> Answer {
+    let cursor = Cursor(index, offset: hole.at.start)
+    let allowed = query_facts.allowed(snapshot, cursor) ?? []
+    let names = query_symbols.at(snapshot, cursor)
+    let found = snapshot.analysis.program.world
+    let itself = match hole.owner {
+        typed.Owner.OfFunction(id) => Some(found.fns[id].name)
+        _ => None
+    }
+    let fits = if hole.expected.is_some() {
+        rank(found, hole.ty, names, allowed, itself)
+    } else {
+        []
+    }
+    Answer(hole, allowed, names, fits)
+}
+
+fn rank(
+    found: World,
+    expected: TypeId?,
+    candidates: List<Symbol>,
+    allowed: List<String>,
+    itself: String?,
+) -> List<Fit> {
+    let expected = expected ?? return []
+    var pool = found.types
+    var ranked = List<((Int, Int, Int, String), Fit)>()
+    for symbol in candidates {
+        if Some(symbol.name) == itself
+            || !symbol.required.all(fn(item) { allowed.contains(item) }) {
+            continue
+        }
+        let ty = value_type(found, &pool, symbol.meaning) ?? continue
+        if shape(pool, ty, expected) {
+            let text = symbol.name
+            ranked.push(((0, 0, 0, text), Fit(text, kind: "exact", symbol)))
+            continue
+        }
+        if let Type.Callable(params, result, _) = pool.kind(ty) {
+            if params.count <= 2 && shape(pool, result, expected) {
+                let arguments = (0..params.count).map(fn(_) { "_" }).join(", ")
+                let text = "{symbol.name}({arguments})"
+                ranked.push(
+                    (
+                        (1, params.count, symbol.required.len(), text),
+                        Fit(text, kind: "refine", symbol),
+                    ),
+                )
+            }
+        }
+    }
+    ranked.sort_by_key(fn((order, _)) { order })
+    ranked[0..min(20, ranked.len())].map(fn((_, fit)) { fit })
+}
+
+fn value_type(found: World, pool: inout Types, meaning: Meaning) -> TypeId? {
+    match meaning {
+        Meaning.Value(ty, _) => Some(ty)
+        Meaning.Function(id) => {
+            let row = found.fns[id].signature
+            Some(
+                pool.function(
+                    row.params.map(fn(param) { param.ty }),
+                    row.result,
+                    types.Row.Uses(row.effects),
+                ),
+            )
+        }
+        Meaning.Variant(id, index) => {
+            let def = found.defs[id]
+            var args = List<TypeId>()
+            for param in 0..def.generics.names.len() {
+                args.push(pool.intern(Type.Generic(param)))
+            }
+            let result = pool.nominal(id, args)
+            let payload = def.variants[index].payload
+            if payload.len() == 0 {
+                Some(result)
+            } else {
+                Some(pool.function(payload, result, types.Row.Uses([])))
+            }
+        }
+        _ => None
+    }
+}
+
+fn shape(pool: Types, first: TypeId, other: TypeId) -> Bool {
+    var pending = [(first, other)]
+    while let Some((left, right)) = pending.pop() {
+        if left == right {
+            continue
+        }
+        let (a, b) = match (pool.kind(left), pool.kind(right)) {
+            (Type.Generic(_), _) |
+                (_, Type.Generic(_)) |
+                (Type.Failed, _) |
+                (_, Type.Failed) => continue
+            (Type.Container(one, a), Type.Container(other, b)) if one == other => (a, b)
+            (Type.Nominal(one, a), Type.Nominal(other, b)) if one == other => (a, b)
+            (Type.Tuple(a), Type.Tuple(b)) => (a, b)
+            (Type.Callable(a, result, _), Type.Callable(b, expected, _)) => {
+                pending.push((result, expected))
+                (a, b)
+            }
+            _ => return false
+        }
+        if a.count != b.count {
+            return false
+        }
+        for i in 0..a.count {
+            pending.push((pool.parts[a.start + i], pool.parts[b.start + i]))
+        }
+    }
+    true
+}
+
+fn fields(found: World, result: Answer) -> List<json.Member> {
+    [
+        tool_json.member("at", tool_locations.structured(result.hole.at)),
+        tool_json.member("expected", json.Value.Text(result.hole.expected ?? "_")),
+        tool_json.member("allowed_effects", tool_json.strings(result.allowed)),
+        tool_json.member("in_scope", query_symbols.json_symbols(found, result.names)),
+        tool_json.member(
+            "fits",
+            json.Value.Array(result.fits.map(fn(fit) { fit_json(found, fit) })),
+        ),
+    ]
+}
+
+fn fit_json(found: World, fit: Fit) -> json.Value {
+    let shown = query_symbols.type_text(found, fit.symbol.meaning)
+    tool_json.object(
+        [
+            tool_json.member("text", json.Value.Text(fit.text)),
+            tool_json.member("kind", json.Value.Text(fit.kind)),
+            tool_json.member("ty", json.Value.Text(shown ?? "_")),
+            tool_json.member("required", tool_json.strings(fit.symbol.required)),
+            tool_json.member("callable", json.Value.Null),
+        ],
+    )
+}
+
+fn contextual(
+    snapshot: Snapshot,
+    index: Int,
+    result: Answer,
+    revision: Int,
+) -> List<json.Member> {
+    let enclosing = match result.hole.owner {
+        typed.Owner.OfFunction(id) => Some(id)
+        _ => None
+    }
+    let summary = match result.hole.owner {
+        typed.Owner.OfFunction(id) => snapshot.analysis.effects.functions.get(id)
+        typed.Owner.OfTest(id) => snapshot.analysis.effects.tests.get(id)
+        typed.Owner.OfConstant(_) => None
+    }
+    let in_body = summary.is_some()
+    let outside = "the position is not inside a function or test body"
+    let authority = if in_body {
+        "a hole or unresolved code leaves the enclosing summary a known lower bound"
+    } else {
+        outside
+    }
+    let linear = ownership_reason(snapshot, index, enclosing, result.names, in_body)
+    let suspension = tool_json.object(
+        [
+            tool_json.member(
+                "state",
+                json.Value.Text(if in_body { "admissible" } else { "unknown" }),
+            ),
+            tool_json.member(
+                "reason",
+                json
+                    .Value
+                    .Text(
+                        if in_body {
+                            "no enclosing context requires non-suspension"
+                        } else {
+                            outside
+                        },
+                    ),
+            ),
+        ],
+    )
+    [
+        tool_json.member(
+            "enclosing",
+            enclosing.map(fn(id) { definition(snapshot, id) }) ?? json.Value.Null,
+        ),
+        tool_json.member("related", json.Value.Array(related(snapshot, index, result))),
+        tool_json.member("revision", tool_json.number(revision)),
+        tool_json.member("authority", evidence("origins", Some(authority))),
+        tool_json.member("cleanup", evidence("obligations", linear)),
+        tool_json.member("ownership", evidence("bindings", linear)),
+        tool_json.member("suspension", suspension),
+    ]
+}
+
+fn ownership_reason(
+    snapshot: Snapshot,
+    index: Int,
+    enclosing: Int?,
+    names: List<Symbol>,
+    in_body: Bool,
+) -> String? {
+    if !in_body {
+        return Some("the position is not inside a function or test body")
+    }
+    if snapshot
+        .analysis
+        .issues
+        .any(fn(items) { items.any(fn(issue) { !issue.warning }) }) {
+        return Some("a mark in the program leaves linear checking incomplete")
+    }
+    let found = snapshot.analysis.program.world
+    let module = found.hosts + index
+    let table = traits.table(snapshot.solved, world.Trait.Copy, module)
+    let bounds = enclosing.map(fn(id) { found.fns[id].generics.bounds }) ?? []
+    for symbol in names {
+        if symbol.kind == "binding" || symbol.kind == "parameter" {
+            if let Meaning.Value(ty, _) = symbol.meaning {
+                if !traits.holds(found, table, ty, bounds) {
+                    return Some(
+                        "position-specific ownership for the live linear bindings is unavailable",
+                    )
+                }
+            }
+        }
+    }
+    None
+}
+
+fn evidence(field: String, reason: String?) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member(
+                "state",
+                json.Value.Text(if reason.is_some() { "unknown" } else { "known" }),
+            ),
+            tool_json.member("reason", reason.map(json.Value.Text) ?? json.Value.Null),
+            tool_json.member(field, json.Value.Array([])),
+        ],
+    )
+}
+
+fn related(snapshot: Snapshot, index: Int, result: Answer) -> List<json.Value> {
+    let found = snapshot.analysis.program.world
+    let module = found.hosts + index
+    var output = List<json.Value>()
+    var seen = Set<Int>()
+    if let Some(expected) = result.hole.ty {
+        var next = [expected]
+        while let Some(ty) = next.pop() {
+            match found.types.kind(ty) {
+                Type.Nominal(id, parts) => {
+                    next.extend(found.types.items(parts).reversed())
+                    if seen.contains(id) {
+                        continue
+                    }
+                    seen.add(id)
+                    let def = found.defs[id]
+                    if def.module != module && !def.public {
+                        continue
+                    }
+                    if !def.sealed || def.module == module {
+                        next.extend(world.parts(def).reversed())
+                    }
+                    output.push(type_definition(snapshot, module, id))
+                }
+                Type.Container(_, parts) | Type.Tuple(parts) =>
+                    next.extend(found.types.items(parts).reversed())
+                Type.Callable(params, result, _) => {
+                    next.push(result)
+                    next.extend(found.types.items(params).reversed())
+                }
+                _ => {}
+            }
+        }
+    }
+    var functions = Set<String>()
+    for fit in result.fits {
+        if let Meaning.Function(id) = fit.symbol.meaning {
+            let name = fit.symbol.name
+            let module = found.fns[id].module - found.hosts
+            if 0 <= module < snapshot.count && !functions.contains(name) {
+                functions.add(name)
+                output.push(definition(snapshot, id))
+            }
+        }
+    }
+    output
+}
+
+fn type_definition(snapshot: Snapshot, viewer: Int, id: Int) -> json.Value {
+    let found = snapshot.analysis.program.world
+    let def = found.defs[id]
+    let kind = match def.kind {
+        world.DefKind.StructDef => "struct"
+        world.DefKind.ResourceDef => "resource"
+        world.DefKind.EnumDef => "enum"
+    }
+    let what = if def.sealed { "opaque {kind} {def.name}" } else { "{kind} {def.name}" }
+    var signature = ""
+    if !def.sealed || def.module == viewer {
+        var members = List<String>()
+        for field in def.fields {
+            members.push(
+                "    {field.name}: {found.display(def.generics.names, field.ty)}",
+            )
+        }
+        for variant in def.variants {
+            let payload = variant
+                .payload
+                .map(fn(ty) { found.display(def.generics.names, ty) })
+            if payload.len() == 0 {
+                members.push("    {variant.name}")
+            } else {
+                members.push("    {variant.name}({payload.join(", ")})")
+            }
+        }
+        signature = "{{\n{members.join("\n")}\n}}"
+    }
+    let docs = comments(snapshot, def.module, def.start)
+    let at = query_symbols.locate(snapshot, def.module, def.name_start, def.name_end)
+    definition_json(what, signature, docs, at)
+}
+
+fn definition(snapshot: Snapshot, id: Int) -> json.Value {
+    let found = snapshot.analysis.program.world
+    let function = found.fns[id]
+    let signature = query_facts.signature_type(
+        found,
+        function.generics.names,
+        function.signature,
+    )
+    let docs = comments(snapshot, function.module, function.start)
+    let at = query_symbols.locate(
+        snapshot,
+        function.module,
+        function.name_start,
+        function.name_end,
+    )
+    definition_json("fn {function.name}", signature, docs, at)
+}
+
+fn comments(snapshot: Snapshot, module: Int, start: Int) -> String {
+    let index = module - snapshot.analysis.program.world.hosts
+    let source = snapshot.modules.get(index) ?? return ""
+    query_facts.doc_comment(source.outlined.syntax, start)
+}
+
+fn definition_json(
+    what: String,
+    signature: String,
+    docs: String,
+    at: tool_locations.Location?,
+) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("what", json.Value.Text(what)),
+            tool_json.member("signature", json.Value.Text(signature)),
+            tool_json.member("docs", json.Value.Text(docs)),
+            tool_json.member("at", at.map(tool_locations.structured) ?? json.Value.Null),
+        ],
+    )
+}

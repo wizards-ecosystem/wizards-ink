@@ -41,6 +41,7 @@ pub struct Snapshot {
     language: language.Language
     program: Program
     solved: traits.Solved
+    revisions: List<Int>
 }
 
 pub fn opened(
@@ -367,6 +368,7 @@ fn checked(
             language,
             program,
             solved: declaration.declared.solved,
+            revisions: (0..count).map(fn(_) { 0 }),
         ),
     )
 }
@@ -378,5 +380,6 @@ pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot,
     modules[index] = Module(..previous, outlined)
     var program = snapshot.program
     program.outlines[previous.key] = outlined.outline
-    checked(modules, snapshot.count, program, snapshot.language)
+    let candidate = try checked(modules, snapshot.count, program, snapshot.language)
+    Ok(Snapshot(..candidate, revisions: snapshot.revisions))
 }

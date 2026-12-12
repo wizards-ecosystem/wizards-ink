@@ -1,10 +1,9 @@
 use std::cell::RefCell;
 
-use wizexec::execution::FailureCause;
-use wizexec::interp::Panic;
-use wizexec::interp::report::{failure_location, render_with};
-use wizexec::interp::value::{ClosureValue, Fault, Heap, TaskResult, Value};
+use wizexec::interp::value::{ClosureValue, Heap, TaskResult, Value};
 use wizexec::runtime::observations::{Kind, Supervision};
+pub(super) use wizexec::scheduler::is_contained;
+use wizexec::scheduler::{fault_value, restart_limit};
 use wizir::code::Reg;
 
 use super::tasks::{Domain, WaitReason};
@@ -147,7 +146,13 @@ impl Vm<'_> {
             domain.restarts,
             site,
         );
-        let fault = self.fault_value(&panic, domain.restarts, site);
+        let fault = fault_value(
+            &panic,
+            domain.restarts,
+            (site.module, site.span),
+            &self.program.locations,
+            &|text| self.capability_state.redact(text),
+        );
         self.leave_scope(scope);
         self.set_reg(base, dst, self.result_value(1, fault));
         Ok(())
@@ -187,63 +192,6 @@ impl Vm<'_> {
 
     fn result_value(&self, variant: u32, payload: Value) -> Value {
         Value::new_enum(self.program.world.result, variant, vec![payload])
-    }
-
-    fn fault_value(&self, panic: &Panic, restarts: u32, site: Site) -> Value {
-        let locations = &self.program.locations;
-        let report = self.capability_state.redact(render_with(panic, locations));
-        let summary = report.lines().next().unwrap_or_default().to_string();
-        let suppressed = contained(panic)
-            .into_iter()
-            .map(|failure| self.fault_value(failure, restarts, site))
-            .collect();
-        let kind = match panic.cause {
-            FailureCause::ResourceLimit(_) => 1,
-            FailureCause::ComponentTrap(_) => 2,
-            _ => 0,
-        };
-        Value::Fault(Heap::new(Fault {
-            panic: panic.clone(),
-            supervisor: (site.module, site.span),
-            kind,
-            summary,
-            report,
-            site: self
-                .capability_state
-                .redact(failure_location(panic, locations)),
-            restarts,
-            suppressed,
-        }))
-    }
-}
-
-/// Whether a supervisor turns the failure into a `Fault` and not an exit.
-pub(super) fn is_contained(panic: &Panic) -> bool {
-    matches!(
-        panic.cause,
-        FailureCause::Panic | FailureCause::ResourceLimit(_) | FailureCause::ComponentTrap(_)
-    )
-}
-
-/// The failures a fault reports as suppressed: cleanup failures, looking through the cancellations
-/// that only carried them.
-fn contained(panic: &Panic) -> Vec<&Panic> {
-    let mut found = Vec::new();
-    for failure in &panic.suppressed {
-        if failure.cause.is_cancellation() {
-            found.extend(contained(failure));
-        } else if failure.cause.termination().is_none() {
-            found.push(failure);
-        }
-    }
-    found
-}
-
-/// The verifier cannot see a register's type, so a policy that is not a `Restart` traps.
-fn restart_limit(policy: &Value) -> Option<u32> {
-    match (policy, policy.copy_fields([0])) {
-        (Value::Struct(_), Some(Value::Int(limit))) => u32::try_from(limit).ok(),
-        _ => None,
     }
 }
 

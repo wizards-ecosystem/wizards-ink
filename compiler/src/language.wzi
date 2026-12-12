@@ -487,7 +487,12 @@ fn function(
     found: inout World,
 ) -> Result<Builtin, String> {
     let name = try text(entries, "name")
-    let operation = try text(entries, "implementation")
+    let operation = match try text(entries, "implementation") {
+        "cap delegate" => world.CheckedOperation.Delegates
+        "cap revocable" => world.CheckedOperation.MakesRevocable
+        "chan-send" => world.CheckedOperation.ChannelSend
+        _ => world.CheckedOperation.Ordinary
+    }
     let refuse = fn(why: String) { "`{name}`: {why}" }
     let module = match toml.entry_of(entries, "module") {
         Some(_) => {

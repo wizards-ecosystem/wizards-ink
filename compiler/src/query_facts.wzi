@@ -112,14 +112,36 @@ pub fn type_at(snapshot: Snapshot, cursor: Cursor) -> String? {
     Some(found.display(generics(found, fact.body), fact.ty))
 }
 
+pub struct Hole {
+    at: Location
+    ty: TypeId?
+    expected: String?
+    owner: typed.Owner
+}
+
+pub struct ProbedHole {
+    snapshot: Snapshot
+    hole: Hole
+    written: Bool
+}
+
 pub fn expected(snapshot: Snapshot, cursor: Cursor) -> Result<String?, String> {
-    if let Some(kind) = written_hole(snapshot, cursor) {
-        return Ok(Some(kind))
+    let found = try probe_hole(snapshot, cursor)
+    let expected = match found {
+        Some(source) => source.hole.expected
+        None => None
+    }
+    Ok(if expected.is_some() { expected } else { type_at(snapshot, cursor) })
+}
+
+pub fn probe_hole(snapshot: Snapshot, cursor: Cursor) -> Result<ProbedHole?, String> {
+    if let Some(hole) = hole_at(snapshot, cursor) {
+        return Ok(Some(ProbedHole(snapshot, hole, written: true)))
     }
     let syntax = snapshot.modules[cursor.index].outlined.syntax
     if let Some(hit) = fact(snapshot, cursor) {
         if view.start(syntax, hit.node) < cursor.offset {
-            return Ok(type_at(snapshot, cursor))
+            return Ok(None)
         }
     }
     let bytes = syntax.source
@@ -133,24 +155,45 @@ pub fn expected(snapshot: Snapshot, cursor: Cursor) -> Result<String?, String> {
     }
     let candidate = try query_inputs.recheck(snapshot, cursor.index, "{before}???{after}")
     let probe = Cursor(index: cursor.index, offset: cursor.offset + 1)
-    match written_hole(candidate, probe) {
-        Some(kind) => Ok(Some(kind))
-        None => Ok(type_at(snapshot, cursor))
-    }
+    Ok(
+        hole_at(candidate, probe).map(
+            fn(hole) { ProbedHole(snapshot: candidate, hole, written: false) },
+        ),
+    )
 }
 
-fn written_hole(snapshot: Snapshot, cursor: Cursor) -> String? {
-    let syntax = snapshot.modules[cursor.index].outlined.syntax
-    for body in snapshot.analysis.program.modules[cursor.index].bodies {
-        for (id, hole) in body.holes {
-            let node = NodeId(index: id)
-            if !view.generated(syntax, node) && view.start(syntax, node) <= cursor.offset
-                && cursor.offset < view.end(syntax, node) {
-                return hole.expected
-            }
+fn hole_at(snapshot: Snapshot, cursor: Cursor) -> Hole? {
+    for hole in holes_in(snapshot, cursor.index) {
+        if hole.at.start <= cursor.offset && cursor.offset <= hole.at.end {
+            return Some(hole)
         }
     }
     None
+}
+
+pub fn holes_in(snapshot: Snapshot, index: Int) -> List<Hole> {
+    let syntax = snapshot.modules[index].outlined.syntax
+    let source = snapshot.units[index]
+    var holes = List<Hole>()
+    for body in snapshot.analysis.program.modules[index].bodies {
+        for (id, hole) in body.holes {
+            let node = NodeId(index: id)
+            if view.generated(syntax, node) {
+                continue
+            }
+            let row = typed.row(body, node) ?? continue
+            let at = Location(
+                source,
+                start: view.start(syntax, node),
+                end: view.end(syntax, node),
+            )
+            holes.push(
+                Hole(at, ty: body.types[row], expected: hole.expected, owner: body.owner),
+            )
+        }
+    }
+    holes.sort_by_key(fn(hole) { hole.at.start })
+    holes
 }
 
 fn function_type(found: World, function: world.Function) -> String {

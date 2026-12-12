@@ -1,4 +1,5 @@
 import std.json
+import def_hash
 import diagnostics
 import driver
 import format_check
@@ -6,6 +7,7 @@ import query_catalogue
 import query_catalogue.Question
 import query_facts
 import query_facts.Cursor
+import query_holes
 import query_inputs
 import query_inputs.Input
 import query_inputs.Snapshot
@@ -74,6 +76,22 @@ pub fn call(
             }
             Ok(json.Value.Array(found))
         }
+        Question.Holes => {
+            if service.programs.len() == 0 {
+                return Err("no program is open: call `open` first")
+            }
+            var holes = List<json.Value>()
+            for program in service.programs {
+                holes.extend(query_holes.all(program.snapshot))
+            }
+            Ok(json.Value.Array(holes))
+        }
+        Question.DefHash => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let (snapshot, _) = try file_of(service, file)
+            let found = try def_hash.collect(snapshot)
+            Ok(json.Value.Array(found.map(def_hash.structured)))
+        }
         Question.Format => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let (snapshot, at) = try file_of(service, file)
@@ -121,6 +139,8 @@ pub fn call(
             Question.ExpectedType |
             Question.Symbols |
             Question.Members |
+            Question.Fits |
+            Question.ContextFor |
             Question.AllowedEffects |
             Question.Definition |
             Question.Hover => {
@@ -179,6 +199,8 @@ pub fn answer(
             )
         Question.Members =>
             Ok(try query_members.at(snapshot, cursor) ?? json.Value.Array([]))
+        Question.Fits => query_holes.at(snapshot, cursor, false)
+        Question.ContextFor => query_holes.at(snapshot, cursor, true)
         Question.AllowedEffects =>
             Ok(
                 tool_json.object(
@@ -210,9 +232,12 @@ pub fn selection(
     uses env
 {
     let (snapshot, index) = try file_of(service, file)
-    let offset =
-        tool_locations.offset(snapshot.units[index], at, units)
-            ?? return Err("{file}:{at.line}:{at.column} is not in the file")
+    let source = snapshot.units[index]
+    let position = match units {
+        Units.Scalar => tool_locations.offset(source, at, units)
+        Units.Utf16 => tool_locations.clamped_offset(source, at)
+    }
+    let offset = position ?? return Err("{file}:{at.line}:{at.column} is not in the file")
     let cursor = Cursor(index, offset)
     Ok((snapshot, cursor))
 }
@@ -325,8 +350,10 @@ pub fn change(
             program.target,
             next.buffers,
         )
+        let advanced = revisions(program.snapshot, snapshot)
+        let next_snapshot = Snapshot(..snapshot, revisions: advanced)
         covered = covered || module_index(snapshot, file).is_some()
-        programs.push(Program(target: program.target, snapshot))
+        programs.push(Program(target: program.target, snapshot: next_snapshot))
     }
     next.programs = programs
     if add && !covered && source.is_some() {
@@ -340,6 +367,21 @@ pub fn change(
     try admit(next.programs, next.buffers)
     service = next
     Ok(())
+}
+
+fn revisions(previous: Snapshot, candidate: Snapshot) -> List<Int> uses env {
+    var next = List<Int>()
+    for index in 0..candidate.count {
+        let module = candidate.modules[index]
+        let revision = if let Some(before) = module_index(previous, module.path) {
+            let same_text = previous.modules[before].outlined.text == module.outlined.text
+            previous.revisions[before] + if same_text { 0 } else { 1 }
+        } else {
+            0
+        }
+        next.push(revision)
+    }
+    next
 }
 
 fn anchoring(target: Target, file: String) -> Bool uses env {

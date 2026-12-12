@@ -340,10 +340,13 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         Op::Closure(dst, _, captures) => std::iter::once(dst)
             .chain(closure_source_regs(program, captures))
             .collect(),
+        Op::Supervise(dst, closure, policy) => [dst, closure].into_iter().chain(policy).collect(),
         Op::MapLit(dst, start, pairs, _) => std::iter::once(dst)
             .chain(start..start + pairs * 2)
             .collect(),
-        Op::IterElem(dst, local_operand!(src, OperandMode::Copy), at) => vec![dst, src, at],
+        Op::IterElem(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move), at) => {
+            vec![dst, src, at]
+        }
         Op::AddInt(dst, a, b)
         | Op::SubInt(dst, a, b)
         | Op::MulInt(dst, a, b)

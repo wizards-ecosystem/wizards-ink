@@ -21,7 +21,14 @@ fn main(caps: Caps) uses io {
     let hand = Hand(
         over: fn(root: Caps) -> Delegated<io.Console> { delegate(io.console(root)) },
     )
-    io.print(receive((hand.over)(caps)), "a capability passed in as a parameter")
+    let handed_root = delegate(caps)
+    scope {
+        let task = spawn {
+            let console = receive((hand.over)(receive(handed_root)))
+            io.print(console, "a capability passed in as a parameter")
+        }
+        task.join()
+    }
     let console = io.console(caps)
     let speaker = Speaker(
         speak: fn() {

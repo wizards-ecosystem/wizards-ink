@@ -1273,6 +1273,8 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
     };
     if case.label == mutated_self_images::CASE {
         mutated_self_images::check(case, &built, &bytes);
+    } else if case.label == "examples/v0.1/hello.wzi" {
+        mutated_self_images::terminal(case, &built, &bytes);
     }
     let (_, failures) = compare_image(case, &built, &program);
     ImageRun::Compared(failures)

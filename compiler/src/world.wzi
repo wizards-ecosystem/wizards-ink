@@ -184,11 +184,19 @@ pub struct Scope {
     failed: Set<String>
 }
 
+/// Built-in operations the checker recognizes independently of their source names.
+pub enum CheckedOperation {
+    Ordinary
+    Delegates
+    MakesRevocable
+    ChannelSend
+}
+
 /// A function the language provides, read from a row of the language source; `module` is the
 /// world's index of the host module that declares it, or the prelude's for one every module sees.
 pub struct Builtin {
     name: String
-    operation: String
+    operation: CheckedOperation
     module: Int
     generics: Generics
     signature: Signature

@@ -1,0 +1,163 @@
+// A structural property, solved once per nominal declaration as a formula over its parameters.
+
+import types.Row
+import types.Type
+import types.TypeId
+import world
+import world.World
+
+/// The ground fact and the parameters whose arguments can contribute it.
+pub struct Reach {
+    ground: Bool
+    params: List<Int>
+}
+
+pub enum Kind {
+    Cleanup
+    Capability
+    Function
+    Unbounded
+}
+
+/// Each definition's readers: the definitions whose parts name it.
+pub fn readers(found: World) -> List<List<Int>> {
+    var found_by = found.defs.map(fn(_) { List<Int>() })
+    for index in 0..found.defs.len() {
+        for named in mentioned(found, world.parts(found.defs[index])) {
+            found_by[named].push(index)
+        }
+    }
+    found_by
+}
+
+/// The definitions the types name outside a function type, which is all their derived traits
+/// read.
+pub fn mentioned(found: World, roots: List<TypeId>) -> Set<Int> {
+    var named = Set<Int>()
+    var seen = Set<TypeId>()
+    var pending = roots
+    while let Some(ty) = pending.pop() {
+        if seen.contains(ty) {
+            continue
+        }
+        seen.add(ty)
+        match found.types.kind(ty) {
+            Tuple(parts) | Container(_, parts) => pending.extend(found.types.items(parts))
+            Nominal(def, parts) => {
+                named.add(def)
+                pending.extend(found.types.items(parts))
+            }
+            _ => {}
+        }
+    }
+    named
+}
+
+pub fn solve(
+    found: World,
+    readers: List<List<Int>>,
+    leaves: List<Bool?>,
+    kind: Kind,
+) -> List<Reach> {
+    var reaches = leaves.map(fn(leaf) { Reach(ground: leaf ?? false, params: []) })
+    settle(found, readers, leaves, kind, &reaches)
+    if kind == Unbounded {
+        // A recursive representation may have any depth. Keep the parameter formulas settled.
+        for index in 0..leaves.len() {
+            if leaves[index].is_none() {
+                reaches[index].ground = true
+            }
+        }
+        settle(found, readers, leaves, kind, &reaches)
+    }
+    reaches
+}
+
+fn settle(
+    found: World,
+    readers: List<List<Int>>,
+    leaves: List<Bool?>,
+    kind: Kind,
+    reaches: inout List<Reach>,
+) {
+    var pending = List<Int>()
+    var queued = leaves.map(fn(leaf) { leaf.is_none() })
+    for index in 0..queued.len() {
+        if queued[index] {
+            pending.push(index)
+        }
+    }
+    while let Some(index) = pending.pop() {
+        queued[index] = false
+        let next = reach(found, reaches, world.parts(found.defs[index]), kind)
+        if next == reaches[index] {
+            continue
+        }
+        reaches[index] = next
+        for reader in readers[index] {
+            if !queued[reader] && leaves[reader].is_none() {
+                pending.push(reader)
+                queued[reader] = true
+            }
+        }
+    }
+}
+
+pub fn reach(
+    found: World,
+    shapes: List<Reach>,
+    roots: List<TypeId>,
+    kind: Kind,
+) -> Reach {
+    var pending = roots
+    var seen = Set<TypeId>()
+    var params = Set<Int>()
+    var ground = false
+    while let Some(ty) = pending.pop() {
+        if seen.contains(ty) {
+            continue
+        }
+        seen.add(ty)
+        match found.types.kind(ty) {
+            Generic(param) => params.add(param)
+            Tuple(parts) => pending.extend(found.types.items(parts))
+            Scalar("Bytes") if kind == Unbounded => {
+                ground = true
+            }
+            Container(name, parts) if name != "Channel"
+                && (kind == Cleanup || name != "Task") => {
+                if kind == Unbounded {
+                    ground = true
+                } else {
+                    pending.extend(found.types.items(parts))
+                }
+            }
+            Callable(_, _, row) if kind == Function => {
+                ground = ground || row != Row.Uses([])
+            }
+            Nominal(def, parts) => {
+                let known = shapes[def]
+                ground = ground || known.ground
+                let args = found.types.items(parts)
+                for param in known.params {
+                    if let Some(arg) = args.get(param) {
+                        pending.push(arg)
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Reach(ground, params: params.to_list().sorted())
+}
+
+pub fn unbounded(found: World, readers: List<List<Int>>, module: Int) -> List<Reach> {
+    let leaves = found
+        .defs
+        .map(
+            fn(def) {
+                if def.sealed && def.module != module { Some(false) } else { None }
+            },
+        )
+    solve(found, readers, leaves, Unbounded)
+}

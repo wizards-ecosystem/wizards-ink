@@ -19,6 +19,13 @@ type Leaves = VecDeque<(Close, Value)>;
 type Site = (ModuleId, Span);
 
 #[derive(Debug)]
+pub(super) struct NativeDelivery {
+    pub(super) leaves: Leaves,
+    pub(super) value: Option<Value>,
+    pub(super) failure: Option<Box<Panic>>,
+}
+
+#[derive(Debug)]
 pub enum NativeExecutionStep {
     Returned(Value),
     Failed(Box<Panic>),
@@ -153,6 +160,16 @@ impl NativeExecution {
                         pairs,
                     ));
                 }
+                NativeChunk::CallDelivery { dst } => {
+                    let mut active = self.active.take().expect("an active native task");
+                    let delivery = active
+                        .state
+                        .delivery
+                        .take()
+                        .ok_or("a suspended builtin has no delivery")?;
+                    self.cleanup
+                        .push(Cleanup::delivery(active, host.program(), dst, delivery));
+                }
                 NativeChunk::Raised(failure) => self.fail(host, failure),
                 NativeChunk::Trapped(trap) => {
                     let site = site(host.program(), trap.body, trap.pc);
@@ -240,12 +257,16 @@ impl NativeExecution {
                 active
                     .state
                     .write_value(dst, delivery.unwrap_or_else(Value::unit));
+                active.state.return_unwind = None;
                 active.state.pc += 1;
                 self.active = Some(active);
             }
             (AfterCleanup::Instruction { mut active, .. }, Some(failure)) => {
                 let (body, pc) = active.state.current();
-                active.state.return_unwind = Some(host.program().suspended_plan(body, pc));
+                active
+                    .state
+                    .return_unwind
+                    .get_or_insert_with(|| host.program().suspended_plan(body, pc));
                 self.cleanup.push(Cleanup::unwind(*active, host, failure));
             }
             (AfterCleanup::Unwind(_), Some(failure)) => match self.cleanup.last_mut() {
@@ -308,16 +329,33 @@ impl Cleanup {
             (key, value)
         });
         let (map, displaced) = WzMap::from_pairs(entries, true);
-        let delivery = Some(Value::Map(Heap::new(map)));
-        Self {
+        let delivery = NativeDelivery {
             leaves: cleanup_values(displaced, &program.world),
-            stack: active.trace(program),
-            site: site(program, active.state.body, active.state.pc),
+            value: Some(Value::Map(Heap::new(map))),
             failure: None,
+        };
+        Self::delivery(active, program, dst, delivery)
+    }
+
+    fn delivery(
+        active: Box<Activation>,
+        program: &Program,
+        dst: Reg,
+        mut delivery: NativeDelivery,
+    ) -> Self {
+        let stack = active.trace(program);
+        if let Some(failure) = &mut delivery.failure {
+            failure.stack.clone_from(&stack);
+        }
+        Self {
+            leaves: delivery.leaves,
+            stack,
+            site: site(program, active.state.body, active.state.pc),
+            failure: delivery.failure,
             after: AfterCleanup::Instruction {
                 active,
                 dst,
-                delivery,
+                delivery: delivery.value,
             },
         }
     }

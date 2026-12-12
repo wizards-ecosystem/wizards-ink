@@ -1,10 +1,12 @@
 import std.json
 import diagnostics
+import lsp_actions
 import lsp_paths
 import lsp_wire
 import query_catalogue.Question
 import query_inputs.Input
 import query_inputs.Target
+import query_holes
 import query_members
 import query_symbols
 import query_service
@@ -36,7 +38,13 @@ struct Server {
     documents: Map<String, Document>
     published: Map<String, String>
     release: String
-    completion_kinds: Set<Int>
+    completion: Completion
+    quickfix: Bool
+}
+
+struct Completion {
+    kinds: Set<Int>
+    preselect: Bool
 }
 
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
@@ -48,7 +56,8 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
         documents: Map<String, Document>(),
         published: Map<String, String>(),
         release,
-        completion_kinds: (1..19).to_list().to_set(),
+        completion: Completion(kinds: (1..19).to_list().to_set(), preselect: false),
+        quickfix: false,
     )
     loop {
         let value = match lsp_wire.read() {
@@ -121,17 +130,12 @@ fn dispatch(caps: Caps, server: inout Server, message: Message) uses env, fs.rea
                 server.phase = Phase.ShuttingDown
                 lsp_wire.write(tool_rpc.result(id, json.Value.Null))
             }
-            "textDocument/completion" |
+            "textDocument/codeAction" |
+                "textDocument/completion" |
                 "textDocument/hover" |
                 "textDocument/definition" |
                 "textDocument/formatting" => {
-                match feature(
-                    caps,
-                    &server.service,
-                    method,
-                    params,
-                    server.completion_kinds,
-                ) {
+                match feature(caps, &server, method, params) {
                     Ok(answer) => lsp_wire.write(tool_rpc.result(id, answer))
                     Err(why) => error(id, -32602, why)
                 }
@@ -193,7 +197,8 @@ fn initialize(
             return Err("the client must support UTF-16 positions")
         }
     }
-    server.completion_kinds = try completion_kinds(capabilities)
+    let completion = try completion_capabilities(capabilities)
+    let quickfix = try lsp_actions.supports(capabilities)
     let root = try root_for(params)
     var warning: String? = None
     if let Some(root) = root {
@@ -204,6 +209,8 @@ fn initialize(
             }
         }
     }
+    server.completion = completion
+    server.quickfix = quickfix
     server.phase = Phase.AwaitingInitialized
     let sync = tool_json.object(
         [
@@ -212,8 +219,16 @@ fn initialize(
             tool_json.member("save", json.Value.Bool(true)),
         ],
     )
+    let actions = if quickfix {
+        tool_json.object(
+            [tool_json.member("codeActionKinds", tool_json.strings(["quickfix"]))],
+        )
+    } else {
+        json.Value.Bool(false)
+    }
     let announced = tool_json.object(
         [
+            tool_json.member("codeActionProvider", actions),
             tool_json.member("positionEncoding", json.Value.Text("utf-16")),
             tool_json.member("textDocumentSync", sync),
             tool_json.member(
@@ -364,23 +379,26 @@ fn update(
 
 fn feature(
     caps: Caps,
-    service: inout Service,
+    server: inout Server,
     method: String,
     params: json.Value,
-    completion_kinds: Set<Int>,
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
+    if method == "textDocument/codeAction" && !server.quickfix {
+        return Ok(json.Value.Array([]))
+    }
     let (_, _, path) = try document(params)
+    if method == "textDocument/codeAction" {
+        let uri = document_uri(server, path)
+        return lsp_actions.at(server.service, path, uri, params)
+    }
     if method == "textDocument/formatting" {
         let args = tool_json.object([tool_json.member("file", json.Value.Text(path))])
-        let formatted = try query_service.call(caps, &service, "format", args)
-        let text = tool_json.text(formatted, "text") ?? return Ok(json.Value.Array([]))
-        let (snapshot, index) = try query_service.file_of(service, path)
+        let formatted = try query_service.call(caps, &server.service, "format", args)
+        let text = tool_json.text(formatted, "text") ?? return Ok(json.Value.Null)
+        let (snapshot, index) = try query_service.file_of(server.service, path)
         let source = snapshot.units[index]
-        if text == snapshot.modules[index].outlined.text {
-            return Ok(json.Value.Array([]))
-        }
         let range = tool_locations.range(
             Location(source, start: 0, end: source.bytes.len()),
             Units.Utf16,
@@ -412,24 +430,33 @@ fn feature(
     }
     if method == "textDocument/completion" {
         let (snapshot, cursor) = try query_service.selection(
-            service,
+            server.service,
             path,
             Position(line, column),
             Units.Utf16,
         )
-        let symbols = match try query_members.at(snapshot, cursor) {
-            Some(members) => members
-            None =>
-                query_symbols.json_symbols(
-                    snapshot.analysis.program.world,
-                    query_symbols.at(snapshot, cursor),
-                )
+        let (symbols, ranks) = match try query_members.at(snapshot, cursor) {
+            Some(members) => (members, Map<String, Int>())
+            None => {
+                let possible = try query_holes.at(snapshot, cursor, false)
+                let names = match tool_json.get(possible, "in_scope") {
+                    Some(names) => names
+                    None =>
+                        query_symbols.json_symbols(
+                            snapshot.analysis.program.world,
+                            query_symbols.at(snapshot, cursor),
+                        )
+                }
+                (names, fit_ranks(possible))
+            }
         }
         let list = match symbols {
             json.Value.Array(items) => items
             _ => return Err("completion candidates must be an array")
         }
-        let items = list.map(fn(symbol) { completion_item(symbol, completion_kinds) })
+        let items = list.map(
+            fn(symbol) { completion_item(symbol, server.completion, ranks) },
+        )
         return Ok(
             tool_json.object(
                 [
@@ -445,7 +472,7 @@ fn feature(
         Question.Definition
     }
     let answer = try query_service.answer(
-        service,
+        server.service,
         question,
         path,
         Position(line, column),
@@ -479,38 +506,66 @@ fn feature(
     let start = tool_json.integer(span, "start") ?? return Err("definition has no start")
     let end = tool_json.integer(span, "end") ?? return Err("definition has no end")
     let location =
-        definition_source(service, file, start, end) ?? return Ok(json.Value.Null)
+        definition_source(server.service, file, start, end) ?? return Ok(json.Value.Null)
     Ok(
         tool_json.object(
             [
-                tool_json.member("uri", json.Value.Text(lsp_paths.uri(file))),
+                tool_json.member("uri", json.Value.Text(document_uri(server, file))),
                 tool_json.member("range", tool_locations.range(location, Units.Utf16)),
             ],
         ),
     )
 }
 
-fn completion_kinds(capabilities: json.Value) -> Result<Set<Int>, String> {
+fn completion_capabilities(capabilities: json.Value) -> Result<Completion, String> {
     let empty = tool_json.object([])
     let text = tool_json.get(capabilities, "textDocument") ?? empty
     let completion = tool_json.get(text, "completion") ?? empty
     let kinds = tool_json.get(completion, "completionItemKind") ?? empty
-    let set = tool_json.get(kinds, "valueSet") ?? return Ok((1..19).to_list().to_set())
-    let list = match set {
-        json.Value.Array(values) => values
+    let values = tool_json.get(kinds, "valueSet")
+    let accepted = match values {
+        None => (1..19).to_list().to_set()
+        Some(json.Value.Array(values)) => {
+            var kinds = Set<Int>()
+            for value in values {
+                let kind =
+                    tool_json.nonnegative(value)
+                        ?? return Err("completionItemKind.valueSet must contain integers")
+                kinds.add(kind)
+            }
+            kinds
+        }
         _ => return Err("completionItemKind.valueSet must be an array")
     }
-    var accepted = Set<Int>()
-    for value in list {
-        let kind =
-            tool_json.nonnegative(value)
-                ?? return Err("completionItemKind.valueSet must contain integers")
-        accepted.add(kind)
+    let items = tool_json.get(completion, "completionItem") ?? empty
+    let preselect = match tool_json.get(items, "preselectSupport") {
+        None => false
+        Some(json.Value.Bool(enabled)) => enabled
+        _ => return Err("completionItem.preselectSupport must be boolean")
     }
-    Ok(accepted)
+    Ok(Completion(kinds: accepted, preselect))
 }
 
-fn completion_item(symbol: json.Value, kinds: Set<Int>) -> json.Value {
+fn fit_ranks(value: json.Value) -> Map<String, Int> {
+    var ranks = Map<String, Int>()
+    if let Some(json.Value.Array(choices)) = tool_json.get(value, "fits") {
+        for rank in 0..choices.len() {
+            if let Some(text) = tool_json.text(choices[rank], "text") {
+                let name = text.split("(").get(0) ?? text
+                if !ranks.contains_key(name) {
+                    ranks[name] = rank
+                }
+            }
+        }
+    }
+    ranks
+}
+
+fn completion_item(
+    symbol: json.Value,
+    completion: Completion,
+    ranks: Map<String, Int>,
+) -> json.Value {
     let name = tool_json.text(symbol, "name") ?? ""
     let (exact, fallback) = match tool_json.text(symbol, "kind") ?? "" {
         "function" | "builtin" => (3, 3)
@@ -521,16 +576,28 @@ fn completion_item(symbol: json.Value, kinds: Set<Int>) -> json.Value {
         "module" => (9, 9)
         _ => (6, 6)
     }
-    let kind = if kinds.contains(exact) { exact } else { fallback }
+    let kind = if completion.kinds.contains(exact) { exact } else { fallback }
+    let rank = ranks[name] ?? 500
     var fields = [
         tool_json.member("label", json.Value.Text(name)),
         tool_json.member("kind", tool_json.number(kind)),
-        tool_json.member("sortText", json.Value.Text("500{name}")),
+        tool_json.member("sortText", json.Value.Text("{rank:03}{name}")),
     ]
     if let Some(ty) = tool_json.text(symbol, "ty") {
         fields.push(tool_json.member("detail", json.Value.Text(ty)))
     }
+    if rank == 0 && completion.preselect {
+        fields.push(tool_json.member("preselect", json.Value.Bool(true)))
+    }
     tool_json.object(fields)
+}
+
+fn document_uri(server: Server, path: String) -> String uses env {
+    let key = tool_paths.absolute(path)
+    match server.documents[key] {
+        Some(document) => document.uri
+        None => lsp_paths.uri(path)
+    }
 }
 
 fn definition_source(service: Service, file: String, start: Int, end: Int) -> Location?

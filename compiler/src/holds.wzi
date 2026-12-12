@@ -5,7 +5,8 @@
 
 import report
 import report.Diagnostic
-import traits
+import shape_reach
+import shape_reach.Reach
 import types.Type
 import types.TypeId
 import world
@@ -15,14 +16,6 @@ import world.Function
 import world.Passing
 import world.Signature
 import world.World
-
-/// Whether a type always reaches a resource and which arguments can contribute more.
-/// Keep the concrete closers out of this table. A chain of aggregates that adds one
-/// resource per link would retain every prefix of the chain.
-pub struct Reach {
-    ground: Bool
-    params: List<Int>
-}
 
 /// How a value that is no resource is released: whenever, at its block's end only when it reaches
 /// a channel at run time, or at its block's end.
@@ -43,9 +36,9 @@ pub struct Holds {
 /// Both least fixed points, found by a worklist that revisits a definition only when one it reads
 /// changed; a release only rises, at most twice, so each definition is settled a bounded number of
 /// times.
-pub fn solve(found: World) -> Holds {
+pub fn solve(found: World, readers: List<List<Int>>) -> Holds {
     var held = Holds(
-        readers: traits.readers(found),
+        readers,
         resources: [],
         releases: found.defs.map(fn(_) { Unordered }),
     )
@@ -101,7 +94,7 @@ fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
         let reach = if def.kind == ResourceDef {
             held.resources[index]
         } else {
-            reach_of(found, held.resources, parts)
+            shape_reach.reach(found, held.resources, parts, shape_reach.Kind.Cleanup)
         }
         let release = release_of(found, held.releases, parts, Unordered)
         if reach == held.resources[index] && release == held.releases[index] {
@@ -121,56 +114,19 @@ fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
 /// Whether a value of `ty` can hold a resource where the type parameters have the derived traits
 /// `bounds`: a parameter without `Copy` may.
 pub fn holds_resource(found: World, held: Holds, ty: TypeId, bounds: List<Int>) -> Bool {
-    let reach = reach_of(found, held.resources, [ty])
+    let reach = shape_reach.reach(found, held.resources, [ty], shape_reach.Kind.Cleanup)
     reach.ground
         || reach.params.any(fn(param) { (bounds.get(param) ?? 0) & world.copy == 0 })
 }
 
 /// The close calls and generic parameters a cleanup exercises.
 pub fn cleanup(found: World, held: Holds, ty: TypeId) -> Reach {
-    reach_of(found, held.resources, [ty])
+    shape_reach.reach(found, held.resources, [ty], shape_reach.Kind.Cleanup)
 }
 
 /// How a value of `ty` is released, a type parameter tested since its argument may reach a channel.
 pub fn release(found: World, held: Holds, ty: TypeId) -> Release {
     release_of(found, held.releases, [ty], Tested)
-}
-
-/// What the types reach, on an explicit stack since a type may nest as deep as a program makes it:
-/// a resource always does, a channel or a function value never does, a task does through its
-/// result.
-fn reach_of(found: World, resources: List<Reach>, roots: List<TypeId>) -> Reach {
-    var ground = false
-    var visited = Set<Int>()
-    var params = Set<Int>()
-    var pending = roots
-    while let Some(ty) = pending.pop() {
-        if visited.contains(ty.index) {
-            continue
-        }
-        visited.add(ty.index)
-        match found.types.kind(ty) {
-            Generic(index) => params.add(index)
-            Tuple(parts) => pending.extend(found.types.items(parts))
-            Container(name, parts) => {
-                if name != "Channel" {
-                    pending.extend(found.types.items(parts))
-                }
-            }
-            Nominal(def, parts) => {
-                let reach = resources[def]
-                ground = ground || reach.ground
-                let args = found.types.items(parts)
-                for param in reach.params {
-                    if let Some(arg) = args.get(param) {
-                        pending.push(arg)
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Reach(ground, params: params.to_list().sorted())
 }
 
 /// Walk only the actual cleanup sites. Before the closer summaries settle, the

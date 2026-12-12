@@ -21,7 +21,7 @@ pub(in crate::check) enum Reach {
     Resource,
     /// A capability outside `Delegated`.
     Capability,
-    /// A capability, or a function value that may exercise authority or whose signature names a capability, and so may hold one or hand one over.
+    /// A capability, or a function whose row is not written empty.
     Function,
     /// Any number of values, as the module sees it: another module's opaque type shows no representation.
     /// `None` is a module that owns no opaque declaration, which sees every one that way.
@@ -207,7 +207,7 @@ impl Shapes {
             };
             while let Some(ty) = pending.pop() {
                 meter.work(1)?;
-                if self.close_params && matches!(ty, Ty::Fn(..) | Ty::Chan(_)) {
+                if matches!(ty, Ty::Fn(..)) || self.close_params && matches!(ty, Ty::Chan(_)) {
                     continue;
                 }
                 let named = match ty {
@@ -346,19 +346,8 @@ impl Shapes {
             Ty::List(_) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) | Ty::Map(..) if unbounded => {
                 walk.value(meter, Formula::new(true, meter)?)
             }
-            Ty::Fn(params, result, row) if self.reach == Reach::Function => {
-                if !written_empty(row) {
-                    return walk.value(meter, Formula::new(true, meter)?);
-                }
-                walk.step(meter, || Step::Merge {
-                    count: params.len() + 1,
-                    direct: false,
-                })?;
-                walk.step(meter, || Step::Visit(result))?;
-                for param in params.iter().rev() {
-                    walk.step(meter, || Step::Visit(param))?;
-                }
-                Ok(())
+            Ty::Fn(_, _, row) if self.reach == Reach::Function => {
+                walk.value(meter, Formula::new(!written_empty(row), meter)?)
             }
             Ty::Task(inner) if self.reach == Reach::Resource => {
                 walk.step(meter, || Step::Visit(inner))

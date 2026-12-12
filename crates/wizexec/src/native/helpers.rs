@@ -814,9 +814,7 @@ pub unsafe extern "C" fn wizzy_native_iter_element(
     };
     let value = match state.objects[handle].as_ref() {
         Some(NativeObject::Guest(value))
-            if iterable_guest(value)
-                && index < iter_len(value)
-                && iter_advance(value, index) == index =>
+            if crate::interp::value::live_iteration_position(value, index) =>
         {
             Some(NativeObject::from_value(iter_element(value, index)))
         }

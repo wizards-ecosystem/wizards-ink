@@ -3,12 +3,14 @@
 // cleanup must know which parts are live (spec 12).
 
 import holds
+import shape_reach.Reach
 import linear_moves
 import linear_moves.Arm
 import linear_moves.Moves
 import linear_moves.Status
 import report
 import report.Diagnostic
+import shape_reach
 import storage
 import storage.Places
 import storage.Step
@@ -29,6 +31,7 @@ import types.TypeId
 import view
 import view.Syntax
 import world
+import world.CheckedOperation
 import world.DefKind
 import world.Passing
 import world.World
@@ -80,10 +83,19 @@ struct ClosureEntry {
     owned: List<Int>
 }
 
+struct SendReads {
+    frames: List<Int>
+    reads: Map<(Int, Int), List<Int>>
+}
+
 struct Walk {
     s: Syntax
     body: typed.Body
     found: World
+    owner: NodeId
+    send_reads: SendReads?
+    readers: List<List<Int>>
+    unbounded: List<Reach>?
     copy: traits.Table
     transfer: traits.Table
     bounds: List<Int>
@@ -124,6 +136,7 @@ pub fn check(
     let copy = traits.table(solved, world.Trait.Copy, module)
     let transfer = traits.table(solved, world.Trait.Transfer, module)
     var out = Linear(diagnostics: [], not_yet: None, cleanup: Map<Int, List<Frame>>())
+    var unbounded: List<Reach>? = None
     for body in bodies {
         let (bounds, closing) = match body.owner {
             OfFunction(id) =>
@@ -135,6 +148,10 @@ pub fn check(
             s,
             body,
             found,
+            owner: body.root,
+            send_reads: None,
+            readers: solved.storage.readers,
+            unbounded,
             copy,
             transfer,
             bounds,
@@ -160,6 +177,7 @@ pub fn check(
             linear: Map<Int, Bool>(),
         )
         let frames = walk_body(&w)
+        unbounded = w.unbounded
         found.types = w.found.types
         out.diagnostics.extend(w.diagnostics)
         if frames.len() > 0 {
@@ -196,6 +214,8 @@ fn walk_body(w: inout Walk) -> List<Frame> {
         var child = closure_walk(w, next)
         walk_closure(&child, next)
         w.found.types = child.found.types
+        w.send_reads = child.send_reads
+        w.unbounded = child.unbounded
         record_frame(&frames, row(w, next.node), child.abandoned)
         pending.extend(child.pending.reversed())
         w.diagnostics.extend(child.diagnostics)
@@ -213,6 +233,7 @@ fn record_frame(frames: inout List<Frame>, at: Int, abandoned: Set<Int>) {
 fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
     Walk(
         ..w,
+        owner: entry.node,
         slots: w.body.closures[row(w, entry.node)].unwrap().slots,
         captures: entry.captures,
         pending: [],
@@ -1405,27 +1426,22 @@ fn optional_read(w: Walk, base: NodeId) -> Use {
     if typed.is_place(w.s, w.body, base) { Borrow } else { Value }
 }
 
-/// A written argument: its value, and whether `&` passes it as an `inout` place.
-struct Argument {
-    value: NodeId
-    by_ref: Bool
-}
-
 fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
     let callee = parts.get(0) ?? return
     let found = match w.body.calls[row(w, node)] {
         Some(found) => found
         None => return not_yet(&w, "a call without its facts")
     }
-    var args = List<Argument>()
-    if let Some(list) = view.child(w.s, node, ArgList) {
-        for arg in view.children_of(w.s, list, Arg) {
-            let value = view.children(w.s, arg).get(0) ?? continue
-            if view.kind(w.s, value) == RefExpr {
-                let inner = view.children(w.s, value).get(0) ?? continue
-                args.push(Argument(value: inner, by_ref: true))
-            } else {
-                args.push(Argument(value, by_ref: false))
+    let args = view.arguments(w.s, node)
+    if let CallsBuiltin(index) = found.callee {
+        if w.found.builtins[index].operation == ChannelSend {
+            let payload = match found.sources.get(1) {
+                Some(Given(index)) => args.get(index).map(fn(arg) { arg.value })
+                Some(FromReceiver) => view.receiver(w.s, node)
+                _ => None
+            }
+            if let Some(payload) = payload {
+                lint_send(&w, node, payload)
             }
         }
     }
@@ -1541,6 +1557,108 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         rejoin(&w, mark, entered)
     }
     w.loans.truncate(loans)
+}
+
+fn lint_send(w: inout Walk, call: NodeId, payload: NodeId) {
+    let payload = unwrap_place(w, payload)
+    let ty = w.body.types[row(w, payload)] ?? return
+    if is_linear(&w, ty) {
+        return
+    }
+    let root = send_place(w, payload) ?? return
+    if root == payload && w.loops.len() == 0 {
+        let reads = match w.send_reads {
+            Some(reads) => reads
+            None => {
+                let found = sends(w.s, w.body)
+                w.send_reads = Some(found)
+                found
+            }
+        }
+        let at = row(w, root)
+        if let Some(name) = w.body.names[at] {
+            if let Some(place) = storage.root(w.body, reads.frames, at, name) {
+                let reads = reads.reads[place] ?? []
+                if !read_after(reads, call.index, w.owner.index) {
+                    return
+                }
+            }
+        }
+    }
+    let unbounded = match w.unbounded {
+        Some(shapes) => shapes
+        None => {
+            let found = shape_reach.unbounded(w.found, w.readers, w.body.module)
+            w.unbounded = Some(found)
+            found
+        }
+    }
+    if !shape_reach.reach(w.found, unbounded, [ty], shape_reach.Kind.Unbounded).ground {
+        return
+    }
+    let shown = w.found.display([], ty)
+    let at = view.start(w.s, payload)
+    let end = view.end(w.s, payload)
+    w
+        .diagnostics
+        .push(
+            report.warning(
+                "large-send",
+                at,
+                end,
+                "this send may copy its `{shown}`: the type has no size bound, and a send copies a value its sender can still use",
+            ),
+        )
+}
+
+/// The local behind a send's value or field projection. Indexing reads a value of its own.
+fn send_place(w: Walk, payload: NodeId) -> NodeId? {
+    var node = payload
+    loop {
+        match view.kind(w.s, node) {
+            NameExpr =>
+                return match w.body.names[row(w, node)] {
+                    Some(LocalSlot(_)) | Some(CaptureIndex(_)) => Some(node)
+                    _ => None
+                }
+            FieldExpr if !view.has_token(w.s, node, QuestionDot)
+                && w.body.fields[row(w, node)].is_some() => {
+                node = unwrap_place(w, view.children(w.s, node).get(0) ?? return None)
+            }
+            _ => return None
+        }
+    }
+}
+
+fn sends(s: Syntax, body: typed.Body) -> SendReads {
+    let frames = storage.frames(s, body)
+    var reads = Map<(Int, Int), List<Int>>()
+    for at in 0..body.names.len() {
+        let name = body.names[at] ?? continue
+        let node = NodeId(index: body.first + at)
+        if view.kind(s, node) != NameExpr {
+            continue
+        }
+        let place = storage.root(body, frames, at, name) ?? continue
+        var sites = reads[place] ?? []
+        sites.push(node.index)
+        reads[place] = sites
+    }
+    SendReads(frames, reads)
+}
+
+fn read_after(reads: List<Int>, call: Int, end: Int) -> Bool {
+    var low = 0
+    var high = reads.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        if reads[mid] <= call {
+            low = mid + 1
+        } else {
+            high = mid
+        }
+    }
+    (reads.get(low) ?? end + 1) <= end
 }
 
 fn passings(w: Walk, callee: Callee) -> List<Passing> {

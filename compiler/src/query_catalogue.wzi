@@ -9,10 +9,14 @@ pub enum Question {
     ExpectedType
     Symbols
     Members
+    Holes
+    Fits
+    ContextFor
     AllowedEffects
     Definition
     Hover
     Format
+    DefHash
 }
 
 pub enum Kind {
@@ -122,6 +126,24 @@ pub fn catalogue() -> List<Entry> {
             params: position(),
         ),
         Entry(
+            question: Question.Holes,
+            name: "holes",
+            summary: "Every `???` in the program, with its type, allowed effects, scope and ranked fits.",
+            params: [],
+        ),
+        Entry(
+            question: Question.Fits,
+            name: "fits",
+            summary: "The type, scope and ranked fits for a written hole or a cursor.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.ContextFor,
+            name: "contextFor",
+            summary: "The gap at a position with related declarations and revisioned compiler facts.",
+            params: position(),
+        ),
+        Entry(
             question: Question.AllowedEffects,
             name: "allowedEffects",
             summary: "What a function may do here: the enclosing `uses` clause.",
@@ -138,6 +160,12 @@ pub fn catalogue() -> List<Entry> {
             name: "hover",
             summary: "What the compiler knows about the thing at a position.",
             params: position(),
+        ),
+        Entry(
+            question: Question.DefHash,
+            name: "defHash",
+            summary: "The SHA-256 of every declaration's canonical formatted source, tagged with its formatting scheme.",
+            params: [text("file", "path of a file in the program")],
         ),
         Entry(
             question: Question.Format,

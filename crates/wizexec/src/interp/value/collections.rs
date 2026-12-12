@@ -526,6 +526,14 @@ pub fn iter_len(value: &Value) -> usize {
     }
 }
 
+pub fn live_iteration_position(value: &Value, at: usize) -> bool {
+    matches!(
+        value,
+        Value::List(_) | Value::Map(_) | Value::Set(_) | Value::Deque(_) | Value::Bytes(_)
+    ) && at < iter_len(value)
+        && iter_advance(value, at) == at
+}
+
 /// The first position at or after `at` that holds an element, which only the tombstoned
 /// containers answer with anything but `at`.
 pub fn iter_advance(value: &Value, at: usize) -> usize {

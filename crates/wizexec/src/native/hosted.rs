@@ -4,25 +4,23 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
 
-use crate::interp::builtins::{Host, runs_on_host};
+use crate::interp::builtins::{Host, OwnedValue, RetainMask, runs_on_host};
 use crate::interp::value::{
     Capture, ClosureValue, FnValue, Heap, MapKey, PlaceError, PlaceStep, SliceRequest,
-    Value as GuestValue, compare_values, format_value, numeric_binary, numeric_unary, owned_plan,
-    render_display,
+    Value as GuestValue, cleanup_plan, cleanup_values, compare_values, format_value,
+    live_iteration_position, numeric_binary, numeric_unary, render_display, take_iter_element,
 };
 use wizir::code::{
-    Body, BodyId, Callee, CaptureSrc, Mode, Op, OwnershipClass, Place, Program, Proj, Reg, Root,
-    Writeback, local_operand, local_place, operand,
+    Body, BodyId, Callee, CaptureSrc, Mode, Op, Place, Program, Proj, Reg, Root, Writeback,
+    local_operand, local_place, operand, resume_plan,
 };
 
-use wizir::ids::{Close, ModuleId};
-use wizir::span::Span;
-
+use super::cleanup::NativeDelivery;
 use super::state::NativeState;
 use super::{
-    HELPER_FALLBACK, HELPER_RAISED, HELPER_SUCCESS, NativeHost, SLOT_OPAQUE, builtin_writeback,
+    HELPER_DELIVERY, HELPER_FALLBACK, HELPER_RAISED, HELPER_SUCCESS, NativeHost, SLOT_OPAQUE,
+    builtin_writeback,
 };
 
 /// The live state and the host its entry installed, when every register named is in range.
@@ -185,65 +183,73 @@ pub unsafe extern "C" fn wizzy_native_builtin(
     } else {
         None
     };
+    let plan = program.body(state.body).unwind[pc as usize];
+    let scope_plan = resume_plan(&program.cleanups, plan);
+    let drops = &program.cleanups[plan as usize].entries;
+    let mut retain = RetainMask::default();
+    for reg in arguments.clone() {
+        let param = reg - start;
+        retain.push(
+            entry.is_some_and(|entry| entry.param == param)
+                || drops
+                    .iter()
+                    .any(|drop| drop.slot == reg && drop.holds_resource)
+                    && !program.reads_param(Callee::Builtin(builtin), param as usize),
+        );
+    }
     let args = arguments
         .map(|reg| state.take_value(reg).expect("a held argument"))
         .collect();
-    let retain: &[bool] = if writeback.is_some() { &[true] } else { &[] };
-    match (&mut *host as &mut dyn Host).builtin(kind, args, retain, module, span) {
-        Ok(success) => {
-            debug_assert!(success.owned.is_empty());
+    let outcome = (host as &mut dyn Host).builtin(kind, args, retain.as_slice(), module, span);
+    let (mut value, mut owned, failure) = match outcome {
+        Ok(mut success) => {
+            let mut failure = None;
             if let Some(value) = success.writeback {
                 let (root, steps) = writeback.expect("a checked inout builtin has a place");
-                let result = with_mut_place_root(state, root, |root| {
-                    root.write_place(&steps, &mut Some(value))
-                })
-                .unwrap_or(Err(PlaceError::Invalid));
+                let mut value = Some(value);
+                let result =
+                    with_mut_place_root(state, root, |root| root.write_place(&steps, &mut value))
+                        .unwrap_or(Err(PlaceError::Invalid));
                 if let Err(error) = result {
-                    state.raised = Some(host.raise(module, span, error.to_string()));
-                    return HELPER_RAISED;
+                    let entry = entry.expect("a checked inout builtin has a writeback");
+                    state.return_unwind = Some(entry.return_plan);
+                    success.owned.push(OwnedValue {
+                        param: entry.param as usize,
+                        value: value.expect("a failed write keeps its value"),
+                    });
+                    failure = Some(host.raise(module, span, error.to_string()));
                 }
             }
-            state.write_value(dst, success.value);
-            HELPER_SUCCESS
+            (Some(success.value), success.owned, failure)
         }
-        Err(failure) => {
-            if entry.is_some_and(|entry| entry.ownership == OwnershipClass::Resource) {
-                for owned in failure.owned {
-                    release_resources(host, owned.value, &[], module, span);
-                }
-            }
-            state.raised = Some(failure.panic);
-            HELPER_RAISED
-        }
+        Err(failure) => (None, failure.owned, Some(failure.panic)),
+    };
+    if failure.is_some() {
+        state.return_unwind.get_or_insert(scope_plan);
     }
-}
-
-fn release_resources(
-    host: &mut dyn NativeHost,
-    value: GuestValue,
-    moved: &[Vec<u32>],
-    module: ModuleId,
-    span: Span,
-) {
-    let leaves = owned_plan(value, &host.program().world, moved, true);
-    release_leaves(host, leaves, module, span);
-}
-
-fn release_leaves(
-    host: &mut dyn NativeHost,
-    leaves: VecDeque<(Close, GuestValue)>,
-    module: ModuleId,
-    span: Span,
-) {
-    for (close, value) in leaves {
-        let Close::Builtin(id) = close else {
-            unreachable!("compiled resource cleanup only runs builtin releases");
-        };
-        let kind = host.program().world.builtins[id.0 as usize].row.kind;
-        (host as &mut dyn Host)
-            .builtin(kind, vec![value], &[], module, span)
-            .expect("a native resource release is infallible");
+    owned.sort_by_key(|owned| owned.param);
+    let world = &host.program().world;
+    let mut leaves = cleanup_values(owned.into_iter().map(|owned| owned.value).collect(), world);
+    if leaves.is_empty()
+        && failure.is_some()
+        && let Some(pending) = value.take()
+    {
+        leaves = cleanup_plan(pending, world, &[]);
     }
+    if !leaves.is_empty() {
+        state.delivery = Some(NativeDelivery {
+            leaves,
+            value,
+            failure,
+        });
+        return HELPER_DELIVERY;
+    }
+    if let Some(failure) = failure {
+        state.raised = Some(failure);
+        return HELPER_RAISED;
+    }
+    state.write_value(dst, value.expect("a successful builtin returns a value"));
+    HELPER_SUCCESS
 }
 
 fn seat_builtin_writeback(
@@ -357,6 +363,38 @@ pub(super) fn place_steps(
                 .map(PlaceStep::Slice),
         })
         .collect()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_iter_take(state: *mut NativeState, pc: u32) -> i32 {
+    // SAFETY: the helper ABI requires exclusive access to the live state of this machine entry.
+    let Some((state, host)) = (unsafe { entered(state, []) }) else {
+        return HELPER_FALLBACK;
+    };
+    let body = host.program().body(state.body);
+    let Op::IterElem(dst, local_operand!(src, Mode::Move), cursor) = body.code[pc as usize] else {
+        return HELPER_FALLBACK;
+    };
+    let Some(super::NativeValue::Int(index)) = state.read(cursor) else {
+        return HELPER_FALLBACK;
+    };
+    let selected = usize::try_from(index).ok().and_then(|at| {
+        with_mut_place_root(state, Root::Local(src), |value| {
+            live_iteration_position(value, at).then(|| take_iter_element(value, at))
+        })
+        .flatten()
+    });
+    if let Some(value) = selected {
+        state.write_value(dst, value);
+        HELPER_SUCCESS
+    } else {
+        state.raised = Some(host.raise(
+            body.module,
+            body.spans[pc as usize],
+            "invalid WIR iterator position".into(),
+        ));
+        HELPER_RAISED
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -908,9 +946,9 @@ pub unsafe extern "C" fn wizzy_native_panic(state: *mut NativeState, src: u32, p
     let Some((module, span)) = site(host.program(), state.body, pc) else {
         return HELPER_FALLBACK;
     };
-    let Some(Some(text)) = state.with_value(src, |value| match value {
-        GuestValue::Str(text) => Some(text.to_string()),
-        _ => None,
+    let Some(text) = state.with_value(src, |value| match value {
+        GuestValue::Str(text) => text.to_string(),
+        _ => crate::execution::INVALID_PANIC_MESSAGE.into(),
     }) else {
         return HELPER_FALLBACK;
     };

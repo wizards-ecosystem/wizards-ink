@@ -50,7 +50,7 @@ fn a_decomposed_struct_stays_a_tuple_inside_a_native_construction() {
     let mut state = NativeState::new(BodyId(0), REGISTERS, Rc::default());
     let nominal = StructId(7);
     let value = GuestValue::new_struct(nominal, [GuestValue::Int(21)]);
-    let fields = value.field(0).expect("the struct's field") as *const GuestValue;
+    let fields = std::ptr::from_ref(value.field(0).expect("the struct's field"));
     let product = value.decompose(nominal, 1).expect("the matching nominal");
     state.write_value(0, product);
     assert_eq!(construct(&mut state, 1, 0, 1), HELPER_SUCCESS);

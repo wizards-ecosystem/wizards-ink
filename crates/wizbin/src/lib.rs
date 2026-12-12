@@ -259,6 +259,10 @@ impl NativeHost for Machine<'_> {
         self.program
     }
 
+    fn redact(&self, message: String) -> String {
+        self.capability_state.redact(message)
+    }
+
     fn literal(&mut self, index: u32) -> Value {
         load_literal(
             &mut self.literals[index as usize],

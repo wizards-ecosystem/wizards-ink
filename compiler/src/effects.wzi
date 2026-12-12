@@ -69,9 +69,10 @@ pub fn check(
     modules: List<bodies.Checked>,
     cleanup: List<Map<Int, List<linear.Frame>>>,
     shapes: crossing.Shapes,
+    held: holds.Holds,
     reporting: Bool,
 ) -> Checked {
-    var p = program(found, units, modules, cleanup, shapes, reporting)
+    var p = program(found, units, modules, cleanup, shapes, held, reporting)
     let graph = calls_of(p)
     var functions = solve(&p, graph)
     var tests = List<Summary>()
@@ -183,6 +184,7 @@ fn program(
     modules: List<bodies.Checked>,
     cleanup: List<Map<Int, List<linear.Frame>>>,
     shapes: crossing.Shapes,
+    held: holds.Holds,
     reporting: Bool,
 ) -> Program {
     var p = Program(
@@ -194,7 +196,7 @@ fn program(
         tests: found.tests.map(fn(_) { None }),
         untyped: Map<Int, String>(),
         cleanup,
-        held: holds.solve(found),
+        held,
     )
     for index in 0..modules.len() {
         if let Some(what) = modules[index].not_yet {
@@ -432,7 +434,7 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     w.values[row] = found
     if let Some(value) = found {
         for destination in body.row_flows[node.index] ?? [] {
-            if let Open(into) = destination {
+            if let Some(Open(into)) = destination {
                 let before = w.rows[into] ?? nothing()
                 let after = join(before, value)
                 if before != after {
@@ -1370,11 +1372,13 @@ fn stored_values(
         if p.untyped[body.module].is_some() {
             continue
         }
-        var flows = List<(Int, List<Int>)>()
+        var flows = List<(Int, List<Int>?)>()
         for (source, rows) in body.row_flows {
             for row in rows {
-                if let Uses(ceiling) = row {
-                    flows.push((source, ceiling))
+                match row {
+                    None => flows.push((source, None))
+                    Some(Uses(ceiling)) => flows.push((source, Some(ceiling)))
+                    _ => {}
                 }
             }
         }
@@ -1407,8 +1411,9 @@ fn beyond_row(
     w: Walk,
     forest: Forest,
     value: NodeId,
-    ceiling: List<Int>,
+    destination: List<Int>?,
 ) -> Diagnostic? {
+    let ceiling = destination ?? []
     let summary = valued(r, w, Some(value)) ?? return None
     let found = r.p.found
     let body = r.site.body
@@ -1432,7 +1437,8 @@ fn beyond_row(
             "this function value's authority is not known, because it comes from {source}, so it cannot flow where {required} is required"
         return Some(report.error("unknown-authority", start, end, message))
     }
-    if summary.forwarded.len() > 0 || summary.cleanup.len() > 0 {
+    if summary.forwarded.len() > 0 || summary.cleanup.len() > 0
+        || (destination.is_none() && summary.ground.len() > 0) {
         let used = effect_rows.render(found, forest, summary.ground)
         let message = if used == "" {
             "this function value forwards a parameter's effects, so it cannot be stored or returned: a bare `fn` parameter is capture-polymorphic, so write the authority it may have into the parameter's type, as `fn() uses io`"

@@ -17,8 +17,8 @@ pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan};
 pub use collections::SliceRequest;
 pub use collections::{WzMap, WzSet};
 pub use collections::{
-    byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
-    slice_string, take_iter_element,
+    byte_slice_string, iter_advance, iter_element, iter_len, live_iteration_position,
+    range_slice_bounds, slice_sequence, slice_string, take_iter_element,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use list::Scalar;

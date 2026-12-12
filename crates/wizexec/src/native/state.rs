@@ -10,6 +10,7 @@ use crate::native::SlotTag;
 use wizir::code::{BodyId, Reg, Root};
 use wizir::ids::EnumId;
 
+use super::cleanup::NativeDelivery;
 use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
@@ -157,6 +158,7 @@ pub struct NativeState {
     pub(super) host: Option<NonNull<()>>,
     /// The panic a helper raised, which ends the chunk.
     pub(super) raised: Option<Box<Panic>>,
+    pub(super) delivery: Option<NativeDelivery>,
 }
 
 impl NativeState {
@@ -201,6 +203,7 @@ impl NativeState {
             started: Vec::new(),
             host: None,
             raised: None,
+            delivery: None,
         }
     }
 
@@ -232,6 +235,7 @@ impl NativeState {
         self.summary = None;
         self.pc = 0;
         self.return_unwind = None;
+        self.delivery = None;
     }
 
     /// Whether a finished state holds nothing its frame must take back.

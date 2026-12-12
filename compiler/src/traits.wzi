@@ -2,6 +2,8 @@
 // gets a formula, never or the parameters it waits on, solved as the greatest fixed point over
 // every definition at once, since a definition may hold itself.
 
+import holds as ownership
+import shape_reach
 import types
 import types.Type
 import types.TypeId
@@ -31,8 +33,9 @@ pub struct Solution {
     overlays: Map<Int, Map<Int, Formula>>
 }
 
-/// Every derived trait solved once.
+/// Structural facts shared by every body. Cleanup refines the generic resource arguments later.
 pub struct Solved {
+    storage: ownership.Holds
     show: Solution
     eq: Solution
     ord: Solution
@@ -61,9 +64,10 @@ fn every_param(count: Int) -> Formula {
 /// Each trait's greatest fixed point, found by a worklist that revisits a definition only when
 /// one it reads changed; a module that seals a type re-solves only what reaches that type.
 pub fn solve(found: World) -> Solved {
-    let readers = readers(found)
+    let readers = shape_reach.readers(found)
     let sealing = sealing(found)
     Solved(
+        storage: ownership.solve(found, readers),
         show: solution(found, readers, sealing, Show),
         eq: solution(found, readers, sealing, Eq),
         ord: solution(found, readers, sealing, Ord),
@@ -138,35 +142,6 @@ pub fn table(solved: Solved, wanted: Trait, from: Int) -> Table {
 
 pub fn formula(table: Table, def: Int) -> Formula {
     table.own[def] ?? table.defs[def]
-}
-
-/// Each definition's readers: the definitions whose parts name it.
-pub fn readers(found: World) -> List<List<Int>> {
-    var found_by = found.defs.map(fn(_) { List<Int>() })
-    for index in 0..found.defs.len() {
-        for named in mentioned(found, world.parts(found.defs[index])) {
-            found_by[named].push(index)
-        }
-    }
-    found_by
-}
-
-/// The definitions the types name outside a function type, which is all their derived traits
-/// read.
-pub fn mentioned(found: World, roots: List<TypeId>) -> Set<Int> {
-    var named = Set<Int>()
-    var pending = roots
-    while let Some(ty) = pending.pop() {
-        match found.types.kind(ty) {
-            Tuple(parts) | Container(_, parts) => pending.extend(found.types.items(parts))
-            Nominal(def, parts) => {
-                named.add(def)
-                pending.extend(found.types.items(parts))
-            }
-            _ => {}
-        }
-    }
-    named
 }
 
 /// The definitions and every reader of one, transitively.

@@ -1,8 +1,9 @@
 // Authority a value may hold across task boundaries (ADR-0184 and ADR-0211).
 
-import holds.Reach
+import shape_reach.Reach
 import report
 import report.Diagnostic
+import shape_reach
 import storage
 import token.TokenKind
 import tree.NodeId
@@ -15,12 +16,12 @@ import typed.Matched
 import typed.Owner
 import typed.Resolution
 import typed.Source
-import types.Row
 import types.Type
 import types.TypeId
 import view
 import view.Syntax
 import world
+import world.CheckedOperation
 import world.World
 
 pub enum Refusal {
@@ -39,135 +40,52 @@ pub struct Shapes {
     functions: List<Reach>
 }
 
-pub fn solve(found: World) -> Shapes {
-    let delegated = found.owned["Delegated"]
+pub fn solve(found: World, readers: List<List<Int>>) -> Shapes {
+    var delegated = Set<Int>()
     var authority = Set<Int>()
-    if let Some(revoker) = found.owned["Revoker"] {
-        authority.add(revoker)
-    }
     for builtin in found.builtins {
-        if builtin.operation == "cap delegate" {
-            let param = builtin.signature.params.get(0) ?? continue
-            if let Nominal(def, _) = found.types.kind(param.ty) {
-                authority.add(def)
+        match builtin.operation {
+            Delegates => {
+                let param = builtin.signature.params.get(0) ?? continue
+                if let Nominal(def, _) = found.types.kind(param.ty) {
+                    authority.add(def)
+                }
+                if let Nominal(def, _) = found.types.kind(builtin.signature.result) {
+                    delegated.add(def)
+                }
             }
+            MakesRevocable => {
+                if let Tuple(parts) = found.types.kind(builtin.signature.result) {
+                    let revoker = found.types.items(parts).get(1) ?? continue
+                    if let Nominal(def, _) = found.types.kind(revoker) {
+                        authority.add(def)
+                    }
+                }
+            }
+            Ordinary | ChannelSend => {}
         }
     }
-    let readers = readers_of(found)
+    var leaves = List<Bool?>()
+    for index in 0..found.defs.len() {
+        leaves.push(
+            if authority.contains(index) {
+                Some(true)
+            } else if delegated.contains(index) {
+                Some(false)
+            } else {
+                None
+            },
+        )
+    }
     Shapes(
-        capabilities: solve_for(found, readers, authority, delegated, functions: false),
-        functions: solve_for(found, readers, authority, delegated, functions: true),
+        capabilities: shape_reach.solve(
+            found,
+            readers,
+            leaves,
+            shape_reach.Kind.Capability,
+        ),
+        functions: shape_reach.solve(found, readers, leaves, shape_reach.Kind.Function),
     )
-}
-
-fn readers_of(found: World) -> List<List<Int>> {
-    var readers = found.defs.map(fn(_) { List<Int>() })
-    for index in 0..found.defs.len() {
-        var pending = world.parts(found.defs[index])
-        var seen = Set<TypeId>()
-        var named = Set<Int>()
-        while let Some(ty) = pending.pop() {
-            if seen.contains(ty) {
-                continue
-            }
-            seen.add(ty)
-            match found.types.kind(ty) {
-                Nominal(def, parts) => {
-                    named.add(def)
-                    pending.extend(found.types.items(parts))
-                }
-                Tuple(parts) | Container(_, parts) =>
-                    pending.extend(found.types.items(parts))
-                Callable(parts, result, Row.Uses(effects)) if effects.len() == 0 => {
-                    pending.extend(found.types.items(parts))
-                    pending.push(result)
-                }
-                _ => {}
-            }
-        }
-        for def in named {
-            readers[def].push(index)
-        }
-    }
-    readers
-}
-
-fn solve_for(
-    found: World,
-    readers: List<List<Int>>,
-    authority: Set<Int>,
-    delegated: Int?,
-    functions: Bool,
-) -> List<Reach> {
-    var reaches = List<Reach>()
-    var pending = List<Int>()
-    var queued = List<Bool>()
-    for index in 0..found.defs.len() {
-        let holds = authority.contains(index)
-        reaches.push(Reach(ground: holds, params: []))
-        let expandable = !holds && Some(index) != delegated
-        queued.push(expandable)
-        if expandable {
-            pending.push(index)
-        }
-    }
-    while let Some(index) = pending.pop() {
-        queued[index] = false
-        let next = reach(found, reaches, world.parts(found.defs[index]), functions)
-        if next == reaches[index] {
-            continue
-        }
-        reaches[index] = next
-        for reader in readers[index] {
-            if !queued[reader] && !authority.contains(reader)
-                && Some(reader) != delegated {
-                pending.push(reader)
-                queued[reader] = true
-            }
-        }
-    }
-    reaches
-}
-
-fn reach(
-    found: World,
-    shapes: List<Reach>,
-    roots: List<TypeId>,
-    functions: Bool,
-) -> Reach {
-    var pending = roots
-    var seen = Set<TypeId>()
-    var params = Set<Int>()
-    while let Some(ty) = pending.pop() {
-        if seen.contains(ty) {
-            continue
-        }
-        seen.add(ty)
-        match found.types.kind(ty) {
-            Generic(param) => params.add(param)
-            Tuple(parts) => pending.extend(found.types.items(parts))
-            Container(name, parts) if name != "Task" && name != "Channel" =>
-                pending.extend(found.types.items(parts))
-            Callable(parts, result, row) if functions => {
-                if row != Row.Uses([]) {
-                    return Reach(ground: true, params: [])
-                }
-                pending.extend(found.types.items(parts))
-                pending.push(result)
-            }
-            Nominal(def, parts) => {
-                let known = shapes[def]
-                if known.ground {
-                    return Reach(ground: true, params: [])
-                }
-                for param in known.params {
-                    pending.push(found.types.parts[parts.start + param])
-                }
-            }
-            _ => {}
-        }
-    }
-    Reach(ground: false, params: params.to_list().sorted())
 }
 
 struct Context {
@@ -359,7 +277,12 @@ fn inspect(
 
 fn reaches(c: Context, ty: TypeId, functions: Bool) -> Bool {
     let shapes = if functions { c.shapes.functions } else { c.shapes.capabilities }
-    let known = reach(c.world, shapes, [ty], functions)
+    let kind = if functions {
+        shape_reach.Kind.Function
+    } else {
+        shape_reach.Kind.Capability
+    }
+    let known = shape_reach.reach(c.world, shapes, [ty], kind)
     known.ground
         || known
             .params
@@ -437,7 +360,7 @@ fn delegated_in(c: Context, begin: Int, end: Int) -> Set<Int> {
         let node = NodeId(index)
         let call = c.body.calls[index - c.body.first] ?? continue
         if let CallsBuiltin(builtin) = call.callee {
-            if c.world.builtins[builtin].operation != "cap delegate" {
+            if c.world.builtins[builtin].operation != Delegates {
                 continue
             }
             let argument = match call.sources.get(0) {

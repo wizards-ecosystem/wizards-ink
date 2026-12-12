@@ -454,7 +454,7 @@ result = "none"
 
 [[instruction]]
 name = "Unreachable"
-docs = "Ends a path its types prove never continues, after a diverging operand."
+docs = "Ends a path the source rules exclude, after divergence or exhaustive selection."
 operands = []
 effects = []
 result = "none"

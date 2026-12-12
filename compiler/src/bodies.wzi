@@ -702,7 +702,7 @@ fn finish(c: inout Checker) {
             continue
         }
         let shown = types.display(c.world.types, names, ty)
-        let held = holds.solve(c.world)
+        let held = c.known.traits.storage
         let cleanup = if holds.holds_resource(c.world, held, ty, c.bounds) {
             ", which runs its cleanup at that point"
         } else {
@@ -805,8 +805,8 @@ fn finish(c: inout Checker) {
         }
     }
     for (node, written) in c.infer.flows {
-        let row = infer.row(c.infer, written)
-        if row != Row.Forwarded {
+        let row = written.map(fn(found) { infer.row(c.infer, found) })
+        if row != Some(Row.Forwarded) {
             var into = body.row_flows[node.index] ?? []
             if !into.contains(row) {
                 into.push(row)
@@ -1514,7 +1514,15 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             }
             var items = List<TypeId>()
             for at in 0..parts.len() {
-                items.push(infer_expr(&c, parts[at], expected_items.get(at)))
+                let expected_item = expected_items.get(at)
+                let ty = infer_expr(&c, parts[at], expected_item)
+                if expected_item.is_none() {
+                    let found = shallow(&c, ty)
+                    if let Callable(_, _, _) = c.world.types.kind(found) {
+                        c.infer.flows.push((unwrapped(c.s, parts[at]), None))
+                    }
+                }
+                items.push(ty)
             }
             c.world.types.tuple(items)
         }

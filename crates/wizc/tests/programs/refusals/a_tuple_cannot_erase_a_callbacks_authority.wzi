@@ -1,0 +1,5 @@
+// check-fail
+fn main() {
+    let (call, _) = (fn() { print("hello") }, 1) //~ ERROR escaping-effectful-fn
+    call()
+}

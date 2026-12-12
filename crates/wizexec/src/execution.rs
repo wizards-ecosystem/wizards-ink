@@ -13,6 +13,9 @@ use wizir::span::Span;
 /// Reductions per scheduler turn, counted at call entries and back-edges: code between is finite.
 pub const FUEL: u32 = 4000;
 
+pub const INVALID_CONTROL_FLOW: &str = "invalid WIR control flow";
+pub const INVALID_PANIC_MESSAGE: &str = "invalid WIR value: expected String";
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionOptions {
     pub max_call_depth: u32,

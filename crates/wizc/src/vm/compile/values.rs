@@ -141,17 +141,8 @@ impl Compiler<'_> {
         mark: u32,
     ) {
         let Some(arm) = arms.next() else {
-            let message = self
-                .program
-                .intern_string("no matching arm survived exhaustive checking");
-            let failure = self.temp();
-            self.emit(Op::Str(failure, message), at);
-            self.emit(Op::Panic(failure), at);
-            let end = self.here();
-            for jump in ends {
-                self.patch(jump, end);
-            }
-            self.release(mark);
+            self.emit(Op::Unreachable, at);
+            self.end_match(ends, mark);
             return;
         };
         let mut fails = Vec::new();
@@ -164,6 +155,10 @@ impl Compiler<'_> {
                     ExprKind::Block(_)
                 ) {
                     this.abandon(Site::Expr(arm.body));
+                }
+                if arms.len() == 0 && fails.is_empty() {
+                    this.end_match(ends, mark);
+                    return;
                 }
                 ends.push(this.emit(Op::Jump(0), at));
                 let next = this.here();
@@ -183,6 +178,14 @@ impl Compiler<'_> {
         } else {
             body(self, fails);
         }
+    }
+
+    fn end_match(&mut self, ends: Vec<usize>, mark: u32) {
+        let end = self.here();
+        for jump in ends {
+            self.patch(jump, end);
+        }
+        self.release(mark);
     }
 
     fn or_else(&mut self, lhs: ExprId, rhs: ExprId, dst: Reg, at: At) {

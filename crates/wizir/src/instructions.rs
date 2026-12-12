@@ -95,7 +95,7 @@ macro_rules! instructions {
             #[doc = "The element at an index: a list item, or a `(key, value)` pair."]
             68 IterElem(dst: Reg, source: Operand, index: Reg),
             69 Panic(reg: Reg),
-            #[doc = "Ends a path its types prove never continues, after a diverging operand."]
+            #[doc = "Ends a path the source rules exclude, after divergence or exhaustive selection."]
             70 Unreachable,
             #[doc = "Starts the thunk in `src` on a green task attached to the innermost open scope."]
             71 Spawn(dst: Reg, source: Reg),

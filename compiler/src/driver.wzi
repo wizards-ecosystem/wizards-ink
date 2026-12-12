@@ -241,7 +241,7 @@ pub fn analyze_partial(
     var escaped = List<List<report.Diagnostic>>()
     var cleanup = List<Map<Int, List<linear.Frame>>>()
     var pending: String? = None
-    let shapes = crossing.solve(program.world)
+    let shapes = crossing.solve(program.world, solved.storage.readers)
     let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
     for index in 0..d.units.len() {
         let module = program.modules[index]
@@ -283,13 +283,16 @@ pub fn analyze_partial(
     let reporting =
         checking && pending.is_none()
             && program.modules.all(fn(module) { module.not_yet.is_none() })
-            && escaped.all(fn(found_in) { found_in.len() == 0 })
+            && escaped.all(
+                fn(found_in) { found_in.all(fn(diagnostic) { diagnostic.warning }) },
+            )
     let effected = effects.check(
         program.world,
         d.units,
         program.modules,
         cleanup,
         shapes,
+        solved.storage,
         reporting,
     )
     var issues = List<List<report.Diagnostic>>()

@@ -63,8 +63,12 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
             io.write("{usage}\n")
             io.flush()
         }
-        ("query", _) | ("serve", _) | ("doc", _) | ("mcp", _) | ("lsp", _) =>
-            tool_cli.launch(caps, mode, args[1..args.len()])
+        ("query", _) |
+            ("serve", _) |
+            ("doc", _) |
+            ("mcp", _) |
+            ("lsp", _) |
+            ("def-hash", _) => tool_cli.launch(caps, mode, args[1..args.len()])
         ("fmt", 1) => format_source(read_source(), false)
         ("fmt", 2) if args[1] == "--check" => format_source(read_source(), true)
         ("check", _) => {
@@ -145,7 +149,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {
@@ -494,7 +498,7 @@ fn signatures_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Er
 
 /// The signature dump of the first `shown` modules.
 fn signature_lines(d: Declaration, shown: Int) -> List<String> {
-    let held = holds.solve(d.declared.world)
+    let held = d.declared.solved.storage
     var lines = List<String>()
     for index in 0..shown {
         lines.extend(

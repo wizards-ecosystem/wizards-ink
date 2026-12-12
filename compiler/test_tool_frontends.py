@@ -1,17 +1,16 @@
 """Exercise the Wizzy compiler's frontend entry points with a stage-0 launcher."""
 
+import argparse
 import json
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 
 COMPILER = Path(__file__).resolve().parent
 REPOSITORY = COMPILER.parent
-BOOTSTRAP = sys.argv[1] if len(sys.argv) == 2 else "wzi"
 
 
 def encoded(value):
@@ -42,14 +41,25 @@ def frames(data):
         data = body[length:]
 
 
-def run(directory):
+def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
     for relative in ["wizc/src/prelude.wzi", "wizir/src/language.toml"]:
         shutil.copy(REPOSITORY / "crates" / relative, standard)
 
+    launcher = [compiler] if compiler is not None else [bootstrap, "run", "--"]
+
     def command(mode, *arguments):
-        return [BOOTSTRAP, "run", "--", mode, "--standard-sources", standard, *arguments]
+        return [*launcher, mode, "--standard-sources", standard, *arguments]
+
+    def reference(question, file, line, column):
+        if bootstrap is None:
+            return None
+        result = subprocess.run(
+            [bootstrap, "query", question, "--file", file, "--line", str(line), "--column", str(column)],
+            stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        return json.loads(result.stdout)
 
     def launched(mode, *arguments, stdin=b""):
         return subprocess.run(
@@ -83,10 +93,24 @@ def run(directory):
     assert invalid.returncode == 1 and not invalid.stderr
     assert json.loads(invalid.stdout)["error"]["code"] == "query-failed"
 
+    gaps = work / "gaps.wzi"
+    gap_text = (
+        "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n"
+        "    let selected: Int = ???\n    let _ = ready\n    selected\n}\n"
+    )
+    gaps.write_text(gap_text, encoding="utf-8")
+    gap_position = {"file": str(gaps), "line": 3, "column": 25}
     revised = "\n\nfn main() {\n    let number = true\n    let _ = number\n}\n"
     requests = [
         request("open", {"file": str(main), "root": str(work)}, 1),
         request("open", {"file": str(main)}, 1),
+        request("defHash", {"file": str(main)}, "hashes"),
+        request(
+            "edit",
+            {"file": str(terms), "source": terms.read_text().replace("answer() -> Int { 42 }", "answer( ) -> Int {42}")},
+            "reformat",
+        ),
+        request("defHash", {"file": str(main)}, "reformatted-hashes"),
         request("typeAt", position, 2),
         request("symbols", position, "scope"),
         request("members", {"file": str(main), "line": 3, "column": 23}, "members"),
@@ -101,12 +125,18 @@ def run(directory):
         ),
         request("expectedType", {"file": str(main), "line": 1, "column": 21}, 8),
         request("diagnostics", identity=9),
+        request("open", {"file": str(gaps)}, "open-gaps"),
+        request("holes", identity="holes"),
+        request("fits", gap_position, "fits"),
+        request("contextFor", gap_position, "before"),
+        request("edit", {"file": str(gaps), "source": gap_text.replace("{ 1 }", "{ 2 }")}, "change-gaps"),
+        request("contextFor", gap_position, "after"),
         request("shutdown", identity=10),
     ]
     data = b"{invalid\n" + b"\n".join(map(encoded, requests)) + b"\n"
     (
-        banner, malformed, rejected, opened, typed, symbols, members, target, edited, changed,
-        reopened, unfinished, expected, issues, shutdown,
+        banner, malformed, rejected, opened, hashes, _, reformatted, typed, symbols, members, target, edited, changed,
+        reopened, unfinished, expected, issues, _, holes, fits, before, _, after, shutdown,
     ) = [
         json.loads(line) for line in launched("serve", stdin=data).splitlines()
     ]
@@ -114,13 +144,21 @@ def run(directory):
     assert malformed["id"] is None and not malformed["ok"]
     assert rejected["id"] == 1 and not rejected["ok"]
     assert opened["id"] == 1 and opened["result"]["files"] == [str(main), str(terms)]
+    assert hashes["result"] == reformatted["result"]
+    cli_hashes = json.loads(launched("def-hash", main, "--json"))
+    assert cli_hashes == hashes["result"]
+    if bootstrap is not None:
+        seed = subprocess.run(
+            [bootstrap, "def-hash", main, "--json"], stdout=subprocess.PIPE,
+            check=True, timeout=30,
+        )
+        assert json.loads(seed.stdout) == cli_hashes
     assert typed["result"] == shared_answer
-    seed = subprocess.run(
-        [BOOTSTRAP, "query", "symbols", "--file", main, "--line", "5", "--column", "13"],
-        stdout=subprocess.PIPE, check=True, timeout=30,
-    )
-    binding = next(symbol for symbol in json.loads(seed.stdout) if symbol["name"] == "number")
-    assert next(symbol for symbol in symbols["result"] if symbol["name"] == "number") == binding
+    binding = next(symbol for symbol in symbols["result"] if symbol["name"] == "number")
+    assert binding["ty"] == "Int" and binding["kind"] == "binding" and not binding["assignable"]
+    seed = reference("symbols", main, 5, 13)
+    if seed is not None:
+        assert binding == next(symbol for symbol in seed if symbol["name"] == "number")
     assert [symbol["name"] for symbol in members["result"]] == ["answer"]
     assert target["result"]["file"] == str(terms)
     assert edited["ok"] and changed["result"] == {"type": "Bool"}
@@ -128,6 +166,17 @@ def run(directory):
     assert unfinished["ok"] and expected["result"] == {"expected_type": "Int"}
     assert all(issue["code"] != "hole" for issue in issues["result"])
     assert shutdown["ok"]
+    assert holes["result"][0]["at"] == fits["result"]["at"]
+    choices = [fit["text"] for fit in fits["result"]["fits"]]
+    context = reference("contextFor", gaps, 4, 26)
+    if context is not None:
+        assert choices == [fit["text"] for fit in context["fits"]]
+        assert before["result"]["enclosing"] == context["enclosing"]
+        assert before["result"]["related"] == context["related"]
+    assert choices[:2] == ["ready", "make()"]
+    assert before["result"]["enclosing"]["what"] == "fn pick"
+    assert "fn make" in [definition["what"] for definition in before["result"]["related"]]
+    assert before["result"]["revision"] == 0 and after["result"]["revision"] == 1
 
     html = launched("doc", terms).decode()
     assert "The &lt;strong&gt;answer&lt;/strong&gt;." in html
@@ -139,8 +188,23 @@ def run(directory):
     column = len(line[:line.index("x")].encode("utf-16-le")) // 2
     point = {"textDocument": {"uri": uri}, "position": {"line": 2, "character": column}}
     version_one = {"uri": uri, "version": 1}
+    hole_text = "fn main() {\n    let x = 1\n    let y: Int = ???\n    let _ = (x, y)\n}\n"
+    hole_point = {"textDocument": {"uri": uri}, "position": {"line": 2, "character": 17}}
+    capabilities = {
+        "general": {"positionEncodings": ["utf-16"]},
+        "textDocument": {
+            "completion": {"completionItem": {"preselectSupport": True}},
+            "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["quickfix"]}}},
+        },
+    }
+    text_document = {"uri": uri}
+    actions = {
+        "textDocument": text_document,
+        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 100}},
+        "context": {"diagnostics": []},
+    }
     lsp_requests = [
-        request("initialize", {"capabilities": {"general": {"positionEncodings": ["utf-16"]}}}, 1, True),
+        request("initialize", {"capabilities": capabilities}, 1, True),
         request("initialized", {}, rpc=True),
         request("textDocument/didOpen", {"textDocument": {**version_one, "text": text}}, rpc=True),
         request("textDocument/definition", point, 2, True),
@@ -151,6 +215,22 @@ def run(directory):
         ),
         request("textDocument/hover", point, 3, True),
         request("textDocument/completion", point, "complete", True),
+        request(
+            "textDocument/didChange",
+            {"textDocument": {"uri": uri, "version": 2}, "contentChanges": [{"text": hole_text}]},
+            rpc=True,
+        ),
+        request("textDocument/completion", hole_point, "ranked", True),
+        request(
+            "textDocument/didChange",
+            {"textDocument": {"uri": uri, "version": 3},
+             "contentChanges": [{"text": 'fn main(){\nprint("hi")\n}\n'}]},
+            rpc=True,
+        ),
+        request("textDocument/codeAction", actions, "quickfix", True),
+        request("textDocument/codeAction", {**actions, "context": {"diagnostics": [], "only": ["refactor"]}}, "filtered", True),
+        request("textDocument/codeAction", {**actions, "context": {"diagnostics": "invalid"}}, "invalid", True),
+        request("textDocument/formatting", {"textDocument": text_document, "options": {"tabSize": 4, "insertSpaces": True}}, "formatted", True),
         request("textDocument/didClose", {"textDocument": {"uri": uri}}, rpc=True),
         request("shutdown", identity=4, rpc=True),
         request("exit", rpc=True),
@@ -166,6 +246,16 @@ def run(directory):
     assert "Int" in lsp_replies[3]["result"]["contents"]["value"]
     items = lsp_replies["complete"]["result"]["items"]
     assert any(item["label"] == "x" and item["detail"] == "Int" for item in items)
+    choices = lsp_replies["ranked"]["result"]["items"]
+    selected = next(item for item in choices if item["label"] == "x")
+    assert selected["sortText"] == "000x" and selected["preselect"] is True
+    assert lsp_replies[1]["result"]["capabilities"]["codeActionProvider"] == {"codeActionKinds": ["quickfix"]}
+    quickfix = lsp_replies["quickfix"]["result"]
+    assert len(quickfix) == 1 and quickfix[0]["kind"] == "quickfix"
+    assert quickfix[0]["edit"]["changes"][uri][0]["newText"] == " uses io"
+    assert lsp_replies["filtered"]["result"] == []
+    assert lsp_replies["invalid"]["error"]["code"] == -32602
+    assert lsp_replies["formatted"]["result"][0]["newText"] == 'fn main() {\n    print("hi")\n}\n'
     assert lsp_replies[4]["result"] is None
     assert any(
         message.get("method") == "window/showMessage" and "stale" in message["params"]["message"]
@@ -234,6 +324,18 @@ def run(directory):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("this test needs Python assertions enabled")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bootstrap", nargs="?", help="stage-0 wzi launcher or optional reference")
+    parser.add_argument("--compiler", type=Path, help="run this self-hosted executable directly")
+    arguments = parser.parse_args()
+    compiler = arguments.compiler.resolve() if arguments.compiler is not None else None
+    bootstrap = arguments.bootstrap
+    if bootstrap is None and compiler is None:
+        bootstrap = "wzi"
+    elif bootstrap is not None and "/" in bootstrap:
+        bootstrap = Path(bootstrap).resolve()
     with tempfile.TemporaryDirectory(prefix="wzi-frontends-") as scratch:
-        run(Path(scratch))
+        run(Path(scratch), bootstrap, compiler)
     print("Wizzy tool frontends passed")

@@ -162,8 +162,9 @@ bytes and the target. It produces the same relocatable object for the same input
 CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
 Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
-instruction has no standalone lowering. Spawning a task needs the VM scheduler, so the build
-reports the spawn where it occurs. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
+instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision and channel
+operations hand scheduling requests to `wizexec`. The VM and executable use its task slots,
+ready queue, scope results and channel transitions. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
 they call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
 the JIT resolves to addresses. The object defines the executable's C `main`, which makes one
 call, `return wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch);` (C ABI,
@@ -1102,7 +1103,8 @@ python3 scripts/verify.py bootstrap --out ../wizzy-bootstrap
 
 The [runner](../../crates/wizc/tests/corpus/bootstrap.rs) stages the linker and runtime,
 copies the compiler and standard sources into `builds/first` and `builds/second`, then
-builds A twice with `wzi build`. A emits B's image in the first directory. B emits C's
+builds A once in each directory with `wzi build`. The two builds run in sequence to limit
+peak memory. A emits B's image in the first directory. B emits C's
 in the second. Rust checks each image against its own source tree, authorizes the launch
 from that source and lowers and links the verified program. Neither generation reads an
 image from disk as its input.
@@ -1130,6 +1132,21 @@ This checks the compiler and standard sources, toolchain pin, lockfile, target,
 runtime archive and each A, B and C output. The Rust host tool's digest is recorded
 separately. Comparing runs alone does not establish the provenance of the Rust
 archives or prove that the seed can build offline.
+
+To exercise the retained compilers, use the same checkout and directory.
+
+```sh
+python3 scripts/verify.py generations ../wizzy-bootstrap
+```
+
+The runner checks the retained inputs, binaries and host against the run's manifest.
+It runs the [tool frontend test](../../compiler/test_tool_frontends.py) against A, B
+and C with the staged `wzi` as a reference. It then compares the executable compilers
+with B on the VM for each single-file run case. Their formatting and diagnostics must
+agree with stage 0. Each image must verify against the source. Where the program has
+a `main`, it must agree with stage 0, the native tier and the recorded answer.
+`WIZZY_CASES` restricts the corpus by label. Even a full run here leaves projects,
+non-run cases and alternate schedules to other checks.
 
 #### Replaying from verified archives
 
@@ -1176,14 +1193,22 @@ and this procedure neither covers later bootstrap hops nor holds G-113 or G-114.
 For a size comparison, start with the instruction counts the runner prints for the
 two lowerings of the same compiler. A and B share the native backend. Differences in
 temporary registers, assignments and releases can change machine code size even when
-the number of calls is identical. To time both executables on the same inputs, choose
+the number of calls is identical. The two instruction streams also differ in where
+they write results. The Wizzy frontend can place a result directly in the binding that
+will own it. The seed often writes a temporary and transfers it. Each temporary can add
+a last-use release and an edge that executes that release. An exhaustive match in
+either compiler now needs a terminal instruction only if a final test can branch
+to it. A path that reaches that instruction raises a runtime failure at the site.
+
+To time both executables on the same inputs, choose
 an available logical CPU and use the build's release and language levels.
 
 ```sh
 python3 scripts/measure_bootstrap.py --out ../wizzy-bootstrap --release 0.3.0 --levels 2026 --cpu 2
 ```
 
-The script runs A, B, B, A for each workload, includes process startup, and reports
+The script checks the manifest before timing. It runs A, B, B, A for each workload,
+includes process startup, and reports
 timings and peak memory in JSON. It checks output digests outside the timed interval.
 The compiler image must also match the retained `B.wzm`.
 
@@ -1199,6 +1224,21 @@ bootstrap build. The root is relative to that directory.
 ./B project-image compiler std 0.3.0 2026 > rebuilt.wzm
 ```
 
+The same binary offers `query`, `serve`, `lsp`, `mcp`, `def-hash` and `doc`.
+Put `--standard-sources DIR` immediately after the command or set `WZI_STANDARD_SOURCES`.
+The query catalogue lists the implemented questions. For example, in `builds/first`:
+
+```sh
+./B query --help
+./B query --standard-sources std symbols --file compiler/src/main.wzi
+./B def-hash --standard-sources std compiler/src/main.wzi --json
+```
+
+`serve` reads one JSON request per line. A file edit replaces a snapshot and advances
+its revision only when the text changes. The CLI, LSP and MCP adapters use the same
+query service. The executable still relies on the host for package installation,
+launch grants, verification, native code generation and linking.
+
 Both check commands accept `--format json` and `--deny-warnings`. Read the exit
 status as well as stdout. The JSON array carries byte spans, zero-based source
 locations, related labels and suggested edits. A denied warning keeps its severity.
@@ -1206,6 +1246,13 @@ A driver failure can leave the diagnostics incomplete and explains why on stderr
 
 Checks, body dumps and image emission share one analysis of declarations, types,
 linearity, task escape and effects. Only a body dump requests rendered types.
+After declaration, one graph maps each nominal definition to the definitions that
+use it. Traits, cleanup, task crossing and the size check on channel sends share the
+graph. A structural property records whether the declaration itself supplies it and
+which generic arguments can contribute it. A task owns its result for cleanup.
+Callable parameter and return types describe how to call a function and supply no
+values to its capture set.
+
 The ownership walk records the values that need cleanup on each exit, including
 temporaries held across arguments. Effect inference reads those frames and follows
 the generic arguments actually cleaned by each closer. A type argument used only as

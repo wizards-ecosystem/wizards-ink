@@ -1284,10 +1284,11 @@ impl Vm<'_> {
                 self.set_reg(base, dst, value);
             }
             Op::Panic(message) => {
-                let Value::Str(text) = self.read_reg(base, message) else {
-                    unreachable!("a panic message is a string")
+                let text = match self.read_reg(base, message) {
+                    Value::Str(text) => text.to_string(),
+                    _ => wizexec::execution::INVALID_PANIC_MESSAGE.into(),
                 };
-                return Err(self.raise_boxed(module, span, text.to_string()));
+                return Err(self.raise_boxed(module, span, text));
             }
             Op::Assign(..)
             | Op::Load(..)
@@ -1297,7 +1298,13 @@ impl Vm<'_> {
             | Op::ReadPath(..)
             | Op::Some(..)
             | Op::IterElem(..) => unreachable!("verified operand domain"),
-            Op::Unreachable => unreachable!("a diverging operand never continues"),
+            Op::Unreachable => {
+                return Err(self.raise_boxed(
+                    module,
+                    span,
+                    wizexec::execution::INVALID_CONTROL_FLOW.into(),
+                ));
+            }
         }
         Ok(Step::Next)
     }
@@ -1635,6 +1642,10 @@ impl Host for Vm<'_> {
 impl wizexec::native::NativeHost for Vm<'_> {
     fn program(&self) -> &Program {
         self.program
+    }
+
+    fn redact(&self, message: String) -> String {
+        self.capability_state.redact(message)
     }
 
     fn literal(&mut self, index: u32) -> Value {

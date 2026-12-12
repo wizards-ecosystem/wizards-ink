@@ -2,6 +2,7 @@ import std.env
 import std.fs
 import std.io
 import std.json
+import def_hash
 import manifest
 import query_catalogue
 import query_catalogue.Question
@@ -73,6 +74,7 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<(), String>
         "lsp" if args.len() == 0 => try tool_lsp.serve(caps, input, release)
         "query" => try ask(caps, input, args)
         "doc" => try doc(caps, input, args)
+        "def-hash" => try hashes(caps, input, args)
         "mcp" => try mcp(caps, input, args, release)
         _ => return Err("unexpected arguments for `{command}`")
     }
@@ -81,7 +83,7 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<(), String>
 
 fn query_help() uses io {
     io.write(
-        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN]\n\n",
+        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--brief]\n\n",
     )
     for entry in query_catalogue.catalogue() {
         if entry.question != Question.Open && entry.question != Question.Edit {
@@ -101,11 +103,17 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         return Err("`{question}` is a session operation")
     }
     var options = Map<String, String>()
+    var brief = false
     var index = 1
     while index < args.len() {
         let option = args[index]
         index += 1
         if option == "--offline" {
+            continue
+        }
+        if option == "--brief"
+            && (entry.question == Question.Fits || entry.question == Question.Holes) {
+            brief = true
             continue
         }
         if !["--file", "--root", "--line", "--column"].contains(option) {
@@ -134,11 +142,11 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
             || (file.is_some() && root.is_some()) {
             return Err("`{question}` takes one target (--root or --file) and no position")
         }
-        if entry.question == Question.Format {
+        if entry.question == Question.Format || entry.question == Question.DefHash {
             [
                 tool_json.member(
                     "file",
-                    json.Value.Text(file ?? return Err("format needs --file")),
+                    json.Value.Text(file ?? return Err("`{question}` needs --file")),
                 ),
             ]
         } else {
@@ -158,9 +166,19 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         question,
         tool_json.object(params),
     )
-    io.write("{json.write(answer)}\n")
+    let shown = if brief { concise(answer) } else { answer }
+    io.write("{json.write(shown)}\n")
     io.flush()
     Ok(())
+}
+
+fn concise(answer: json.Value) -> json.Value {
+    match answer {
+        json.Value.Array(holes) => json.Value.Array(holes.map(concise))
+        json.Value.Object(fields) =>
+            tool_json.object(fields.filter(fn(field) { field.key != "in_scope" }))
+        _ => answer
+    }
 }
 
 fn coordinate(text: String?, option: String) -> Result<Int, String> {
@@ -240,5 +258,41 @@ fn mcp(
     }
     let root = query_inputs.SourceRoot(path, folder)
     tool_mcp.serve(caps, Input(..input, root: Some(root)), release)
+    Ok(())
+}
+
+fn hashes(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
+    uses env, fs.read, io
+{
+    var machine = false
+    var target = Target.Project(".")
+    var named = false
+    for arg in args {
+        match arg {
+            "--json" => {
+                machine = true
+            }
+            "--offline" => {}
+            _ if arg.starts_with("-") => return Err("unknown def-hash option `{arg}`")
+            _ => {
+                if named {
+                    return Err("def-hash takes one source file")
+                }
+                target = Target.File(arg)
+                named = true
+            }
+        }
+    }
+    let snapshot = try query_inputs.opened(caps, input, target, Map<String, String>())
+    let found = try def_hash.collect(snapshot)
+    if machine {
+        let answer = json.Value.Array(found.map(def_hash.structured))
+        io.write("{json.write(answer)}\n")
+    } else {
+        for entry in found {
+            io.write("{entry.module}.{entry.name} fmt-1:{entry.sha256}\n")
+        }
+    }
+    io.flush()
     Ok(())
 }

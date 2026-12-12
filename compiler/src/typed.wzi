@@ -150,8 +150,8 @@ pub struct Body {
     /// What each name read as a value resolved to.
     names: List<Resolution?>
     calls: List<Call?>
-    /// The rows of the positions that receive each expression's function value.
-    row_flows: Map<Int, List<Row>>
+    /// Each function value's destinations. None means the position erases its row.
+    row_flows: Map<Int, List<Row?>>
     /// Each field read's index among its struct's fields.
     fields: List<Int?>
     indexes: List<IndexKind?>
@@ -189,7 +189,7 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         holes: Map<Int, Hole>(),
         names: nothing.map(fn(_) { None }),
         calls: nothing.map(fn(_) { None }),
-        row_flows: Map<Int, List<Row>>(),
+        row_flows: Map<Int, List<Row?>>(),
         fields: nothing.map(fn(_) { None }),
         indexes: nothing.map(fn(_) { None }),
         iterations: nothing.map(fn(_) { None }),

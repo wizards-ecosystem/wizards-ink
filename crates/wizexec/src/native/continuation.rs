@@ -24,9 +24,8 @@ use super::{
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP,
     STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SCHEDULE,
-    STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK,
-    STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition, direct_stack_floor,
-    stack,
+    STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED,
+    ScalarType, ScheduleOp, TRAP_RAISED, count_transition, direct_stack_floor, stack,
 };
 
 enum ReturnedWriteback {
@@ -54,14 +53,44 @@ impl CompiledProgram {
         program: &Program,
         closure: Heap<crate::interp::value::ClosureValue>,
     ) -> Result<NativeState, String> {
-        let body = program.closure_target(closure.module, closure.site, closure.instance);
+        let closure = closure
+            .try_unwrap()
+            .map_err(|_| "a spawn owns its closure")?;
+        self.start_task_body(
+            program,
+            closure.module,
+            closure.site,
+            closure.instance,
+            closure.captures,
+        )
+    }
+
+    pub(super) fn restart_task(
+        &self,
+        program: &Program,
+        closure: &crate::interp::value::ClosureValue,
+    ) -> Result<NativeState, String> {
+        self.start_task_body(
+            program,
+            closure.module,
+            closure.site,
+            closure.instance,
+            closure.captures.clone(),
+        )
+    }
+
+    fn start_task_body(
+        &self,
+        program: &Program,
+        module: wizir::ids::ModuleId,
+        site: wizir::ids::ClosureId,
+        instance: u32,
+        captures: Vec<Capture>,
+    ) -> Result<NativeState, String> {
+        let body = program.closure_target(module, site, instance);
         if !self.supports_region(body, 0) {
             return Err(format!("spawned body {} has no compiled entry", body.0));
         }
-        let captures = closure
-            .try_unwrap()
-            .map_err(|_| "a spawn owns its closure")?
-            .captures;
         let mut state = self.start_region(body)?;
         state.set_captures(captures);
         Ok(state)
@@ -155,11 +184,20 @@ impl CompiledProgram {
                         Op::MapLit(dst, start, pairs, true) => {
                             NativeChunk::MapLiteral { dst, start, pairs }
                         }
+                        Op::Call(dst, Callee::Builtin(_), _, _, _) => {
+                            NativeChunk::CallDelivery { dst }
+                        }
                         _ => return Err(format!("body {} exited at an invalid cleanup", active.0)),
                     };
                     return Ok((chunk, remaining));
                 }
                 STATUS_SCHEDULE => {
+                    use crate::scheduler::channels::Operation;
+                    let channel = |op| NativeSchedule::Channel {
+                        op,
+                        dst: exit.dst,
+                        start: exit.start,
+                    };
                     let request = match exit.target {
                         op if op == ScheduleOp::ScopeEnter as u32 => NativeSchedule::ScopeEnter,
                         op if op == ScheduleOp::ScopeExit as u32 => NativeSchedule::ScopeExit,
@@ -167,6 +205,17 @@ impl CompiledProgram {
                             dst: exit.dst,
                             handle: exit.start,
                         },
+                        op if op == ScheduleOp::Supervise as u32 => NativeSchedule::Supervise {
+                            dst: exit.dst,
+                            closure: exit.start,
+                            policy: (exit.count != Reg::MAX).then_some(exit.count),
+                        },
+                        op if op == ScheduleOp::ChannelOpen as u32 => channel(Operation::Open),
+                        op if op == ScheduleOp::ChannelSend as u32 => channel(Operation::Send),
+                        op if op == ScheduleOp::ChannelReceive as u32 => {
+                            channel(Operation::Receive)
+                        }
+                        op if op == ScheduleOp::ChannelClose as u32 => channel(Operation::Close),
                         op => return Err(format!("unknown native scheduling request {op}")),
                     };
                     return Ok((NativeChunk::Schedule(request), remaining));
@@ -179,12 +228,6 @@ impl CompiledProgram {
                 STATUS_INVALID_PC => {
                     return Err(format!(
                         "body {} resumed at invalid native instruction {}",
-                        active.0, exit.pc
-                    ));
-                }
-                STATUS_UNREACHABLE => {
-                    return Err(format!(
-                        "body {} reached its unreachable instruction {}",
                         active.0, exit.pc
                     ));
                 }

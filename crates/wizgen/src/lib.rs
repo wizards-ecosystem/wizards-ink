@@ -30,15 +30,15 @@ use wizexec::native::tasks::ScalarClosurePlan;
 use wizexec::native::{
     BORROWED_TAGS, BodyFacts, CLEARED_TAGS, CompiledParts, CompiledProgram, EXIT_COUNT, EXIT_DST,
     EXIT_FUEL, EXIT_PC, EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_TRAP,
-    EXIT_TRAP_BODY, EXIT_VALUE, HELPER_RAISED, HELPER_SUCCESS, NativeFn, NativeTrapKind,
-    NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL, SLOT_BORROWED,
-    SLOT_FLOAT, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
-    SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP, STATUS_FINISHED, STATUS_GUARD_FAILED,
-    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_UNREACHABLE,
-    STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates,
-    continuation, helpers, hosted, state, tasks,
+    EXIT_TRAP_BODY, EXIT_VALUE, HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS, NativeFn,
+    NativeTrapKind, NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BOOL,
+    SLOT_BORROWED, SLOT_FLOAT, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
+    SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP,
+    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
+    STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED,
+    aggregates, continuation, helpers, hosted, state, tasks,
 };
 
 use wizir::code::{Body, BodyId, Callee, Op, Program, Reg, ScalarType};
@@ -226,6 +226,25 @@ fn lower(
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
     let facts = analyze_program(program, excluded, standalone);
+    // Unwind cannot retire a scope between lexical owners while running a close callback.
+    let scheduling = standalone
+        && program.bodies.iter().any(|body| {
+            body.code
+                .iter()
+                .any(|op| eligibility::schedule_op(*op, program).is_some())
+        })
+        && !program.cleanups.iter().any(|plan| {
+            plan.retiring.is_some() || plan.entries.iter().any(|entry| entry.holds_resource)
+        })
+        && !program.bodies.iter().any(|body| {
+            let resource = wizir::code::OwnershipClass::Resource;
+            body.params.iter().any(|param| param.ownership == resource)
+                || body
+                    .captures
+                    .iter()
+                    .any(|capture| capture.ownership == resource)
+                || body.result_ownership.contains(&resource)
+        });
     let mut prepared = Vec::with_capacity(program.bodies.len());
     let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
     let mut refusals = Vec::new();
@@ -237,6 +256,7 @@ fn lower(
             body,
             kinds,
             &facts.direct_bodies,
+            scheduling,
             standalone.then_some(&mut refusals),
         )?;
         hot_loop_complete.push(hot_loop);
@@ -376,14 +396,19 @@ fn prepare_body(
     body: &Body,
     kinds: Vec<Option<ScalarType>>,
     direct_bodies: &[bool],
+    scheduling: bool,
     mut refusals: Option<&mut Vec<object::Refusal>>,
 ) -> Result<(bool, Option<PreparedBody>), String> {
     let standalone = refusals.is_some();
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
+    let admission = eligibility::Admission {
+        standalone,
+        scheduling,
+    };
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(pc, body, &kinds, program, classes, standalone);
+        native[pc] = op_is_native(pc, body, &kinds, program, classes, admission);
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]

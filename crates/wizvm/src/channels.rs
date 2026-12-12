@@ -1,10 +1,10 @@
 use std::cell::RefCell;
-use std::collections::VecDeque;
 
 use wizexec::execution::{CallOwnership, FailureCause};
 use wizexec::interp::Panic;
 use wizexec::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
 use wizexec::runtime::observations::CrossingSite;
+use wizexec::scheduler::channels::{self, SendTo};
 use wizir::builtin::Builtin;
 use wizir::ids::ModuleId;
 use wizir::span::Span;
@@ -154,17 +154,10 @@ impl Vm<'_> {
                 format!("channel capacity {capacity} is negative"),
             ));
         }
-        let id = self.next_channel;
-        self.next_channel = id.checked_add(1).expect("channel identities are exhausted");
-        wizexec::interp::value::channel_opened();
-        Ok(Some(Value::Chan(Heap::new(RefCell::new(ChanState {
-            id,
-            capacity: *capacity as usize,
-            queue: VecDeque::new(),
-            closed: false,
-            senders: VecDeque::new(),
-            receivers: VecDeque::new(),
-        })))))
+        Ok(Some(channels::open(
+            &mut self.next_channel,
+            *capacity as usize,
+        )))
     }
 
     fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
@@ -179,45 +172,35 @@ impl Vm<'_> {
             debug_assert_eq!(reply_id, id);
             return Ok(Some(Value::unit()));
         }
-        if chan.borrow().closed {
-            return Err(self.raise_boxed(
-                site.module,
-                site.span,
-                "sent on a closed channel".to_string(),
-            ));
-        }
-        let receiver = {
-            let mut state = chan.borrow_mut();
-            loop {
-                let Some(receiver) = state.receivers.pop_front() else {
-                    break None;
-                };
-                if self.is_waiting(receiver, WaitToken::ChannelReceive(id)) {
-                    break Some(receiver);
-                }
+        let target = channels::send_to(&mut chan.borrow_mut(), |receiver| {
+            self.is_waiting(receiver, WaitToken::ChannelReceive(id))
+        });
+        match target {
+            SendTo::Closed => {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    "sent on a closed channel".to_string(),
+                ));
             }
-        };
-        if let Some(receiver) = receiver {
-            self.observe_crossing(CrossingSite::Send, &value, SENDING);
-            assert!(
-                self.wake_with(
-                    receiver,
-                    WaitToken::ChannelReceive(id),
-                    Some(TaskResume::ChannelReceived(id, Some(value))),
-                ),
-                "a queued receiver is parked on this channel"
-            );
-            return Ok(Some(Value::unit()));
-        }
-        let room = {
-            let state = chan.borrow();
-            state.queue.len() < state.capacity
-        };
-        if room {
-            self.observe_crossing(CrossingSite::Send, &value, SENDING);
-            let mut state = chan.borrow_mut();
-            state.queue.push_back(value);
-            return Ok(Some(Value::unit()));
+            SendTo::Receiver(receiver) => {
+                self.observe_crossing(CrossingSite::Send, &value, SENDING);
+                assert!(
+                    self.wake_with(
+                        receiver,
+                        WaitToken::ChannelReceive(id),
+                        Some(TaskResume::ChannelReceived(id, Some(value)))
+                    ),
+                    "a queued receiver is parked on this channel"
+                );
+                return Ok(Some(Value::unit()));
+            }
+            SendTo::Buffer => {
+                self.observe_crossing(CrossingSite::Send, &value, SENDING);
+                chan.borrow_mut().queue.push_back(value);
+                return Ok(Some(Value::unit()));
+            }
+            SendTo::Wait => {}
         }
 
         let current = self.current_key();
@@ -252,38 +235,35 @@ impl Vm<'_> {
             ));
         }
 
-        let taken = chan.borrow_mut().queue.pop_front();
-        if let Some(value) = taken {
-            if let Some(sender) = self.next_parked_sender(&chan, id) {
-                // The parked sender's register and its entry hold it.
-                self.observe_crossing(CrossingSite::Send, &sender.value, 2);
-                chan.borrow_mut().queue.push_back(sender.value);
-                assert!(
-                    self.wake_with(
-                        sender.task,
-                        WaitToken::ChannelSend(id),
-                        Some(TaskResume::ChannelSent(id)),
-                    ),
-                    "a queued sender is parked on this channel"
-                );
-            }
-            return Ok(Some(self.some(value)));
-        }
-
-        if let Some(sender) = self.next_parked_sender(&chan, id) {
-            // At a rendezvous the receiver takes the waiting sender's value and the send completes.
+        let channels::Receive {
+            queued,
+            sender,
+            closed,
+        } = channels::receive_from(&mut chan.borrow_mut(), |sender| {
+            self.is_waiting(sender, WaitToken::ChannelSend(id))
+        });
+        let mut value = queued;
+        if let Some(sender) = sender {
+            // The parked sender's register and its entry hold it.
             self.observe_crossing(CrossingSite::Send, &sender.value, 2);
+            if value.is_some() {
+                chan.borrow_mut().queue.push_back(sender.value);
+            } else {
+                value = Some(sender.value);
+            }
             assert!(
                 self.wake_with(
                     sender.task,
                     WaitToken::ChannelSend(id),
-                    Some(TaskResume::ChannelSent(id)),
+                    Some(TaskResume::ChannelSent(id))
                 ),
                 "a queued sender is parked on this channel"
             );
-            return Ok(Some(self.some(sender.value)));
         }
-        if chan.borrow().closed {
+        if let Some(value) = value {
+            return Ok(Some(self.some(value)));
+        }
+        if closed {
             return Ok(Some(self.none()));
         }
         let current = self.current_key();
@@ -305,25 +285,11 @@ impl Vm<'_> {
     fn chan_close(&mut self, handle: &Value) {
         let chan = chan_of(handle);
         let id = chan.borrow().id;
-        let (receivers, senders) = {
-            let mut state = chan.borrow_mut();
-            state.closed = true;
-            let mut receivers = Vec::new();
-            while let Some(receiver) = state.receivers.pop_front() {
-                if self.is_waiting(receiver, WaitToken::ChannelReceive(id)) {
-                    receivers.push((receiver, state.queue.pop_front()));
-                }
-            }
-            let senders: Vec<_> = state
-                .senders
-                .drain(..)
-                .filter_map(|sender| {
-                    self.is_waiting(sender.task, WaitToken::ChannelSend(id))
-                        .then_some(sender.task)
-                })
-                .collect();
-            (receivers, senders)
-        };
+        let channels::Closed { receivers, senders } = channels::close(
+            &mut chan.borrow_mut(),
+            |receiver| self.is_waiting(receiver, WaitToken::ChannelReceive(id)),
+            |sender| self.is_waiting(sender, WaitToken::ChannelSend(id)),
+        );
         for (receiver, value) in receivers {
             assert!(
                 self.wake_with(
@@ -345,16 +311,6 @@ impl Vm<'_> {
 
     fn some(&self, value: Value) -> Value {
         Value::new_enum(self.program.world.option, 0, vec![value])
-    }
-
-    fn next_parked_sender(&self, chan: &RefCell<ChanState>, id: u64) -> Option<ChanSender> {
-        let mut state = chan.borrow_mut();
-        while let Some(sender) = state.senders.pop_front() {
-            if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
-                return Some(sender);
-            }
-        }
-        None
     }
 }
 

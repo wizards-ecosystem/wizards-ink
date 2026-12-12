@@ -357,12 +357,14 @@ writes may use the task's own locals, a capability it received included, and a c
 capability of the parent is refused however deeply it is nested.
 
 A function type written without `uses` holds no capability, so a function value of one may
-cross. A closure takes such a type (as a field, a payload, an element, a result, or an argument
+cross. Its parameters and result describe the values passed when it is called. A closure
+takes such a type (as a field, a payload, an element, a result, or an argument
 whose parameter type nests it) only when it captures nothing the rule above refuses, and here a
 `delegate` written in its body exempts nothing: the body runs later, in whichever task calls it.
 Otherwise it is `capability-crossing` there, naming the captured value: delegate it first and hand
 over the value (`let handed = delegate(caps)`), pass the capability in as a parameter, or give the
-type a `uses` clause. The row of a local `let`,
+type a `uses` clause. [ADR-0211](../decisions/0211-a-function-type-with-no-uses-holds-no-capability.md)
+specifies this check. The row of a local `let`,
 annotated or not, is inferred, so a closure held there is refused where it would cross instead.
 A channel cannot carry a function value at all, so a send needs no separate rule.
 A `supervise` body follows the same rule for a capability it names, which crosses only inside

@@ -1,9 +1,17 @@
+pub mod channels;
+
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 
-use crate::execution::TaskKey;
-use crate::interp::value::{Heap, TaskResult, Value};
+use wizir::ids::ModuleId;
+use wizir::run_world::Locations;
+use wizir::span::Span;
+
+use crate::execution::{FailureCause, TaskKey};
+use crate::interp::Panic;
+use crate::interp::report::{failure_location, render_with};
+use crate::interp::value::{Fault, Heap, TaskResult, Value};
 use crate::runtime::RuntimeDriver;
 
 /// Task slots retain their generations when a task retires. An engine supplies each slot's continuation.
@@ -260,5 +268,66 @@ impl ScopeResults {
             .iter()
             .filter_map(|result| result.handle.exit())
             .collect()
+    }
+}
+
+/// A fault's report uses the same source locations and redaction as a propagated failure.
+pub fn fault_value(
+    panic: &Panic,
+    restarts: u32,
+    supervisor: (ModuleId, Span),
+    locations: &Locations,
+    redact: &dyn Fn(String) -> String,
+) -> Value {
+    let report = redact(render_with(panic, locations));
+    let summary = report.lines().next().unwrap_or_default().to_string();
+    let suppressed = contained(panic)
+        .into_iter()
+        .map(|failure| fault_value(failure, restarts, supervisor, locations, redact))
+        .collect();
+    let kind = match panic.cause {
+        FailureCause::ResourceLimit(_) => 1,
+        FailureCause::ComponentTrap(_) => 2,
+        _ => 0,
+    };
+    Value::Fault(Heap::new(Fault {
+        panic: panic.clone(),
+        supervisor,
+        kind,
+        summary,
+        report,
+        site: redact(failure_location(panic, locations)),
+        restarts,
+        suppressed,
+    }))
+}
+
+/// Whether a supervisor turns the failure into a `Fault` and not an exit.
+pub fn is_contained(panic: &Panic) -> bool {
+    matches!(
+        panic.cause,
+        FailureCause::Panic | FailureCause::ResourceLimit(_) | FailureCause::ComponentTrap(_)
+    )
+}
+
+/// The failures a fault reports as suppressed: cleanup failures, looking through the cancellations
+/// that only carried them.
+fn contained(panic: &Panic) -> Vec<&Panic> {
+    let mut found = Vec::new();
+    for failure in &panic.suppressed {
+        if failure.cause.is_cancellation() {
+            found.extend(contained(failure));
+        } else if failure.cause.termination().is_none() {
+            found.push(failure);
+        }
+    }
+    found
+}
+
+/// The verifier cannot see a register's type, so a policy that is not a `Restart` traps.
+pub fn restart_limit(policy: &Value) -> Option<u32> {
+    match (policy, policy.copy_fields([0])) {
+        (Value::Struct(_), Some(Value::Int(limit))) => u32::try_from(limit).ok(),
+        _ => None,
     }
 }

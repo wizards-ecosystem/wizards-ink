@@ -351,16 +351,22 @@ def generations(args: argparse.Namespace) -> int:
         *TEST, "--workspace", "--test", "corpus",
         "--", "--ignored", "--exact", GENERATIONS, "--nocapture",
     )
+    host = out / "toolchain" / "bin" / f"wzi{bootstrap_artifacts.EXE}"
+    frontends = tuple(
+        (PY, "compiler/test_tool_frontends.py", str(host), "--compiler",
+         str(out / "builds" / directory / f"{stage}{bootstrap_artifacts.EXE}"))
+        for directory, stage in (("first", "A"), ("first", "B"), ("second", "C"))
+    )
+    plan = (*frontends, compare)
     if args.dry:
-        print(check.shown(compare))
+        for step in plan:
+            print(check.shown(step))
         return 0
     try:
-        expected = bootstrap_artifacts.expected(out / "manifest.json")
-        if bootstrap_artifacts.artifacts(out) != expected:
-            raise VerifyError("the retained artifacts differ from the bootstrap manifest")
+        bootstrap_artifacts.verify_retained(out)
     except (OSError, ValueError) as error:
         raise VerifyError(str(error)) from error
-    return execute("generations", (compare,))
+    return execute("generations", plan)
 
 
 def land(args: argparse.Namespace) -> int:

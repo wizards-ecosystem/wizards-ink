@@ -18,7 +18,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from bootstrap_artifacts import fingerprint, tree_fingerprint
+from bootstrap_artifacts import fingerprint, verify_retained
 
 ROOT = Path(__file__).resolve().parent.parent
 BLOCK = 1024 * 1024
@@ -90,6 +90,8 @@ def run(args):
             raise MeasurementError(f"CPU {args.cpu} is outside the available affinity {sorted(available)}")
         os.sched_setaffinity(0, {args.cpu})
     affinity = sorted(os.sched_getaffinity(0))
+    retained = verify_retained(args.out.resolve())
+    artifacts = retained["artifacts"]
     build = args.out.resolve() / "builds" / "first"
     stages = {name: build / name for name in ("A", "B")}
     word_count = args.input.resolve()
@@ -109,6 +111,9 @@ def run(args):
     ]
     result = {
         "bootstrap": str(args.out.resolve()),
+        "source": retained.get("source"),
+        "runtime": artifacts["libwizbin.a"],
+        "seed": retained["host"],
         "system": {"platform": platform.platform(), "machine": platform.machine(), "affinity": affinity},
         "release": args.release,
         "levels": args.levels,
@@ -119,8 +124,8 @@ def run(args):
         "inputs": {"format": {"path": str(formatting), **fingerprint(formatting)},
                    "program": {"path": str(word_count), **fingerprint(word_count)},
                    "expected_self_image": fingerprint(expected),
-                   "compiler_tree": tree_fingerprint(build / "compiler"),
-                   "standard_tree": tree_fingerprint(build / "std")},
+                   "compiler_tree": artifacts["compiler"],
+                   "standard_tree": artifacts["std"]},
         "cases": [],
     }
     for name, argv, input_path, rounds in cases:

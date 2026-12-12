@@ -17,6 +17,7 @@ import resolve.Bound
 import resolve.ModuleKey
 import surface
 import token.TokenKind
+import shape_reach
 import traits
 import tree.NodeId
 import tree.NodeKind
@@ -2180,7 +2181,7 @@ fn derive_codecs(d: inout Declarer, json: Int, solved: traits.Solved) {
     var holders = d.world.defs.map(fn(_) { List<Int>() })
     for offset in 0..candidates.len() {
         let parts = world.parts(d.world.defs[candidates[offset].def])
-        for named in traits.mentioned(d.world, parts) {
+        for named in shape_reach.mentioned(d.world, parts) {
             holders[named].push(offset)
         }
     }

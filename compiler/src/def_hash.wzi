@@ -1,0 +1,175 @@
+import std.crypto
+import std.json
+import driver
+import format_check
+import outline.ItemKind
+import outline.Items
+import query_inputs.Snapshot
+import resolve
+import token.TokenKind
+import tool_json
+import types
+import types.TypeId
+import view
+import world.World
+
+pub struct DefinitionHash {
+    module: String
+    kind: String
+    name: String
+    sha256: String
+}
+
+pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
+    let errors = snapshot
+        .analysis
+        .issues
+        .map(fn(module) { module.filter(fn(issue) { !issue.warning }).len() })
+        .sum()
+    if errors > 0 {
+        return Err("the program has {errors} error diagnostics")
+    }
+    let found = snapshot.analysis.program.world
+    var answer = List<DefinitionHash>()
+    for index in 0..snapshot.count {
+        let module = snapshot.modules[index]
+        let name = resolve.qualified(module.key)
+        let items = module.outlined.outline.items
+        let syntax = module.outlined.syntax
+        for rank in 0..6 {
+            for row in 0..items.nodes.len() {
+                let written = items.names[row]
+                let item = items.kinds[row]
+                if rank_of(item) != Some(rank) || written == ""
+                    || written.starts_with("#")
+                    || items.hidden[row] {
+                    continue
+                }
+                let node = items.nodes[row]
+                let sealed = view.has_token(syntax, node, TokenKind.Opaque)
+                let kind = display_kind(item, sealed)
+                let sha256 = try digest(
+                    name,
+                    written,
+                    syntax.source[items.starts[row]..items.ends[row]],
+                )
+                answer.push(DefinitionHash(module: name, kind, name: written, sha256))
+            }
+        }
+        for declaration in found.conformances {
+            if declaration.module != found.hosts + index {
+                continue
+            }
+            let target = declaration.target ?? continue
+            let contract = declaration.conformed ?? continue
+            let generics = declaration.generics.names
+            let target_name = qualified_type(found, generics, target)
+            let nominal = found.interfaces[contract]
+            let home = found.modules[nominal.module].name
+            let base = if home == "" { nominal.name } else { "{home}.{nominal.name}" }
+            let qualified = if declaration.args.len() > 0 {
+                let args = declaration
+                    .args
+                    .map(fn(ty) { qualified_type(found, generics, ty) })
+                "{base}<{args.join(", ")}>"
+            } else {
+                base
+            }
+            let label = "{target_name} to {qualified}"
+            let (start, end) = conformance_span(items, declaration.start, declaration.end)
+            let sha256 = try digest(name, label, syntax.source[start..end])
+            answer.push(
+                DefinitionHash(module: name, kind: "conform", name: label, sha256),
+            )
+        }
+    }
+    Ok(answer)
+}
+
+fn rank_of(kind: ItemKind) -> Int? {
+    match kind {
+        ItemKind.StructDecl | ItemKind.ResourceDecl => Some(0)
+        ItemKind.EnumDecl => Some(1)
+        ItemKind.InterfaceDecl => Some(2)
+        ItemKind.FnDecl | ItemKind.MemberDecl => Some(3)
+        ItemKind.ValueDecl => Some(4)
+        ItemKind.EffectDecl => Some(5)
+        _ => None
+    }
+}
+
+fn display_kind(item: ItemKind, sealed: Bool) -> String {
+    match item {
+        ItemKind.StructDecl => if sealed { "opaque struct" } else { "struct" }
+        ItemKind.ResourceDecl => if sealed { "opaque resource" } else { "resource" }
+        ItemKind.EnumDecl => if sealed { "opaque enum" } else { "enum" }
+        ItemKind.InterfaceDecl => "interface"
+        ItemKind.FnDecl | ItemKind.MemberDecl => "fn"
+        ItemKind.ValueDecl => "let"
+        ItemKind.EffectDecl => "effect"
+        _ => panic("a non-declaration reached hashing")
+    }
+}
+
+fn conformance_span(items: Items, start: Int, end: Int) -> (Int, Int) {
+    for row in 0..items.nodes.len() {
+        if items.kinds[row] == ItemKind.ConformDecl && items.starts[row] <= start
+            && end <= items.ends[row] {
+            return (items.starts[row], items.ends[row])
+        }
+    }
+    (start, end)
+}
+
+fn qualified_type(found: World, names: List<String>, ty: TypeId) -> String {
+    var labels = found.labels
+    labels.defs = found
+        .defs
+        .map(
+            fn(definition) {
+                let home = found.modules.get(definition.module)
+                match home {
+                    Some(home) if home.name != "" => "{home.name}.{definition.name}"
+                    _ => definition.name
+                }
+            },
+        )
+    types.display(found.types, types.Names(..labels, params: names), ty)
+}
+
+fn digest(module: String, name: String, bytes: Bytes) -> Result<String, String> {
+    let text = match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) =>
+            return Err("the declaration `{module}.{name}` has an invalid source span")
+    }
+    let canonical = match driver.canonical(text, format_check.read(text)) {
+        Ok((text, _)) => text
+        Err(_) => return Err("cannot format `{module}.{name}` for its definition hash")
+    }
+    let hash = crypto.sha256(canonical.encode_utf8())
+    var digits = List<String>()
+    for byte in hash {
+        digits.push("{Int(byte):02x}")
+    }
+    Ok(digits.join(""))
+}
+
+pub fn structured(row: DefinitionHash) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("module", json.Value.Text(row.module)),
+            tool_json.member("kind", json.Value.Text(row.kind)),
+            tool_json.member("name", json.Value.Text(row.name)),
+            tool_json.member(
+                "def_hash",
+                tool_json.object(
+                    [
+                        tool_json.member("scheme", json.Value.Text("fmt-1")),
+                        tool_json.member("sha256", json.Value.Text(row.sha256)),
+                    ],
+                ),
+            ),
+        ],
+    )
+}

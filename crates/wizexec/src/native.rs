@@ -25,10 +25,7 @@ use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use wizir::builtin::{Builtin, CapOp};
-use wizir::code::{
-    Body, BodyId, Callee, Mode, Op, OwnershipClass, Program, Reg, Root, ScalarType, Writeback,
-};
+use wizir::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root, ScalarType, Writeback};
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
@@ -93,6 +90,8 @@ pub const HELPER_SUCCESS: i32 = 0;
 pub const HELPER_FALLBACK: i32 = 1;
 /// The helper consumed its operands and failed; the state holds the panic it raised.
 pub const HELPER_RAISED: i32 = 2;
+/// A builtin has owners to close before its result or failure is delivered.
+pub const HELPER_DELIVERY: i32 = 3;
 /// The exit trap of a raised panic, which the state holds; beyond every `NativeTrapKind`.
 pub const TRAP_RAISED: u32 = 255;
 /// One register window per level; a deeper call enters its callee through the trampoline.
@@ -144,8 +143,6 @@ pub const STATUS_SPAWN: u32 = 5;
 pub const STATUS_HANDOFF: u32 = 6;
 /// A loop region's list guard failed at the exit pc.
 pub const STATUS_GUARD_FAILED: u32 = 7;
-/// Control reached the instruction after a diverging one, which only a wrong lowering can do.
-pub const STATUS_UNREACHABLE: u32 = 8;
 pub const STATUS_SYNTHETIC: u32 = 9;
 pub const STATUS_VALUE_CALL: u32 = 10;
 pub const STATUS_CLEANUP: u32 = 11;
@@ -157,6 +154,11 @@ pub enum ScheduleOp {
     ScopeEnter,
     ScopeExit,
     Join,
+    Supervise,
+    ChannelOpen,
+    ChannelSend,
+    ChannelReceive,
+    ChannelClose,
 }
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
@@ -165,6 +167,7 @@ pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut Native
 /// that program's text literals, and the running task's call depth.
 pub trait NativeHost: Host {
     fn program(&self) -> &Program;
+    fn redact(&self, message: String) -> String;
     /// The literal at `index` of the program's string pool, made once and shared after.
     fn literal(&mut self, index: u32) -> GuestValue;
     fn constants(&mut self) -> &mut ConstantCache;
@@ -204,6 +207,7 @@ pub enum NativeTrapKind {
     FloatSubOverflow,
     FloatMulOverflow,
     FloatDivOverflow,
+    Unreachable,
 }
 
 impl NativeTrapKind {
@@ -220,6 +224,7 @@ impl NativeTrapKind {
             Self::FloatSubOverflow => "Float overflow in `-`",
             Self::FloatMulOverflow => "Float overflow in `*`",
             Self::FloatDivOverflow => "Float overflow in `/`",
+            Self::Unreachable => crate::execution::INVALID_CONTROL_FLOW,
         }
     }
 
@@ -236,6 +241,7 @@ impl NativeTrapKind {
             9 => Self::FloatSubOverflow,
             10 => Self::FloatMulOverflow,
             11 => Self::FloatDivOverflow,
+            12 => Self::Unreachable,
             _ => return None,
         })
     }
@@ -343,6 +349,9 @@ pub enum NativeChunk {
         start: Reg,
         pairs: u32,
     },
+    CallDelivery {
+        dst: Reg,
+    },
     Spawn {
         dst: Reg,
         src: Reg,
@@ -353,7 +362,20 @@ pub enum NativeChunk {
 pub enum NativeSchedule {
     ScopeEnter,
     ScopeExit,
-    Join { dst: Reg, handle: Reg },
+    Join {
+        dst: Reg,
+        handle: Reg,
+    },
+    Supervise {
+        dst: Reg,
+        closure: Reg,
+        policy: Option<Reg>,
+    },
+    Channel {
+        op: crate::scheduler::channels::Operation,
+        dst: Reg,
+        start: Reg,
+    },
 }
 
 /// What the lowering decided about one body, beside its code.
@@ -472,13 +494,8 @@ pub fn builtin_writeback(program: &Program, op: Op) -> Option<Writeback> {
     let window = start..start.checked_add(count)?;
     let local_in_window =
         matches!(entry.source.place.root, Root::Local(reg) if window.contains(&reg));
-    let file = kind == Builtin::Cap(CapOp::FileRead)
-        && entry.ownership == OwnershipClass::Resource
-        && entry.source.mode == Mode::Move
-        && entry.source.place.path == 0
-        && matches!(entry.source.place.root, Root::Local(_));
     (entry.param == 0
-        && (!entry.ownership.is_linear() || file)
+        && (!entry.ownership.is_linear() || entry.source.mode == Mode::Move)
         && matches!(entry.source.mode, Mode::Copy | Mode::Move)
         && !local_in_window)
         .then_some(*entry)

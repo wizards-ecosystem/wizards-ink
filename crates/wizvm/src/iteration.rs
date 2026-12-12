@@ -1,4 +1,6 @@
-use wizexec::interp::value::{Value, iter_advance, iter_element, iter_len, take_iter_element};
+use wizexec::interp::value::{
+    Value, iter_advance, iter_element, iter_len, live_iteration_position, take_iter_element,
+};
 use wizir::code::{Mode, Reg};
 
 use super::{Panic, Site, Slot, Trap, Vm};
@@ -65,7 +67,7 @@ impl Vm<'_> {
                     .ok_or_else(|| self.iteration_position_failure(site));
             }
             let value = self.read_checked(base, source, site)?;
-            return live_position(&value, at)
+            return live_iteration_position(&value, at)
                 .then(|| iter_element(&value, at))
                 .ok_or_else(|| self.iteration_position_failure(site));
         }
@@ -106,10 +108,6 @@ fn collection_len(value: &Value) -> Option<usize> {
     .then(|| iter_len(value))
 }
 
-fn live_position(value: &Value, at: usize) -> bool {
-    collection_len(value).is_some_and(|len| at < len) && iter_advance(value, at) == at
-}
-
 fn take_at(value: &mut Value, at: usize) -> Option<Value> {
-    live_position(value, at).then(|| take_iter_element(value, at))
+    live_iteration_position(value, at).then(|| take_iter_element(value, at))
 }

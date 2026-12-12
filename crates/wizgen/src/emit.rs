@@ -28,9 +28,9 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP, HELPER_RAISED,
-    HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP, STATUS_FINISHED, STATUS_SYNTHETIC,
-    STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
+    EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP,
+    HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP,
+    STATUS_FINISHED, STATUS_SYNTHETIC, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::{emit_block_construct, emit_is_variant, emit_release_held};
@@ -125,13 +125,18 @@ pub(super) fn emit_op(
     let regs = context.regs;
     if context.standalone {
         let handoff = if let Op::Spawn(dst, src) = op {
-            Some((STATUS_SPAWN, 0, dst, src))
+            Some((STATUS_SPAWN, 0, dst, src, 0))
         } else {
             schedule_op(op, context.program)
-                .map(|(op, dst, src)| (STATUS_SCHEDULE, op as u32, dst, src))
+                .map(|(op, dst, src, count)| (STATUS_SCHEDULE, op as u32, dst, src, count))
         };
-        if let Some((status, target, dst, src)) = handoff {
-            for (offset, value) in [(EXIT_DST, dst), (EXIT_START, src), (EXIT_TARGET, target)] {
+        if let Some((status, target, dst, src, count)) = handoff {
+            for (offset, value) in [
+                (EXIT_DST, dst),
+                (EXIT_START, src),
+                (EXIT_TARGET, target),
+                (EXIT_COUNT, count),
+            ] {
                 let value = builder.ins().iconst(types::I32, i64::from(value));
                 store_exit(builder, context.exit, offset, value);
             }
@@ -193,7 +198,7 @@ pub(super) fn emit_op(
             Ok(())
         }
         Op::Unreachable => {
-            emit_vm_exit(builder, regs, context.exit, pc, STATUS_UNREACHABLE);
+            exit_trapped(builder, context, pc, NativeTrapKind::Unreachable as u32);
             Ok(())
         }
         _ => {
@@ -416,6 +421,14 @@ fn emit_value_op(
             helpers.iter_element,
             &[i64::from(dst), i64::from(src), i64::from(at)],
         ),
+        Op::IterElem(..) => emit_raising_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            helpers.iter_take,
+            &[pc as i64],
+        ),
         Op::IsVariant(dst, src, id, variant) => {
             emit_is_variant(builder, context, pc, dst, src, id, variant);
         }
@@ -535,6 +548,12 @@ pub(super) fn emit_raising_helper_call(
     let call = builder.ins().call(helper, &args);
     let status = builder.inst_results(call)[0];
     regs.reload(builder, affected.iter().copied());
+    if context.standalone && helper == context.helpers.builtin {
+        let delivery = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, status, i64::from(HELPER_DELIVERY));
+        exit_if(builder, regs, delivery, exit, pc, STATUS_CLEANUP);
+    }
     let raised = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, status, i64::from(HELPER_RAISED));
@@ -665,11 +684,16 @@ fn exit_trapped_if(
     pc: usize,
     trap: u32,
 ) {
-    let EmitContext { regs, exit, .. } = context;
     let trapped = builder.create_block();
     let continued = builder.create_block();
     builder.ins().brif(condition, trapped, &[], continued, &[]);
     builder.switch_to_block(trapped);
+    exit_trapped(builder, context, pc, trap);
+    builder.switch_to_block(continued);
+}
+
+fn exit_trapped(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize, trap: u32) {
+    let EmitContext { regs, exit, .. } = context;
     regs.spill_live(builder, &regs.unwind[pc]);
     regs.spill_fuel(builder, exit);
     regs.store_trap_body(builder, exit);
@@ -680,7 +704,6 @@ fn exit_trapped_if(
     let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
-    builder.switch_to_block(continued);
 }
 
 fn load_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) -> Value {

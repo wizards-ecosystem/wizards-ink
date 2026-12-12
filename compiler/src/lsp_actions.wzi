@@ -1,0 +1,138 @@
+import std.json
+import diagnostics
+import diagnostics.Source
+import query_service
+import query_service.Service
+import report.Diagnostic
+import report.Edit
+import report.FixIt
+import tool_json
+import tool_locations
+import tool_locations.Location
+import tool_locations.Position
+import tool_locations.Units
+import tool_rpc
+
+pub fn supports(capabilities: json.Value) -> Result<Bool, String> {
+    let text = tool_json.get(capabilities, "textDocument") ?? return Ok(false)
+    let actions = tool_json.get(text, "codeAction") ?? return Ok(false)
+    if !tool_rpc.object(actions) {
+        return Err("textDocument.codeAction must be an object")
+    }
+    let literals = tool_json.get(actions, "codeActionLiteralSupport") ?? return Ok(false)
+    if !tool_rpc.object(literals) {
+        return Err("codeActionLiteralSupport must be an object")
+    }
+    let message =
+        "codeActionLiteralSupport.codeActionKind.valueSet must be an array of strings"
+    let kinds = tool_json.get(literals, "codeActionKind") ?? return Err(message)
+    match tool_json.get(kinds, "valueSet") {
+        Some(json.Value.Array(values)) if tool_json.texts(values).is_some() => Ok(true)
+        _ => Err(message)
+    }
+}
+
+pub fn at(
+    service: Service,
+    file: String,
+    uri: String,
+    params: json.Value,
+) -> Result<json.Value, String>
+    uses env
+{
+    if !(try accepts_quickfix(params)) {
+        return Ok(json.Value.Array([]))
+    }
+    let (snapshot, index) = match query_service.file_of(service, file) {
+        Ok(selected) => selected
+        Err(_) => return Ok(json.Value.Array([]))
+    }
+    let source = snapshot.units[index]
+    let range = tool_json.get(params, "range") ?? return Err("code action needs a range")
+    let start = try endpoint(source, range, "start")
+    let end = try endpoint(source, range, "end")
+    if start > end {
+        return Err("code action range ends before it starts")
+    }
+    var actions = List<json.Value>()
+    for diagnostic in diagnostics.ordered(snapshot.analysis.issues[index]) {
+        if diagnostic.end < start || diagnostic.start > end {
+            continue
+        }
+        for fix in diagnostic.fixits {
+            if fix.machine && fix.edits.len() > 0 {
+                actions.push(action(source, uri, diagnostic, fix))
+            }
+        }
+    }
+    Ok(json.Value.Array(actions))
+}
+
+fn accepts_quickfix(params: json.Value) -> Result<Bool, String> {
+    let context =
+        tool_json.get(params, "context")
+            ?? return Err("code action needs a context object")
+    match tool_json.get(context, "diagnostics") {
+        Some(json.Value.Array(_)) => {}
+        _ => return Err("code action context needs a diagnostics array")
+    }
+    if tool_json.get(context, "triggerKind").is_some()
+        && ![1, 2].contains(tool_json.integer(context, "triggerKind") ?? 0) {
+        return Err("code action triggerKind must be 1 or 2")
+    }
+    let kinds =
+        match tool_json.get(context, "only") {
+            None => return Ok(true)
+            Some(json.Value.Array(values)) => tool_json.texts(values)
+            _ => None
+        }
+            ?? return Err("code action context.only must be an array of strings")
+    Ok(kinds.contains("") || kinds.contains("quickfix"))
+}
+
+fn endpoint(source: Source, range: json.Value, edge: String) -> Result<Int, String> {
+    let value = tool_json.get(range, edge) ?? return Err("code action needs range.{edge}")
+    let line =
+        tool_json.integer(value, "line")
+            ?? return Err("range.{edge}.line must be a non-negative integer")
+    let column =
+        tool_json.integer(value, "character")
+            ?? return Err("range.{edge}.character must be a non-negative integer")
+    if line > 2147483647 || column > 2147483647 {
+        return Err("range.{edge} is outside the uinteger range")
+    }
+    let offset = tool_locations.clamped_offset(source, Position(line, column))
+    Ok(offset ?? return Err("range.{edge} is outside the source"))
+}
+
+fn action(source: Source, uri: String, issue: Diagnostic, fix: FixIt) -> json.Value {
+    let edits = fix.edits.map(fn(edit) { edit_json(source, edit) })
+    let changes = tool_json.object([tool_json.member(uri, json.Value.Array(edits))])
+    let edit = tool_json.object([tool_json.member("changes", changes)])
+    let location = Location(source, start: issue.start, end: issue.end)
+    let diagnostic = tool_json.object(
+        [
+            tool_json.member("code", json.Value.Text(issue.code)),
+            tool_json.member("message", json.Value.Text(issue.message)),
+            tool_json.member("range", tool_locations.range(location, Units.Utf16)),
+        ],
+    )
+    tool_json.object(
+        [
+            tool_json.member("title", json.Value.Text(fix.message)),
+            tool_json.member("kind", json.Value.Text("quickfix")),
+            tool_json.member("diagnostics", json.Value.Array([diagnostic])),
+            tool_json.member("edit", edit),
+        ],
+    )
+}
+
+fn edit_json(source: Source, edit: Edit) -> json.Value {
+    let at = Location(source, start: edit.start, end: edit.end)
+    tool_json.object(
+        [
+            tool_json.member("range", tool_locations.range(at, Units.Utf16)),
+            tool_json.member("newText", json.Value.Text(edit.replacement)),
+        ],
+    )
+}

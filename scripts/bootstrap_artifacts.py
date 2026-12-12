@@ -62,14 +62,28 @@ def artifacts(out):
     return items
 
 
-def expected(path: Path):
+def read_manifest(path: Path):
     record = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(record, dict) or record.get("kind") != "wizzy-bootstrap-v1":
         raise ValueError(f"not a Wizzy bootstrap manifest: {path}")
     items = record.get("artifacts")
     if not isinstance(items, dict) or not items:
         raise ValueError(f"missing bootstrap artifacts: {path}")
-    return items
+    return record
+
+
+def expected(path: Path):
+    return read_manifest(path)["artifacts"]
+
+
+def verify_retained(out: Path):
+    """Check the staged executables and every compared input against this run's manifest."""
+    manifest = read_manifest(out / "manifest.json")
+    if artifacts(out) != manifest["artifacts"]:
+        raise ValueError("the retained artifacts differ from the bootstrap manifest")
+    if fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}") != manifest.get("host"):
+        raise ValueError("the retained stage-0 compiler differs from the bootstrap manifest")
+    return manifest
 
 
 def record(out, provenance, reference):

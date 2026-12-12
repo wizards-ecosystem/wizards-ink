@@ -150,6 +150,7 @@ native_helpers! {
     iter_len: helpers::wizzy_native_iter_len as fn(_, _, _) -> _;
     iter_advance: helpers::wizzy_native_iter_advance as fn(_, _, _) -> _;
     iter_element: helpers::wizzy_native_iter_element as fn(_, _, _, _) -> _;
+    iter_take: hosted::wizzy_native_iter_take as fn(_, _) -> _;
     task_join: helpers::wizzy_native_task_join as fn(_, _, _) -> _;
     block_construct: helpers::wizzy_native_block_construct as fn(_, _, _, _, _, _, _, _, _) -> _;
     block_release: helpers::wizzy_native_block_release as fn(_);
@@ -356,7 +357,8 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     for (pc, op) in body.code.iter().enumerate() {
         if native[pc]
             && (matches!(*op, Op::Cleanup(_, plan) if resource_cleanup(program, plan))
-                || matches!(*op, Op::MapLit(_, _, _, true)))
+                || matches!(*op, Op::MapLit(_, _, _, true))
+                || (plan.standalone && matches!(*op, Op::Call(_, Callee::Builtin(_), _, _, _))))
         {
             resumable[pc + 1] = true;
         }

@@ -20,6 +20,14 @@ pub struct Location {
 }
 
 pub fn offset(source: Source, at: Position, units: Units) -> Int? {
+    byte_offset(source, at, units, false)
+}
+
+pub fn clamped_offset(source: Source, at: Position) -> Int? {
+    byte_offset(source, at, Units.Utf16, true)
+}
+
+fn byte_offset(source: Source, at: Position, units: Units, clamp: Bool) -> Int? {
     let start = source.starts.get(at.line) ?? return None
     var end = source.starts.get(at.line + 1) ?? source.bytes.len()
     while end > start
@@ -33,7 +41,11 @@ pub fn offset(source: Source, at: Position, units: Units) -> Int? {
         byte += bytes(code)
         column += width(code, units)
     }
-    if column == at.column { Some(byte) } else { None }
+    if column == at.column || (clamp && column < at.column && byte == end) {
+        Some(byte)
+    } else {
+        None
+    }
 }
 
 pub fn position(source: Source, offset: Int, units: Units) -> Position {
