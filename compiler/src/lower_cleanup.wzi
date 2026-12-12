@@ -126,7 +126,7 @@ pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
 }
 
 /// One `Cleanup` of the candidates `regs`; nothing when there are none.
-fn release(l: inout Lowering, regs: List<Int>, at: wirm.Span) {
+pub fn release(l: inout Lowering, regs: List<Int>, at: wirm.Span) {
     if regs.len() == 0 {
         return
     }

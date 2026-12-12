@@ -52,10 +52,23 @@ pub enum Taking {
 enum BindingStep {
     Take(NodeId, Register, List<Proj>)
     DiscardBinding(Register, TypeId, NodeId)
+    EmptyDiscards(Int, Int, NodeId)
     FreeBindings(Int)
     SkipUnless(Register, Int, Label, NodeId)
     JoinBindings(Label)
     FinishBindings(Label)
+}
+
+/// Alternatives share disposal positions. An unused register holds an empty value of its class.
+struct Discards {
+    positions: List<DiscardPosition>
+    starts: Map<Int, Int>
+    widths: Map<Int, Int>
+}
+
+struct DiscardPosition {
+    linear: Register?
+    with_close: Register?
 }
 
 /// Lowers a `match` or a `let` statement.
@@ -82,8 +95,11 @@ pub fn slot_of(l: Lowering, pattern: NodeId) -> Int? {
 }
 
 fn wildcard(l: Lowering, pattern: NodeId) -> Bool {
+    if view.kind(l.s, pattern) != PathPat {
+        return false
+    }
     let words = view.words(l.s, pattern)
-    view.kind(l.s, pattern) == PathPat && words.len() == 1 && words[0].text == "_"
+    words.len() == 1 && words[0].text == "_"
 }
 
 /// `let pattern = value`: one name takes the value straight into its slot; any other pattern
@@ -358,7 +374,7 @@ fn tests(l: inout Lowering, pattern: NodeId, from: Register, fail: Label) -> Int
     let mark = l.b.mark()
     var patterns = [pattern]
     while let Some(node) = patterns.pop() {
-        if view.kind(l.s, node) == OrPat && binds(l, node) {
+        if view.kind(l.s, node) == OrPat && binds(&l, node) {
             let selector = l.b.temp()
             let _ = l.b.int(selector, 0, lower.span(l, node))
             l.pattern_selectors[node.index] = selector
@@ -627,14 +643,16 @@ fn refuse(l: inout Lowering, what: String) -> Bool {
 }
 
 /// Takes a matched value apart into the slots its pattern binds, each by one load along its path
-/// from `from`, and gives each slot with its load; a resource is decomposed first. A wildcard leaves a
-/// copyable part where it is ([ADR-0209]); None once a construct is not yet lowered.
+/// from `from`, and gives each named slot with its load. A resource is decomposed first. Wildcards
+/// leave copyable parts in place and release linear parts together once the pattern has bound.
 pub fn take_apart(
     l: inout Lowering,
     pattern: NodeId,
     from: Register,
     taking: Taking,
 ) -> List<(Int, Int)>? {
+    let mark = l.b.mark()
+    let discards = discard_layout(&l, pattern, taking)
     var bound = List<(Int, Int)>()
     var pending = [Take(pattern, from, List<Proj>())]
     while let Some(step) = pending.pop() {
@@ -645,6 +663,24 @@ pub fn take_apart(
             Take(node, from, path) => (node, from, path)
             DiscardBinding(reg, ty, node) => {
                 lower_cleanup.discard(&l, reg, ty, node)
+                continue
+            }
+            EmptyDiscards(start, end, node) => {
+                let at = lower.span(l, node)
+                for pos in start..end {
+                    empty_discard(
+                        &l,
+                        discards.positions[pos].linear,
+                        Ownership.Linear,
+                        at,
+                    )
+                    empty_discard(
+                        &l,
+                        discards.positions[pos].with_close,
+                        Ownership.Resource,
+                        at,
+                    )
+                }
                 continue
             }
             FreeBindings(mark) => {
@@ -675,6 +711,19 @@ pub fn take_apart(
             PathPat | TuplePat => {
                 let row = typed.row(l.typed, node) ?? return gone(&l, "a pattern")
                 let parts = match l.typed.matched[row] {
+                    Some(BindsSlot(slot)) if wildcard(l, node) => {
+                        if let Some(pos) = discards.starts[node.index] {
+                            bind_wildcard(
+                                &l,
+                                node,
+                                slot,
+                                from,
+                                path,
+                                discards.positions[pos],
+                            )
+                        }
+                        []
+                    }
                     Some(BindsSlot(slot)) => {
                         if let Some(at) = load_binding(
                             &l,
@@ -720,14 +769,34 @@ pub fn take_apart(
                     if taking == Kept {
                         let _ = l.pattern_selectors.remove(node.index)
                     }
-                    take_alternatives(&l, &pending, node, from, path, taking, selector)
-                } else if binds(l, node) {
+                    take_alternatives(
+                        &l,
+                        &pending,
+                        node,
+                        from,
+                        path,
+                        taking,
+                        selector,
+                        discards,
+                    )
+                } else if binds(&l, node) {
                     return gone(&l, "an or-pattern without a selected alternative")
                 }
             }
             _ => {}
         }
     }
+    var dropping = List<Int>()
+    for pos in discards.positions {
+        if let Some(reg) = pos.linear {
+            dropping.push(reg.index)
+        }
+        if let Some(reg) = pos.with_close {
+            dropping.push(reg.index)
+        }
+    }
+    lower_cleanup.release(&l, dropping, lower.span(l, pattern))
+    l.b.free_to(mark)
     Some(bound)
 }
 
@@ -739,6 +808,7 @@ fn take_alternatives(
     path: List<Proj>,
     taking: Taking,
     selector: Register,
+    discards: Discards,
 ) {
     let owned = match lower.type_of(l, node) {
         Some(ty) if taking == Kept => match lower.class(&l, ty) {
@@ -770,6 +840,13 @@ fn take_alternatives(
             pending.push(FinishBindings(skip))
             pending.push(JoinBindings(end))
         }
+        if let Some(start) = discards.starts[node.index] {
+            let end = start + discards.widths[node.index].unwrap()
+            let used = start + (discards.widths[choices[choice].index] ?? 0)
+            if used < end {
+                pending.push(EmptyDiscards(used, end, node))
+            }
+        }
         if let Some(ty) = owned {
             pending.push(DiscardBinding(root, ty, node))
         }
@@ -781,8 +858,7 @@ fn take_alternatives(
     }
 }
 
-/// Loads one binding's part into its slot by the instruction it answers; none for a wildcard,
-/// which binds nothing.
+/// Loads one binding's part into its slot by the instruction it answers.
 fn load_binding(
     l: inout Lowering,
     node: NodeId,
@@ -793,12 +869,6 @@ fn load_binding(
 ) -> Int? {
     let ty = l.typed.slots[slot]
     let class = lower.class(&l, ty)
-    if wildcard(l, node) {
-        if taking == Kept && class == Ownership.Resource {
-            lower.not_yet(&l, "a resource a wildcard abandons")
-        }
-        return None
-    }
     let mode = match taking {
         Lent => Borrowed
         Kept if class == Plain || class == Counted => Copied
@@ -822,6 +892,114 @@ fn load_binding(
         return Some(lower.store_cell(&l, slot, into, at))
     }
     Some(pc)
+}
+
+fn bind_wildcard(
+    l: inout Lowering,
+    node: NodeId,
+    slot: Int,
+    from: Register,
+    path: List<Proj>,
+    pos: DiscardPosition,
+) {
+    let ty = l.typed.slots[slot]
+    let class = lower.class(&l, ty)
+    let at = lower.span(l, node)
+    let dst = if class == Ownership.Resource {
+        empty_discard(&l, pos.linear, Ownership.Linear, at)
+        pos.with_close.unwrap()
+    } else {
+        empty_discard(&l, pos.with_close, Ownership.Resource, at)
+        pos.linear.unwrap()
+    }
+    let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
+    let pc = l.b.load(dst, wirm.Operand(place, mode: Moved), at)
+    lower.writes(&l, pc, ty)
+}
+
+fn empty_discard(l: inout Lowering, reg: Register?, class: Ownership, at: wirm.Span) {
+    if let Some(dst) = reg {
+        let pc = l.b.none(dst, at)
+        l.b.set_class(pc, class)
+    }
+}
+
+fn pattern_parts(l: Lowering, node: NodeId) -> List<NodeId> {
+    let row = typed.row(l.typed, node) ?? return []
+    match l.typed.matched[row] {
+        Some(MatchesVariant(_, _, parts)) | Some(MatchesStruct(_, parts)) =>
+            parts.map(fn((_, node)) { node })
+        _ if view.kind(l.s, node) == TuplePat || view.kind(l.s, node) == OrPat =>
+            view.children(l.s, node)
+        _ => []
+    }
+}
+
+fn pattern_class(l: inout Lowering, node: NodeId) -> Ownership {
+    let ty = lower.type_of(l, node) ?? return Plain
+    lower.class(&l, ty)
+}
+
+/// Sum the children of a product, but reserve only the widest alternative in each choice.
+fn discard_layout(l: inout Lowering, root: NodeId, taking: Taking) -> Discards {
+    var layout = Discards(positions: [], starts: Map<Int, Int>(), widths: Map<Int, Int>())
+    if taking == Lent {
+        return layout
+    }
+    if let Plain | Counted = pattern_class(&l, root) {
+        return layout
+    }
+    let first = root.index - l.s.tree.size[root.index] + 1
+    for at in first..=root.index {
+        let node = NodeId(index: at)
+        var width = 0
+        if wildcard(l, node) {
+            if let Ownership.Linear | Ownership.Resource = pattern_class(&l, node) {
+                width = 1
+            }
+        } else {
+            let choice = view.kind(l.s, node) == OrPat
+            for child in pattern_parts(l, node) {
+                let held = layout.widths[child.index] ?? 0
+                if !choice {
+                    width += held
+                } else if held > width {
+                    width = held
+                }
+            }
+        }
+        if width > 0 {
+            layout.widths[node.index] = width
+        }
+    }
+    for _ in 0..(layout.widths[root.index] ?? 0) {
+        layout.positions.push(DiscardPosition(linear: None, with_close: None))
+    }
+    var pending = [(root, 0)]
+    while let Some((node, start)) = pending.pop() {
+        if layout.widths[node.index].is_none() {
+            continue
+        }
+        layout.starts[node.index] = start
+        if wildcard(l, node) {
+            if pattern_class(&l, node) == Ownership.Resource {
+                if layout.positions[start].with_close.is_none() {
+                    layout.positions[start].with_close = Some(l.b.temp())
+                }
+            } else if layout.positions[start].linear.is_none() {
+                layout.positions[start].linear = Some(l.b.temp())
+            }
+        }
+        let choice = view.kind(l.s, node) == OrPat
+        var next = start
+        for child in pattern_parts(l, node) {
+            pending.push((child, next))
+            if !choice {
+                next += layout.widths[child.index] ?? 0
+            }
+        }
+    }
+    layout
 }
 
 /// The type arguments a nominal pattern reads its value by, once no resource is left behind in a
@@ -894,12 +1072,22 @@ fn decompose(
 }
 
 /// Whether a pattern binds a name anywhere inside it.
-fn binds(l: Lowering, pattern: NodeId) -> Bool {
+fn binds(l: inout Lowering, pattern: NodeId) -> Bool {
     var pending = [pattern]
     while let Some(node) = pending.pop() {
         if let Some(row) = typed.row(l.typed, node) {
             match l.typed.matched[row] {
-                Some(BindsSlot(_)) if !wildcard(l, node) => return true
+                Some(BindsSlot(_)) => {
+                    if !wildcard(l, node) {
+                        return true
+                    }
+                    if let Ownership.Linear | Ownership.Resource = pattern_class(
+                        &l,
+                        node,
+                    ) {
+                        return true
+                    }
+                }
                 Some(MatchesStruct(def, _)) if l.world.defs[def].kind == ResourceDef =>
                     return true
                 _ => {}
