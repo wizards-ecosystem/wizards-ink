@@ -108,11 +108,20 @@ def build(language, source, name):
 
 
 def rows(text):
-    numbers = [int(token) for token in text.split()[1:]]
-    found, at = [], 1
-    while at < len(numbers):
-        found.append(numbers[at + 1 : at + 1 + numbers[at]])
-        at += 1 + numbers[at]
+    """Only the order of complete rows may vary. Keep each row's order and multiplicity."""
+    tokens = text.split()
+    if len(tokens) < 2 or tokens[0] != "R":
+        raise ValueError("missing row header")
+    found, at = [], 2
+    while at < len(tokens):
+        width = int(tokens[at])
+        at += 1
+        if str(width) != tokens[at - 1] or not 0 <= width <= len(tokens) - at:
+            raise ValueError("invalid row length")
+        found.append(tokens[at : at + width])
+        at += width
+    if tokens[1] != str(len(found)):
+        raise ValueError("wrong row count")
     return sorted(found)
 
 
