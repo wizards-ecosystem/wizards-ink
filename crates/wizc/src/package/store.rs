@@ -82,10 +82,11 @@ impl Project {
         if is_absolute(relative) {
             return Err(denied());
         }
-        let climbs = relative.split('/').any(|name| name == "..");
-        if climbs && relative.contains('\\') {
+        let separator = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+        if relative.contains('\\') && relative.split(separator).any(|name| name == "..") {
             return Err(denied());
         }
+        let climbs = relative.split('/').any(|name| name == "..");
         match &self.reach {
             Reach::Ambient if !climbs => {
                 Dir::open_ambient_dir(self.root.join(relative), ambient_authority())
