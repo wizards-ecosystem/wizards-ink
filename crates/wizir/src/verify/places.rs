@@ -593,7 +593,9 @@ fn leaves_the_frame(op: Op, site: CodeLocation) -> bool {
         | Op::Panic(..)
         | Op::ScopeExit
         | Op::MapLit(.., true) => true,
-        Op::Jump(target) | Op::BackEdge(target) => Some(target) <= site.pc,
+        Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
+            Some(target) <= site.pc
+        }
         _ => false,
     }
 }
