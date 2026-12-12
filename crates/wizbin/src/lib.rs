@@ -361,11 +361,15 @@ impl Machine<'_> {
         for frame in &frames {
             if let Some(caller) = frame.caller {
                 let site = self.program.body(caller.body);
-                if let Some(Op::ConstRef(_, id)) = site.code.get(caller.call_pc as usize) {
-                    if let Some(panic) = panic {
-                        self.constants.remember_panic(*id, panic);
+                match site.code.get(caller.call_pc as usize) {
+                    Some(Op::CallDefault(..)) => continue,
+                    Some(Op::ConstRef(_, id)) => {
+                        if let Some(panic) = panic {
+                            self.constants.remember_panic(*id, panic);
+                        }
+                        continue;
                     }
-                    continue;
+                    _ => {}
                 }
                 self.stack.push(StackEntry {
                     name: self.program.body(frame.body).name.as_str().into(),

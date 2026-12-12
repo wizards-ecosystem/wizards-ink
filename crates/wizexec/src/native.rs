@@ -145,7 +145,7 @@ pub const STATUS_HANDOFF: u32 = 6;
 pub const STATUS_GUARD_FAILED: u32 = 7;
 /// Control reached the instruction after a diverging one, which only a wrong lowering can do.
 pub const STATUS_UNREACHABLE: u32 = 8;
-pub const STATUS_CONST_REF: u32 = 9;
+pub const STATUS_SYNTHETIC: u32 = 9;
 pub const STATUS_VALUE_CALL: u32 = 10;
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);

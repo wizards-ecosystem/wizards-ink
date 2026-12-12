@@ -1622,7 +1622,12 @@ fn report_missing_implementations(d: inout Declarer, conformance: Int) {
 }
 
 fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
-    let paths = view
+    let paths = effect_paths(s, clause)
+    resolve_paths(&d, paths, module)
+}
+
+fn effect_paths(s: Syntax, clause: NodeId) -> List<(List<String>, Int, Int)> {
+    view
         .children_of(s, clause, EffectPath)
         .map(
             fn(path) {
@@ -1630,7 +1635,6 @@ fn resolve_uses(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> Li
                 (segments, view.start(s, path), view.end(s, path))
             },
         )
-    resolve_paths(&d, paths, module)
 }
 
 /// Each effect path, as its segments and where it is written, resolved in `module`.
@@ -1639,32 +1643,43 @@ fn resolve_paths(
     paths: List<(List<String>, Int, Int)>,
     module: Int,
 ) -> List<Int> {
+    resolve_effect_paths(d.world, paths, module, &d.diagnostics[d.at])
+}
+
+fn resolve_effect_paths(
+    world: World,
+    paths: List<(List<String>, Int, Int)>,
+    module: Int,
+    diagnostics: inout List<Diagnostic>,
+) -> List<Int> {
     var found = List<Int>()
     for (segments, start, end) in paths {
         let text = segments.join(".")
-        match resolve_effect(d.world, module, segments) {
+        match resolve_effect(world, module, segments) {
             Some(id) => {
-                let known = d.world.effects[id]
+                let known = world.effects[id]
                 if known.owner >= 0 && known.owner != module && !known.public {
-                    let owner = d.world.modules[known.owner].name
-                    complain(
-                        &d,
-                        "private-effect",
-                        start,
-                        end,
-                        "effect `{text}` is private to module `{owner}`: mark it `pub effect {known.path}` there to use it here",
+                    let owner = world.modules[known.owner].name
+                    diagnostics.push(
+                        report.error(
+                            "private-effect",
+                            start,
+                            end,
+                            "effect `{text}` is private to module `{owner}`: mark it `pub effect {known.path}` there to use it here",
+                        ),
                     )
                 } else if !found.contains(id) {
                     found.push(id)
                 }
             }
             None =>
-                complain(
-                    &d,
-                    "unknown-effect",
-                    start,
-                    end,
-                    "no effect `{text}` is declared: an effect is declared by the module that owns its primitives, with `effect {text}`",
+                diagnostics.push(
+                    report.error(
+                        "unknown-effect",
+                        start,
+                        end,
+                        "no effect `{text}` is declared: an effect is declared by the module that owns its primitives, with `effect {text}`",
+                    ),
                 )
         }
     }
@@ -1772,23 +1787,39 @@ fn lower_function_type(
     d.world.types.function(params, returned, row)
 }
 
+fn resolve_row(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
+    read_row(d.world, s, clause, module, &d.diagnostics[d.at])
+}
+
 /// A function type's written row, held to the one spelling a `uses` clause has: sorted, with
 /// an effect and the namespaces it fills rolled up.
-fn resolve_row(d: inout Declarer, s: Syntax, clause: NodeId, module: Int) -> List<Int> {
-    let found = resolve_uses(&d, s, clause, module)
-    let written = view
-        .children_of(s, clause, EffectPath)
-        .map(fn(path) { view.words(s, path).map(fn(word) { word.text }).join(".") })
+pub fn read_row(
+    world: World,
+    s: Syntax,
+    clause: NodeId,
+    module: Int,
+    diagnostics: inout List<Diagnostic>,
+) -> List<Int> {
+    let paths = effect_paths(s, clause)
+    let found = resolve_effect_paths(world, paths, module, &diagnostics)
+    let written = paths
+        .map(
+            fn(path) {
+                let (segments, _, _) = path
+                segments.join(".")
+            },
+        )
         .join(", ")
-    let spelled = found.map(fn(id) { d.world.effects[id].path }).sorted().join(", ")
+    let spelled = found.map(fn(id) { world.effects[id].path }).sorted().join(", ")
     if written != spelled && found.len() != 0 {
         let shown = if found.len() > 1 { "uses ({spelled})" } else { "uses {spelled}" }
-        complain(
-            &d,
-            "uncanonical-effects",
-            view.start(s, clause),
-            view.end(s, clause),
-            "a row has one spelling, sorted and rolled up: write `{shown}`",
+        diagnostics.push(
+            report.error(
+                "uncanonical-effects",
+                view.start(s, clause),
+                view.end(s, clause),
+                "a row has one spelling, sorted and rolled up: write `{shown}`",
+            ),
         )
     }
     found

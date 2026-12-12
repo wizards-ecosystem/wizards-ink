@@ -160,6 +160,7 @@ native_helpers! {
     format: hosted::wizzy_native_format as fn(_, _, _, _) -> _;
     builtin: hosted::wizzy_native_builtin as fn(_, _, _, _, _, _) -> _;
     cleanup: hosted::wizzy_native_cleanup as fn(_, _) -> _;
+    decompose: hosted::wizzy_native_decompose as fn(_, _) -> _;
     indexed_place: hosted::wizzy_native_indexed_place as fn(_, _) -> _;
     cell_place: hosted::wizzy_native_cell_place as fn(_, _) -> _;
     function_ref: hosted::wizzy_native_function_ref as fn(_, _) -> _;
@@ -1050,6 +1051,7 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
             | Op::Panic(_)
             | Op::Unreachable
             | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _)
+            | Op::CallDefault(..)
             | Op::ConstRef(..)
             | Op::Spawn(..) => {
                 if let Some(leader) = leaders.get_mut(pc + 1) {

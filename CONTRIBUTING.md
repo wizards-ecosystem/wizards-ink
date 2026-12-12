@@ -126,6 +126,25 @@ A landing-check failure blocks moving `main`. A night's or a deep check's findin
 change caused it, and the integrator weighs open findings when holding a milestone. No task runs, waits on, or
 polls a night.
 
+### Compiler migration rehearsal
+
+The `rehearsal-level` CI job checks the compatibility fixtures. To exercise the synthetic
+transition on the compiler package, review each `byte_count()` call at level `2026` and
+save the decisions as a Git patch with paths relative to `compiler/`. Run from the checkout
+with that patch and a fresh evidence directory outside the checkout.
+
+```sh
+cargo build --locked --release -p wzi --features rehearsal-level
+python3 scripts/rehearse_migration.py --wzi target/release/wzi \
+  --resolutions ../byte-count.diff --out ../compiler-migration
+```
+
+The runner checks a disposable copy, verifies that the original migration refusal preserves
+every file, and applies the reviewed patch before calling `wzi fix --to rehearsal` again.
+It checks the migrated package and compares the two compiler builds' syntax and formatting
+dump for a UTF-8 program. The evidence directory holds the source copy, command results,
+and hashes for the toolchain, patch, source trees and probe output.
+
 ## Handing work to main
 
 Work lands on `main` continuously ([ADR-0235](docs/decisions/0235-the-repository-goes-public-when-a-checklist-holds-and-work-lands-on-main-continuously.md)).

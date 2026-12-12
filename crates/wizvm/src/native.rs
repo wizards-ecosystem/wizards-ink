@@ -265,7 +265,8 @@ impl Vm<'_> {
                 assert_eq!(parent.pc, caller.pc as usize);
                 let parent_base = parent.base;
                 let caller_info = self.program.body(caller.body);
-                let (writebacks, cache_const) = match caller_info.code[caller.call_pc as usize] {
+                let op = caller_info.code[caller.call_pc as usize];
+                let (writebacks, cache_const) = match op {
                     Op::Call(
                         dst,
                         callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
@@ -287,6 +288,14 @@ impl Vm<'_> {
                         );
                         (0, None)
                     }
+                    Op::CallDefault(dst, body) => {
+                        assert_eq!(
+                            (dst, 0, 0),
+                            (caller.dst, caller.arg_start, caller.arg_count)
+                        );
+                        assert_eq!(body, frame.body);
+                        (0, None)
+                    }
                     Op::ConstRef(dst, id) => {
                         assert_eq!(
                             (dst, 0, 0),
@@ -306,7 +315,7 @@ impl Vm<'_> {
                     module: caller_info.module,
                     span: caller_info.spans[caller.call_pc as usize],
                 };
-                let named = cache_const.is_none();
+                let named = matches!(op, Op::Call(..));
                 if named {
                     let callee = self.program.body(frame.body);
                     Rc::make_mut(&mut self.stack).push(StackEntry {

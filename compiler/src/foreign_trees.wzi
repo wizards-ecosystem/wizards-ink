@@ -38,9 +38,10 @@ pub fn function(
     let body = b.block()
     match wrapper {
         Instantiate(site, instance) => instantiate(&b, site, instance)
-        ComponentFunction(site, member) => component_call(&b, site, member, params)
+        ComponentFunction(site, member, unit) =>
+            component_call(&b, site, member, params, unit)
         ComponentClose(site, instance) => close(&b, site, 0, instance, "instance", false)
-        NativeFunction(site, member) => native_call(&b, site, member, params)
+        NativeFunction(site, member, unit) => native_call(&b, site, member, params, unit)
         NativeClose(site, member, owned) => close(&b, site, member, owned, "owner", true)
     }
     b.end_block(body)
@@ -106,17 +107,30 @@ fn instantiate(b: inout Builder, site: Int, instance: String) {
     b.token(Rparen, ")")
     let _ = b.node(args, ArgList)
     let _ = b.node(call, CallExpr)
+    b.statement(call)
 }
 
-fn component_call(b: inout Builder, site: Int, member: Int, params: List<Param>) {
+fn component_call(
+    b: inout Builder,
+    site: Int,
+    member: Int,
+    params: List<Param>,
+    unit: Bool,
+) {
     var operands = [Integer(site), Integer(member), Integer(0), Field("instance", "id")]
     for index in 1..params.len() {
         operands.push(Local(params[index].label))
     }
-    primitive(&b, "component_call", operands)
+    result(&b, "component_call", operands, unit)
 }
 
-fn native_call(b: inout Builder, site: Int, member: Int, params: List<Param>) {
+fn native_call(
+    b: inout Builder,
+    site: Int,
+    member: Int,
+    params: List<Param>,
+    unit: Bool,
+) {
     var operands = [Integer(site), Integer(member)]
     for index in 1..params.len() {
         operands.push(Local(params[index].label))
@@ -128,7 +142,33 @@ fn native_call(b: inout Builder, site: Int, member: Int, params: List<Param>) {
     b.token(Eq, "=")
     primitive(&b, "native_twin", operands)
     let _ = b.node(simulated, LetStmt)
-    primitive(&b, "native_call", operands)
+    result(&b, "native_call", operands, unit)
+}
+
+fn result(b: inout Builder, name: String, operands: List<Operand>, unit: Bool) {
+    if unit {
+        let binding = b.mark()
+        b.token(Let, "let")
+        let unused = b.bind("result")
+        b.pattern(unused)
+        b.token(Colon, ":")
+        let ty = b.mark()
+        b.token(Lparen, "(")
+        b.token(Rparen, ")")
+        let _ = b.node(ty, TupleType)
+        b.token(Eq, "=")
+        primitive(&b, name, operands)
+        let _ = b.node(binding, LetStmt)
+        let tail = b.mark()
+        b.token(Lparen, "(")
+        b.token(Rparen, ")")
+        let _ = b.node(tail, TupleExpr)
+        b.statement(tail)
+    } else {
+        let tail = b.mark()
+        primitive(&b, name, operands)
+        b.statement(tail)
+    }
 }
 
 fn close(
@@ -181,11 +221,15 @@ fn close(
         b.token(Lparen, "(")
         b.token(Rparen, ")")
         let _ = b.node(unit, TupleExpr)
+        b.statement(unit)
     } else {
+        let tail = b.mark()
         primitive(&b, "component_close", operands)
+        b.statement(tail)
     }
     b.end_block(body)
     let _ = b.node(arm, MatchArm)
     b.token(Rbrace, "}}")
     let _ = b.node(matching, MatchExpr)
+    b.statement(matching)
 }

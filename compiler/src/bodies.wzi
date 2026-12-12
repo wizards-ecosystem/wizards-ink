@@ -1,6 +1,7 @@
 // Bodies: every function, test and constant of a module typed by bidirectional inference, one
 // inference value per body, and each expression and pattern written down with its type by span.
 
+import declare
 import declare.Unit
 import entail
 import escape
@@ -704,10 +705,13 @@ fn finish(c: inout Checker) {
         }
     }
     for (node, written) in c.infer.flows {
-        if let Open(row) = infer.row(c.infer, written) {
+        let row = infer.row(c.infer, written)
+        if row != Row.Forwarded {
             var into = body.row_flows[node.index] ?? []
-            into.push(row)
-            body.row_flows[node.index] = into
+            if !into.contains(row) {
+                into.push(row)
+                body.row_flows[node.index] = into
+            }
         }
     }
     for (index, made) in c.closures {
@@ -1918,7 +1922,21 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
 
 fn let_statement(c: inout Checker, parts: List<NodeId>) -> Bool {
     let target = parts.get(0) ?? return false
-    let annotation = if parts.len() == 3 { Some(lower(&c, parts[1])) } else { None }
+    let annotation = if parts.len() == 3 {
+        let written = parts[1]
+        let ty = lower(&c, written)
+        match c.world.types.kind(ty) {
+            Callable(params, result, _) if view
+                .child(c.s, written, UsesClause)
+                .is_none() => {
+                let row = infer.fresh_row(&c.infer)
+                Some(c.world.types.intern(Callable(params, result, row)))
+            }
+            _ => Some(ty)
+        }
+    } else {
+        None
+    }
     let value = parts.get(parts.len() - 1) ?? return false
     let value_ty = infer_expr(&c, value, annotation)
     let bound =
@@ -4721,9 +4739,6 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
             option_of(&c, inner)
         }
         FnType => {
-            if view.child(c.s, node, UsesClause).is_some() {
-                return lower_failed(&c, node)
-            }
             var arrow = -1
             for token in view.tokens_of(c.s, node) {
                 if c.s.tokens.kinds[token] == Arrow {
@@ -4743,7 +4758,12 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
                     params.push(ty)
                 }
             }
-            c.world.types.function(params, result, Row.Uses([]))
+            let row = match view.child(c.s, node, UsesClause) {
+                Some(clause) =>
+                    declare.read_row(c.world, c.s, clause, c.module, &c.diagnostics)
+                None => []
+            }
+            c.world.types.function(params, result, Row.Uses(row))
         }
         _ => lower_failed(&c, node)
     }

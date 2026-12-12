@@ -7,6 +7,7 @@
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
+import types.Row
 import types.TypeId
 import view
 import world.Witness
@@ -149,8 +150,8 @@ pub struct Body {
     /// What each name read as a value resolved to.
     names: List<Resolution?>
     calls: List<Call?>
-    /// The rows inferred from the function values that flow out of each expression.
-    row_flows: Map<Int, List<Int>>
+    /// The rows of the positions that receive each expression's function value.
+    row_flows: Map<Int, List<Row>>
     /// Each field read's index among its struct's fields.
     fields: List<Int?>
     indexes: List<IndexKind?>
@@ -188,7 +189,7 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         holes: Map<Int, Hole>(),
         names: nothing.map(fn(_) { None }),
         calls: nothing.map(fn(_) { None }),
-        row_flows: Map<Int, List<Int>>(),
+        row_flows: Map<Int, List<Row>>(),
         fields: nothing.map(fn(_) { None }),
         indexes: nothing.map(fn(_) { None }),
         iterations: nothing.map(fn(_) { None }),

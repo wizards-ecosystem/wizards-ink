@@ -290,6 +290,8 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::ReadPath(..)
         | Op::WritePath(..)
         | Op::TupleWrite(..) => place_op_regs(op, program),
+        Op::Decompose(dst, local_operand!(src, OperandMode::Move), _) => vec![dst, src],
+        Op::Decompose(dst, operand!(Root::Capture(_), 0, OperandMode::Move), _) => vec![dst],
         Op::Call(..) => call_regs(op, program),
         Op::Cleanup(scratch, plan) => std::iter::once(scratch)
             .chain(
@@ -310,6 +312,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::JumpIfFalse(reg, _)
         | Op::JumpIfTrue(reg, _)
         | Op::IncrementInt(reg, _)
+        | Op::CallDefault(reg, _)
         | Op::ConstRef(reg, _)
         | Op::Number(reg, _)
         | Op::None(reg)

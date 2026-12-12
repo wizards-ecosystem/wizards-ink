@@ -35,8 +35,8 @@ use wizexec::native::{
     SLOT_FLOAT, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
     SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CONST_REF, STATUS_FINISHED, STATUS_GUARD_FAILED,
-    STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_UNREACHABLE, STATUS_VALUE_CALL,
+    SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
+    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VALUE_CALL,
     STATUS_VM_FALLBACK, STATUS_YIELDED, SlotTag, TRAP_RAISED, aggregates, continuation, helpers,
     hosted, state, tasks,
 };
@@ -152,7 +152,7 @@ pub fn require_native_hot_paths(
                         work.push(body);
                     }
                 }
-                Op::Closure(_, body, _) => work.push(body),
+                Op::Closure(_, body, _) | Op::CallDefault(_, body) => work.push(body),
                 Op::ConstRef(_, id) => work.push(program.consts[id.0 as usize]),
                 _ => {}
             }
@@ -686,7 +686,7 @@ fn body_entries(
             Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _) => {
                 native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
             }
-            Op::ConstRef(..) | Op::Spawn(..) => true,
+            Op::ConstRef(..) | Op::CallDefault(..) | Op::Spawn(..) => true,
             _ => false,
         };
         if native[pc] && entry {

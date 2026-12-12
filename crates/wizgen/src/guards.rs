@@ -138,7 +138,8 @@ pub(super) fn native_resume_points(body: &Body, native: &[bool], entries: &[bool
                 _,
                 _,
                 _
-            ) | Op::ConstRef(..)
+            ) | Op::CallDefault(..)
+                | Op::ConstRef(..)
         );
         if call {
             resumable[pc] = true;

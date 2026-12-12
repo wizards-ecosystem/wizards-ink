@@ -721,6 +721,53 @@ fn take_place_root(state: &mut NativeState, root: Root) -> Option<GuestValue> {
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_decompose(state: *mut NativeState, pc: u32) -> i32 {
+    // SAFETY: the helper ABI requires exclusive access to the live state of this machine entry.
+    let Some((state, host)) = (unsafe { entered(state, []) }) else {
+        return HELPER_FALLBACK;
+    };
+    let program = host.program();
+    let body = program.body(state.body);
+    let Op::Decompose(dst, operand!(root, 0, Mode::Move), declaration) = body.code[pc as usize]
+    else {
+        return HELPER_FALLBACK;
+    };
+    if body.cells.contains(&dst) && !state.cell_writable(dst) {
+        return HELPER_FALLBACK;
+    }
+    let Some(value) = take_place_root(state, root) else {
+        return HELPER_FALLBACK;
+    };
+    let declaration = &program.decompositions[declaration as usize];
+    match value.decompose(declaration.nominal, declaration.fields.len()) {
+        Ok(product) => {
+            if body.cells.contains(&dst) {
+                state.write_cell(dst, product);
+            } else {
+                state.write_value(dst, product);
+            }
+            HELPER_SUCCESS
+        }
+        Err(original) => {
+            match root {
+                Root::Local(reg) if body.cells.contains(&reg) => state.write_cell(reg, original),
+                Root::Local(reg) => state.write_value(reg, original),
+                Root::Capture(index) => match &mut state.captures[index as usize] {
+                    Capture::Cell(cell) => *cell.borrow_mut() = original,
+                    Capture::Snapshot(value) => *value = original,
+                },
+            }
+            state.raised = Some(host.raise(
+                body.module,
+                body.spans[pc as usize],
+                "invalid WIR nominal decomposition".into(),
+            ));
+            HELPER_RAISED
+        }
+    }
+}
+
 fn write_tuple_place(
     state: &mut NativeState,
     program: &Program,

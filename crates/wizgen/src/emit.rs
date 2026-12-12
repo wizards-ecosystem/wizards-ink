@@ -27,9 +27,9 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_DST, EXIT_PC, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS,
-    NativeTrapKind, STATUS_CONST_REF, STATUS_FINISHED, STATUS_UNREACHABLE, STATUS_VM_FALLBACK,
-    ScalarType, TRAP_RAISED,
+    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind,
+    STATUS_FINISHED, STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType,
+    TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::{emit_block_construct, emit_is_variant, emit_release_held};
@@ -131,17 +131,13 @@ pub(super) fn emit_op(
         | Op::WritePath(..)
         | Op::TupleWrite(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
-        Op::ConstRef(dst, id) => {
+        Op::ConstRef(..) | Op::CallDefault(..) => {
             if regs.direct_entry {
                 let always = builder.ins().iconst(types::I8, 1);
                 regs.handoff_if(builder, always, context.exit, pc);
                 return targets.next(builder, pc);
             }
-            let dst = builder.ins().iconst(types::I32, i64::from(dst));
-            let id = builder.ins().iconst(types::I32, i64::from(id.0));
-            store_exit(builder, context.exit, EXIT_DST, dst);
-            store_exit(builder, context.exit, EXIT_TARGET, id);
-            emit_vm_exit(builder, regs, context.exit, pc, STATUS_CONST_REF);
+            emit_vm_exit(builder, regs, context.exit, pc, STATUS_SYNTHETIC);
             Ok(())
         }
         Op::Jump(target) => {
@@ -270,6 +266,14 @@ fn emit_value_op(
                 &[pc as i64],
             );
         }
+        Op::Decompose(..) => emit_raising_helper_call(
+            builder,
+            context,
+            pc,
+            &native_regs(op, program),
+            helpers.decompose,
+            &[pc as i64],
+        ),
         Op::None(dst) => {
             emit_variant_construct(builder, context, pc, dst, (0, 0), (program.world.option, 1));
         }

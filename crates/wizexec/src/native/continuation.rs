@@ -5,7 +5,7 @@ use std::ptr::NonNull;
 use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FUEL, FailureSite, TaskKey};
 use crate::interp::value::{Capture, Heap, PlaceError, TaskResult, Value as GuestValue};
 use crate::native::SlotTag;
-use wizir::code::{BodyId, Callee, Mode, Op, Place, Program, Reg, Root};
+use wizir::code::{BodyId, Callee, Mode, Op, ParamMode, Place, Program, Reg, Root};
 use wizir::ids::ConstId;
 use wizir::span::Span;
 
@@ -22,8 +22,8 @@ use super::{
     SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
     SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
-    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CONST_REF,
-    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED,
+    STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_SYNTHETIC,
     STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
     TRAP_RAISED, count_transition, direct_stack_floor, stack,
 };
@@ -114,8 +114,8 @@ impl CompiledProgram {
                     remaining -= 1;
                     continue;
                 }
-                STATUS_CONST_REF => {
-                    if let Some(chunk) = self.force_constant(state, host, &exit) {
+                STATUS_SYNTHETIC => {
+                    if let Some(chunk) = self.enter_synthetic(state, host, &exit) {
                         return Ok((chunk, remaining));
                     }
                     continue;
@@ -262,6 +262,15 @@ impl CompiledProgram {
         } else if !state.seat_writebacks(exit.start, writebacks) {
             return Some(NativeChunk::VmFallback);
         }
+        for (slot, param) in host.program().body(target).params.iter().enumerate() {
+            let reg = exit.start + slot as Reg;
+            if param.mode == ParamMode::ByValue && state.borrowed(reg) {
+                let value = state
+                    .take_value(reg)
+                    .expect("a borrowed argument has a value");
+                state.write_value(reg, value);
+            }
+        }
         state.enter_call(exit, callee.registers, None, captures);
         state.box_parameters(&host.program().body(target).cells, exit.count);
         match host.depth().admit() {
@@ -340,42 +349,46 @@ impl CompiledProgram {
         self.enter_call_exit(state, host, task, &call, captures)
     }
 
-    fn force_constant(
+    fn enter_synthetic(
         &self,
         state: &mut NativeState,
         host: &mut dyn NativeHost,
         exit: &NativeExit,
     ) -> Option<NativeChunk> {
-        let id = ConstId(exit.target);
-        match host.constants().load(id) {
-            Some(Ok(value)) => {
-                state.write_value(exit.dst, value);
-                state.pc = exit.pc + 1;
-            }
-            Some(Err(mut panic)) => {
-                let caller = host.program().body(state.body);
-                panic.unwind_module = caller.module;
-                panic.unwind_span = caller.spans[exit.pc as usize];
-                return Some(NativeChunk::Raised(panic));
-            }
-            None => {
-                let body = host.program().consts[id.0 as usize];
-                let Ok(callee) = self.compiled(body) else {
-                    return Some(NativeChunk::VmFallback);
-                };
-                if callee.facts.entries.first() != Some(&true) {
-                    return Some(NativeChunk::VmFallback);
+        let caller = host.program().body(state.body);
+        let (dst, target, cache) = match caller.code[exit.pc as usize] {
+            Op::CallDefault(dst, body) => (dst, body, None),
+            Op::ConstRef(dst, id) => {
+                let site = (caller.module, caller.spans[exit.pc as usize]);
+                match host.constants().load(id) {
+                    Some(Ok(value)) => {
+                        state.write_value(dst, value);
+                        state.pc = exit.pc + 1;
+                        return None;
+                    }
+                    Some(Err(mut panic)) => {
+                        (panic.unwind_module, panic.unwind_span) = site;
+                        return Some(NativeChunk::Raised(panic));
+                    }
+                    None => (dst, host.program().consts[id.0 as usize], Some(id)),
                 }
-                let call = NativeExit {
-                    target: body.0,
-                    dst: exit.dst,
-                    pc: exit.pc,
-                    ..NativeExit::default()
-                };
-                state.enter_call(&call, callee.registers, Some(id), Vec::new());
-                state.ownership = Some(CallOwnership::Synthetic);
             }
+            _ => unreachable!("a synthetic call evaluates a default or a constant"),
+        };
+        let Ok(callee) = self.compiled(target) else {
+            return Some(NativeChunk::VmFallback);
+        };
+        if callee.facts.entries.first() != Some(&true) {
+            return Some(NativeChunk::VmFallback);
         }
+        let call = NativeExit {
+            target: target.0,
+            dst,
+            pc: exit.pc,
+            ..NativeExit::default()
+        };
+        state.enter_call(&call, callee.registers, cache, Vec::new());
+        state.ownership = Some(CallOwnership::Synthetic);
         None
     }
 

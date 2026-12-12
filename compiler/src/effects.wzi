@@ -82,6 +82,7 @@ pub fn check(
         let forest = forest_of(found)
         clauses(p, forest, analysis, &diagnostics)
         ceilings(p, forest, analysis, &diagnostics)
+        stored_values(p, forest, analysis, &diagnostics)
         polymorphic_values(p, analysis, &diagnostics)
     }
     Checked(analysis, diagnostics)
@@ -348,7 +349,7 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
 /// are read before it, repeated while a slot read in a pass grows later in it.
-fn walk(r: Reading) -> Summary {
+fn walk(r: Reading) -> Walk {
     let block = r.site.block
     let low = block.index - r.site.s.tree.size[block.index] + 1
     var w = Walk(
@@ -376,7 +377,7 @@ fn walk(r: Reading) -> Summary {
             visit(r, &w, NodeId(index))
         }
     }
-    w.frames[-1] ?? nothing()
+    w
 }
 
 fn visit(r: Reading, w: inout Walk, node: NodeId) {
@@ -405,12 +406,14 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     }
     w.values[row] = found
     if let Some(value) = found {
-        for into in body.row_flows[node.index] ?? [] {
-            let before = w.rows[into] ?? nothing()
-            let after = join(before, value)
-            if before != after {
-                w.rows[into] = after
-                w.again = true
+        for destination in body.row_flows[node.index] ?? [] {
+            if let Open(into) = destination {
+                let before = w.rows[into] ?? nothing()
+                let after = join(before, value)
+                if before != after {
+                    w.rows[into] = after
+                    w.again = true
+                }
             }
         }
     }
@@ -427,7 +430,7 @@ fn value_of(r: Reading, w: inout Walk, node: NodeId, frame: Int) -> Summary? {
     }
     let parts = view.children(s, node)
     match view.kind(s, node) {
-        ParenExpr | ExprStmt | MatchArm => valued(r, w, parts.last())
+        ParenExpr | ExprStmt | MatchArm | ScopeExpr => valued(r, w, parts.last())
         Block => match parts.last() {
             Some(last) if view.kind(s, last) == ExprStmt => valued(r, w, Some(last))
             _ => None
@@ -441,6 +444,8 @@ fn value_of(r: Reading, w: inout Walk, node: NodeId, frame: Int) -> Summary? {
         }
         MatchExpr =>
             joined(r, w, parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
+        HoleExpr if structural(r.p.found, body.types[row], w.rows).is_some() =>
+            Some(unknown("a `???` hole"))
         _ => structural(r.p.found, body.types[row], w.rows)
     }
 }
@@ -727,7 +732,8 @@ fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Su
     }
     let at = p.functions[function] ?? return unknown("effects through an untyped body")
     let forwarded = forwarded_params(p.found, declared.signature)
-    var found = walk(Reading(p, site: site_of(p, at, block, forwarded), summaries))
+    let read = walk(Reading(p, site: site_of(p, at, block, forwarded), summaries))
+    var found = read.frames[-1] ?? nothing()
     if declared.public {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
@@ -746,7 +752,8 @@ fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
     let at = p.tests[index] ?? return unknown("effects through an untyped body")
     let s = p.units[declared.module - p.found.hosts].syntax
     let block = view.child(s, declared.node, Block) ?? return nothing()
-    walk(Reading(p, site: site_of(p, at, block, []), summaries))
+    let read = walk(Reading(p, site: site_of(p, at, block, []), summaries))
+    read.frames[-1] ?? nothing()
 }
 
 /// The functions each function's body names or calls, and those whose defaults a call of it
@@ -1380,6 +1387,139 @@ fn ceilings(
             emit(&diagnostics, p.found, declared.module, diagnostic)
         }
     }
+}
+
+/// Check settled callable values against the rows of the places they flow into.
+fn stored_values(
+    p: Program,
+    forest: Forest,
+    analysis: Analysis,
+    diagnostics: inout List<List<Diagnostic>>,
+) {
+    for index in 0..p.bodies.len() {
+        let body = p.bodies[index]
+        if p.untyped[body.module].is_some() {
+            continue
+        }
+        var flows = List<(Int, List<Int>)>()
+        for (source, rows) in body.row_flows {
+            for row in rows {
+                if let Uses(ceiling) = row {
+                    flows.push((source, ceiling))
+                }
+            }
+        }
+        if flows.len() == 0 {
+            continue
+        }
+        let forwarded = match body.owner {
+            OfFunction(index) => forwarded_params(p.found, p.found.fns[index].signature)
+            _ => []
+        }
+        let site = site_of(p, index, body.root, forwarded)
+        let reading = Reading(p, site, summaries: analysis.functions)
+        let found = walk(reading)
+        var reported = Set<Int>()
+        for (source, ceiling) in flows {
+            for value in value_branches(site.s, NodeId(index: source)) {
+                if reported.contains(value.index) {
+                    continue
+                }
+                let issue = beyond_row(reading, found, forest, value, ceiling) ?? continue
+                emit(&diagnostics, p.found, body.module, issue)
+                reported.add(value.index)
+            }
+        }
+    }
+}
+
+fn beyond_row(
+    r: Reading,
+    w: Walk,
+    forest: Forest,
+    value: NodeId,
+    ceiling: List<Int>,
+) -> Diagnostic? {
+    let summary = valued(r, w, Some(value)) ?? return None
+    let found = r.p.found
+    let body = r.site.body
+    let s = r.site.s
+    let start = view.start(s, value)
+    let end = view.end(s, value)
+    if summary.pending.is_some() {
+        let source = match view.kind(s, value) {
+            HoleExpr => "a `???` hole"
+            ClosureExpr =>
+                "a closure whose body reaches a `???` hole or a call nothing resolves"
+            CallExpr => "a call nothing resolves"
+            _ => "a value whose authority nothing resolves"
+        }
+        let required = if ceiling.len() == 0 {
+            "an authority-free function"
+        } else {
+            "a function that uses at most {render(found, forest, ceiling)}"
+        }
+        let message =
+            "this function value's authority is not known, because it comes from {source}, so it cannot flow where {required} is required"
+        return Some(report.error("unknown-authority", start, end, message))
+    }
+    if summary.forwarded.len() > 0 || summary.cleanup.len() > 0 {
+        let used = render(found, forest, summary.ground)
+        let message = if used == "" {
+            "this function value forwards a parameter's effects, so it cannot be stored or returned: a bare `fn` parameter is capture-polymorphic, so write the authority it may have into the parameter's type, as `fn() uses io`"
+        } else {
+            "this function value uses {used}, so it cannot be stored or returned as an authority-free function: write `uses {used}` into the function type"
+        }
+        return Some(report.error("escaping-effectful-fn", start, end, message))
+    }
+    let ground = match body.names[value.index - body.first] {
+        Some(FunctionRef(index)) if found.fns[index].public =>
+            union(summary.ground, set_of(found.fns[index].signature.effects))
+        _ => summary.ground
+    }
+    let beyond = outside(forest, ceiling, ground)
+    if beyond.len() == 0 {
+        return None
+    }
+    let extra = render(found, forest, beyond)
+    let message = if ceiling.len() == 0 {
+        "this function value uses {extra}, but the function type it flows into is authority-free: write `uses {extra}` into that type"
+    } else {
+        let kept = render(found, forest, ceiling)
+        "this function value uses {extra}, but the function type it flows into allows only {kept}: widen that type's row to include {extra}"
+    }
+    Some(report.error("escaping-effectful-fn", start, end, message))
+}
+
+fn value_branches(s: Syntax, source: NodeId) -> List<NodeId> {
+    var values = List<NodeId>()
+    var pending = [source]
+    while let Some(node) = pending.pop() {
+        let parts = view.children(s, node)
+        match view.kind(s, node) {
+            Block | ExprStmt | MatchArm | ParenExpr | ScopeExpr => {
+                if let Some(last) = parts.last() {
+                    pending.push(last)
+                }
+            }
+            IfExpr => {
+                var at = parts.len()
+                while at > 1 {
+                    at -= 1
+                    pending.push(parts[at])
+                }
+            }
+            MatchExpr => {
+                for part in parts.reversed() {
+                    if view.kind(s, part) == MatchArm {
+                        pending.push(part)
+                    }
+                }
+            }
+            _ => values.push(node)
+        }
+    }
+    values
 }
 
 /// A function whose summary forwards a parameter's authority is no value: naming one anywhere

@@ -265,6 +265,7 @@ fn resource_op_is_native(
                     || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
         }
         Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
+        | Op::Decompose(..)
         | Op::IsVariant(..)
         | Op::Cleanup(..)
         | Op::Return(..) => true,
@@ -320,7 +321,11 @@ pub(super) fn op_is_native(
         return true;
     }
     match op {
-        Op::Number(..) | Op::Numeric(..) | Op::NumericUnary(..) | Op::None(..) => true,
+        Op::Number(..)
+        | Op::Numeric(..)
+        | Op::NumericUnary(..)
+        | Op::None(..)
+        | Op::Decompose(..) => true,
         Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
             local(dst) && local(src)
         }
@@ -335,6 +340,7 @@ pub(super) fn op_is_native(
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
+        | Op::CallDefault(dst, _)
         | Op::ConstRef(dst, _)
         | Op::Str(dst, _)
         | Op::FnRef(dst, _)
@@ -462,6 +468,7 @@ pub(super) fn scalar_closure_plan(
 fn accesses_capture(op: Op, program: &Program) -> bool {
     match op {
         Op::Load(_, operand!(Root::Capture(_), _, _))
+        | Op::Decompose(_, operand!(Root::Capture(_), _, _), _)
         | Op::CheckPlace(Root::Capture(_), _)
         | Op::Store(
             wizir::code::Place {
@@ -494,7 +501,7 @@ fn closure_is_native(op: Op, body: &Body, program: &Program) -> bool {
         return false;
     };
     !body.cells.contains(&dst)
-        && !program.body(target).has_linear()
+        && program.body(target).captures.iter().all(|capture| !capture.ownership.is_linear())
         && program.captures[captures as usize].iter().all(|source| match *source {
             CaptureSrc::Shared(root)
             | CaptureSrc::Boxed(root)

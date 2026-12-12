@@ -45,9 +45,9 @@ pub enum Form {
 
 pub enum Wrapper {
     Instantiate(Int, String)
-    ComponentFunction(Int, Int)
+    ComponentFunction(Int, Int, Bool)
     ComponentClose(Int, String)
-    NativeFunction(Int, Int)
+    NativeFunction(Int, Int, Bool)
     NativeClose(Int, Int, String)
 }
 
@@ -373,10 +373,9 @@ fn component_wrappers(
                 if params.all(
                     fn(param) { scalar(s, foreign.param_type(s, param), types) },
                 )
-                    && result.is_some()
-                    && scalar(s, result, types) {
+                    && (unit_result(s, result) || scalar(s, result, types)) {
                     out.items[out.items.len() - 1].wrapper = Some(
-                        ComponentFunction(item, index),
+                        ComponentFunction(item, index, unit_result(s, result)),
                     )
                 }
             }
@@ -481,6 +480,14 @@ fn crosses(
     }
 }
 
+fn unit_result(s: Syntax, ty: NodeId?) -> Bool {
+    match ty {
+        None => true
+        Some(node) =>
+            view.kind(s, node) == TupleType && foreign.type_children(s, node).len() == 0
+    }
+}
+
 fn scalar(s: Syntax, ty: NodeId?, types: BuiltinTypes) -> Bool {
     foreign.is_native_scalar(types, bare_name(s, ty) ?? "")
 }
@@ -550,9 +557,10 @@ fn binding_wrappers(
                         && !foreign.is_inout(s, param)
                 },
             )
-            && result.is_some()
-            && scalar(s, result, types) {
-            out.items[out.items.len() - 1].wrapper = Some(NativeFunction(item, index))
+            && (result.is_none() || scalar(s, result, types)) {
+            out.items[out.items.len() - 1].wrapper = Some(
+                NativeFunction(item, index, result.is_none()),
+            )
         }
     }
 }
