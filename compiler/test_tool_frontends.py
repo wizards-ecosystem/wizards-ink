@@ -175,9 +175,6 @@ def main():
         for relative in ("wizc/src/prelude.wzi", "wizir/src/language.toml", "wizir/src/instructions.toml"):
             shutil.copy(REPOSITORY / "crates" / relative, library / "std")
         (library / "toolchain.toml").write_text(toolchain_file(Path(shutil.which(reference) or reference)))
-        files = Path(shutil.which(reference) or reference).with_name("wizfiles" + Path(reference).suffix)
-        (toolchain / "bin").mkdir()
-        shutil.copy(files, toolchain / "bin")
         for case in cases:
             if case.get("compiled") and compiled is None:
                 continue

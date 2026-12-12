@@ -20,7 +20,7 @@ import tool_transition
 import tool_json
 
 pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
-    uses env, fs.read, io, proc, process
+    uses env, fs, io, proc
 {
     match run(caps, named, command, words) {
         Ok(true) => {}
@@ -50,7 +50,7 @@ fn run(
     command: String,
     args: List<String>,
 ) -> Result<Bool, String>
-    uses env, fs.read, io, process
+    uses env, fs, io
 {
     if command == "new" {
         return tool_scaffold.run(caps, try toolchain.locate(caps, named), args)

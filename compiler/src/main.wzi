@@ -14,7 +14,7 @@ fn arguments() -> List<String> uses env {
     if all.len() == 0 { [] } else { all[1..all.len()] }
 }
 
-fn main(caps: Caps) uses env, fs.read, io, proc, process {
+fn main(caps: Caps) uses env, fs, io, proc {
     let all = arguments()
     let (named, args) = match (all.get(0), all.get(1)) {
         (Some("--toolchain"), Some(root)) => (Some(root), all[2..all.len()])
@@ -49,7 +49,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc, process {
         }
         "internal" => internal.run(caps, named, words)
         "check" => tool_check.run(caps, named, words)
-        "fmt" => tool_format.run(caps, named, words)
+        "fmt" => tool_format.run(caps, words)
         "levels" => tool_levels.run(caps, named, words)
         "query" |
             "new" |

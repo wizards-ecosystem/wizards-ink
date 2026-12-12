@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::io;
 
 use super::files::{
-    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode,
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode, Removal,
     bound_remainder, parts,
 };
 use super::{READ_CHUNK, SimulationDriver, gone};
@@ -242,7 +242,30 @@ impl SimulationDriver {
                 };
                 self.describe(target)
             }
-            FsRequest::Mkdir { dir, path } => {
+            FsRequest::Mkdir {
+                dir,
+                path,
+                all: false,
+            } => {
+                let target = self.entry(*dir, path)?;
+                if self.files.contains_key(&target)
+                    || self.is_directory(&target)
+                    || self.links.contains_key(&target)
+                    || self.others.contains(&target)
+                {
+                    return Err(failure(io::ErrorKind::AlreadyExists, target));
+                }
+                if !self.is_directory(parent(&target)) {
+                    return Err(self.not_a_directory(parent(&target)));
+                }
+                self.directories.insert(target);
+                Ok(FsReply::Done)
+            }
+            FsRequest::Mkdir {
+                dir,
+                path,
+                all: true,
+            } => {
                 let target = self.beneath(*dir, path)?;
                 if self.files.contains_key(&target) {
                     return Err(failure(io::ErrorKind::AlreadyExists, target));
@@ -261,12 +284,31 @@ impl SimulationDriver {
                 }
                 Ok(FsReply::Done)
             }
-            FsRequest::Remove { dir, path, all } => {
+            FsRequest::Remove { dir, path, what } => {
                 let target = self.beneath(*dir, path)?;
                 if self.links.remove(&target).is_some() || self.others.remove(&target) {
                     return Ok(FsReply::Done);
                 }
-                if *all {
+                if *what == Removal::Dir {
+                    if self.files.contains_key(&target) {
+                        return Err(failure(io::ErrorKind::NotADirectory, target));
+                    }
+                    let inside = format!("{target}/");
+                    let occupied = self.list_directory(&target)?.len()
+                        + self
+                            .links
+                            .keys()
+                            .chain(&self.others)
+                            .filter(|entry| entry.starts_with(&inside))
+                            .count();
+                    if target == "/" || occupied > 0 {
+                        return Err(failure(io::ErrorKind::DirectoryNotEmpty, target));
+                    }
+                    self.directories.remove(&target);
+                    self.handles.nodes.remove(&target);
+                    return Ok(FsReply::Done);
+                }
+                if *what == Removal::Tree {
                     if self.files.contains_key(&target) {
                         return Err(failure(io::ErrorKind::NotADirectory, target));
                     }
@@ -287,6 +329,15 @@ impl SimulationDriver {
                 if self.files.remove(&target).is_none() {
                     return Err(failure(io::ErrorKind::NotFound, target));
                 }
+                self.handles.nodes.remove(&target);
+                Ok(FsReply::Done)
+            }
+            FsRequest::Replace { dir, path, bytes } => {
+                let target = self.entry(*dir, path)?;
+                if self.links.contains_key(&target) || self.others.contains(&target) {
+                    return Err(failure(io::ErrorKind::InvalidInput, target));
+                }
+                self.store(target.clone(), bytes)?;
                 self.handles.nodes.remove(&target);
                 Ok(FsReply::Done)
             }

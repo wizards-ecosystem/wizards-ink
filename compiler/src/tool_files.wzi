@@ -1,76 +1,259 @@
-import std.json
-import std.process
+import std.fs
+import manifest
+import manifest.LoadError
 import tool_paths
-import toolchain
 
-pub fn transact(
-    caps: Caps,
-    tree: toolchain.Tree,
-    request: json.Value,
-) -> Result<(), String>
-    uses env, process
-{
-    let suffix = if tree.running.target == Some("windows") { ".exe" } else { "" }
-    let named = tool_paths.join(tree.root, "bin/wizfiles{suffix}")
-    let host = if absolute_host(named) { named } else { tool_paths.absolute(named) }
-    let command = process.Command(
-        exe: host,
-        argv: [host],
-        cwd: ".",
-        env: [],
-        stdin: process.Stdio.Piped,
-        stdout: process.Stdio.Null,
-        stderr: process.Stdio.Inherit,
-    )
-    let bytes = json.write(request).encode_utf8()
-    var child = match process.spawn(process.runner(caps), command) {
-        Ok(child) => child
-        Err(error) => return Err("cannot start file transaction host: {error}")
-    }
-    let written = match process.take_stdin(&child) {
-        Some(pipe) => write_all(pipe, bytes)
-        None => Err("the file transaction host has no input pipe")
-    }
-    let finished = process.wait(child)
-    try written
-    match finished {
-        Ok(process.Status.Exited(0)) => Ok(())
-        Ok(process.Status.Exited(code)) =>
-            Err("file transaction host exited with status {code}")
-        Ok(process.Status.Signaled(signal)) =>
-            Err("file transaction host was terminated by signal {signal}")
-        Err(error) => Err("cannot wait for the file transaction host: {error}")
-    }
+/// A source rewritten in place: what it held when it was read and what replaces it.
+pub struct Edit {
+    path: String
+    original: String
+    source: String
 }
 
-fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses process {
-    var stream = stream
-    var at = 0
-    while at < bytes.len() {
-        let stop = min(bytes.len(), at + 65536)
-        let count = match process.write(&stream, bytes[at..stop]) {
-            Ok(count) => count
-            Err(error) => return Err("cannot write to the file transaction host: {error}")
+/// Why an edit's file cannot be replaced: refused with a code, or a failed file operation.
+enum Unclaimed {
+    Refused(String, String)
+    Failed(String)
+}
+
+/// An entry a scaffold made: a file with its bytes, or a directory when `contents` is None.
+struct Claim {
+    path: String
+    identity: String
+    contents: Bytes?
+}
+
+/// Replaces every edited file or none: each is checked against what was read, replaced in
+/// one step, and on any failure the files already replaced get their originals back.
+pub fn commit(caps: Caps, edits: List<Edit>) -> Result<(), LoadError> uses fs {
+    var places = List<(fs.Dir, String)>()
+    for index in 0..edits.len() {
+        let path = edits[index].path
+        let earlier = edits[0..index]
+        if earlier.any(fn(edit) { tool_paths.lexical(edit.path) == tool_paths.lexical(path) }) {
+            let why = "more than one edit names this destination; no files were changed"
+            return Err(commit_failure(path, why))
         }
-        if count <= 0 || count > stop - at {
-            return Err("the file transaction host did not accept its input")
+        let (parent, name) = tool_paths.split(path)
+        let dir = match fs.read_write(caps, parent) {
+            Ok(dir) => dir
+            Err(error) =>
+                return Err(commit_failure(path, "{manifest.reason(error)}; no files were changed"))
         }
-        at += count
+        if let Err(why) = claimed(dir, name, edits[index]) {
+            return Err(unclaimed(edits[index].path, why, []))
+        }
+        places.push((dir, name))
     }
-    stream.close()
+    var done = List<Int>()
+    for index in 0..edits.len() {
+        let (dir, name) = places[index]
+        let edit = edits[index]
+        let installed = match claimed(dir, name, edit) {
+            Ok(()) => reasoned(fs.replace(dir, name, edit.source.encode_utf8()))
+            Err(why) => return Err(unclaimed(edit.path, why, restore(places, edits, done)))
+        }
+        if let Err(reason) = installed {
+            let rollback = restore(places, edits, done)
+            return Err(unclaimed(edit.path, Unclaimed.Failed(reason), rollback))
+        }
+        done.push(index)
+    }
     Ok(())
 }
 
-fn absolute_host(path: String) -> Bool {
-    let bytes = path.encode_utf8()
-    for byte in bytes {
-        if byte == 0 {
-            return false
+/// Whether the file still is a regular file holding what the edit read.
+fn claimed(dir: fs.Dir, name: String, edit: Edit) -> Result<(), Unclaimed> uses fs.read {
+    let found = match fs.lstat(dir, name) {
+        Ok(found) => found
+        Err(error) => return Err(Unclaimed.Failed(manifest.reason(error)))
+    }
+    if found.kind == fs.Kind.Link {
+        return Err(Unclaimed.Refused("source-symlink", "is a symbolic link"))
+    }
+    if found.kind != fs.Kind.File {
+        return Err(Unclaimed.Refused("source-not-regular", "is not a regular file"))
+    }
+    match fs.read_bytes(dir, name) {
+        Ok(bytes) if bytes == edit.original.encode_utf8() => Ok(())
+        Ok(_) =>
+            Err(Unclaimed.Refused("stale-source", "changed while edits were being prepared"))
+        Err(error) => Err(Unclaimed.Failed(manifest.reason(error)))
+    }
+}
+
+fn unclaimed(path: String, why: Unclaimed, rollback: List<String>) -> LoadError {
+    let restored = if rollback.len() == 0 {
+        "original files were restored"
+    } else {
+        "rollback also failed: {rollback.join("; ")}"
+    }
+    match why {
+        Unclaimed.Refused(code, reason) =>
+            LoadError(
+                code,
+                path,
+                message: "{path} {reason}; {restored}; no edits were committed",
+            )
+        Unclaimed.Failed(reason) => commit_failure(path, "{reason}; {restored}")
+    }
+}
+
+fn commit_failure(path: String, why: String) -> LoadError {
+    LoadError(code: "cannot-commit-edits", path, message: "cannot commit edits at {path}: {why}")
+}
+
+/// Puts back the original of every file in `done`, newest first, unless it no longer holds the
+/// bytes this commit wrote; answers what could not be restored.
+fn restore(places: List<(fs.Dir, String)>, edits: List<Edit>, done: List<Int>) -> List<String>
+    uses fs
+{
+    var failures = List<String>()
+    for index in done.reversed() {
+        let (dir, name) = places[index]
+        let edit = edits[index]
+        let restored = match fs.read_bytes(dir, name) {
+            Ok(bytes) if bytes == edit.source.encode_utf8() =>
+                reasoned(fs.replace(dir, name, edit.original.encode_utf8()))
+            Ok(_) => Err("installed file {edit.path} does not hold the bytes written")
+            Err(error) => Err(manifest.reason(error))
+        }
+        if let Err(reason) = restored {
+            failures.push("restore {edit.path}: {reason}")
         }
     }
-    if path.starts_with("/") {
-        return !path.starts_with("//")
+    failures
+}
+
+/// Makes the directory `root` holding exactly `files`, each a path below it and its text, or
+/// leaves nothing behind.
+pub fn scaffold(caps: Caps, root: String, files: List<(String, String)>) -> Result<(), String>
+    uses fs
+{
+    let here = match fs.read_write(caps, ".") {
+        Ok(here) => here
+        Err(error) => return Err(scaffold_failure(root, manifest.reason(error), []))
     }
-    bytes.len() >= 3 && tool_paths.alpha(bytes[0]) && bytes[1] == 58
-        && (bytes[2] == 47 || bytes[2] == 92)
+    if fs.lstat(here, root).is_ok() {
+        return Err("`{root}` already exists")
+    }
+    if let Err(error) = fs.mkdir(here, root) {
+        return Err(scaffold_failure(root, manifest.reason(error), []))
+    }
+    var claims = List<Claim>()
+    if let Err(reason) = populate(here, &claims, root, files) {
+        return Err(scaffold_failure(root, reason, abandon(here, claims)))
+    }
+    Ok(())
+}
+
+fn populate(
+    here: fs.Dir,
+    claims: inout List<Claim>,
+    root: String,
+    files: List<(String, String)>,
+) -> Result<(), String>
+    uses fs
+{
+    try claim(here, &claims, root, None)
+    for (path, text) in files {
+        let parts = path.split("/")
+        var at = root
+        for part in parts[0..parts.len() - 1] {
+            at = "{at}/{part}"
+            if !claims.any(fn(made) { made.path == at }) {
+                try reasoned(fs.mkdir(here, at))
+                try claim(here, &claims, at, None)
+            }
+        }
+        let target = "{at}/{parts.last() ?? ""}"
+        if fs.lstat(here, target).is_ok() {
+            return Err("{target} already exists")
+        }
+        let bytes = text.encode_utf8()
+        try reasoned(fs.replace(here, target, bytes))
+        try claim(here, &claims, target, Some(bytes))
+    }
+    for made in claims {
+        try held(here, made)
+    }
+    Ok(())
+}
+
+fn claim(here: fs.Dir, claims: inout List<Claim>, path: String, contents: Bytes?)
+    -> Result<(), String>
+    uses fs.read
+{
+    let found = try reasoned(fs.lstat(here, path))
+    claims.push(Claim(path, identity: found.identity, contents))
+    Ok(())
+}
+
+/// Whether `made` is still the entry this scaffold made, holding what it wrote.
+fn held(here: fs.Dir, made: Claim) -> Result<(), String> uses fs.read {
+    let found = try reasoned(fs.lstat(here, made.path))
+    if found.kind != kind(made) {
+        return Err("{made.path} changed kind while it was being scaffolded")
+    }
+    if found.identity != made.identity {
+        return Err("{made.path} changed identity while it was being scaffolded")
+    }
+    if let Some(bytes) = made.contents {
+        if try reasoned(fs.read_bytes(here, made.path)) != bytes {
+            return Err("{made.path} changed contents while it was being scaffolded")
+        }
+    }
+    Ok(())
+}
+
+/// Removes what the scaffold made, newest first, and answers what it had to keep.
+fn abandon(here: fs.Dir, claims: List<Claim>) -> List<String> uses fs {
+    var kept = List<String>()
+    for made in claims.reversed() {
+        let found = match fs.lstat(here, made.path) {
+            Ok(found) => found
+            Err(fs.Error.NotFound(_)) => continue
+            Err(error) => {
+                kept.push("{made.path}: {manifest.reason(error)}")
+                continue
+            }
+        }
+        if found.kind != kind(made) {
+            kept.push("{made.path} changed kind")
+            continue
+        }
+        if found.identity != made.identity {
+            kept.push("{made.path} changed identity")
+            continue
+        }
+        let removed = if made.contents.is_none() {
+            fs.remove_dir(here, made.path)
+        } else {
+            fs.remove_file(here, made.path)
+        }
+        if let Err(error) = removed {
+            kept.push("{made.path}: {manifest.reason(error)}")
+        }
+    }
+    kept
+}
+
+fn kind(made: Claim) -> fs.Kind {
+    if made.contents.is_none() { fs.Kind.Dir } else { fs.Kind.File }
+}
+
+fn scaffold_failure(root: String, reason: String, kept: List<String>) -> String {
+    let cleanup = if kept.len() == 0 {
+        "the incomplete scaffold was removed"
+    } else {
+        "cleanup retained unverified or nonempty paths: {kept.join("; ")}"
+    }
+    "could not scaffold {root}: {reason}; {cleanup}"
+}
+
+fn reasoned<T>(result: Result<T, fs.Error>) -> Result<T, String> {
+    match result {
+        Ok(value) => Ok(value)
+        Err(error) => Err(manifest.reason(error))
+    }
 }

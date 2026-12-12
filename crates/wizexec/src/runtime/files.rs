@@ -26,6 +26,27 @@ pub enum OpenMode {
     CreateNew,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub enum Removal {
+    File,
+    /// An empty directory.
+    Dir,
+    /// A directory and everything below it.
+    Tree,
+}
+
+impl Removal {
+    fn name(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Dir => "dir",
+            Self::Tree => "all",
+        }
+    }
+}
+
 impl OpenMode {
     fn name(self) -> &'static str {
         match self {
@@ -180,14 +201,22 @@ pub enum FsRequest {
         path: HostPath,
         follow: bool,
     },
+    /// With `all` false, exactly one directory, refused when the name is taken.
     Mkdir {
         dir: Handle,
         path: HostPath,
+        all: bool,
     },
     Remove {
         dir: Handle,
         path: HostPath,
-        all: bool,
+        what: Removal,
+    },
+    /// A reader sees the old file or the new one, never a part of either.
+    Replace {
+        dir: Handle,
+        path: HostPath,
+        bytes: Vec<u8>,
     },
     Rename {
         dir: Handle,
@@ -231,12 +260,14 @@ impl FsRequest {
                 "fs.{}:#{dir}:{path:?}",
                 if *follow { "stat" } else { "lstat" }
             ),
-            Self::Mkdir { dir, path } => format!("fs.mkdir:#{dir}:{path:?}"),
-            Self::Remove { dir, path, all } => {
-                format!(
-                    "fs.remove:#{dir}:{path:?}:{}",
-                    if *all { "all" } else { "file" }
-                )
+            Self::Mkdir { dir, path, all } => {
+                format!("fs.mkdir:#{dir}:{path:?}{}", if *all { "" } else { ":one" })
+            }
+            Self::Remove { dir, path, what } => {
+                format!("fs.remove:#{dir}:{path:?}:{}", what.name())
+            }
+            Self::Replace { dir, path, bytes } => {
+                format!("fs.replace:#{dir}:{path:?}:{} bytes", bytes.len())
             }
             Self::Rename { dir, from, to } => format!("fs.rename:#{dir}:{from:?}:{to:?}"),
             Self::Lock { file } => format!("fs.lock:#{file}"),

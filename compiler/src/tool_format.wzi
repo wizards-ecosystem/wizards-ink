@@ -7,20 +7,13 @@ import format_check
 import loader
 import manifest
 import tool_files
+import tool_files.Edit as Change
 import tool_json
 import tool_paths
-import toolchain
-
-/// A source `wzi fmt` reformats: the path it is shown by, its text and its canonical text.
-struct Change {
-    path: String
-    original: String
-    source: String
-}
 
 /// `wzi fmt [PATHS...] [--check] [--json]`, answered as stage 0 answers it.
-pub fn run(caps: Caps, named: String?, words: List<String>)
-    uses env, fs.read, io, proc, process
+pub fn run(caps: Caps, words: List<String>)
+    uses env, fs, io, proc
 {
     var paths = List<String>()
     var check = false
@@ -130,28 +123,9 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
             out.push("formatted {changes.len()} of {checked} file{plural(checked)}\n")
         }
     }
-    if !check && !failed && changes.len() > 0 {
-        let tree = match toolchain.locate(caps, named) {
-            Ok(tree) => tree
-            Err(why) => {
-                fail(
-                    machine,
-                    manifest.LoadError(code: "invalid-toolchain", path: "", message: why),
-                )
-                exit(1)
-            }
-        }
-        let request = tool_json.object(
-            [
-                tool_json.member("version", tool_json.number(1)),
-                tool_json.member("changes", json.Value.Array(changes.map(replacement))),
-            ],
-        )
-        if let Err(why) = tool_files.transact(caps, tree, request) {
-            fail(
-                machine,
-                manifest.LoadError(code: "commit-failed", path: "", message: why),
-            )
+    if !check && !failed {
+        if let Err(failure) = tool_files.commit(caps, changes) {
+            fail(machine, failure)
             exit(1)
         }
     }
@@ -160,16 +134,6 @@ pub fn run(caps: Caps, named: String?, words: List<String>)
     if failed || (check && changes.len() > 0) {
         exit(1)
     }
-}
-
-fn replacement(change: Change) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("path", json.Value.Text(change.path)),
-            tool_json.member("original", json.Value.Text(change.original)),
-            tool_json.member("source", json.Value.Text(change.source)),
-        ],
-    )
 }
 
 /// The diagnostic as a problem of the report: its fields without the line and column pairs.

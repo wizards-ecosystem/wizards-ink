@@ -651,14 +651,24 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
             path: host_path(path)?,
             follow: *follow,
         },
-        FsRequest::Mkdir { dir, path } => FsRequest::Mkdir {
-            dir: *dir,
-            path: host_path(path)?,
-        },
-        FsRequest::Remove { dir, path, all } => FsRequest::Remove {
+        FsRequest::Mkdir { dir, path, all } => FsRequest::Mkdir {
             dir: *dir,
             path: host_path(path)?,
             all: *all,
+        },
+        FsRequest::Remove { dir, path, what } => FsRequest::Remove {
+            dir: *dir,
+            path: host_path(path)?,
+            what: *what,
+        },
+        FsRequest::Replace {
+            dir,
+            path,
+            bytes: data,
+        } => FsRequest::Replace {
+            dir: *dir,
+            path: host_path(path)?,
+            bytes: bytes(data)?,
         },
         FsRequest::Rename { dir, from, to } => FsRequest::Rename {
             dir: *dir,

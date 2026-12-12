@@ -6,7 +6,9 @@ use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 
 use super::bound_remainder;
-use super::{FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode};
+use super::{
+    FsFailure, FsOutcome, FsReply, FsRequest, Handle, HostPath, Kind, Metadata, OpenMode, Removal,
+};
 use crate::runtime::{READ_CHUNK, gone};
 
 #[cfg(windows)]
@@ -145,18 +147,29 @@ impl HostFiles {
                 let identity = identity(dir, path, &found, *follow)?;
                 Ok(FsReply::Metadata(measure(&found, identity)))
             }
-            FsRequest::Mkdir { dir, path } => {
-                self.dir(*dir)?.create_dir_all(path.to_path()?)?;
-                Ok(FsReply::Done)
-            }
-            FsRequest::Remove { dir, path, all } => {
+            FsRequest::Mkdir { dir, path, all } => {
                 let dir = self.dir(*dir)?;
                 let path = path.to_path()?;
                 if *all {
-                    dir.remove_dir_all(path)?;
+                    dir.create_dir_all(path)?;
                 } else {
-                    dir.remove_file(path)?;
+                    dir.create_dir(path)?;
+                    sync_parent(dir, path)?;
                 }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Remove { dir, path, what } => {
+                let dir = self.dir(*dir)?;
+                let path = path.to_path()?;
+                match what {
+                    Removal::File => dir.remove_file(path)?,
+                    Removal::Dir => dir.remove_dir(path)?,
+                    Removal::Tree => dir.remove_dir_all(path)?,
+                }
+                Ok(FsReply::Done)
+            }
+            FsRequest::Replace { dir, path, bytes } => {
+                replace(self.dir(*dir)?, path.to_path()?, bytes)?;
                 Ok(FsReply::Done)
             }
             FsRequest::Rename { dir, from, to } => {
@@ -229,6 +242,87 @@ impl HostFiles {
             "{path:?} is outside every granted directory"
         )))
     }
+}
+
+/// The bytes are written and synced under a fresh sibling name, which then takes the target's
+/// name in one rename; an existing file's permissions carry over, and a read-only one is refused.
+fn replace(dir: &Dir, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static STAGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let Some(name) = path.file_name() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{} names no file", path.display()),
+        ));
+    };
+    let permissions = match dir.symlink_metadata(path) {
+        Ok(found) if found.is_file() && found.permissions().readonly() => {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{} is read-only", path.display()),
+            ));
+        }
+        Ok(found) if found.is_file() => Some(found.permissions()),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a regular file", path.display()),
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    let (staged, mut file) = loop {
+        let count = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let staged = path.with_file_name(format!(
+            ".{}.wzi-{}-{count}",
+            name.to_string_lossy(),
+            std::process::id()
+        ));
+        match dir.open_with(&staged, &options) {
+            Ok(file) => break (staged, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    };
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| match permissions {
+            Some(permissions) => file.set_permissions(permissions),
+            None => Ok(()),
+        })
+        .and_then(|()| file.sync_all());
+    drop(file);
+    match written.and_then(|()| dir.rename(&staged, dir, path)) {
+        Ok(()) => sync_parent(dir, path),
+        Err(error) => match dir.remove_file(&staged) {
+            Ok(()) => Err(error),
+            Err(cleanup) => Err(io::Error::new(
+                error.kind(),
+                format!("{error}; {} remains: {cleanup}", staged.display()),
+            )),
+        },
+    }
+}
+
+/// Makes a new or renamed entry survive a crash; only Unix can sync a directory.
+#[cfg(unix)]
+fn sync_parent(dir: &Dir, path: &Path) -> io::Result<()> {
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => dir.open_dir(parent)?,
+        _ => dir.try_clone()?,
+    };
+    parent.into_std_file().sync_all()
+}
+
+#[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature the Unix half shares"
+)]
+fn sync_parent(_dir: &Dir, _path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]

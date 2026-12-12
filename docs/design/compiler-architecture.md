@@ -1333,14 +1333,12 @@ stdin, and `project`, `project-signatures`, `project-bodies`, `project-check` an
 ./B --toolchain toolchain internal project-image compiler > rebuilt.wzm
 ```
 
-The `new NAME` command checks the package name against the toolchain's levels, writes the
-manifest and sources and creates the project only at an unused path, through the tree's
-`bin/wizfiles`. The compiler sends the complete transaction on the child's standard input.
-
-Both CLIs share the [file transaction](../../crates/wzi/src/transaction.rs).
-It holds file identities across publication, checks the original contents and
-keeps backups until the batch succeeds. During rollback it preserves a concurrent
-editor's replacement and reports any files it could not safely restore.
+The `new NAME` command checks the package name against the toolchain's levels and creates
+the project only at an unused path, removing what it made if any step fails. `fmt` replaces
+each file with `std.fs`'s `replace`, which writes a sibling, syncs it and renames it over
+the target, so a reader sees the old file or the new one; it checks every original first
+and puts the originals back if any replacement fails. Stage 0 keeps its own
+[file transaction](../../crates/wzi/src/transaction.rs).
 
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
 `def-hash`, `explain` and `doc`.

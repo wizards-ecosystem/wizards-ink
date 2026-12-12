@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
-use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, Metadata, OpenMode};
+use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, Metadata, OpenMode, Removal};
 use wizir::builtin::CapOp;
 use wizir::ids::{EnumId, ModuleId, StructId};
 use wizir::prelude::{
@@ -326,10 +326,13 @@ impl dyn Host + '_ {
             | C::ListDir
             | C::Stat
             | C::Lstat
+            | C::Mkdir
             | C::MkdirAll
             | C::RemoveFile
+            | C::RemoveDir
             | C::RemoveDirAll
             | C::RenameReplace
+            | C::Replace
             | C::OpenRead
             | C::OpenEntry
             | C::OpenWrite
@@ -781,10 +784,13 @@ impl dyn Host + '_ {
             C::OpenEntry => ("fs.open_entry", READ),
             C::WriteText => ("fs.write_text", WRITE),
             C::WriteBytes => ("fs.write_bytes", WRITE),
+            C::Mkdir => ("fs.mkdir", WRITE),
             C::MkdirAll => ("fs.mkdir_all", WRITE),
             C::RemoveFile => ("fs.remove_file", WRITE),
+            C::RemoveDir => ("fs.remove_dir", WRITE),
             C::RemoveDirAll => ("fs.remove_dir_all", WRITE),
             C::RenameReplace => ("fs.rename_replace", WRITE),
+            C::Replace => ("fs.replace", WRITE),
             C::OpenWrite => ("fs.open_write", WRITE),
             C::OpenAppend => ("fs.open_append", WRITE),
             C::CreateNew => ("fs.create_new", WRITE),
@@ -836,14 +842,30 @@ impl dyn Host + '_ {
                 path: path.clone().into(),
                 follow: !matches!(op, C::Lstat),
             },
-            C::MkdirAll => FsRequest::Mkdir {
+            C::Mkdir | C::MkdirAll => FsRequest::Mkdir {
                 dir,
                 path: path.clone().into(),
+                all: matches!(op, C::MkdirAll),
             },
-            C::RemoveFile | C::RemoveDirAll => FsRequest::Remove {
+            C::RemoveFile => FsRequest::Remove {
                 dir,
                 path: path.clone().into(),
-                all: matches!(op, C::RemoveDirAll),
+                what: Removal::File,
+            },
+            C::RemoveDir => FsRequest::Remove {
+                dir,
+                path: path.clone().into(),
+                what: Removal::Dir,
+            },
+            C::RemoveDirAll => FsRequest::Remove {
+                dir,
+                path: path.clone().into(),
+                what: Removal::Tree,
+            },
+            C::Replace => FsRequest::Replace {
+                dir,
+                path: path.clone().into(),
+                bytes: args.bytes(2).as_slice().to_vec(),
             },
             C::RenameReplace => FsRequest::Rename {
                 dir,

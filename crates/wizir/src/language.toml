@@ -4818,6 +4818,16 @@ allocates = true
 implementation = "cap stat"
 
 [[function]]
+name = "mkdir"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap mkdir"
+
+[[function]]
 name = "mkdir_all"
 module = "fs"
 params = ["fs.Dir", "String"]
@@ -4838,6 +4848,16 @@ allocates = true
 implementation = "cap remove-file"
 
 [[function]]
+name = "remove_dir"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap remove-dir"
+
+[[function]]
 name = "remove_dir_all"
 module = "fs"
 params = ["fs.Dir", "String"]
@@ -4856,6 +4876,16 @@ uses = ["fs.write"]
 behavior = ["state", "nonportable"]
 allocates = true
 implementation = "cap rename-replace"
+
+[[function]]
+name = "replace"
+module = "fs"
+params = ["fs.Dir", "String", "Bytes"]
+result = "Result<(), fs.Error>"
+uses = ["fs.write"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap replace"
 
 [[function]]
 name = "open_read"
