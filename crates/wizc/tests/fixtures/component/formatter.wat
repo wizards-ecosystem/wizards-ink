@@ -6,6 +6,8 @@
   (global $heap (mut i32) (i32.const 1024))
   (data (i32.const 64) "empty")
   (data (i32.const 80) "closed")
+  (data (i32.const 96) "spinning")
+  (data (i32.const 112) "settled")
 
   (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
     (local $ptr i32)
@@ -74,10 +76,14 @@
     (local.get 0))
 
   (func (export "wizzy:plugin/sessions#[dtor]session") (param i32)
-    (call $log (i32.const 80) (i32.const 6)))
+    (call $log (i32.const 80) (i32.const 6))
+    (if (i32.eq (local.get 0) (i32.const 41))
+      (then (call $log (i32.const 112) (i32.const 7)))))
 
   (func (export "wizzy:plugin/sessions#explode")
     unreachable)
 
   (func (export "wizzy:plugin/sessions#spin")
+    (call $log (i32.const 96) (i32.const 8))
+    (call $log (i32.const 64) (i32.const 5))
     (loop $forever (br $forever))))

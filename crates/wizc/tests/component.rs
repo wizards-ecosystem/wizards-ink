@@ -1,7 +1,9 @@
 //! The component boundary end to end: WAT and WIT assembled at test time, declared in Wizzy, instantiated with Wizzy callables.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
 use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
@@ -231,6 +233,34 @@ fn build_standalone(source: String, files: &Artifacts) -> String {
     executable_name
 }
 
+fn standalone_command(directory: &Path, executable: &str) -> Command {
+    let mut command = Command::new(directory.join(executable));
+    command
+        .current_dir(std::env::temp_dir())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+fn standalone_output(mut child: Child) -> Output {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while child
+        .try_wait()
+        .expect("the executable can be waited for")
+        .is_none()
+    {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the standalone component did not finish within 30 seconds");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child
+        .wait_with_output()
+        .expect("the executable output is readable")
+}
+
 #[test]
 #[ignore = "requires a staged WIZZY_TOOLCHAIN with the standalone component archive"]
 fn standalone_component_uses_its_locked_artifact() {
@@ -249,13 +279,14 @@ fn main() uses io {
         })
         let session = plugin.open(5)
         print("{session.feed("abc")}")
+        print("{plugin.finish(plugin.open(8))}")
     }
     print("done")
 }
 "#,
     );
     let files = formatter_files();
-    let expected = "main\nnative abc\nOk(\"abc\")\nnative closed\ndone\n";
+    let expected = "main\nnative abc\nOk(\"abc\")\nnative closed\n7\nnative closed\ndone\n";
     let interpreted = run(&source, &files);
     assert_eq!(
         interpreted.outcome.failure, None,
@@ -268,30 +299,11 @@ fn main() uses io {
     let relocated = files.root.with_extension("relocated");
     std::fs::rename(&files.root, &relocated).unwrap();
     let run = || {
-        let mut child = std::process::Command::new(relocated.join(&executable_name))
-            .current_dir(std::env::temp_dir())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("the standalone executable starts");
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        loop {
-            if child
-                .try_wait()
-                .expect("the executable can be waited for")
-                .is_some()
-            {
-                break child
-                    .wait_with_output()
-                    .expect("the executable output is readable");
-            }
-            if std::time::Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("the standalone component did not finish within 30 seconds");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        standalone_output(
+            standalone_command(&relocated, &executable_name)
+                .spawn()
+                .expect("the standalone executable starts"),
+        )
     };
     let good = run();
     assert!(
@@ -319,6 +331,100 @@ fn main() uses io {
         String::from_utf8_lossy(&bad.stderr)
     );
     std::fs::remove_dir_all(relocated).unwrap();
+
+    let files = formatter_files();
+    let executable = build_standalone(refused_borrow_source(), &files);
+    let refused = standalone_output(
+        standalone_command(&files.root, &executable)
+            .spawn()
+            .expect("the standalone executable starts"),
+    );
+    let failure = String::from_utf8_lossy(&refused.stderr);
+    assert_eq!(refused.status.code(), Some(1), "{failure}");
+    assert_eq!(refused.stdout, b"first closed\nsecond closed\n");
+    let primary = failure
+        .find("belongs to another component instance")
+        .expect("the refusal stays primary");
+    let suppressed = failure
+        .find("first close failed")
+        .expect("the destructor failure is delivered");
+    assert!(primary < suppressed, "{failure}");
+    std::fs::remove_dir_all(files.root).unwrap();
+
+    #[cfg(target_os = "linux")]
+    standalone_interrupt_shields_component_close();
+}
+
+#[cfg(target_os = "linux")]
+fn standalone_interrupt_shields_component_close() {
+    use std::io::{Read, pipe};
+    use std::os::fd::AsRawFd;
+
+    let (mut stdout, writer) = pipe().unwrap();
+    // After the readiness line, the import fills its pipe until SIGTERM is sent.
+    // This keeps the call suspended in the guest boundary without spending guest fuel.
+    // SAFETY: the descriptor belongs to the open pipe and this query takes no pointer.
+    let capacity = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETPIPE_SZ) };
+    assert!(capacity > 0, "{}", std::io::Error::last_os_error());
+    let hold = capacity + 1;
+    let source = program(&format!(
+        r#"
+fn main() uses io {{
+    let holder = formatter.instantiate(log: say)
+    let session = holder.open(41)
+    let spinner = formatter.instantiate(log: fn(line: String) {{
+        if line == "spinning" {{
+            print(line)
+            print("x".repeat({hold}))
+        }}
+    }})
+    spinner.spin()
+    print("unreachable")
+}}
+"#
+    ));
+    let files = formatter_files();
+    let executable = build_standalone(source, &files);
+    let mut child = standalone_command(&files.root, &executable)
+        .stdout(Stdio::from(writer))
+        .spawn()
+        .expect("the standalone executable starts");
+    let mut readiness = libc::pollfd {
+        fd: stdout.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: readiness is an initialized array of one descriptor for the live pipe.
+    let events = unsafe { libc::poll(&raw mut readiness, 1, 30_000) };
+    let mut marker = [0; b"spinning\n".len()];
+    if events <= 0 || stdout.read_exact(&mut marker).is_err() || marker != *b"spinning\n" {
+        let _ = child.kill();
+        let output = child.wait_with_output().unwrap();
+        panic!(
+            "the component never entered spin: {:?}\n{}",
+            marker,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    // SAFETY: the process is our own child, still blocked on its stdout pipe.
+    let delivered = unsafe { libc::kill(i32::try_from(child.id()).unwrap(), libc::SIGTERM) };
+    let draining = std::thread::spawn(move || {
+        let mut remaining = Vec::new();
+        stdout.read_to_end(&mut remaining).unwrap();
+        remaining
+    });
+    let stopped = standalone_output(child);
+    let rest = draining.join().unwrap();
+    assert_eq!(delivered, 0, "SIGTERM must reach the running guest");
+    let failure = String::from_utf8_lossy(&stopped.stderr);
+    assert_eq!(stopped.status.code(), Some(1), "{failure}");
+    assert!(failure.contains("task cancelled"), "{failure}");
+    let payload = "x".repeat(usize::try_from(hold).unwrap());
+    assert_eq!(
+        rest.strip_prefix(payload.as_bytes()),
+        Some(b"\nlog closed\nlog settled\n".as_slice())
+    );
+    std::fs::remove_dir_all(files.root).unwrap();
 }
 
 #[test]
@@ -396,9 +502,8 @@ fn an_image_cannot_move_a_component_resource_outside_its_export() {
     }
 }
 
-#[test]
-fn a_refused_borrow_closes_the_earlier_owner_and_keeps_the_refusal_primary() {
-    let source = program(
+fn refused_borrow_source() -> String {
+    program(
         r#"
 fn main() uses io {
     let first = formatter.instantiate(log: fn(line: String) {
@@ -410,7 +515,12 @@ fn main() uses io {
     print("{first.finish_after_check(first.open(7), other)}")
 }
 "#,
-    );
+    )
+}
+
+#[test]
+fn a_refused_borrow_closes_the_earlier_owner_and_keeps_the_refusal_primary() {
+    let source = refused_borrow_source();
     let files = formatter_files();
     for native in [false, true] {
         let ran = run_on(&source, &files, native);
@@ -448,7 +558,12 @@ fn main() uses io {{
             )),
             &formatter_files(),
         );
-        assert_eq!(ran.lines(), ["before"]);
+        let expected: &[&str] = if call == "spin" {
+            &["before", "log spinning", "log empty"]
+        } else {
+            &["before"]
+        };
+        assert_eq!(ran.lines(), expected);
         match ran.cause() {
             FailureCause::ComponentTrap(fault) if call == "explode" => {
                 assert_eq!(fault.component, "formatter");

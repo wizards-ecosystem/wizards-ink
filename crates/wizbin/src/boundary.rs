@@ -95,7 +95,7 @@ impl<E: Extension> Machine<'_, E> {
     }
 
     /// Claim a host interrupt before returning the cancellation carrier to
-    /// guest code. Cleanup can itself call exit, but it cannot replace SIGINT.
+    /// guest code. The scheduler applies cancellation with the cleanup shield.
     pub fn interrupt(&mut self, module: ModuleId, span: Span) {
         let Some(signal) = self.driver.signal() else {
             return;
@@ -114,7 +114,6 @@ impl<E: Extension> Machine<'_, E> {
             );
             self.events.exit = Some(Termination::new(Box::new(failure), None));
         }
-        self.cancelling = true;
     }
 
     /// Run a synchronous host import to completion on the caller's task. A
