@@ -688,28 +688,32 @@ impl<'patterns> Workspace<'patterns> {
                             rendered,
                             &mut capacity,
                             (fields, field_count),
-                            labels,
+                            |index| labels.get(index).map(String::as_str),
                         )?;
                         materialize::append_text(budget, rendered, &mut capacity, ")")?;
                     }
                     Ok(())
                 }
                 Constructor::Product => {
-                    if let Ty::Struct(id, _) = self.ty(ty) {
-                        let name = &context.world.struct_info(*id).name;
-                        materialize::append_text(budget, rendered, &mut capacity, name)?;
-                        if self.fields_are_wild(budget, fields, field_count)? {
-                            materialize::append_text(budget, rendered, &mut capacity, "(..)")?;
-                            return Ok(());
+                    let names = match self.ty(ty) {
+                        Ty::Struct(id, _) => {
+                            let info = context.world.struct_info(*id);
+                            materialize::append_text(budget, rendered, &mut capacity, &info.name)?;
+                            if self.fields_are_wild(budget, fields, field_count)? {
+                                materialize::append_text(budget, rendered, &mut capacity, "(..)")?;
+                                return Ok(());
+                            }
+                            info.fields.as_slice()
                         }
-                    }
+                        _ => &[],
+                    };
                     materialize::append_text(budget, rendered, &mut capacity, "(")?;
                     self.append_fields(
                         budget,
                         rendered,
                         &mut capacity,
                         (fields, field_count),
-                        &[],
+                        |index| names.get(index).map(|(name, _)| name.as_str()),
                     )?;
                     materialize::append_text(budget, rendered, &mut capacity, ")")
                 }
@@ -723,7 +727,7 @@ impl<'patterns> Workspace<'patterns> {
         rendered: &mut String,
         capacity: &mut u64,
         (mut fields, field_count): (Option<WitnessId>, usize),
-        labels: &[String],
+        label: impl Fn(usize) -> Option<&'patterns str>,
     ) -> Result<(), CompilerError> {
         for index in 0..field_count {
             budget.work(1)?;
@@ -733,7 +737,7 @@ impl<'patterns> Workspace<'patterns> {
             if index != 0 {
                 materialize::append_text(budget, rendered, capacity, ", ")?;
             }
-            if let Some(label) = labels.get(index) {
+            if let Some(label) = label(index) {
                 materialize::append_text(budget, rendered, capacity, label)?;
                 materialize::append_text(budget, rendered, capacity, ": ")?;
             }
