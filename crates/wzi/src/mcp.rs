@@ -609,7 +609,7 @@ fn run_with_limits(
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        let message: Value = match serde_json::from_slice(&line) {
+        let message = match crate::wire::parse(&line) {
             Ok(message) => message,
             Err(error) => {
                 write_error(

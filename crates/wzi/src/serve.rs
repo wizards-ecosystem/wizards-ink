@@ -58,7 +58,7 @@ fn run_with_limits(
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        let request: Value = match serde_json::from_slice(&line) {
+        let request = match crate::wire::parse(&line) {
             Ok(value) => value,
             Err(error) => {
                 respond_error(output, &Value::Null, &format!("bad request: {error}"))?;
