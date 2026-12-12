@@ -55,12 +55,20 @@ fn the_compiler_reproduces_its_image_and_executable() {
         &fs::read(&b.executable).unwrap(),
         &fs::read(&c.executable).unwrap(),
     );
+    let host = project_fixture();
+    for (path, bytes) in &host.files {
+        if let Some(file) = path.strip_prefix("/project/") {
+            let target = right.join("project").join(file);
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, bytes).unwrap();
+        }
+    }
     let probe = |input: &Path, args: &[&str], code| {
-        let mut driver = frontend_driver(args, &standard, &fs::read(input).unwrap());
+        let mut driver = frontend_driver(args, &host, &fs::read(input).unwrap());
         let outcome =
             vm::run_compiled_main(&b.program, &b.record.launch, &mut driver, b.record.profile);
         assert_eq!(outcome.code, code, "{args:?}: {}", driver.stderr);
-        assert!(outcome.failure.is_none());
+        assert!(outcome.failure.is_none() && outcome.entry_error.is_none());
         for compiler in [&a, &b.executable, &c.executable] {
             let output = Command::new(compiler)
                 .current_dir(&right)
@@ -88,6 +96,18 @@ fn the_compiler_reproduces_its_image_and_executable() {
     let hello = repo().join("examples/v0.1/hello.wzi");
     probe(&hello, &[], 0);
     probe(&hello, &["fmt"], 0);
+    let levels = supported_levels();
+    let mut project = vec![
+        "project-check",
+        "project",
+        "std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+    ];
+    let helper = right.join(HELPER.trim_start_matches('/'));
+    probe(&helper, &project, 0);
+    project.push("--deny-warnings");
+    probe(&helper, &project, 1);
     let cases = cases();
     let hole = typed_hole_example();
     probe(&repo().join(&hole.label), &["check", "std"], 0);
@@ -161,6 +181,27 @@ fn seed(wzi: &Path, dir: &Path, target: Target) -> PathBuf {
     a
 }
 
+/// Report instruction counts on the same input without making either lowering canonical.
+fn report_lowering(producer: &str, program: &Program) {
+    let mut counts = BTreeMap::new();
+    let mut registers = 0_u64;
+    let mut instructions = 0_usize;
+    for body in &program.bodies {
+        registers += u64::from(body.registers);
+        instructions += body.code.len();
+        for op in &body.code {
+            *counts.entry(op.name()).or_insert(0_usize) += 1;
+        }
+    }
+    eprintln!(
+        "{producer} WIR-M: {} bodies, {instructions} instructions, {registers} registers",
+        program.bodies.len()
+    );
+    for (name, count) in counts {
+        eprintln!("  {name} {count}");
+    }
+}
+
 struct Generation {
     image: Vec<u8>,
     executable: PathBuf,
@@ -187,6 +228,11 @@ fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Gen
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let program = vm::decode_for(&bytes, &checked, &units)
         .unwrap_or_else(|e| panic!("{stage} failed verification: {e}"));
+    if stage == "B" {
+        let seed = vm::compile_mono(&checked, &units).expect("lower the same source with stage 0");
+        report_lowering("stage 0", &seed);
+        report_lowering("Wizzy", &program);
+    }
     let record = LaunchRecord {
         launch: Launch::authorize(&checked, &modules, &Allowance::default())
             .expect("authorize the compiler"),

@@ -343,8 +343,10 @@ fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver 
     frontend_driver(&args, &seeded, b"")
 }
 
-#[test]
-fn project_check_reports_every_module_and_honors_warning_policy() {
+const HELPER: &str = "/project/src/helper.wzi";
+const HOLE_HELPER: &[u8] = b"pub fn number() -> Int { ??? }\n";
+
+fn project_fixture() -> Host {
     let mut host = standard_files();
     host.files.insert(
         "/project/wzi.toml".into(),
@@ -354,7 +356,14 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
         "/project/src/main.wzi".into(),
         b"import helper\nfn main() { let _ = helper.number() }\n".to_vec(),
     );
-    let helper = "/project/src/helper.wzi".to_string();
+    host.files.insert(HELPER.into(), HOLE_HELPER.to_vec());
+    host
+}
+
+#[test]
+fn project_check_reports_every_module_and_honors_warning_policy() {
+    let mut host = project_fixture();
+    let helper = HELPER.to_string();
     let levels = supported_levels();
     let args = [
         "project-check",
@@ -393,8 +402,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/helper.wzi:1:"), "{stdout}");
 
-    host.files
-        .insert(helper.clone(), b"pub fn number() -> Int { ??? }\n".to_vec());
+    host.files.insert(helper.clone(), HOLE_HELPER.to_vec());
     let (code, stdout, stderr) = run(&host, &args);
     assert_eq!(code, 0, "{stdout} {stderr}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
@@ -1041,7 +1049,11 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
     for driver in [stdin, project] {
         match image_output(driver) {
             Ok(image) => assert!(!image.is_empty()),
-            Err(_) => panic!("an unconstrained hole must still produce an image"),
+            Err(
+                ImageFailure::Failed(why)
+                | ImageFailure::Refused(why)
+                | ImageFailure::Unsupported(why),
+            ) => panic!("hole image: {why}"),
         }
     }
 
