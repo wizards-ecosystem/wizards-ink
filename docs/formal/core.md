@@ -804,7 +804,8 @@ pure relation.
   the same over `encode_utf8(text)`, answering the text those octets encode; a bound inside a
   character panics with spec/03's `byte_slice` message.
 - An assignment through `p.index(i)` replaces exactly octet `i`; through `p.index(range)`
-  it replaces the selected subsequence with the assigned octets, whose count may differ.
+  it replaces the selected subsequence with the assigned octets, whose count may differ, and
+  through a list's range with the assigned elements the same way.
   `push`, `concat` and `to_bytes` append or build octets in order.
 - `read_T_E(at)` is `Some` of the value whose two's-complement pattern (integer `T`) or
   IEEE bit pattern (raw `T`) the `width(T)` octets starting at `at` encode in byte order

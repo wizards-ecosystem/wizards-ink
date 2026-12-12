@@ -265,6 +265,8 @@ pub enum Prim {
     Panic,
     Exit,
     Args,
+    /// `env.var(name)`, the ambient read of one variable.
+    EnvVar,
     FsRead,
     FsWrite,
     FsExists,

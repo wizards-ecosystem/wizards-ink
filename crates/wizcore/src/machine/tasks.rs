@@ -1193,7 +1193,9 @@ impl Machine<'_> {
                             .iter()
                             .position(|ctor| &*ctor.name == kind)
                         else {
-                            return Err(self.no_rule(Rule::RDomainFail, "a FaultKind without the kind"));
+                            return Err(
+                                self.no_rule(Rule::RDomainFail, "a FaultKind without the kind")
+                            );
                         };
                         Value::datum(data, ctor as u32, Vec::new())
                     }

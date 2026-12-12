@@ -1823,6 +1823,21 @@ impl<'program> Machine<'program> {
                 }
                 return Ok(());
             }
+            if let Value::List(items) = self.at_mut(&prefix)?
+                && let Step::Range { .. } = last
+            {
+                let Value::List(more) = value else {
+                    return Err(Fault::NoRule("a write of no list into a list's range"));
+                };
+                let items = Rc::make_mut(items);
+                let (from, to) = selected(last, items.len())?;
+                let removed: Vec<Value> = items.splice(from..to, more.iter().cloned()).collect();
+                return if removed.iter().any(owns_leaf) {
+                    Err(Fault::Overwritten)
+                } else {
+                    Ok(())
+                };
+            }
         }
         if let Some((Step::Key(key, _), path)) = fixed.path.split_last() {
             let prefix = Fixed {
@@ -2559,7 +2574,7 @@ fn index_outside(at: i64, length: usize) -> String {
     format!("index {at} is out of bounds (length {length})")
 }
 
-/// The octets a `Bytes` range step selects, or spec/03's slice panic when its bounds do not lie in `0..=len`.
+/// The octets or elements a range step selects, or spec/03's slice panic when its bounds do not lie in `0..=len`.
 fn selected(step: &Step, len: usize) -> Result<(usize, usize), Fault> {
     let Step::Range {
         start,

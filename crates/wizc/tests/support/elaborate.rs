@@ -394,6 +394,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Panic => Prim::Panic,
         Builtin::Exit => Prim::Exit,
         Builtin::EnvArgs => Prim::Args,
+        Builtin::EnvVar => Prim::EnvVar,
         Builtin::FsReadText => Prim::FsRead,
         Builtin::FsWriteText => Prim::FsWrite,
         Builtin::FsExists => Prim::FsExists,
@@ -1304,6 +1305,24 @@ impl<'checked> Elaborator<'checked> {
                                 &theta,
                             ))
                         }
+                        Some(CallTarget::Value) => {
+                            let field = body.tables.field_resolutions.get(&id).copied();
+                            match (
+                                field,
+                                &Self::payload(self.world.option, Self::ty(body, *base).as_ref()),
+                            ) {
+                                (Some(field), Some(Ty::Struct(owner, args))) => self
+                                    .world
+                                    .struct_info(*owner)
+                                    .fields
+                                    .get(field as usize)
+                                    .and_then(|(_, ty)| match &substitute(ty, args) {
+                                        Ty::Fn(_, result, _) => Some((**result).clone()),
+                                        _ => None,
+                                    }),
+                                _ => None,
+                            }
+                        }
                         _ => None,
                     };
                     let Some(member) = member else {
@@ -1560,18 +1579,107 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Value(Value::Fn(self.code_for(function, theta)?)))
             }
             NameRes::Variant(enumeration, variant) => {
-                if !self.world.enum_info(enumeration).variants[variant as usize]
-                    .1
-                    .is_empty()
-                {
-                    return outside("a variant constructor as a value");
-                }
+                let info = self.world.enum_info(enumeration);
+                let arity = info.variants[variant as usize].1.len();
                 let data = self.data_enum(enumeration);
-                term(Term::Ctor(data, variant, Vec::new()))
+                if arity == 0 {
+                    term(Term::Ctor(data, variant, Vec::new()))
+                } else {
+                    let name = info.variants[variant as usize].0.clone();
+                    let site = self.site(body.module, body.ast.expr(id).span);
+                    self.wrapper(&name, arity, site, |fields| {
+                        Term::Ctor(
+                            data,
+                            variant,
+                            fields
+                                .into_iter()
+                                .enumerate()
+                                .map(|(at, field)| (at as u32, field))
+                                .collect(),
+                        )
+                    })
+                }
             }
-            NameRes::Builtin(_) => return outside("a builtin as a value"),
-            NameRes::StructCtor(_) => return outside("a constructor as a value"),
+            NameRes::Builtin(builtin) => {
+                let row = self.world.builtin(builtin);
+                let prim = match row.written.kind {
+                    Builtin::TaskJoin | Builtin::Cap(CapOp::Delegate) => {
+                        return outside("a builtin whose step reads its types as a value");
+                    }
+                    kind => primitive(kind)?,
+                };
+                if row.written.first_inout || row.written.first_read {
+                    return outside("a builtin that borrows its first argument as a value");
+                }
+                let site = self.site(body.module, body.ast.expr(id).span);
+                self.wrapper(&row.written.name, row.params.len(), site, |args| {
+                    Term::Primitive(
+                        prim,
+                        args.into_iter()
+                            .enumerate()
+                            .map(|(param, value)| Arg {
+                                param: param as u32,
+                                kind: ArgKind::Value(value),
+                            })
+                            .collect(),
+                        site,
+                    )
+                })
+            }
+            NameRes::StructCtor(owner) => {
+                let info = self.world.struct_info(owner);
+                let data = self.data_struct(owner)?;
+                let site = self.site(body.module, body.ast.expr(id).span);
+                self.wrapper(&info.name, info.fields.len(), site, |fields| {
+                    Term::Ctor(
+                        data,
+                        0,
+                        fields
+                            .into_iter()
+                            .enumerate()
+                            .map(|(at, field)| (at as u32, field))
+                            .collect(),
+                    )
+                })
+            }
         })
+    }
+
+    /// A builtin or constructor named as a value: the function of `arity` parameters whose body is
+    /// `body` of their values, as `[E-EXPR]`'s resolved name makes it.
+    fn wrapper(
+        &mut self,
+        name: &str,
+        arity: usize,
+        site: Site,
+        body: impl FnOnce(Vec<T>) -> Term,
+    ) -> T {
+        self.fire(Rule::GValue);
+        let params = (0..arity as u32)
+            .map(|slot| Param {
+                slot,
+                mode: Mode::Value,
+            })
+            .collect();
+        let values = (0..arity as u32)
+            .map(|slot| {
+                term(Term::Move(Rc::new(Place {
+                    root: Root::Local(slot),
+                    path: Vec::new(),
+                })))
+            })
+            .collect();
+        let code = self.reserve(None);
+        self.code[code as usize] = Some(Code {
+            name: Rc::from(name),
+            params,
+            slots: arity as u32,
+            body: term(body(values)),
+            site,
+            retiring: None,
+            entry: Vec::new(),
+        });
+        term(Term::Value(Value::Fn(code)))
     }
 
     /// `[E-PLACE]`: a local, or a field or list index of a place.
@@ -1681,9 +1789,10 @@ impl<'checked> Elaborator<'checked> {
             IndexKind::Link => fields.push(domains.links),
             _ => {}
         }
-        let Some(Ty::Struct(_, theta)) = Self::ty(body, index) else {
+        let Some(Ty::Struct(_, theta)) = &Self::ty(body, index) else {
             return outside("a domain index by an untyped handle");
         };
+        let theta = theta.clone();
         let locate = if kind == IndexKind::Link {
             domains.link_slot_of
         } else {
@@ -1966,7 +2075,23 @@ impl<'checked> Elaborator<'checked> {
                 ));
             }
             StmtKind::Assign { target, op, value } => {
-                let Some(place) = self.place(body, *target)? else {
+                let place = match &body.ast.expr(*target).kind {
+                    ExprKind::Index { base, index }
+                        if body.tables.index_kind.get(target) == Some(&IndexKind::ListSlice) =>
+                    {
+                        match self.place(body, *base)? {
+                            Some(mut place) => {
+                                let at = self.site(body.module, body.ast.expr(*target).span);
+                                let range = self.operand(body, *index)?;
+                                place.path.push(Proj::Index(range, at));
+                                Some(place)
+                            }
+                            None => None,
+                        }
+                    }
+                    _ => self.place(body, *target)?,
+                };
+                let Some(place) = place else {
                     return outside("an assignment to something other than a place");
                 };
                 let op = match op {
@@ -1991,17 +2116,20 @@ impl<'checked> Elaborator<'checked> {
                         body: inner,
                     } => {
                         let mut entries = None;
-                        match Self::ty(body, *iterable) {
+                        match &Self::ty(body, *iterable) {
                             Some(
                                 Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Bytes,
                             ) => {}
                             Some(Ty::Struct(id, _))
-                                if id == self.world.range || Some(id) == self.world.stride() => {}
+                                if *id == self.world.range || Some(*id) == self.world.stride() => {}
                             Some(Ty::Struct(id, theta))
-                                if self.world.domains.is_some_and(|domains| domains.arena == id) =>
+                                if self
+                                    .world
+                                    .domains
+                                    .is_some_and(|domains| domains.arena == *id) =>
                             {
                                 let domains = self.world.domains.expect("an arena is a domain");
-                                entries = Some(self.code_for(domains.entries, theta)?);
+                                entries = Some(self.code_for(domains.entries, theta.clone())?);
                             }
                             _ => {
                                 return outside(

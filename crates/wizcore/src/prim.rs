@@ -72,6 +72,7 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Write
         | Prim::Exit
         | Prim::Args
+        | Prim::EnvVar
         | Prim::FsRead
         | Prim::FsWrite
         | Prim::FsExists
@@ -384,6 +385,14 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 .map(|arg| Value::str(arg))
                 .collect(),
         ))),
+        Prim::EnvVar => {
+            let name = next();
+            let found = host
+                .driver()
+                .env_var(text(&name))
+                .map(|found| Value::str(&found));
+            done(option(program, found))
+        }
         Prim::FsRead => {
             let path = next();
             let path = text(&path);
@@ -533,7 +542,10 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 return Outcome::Undefined("a square root of no Float");
             };
             let root = value.sqrt();
-            done(option(program, root.is_finite().then_some(Value::Float(root))))
+            done(option(
+                program,
+                root.is_finite().then_some(Value::Float(root)),
+            ))
         }
         Prim::ParseFloat | Prim::ParseFloat32 => {
             let whole = next();
@@ -1585,7 +1597,11 @@ fn show(program: &Program, value: &Value, format: Format) -> String {
             };
             (digits, number < 0, true)
         }
-        None => (display(program, value), false, matches!(value, Value::Raw(_))),
+        None => (
+            display(program, value),
+            false,
+            matches!(value, Value::Raw(_)),
+        ),
     };
     let core = if format.comma && numeric {
         grouped(&core)
