@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use cranelift::codegen::ir::{BlockArg, MemFlagsData};
@@ -35,6 +35,7 @@ pub(super) struct NativeRegisters {
     /// One cold exit per instruction and kind, which every exit of that kind at the instruction shares.
     /// `None` is the instruction's call request to the trampoline, which takes a summary value and tag.
     exits: RefCell<HashMap<(usize, Option<ExitKind>), Block>>,
+    returned: Cell<Option<Block>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -106,6 +107,7 @@ impl NativeRegisters {
             standalone,
             handoffs: RefCell::new(Vec::new()),
             exits: RefCell::new(HashMap::new()),
+            returned: Cell::new(None),
         }
     }
 
@@ -313,7 +315,16 @@ impl NativeRegisters {
         self.spill_live(builder, &retained);
     }
 
+    /// Every exit returns through one block, so the frame's epilogue is emitted once.
     pub(super) fn return_control(&self, builder: &mut FunctionBuilder<'_>) {
+        if let Some(returned) = self.returned.get() {
+            builder.ins().jump(returned, &[]);
+            return;
+        }
+        let returned = builder.create_block();
+        self.returned.set(Some(returned));
+        builder.ins().jump(returned, &[]);
+        builder.switch_to_block(returned);
         if self.direct_entry {
             let value = builder.ins().iconst(types::I64, 0);
             let opaque = builder.ins().iconst(types::I64, SLOT_OPAQUE);
