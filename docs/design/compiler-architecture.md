@@ -1185,9 +1185,10 @@ copy just the manifest there and give the next run a fresh directory.
 python3 scripts/verify.py bootstrap --out ../repeated --against ../wizzy-bootstrap/manifest.json
 ```
 
-This checks the compiler and standard sources, toolchain pin, lockfile, target,
-runtime archive and each A, B and C output. The Rust host tool's digest is recorded
-separately. Comparing runs alone does not establish the provenance of the Rust
+This checks the compiler and standard sources, retained toolchain pin and lockfile, target,
+linker files, runtime archives and each A, B and C output. The two input files are copied
+before building and checked against the checkout again before the manifest is written.
+The Rust host tool's digest is recorded separately. Comparing runs alone does not establish the provenance of the Rust
 archives or prove that the seed can build offline.
 
 To exercise the retained compilers, use the same checkout and directory.
@@ -1202,8 +1203,9 @@ and C with the staged `wzi` as a reference. It then compares the executable comp
 with B on the VM for each single-file run case. Their formatting and diagnostics must
 agree with stage 0. Each image must verify against the source. Where the program has
 a `main`, it must agree with stage 0, the native tier and the recorded answer.
-`WIZZY_CASES` restricts the corpus by label. Even a full run here leaves projects,
-non-run cases and alternate schedules to other checks.
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks;
+for debugging, a direct Cargo test can use `WIZZY_CASES` to select labels. Even a full
+run here leaves projects, non-run cases and alternate schedules to other checks.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh
@@ -1316,6 +1318,10 @@ bootstrap build. The root is relative to that directory.
 ./B project-check compiler std 0.3.0 2026 --format json --deny-warnings
 ./B project-image compiler std 0.3.0 2026 > rebuilt.wzm
 ```
+
+For a project with target-specific dependencies, pass `linux`, `macos`, `windows` or
+`unknown` immediately after the levels argument. An unknown host activates only
+unconditional dependencies. Set `WZI_TARGET` to the same value for the query tools.
 
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
 `def-hash`, `explain` and `doc`.
@@ -1543,11 +1549,21 @@ After the outline, `declare` registers items and resolves signatures to interned
 imports, `traits` and `entail` check derived traits and conformances, and `bodies` types every body by
 bidirectional inference with `exhaust` checking matches. Once a call's type arguments resolve, the
 body pass checks its declared trait and interface bounds, including the bounds of any conditional
-conformance it uses. The loader answers `not-yet` for a registry package, a member at another level
-and a trusted build step.
+conformance it uses.
+
+The offline loader resolves path and cached registry dependencies by locked identity.
+It checks the tree, release signature and registry pin, recorded dependency edges and
+build-step inputs and outputs before it projects the graph onto a target. Only reachable
+versions affect module labels. Signature verification covers the publisher's release
+message under the key in the lock. It makes no freshness claim about the registry.
+A build step that names external tools still needs host executable resolution. The
+loader refuses it before exposing the package or emitting an image.
 
 The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once the plans are
-in place, it can turn last-use copies into moves. The liveness analysis counts reads by unwind
+in place, it can turn last-use copies into moves. A temporary that can reach a channel
+joins the acquisition order when an instruction writes it. Its ordinary reads and explicit
+exits determine how long it remains live. Inferred unwind plans participate only in
+the subsequent move and release passes, so a plan cannot prolong its own temporary. The liveness analysis counts reads by unwind
 plans, including the plan a pending call resumes. It indexes reads once and walks
 predecessors from each read until a write kills the old value. Branches query the
 resulting set of live instructions for each register.
