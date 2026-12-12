@@ -1,0 +1,20 @@
+// check-fail
+struct Team {
+    names: List<String>
+}
+
+fn main() uses io {
+    for letter in "abc" {
+        //~^ ERROR not-iterable
+        print(letter)
+    }
+    for digit in 42 {
+        //~^ ERROR not-iterable
+        print("{digit}")
+    }
+    let team = Team(names: ["ada", "grace"])
+    for name in team {
+        //~^ ERROR not-iterable
+        print(name)
+    }
+}

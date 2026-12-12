@@ -1,0 +1,13 @@
+// check-fail
+fn grade(score: Int) -> String {
+    match score {
+        90..=100 => "high"
+        10..=1 => "never" //~ ERROR empty-range-pattern
+        5..5 => "never either" //~ ERROR empty-range-pattern
+        _ => "other"
+    }
+}
+
+fn main() uses io {
+    print(grade(95))
+}

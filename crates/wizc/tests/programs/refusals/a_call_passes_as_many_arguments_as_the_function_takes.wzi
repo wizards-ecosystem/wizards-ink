@@ -1,0 +1,27 @@
+// check-fail
+enum Shape {
+    Circle(Float)
+    Rect(Float, Float)
+}
+
+fn area(width: Int, height: Int) -> Int {
+    width * height
+}
+
+fn describe(shape: Shape) -> String {
+    match shape {
+        Circle(radius) => "circle {radius}"
+        Rect(width, height) => "rect {width} by {height}"
+    }
+}
+
+fn main() uses io {
+    let scores = [3, 1, 2]
+    let double = fn(n: Int) { n * 2 }
+    print("{area(2, 3, 4)}") //~ ERROR arity
+    print("{double(1, 2)}") //~ ERROR arity
+    print("{scores.len(1)}") //~ ERROR arity
+    print("{len(scores, 1)}") //~ ERROR arity
+    print(describe(Rect(1.0))) //~ ERROR arity
+    print(describe(Circle(1.0, 2.0))) //~ ERROR arity
+}

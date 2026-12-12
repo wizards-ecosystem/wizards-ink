@@ -1,0 +1,16 @@
+// check-fail
+fn area(width: Int, height: Int) -> Int {
+    width * height
+}
+
+fn scaled(width: Int, factor: Int = 2) -> Int {
+    width * factor
+}
+
+fn main() uses io {
+    let scores = [3, 1, 2]
+    print("{area(2)}") //~ ERROR missing-arg
+    print("{area(height: 2)}") //~ ERROR missing-arg
+    print("{scaled(2)}")
+    print("{scores.get()}") //~ ERROR missing-arg
+}

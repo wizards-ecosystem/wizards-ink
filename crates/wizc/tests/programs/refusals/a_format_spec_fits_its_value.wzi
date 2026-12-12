@@ -1,0 +1,9 @@
+// check-fail
+fn main() uses io {
+    let name = "ada"
+    let ratio = 2.5
+    print("{name:.2}") //~ ERROR bad-format-for-type
+    print("{ratio:x}") //~ ERROR bad-format-for-type
+    print("{ratio:b}") //~ ERROR bad-format-for-type
+    print("{name:08}") //~ ERROR bad-format-for-type
+}

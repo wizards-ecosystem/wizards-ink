@@ -1,0 +1,9 @@
+// check-fail
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+fn main() uses io {
+    let f = double
+    print("{f}") //~ ERROR not-displayable
+}

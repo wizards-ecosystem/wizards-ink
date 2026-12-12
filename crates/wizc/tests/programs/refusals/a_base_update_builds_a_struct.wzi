@@ -1,0 +1,22 @@
+// check-fail
+struct Point {
+    x: Int
+    y: Int
+}
+
+enum Shape {
+    Circle(radius: Float)
+}
+
+fn shift(p: Point) -> Point {
+    Point(x: p.x + 1, y: p.y)
+}
+
+fn main() uses io {
+    let start = Point(x: 1, y: 2)
+    let moved = Point(..start, x: 10)
+    let shifted = shift(..start) //~ ERROR update-target
+    let unit = Shape.Circle(radius: 1.0)
+    let wide = Shape.Circle(..unit, radius: 2.0) //~ ERROR update-target
+    print("{moved.x} {shifted.x}")
+}

@@ -1,0 +1,35 @@
+// check-fail
+enum ReadError {
+    Missing
+}
+
+enum AppError {
+    Read
+}
+
+conform ReadError to ConvertsTo<AppError> {
+    fn convert(e: ReadError) -> AppError {
+        Read
+    }
+}
+
+conform ReadError to ConvertsTo<AppError> {
+    //~^ ERROR duplicate-conformance
+    fn convert(e: ReadError) -> AppError {
+        //~^ ERROR duplicate-name
+        Read
+    }
+}
+
+fn load() -> Result<Int, ReadError> {
+    Err(Missing)
+}
+
+fn run() -> Result<Int, AppError> {
+    let n = try load() //~ ERROR ambiguous-conversion
+    Ok(n)
+}
+
+fn main() uses io {
+    print("{run()}")
+}

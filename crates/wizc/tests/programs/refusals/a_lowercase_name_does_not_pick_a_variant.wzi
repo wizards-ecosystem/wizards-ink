@@ -1,0 +1,16 @@
+// check-fail
+enum Direction {
+    North
+    South
+}
+
+fn name(d: Direction) -> String {
+    match d {
+        North => "north"
+        south => "south {south}" //~ ERROR variant-case
+    }
+}
+
+fn main() uses io {
+    print(name(North))
+}

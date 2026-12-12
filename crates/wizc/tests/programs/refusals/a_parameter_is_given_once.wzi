@@ -1,0 +1,16 @@
+// check-fail
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn area(width: Int, height: Int) -> Int {
+    width * height
+}
+
+fn main() uses io {
+    print("{area(2, width: 3, height: 1)}") //~ ERROR duplicate-arg
+    print("{area(width: 2, width: 3, height: 1)}") //~ ERROR duplicate-arg
+    let p = Point(x: 1, x: 2, y: 3) //~ ERROR duplicate-arg
+    print("{p}")
+}

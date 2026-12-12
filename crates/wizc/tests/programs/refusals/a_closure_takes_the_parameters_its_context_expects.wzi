@@ -1,0 +1,9 @@
+// check-fail
+fn apply(f: fn(Int) -> Int, n: Int) -> Int {
+    f(n)
+}
+
+fn main() uses io {
+    print("{apply(fn(a, b) { a + b }, 1)}") //~ ERROR arity ERROR type-mismatch
+    print("{apply(fn() { 1 }, 1)}") //~ ERROR arity ERROR type-mismatch
+}

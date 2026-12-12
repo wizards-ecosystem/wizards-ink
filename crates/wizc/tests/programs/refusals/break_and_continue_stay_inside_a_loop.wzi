@@ -1,0 +1,23 @@
+// check-fail
+fn first_even(scores: List<Int>) -> Int {
+    for score in scores {
+        if score % 2 == 0 {
+            break
+        }
+    }
+    let kept = scores.filter(
+        fn(n) {
+            if n < 0 {
+                continue
+                //~^ ERROR outside-loop
+            }
+            n > 1
+        },
+    )
+    break //~ ERROR outside-loop
+    kept.len()
+}
+
+fn main() uses io {
+    print("{first_even([1, 2])}")
+}

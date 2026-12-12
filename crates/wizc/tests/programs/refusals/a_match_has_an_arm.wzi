@@ -1,0 +1,8 @@
+// check-fail
+fn main() uses io {
+    let n = 3
+    let label = match n {
+        //~^ ERROR empty-match
+    }
+    print("{label}")
+}

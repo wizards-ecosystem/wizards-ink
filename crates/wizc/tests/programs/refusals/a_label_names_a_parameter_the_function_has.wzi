@@ -1,0 +1,10 @@
+// check-fail
+fn area(width: Int, height: Int) -> Int {
+    width * height
+}
+
+fn main() uses io {
+    let scores = [3, 1, 2]
+    print("{area(width: 2, height: 3, depth: 4)}") //~ ERROR unknown-label
+    print("{scores.get(0, at: 1)}") //~ ERROR unknown-label
+}

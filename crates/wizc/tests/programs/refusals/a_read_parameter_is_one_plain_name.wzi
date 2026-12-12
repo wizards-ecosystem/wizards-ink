@@ -1,0 +1,9 @@
+// check-fail
+fn total((a, b): read (Int, Int)) -> Int {
+    //~^ ERROR read-pattern
+    a + b
+}
+
+fn main() uses io {
+    print("{total((1, 2))}")
+}

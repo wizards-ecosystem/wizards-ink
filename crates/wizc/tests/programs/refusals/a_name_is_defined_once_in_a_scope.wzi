@@ -1,0 +1,16 @@
+// check-fail
+fn sum(a: Int, a: Int) -> Int {
+    //~^ ERROR duplicate-binding
+    a
+}
+
+fn main() uses io {
+    let total = 1
+    print("{total}")
+    let total = 2 //~ ERROR duplicate-binding
+    print("{total} {sum(1, 2)}")
+    {
+        let total = 3
+        print("{total}")
+    }
+}
