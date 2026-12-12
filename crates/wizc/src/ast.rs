@@ -379,10 +379,10 @@ pub struct ForeignMember {
 impl ForeignMember {
     /// A native function exercises every callback's written row even if the
     /// supplied callable is pure. Derivation and inference use the same rows.
-    pub(crate) fn binding_rows<'a>(
-        &'a self,
-        module: &'a Module,
-    ) -> impl Iterator<Item = &'a UsesClause> {
+    pub(crate) fn binding_rows<'module>(
+        &'module self,
+        module: &'module Module,
+    ) -> impl Iterator<Item = &'module UsesClause> {
         let callbacks = self.params.iter().filter_map(|param| {
             if let TypeRefKind::Fn { uses, .. } = &module.ty(param.ty).kind {
                 uses.as_ref()

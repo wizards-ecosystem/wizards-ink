@@ -51,6 +51,45 @@ pub fn each(visit: fn(Int) -> Int uses time) -> Int uses time {
     assert_eq!(codes, ["callback-suspends"]);
 }
 
+#[test]
+fn a_native_twin_qualifier_requires_its_import() {
+    let source = r#"
+enum CbError {
+    Other(Int)
+}
+
+fn from_code(code: Int64) -> CbError {
+    Other(code)
+}
+
+binding cb from "cbx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin fake
+    error CbError
+
+    fn add(fake: Int) -> Int
+        symbol "cb_add"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn main() {
+    assert cb.add(41) == 42
+}
+"#;
+    let missing = format!("{source}\nfn add(fake: Int) -> Int {{ fake }}\n");
+    let diagnostics = qualified_project_diagnostics(&missing, "");
+    let codes: Vec<_> = diagnostics.iter().map(|row| row.diagnostic.code).collect();
+    assert_eq!(codes, ["unknown-name"]);
+
+    let imported = format!("import helper as fake\n{source}");
+    let helper = "pub fn add(n: Int) -> Int { n + 1 }\n";
+    assert!(qualified_project_diagnostics(&imported, helper).is_empty());
+}
+
 #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 #[test]
 fn both_nullable_native_handle_spellings_run_from_verified_images() {
@@ -264,6 +303,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
         "std",
         env!("CARGO_PKG_VERSION"),
         &levels,
+        host_target(),
     ];
     let helper = right.join(HELPER.trim_start_matches('/'));
     probe(&helper, &project, 0);
@@ -474,6 +514,7 @@ fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Gen
             "std",
             env!("CARGO_PKG_VERSION"),
             &supported_levels(),
+            host_target(),
         ])
         .output()
         .expect("run the previous compiler");

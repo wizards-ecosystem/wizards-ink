@@ -2654,6 +2654,12 @@ fn leave(locals: inout Locals, depth: Int) {
 /// payload-free variant, a prelude built-in or function, or a struct's constructor.
 fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let word = view.words(c.s, node).get(0) ?? return c.world.types.failed()
+    if c.s.protected[node] == Some(ImportedModule) {
+        if c.world.modules[c.module].failed.contains(word.text) {
+            return c.world.types.failed()
+        }
+        return unknown_name(&c, word)
+    }
     if let Some(PreludeVariant(owner)) = c.s.protected[node] {
         let (def, variant) =
             protected_variant(c, owner, word.text) ?? return c.world.types.failed()
