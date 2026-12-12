@@ -174,9 +174,11 @@ impl<'checked> Compiler<'checked> {
             } else {
                 this.expr_ty(base).cloned().unwrap_or(Ty::Error)
             };
-            if let Ty::Struct(id, args) = this.close(&holder).into_owned() {
-                let declared = &this.checked.world.structs[id.0 as usize].fields[field as usize].1;
-                let ty = this.type_of(&declared.instantiate(&args));
+            let holder = this.close(&holder).into_owned();
+            if let Ty::Struct(id, args) = &holder {
+                let checked = this.checked;
+                let declared = &checked.world.structs[id.0 as usize].fields[field as usize].1;
+                let ty = this.type_of(&declared.instantiate(args));
                 this.narrow(pc, ty);
             }
             let callee = function;
