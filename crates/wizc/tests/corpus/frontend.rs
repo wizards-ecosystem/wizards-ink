@@ -286,6 +286,116 @@ fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver 
     frontend_driver(&args, &seeded, b"")
 }
 
+#[test]
+fn project_check_reports_every_module_and_honors_warning_policy() {
+    let mut host = standard_files();
+    host.files.insert(
+        "/project/wzi.toml".into(),
+        b"[package]\nname = \"check_probe\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n".to_vec(),
+    );
+    host.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import helper\nfn main() { let _ = helper.number() }\n".to_vec(),
+    );
+    let helper = "/project/src/helper.wzi".to_string();
+    let levels = supported_levels();
+    let args = [
+        "project-check",
+        "project",
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+    ];
+    let run = |host: &Host, args: &[&str]| {
+        let mut driver = frontend_driver(args, host, b"");
+        let outcome = run_frontend(&mut driver);
+        assert!(outcome.failure.is_none(), "{}", driver.stderr);
+        assert!(outcome.entry_error.is_none(), "{}", driver.stderr);
+        (
+            outcome.code,
+            String::from_utf8(driver.stdout).unwrap(),
+            driver.stderr,
+        )
+    };
+
+    host.files
+        .insert(helper.clone(), b"pub fn number() -> Int { 1 }\n".to_vec());
+    let (code, stdout, stderr) = run(&host, &args);
+    assert_eq!(
+        (code, stdout.as_str(), stderr.as_str()),
+        (0, "project: ok\n", "")
+    );
+
+    host.files.insert(
+        helper.clone(),
+        b"pub fn number() -> Int { true }\n".to_vec(),
+    );
+    let (code, stdout, stderr) = run(&host, &args);
+    assert_eq!(code, 1);
+    assert!(stderr.is_empty(), "{stderr}");
+    assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
+    assert!(stdout.contains("project/src/helper.wzi:1:"), "{stdout}");
+
+    host.files
+        .insert(helper, b"pub fn number() -> Int { ??? }\n".to_vec());
+    let (code, stdout, stderr) = run(&host, &args);
+    assert_eq!(code, 0, "{stdout} {stderr}");
+    assert!(stdout.contains("warning[hole]"), "{stdout}");
+    assert!(stdout.contains("project/src/helper.wzi:1:"), "{stdout}");
+    let mut denied = args.to_vec();
+    denied.push("--deny-warnings");
+    let (code, stdout, stderr) = run(&host, &denied);
+    assert_eq!(code, 1, "{stdout} {stderr}");
+    assert!(stdout.contains("warning[hole]"), "{stdout}");
+    assert!(!stdout.contains("project: ok"), "{stdout}");
+
+    let mut missing = args;
+    missing[1] = "missing";
+    let (code, stdout, stderr) = run(&host, &missing);
+    assert_eq!(code, 1);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("no-sources"), "{stderr}");
+    assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[test]
+fn stdin_check_refuses_discarded_optional_values_and_linear_optional_fields() {
+    let host = standard_files();
+    let source = r#"struct Pair { x: Int }
+fn work(pair: Pair) -> Int uses io {
+    print("{pair.x}")
+    pair.x
+}
+fn main() uses io {
+    let pair = Some(Pair(x: 7))
+    let empty: Pair? = None
+    empty?.work()
+    pair?.work()
+}
+"#;
+    let resource =
+        read(&repo().join(
+            "crates/wizc/tests/programs/refusals/optional_access_does_not_copy_a_resource.wzi",
+        ));
+    for (source, code, occurrences) in [
+        (source, "unused-result", 2),
+        (resource.as_str(), "linear-element-copy", 1),
+    ] {
+        let mut driver = frontend_driver(&["check", "/std"], &host, source.as_bytes());
+        let outcome = run_frontend(&mut driver);
+        assert_eq!(outcome.code, 1, "{}", driver.stderr);
+        assert!(outcome.failure.is_none() && outcome.entry_error.is_none());
+        assert!(driver.stdout.is_empty());
+        assert_eq!(
+            driver.stderr.matches(&format!("error[{code}]")).count(),
+            occurrences,
+            "{}",
+            driver.stderr
+        );
+        assert!(driver.stderr.contains("<stdin>:"), "{}", driver.stderr);
+    }
+}
+
 fn supported_levels() -> String {
     Level::SUPPORTED
         .iter()
