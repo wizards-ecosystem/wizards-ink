@@ -19,8 +19,8 @@ use super::texts::{
     append_and_retire_text, copy_selected_texts, dedup_sorted_texts, retire_string_set,
 };
 use super::{
-    Projection, admit_ty_container_owner, display_owned_type, push_node, push_slot,
-    retire_scalar_collection, retire_ty,
+    Projection, admit_ty_container_owner, admit_ty_vector_owner, display_owned_type, push_node,
+    push_slot, retire_scalar_collection, retire_ty,
 };
 
 pub(super) enum VariantMatch {
@@ -536,8 +536,12 @@ impl Projection<'_, '_> {
                 let info = world.struct_info(id);
                 admit_ty_container_owner(self.meter(), 1)?;
                 let result = Ty::Struct(id, Vec::new());
+                let names = WithParams {
+                    names: world,
+                    params: &info.generic_names,
+                };
                 let shown =
-                    self.show_signature(info.fields.iter().map(|(_, ty)| ty), &result, world)?;
+                    self.show_signature(info.fields.iter().map(|(_, ty)| ty), &result, &names)?;
                 retire_ty(self.meter(), &result)?;
                 shown
             }
@@ -549,7 +553,11 @@ impl Projection<'_, '_> {
                 };
                 admit_ty_container_owner(self.meter(), 1)?;
                 let result = Ty::Enum(id, Vec::new());
-                let shown = self.show_signature(payload, &result, world)?;
+                let names = WithParams {
+                    names: world,
+                    params: &info.generic_names,
+                };
+                let shown = self.show_signature(payload, &result, &names)?;
                 retire_ty(self.meter(), &result)?;
                 shown
             }
@@ -739,6 +747,10 @@ impl Projection<'_, '_> {
         if labels.is_empty() {
             return Ok(heading);
         }
+        let names = WithParams {
+            names: world,
+            params: &info.generic_names,
+        };
         let mut capacity = 0;
         append_prepaid_text(meter, &mut heading, &mut capacity, "(")?;
         for (index, (label, ty)) in labels.iter().zip(payload).enumerate() {
@@ -748,7 +760,7 @@ impl Projection<'_, '_> {
             }
             append_prepaid_text(meter, &mut heading, &mut capacity, label)?;
             append_prepaid_text(meter, &mut heading, &mut capacity, ": ")?;
-            let shown = display_owned_type(ty, world, meter)?;
+            let shown = display_owned_type(ty, &names, meter)?;
             append_and_retire_text(meter, &mut heading, &mut capacity, shown)?;
         }
         append_prepaid_text(meter, &mut heading, &mut capacity, ")")?;
@@ -769,53 +781,34 @@ impl Projection<'_, '_> {
         let Some((_, payload)) = info.variants.get(variant as usize) else {
             return Err(meter.stop_error(CompilerError::Invalidated));
         };
-        let mut result_type = String::new();
-        let mut result_type_capacity = 0;
-        append_prepaid_text(
-            meter,
-            &mut result_type,
-            &mut result_type_capacity,
-            &info.name,
-        )?;
-        if generic_result && info.generics != 0 {
-            append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, "<")?;
-            for index in 0..info.generics {
+        let names = WithParams {
+            names: world,
+            params: &info.generic_names,
+        };
+        let result = self.enum_ty(id, generic_result)?;
+        let shown = if payload.is_empty() {
+            display_owned_type(&result, &names, meter)
+        } else {
+            self.show_signature(payload, &result, &names)
+        };
+        retire_ty(meter, &result)?;
+        shown
+    }
+
+    /// The enum's type, applied to its own parameters when `generic`.
+    pub(super) fn enum_ty(&self, id: EnumId, generic: bool) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let mut args = Vec::new();
+        let mut args_capacity = 0;
+        if generic {
+            for parameter in 0..self.view.checked.world.enum_info(id).generics {
                 meter.work(1)?;
-                if index != 0 {
-                    append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, ", ")?;
-                }
-                if let Some(name) = ["T", "U", "V", "W", "X", "Y", "Z"].get(index as usize) {
-                    append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, name)?;
-                } else {
-                    let name = format_prepaid_text(meter, format_args!("T{index}"))?;
-                    append_and_retire_text(
-                        meter,
-                        &mut result_type,
-                        &mut result_type_capacity,
-                        name,
-                    )?;
-                }
+                admit_ty_container_owner(meter, 0)?;
+                push_admitting_shell(meter, &mut args, &mut args_capacity, Ty::Param(parameter))?;
             }
-            append_prepaid_text(meter, &mut result_type, &mut result_type_capacity, ">")?;
         }
-        if payload.is_empty() {
-            return Ok(result_type);
-        }
-        let mut output = String::new();
-        let mut capacity = 0;
-        append_prepaid_text(meter, &mut output, &mut capacity, "fn(")?;
-        for (index, ty) in payload.iter().enumerate() {
-            meter.work(1)?;
-            if index != 0 {
-                append_prepaid_text(meter, &mut output, &mut capacity, ", ")?;
-            }
-            let shown = display_owned_type(ty, world, meter)?;
-            append_and_retire_text(meter, &mut output, &mut capacity, shown)?;
-        }
-        append_prepaid_text(meter, &mut output, &mut capacity, ") -> ")?;
-        append_and_retire_text(meter, &mut output, &mut capacity, result_type)?;
-        meter.poll()?;
-        Ok(output)
+        admit_ty_vector_owner(meter, &args)?;
+        Ok(Ty::Enum(id, args))
     }
 }
 
