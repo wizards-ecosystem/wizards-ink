@@ -604,6 +604,9 @@ fn locked_member(
                 Some(relative.clone()),
             )
         }
+        LockSource::Registry(registry) if registry.is_empty() => {
+            return Err(stale(format_args!("a registry source has no name")));
+        }
         LockSource::Registry(registry) => {
             let (_, files) = store::cached(request, project, &row.tree)?;
             check_provenance(root, registry, row, &store::manifest_digest(&files))?;
