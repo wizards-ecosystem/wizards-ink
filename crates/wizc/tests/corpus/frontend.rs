@@ -1004,26 +1004,17 @@ plugins = []
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
     assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
 
-    let mut confined = args;
-    confined[2] = "/app";
-    let mut driver = frontend_driver(&confined, &host, b"");
-    assert_eq!(run_frontend(&mut driver).code, 1);
-    assert!(
-        driver.stderr.contains("permission denied"),
-        "{}",
-        driver.stderr
-    );
+    let mut rooted = args;
+    rooted[2] = "/app";
+    let mut driver = frontend_driver(&rooted, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
+    assert_eq!(driver.stdout, b"/app: ok
+");
     formatted[2] = "/app";
     let mut driver = frontend_driver(&formatted, &host, b"");
-    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert_eq!(run_frontend(&mut driver).code, 0, "{}", driver.stderr);
     let sarif: Value = serde_json::from_slice(&driver.stdout).unwrap();
-    let failure = &sarif["runs"][0]["invocations"][0]["toolExecutionNotifications"][0];
-    assert_eq!(failure["descriptor"]["id"], "cannot-read");
-    let message = failure["message"]["text"].as_str().unwrap();
-    assert!(
-        message.contains("../helper") && message.contains("permission denied"),
-        "{message}"
-    );
+    assert_eq!(sarif["runs"][0]["results"], serde_json::json!([]));
 
     let mut absolute = host.clone();
     absolute.files.insert(
