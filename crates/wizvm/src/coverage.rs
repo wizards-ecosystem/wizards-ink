@@ -733,6 +733,9 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
     fn args(&mut self) -> &[String] {
         self.inner.args()
     }
+    fn executable(&mut self) -> Option<String> {
+        self.inner.executable()
+    }
     fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
         self.inner.env_names(allowed)
     }

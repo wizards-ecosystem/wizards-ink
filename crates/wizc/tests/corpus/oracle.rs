@@ -6,8 +6,8 @@ mod elaborate;
 mod world;
 
 // A run of the oracle that has not finished after this many steps fails, naming its program: every corpus
-// program ends, under every schedule the sweeps replay, inside a third of it.
-const ORACLE_STEPS: u64 = 100_000_000;
+// program ends inside it, the sha512 and ed25519 vectors taking past 100,000,000.
+const ORACLE_STEPS: u64 = 1_000_000_000;
 
 // The oracle's values recurse as deep as the data a program builds.
 pub(super) const WORKER_STACK: usize = 64 << 20;
@@ -15,7 +15,7 @@ pub(super) const WORKER_STACK: usize = 64 << 20;
 const LAWS: &str = "crates/wizc/tests/programs/laws/";
 
 // The run programs the full sweep judges, at least: raised when coverage grows, so it never erodes unnoticed.
-const JUDGED: usize = 375;
+const JUDGED: usize = 448;
 
 // The soak counts the oracle's owners every this many steps.
 const SOAK_WATCH: u64 = 64;

@@ -1341,7 +1341,7 @@ sat 1
 | prelude | `print`, `panic`, `exit`, `List` and `Bytes` (`push`, `pop`, `truncate`, `extend` and more), `Map`, `Set`, `Deque`, `Heap`, `Arena`, `Graph`, `Option`, `Result`, string and number functions, `channel`, `delegate`, `receive` | `io` for `print`, otherwise none |
 | `std.io` | `io.print(console, text)`, `eprint`, `read_line` (`Ok(None)` at the end, `Err(Utf8Error)` for a line that is not UTF-8), `console(caps)` | `io` |
 | `std.fs` | `read_text`, `write_text`, `read_bytes`, `write_bytes`, `exists`, `list_dir`, `stat` and `lstat` (a `Metadata` with a `Kind`), `read_only` and `read_write` (a `Dir`), `open_read`, `open_entry` and the `File` resource | `fs.read`, `fs.write` |
-| `std.env` | `args()`, `var(name)`, `vars(caps)` | `env` |
+| `std.env` | `args()`, `var(name)`, `vars(caps)`, `executable()` (the running executable's path) | `env` |
 | `std.time` | `now_ms`, `monotonic_ms`, `sleep_ms`, `clock(caps)` | `time` |
 | `std.random` | `int(low, high)`, `float()`, `source(caps)`; `wzi run --seed n` replays | `random` |
 | `std.secrets` | `token`, `bytes`, `int` (a `Secret`), `wrap`, `equal`, `expose` | `secrets` for minting |

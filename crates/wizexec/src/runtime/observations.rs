@@ -1043,6 +1043,9 @@ impl RuntimeDriver for ObservedDriver<'_> {
         interval.finish(HostOutcome::Returned);
         result
     }
+    fn executable(&mut self) -> Option<String> {
+        self.inner.executable()
+    }
     fn env_names(&mut self, allowed: &dyn Fn(&str) -> bool) -> Vec<String> {
         self.inner.env_names(allowed)
     }

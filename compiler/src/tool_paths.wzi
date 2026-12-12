@@ -10,6 +10,17 @@ pub fn join(parent: String, child: String) -> String {
     }
 }
 
+/// `child` under `parent` as stage 0's `Path::join` spells it, which keeps a `.` parent.
+pub fn under(parent: String, child: String) -> String {
+    if parent == "" || child.starts_with("/") {
+        child
+    } else if parent.ends_with("/") {
+        "{parent}{child}"
+    } else {
+        "{parent}/{child}"
+    }
+}
+
 pub fn split(path: String) -> (String, String) {
     let parts = path.split("/")
     let name = parts.last() ?? ""

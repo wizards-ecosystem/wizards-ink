@@ -236,24 +236,28 @@ def memory(args: argparse.Namespace) -> list[dict]:
     return rows
 
 
-def standard(directory: Path) -> Path:
-    """The `/std` the Wizzy compiler reads: the standard modules, the prelude, the language tables and the instruction rows."""
+def toolchain(directory: Path, wzi: Path) -> Path:
+    """The toolchain tree the Wizzy compiler reads: the standard modules, the prelude, the language tables, the
+    instruction rows and the `toolchain.toml` of stage 0's `wzi`."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from toolchain import toolchain_file
+
+    library = directory / "lib" / "wizzy"
+    (library / "std").mkdir(parents=True)
     source = ROOT / "crates/wizc/src"
     tables = [ROOT / "crates/wizir/src/language.toml", ROOT / "crates/wizir/src/instructions.toml"]
     for path in [*sorted((source / "standard").glob("*.wzi")), source / "prelude.wzi", *tables]:
-        shutil.copy(path, directory / path.name)
+        shutil.copy(path, library / "std" / path.name)
+    (library / "toolchain.toml").write_text(toolchain_file(wzi), encoding="utf-8")
     return directory
 
 
 def compiler(args: argparse.Namespace) -> list[dict]:
-    wzi = binary("wzi")
-    version = capture([str(wzi), "--version"]).split()[-1]
-    levels = ",".join(json.loads(capture([str(wzi), "levels", "--json"]))["supported"])
     rows = []
     with tempfile.TemporaryDirectory() as scratch:
-        std = str(standard(Path(scratch)))
+        tree = ["--toolchain", str(toolchain(Path(scratch), binary("wzi"))), "internal"]
         root = str(ROOT / "compiler").lstrip("/")
-        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", "project-bodies", root, std, version, levels])}
+        row = {"name": "wizzy/compiler checks itself", **counted([str(ROOT / "compiler"), "--", *tree, "project-bodies", root])}
         if not row["output"] or row["output"].startswith(("not-yet", "error ")):
             raise BenchError(f"the Wizzy compiler did not check itself: {row['output'][:300]}")
         rows.append(row)
@@ -262,7 +266,7 @@ def compiler(args: argparse.Namespace) -> list[dict]:
             name = f"wizzy/bodies {source.relative_to(ROOT).as_posix()}"
             if args.only and source.stem not in args.only:
                 continue
-            row = {"name": name, **counted([str(ROOT / "compiler"), "--", "bodies", std], source.read_bytes())}
+            row = {"name": name, **counted([str(ROOT / "compiler"), "--", *tree, "bodies"], source.read_bytes())}
             rows.append(row)
     print(f"wizzy/bodies over {len(rows) - 1} examples: {sum(row['instructions'] for row in rows[1:]):,} instructions", flush=True)
     scale = TARGET / "examples" / f"scale_bench{EXE}"

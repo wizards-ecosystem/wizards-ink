@@ -1,0 +1,155 @@
+import std.io
+import std.json
+import diagnostics
+import query_inputs
+import query_inputs.Input
+import tool_cli
+import tool_json
+import tool_sarif
+import toolchain
+
+enum Format {
+    Human
+    Json
+    Sarif
+}
+
+/// `wzi check [FILE] [--format human|json|sarif] [--deny-warnings] [--offline]`, answered as
+/// stage 0 answers it.
+pub fn run(caps: Caps, named: String?, words: List<String>) uses env, fs.read, io, proc {
+    var path: String? = None
+    var format = Format.Human
+    var deny = false
+    var at = 0
+    while at < words.len() {
+        let word = words[at]
+        at += 1
+        let chosen = if word == "--format" {
+            if at == words.len() {
+                refuse_value("--format <FORMAT>")
+                exit(2)
+            }
+            at += 1
+            Some(words[at - 1])
+        } else if word.starts_with("--format=") {
+            Some(word.slice(9..word.len()))
+        } else {
+            None
+        }
+        if let Some(value) = chosen {
+            format = match value {
+                "human" => Format.Human
+                "json" => Format.Json
+                "sarif" => Format.Sarif
+                _ => {
+                    let shown = diagnostics.visible(value)
+                    io.eprint(
+                        "error: invalid value '{shown}' for '--format <FORMAT>'\n  [possible values: human, json, sarif]\n\nFor more information, try '--help'.\n",
+                    )
+                    exit(2)
+                }
+            }
+        } else if word == "--deny-warnings" {
+            deny = true
+        } else if word == "--offline" {} else if word == "-h" || word == "--help" {
+            io.write(if word == "-h" { short_help } else { help })
+            io.flush()
+            return
+        } else if word.starts_with("-") || path.is_some() {
+            unexpected(word)
+            exit(2)
+        } else {
+            path = Some(word)
+        }
+    }
+    let tree = match toolchain.locate(caps, named) {
+        Ok(tree) => tree
+        Err(why) => {
+            fail(format, "invalid-toolchain", why, "")
+            exit(1)
+        }
+    }
+    let release = tree.running.named
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
+    let target = query_inputs.target_of(caps, path)
+    if format == Format.Sarif {
+        if !tool_sarif.check(caps, input, target, Map<String, String>(), deny) {
+            exit(1)
+        }
+        return
+    }
+    let snapshot = match query_inputs.open_checked(
+        caps,
+        input,
+        target,
+        Map<String, String>(),
+    ) {
+        Ok(snapshot) => snapshot
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            fail(format, code, message, release)
+            exit(1)
+        }
+    }
+    let rows = match tool_sarif.checked_rows(snapshot) {
+        Ok(rows) => rows
+        Err(why) => {
+            fail(format, "not-yet", why, release)
+            exit(1)
+        }
+    }
+    let clean = rows.all(fn(row) { row.issue.warning && !deny })
+    if format == Format.Json {
+        let found = rows.map(fn(row) { diagnostics.structured(row.source, row.issue) })
+        io.write("{tool_json.pretty(json.Value.Array(found))}\n")
+    } else {
+        for row in rows {
+            io.write("{diagnostics.render(row.source, row.issue)}\n\n")
+        }
+        if clean {
+            let shown = path ?? "."
+            io.write("{shown}: ok\n")
+        }
+    }
+    io.flush()
+    if !clean {
+        exit(1)
+    }
+}
+
+fn fail(format: Format, code: String, message: String, release: String) uses io {
+    if format == Format.Sarif {
+        tool_sarif.write(tool_sarif.failure(code, message, release))
+    } else {
+        tool_cli.fail(format == Format.Json, code, message)
+    }
+}
+
+fn unexpected(word: String) uses io {
+    let shown = diagnostics.visible(word)
+    let tip = if word.starts_with("-") {
+        "\n  tip: to pass '{shown}' as a value, use '-- {shown}'\n"
+    } else {
+        ""
+    }
+    io.eprint(
+        "error: unexpected argument '{shown}' found\n{tip}\nUsage: wzi check [OPTIONS] [FILE]\n\nFor more information, try '--help'.\n",
+    )
+}
+
+fn refuse_value(option: String) uses io {
+    io.eprint(
+        "error: a value is required for '{option}' but none was supplied\n  [possible values: human, json, sarif]\n\nFor more information, try '--help'.\n",
+    )
+}
+
+let help =
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]\n          Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>\n          How to render the diagnostics\n\n          Possible values:\n          - human\n          - json\n          - sarif: SARIF 2.1.0, for GitHub code scanning and CI interop\n          \n          [default: human]\n\n      --deny-warnings\n          Fail on warnings too: a `???` left in the code is not done\n\n      --offline\n          Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n\n  -h, --help\n          Print help (see a summary with '-h')\n"
+
+let short_help =
+    "Check a file and its imports: lexical, syntax, and type checks\n\nUsage: wzi check [OPTIONS] [FILE]\n\nArguments:\n  [FILE]  Entry file, or a whole project when omitted\n\nOptions:\n      --format <FORMAT>         How to render the diagnostics [default: human] [possible values: human, json, sarif]\n      --deny-warnings           Fail on warnings too: a `???` left in the code is not done\n      --offline                 Never reach a registry: a dependency that is not in `.wzi/cache` is `not-cached`\n  -h, --help                    Print help (see more with '--help')\n"

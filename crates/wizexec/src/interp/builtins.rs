@@ -863,6 +863,10 @@ impl dyn Host + '_ {
                     args.iter().map(Value::str).collect(),
                 )))
             }
+            B::EnvExecutable => {
+                let path = self.driver().executable();
+                plain(self.option_value(path.map(Value::str)))
+            }
             B::EnvVar => {
                 let name = args.text(0);
                 let value = self.driver().env_var(name.as_ref());

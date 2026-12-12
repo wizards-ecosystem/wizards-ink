@@ -1,0 +1,130 @@
+import std.env
+import std.fs
+import manifest
+import toml
+import tool_paths
+
+/// A toolchain tree: `bin/` beside `lib/wizzy/`, which holds the standard sources in `std/`, the
+/// agent skill in `skill/` and, in `toolchain.toml`, the release, levels and target it is.
+pub struct Tree {
+    root: String
+    standard: String
+    skill: String
+    running: manifest.Toolchain
+    supported: List<String>
+    previous: String?
+}
+
+let codes =
+    manifest.Codes(
+        unknown: "invalid-toolchain",
+        duplicate: "invalid-toolchain",
+        invalid: "invalid-toolchain",
+        missing: "invalid-toolchain",
+    )
+
+/// The tree at `named`, or the one this executable was installed into, as Go, Zig and Nim find
+/// their standard libraries.
+pub fn locate(caps: Caps, named: String?) -> Result<Tree, String> uses env, fs.read {
+    let root = match named {
+        Some(root) => root
+        None => {
+            let executable =
+                env.executable()
+                    ?? return Err(
+                        "this host names no executable to find the toolchain beside: pass --toolchain DIR",
+                    )
+            let (bin, _) = tool_paths.split(executable.replace("\\", "/"))
+            let (root, _) = tool_paths.split(bin)
+            root
+        }
+    }
+    let library = tool_paths.join(root, "lib/wizzy")
+    let path = tool_paths.join(library, "toolchain.toml")
+    let text = match fs.read_only(caps, library) {
+        Ok(folder) => match fs.read_text(folder, "toolchain.toml") {
+            Ok(text) => text
+            Err(error) => return Err("cannot read `{path}`: {error}")
+        }
+        Err(error) => return Err("cannot read the toolchain at `{root}`: {error}")
+    }
+    let stated = match read(path, text) {
+        Ok(stated) => stated
+        Err(error) => return Err(error.message)
+    }
+    Ok(
+        Tree(
+            root,
+            standard: tool_paths.join(library, "std"),
+            skill: tool_paths.join(library, "skill"),
+            running: stated.running,
+            supported: stated.supported,
+            previous: stated.previous,
+        ),
+    )
+}
+
+/// What `toolchain.toml` states: the running toolchain with its current level first, and the
+/// supported levels in the toolchain's order with the level before the current one.
+struct Stated {
+    running: manifest.Toolchain
+    supported: List<String>
+    previous: String?
+}
+
+fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
+    let doc = match toml.read(text) {
+        Ok(doc) => doc
+        Err(failure) =>
+            return Err(
+                manifest.refusal(codes.invalid, path, Some(failure.at), failure.why),
+            )
+    }
+    let start = toml.Pos(line: 1, column: 1)
+    if let Some(section) = doc.sections.get(0) {
+        let why = "unknown table `{section.name}`: the toolchain file holds keys only"
+        return Err(manifest.refusal(codes.unknown, path, Some(section.at), why))
+    }
+    let fields = try manifest.closed(
+        path,
+        codes,
+        "the toolchain file",
+        start,
+        doc.root,
+        ["release", "target", "current", "previous", "levels"],
+    )
+    let (release, release_at) = try manifest.required(fields, "release")
+    let (target, target_at) = try manifest.required(fields, "target")
+    let (current, current_at) = try manifest.required(fields, "current")
+    let previous = match toml.entry_of(doc.root, "previous") {
+        Some(_) => {
+            let (level, _) = try manifest.required(fields, "previous")
+            Some(level)
+        }
+        None => None
+    }
+    let listed =
+        try manifest.strings(fields, "levels")
+            ?? return Err(manifest.missing(fields, "levels"))
+    let supported = listed.map(fn((level, _)) { level })
+    if !supported.contains(current) || supported.any(fn(level) { level.contains(",") }) {
+        let why = "`levels` names every level the toolchain reads, `current` among them"
+        return Err(manifest.invalid(fields, current_at, why))
+    }
+    var levels = [current]
+    levels.extend(supported.filter(fn(level) { level != current }))
+    if !manifest.valid_target(target) {
+        let why = "`target` is windows, linux, macos or unknown"
+        return Err(manifest.invalid(fields, target_at, why))
+    }
+    let running =
+        manifest.toolchain(release, levels.join(","), target)
+            ?? return Err(
+                manifest.invalid(
+                    fields,
+                    release_at,
+                    "`release` is not a `major.minor.patch` version",
+                ),
+            )
+    Ok(Stated(running, supported, previous))
+}

@@ -1,9 +1,7 @@
-import std.env
 import std.fs
 import std.io
 import std.json
 import def_hash
-import manifest
 import query_catalogue
 import query_inputs
 import query_inputs.Input
@@ -17,13 +15,14 @@ import tool_mcp
 import tool_lsp
 import tool_paths
 import tool_scaffold
+import toolchain
 import tool_transition
 import tool_json
 
-pub fn launch(caps: Caps, command: String, words: List<String>)
+pub fn launch(caps: Caps, named: String?, command: String, words: List<String>)
     uses env, fs.read, io, proc, process
 {
-    match run(caps, command, words) {
+    match run(caps, named, command, words) {
         Ok(true) => {}
         Ok(false) => exit(1)
         Err(why) => {
@@ -45,19 +44,35 @@ pub fn launch(caps: Caps, command: String, words: List<String>)
     }
 }
 
-fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
+/// A command that could not answer, as stage 0 reports one: on standard error, or as
+/// `{"error": {"code", "message"}}` on standard output for `--json`.
+pub fn fail(machine: Bool, code: String, message: String) uses io {
+    if machine {
+        let detail = tool_json.object(
+            [
+                tool_json.member("code", json.Value.Text(code)),
+                tool_json.member("message", json.Value.Text(message)),
+            ],
+        )
+        io.write(
+            "{tool_json.pretty(tool_json.object([tool_json.member("error", detail)]))}\n",
+        )
+        io.flush()
+    } else {
+        io.eprint("error: {message}\n")
+    }
+}
+
+fn run(
+    caps: Caps,
+    named: String?,
+    command: String,
+    args: List<String>,
+) -> Result<Bool, String>
     uses env, fs.read, io, process
 {
     if command == "new" {
-        return tool_scaffold.run(caps, words)
-    }
-    var args = words
-    var standard_path: String? = None
-    if args.get(0) == Some("--standard-sources") {
-        standard_path = Some(
-            args.get(1) ?? return Err("--standard-sources needs a directory"),
-        )
-        args = args[2..args.len()]
+        return tool_scaffold.run(caps, try toolchain.locate(caps, named), args)
     }
     if command == "query" && ["-h", "--help"].contains(args.get(0) ?? "") {
         query_help()
@@ -87,29 +102,17 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
     } else {
         None
     }
-    let standard =
-        standard_path
-            ?? (
-                env.var("WZI_STANDARD_SOURCES")
-                    ?? return Err(
-                        "the standard sources path is required; set WZI_STANDARD_SOURCES or use --standard-sources DIR",
-                    )
-            )
+    let tree = try toolchain.locate(caps, named)
     if let Some(request) = explanation {
-        return tool_explain.show(caps, standard, request)
+        return tool_explain.show(caps, tree.standard, request)
     }
-    let release = env.var("WZI_RELEASE") ?? "0.3.0"
-    let levels = env.var("WZI_LEVELS") ?? "2026"
-    var toolchain =
-        manifest.toolchain(release, levels)
-            ?? return Err("invalid toolchain release or levels")
-    if let Some(target) = env.var("WZI_TARGET") {
-        if !manifest.valid_target(target) {
-            return Err("WZI_TARGET must be windows, linux, macos or unknown")
-        }
-        toolchain.target = Some(target)
-    }
-    let input = Input(standard, root: None, toolchain)
+    let release = tree.running.named
+    let input = Input(
+        standard: tree.standard,
+        skill: tree.skill,
+        root: None,
+        toolchain: tree.running,
+    )
     if let Some(options) = authority {
         return Ok(tool_authority.report(caps, input, command, options))
     }

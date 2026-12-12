@@ -278,19 +278,26 @@ fn push_parts(types: Types, ty: TypeId, pending: inout List<TypeId>) {
     }
 }
 
-/// The type with every unknown it holds replaced by what is known of it.
-pub fn resolved(infer: Infer, types: inout Types, ty: TypeId) -> TypeId {
+/// The type with every unknown it holds replaced by what is known of it; with `failing`, what is
+/// still unknown is the failed type, as a type fixed before its body ends is written down.
+pub fn resolved(
+    infer: Infer,
+    types: inout Types,
+    ty: TypeId,
+    failing: Bool = false,
+) -> TypeId {
     var memo = Map<Int, TypeId>()
-    resolved_in(infer, &types, &memo, ty)
+    resolved_in(infer, &types, &memo, ty, failing)
 }
 
 /// `resolved`, reusing and extending `memo`, which holds what each type resolved to while the
-/// inference has not changed since it was filled.
+/// inference has not changed since it was filled, the same `failing` each time.
 pub fn resolved_in(
     infer: Infer,
     types: inout Types,
     memo: inout Map<Int, TypeId>,
     ty: TypeId,
+    failing: Bool = false,
 ) -> TypeId {
     var pending = [(ty, false)]
     var values = List<TypeId>()
@@ -316,6 +323,7 @@ pub fn resolved_in(
                             pending.push((item, false))
                         }
                     }
+                    Unsolved(_) if failing => values.push(types.failed())
                     _ => values.push(found)
                 }
             }

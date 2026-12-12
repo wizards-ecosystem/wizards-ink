@@ -17,19 +17,20 @@ use wizc::check::{
 use wizc::project::ModuleData;
 use wizcore::Rule;
 use wizcore::term::{
-    Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Family, Format,
-    Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim, Program, Proj, Radix, Root, Site, Stmt,
-    T, Term, UnOp,
+    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Encoding,
+    Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim, Program, Proj,
+    Radix, Root, Site, Stmt, T, Term, UnOp,
 };
-use wizcore::value::{Value, Width};
+use wizcore::value::{Raw, RawWidth, Value, Width};
 use wizexec::authority::RootGrant;
 use wizir::builtin::{Builtin, CapOp};
+use wizir::bytes::{self, Operation};
 use wizir::ids::Close;
 use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
 use wizir::ids::{ExprId, PatId};
 use wizir::language::std_modules;
 use wizir::numeric;
-use wizir::numeric::{IntKind, Target};
+use wizir::numeric::{FloatKind, IntKind, Target};
 use wizir::prelude::DELEGATED;
 use wizir::span::Span;
 
@@ -192,6 +193,7 @@ pub(super) fn elaborate(
     let desc = elaborator.data_enum(world.desc);
     let parse_error = elaborator.data_enum(world.parse_error);
     let fs_error = elaborator.data_enum(world.fs_error);
+    let fault_kind = elaborator.data_enum(world.fault_kind);
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
     let entry = elaborator.code_for(main.function, Vec::new())?;
     while let Some(job) = elaborator.jobs.pop_front() {
@@ -243,6 +245,7 @@ pub(super) fn elaborate(
             desc,
             parse_error,
             fs_error,
+            fault_kind,
             utf8_error,
             root: root.effects().iter().cloned().collect(),
         },
@@ -308,6 +311,13 @@ fn width(kind: IntKind) -> Done<Option<Width>> {
         IntKind::U64 => Width::U64,
         IntKind::U128 => return outside("Uint128"),
     }))
+}
+
+fn raw(kind: FloatKind) -> RawWidth {
+    match kind {
+        FloatKind::F32 => RawWidth::F32,
+        FloatKind::F64 => RawWidth::F64,
+    }
 }
 
 fn exact(value: numeric::Exact) -> Done<i128> {
@@ -384,6 +394,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Panic => Prim::Panic,
         Builtin::Exit => Prim::Exit,
         Builtin::EnvArgs => Prim::Args,
+        Builtin::EnvVar => Prim::EnvVar,
         Builtin::FsReadText => Prim::FsRead,
         Builtin::FsWriteText => Prim::FsWrite,
         Builtin::FsExists => Prim::FsExists,
@@ -395,8 +406,39 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         } => Prim::Convert(width(kind)?, checked),
         Builtin::Convert {
             to: Target::Float,
-            checked: false,
-        } => Prim::ToFloat,
+            checked,
+        } => Prim::ToFloat(checked),
+        Builtin::Convert {
+            to: Target::Raw(kind),
+            ..
+        } => Prim::ToRaw(raw(kind)),
+        Builtin::ToBits => Prim::ToBits,
+        Builtin::FromBits => Prim::FromBits,
+        Builtin::TotalKey => Prim::TotalKey,
+        Builtin::CheckedAddFloat => Prim::CheckedFloat(BinOp::Add),
+        Builtin::CheckedSubFloat => Prim::CheckedFloat(BinOp::Sub),
+        Builtin::CheckedMulFloat => Prim::CheckedFloat(BinOp::Mul),
+        Builtin::CheckedDivFloat => Prim::CheckedFloat(BinOp::Div),
+        Builtin::CheckedRemFloat => Prim::CheckedFloat(BinOp::Rem),
+        Builtin::CheckedSqrt => Prim::CheckedSqrt,
+        Builtin::StrParseFloat => Prim::ParseFloat,
+        Builtin::StrParseFloat32 => Prim::ParseFloat32,
+        Builtin::BytesNumber(access, target, endian) => Prim::Number(
+            match access {
+                Operation::Read => Access::Read,
+                Operation::Write => Access::Write,
+                Operation::Push => Access::Push,
+            },
+            match target {
+                Target::Int(kind) => Encoding::Int(width(kind)?),
+                Target::Raw(kind) => Encoding::Raw(raw(kind)),
+                Target::Float => return outside("a Float at an offset"),
+            },
+            match endian {
+                bytes::Endian::Little => Endian::Little,
+                bytes::Endian::Big => Endian::Big,
+            },
+        ),
         Builtin::Sqrt => Prim::Sqrt,
         Builtin::AbsInt | Builtin::AbsFloat => Prim::Abs,
         Builtin::MinInt | Builtin::MinFloat => Prim::Min,
@@ -455,6 +497,11 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::Cap(CapOp::EnvGet) => Prim::EnvGet,
         Builtin::Cap(CapOp::EnvNames) => Prim::EnvNames,
         Builtin::Cap(CapOp::Receive) => Prim::Receive,
+        Builtin::Cap(CapOp::SecretWrap) => Prim::SecretWrap,
+        Builtin::Cap(CapOp::SecretWrapBytes) => Prim::SecretWrapBytes,
+        Builtin::Cap(CapOp::SecretEqual) => Prim::SecretEqual,
+        Builtin::Cap(CapOp::SecretExpose) => Prim::SecretExpose,
+        Builtin::Cap(CapOp::SecretExposeBytes) => Prim::SecretExposeBytes,
         Builtin::BytesLen => Prim::BytesLen,
         Builtin::BytesGet => Prim::BytesGet,
         Builtin::BytesPush => Prim::BytesPush,
@@ -512,6 +559,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::ChanReceive => Prim::ChanReceive,
         Builtin::ChanClose => Prim::ChanClose,
         Builtin::TaskJoin => Prim::TaskJoin(false),
+        Builtin::FaultKind => Prim::FaultKind,
         Builtin::FaultMessage => Prim::FaultMessage,
         Builtin::FaultSummary => Prim::FaultSummary,
         Builtin::FaultReport => Prim::FaultReport,
@@ -1155,9 +1203,6 @@ impl<'checked> Elaborator<'checked> {
             };
             return Ok(self.read_or_move(body, id, payload));
         }
-        if matches!(Self::ty(body, id), Some(Ty::Raw(_))) {
-            return outside("a raw float");
-        }
         Ok(match &expr.kind {
             ExprKind::Missing(_) | ExprKind::Hole => return outside("a hole"),
             ExprKind::Break => term(Term::Break),
@@ -1175,7 +1220,14 @@ impl<'checked> Elaborator<'checked> {
             }
             ExprKind::Float(literal) => {
                 self.fire(Rule::GValue);
-                term(Term::Value(Value::Float(literal.double)))
+                term(Term::Value(match Self::ty(body, id) {
+                    Some(Ty::Raw(FloatKind::F32)) => match literal.single {
+                        Some(single) => Value::Raw(Raw::F32(single.to_bits())),
+                        None => return stuck("a Float32 literal binary32 cannot hold"),
+                    },
+                    Some(Ty::Raw(FloatKind::F64)) => Value::Raw(Raw::F64(literal.double.to_bits())),
+                    _ => Value::Float(literal.double),
+                }))
             }
             ExprKind::Bool(value) => {
                 self.fire(Rule::GValue);
@@ -1514,18 +1566,107 @@ impl<'checked> Elaborator<'checked> {
                 term(Term::Value(Value::Fn(self.code_for(function, theta)?)))
             }
             NameRes::Variant(enumeration, variant) => {
-                if !self.world.enum_info(enumeration).variants[variant as usize]
-                    .1
-                    .is_empty()
-                {
-                    return outside("a variant constructor as a value");
-                }
+                let info = self.world.enum_info(enumeration);
+                let arity = info.variants[variant as usize].1.len();
                 let data = self.data_enum(enumeration);
-                term(Term::Ctor(data, variant, Vec::new()))
+                if arity == 0 {
+                    term(Term::Ctor(data, variant, Vec::new()))
+                } else {
+                    let name = info.variants[variant as usize].0.clone();
+                    let site = self.site(body.module, body.ast.expr(id).span);
+                    self.wrapper(&name, arity, site, |fields| {
+                        Term::Ctor(
+                            data,
+                            variant,
+                            fields
+                                .into_iter()
+                                .enumerate()
+                                .map(|(at, field)| (at as u32, field))
+                                .collect(),
+                        )
+                    })
+                }
             }
-            NameRes::Builtin(_) => return outside("a builtin as a value"),
-            NameRes::StructCtor(_) => return outside("a constructor as a value"),
+            NameRes::Builtin(builtin) => {
+                let row = self.world.builtin(builtin);
+                let prim = match row.written.kind {
+                    Builtin::TaskJoin | Builtin::Cap(CapOp::Delegate) => {
+                        return outside("a builtin whose step reads its types as a value");
+                    }
+                    kind => primitive(kind)?,
+                };
+                if row.written.first_inout || row.written.first_read {
+                    return outside("a builtin that borrows its first argument as a value");
+                }
+                let site = self.site(body.module, body.ast.expr(id).span);
+                self.wrapper(&row.written.name, row.params.len(), site, |args| {
+                    Term::Primitive(
+                        prim,
+                        args.into_iter()
+                            .enumerate()
+                            .map(|(param, value)| Arg {
+                                param: param as u32,
+                                kind: ArgKind::Value(value),
+                            })
+                            .collect(),
+                        site,
+                    )
+                })
+            }
+            NameRes::StructCtor(owner) => {
+                let info = self.world.struct_info(owner);
+                let data = self.data_struct(owner)?;
+                let site = self.site(body.module, body.ast.expr(id).span);
+                self.wrapper(&info.name, info.fields.len(), site, |fields| {
+                    Term::Ctor(
+                        data,
+                        0,
+                        fields
+                            .into_iter()
+                            .enumerate()
+                            .map(|(at, field)| (at as u32, field))
+                            .collect(),
+                    )
+                })
+            }
         })
+    }
+
+    /// A builtin or constructor named as a value: the function of `arity` parameters whose body is
+    /// `body` of their values, as `[E-EXPR]`'s resolved name makes it.
+    fn wrapper(
+        &mut self,
+        name: &str,
+        arity: usize,
+        site: Site,
+        body: impl FnOnce(Vec<T>) -> Term,
+    ) -> T {
+        self.fire(Rule::GValue);
+        let params = (0..arity as u32)
+            .map(|slot| Param {
+                slot,
+                mode: Mode::Value,
+            })
+            .collect();
+        let values = (0..arity as u32)
+            .map(|slot| {
+                term(Term::Move(Rc::new(Place {
+                    root: Root::Local(slot),
+                    path: Vec::new(),
+                })))
+            })
+            .collect();
+        let code = self.reserve(None);
+        self.code[code as usize] = Some(Code {
+            name: Rc::from(name),
+            params,
+            slots: arity as u32,
+            body: term(body(values)),
+            site,
+            retiring: None,
+            entry: Vec::new(),
+        });
+        term(Term::Value(Value::Fn(code)))
     }
 
     /// `[E-PLACE]`: a local, or a field or list index of a place.
@@ -1580,6 +1721,16 @@ impl<'checked> Elaborator<'checked> {
                 None
             }
             ExprKind::Index { base, index } => {
+                if body
+                    .tables
+                    .index_kind
+                    .get(&id)
+                    .is_some_and(|kind| kind.is_domain())
+                {
+                    return outside(
+                        "a graph-domain index: every inout call on a domain copies it whole in this oracle",
+                    );
+                }
                 let Some(mut place) = self.place(body, *base)? else {
                     return Ok(None);
                 };
@@ -1826,7 +1977,23 @@ impl<'checked> Elaborator<'checked> {
                 ));
             }
             StmtKind::Assign { target, op, value } => {
-                let Some(place) = self.place(body, *target)? else {
+                let place = match &body.ast.expr(*target).kind {
+                    ExprKind::Index { base, index }
+                        if body.tables.index_kind.get(target) == Some(&IndexKind::ListSlice) =>
+                    {
+                        match self.place(body, *base)? {
+                            Some(mut place) => {
+                                let at = self.site(body.module, body.ast.expr(*target).span);
+                                let range = self.operand(body, *index)?;
+                                place.path.push(Proj::Index(range, at));
+                                Some(place)
+                            }
+                            None => None,
+                        }
+                    }
+                    _ => self.place(body, *target)?,
+                };
+                let Some(place) = place else {
                     return outside("an assignment to something other than a place");
                 };
                 let op = match op {
@@ -1850,19 +2017,36 @@ impl<'checked> Elaborator<'checked> {
                         iterable,
                         body: inner,
                     } => {
-                        match Self::ty(body, *iterable) {
+                        let mut entries = None;
+                        match &Self::ty(body, *iterable) {
                             Some(
                                 Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Bytes,
                             ) => {}
                             Some(Ty::Struct(id, _))
-                                if id == self.world.range || Some(id) == self.world.stride() => {}
+                                if *id == self.world.range || Some(*id) == self.world.stride() => {}
+                            Some(Ty::Struct(id, theta))
+                                if self
+                                    .world
+                                    .domains
+                                    .is_some_and(|domains| domains.arena == *id) =>
+                            {
+                                let domains = self.world.domains.expect("an arena is a domain");
+                                entries = Some(self.code_for(domains.entries, theta.clone())?);
+                            }
                             _ => {
                                 return outside(
                                     "an iteration of something other than a list or range",
                                 );
                             }
                         }
-                        let iterable = self.operand(body, *iterable)?;
+                        let mut iterable = self.operand(body, *iterable)?;
+                        if let Some(entries) = entries {
+                            let args = vec![Arg {
+                                param: 0,
+                                kind: ArgKind::Value(iterable),
+                            }];
+                            iterable = term(Term::Call(Callee::Fn(entries), args, site));
+                        }
                         let pat = self.pattern(body, *pat)?;
                         let inner = self.expr(body, *inner)?;
                         Term::Loop(Loop::Iterate(pat, iterable), inner)
