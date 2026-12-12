@@ -885,7 +885,6 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// The row of the field a call by dot calls, `base.field(...)`.
     /// Whether `module.name` names a function, a builtin or a constant, which reaches what naming it unqualified does.
     fn names_module_value(&self, expr: ExprId) -> Result<bool, CompilerError> {
         self.budget.lookup(4)?;
@@ -903,17 +902,31 @@ impl<'budget> Walk<'budget> {
         if target != Some(CallTarget::Value) {
             return Ok(None);
         }
-        let ExprKind::MethodCall { base, .. } = self.ast.expr(expr).kind else {
+        let ExprKind::MethodCall { base, optional, .. } = self.ast.expr(expr).kind else {
             return Ok(None);
         };
         self.budget.lookup(8)?;
-        let (Some(&field), Some(Ty::Struct(id, args))) = (
+        let (Some(&field), Some(receiver)) = (
             self.tables.field_resolutions.get(&expr),
             self.tables.expr_tys.get(&base),
         ) else {
             return Ok(None);
         };
         self.budget.work(1)?;
+        let receiver = if optional {
+            match receiver {
+                Ty::Enum(id, args) if *id == self.world.option => match args.as_slice() {
+                    [payload] => payload,
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            }
+        } else {
+            receiver
+        };
+        let Ty::Struct(id, args) = receiver else {
+            return Ok(None);
+        };
         let Some((_, ty)) = self.world.struct_info(*id).fields.get(field as usize) else {
             return Ok(None);
         };

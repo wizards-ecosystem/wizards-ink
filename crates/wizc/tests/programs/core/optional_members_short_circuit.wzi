@@ -4,7 +4,7 @@
 struct Point {
     x: Int
     y: Int?
-    f: fn(Int) -> Int
+    f: fn(Int) -> Int uses io
 }
 
 resource Ticket {
@@ -47,7 +47,8 @@ fn ordinate(point: Point) -> Int? {
     point.y
 }
 
-fn double(n: Int) -> Int {
+fn double(n: Int) -> Int uses io {
+    print("double {n}")
     n * 2
 }
 
@@ -61,7 +62,7 @@ fn observed(point: Point?, count: inout Int) -> Point? {
     point
 }
 
-fn main() {
+fn main() uses io {
     let missing: Point? = None
     let point = Some(Point(x: 2, y: Some(3), f: double))
     let no_y = Some(Point(x: 2, y: None, f: double))
