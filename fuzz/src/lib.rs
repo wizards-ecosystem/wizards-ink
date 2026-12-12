@@ -372,9 +372,7 @@ fn syntax_clean_modules(source: &str) -> Result<Vec<ModuleData>, String> {
     for module in &modules {
         let found = module.syntax_diagnostics();
         if !found.is_empty() {
-            return Err(format!(
-                "the source has syntax diagnostics: {found:?}"
-            ));
+            return Err(format!("the source has syntax diagnostics: {found:?}"));
         }
     }
     Ok(modules)
