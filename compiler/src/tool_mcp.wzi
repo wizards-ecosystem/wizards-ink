@@ -3,9 +3,9 @@ import std.json
 import query_catalogue
 import query_catalogue.Kind
 import query_catalogue.Param
-import query_catalogue.Question
 import query_catalogue.Rule
 import query_inputs.Input
+import query_prefix
 import query_service
 import query_service.Service
 import tool_json
@@ -396,7 +396,7 @@ fn list(release: String, id: json.Value, params: json.Value, newer: Bool) -> jso
         .map(
             fn(item) {
                 var params = item.params
-                if newer && item.question != Question.Open {
+                if newer && query_catalogue.needs_program(item.question) {
                     params.extend(closed)
                 }
                 tool(item.name, item.summary, params)
@@ -550,7 +550,9 @@ fn call(
         }
         Err(error) =>
             (
-                tool_json.object([tool_json.member("error", json.Value.Text(error))]),
+                tool_json.object(
+                    [tool_json.member("error", query_prefix.failure(error))],
+                ),
                 error,
                 true,
             )
@@ -598,6 +600,11 @@ fn workspace_call(
         var result = fields
         result.push(tool_json.member("workspace", json.Value.Text(handle)))
         return Ok(tool_json.object(result))
+    }
+    if let Some(entry) = query_catalogue.lookup(name) {
+        if !query_catalogue.needs_program(entry.question) {
+            return query_service.call(caps, &connection.implicit, name, args)
+        }
     }
     let handle =
         tool_json.text(args, "workspace")

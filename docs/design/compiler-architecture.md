@@ -1111,9 +1111,10 @@ python3 scripts/verify.py bootstrap --out ../wizzy-bootstrap
 ```
 
 The [runner](../../crates/wizc/tests/corpus/bootstrap.rs) stages the linker and runtime,
-copies the compiler and standard sources into `builds/first` and `builds/second`, then
-builds A once in each directory with `wzi build`. The two builds run in sequence to limit
-peak memory. A emits B's image in the first directory. B emits C's
+copies the compiler, standard sources, and diagnostic explanation catalogue into
+`builds/first` and `builds/second`, then builds A once in each directory with `wzi build`.
+Stage 0 embeds the [same catalogue](../../crates/wizc/src/standard/explanations.md).
+The two builds run in sequence to limit peak memory. A emits B's image in the first directory. B emits C's
 in the second. Rust checks each image against its own source tree, authorizes the launch
 from that source and lowers and links the verified program. Neither generation reads an
 image from disk as its input.
@@ -1241,7 +1242,7 @@ bootstrap build. The root is relative to that directory.
 ```
 
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
-`def-hash` and `doc`.
+`def-hash`, `explain` and `doc`.
 Put `--standard-sources DIR` immediately after the command or set `WZI_STANDARD_SOURCES`.
 The query catalogue lists the implemented questions. For example, in `builds/first`:
 
@@ -1254,7 +1255,13 @@ The query catalogue lists the implemented questions. For example, in `builds/fir
 `serve` reads one JSON request per line. A file edit replaces a snapshot and advances
 its revision only when the text changes. The CLI, LSP and MCP adapters use the same
 query service. The effects report and the capability manifest both read the checked
-summary. The public interface and documentation use the same signatures. The executable
+summary. The public interface and documentation use the same signatures. Both compilers
+read the explanation catalogue from the standard sources. A completion witness must pass
+the batch check under the original file name and revision. The Wizzy service returns
+a null profile until it accounts for compiler requests, so the verdict alone cannot
+establish parity with the budgeted stage 0 query.
+
+The executable
 still relies on the host for package installation,
 launch grants, verification, native code generation and linking.
 

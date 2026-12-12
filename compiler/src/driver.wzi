@@ -17,11 +17,13 @@ import loader
 import loader.Module
 import lower_world.Unlowered
 import manifest
+import names
 import report
 import resolve
 import resolve.Program
 import syntax
 import task_escape
+import tool_paths
 import tree
 
 pub fn canonical(
@@ -169,6 +171,23 @@ pub fn declared_units(
     }
     let (declared, checked_units) = declare.declare(units, source.world, source.prelude)
     Declaration(modules, units: checked_units, resolutions, declared)
+}
+
+fn filename_issue(module: Module) -> report.Diagnostic? {
+    if module.key.package == "std" || tool_paths.virtual(module.path) {
+        return None
+    }
+    let (_, file) = tool_paths.split(module.path)
+    let stem = tool_paths.source_name(file) ?? return None
+    if names.is_canonical(stem, names.NameClass.Snake) {
+        return None
+    }
+    let message = match names.canonicalize(stem, names.NameClass.Snake) {
+        Some(name) =>
+            "`{stem}` is not a canonical module filename; use `{name}.wzi` (snake_case)"
+        None => "`{stem}` is not a canonical module filename (snake_case)"
+    }
+    Some(report.error("noncanonical-name", 0, 0, message))
 }
 
 pub fn declaration_diagnostics(d: Declaration, index: Int) -> List<report.Diagnostic> {
@@ -320,6 +339,9 @@ pub fn analyze_partial(
         diagnostics.extend(effected.diagnostics[index])
         if index == entry_unit {
             diagnostics.extend(refused)
+        }
+        if let Some(issue) = filename_issue(d.modules[index]) {
+            diagnostics.push(issue)
         }
         issues.push(diagnostics)
     }

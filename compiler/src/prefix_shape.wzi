@@ -1,0 +1,217 @@
+import token.TokenKind
+import token.Tokens
+
+pub enum Open {
+    Parenthesis
+    Bracket
+    Block(Int)
+    Arms(Int)
+    Text
+    Interpolation
+}
+
+pub struct Shape {
+    frames: List<Open>
+    operand: Bool
+    comment: Bool
+}
+
+pub enum Slot {
+    Operand
+    Tail(Int)
+    Arm(Int)
+}
+
+pub struct Plan {
+    fills: List<String?>
+    bindings: List<(Int, String)>
+}
+
+pub struct Suffix {
+    text: String
+    starts: List<Int>
+}
+
+pub fn read(tokens: Tokens) -> Shape? {
+    var frames = List<Open>()
+    var matched: Int? = None
+    var last: TokenKind? = None
+    var meaningful: TokenKind? = None
+    for index in 0..tokens.kinds.len() {
+        let kind = tokens.kinds[index]
+        let at = tokens.starts[index]
+        match kind {
+            Lparen => frames.push(Parenthesis)
+            Lbracket => frames.push(Bracket)
+            Lbrace if matched == Some(frames.len()) => {
+                matched = None
+                frames.push(Arms(at))
+            }
+            Lbrace => frames.push(Block(at))
+            StringOpen => frames.push(Text)
+            HoleOpen => frames.push(Interpolation)
+            Match => {
+                matched = Some(frames.len())
+            }
+            Rparen | Rbracket | StringClose | HoleClose => {
+                let expected = match kind {
+                    Rparen => Parenthesis
+                    Rbracket => Bracket
+                    StringClose => Text
+                    _ => Interpolation
+                }
+                if frames.pop() != Some(expected) {
+                    return None
+                }
+            }
+            Rbrace => match frames.pop() {
+                Some(Block(_)) | Some(Arms(_)) => {}
+                _ => return None
+            }
+            _ => {}
+        }
+        match kind {
+            Eof | StringRejected | HoleRejected => {}
+            _ => {
+                last = Some(kind)
+                match kind {
+                    Whitespace | Newline | Comment | DocComment => {}
+                    _ => {
+                        meaningful = Some(kind)
+                    }
+                }
+            }
+        }
+    }
+    let operand = meaningful.map(expects_operand) ?? false
+    let comment = last == Some(Comment) || last == Some(DocComment)
+    Some(Shape(frames, operand, comment))
+}
+
+fn expects_operand(kind: TokenKind) -> Bool {
+    match kind {
+        Plus |
+            Minus |
+            Star |
+            Slash |
+            Percent |
+            Eq |
+            EqEq |
+            BangEq |
+            Lt |
+            LtEq |
+            Gt |
+            GtEq |
+            Bang |
+            AmpAmp |
+            PipePipe |
+            PlusEq |
+            MinusEq |
+            StarEq |
+            SlashEq |
+            PercentEq |
+            QuestionQuestion |
+            FatArrow |
+            Comma |
+            Lparen |
+            Lbracket |
+            Return |
+            In |
+            If |
+            While |
+            Try |
+            Assert |
+            HoleOpen |
+            DotDot |
+            DotDotEq => true
+        _ => false
+    }
+}
+
+pub fn slots(shape: Shape) -> List<Slot> {
+    var found = List<Slot>()
+    if shape.operand {
+        found.push(Operand)
+    }
+    var frame = shape.frames.len()
+    while frame > 0 {
+        frame -= 1
+        match shape.frames[frame] {
+            Block(_) => found.push(Tail(frame))
+            Arms(_) => found.push(Arm(frame))
+            _ => {}
+        }
+    }
+    found
+}
+
+pub let catch_all = "_ => "
+
+struct Writer {
+    parts: List<String>
+    offset: Int
+    starts: List<Int>
+    plan: Plan?
+}
+
+fn write(w: inout Writer, part: String) {
+    w.parts.push(part)
+    w.offset += part.byte_count()
+}
+
+fn fill(w: inout Writer) {
+    let next = w.starts.len()
+    let text = match w.plan {
+        Some(plan) => plan.fills[next] ?? ""
+        None => "???"
+    }
+    w.starts.push(w.offset)
+    write(&w, text)
+}
+
+pub fn render(shape: Shape, offset: Int, plan: Plan?) -> Suffix {
+    var w = Writer(parts: [], offset, starts: [], plan)
+    if shape.comment {
+        write(&w, "\n")
+    }
+    if shape.operand {
+        write(&w, " ")
+        fill(&w)
+    }
+    var frame = shape.frames.len()
+    while frame > 0 {
+        frame -= 1
+        match shape.frames[frame] {
+            Parenthesis => write(&w, ")")
+            Bracket => write(&w, "]")
+            Text => write(&w, "\"")
+            Interpolation => write(&w, "}}")
+            Block(_) => {
+                write(&w, "\n")
+                if let Some(plan) = plan {
+                    for (owner, name) in plan.bindings {
+                        if owner == frame {
+                            write(&w, "let _ = {name}\n")
+                        }
+                    }
+                }
+                fill(&w)
+                write(&w, "\n}}")
+            }
+            Arms(_) => {
+                let needed = match plan {
+                    Some(plan) => plan.fills[w.starts.len()].is_some()
+                    None => true
+                }
+                if needed {
+                    write(&w, "\n{catch_all}")
+                    fill(&w)
+                } else {
+                    w.starts.push(offset)
+                }
+                write(&w, "\n}}")
+            }
+        }
+    }
+    Suffix(text: w.parts.join(""), starts: w.starts)
+}

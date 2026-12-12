@@ -13,6 +13,7 @@ import query_service
 import query_stdio
 import tool_authority
 import tool_docs
+import tool_explain
 import tool_mcp
 import tool_lsp
 import tool_paths
@@ -67,6 +68,16 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
     } else {
         None
     }
+    let explanation = if command == "explain" {
+        let request = try tool_explain.options(args)
+        if request == tool_explain.Request.Help {
+            tool_explain.help()
+            return Ok(true)
+        }
+        Some(request)
+    } else {
+        None
+    }
     let standard =
         standard_path
             ?? (
@@ -75,6 +86,9 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
                         "the standard sources path is required; set WZI_STANDARD_SOURCES or use --standard-sources DIR",
                     )
             )
+    if let Some(request) = explanation {
+        return tool_explain.show(caps, standard, request)
+    }
     let release = env.var("WZI_RELEASE") ?? "0.3.0"
     let levels = env.var("WZI_LEVELS") ?? "2026"
     let toolchain =
@@ -98,7 +112,7 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
 
 fn query_help() uses io {
     io.write(
-        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--brief]\n\n",
+        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--code CODE] [--brief]\n\n",
     )
     for entry in query_catalogue.catalogue() {
         if entry.question != Question.Open && entry.question != Question.Edit {
@@ -131,7 +145,7 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
             brief = true
             continue
         }
-        if !["--file", "--root", "--line", "--column"].contains(option) {
+        if !["--file", "--root", "--line", "--column", "--code"].contains(option) {
             return Err("unknown query option `{option}`")
         }
         if options.contains_key(option) {
@@ -140,10 +154,32 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         options[option] = args.get(index) ?? return Err("`{option}` needs a value")
         index += 1
     }
+    if !query_catalogue.needs_program(entry.question) {
+        var params = List<json.Member>()
+        if let Some(code) = options["--code"] {
+            params.push(tool_json.member("code", json.Value.Text(code)))
+        }
+        if params.len() != options.len() {
+            return Err("`{question}` does not take a program or position")
+        }
+        var service = query_service.new(input)
+        let answer = try query_service.call(
+            caps,
+            &service,
+            question,
+            tool_json.object(params),
+        )
+        io.write("{json.write(answer)}\n")
+        io.flush()
+        return Ok(())
+    }
+    if options.contains_key("--code") {
+        return Err("unknown query option `--code`")
+    }
     let file = options["--file"]
     let root = options["--root"]
     let position = entry.params.any(fn(param) { param.name == "line" })
-    let params = if position {
+    var params = if position {
         let file = file ?? return Err("`{question}` needs --file, --line, and --column")
         let line = try coordinate(options["--line"], "--line")
         let column = try coordinate(options["--column"], "--column")
@@ -167,6 +203,10 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         } else {
             []
         }
+    }
+    if entry.question == Question.PrefixTypability {
+        // This one-shot session opens the saved source at revision zero.
+        params.push(tool_json.member("expectedRevision", tool_json.number(0)))
     }
     let target = match (root, file) {
         (Some(root), _) => tool_json.member("root", json.Value.Text(root))

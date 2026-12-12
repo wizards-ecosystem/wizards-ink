@@ -6,6 +6,7 @@ import format_check
 import query_authority
 import query_catalogue
 import query_catalogue.Question
+import query_explanations
 import query_facts
 import query_facts.Cursor
 import query_holes
@@ -15,6 +16,7 @@ import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
 import query_symbols
+import query_prefix
 import query_members
 import tool_json
 import tool_locations
@@ -31,10 +33,11 @@ pub struct Service {
     input: Input
     programs: List<Program>
     buffers: Map<String, String>
+    explanations: Map<String, String>?
 }
 
 pub fn new(input: Input) -> Service {
-    Service(input, programs: [], buffers: Map<String, String>())
+    Service(input, programs: [], buffers: Map<String, String>(), explanations: None)
 }
 
 pub fn call(
@@ -121,6 +124,16 @@ pub fn call(
             let found = try def_hash.collect(snapshot)
             Ok(json.Value.Array(found.map(def_hash.structured)))
         }
+        Question.Explain => {
+            let code =
+                tool_json.text(params, "code") ?? return Err("missing diagnostic code")
+            let found = try explanations(caps, &service)
+            Ok(query_explanations.explanation(code, found[code]))
+        }
+        Question.Explained => {
+            let found = try explanations(caps, &service)
+            Ok(tool_json.strings(query_explanations.codes(found)))
+        }
         Question.Format => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let (snapshot, at) = try file_of(service, file)
@@ -164,6 +177,23 @@ pub fn call(
                 }
             }
         }
+        Question.PrefixTypability => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let line =
+                tool_json.integer(params, "line") ?? return Err("missing query line")
+            let column =
+                tool_json.integer(params, "column") ?? return Err("missing query column")
+            let revision =
+                tool_json.integer(params, "expectedRevision")
+                    ?? return Err("missing expectedRevision")
+            let (snapshot, cursor) = try selection(
+                service,
+                file,
+                Position(line, column),
+                Units.Scalar,
+            )
+            query_prefix.at(snapshot, cursor, revision)
+        }
         Question.TypeAt |
             Question.ExpectedType |
             Question.Symbols |
@@ -181,6 +211,17 @@ pub fn call(
             answer(service, entry.question, file, Position(line, column), Units.Scalar)
         }
     }
+}
+
+fn explanations(caps: Caps, service: inout Service) -> Result<Map<String, String>, String>
+    uses fs.read
+{
+    if let Some(known) = service.explanations {
+        return Ok(known)
+    }
+    let found = try query_explanations.load(caps, service.input.standard)
+    service.explanations = Some(found)
+    Ok(found)
 }
 
 pub fn answer(

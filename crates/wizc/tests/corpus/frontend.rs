@@ -636,12 +636,12 @@ fn every_input_lexes_parses_and_formats_alike_in_wizzy_and_stage_0() {
     frontend_agrees(1);
 }
 
-/// The standard sources written in Wizzy, the prelude, the language source and the instruction table, as the Wizzy
-/// compiler reads them: `/std/<name>`.
+/// Sources and compiler-owned data the Wizzy compiler reads under `/std/<name>`.
 fn standard_files() -> Host {
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut paths = wzi_files(&source.join("standard"), false);
     paths.push(source.join("prelude.wzi"));
+    paths.push(source.join("standard/explanations.md"));
     paths.push(repo().join(wizir::language::PATH));
     paths.push(repo().join("crates/wizir/src/instructions.toml"));
     let files = paths

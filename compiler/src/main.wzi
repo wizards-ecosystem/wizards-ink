@@ -70,7 +70,8 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
             ("lsp", _) |
             ("def-hash", _) |
             ("effects", _) |
-            ("capabilities", _) => tool_cli.launch(caps, mode, args[1..args.len()])
+            ("capabilities", _) |
+            ("explain", _) => tool_cli.launch(caps, mode, args[1..args.len()])
         ("fmt", 1) => format_source(read_source(), false)
         ("fmt", 2) if args[1] == "--check" => format_source(read_source(), true)
         ("check", _) => {
@@ -151,7 +152,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {

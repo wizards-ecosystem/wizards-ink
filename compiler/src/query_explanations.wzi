@@ -1,0 +1,84 @@
+import std.fs
+import std.json
+import tool_json
+
+let filename = "explanations.md"
+
+pub fn load(caps: Caps, standard: String) -> Result<Map<String, String>, String>
+    uses fs.read
+{
+    let opened = match fs.read_only(caps, standard) {
+        Ok(opened) => opened
+        Err(error) => return Err("cannot read the standard sources: {error}")
+    }
+    let text = match fs.read_text(opened, filename) {
+        Ok(text) => text
+        Err(error) => return Err("cannot read {filename}: {error}")
+    }
+    read(text)
+}
+
+fn read(text: String) -> Result<Map<String, String>, String> {
+    if !text.starts_with("# ") || !text.ends_with("\n") {
+        return Err("{filename}: expected a heading and a final newline")
+    }
+    let sections = text.byte_slice(2..text.byte_count() - 1).split("\n\n# ")
+    var found = Map<String, String>()
+    for section in sections {
+        let parts = section.split("\n\n")
+        if parts.len() < 2 {
+            return Err("{filename}: expected a heading and its explanation")
+        }
+        let code = parts[0]
+        let prose = parts[1..parts.len()].join("\n\n")
+        if !is_code(code) {
+            return Err("{filename}: invalid diagnostic code `{code}`")
+        }
+        if prose.trim() == "" {
+            return Err("{filename}: empty explanation for `{code}`")
+        }
+        if found.contains_key(code) {
+            return Err("{filename}: duplicate explanation for `{code}`")
+        }
+        found[code] = prose
+    }
+    Ok(found)
+}
+
+fn is_code(code: String) -> Bool {
+    let first = code.encode_utf8().get(0) ?? return false
+    if !lowercase(first) {
+        return false
+    }
+    for part in code.split("-") {
+        if part == "" {
+            return false
+        }
+        for byte in part.encode_utf8() {
+            if !lowercase(byte) && !(0x30 <= byte <= 0x39) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn lowercase(byte: Uint8) -> Bool {
+    0x61 <= byte <= 0x7a
+}
+
+pub fn codes(found: Map<String, String>) -> List<String> {
+    found.keys().sorted()
+}
+
+pub fn explanation(code: String, text: String?) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("code", json.Value.Text(code)),
+            tool_json.member(
+                "explanation",
+                text.map(fn(prose) { json.Value.Text(prose) }) ?? json.Value.Null,
+            ),
+        ],
+    )
+}

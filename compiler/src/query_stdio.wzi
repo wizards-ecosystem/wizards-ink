@@ -1,6 +1,7 @@
 import std.json
 import query_catalogue
 import query_inputs.Input
+import query_prefix
 import query_service
 import tool_json
 import tool_wire
@@ -77,7 +78,7 @@ fn error(id: json.Value, why: String) uses io {
             [
                 tool_json.member("id", id),
                 tool_json.member("ok", json.Value.Bool(false)),
-                tool_json.member("error", json.Value.Text(why)),
+                tool_json.member("error", query_prefix.failure(why)),
             ],
         ),
     )

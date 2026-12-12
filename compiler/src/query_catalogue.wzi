@@ -12,6 +12,7 @@ pub enum Question {
     Holes
     Fits
     ContextFor
+    PrefixTypability
     AllowedEffects
     Definition
     Hover
@@ -20,6 +21,8 @@ pub enum Question {
     PublicInterface
     Effects
     Capabilities
+    Explain
+    Explained
 }
 
 pub enum Kind {
@@ -68,7 +71,23 @@ fn position() -> List<Param> {
     ]
 }
 
+pub fn needs_program(question: Question) -> Bool {
+    match question {
+        Question.Open | Question.Explain | Question.Explained => false
+        _ => true
+    }
+}
+
 pub fn catalogue() -> List<Entry> {
+    var prefix = position()
+    prefix.push(
+        Param(
+            name: "expectedRevision",
+            kind: Kind.Nonnegative,
+            rule: Rule.Required,
+            about: "the published source revision the answer must hold for",
+        ),
+    )
     [
         Entry(
             question: Question.Open,
@@ -113,7 +132,7 @@ pub fn catalogue() -> List<Entry> {
         Entry(
             question: Question.ExpectedType,
             name: "expectedType",
-            summary: "The type a value written at this position has to have, including between tokens.",
+            summary: "The type a value written at this position has to have, including between tokens, where nothing is written yet.",
             params: position(),
         ),
         Entry(
@@ -131,20 +150,26 @@ pub fn catalogue() -> List<Entry> {
         Entry(
             question: Question.Holes,
             name: "holes",
-            summary: "Every `???` in the program, with its type, allowed effects, scope and ranked fits.",
+            summary: "Every `???` in the program: the type that belongs there, what a function here may do, what is in scope, and ranked ways to fill it.",
             params: [],
         ),
         Entry(
             question: Question.Fits,
             name: "fits",
-            summary: "The type, scope and ranked fits for a written hole or a cursor.",
+            summary: "The same, for the position under a cursor, whether or not a `???` is written there. A cursor is a hole.",
             params: position(),
         ),
         Entry(
             question: Question.ContextFor,
             name: "contextFor",
-            summary: "The gap at a position with related declarations and revisioned compiler facts.",
+            summary: "Everything that bears on the gap at a position: the type that belongs there, what is in scope, what would fit, and the declarations a reader needs: the expected type's own, and every candidate's.",
             params: position(),
+        ),
+        Entry(
+            question: Question.PrefixTypability,
+            name: "prefixTypability",
+            summary: "Whether the file's text before a position can still extend to a well-typed program: possible with a completion witness, impossible with a sound argument, or unknown with its reason.",
+            params: prefix,
         ),
         Entry(
             question: Question.AllowedEffects,
@@ -185,8 +210,20 @@ pub fn catalogue() -> List<Entry> {
         Entry(
             question: Question.DefHash,
             name: "defHash",
-            summary: "The SHA-256 of every declaration's canonical formatted source, tagged with its formatting scheme.",
+            summary: "The content hash of every declaration in the program containing a file: the sha256 of its canonical formatted text, tagged with the scheme that formats it.",
             params: [text("file", "path of a file in the program")],
+        ),
+        Entry(
+            question: Question.Explain,
+            name: "explain",
+            summary: "The long-form explanation of a diagnostic code.",
+            params: [text("code", "a diagnostic code, such as missing-effect")],
+        ),
+        Entry(
+            question: Question.Explained,
+            name: "explained",
+            summary: "Every diagnostic code that has a long-form explanation.",
+            params: [],
         ),
         Entry(
             question: Question.Format,
@@ -215,7 +252,7 @@ pub fn validate(entry: Entry, value: json.Value) -> Result<(), String> {
     var supplied = Set<String>()
     for field in fields {
         if !entry.params.any(fn(param) { param.name == field.key }) {
-            return Err("unknown parameter `{field.key}` for `{entry.name}`")
+            return Err("`{entry.name}` has no `{field.key}` parameter")
         }
         if supplied.contains(field.key) {
             return Err("duplicate parameter `{field.key}` for `{entry.name}`")

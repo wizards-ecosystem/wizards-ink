@@ -32,7 +32,7 @@ pub struct Symbol {
     location: Location?
 }
 
-struct Scope {
+pub struct Scope {
     start: Int
     end: Int
     visible: Int
@@ -281,7 +281,11 @@ pub fn parents(syntax: view.Syntax) -> List<NodeId?> {
     tree
 }
 
-fn binding_scope(syntax: view.Syntax, parents: List<NodeId?>, binder: NodeId) -> Scope? {
+pub fn binding_scope(
+    syntax: view.Syntax,
+    parents: List<NodeId?>,
+    binder: NodeId,
+) -> Scope? {
     var parent = parents[binder.index]
     while let Some(node) = parent {
         let kind = view.kind(syntax, node)

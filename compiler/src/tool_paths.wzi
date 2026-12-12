@@ -17,9 +17,28 @@ pub fn split(path: String) -> (String, String) {
     (if parent != "" { parent } else if path.starts_with("/") { "/" } else { "." }, name)
 }
 
+pub fn scheme(name: String) -> Bool {
+    let bytes = name.encode_utf8()
+    if bytes.len() == 0 || !alpha(bytes[0]) {
+        return false
+    }
+    for index in 1..bytes.len() {
+        let byte = bytes[index]
+        if !alpha(byte) && !(48 <= byte <= 57) && byte != 43 && byte != 45 && byte != 46 {
+            return false
+        }
+    }
+    true
+}
+
+pub fn alpha(byte: Uint8) -> Bool {
+    65 <= byte <= 90 || 97 <= byte <= 122
+}
+
 pub fn virtual(path: String) -> Bool {
     let parts = path.split(":")
-    parts.len() > 1 && !parts[0].contains("/")
+    parts.len() > 1 && parts[0].len() > 1 && scheme(parts[0])
+        && parts[0].to_lower() != "file"
 }
 
 pub fn lexical(path: String) -> String {

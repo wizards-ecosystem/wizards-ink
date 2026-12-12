@@ -102,6 +102,48 @@ def public_interface(launched, bootstrap, workspace):
         assert projected == json.loads(result.stdout)
 
 
+def explanation_frontends(command, launched, standard, bootstrap):
+    catalogue = (standard / "explanations.md").read_text(encoding="utf-8")
+    explanations = dict(section.split("\n\n", 1) for section in catalogue[2:-1].split("\n\n# "))
+    absent = "unlisted-fixture-explanation"
+    requests = [request("explained", identity="list")]
+    requests.extend(request("explain", {"code": code}, code) for code in explanations)
+    requests.append(request("explain", {"code": absent}, absent))
+    replies = {
+        reply["id"]: reply["result"]
+        for reply in map(
+            json.loads,
+            launched("serve", stdin=b"".join(encoded(row) + b"\n" for row in requests)).splitlines()[1:],
+        )
+    }
+    assert replies["list"] == sorted(explanations)
+    for code, text in explanations.items():
+        assert replies[code] == {"code": code, "explanation": text}
+    assert replies[absent] == {"code": absent, "explanation": None}
+    assert json.loads(launched("query", "explain", "--code", "missing-effect")) == replies["missing-effect"]
+    listed = launched("explain", "--list", "--json")
+    assert json.loads(listed) == replies["list"]
+    known = launched("explain", "missing-effect")
+    assert known.decode() == f"missing-effect\n\n{explanations['missing-effect']}\n"
+    failure = subprocess.run(
+        command("explain", absent, "--json"), cwd=COMPILER,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
+    )
+    assert failure.returncode == 1 and not failure.stderr
+    assert json.loads(failure.stdout) == replies[absent]
+    if bootstrap is not None:
+        for args, status, stdout in [
+            (("--list", "--json"), 0, listed),
+            (("missing-effect",), 0, known),
+            ((absent, "--json"), 1, failure.stdout),
+        ]:
+            seed = subprocess.run(
+                [bootstrap, "explain", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+            )
+            assert (seed.returncode, seed.stdout, seed.stderr) == (status, stdout, b"")
+    return replies["missing-effect"], replies["list"]
+
+
 def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
@@ -127,6 +169,8 @@ def run(directory, bootstrap, compiler):
             command(mode, *arguments), cwd=COMPILER, input=stdin,
             stdout=subprocess.PIPE, check=True, timeout=150,
         ).stdout
+
+    explanation, explained = explanation_frontends(command, launched, standard, bootstrap)
 
     work = directory / "work"
     source = work / "src"
@@ -160,6 +204,12 @@ def run(directory, bootstrap, compiler):
         "    let selected: Int = ???\n    let _ = ready\n    selected\n}\n"
     )
     gaps.write_text(gap_text, encoding="utf-8")
+    prefix_source = "fn main() {\n    let _ = 1 +"
+    candidate = directory / "candidate.wzi"
+    invalid_name = directory / "candidate_1.wzi"
+    for path in (candidate, invalid_name):
+        path.write_text(prefix_source, encoding="utf-8")
+    cursor = {"line": 1, "column": len(prefix_source.splitlines()[1]), "expectedRevision": 0}
     gap_position = {"file": str(gaps), "line": 3, "column": 25}
     revised = "\n\nfn main() {\n    let number = true\n    let _ = number\n}\n"
     requests = [
@@ -192,12 +242,18 @@ def run(directory, bootstrap, compiler):
         request("contextFor", gap_position, "before"),
         request("edit", {"file": str(gaps), "source": gap_text.replace("{ 1 }", "{ 2 }")}, "change-gaps"),
         request("contextFor", gap_position, "after"),
+        request("open", {"file": str(candidate)}, "open-prefix"),
+        request("prefixTypability", dict(cursor, file=str(candidate)), "possible"),
+        request("prefixTypability", dict(cursor, file=str(candidate), expectedRevision=1), "stale"),
+        request("open", {"file": str(invalid_name)}, "open-invalid"),
+        request("prefixTypability", dict(cursor, file=str(invalid_name)), "invalid"),
         request("shutdown", identity=10),
     ]
     data = b"{invalid\n" + b"\n".join(map(encoded, requests)) + b"\n"
     (
         banner, malformed, rejected, opened, hashes, _, reformatted, typed, symbols, members, target, edited, changed,
-        reopened, unfinished, expected, issues, _, holes, fits, before, _, after, shutdown,
+        reopened, unfinished, expected, issues, _, holes, fits, before, _, after,
+        _, possible, stale, _, invalid_prefix, shutdown,
     ) = [
         json.loads(line) for line in launched("serve", stdin=data).splitlines()
     ]
@@ -227,6 +283,13 @@ def run(directory, bootstrap, compiler):
     assert unfinished["ok"] and expected["result"] == {"expected_type": "Int"}
     assert all(issue["code"] != "hole" for issue in issues["result"])
     assert shutdown["ok"]
+    assert stale["error"]["code"] == "compiler-invalidated"
+    assert possible["result"]["verdict"] == "possible"
+    assert invalid_prefix["result"]["verdict"] == "unknown"
+    assert invalid_prefix["result"]["witness"] is None
+    if bootstrap is not None:
+        candidate.write_text(prefix_source + possible["result"]["witness"], encoding="utf-8")
+        subprocess.run([bootstrap, "check", candidate, "--deny-warnings"], check=True, timeout=30)
     assert holes["result"][0]["at"] == fits["result"]["at"]
     choices = [fit["text"] for fit in fits["result"]["fits"]]
     context = reference("contextFor", gaps, 4, 26)
@@ -456,6 +519,10 @@ fn main() {
             assert modern("server/discover")["supportedVersions"] == ["2026-07-28"]
             schemas = {tool["name"]: tool["inputSchema"] for tool in modern("tools/list")["tools"]}
             assert schemas["open"]["oneOf"] == [{"required": ["file"]}, {"required": ["root"]}]
+            assert "workspace" not in schemas["explain"]["properties"]
+            assert "workspace" not in schemas["explained"]["properties"]
+            assert call("explain", {"code": "missing-effect"})["structuredContent"] == explanation
+            assert call("explained", {})["structuredContent"] == explained
             assert "workspace" in schemas["typeAt"]["required"]
             assert call("open", {"file": str(outside)})["isError"]
             opened = call("open", {"file": "src/main.wzi"})["structuredContent"]

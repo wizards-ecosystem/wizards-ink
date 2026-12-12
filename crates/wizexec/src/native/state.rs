@@ -751,15 +751,10 @@ impl NativeState {
         let loan = self.place_loans[index]
             .as_ref()
             .expect("a borrowed place names a retained loan");
-        let (frame, reg) = (loan.frame, loan.root);
-        if loan.fields.is_empty() {
-            NativeSlot::Borrowed { frame, reg }
-        } else {
-            NativeSlot::BorrowedPlace {
-                frame,
-                reg,
-                fields: loan.fields.clone(),
-            }
+        NativeSlot::BorrowedPlace {
+            frame: loan.frame,
+            reg: loan.root,
+            fields: loan.fields.clone(),
         }
     }
 

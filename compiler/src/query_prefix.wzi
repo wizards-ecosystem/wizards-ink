@@ -1,0 +1,331 @@
+import std.json
+import diagnostics
+import lexer
+import lexer.Lexed
+import prefix_plan
+import prefix_shape
+import prefix_shape.Shape
+import query_facts.Cursor
+import query_inputs
+import query_inputs.Snapshot
+import report.Diagnostic
+import token.TokenKind
+import tool_json
+import tree.NodeId
+import tree.NodeKind
+import view
+import view.Syntax
+
+pub let invalidated = "compiler operation invalidated"
+
+let outside_body = "the position is not inside a function or test body"
+
+let incomplete_header = "the item header before the position does not parse"
+
+let unresolved_imports = "the module's imports do not resolve"
+
+let dropped_import = "an import after the position would leave the import graph"
+
+let hole_in_prefix = "the prefix contains a typed hole, which no witness may contain"
+
+let unbalanced = "the prefix's delimiters do not nest"
+
+let lexical_rule =
+    "a lexical rule rejects this text, and appending a suffix cannot change how it lexes"
+
+struct Site {
+    start: Int
+    body: NodeId
+}
+
+enum Decision {
+    Possible(String)
+    Impossible(Diagnostic)
+    Unknown(String)
+}
+
+pub fn at(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    revision: Int,
+) -> Result<json.Value, String> {
+    let current = snapshot.revisions[cursor.index]
+    if revision != current {
+        return Err(invalidated)
+    }
+    let decision = try decide(snapshot, cursor)
+    let source = snapshot.units[cursor.index]
+    let (verdict, witness, argument, reason) = match decision {
+        Possible(suffix) =>
+            ("possible", json.Value.Text(suffix), json.Value.Null, json.Value.Null)
+        Impossible(issue) =>
+            (
+                "impossible",
+                json.Value.Null,
+                tool_json.object(
+                    [
+                        tool_json.member("reason", json.Value.Text(lexical_rule)),
+                        tool_json.member(
+                            "diagnostic",
+                            diagnostics.structured(source, issue),
+                        ),
+                    ],
+                ),
+                json.Value.Null,
+            )
+        Unknown(reason) =>
+            ("unknown", json.Value.Null, json.Value.Null, json.Value.Text(reason))
+    }
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member("verdict", json.Value.Text(verdict)),
+                tool_json.member("witness", witness),
+                tool_json.member("argument", argument),
+                tool_json.member("reason", reason),
+                tool_json.member("scope", query_scope(snapshot, cursor, current)),
+                // This service has no declared request-accounting profile.
+                tool_json.member("profile", json.Value.Null),
+            ],
+        ),
+    )
+}
+
+fn query_scope(snapshot: Snapshot, cursor: Cursor, revision: Int) -> json.Value {
+    let sources = (0..snapshot.count).map(
+        fn(index) {
+            tool_json.object(
+                [
+                    tool_json.member("file", json.Value.Text(snapshot.units[index].name)),
+                    tool_json.member(
+                        "revision",
+                        tool_json.number(snapshot.revisions[index]),
+                    ),
+                ],
+            )
+        },
+    )
+    tool_json.object(
+        [
+            tool_json.member(
+                "entry",
+                json.Value.Text(snapshot.units[snapshot.analysis.entry_unit].name),
+            ),
+            tool_json.member("file", json.Value.Text(snapshot.units[cursor.index].name)),
+            tool_json.member("offset", tool_json.number(cursor.offset)),
+            tool_json.member("revision", tool_json.number(revision)),
+            tool_json.member("sources", json.Value.Array(sources)),
+        ],
+    )
+}
+
+fn decide(snapshot: Snapshot, cursor: Cursor) -> Result<Decision, String> {
+    let site = body_at(snapshot, cursor) ?? return Ok(Decision.Unknown(outside_body))
+    if let Some(reason) = outside(snapshot, cursor, site) {
+        return Ok(Decision.Unknown(reason))
+    }
+    let prefix = match snapshot
+        .units[cursor.index]
+        .bytes[0..cursor.offset]
+        .decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err("cursor splits a UTF-8 character")
+    }
+    let lexed = lexer.lex(prefix)
+    if let Some(argument) = lexical_argument(lexed) {
+        return Ok(Decision.Impossible(argument))
+    }
+    if lexed.tokens.kinds.contains(Hole) {
+        return Ok(Decision.Unknown(hole_in_prefix))
+    }
+    let shape = prefix_shape.read(lexed.tokens) ?? return Ok(Decision.Unknown(unbalanced))
+    search(snapshot, cursor, site, prefix, shape)
+}
+
+fn body_at(snapshot: Snapshot, cursor: Cursor) -> Site? {
+    let found = snapshot.analysis.program.world
+    let s = snapshot.modules[cursor.index].outlined.syntax
+    let module = found.hosts + cursor.index
+    var selected: Site? = None
+    for function in found.fns {
+        if function.module == module {
+            if let Some(body) = function.body {
+                selected = narrower(
+                    s,
+                    cursor.offset,
+                    selected,
+                    Site(start: function.start, body),
+                )
+            }
+        }
+    }
+    for example in found.tests {
+        if example.module == module {
+            if let Some(body) = view.child(s, example.node, NodeKind.Block) {
+                selected = narrower(
+                    s,
+                    cursor.offset,
+                    selected,
+                    Site(start: view.start(s, example.node), body),
+                )
+            }
+        }
+    }
+    selected
+}
+
+fn narrower(s: Syntax, offset: Int, selected: Site?, candidate: Site) -> Site? {
+    let body = candidate.body
+    if view.generated(s, body) || view.start(s, body) >= offset {
+        return selected
+    }
+    let end = view.end(s, body)
+    let unclosed = end > 0 && end == s.source.len() && s.source[end - 1] != 0x7d
+    if offset > end || (offset == end && !unclosed) {
+        return selected
+    }
+    if let Some(old) = selected {
+        if end - view.start(s, body) >= view.end(s, old.body) - view.start(s, old.body) {
+            return selected
+        }
+    }
+    Some(candidate)
+}
+
+fn outside(snapshot: Snapshot, cursor: Cursor, site: Site) -> String? {
+    let module = snapshot.modules[cursor.index].outlined
+    let imports = module.outline.imports
+    let header_end = view.start(module.syntax, site.body) + 1
+    if module.has_syntax_issues {
+        for issue in module.shown {
+            if !issue.warning && issue.start < header_end && site.start < issue.end {
+                return Some(incomplete_header)
+            }
+        }
+    }
+    for entered in imports {
+        for issue in snapshot.analysis.issues[cursor.index] {
+            if !issue.warning && issue.start < entered.end && entered.start < issue.end {
+                return Some(unresolved_imports)
+            }
+        }
+    }
+    if imports.any(fn(entered) { entered.end > cursor.offset }) {
+        return Some(dropped_import)
+    }
+    None
+}
+
+fn depth_after(depth: Int, kind: TokenKind) -> Int {
+    match kind {
+        StringOpen | HoleOpen => depth + 1
+        StringClose | HoleClose => max(0, depth - 1)
+        _ => depth
+    }
+}
+
+fn lexical_argument(lexed: Lexed) -> Diagnostic? {
+    let tokens = lexed.tokens
+    var depth = 0
+    var last_newline = -1
+    for at in 0..tokens.kinds.len() {
+        let kind = tokens.kinds[at]
+        if kind == Newline && depth == 0 {
+            last_newline = tokens.starts[at]
+        }
+        depth = depth_after(depth, kind)
+    }
+    if last_newline < 0 {
+        return None
+    }
+    for issue in lexed.diagnostics {
+        if issue.end > last_newline || !permanent(issue.code) {
+            continue
+        }
+        var depth = 0
+        for at in 0..tokens.kinds.len() {
+            if tokens.starts[at] >= issue.start {
+                break
+            }
+            depth = depth_after(depth, tokens.kinds[at])
+        }
+        if depth == 0 {
+            return Some(issue)
+        }
+    }
+    None
+}
+
+fn permanent(code: String) -> Bool {
+    match code {
+        "no-semicolons" |
+            "no-increment" |
+            "no-decrement" |
+            "no-block-comments" |
+            "no-path-colons" |
+            "invalid-character" |
+            "hidden-character" => true
+        _ => false
+    }
+}
+
+fn search(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    site: Site,
+    prefix: String,
+    shape: Shape,
+) -> Result<Decision, String> {
+    var rejected: String? = None
+    if let Some(plan) = prefix_plan.predict(
+        snapshot,
+        cursor.index,
+        cursor.offset,
+        site.body,
+        shape,
+    ) {
+        let suffix = prefix_shape.render(shape, cursor.offset, Some(plan)).text
+        let checked = try query_inputs.recheck(snapshot, cursor.index, "{prefix}{suffix}")
+        if prefix_plan.clean(checked) {
+            return Ok(Decision.Possible(suffix))
+        }
+        rejected = Some(suffix)
+    }
+    let skeleton = prefix_shape.render(shape, cursor.offset, None)
+    let checked = try query_inputs.recheck(
+        snapshot,
+        cursor.index,
+        "{prefix}{skeleton.text}",
+    )
+    let plan = match prefix_plan.skeleton(
+        checked,
+        cursor.index,
+        cursor.offset,
+        shape,
+        skeleton.starts,
+    ) {
+        Ok(plan) => plan
+        Err(reason) => return Ok(Decision.Unknown(reason))
+    }
+    let suffix = prefix_shape.render(shape, cursor.offset, Some(plan)).text
+    if rejected != Some(suffix) {
+        let checked = try query_inputs.recheck(snapshot, cursor.index, "{prefix}{suffix}")
+        if prefix_plan.clean(checked) {
+            return Ok(Decision.Possible(suffix))
+        }
+    }
+    Ok(Decision.Unknown(prefix_plan.witness_failed))
+}
+
+pub fn failure(message: String) -> json.Value {
+    if message == invalidated {
+        tool_json.object(
+            [
+                tool_json.member("code", json.Value.Text("compiler-invalidated")),
+                tool_json.member("message", json.Value.Text(message)),
+            ],
+        )
+    } else {
+        json.Value.Text(message)
+    }
+}

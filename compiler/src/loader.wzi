@@ -33,6 +33,7 @@ pub struct Outlined {
     /// The syntax diagnostics, or the lowering ones and those of its generated items when there are
     /// none, as a check shows them.
     shown: List<report.Diagnostic>
+    has_syntax_issues: Bool
 }
 
 /// The language source's names are the ones a module's outline holds reserved.
@@ -43,11 +44,12 @@ pub fn outlined(text: String, names: world.Names) -> Outlined {
     let own = view.of(source, lexed.tokens, parsed.tree)
     let found = outline.outline(own, names)
     var shown = syntax.diagnostics(lexed, parsed)
-    if shown.len() == 0 {
+    let has_syntax_issues = shown.len() != 0
+    if !has_syntax_issues {
         shown = lowering.diagnostics(own)
         shown.extend(found.generated.diagnostics)
     }
-    Outlined(text, syntax: own, outline: found, shown)
+    Outlined(text, syntax: own, outline: found, shown, has_syntax_issues)
 }
 
 /// Adds every standard module that a module of `program` imports and `program` lacks, and

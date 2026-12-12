@@ -1,0 +1,413 @@
+import prefix_shape
+import prefix_shape.Open
+import prefix_shape.Plan
+import prefix_shape.Shape
+import prefix_shape.Slot
+import query_facts
+import query_holes
+import query_inputs.Snapshot
+import query_symbols
+import query_symbols.Scope
+import storage
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Body
+import view
+import view.Syntax
+
+let skeleton_failed = "closing the prefix's open constructs leaves other diagnostics"
+
+let other_sources = "another source has diagnostics once the prefix is truncated"
+
+let no_fill = "no literal or exact fit fills an open position"
+
+pub let witness_failed = "the structural completion does not check cleanly"
+
+struct Binding {
+    name: String
+    ty: String
+    visible: Scope
+}
+
+struct Seen {
+    starts: List<Int>
+    fills: List<String?>
+    operand: String?
+}
+
+pub fn clean(snapshot: Snapshot) -> Bool {
+    snapshot.analysis.pending.is_none()
+        && snapshot.analysis.issues.all(fn(issues) { issues.len() == 0 })
+        && snapshot
+            .analysis
+            .program
+            .modules
+            .all(fn(module) { module.bodies.all(fn(body) { body.holes.len() == 0 }) })
+}
+
+pub fn predict(
+    snapshot: Snapshot,
+    index: Int,
+    offset: Int,
+    body: NodeId,
+    shape: Shape,
+) -> Plan? {
+    if !clean(snapshot) {
+        return None
+    }
+    let syntax = snapshot.modules[index].outlined.syntax
+    let checked = body_of(snapshot, index, body) ?? return None
+    var found = Seen(starts: [], fills: [], operand: None)
+    for slot in prefix_shape.slots(shape) {
+        let (fill, at) = match slot {
+            Operand => {
+                let node = at_operand(syntax, checked, offset) ?? return None
+                let ty = type_of(snapshot, checked, node) ?? return None
+                found.operand = Some(ty)
+                (Some(literal(slot, ty) ?? return None), offset)
+            }
+            Tail(frame) => {
+                let open = opening(shape.frames[frame]) ?? return None
+                let block = at_open(syntax, checked, open, NodeKind.Block) ?? return None
+                let at = progress(shape, frame, offset)
+                let supplied = match last_value(syntax, block, at) {
+                    Some(node) => match type_of(snapshot, checked, node) {
+                        Some(ty) => ty != "()"
+                        None => false
+                    }
+                    None => false
+                }
+                let fill = if supplied {
+                    ""
+                } else {
+                    literal(slot, type_of(snapshot, checked, block) ?? return None)
+                        ?? return None
+                }
+                (Some(fill), view.end(syntax, block) - 1)
+            }
+            Arm(frame) => {
+                let open = opening(shape.frames[frame]) ?? return None
+                let matched =
+                    at_open(syntax, checked, open, NodeKind.MatchExpr) ?? return None
+                let needed = view
+                    .children_of(syntax, matched, NodeKind.MatchArm)
+                    .any(
+                        fn(arm) {
+                            let pattern =
+                                view.children(syntax, arm).get(0) ?? return false
+                            view.start(syntax, pattern) >= offset
+                        },
+                    )
+                let fill = if needed {
+                    Some(
+                        literal(slot, type_of(snapshot, checked, matched) ?? return None)
+                            ?? return None,
+                    )
+                } else {
+                    None
+                }
+                (fill, open)
+            }
+        }
+        found.fills.push(fill)
+        found.starts.push(at)
+    }
+    let unused = bindings(snapshot, index, view.start(syntax, body), offset, None)
+    place_uses(shape, found, unused)
+}
+
+fn literal(slot: Slot, expected: String) -> String? {
+    let unconstrained = expected == "_" || expected.contains("{{error}}")
+    if let Tail(_) = slot {
+        if unconstrained || expected == "()" || expected == "Never" {
+            return Some("")
+        }
+    }
+    match expected {
+        _ if unconstrained && slot == Operand => Some("0")
+        _ if unconstrained => Some("()")
+        "()" | "Never" => Some("()")
+        "Int" => Some("0")
+        "Float" => Some("0.0")
+        "Bool" => Some("false")
+        "String" => Some("\"\"")
+        _ if expected.starts_with("List<") => Some("[]")
+        _ if expected.starts_with("Option<") => Some("None")
+        _ => None
+    }
+}
+
+fn body_of(snapshot: Snapshot, index: Int, node: NodeId) -> Body? {
+    for body in snapshot.analysis.program.modules[index].bodies {
+        if typed.row(body, node).is_some() {
+            return Some(body)
+        }
+    }
+    None
+}
+
+fn at_operand(s: Syntax, body: Body, offset: Int) -> NodeId? {
+    var last = offset
+    var best: NodeId? = None
+    for row in 0..body.types.len() {
+        let node = NodeId(index: body.first + row)
+        if body.types[row].is_some() && view.is_expression(view.kind(s, node))
+            && view.start(s, node) == offset
+            && view.end(s, node) > last {
+            last = view.end(s, node)
+            best = Some(node)
+        }
+    }
+    best
+}
+
+fn at_open(s: Syntax, body: Body, at: Int, kind: NodeKind) -> NodeId? {
+    for row in 0..body.types.len() {
+        let node = NodeId(index: body.first + row)
+        if view.kind(s, node) != kind {
+            continue
+        }
+        let brace = view.token_of(s, node, Lbrace) ?? continue
+        if s.tokens.starts[brace] == at {
+            return Some(node)
+        }
+    }
+    None
+}
+
+fn type_of(snapshot: Snapshot, body: Body, node: NodeId) -> String? {
+    let row = typed.row(body, node) ?? return None
+    let ty = body.types[row] ?? return None
+    let world = snapshot.analysis.program.world
+    Some(world.display(query_facts.generics(world, body), ty))
+}
+
+fn opening(open: Open) -> Int? {
+    match open {
+        Open.Block(at) | Arms(at) => Some(at)
+        _ => None
+    }
+}
+
+fn progress(shape: Shape, frame: Int, offset: Int) -> Int {
+    for index in frame + 1..shape.frames.len() {
+        if let Some(at) = opening(shape.frames[index]) {
+            return at
+        }
+    }
+    offset
+}
+
+fn last_value(s: Syntax, block: NodeId, at: Int) -> NodeId? {
+    var value: NodeId? = None
+    for node in view.children(s, block) {
+        if view.start(s, node) < at {
+            value = match view.kind(s, node) {
+                NodeKind.ExprStmt => view.children(s, node).get(0)
+                NodeKind.BreakStmt | NodeKind.ContinueStmt | NodeKind.ReturnStmt =>
+                    Some(node)
+                _ => None
+            }
+        }
+    }
+    value
+}
+
+pub fn skeleton(
+    snapshot: Snapshot,
+    index: Int,
+    offset: Int,
+    shape: Shape,
+    starts: List<Int>,
+) -> Result<Plan, String> {
+    let slots = prefix_shape.slots(shape)
+    var holes = Map<Int, query_facts.Hole>()
+    for hole in query_facts.holes_in(snapshot, index) {
+        holes[hole.at.start] = hole
+    }
+    var found = Seen(starts, fills: [], operand: None)
+    for at in 0..slots.len() {
+        let hole = holes[starts[at]] ?? return Err(skeleton_failed)
+        let expected = hole.expected ?? "_"
+        let slot = slots[at]
+        if slot == Operand {
+            found.operand = Some(expected)
+        }
+        let fill =
+            literal(slot, expected)
+                ?? (exact(snapshot, index, hole) ?? return Err(no_fill))
+        found.fills.push(Some(fill))
+    }
+    for i in 0..snapshot.analysis.issues.len() {
+        if i != index && snapshot.analysis.issues[i].len() > 0 {
+            return Err(other_sources)
+        }
+    }
+    let source = snapshot.units[index].bytes
+    var unused = Set<(Int, Int)>()
+    for issue in snapshot.analysis.issues[index] {
+        if issue.code == "hole" && starts.contains(issue.start) {
+            continue
+        }
+        if issue.code == "unused-binding" && issue.end <= offset {
+            unused.add((issue.start, issue.end))
+            continue
+        }
+        var removed = false
+        for at in 0..slots.len() {
+            match slots[at] {
+                Tail(_) if issue.code == "unused-result"
+                    && blank(source, issue.end, starts[at]) => {
+                    found.fills[at] = Some("")
+                    removed = true
+                }
+                Arm(_) if issue.start + prefix_shape.catch_all.byte_count()
+                    == starts[at] => {
+                    found.fills[at] = None
+                    removed = true
+                }
+                _ => {}
+            }
+            if removed {
+                break
+            }
+        }
+        if !removed {
+            return Err(skeleton_failed)
+        }
+    }
+    let names = bindings(snapshot, index, 0, offset, Some(unused))
+    match place_uses(shape, found, names) {
+        Some(plan) => Ok(plan)
+        None => Err(witness_failed)
+    }
+}
+
+fn exact(snapshot: Snapshot, index: Int, hole: query_facts.Hole) -> String? {
+    for fit in query_holes.describe(snapshot, index, hole).fits {
+        if fit.kind == "exact" && !fit.text.contains("???") {
+            return Some(fit.text)
+        }
+    }
+    None
+}
+
+fn blank(bytes: Bytes, start: Int, end: Int) -> Bool {
+    if start > end {
+        return false
+    }
+    match bytes[start..end].decode_utf8() {
+        Ok(text) => text.trim() == ""
+        Err(_) => false
+    }
+}
+
+fn bindings(
+    snapshot: Snapshot,
+    index: Int,
+    first: Int,
+    end: Int,
+    selected: Set<(Int, Int)>?,
+) -> List<Binding> {
+    if let Some(spans) = selected {
+        if spans.len() == 0 {
+            return []
+        }
+    }
+    let syntax = snapshot.modules[index].outlined.syntax
+    let parents = query_symbols.parents(syntax)
+    var result = List<Binding>()
+    for body in snapshot.analysis.program.modules[index].bodies {
+        if view.generated(syntax, body.root) || view.end(syntax, body.root) < first
+            || view.start(syntax, body.root) > end {
+            continue
+        }
+        let frames = storage.frames(syntax, body)
+        let read = if selected.is_none() {
+            referenced(syntax, body, frames, first, end)
+        } else {
+            Set<(Int, Int)>()
+        }
+        for at in 0..body.matched.len() {
+            let slot = match body.matched[at] {
+                Some(typed.Matched.BindsSlot(slot)) => slot
+                _ => continue
+            }
+            let node = NodeId(index: body.first + at)
+            let word = view.first_word(syntax, node) ?? continue
+            let wanted = match selected {
+                Some(spans) => spans.contains((word.start, word.end))
+                None =>
+                    word.start >= first && word.end <= end && !word.text.starts_with("_")
+                        && !read.contains((frames[at], slot))
+                        && !body.linear[at]
+            }
+            if !wanted {
+                continue
+            }
+            let visible = query_symbols.binding_scope(syntax, parents, node) ?? continue
+            if visible.parameter {
+                continue
+            }
+            let ty = type_of(snapshot, body, node) ?? continue
+            result.push(Binding(name: word.text, ty, visible))
+        }
+    }
+    result.sort_by_key(fn(binding) { binding.visible.visible })
+    result
+}
+
+fn referenced(
+    s: Syntax,
+    body: Body,
+    frames: List<Int>,
+    first: Int,
+    end: Int,
+) -> Set<(Int, Int)> {
+    var seen = Set<(Int, Int)>()
+    for row in 0..body.names.len() {
+        let name = body.names[row] ?? continue
+        let node = NodeId(index: body.first + row)
+        if view.start(s, node) >= first && view.end(s, node) <= end {
+            if let Some(place) = storage.root(body, frames, row, name) {
+                seen.add(place)
+            }
+        }
+    }
+    seen
+}
+
+fn sees(binding: Binding, at: Int) -> Bool {
+    binding.visible.visible <= at && binding.visible.start <= at
+        && at <= binding.visible.end
+}
+
+fn place_uses(shape: Shape, seen: Seen, unused: List<Binding>) -> Plan? {
+    var plan = Plan(fills: seen.fills, bindings: [])
+    let slots = prefix_shape.slots(shape)
+    var operand_taken = false
+    for binding in unused {
+        var placed = false
+        for at in 0..slots.len() {
+            if let Tail(frame) = slots[at] {
+                if sees(binding, seen.starts[at]) {
+                    plan.bindings.push((frame, binding.name))
+                    placed = true
+                    break
+                }
+            }
+        }
+        if placed {
+            continue
+        }
+        if !shape.operand || operand_taken || seen.operand != Some(binding.ty)
+            || !sees(binding, seen.starts[0]) {
+            return None
+        }
+        plan.fills[0] = Some(binding.name)
+        operand_taken = true
+    }
+    Some(plan)
+}

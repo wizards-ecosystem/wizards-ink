@@ -1,0 +1,108 @@
+import std.io
+import std.json
+import query_explanations
+import tool_json
+
+pub enum Request {
+    Help
+    Codes(Bool)
+    Code(String, Bool)
+}
+
+pub fn options(args: List<String>) -> Result<Request, String> {
+    var code: String? = None
+    var listing = false
+    var machine = false
+    var positional = false
+    for arg in args {
+        match arg {
+            "--" if !positional => {
+                positional = true
+            }
+            "--help" | "-h" if !positional => return Ok(Request.Help)
+            "--list" if !positional => {
+                listing = true
+            }
+            "--json" if !positional => {
+                machine = true
+            }
+            _ => {
+                if !positional && arg.starts_with("-") {
+                    return Err("unknown explain option `{arg}`")
+                }
+                if code.is_some() {
+                    return Err("explain takes one diagnostic code")
+                }
+                code = Some(arg)
+            }
+        }
+    }
+    if listing {
+        return Ok(Request.Codes(machine))
+    }
+    let named =
+        code
+            ?? return Err(
+                "which code? `wzi explain --list` shows the ones with a long-form answer",
+            )
+    Ok(Request.Code(named, machine))
+}
+
+pub fn help() uses io {
+    io.write("Usage: wzi explain [CODE] [--list] [--json]\n")
+    io.flush()
+}
+
+pub fn show(caps: Caps, standard: String, request: Request) -> Result<Bool, String>
+    uses fs.read, io
+{
+    let found = try query_explanations.load(caps, standard)
+    match request {
+        Request.Help => help()
+        Request.Codes(machine) => {
+            let codes = query_explanations.codes(found)
+            let text = if machine {
+                pretty(tool_json.strings(codes))
+            } else {
+                codes.join("\n")
+            }
+            io.write("{text}\n")
+        }
+        Request.Code(code, machine) => {
+            let text = found[code]
+            if machine {
+                let response = pretty(query_explanations.explanation(code, text))
+                io.write("{response}\n")
+            } else if let Some(prose) = text {
+                io.write("{code}\n\n{prose}\n")
+            } else {
+                io.eprint(
+                    "error: no long-form explanation for `{code}` yet: `wzi explain --list` shows the codes that have one\n",
+                )
+            }
+            io.flush()
+            return Ok(text.is_some())
+        }
+    }
+    io.flush()
+    Ok(true)
+}
+
+fn pretty(value: json.Value) -> String {
+    match value {
+        json.Value.Array(items) => {
+            let lines = items.map(fn(item) { "  {json.write(item)}" })
+            if lines.len() == 0 { "[]" } else { "[\n{lines.join(",\n")}\n]" }
+        }
+        json.Value.Object(fields) => {
+            let lines = fields.map(
+                fn(field) {
+                    let key = json.write(json.Value.Text(field.key))
+                    "  {key}: {json.write(field.value)}"
+                },
+            )
+            "{{\n{lines.join(",\n")}\n}}"
+        }
+        _ => json.write(value)
+    }
+}

@@ -8,6 +8,7 @@ import query_inputs.Input
 import query_inputs.Target
 import query_holes
 import query_members
+import query_prefix
 import query_symbols
 import query_service
 import query_service.Service
@@ -45,6 +46,7 @@ struct Server {
 struct Completion {
     kinds: Set<Int>
     preselect: Bool
+    prefix_typability: Bool
 }
 
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
@@ -56,7 +58,11 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
         documents: Map<String, Document>(),
         published: Map<String, String>(),
         release,
-        completion: Completion(kinds: (1..19).to_list().to_set(), preselect: false),
+        completion: Completion(
+            kinds: (1..19).to_list().to_set(),
+            preselect: false,
+            prefix_typability: false,
+        ),
         quickfix: false,
     )
     loop {
@@ -457,14 +463,16 @@ fn feature(
         let items = list.map(
             fn(symbol) { completion_item(symbol, server.completion, ranks) },
         )
-        return Ok(
-            tool_json.object(
-                [
-                    tool_json.member("isIncomplete", json.Value.Bool(false)),
-                    tool_json.member("items", json.Value.Array(items)),
-                ],
-            ),
-        )
+        var reply = [
+            tool_json.member("isIncomplete", json.Value.Bool(false)),
+            tool_json.member("items", json.Value.Array(items)),
+        ]
+        if server.completion.prefix_typability {
+            let revision = snapshot.revisions[cursor.index]
+            let answer = try query_prefix.at(snapshot, cursor, revision)
+            reply.push(tool_json.member("prefixTypability", answer))
+        }
+        return Ok(tool_json.object(reply))
     }
     let question = if method == "textDocument/hover" {
         Question.Hover
@@ -543,7 +551,13 @@ fn completion_capabilities(capabilities: json.Value) -> Result<Completion, Strin
         Some(json.Value.Bool(enabled)) => enabled
         _ => return Err("completionItem.preselectSupport must be boolean")
     }
-    Ok(Completion(kinds: accepted, preselect))
+    let experimental = tool_json.get(capabilities, "experimental") ?? empty
+    let prefix_typability = match tool_json.get(experimental, "wizzyPrefixTypability") {
+        None => false
+        Some(json.Value.Bool(enabled)) => enabled
+        _ => return Err("experimental.wizzyPrefixTypability must be boolean")
+    }
+    Ok(Completion(kinds: accepted, preselect, prefix_typability))
 }
 
 fn fit_ranks(value: json.Value) -> Map<String, Int> {
