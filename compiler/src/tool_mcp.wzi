@@ -1,13 +1,14 @@
 import std.fs
 import std.json
 import query_catalogue
+import query_catalogue.Entry
 import query_catalogue.Kind
-import query_catalogue.Param
 import query_catalogue.Rule
 import query_inputs.Input
 import query_service
 import query_service.Service
 import tool_json
+import tool_paths
 import tool_rpc
 import tool_rpc.Message
 import tool_wire
@@ -29,6 +30,13 @@ let log_key = "io.modelcontextprotocol/logLevel"
 let close_tool = "closeWorkspace"
 
 let workspace_limit = 32
+
+let skill_scheme = "wizzy://skill/"
+
+let skill_scope =
+    "This copy tracks the repository head; `wzi --version` names its toolchain."
+
+let schema_dialect = "https://json-schema.org/draft/2020-12/schema"
 
 enum Era {
     Undecided
@@ -66,151 +74,225 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
             tool_wire.Read.LineRead(line) => line
             tool_wire.Read.TooLong => {
                 tool_wire.write_line(
-                    tool_rpc.error(None, -32700, "message exceeds the byte limit", None),
+                    tool_rpc.error(
+                        None,
+                        -32700,
+                        "message exceeds the {tool_wire.message_limit}-byte limit",
+                        None,
+                    ),
                 )
                 continue
             }
         }
-        let text = match line.bytes.decode_utf8() {
-            Ok(text) => text
-            Err(_) => {
-                tool_wire.write_line(
-                    tool_rpc.error(None, -32700, "message is not UTF-8", None),
-                )
-                continue
-            }
-        }
-        if text.trim() == "" {
+        if blank(line.bytes) {
             continue
         }
-        let value: json.Value = match json.parse(text) {
+        let value: json.Value = match parsed(line.bytes) {
             Ok(value) => value
-            Err(error) => {
+            Err(why) => {
                 tool_wire.write_line(
-                    tool_rpc.error(None, -32700, json.message(error), None),
+                    tool_rpc.error(None, -32700, "parse error: {why}", None),
                 )
                 continue
             }
         }
-        match tool_rpc.parse(value) {
+        match incoming(value) {
             Ok(message) => {
-                if let Some(reply) = dispatch(caps, &connection, message) {
+                if let Some(reply) = answer(caps, &connection, message) {
                     tool_wire.write_line(reply)
                 }
             }
-            Err(issue) if tool_json.get(value, "id").is_some()
-                || tool_json.text(value, "method").is_none() =>
-                tool_wire.write_line(
-                    tool_rpc.error(issue.id, issue.code, issue.message, None),
-                )
-            Err(_) => {}
+            Err(why) => {
+                let id = match tool_json.get(value, "id") {
+                    Some(id) if tool_rpc.valid_id(id) => Some(id)
+                    _ => None
+                }
+                tool_wire.write_line(tool_rpc.error(id, -32600, why, None))
+            }
         }
     }
 }
 
-fn dispatch(caps: Caps, connection: inout Connection, message: Message) -> json.Value?
+fn blank(bytes: Bytes) -> Bool {
+    for byte in bytes {
+        if byte != 0x20 && byte != 0x09 && byte != 0x0a && byte != 0x0c && byte != 0x0d {
+            return false
+        }
+    }
+    true
+}
+
+fn parsed(bytes: Bytes) -> Result<json.Value, String> {
+    let text = match bytes.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err("the message is not UTF-8")
+    }
+    match json.parse(text) {
+        Ok(value) => Ok(value)
+        Err(error) => Err(json.message(error))
+    }
+}
+
+fn incoming(value: json.Value) -> Result<Message, String> {
+    if !tool_rpc.object(value) {
+        return Err("an MCP message must be an object")
+    }
+    if tool_json.text(value, "jsonrpc") != Some("2.0") {
+        return Err("an MCP message must say `jsonrpc: 2.0`")
+    }
+    let method =
+        tool_json.text(value, "method")
+            ?? return Err("an MCP request or notification needs a string `method`")
+    let id = match tool_json.get(value, "id") {
+        Some(id) if tool_rpc.valid_id(id) => Some(id)
+        Some(_) => return Err("an MCP request ID must be a string or integer")
+        None => None
+    }
+    let params = match tool_json.get(value, "params") {
+        Some(params) if tool_rpc.object(params) => params
+        Some(_) => return Err("MCP method parameters must be an object")
+        None => json.Value.Null
+    }
+    Ok(Message(id, method, params))
+}
+
+fn failure(id: json.Value?, code: Int, message: String) -> json.Value? {
+    id.map(fn(id) { tool_rpc.error(Some(id), code, message, None) })
+}
+
+fn answer(caps: Caps, connection: inout Connection, message: Message) -> json.Value?
     uses env, fs.read
 {
-    let request = message.id
-    let method = message.method
-    let params = message.params
-    let meta = tool_json.get(params, "_meta")
-    let has_modern = method == "server/discover" || modern_metadata(meta)
-    if connection.era == Era.Legacy && has_modern {
-        return request.map(
-            fn(id) {
-                tool_rpc.error(
-                    Some(id),
-                    -32600,
-                    "the stdio process uses the legacy MCP era",
-                    None,
-                )
-            },
-        )
+    if message.method == "notifications/cancelled" {
+        return failure(message.id, -32600, "cancelled is a notification")
     }
-    if connection.era == Era.Modern || has_modern {
-        let id = request ?? return None
-        return Some(modern_request(caps, &connection, id, method, params, meta))
-    }
-    if method == "notifications/initialized" {
-        if request.is_none() && connection.phase == Phase.Initialized {
-            connection.phase = Phase.Ready
+    let attempt = modern_attempt(message)
+    if connection.era != Era.Modern && !attempt {
+        if message.method == "initialize" {
+            return initialize(&connection, message)
         }
-        return request.map(
-            fn(id) {
-                tool_rpc.error(Some(id), -32600, "initialized is a notification", None)
-            },
-        )
+        if message.method == "notifications/initialized" {
+            if message.id.is_none() && connection.phase == Phase.Initialized {
+                connection.phase = Phase.Ready
+                return None
+            }
+            return failure(message.id, -32600, "initialized is a notification")
+        }
     }
-    let id = request ?? return None
-    if method == "notifications/cancelled" {
-        return Some(tool_rpc.error(Some(id), -32600, "cancelled is a notification", None))
+    if connection.era == Era.Legacy && attempt {
+        return failure(message.id, -32600, "the stdio process uses the legacy MCP era")
     }
-    if method == "initialize" {
-        return Some(initialize(&connection, id, params))
+    if connection.era == Era.Modern || attempt {
+        let id = message.id ?? return None
+        return Some(modern_request(caps, &connection, id, message.method, message.params))
     }
-    if method == "ping" {
+    let id = message.id ?? return None
+    if message.method == "ping" {
         return Some(tool_rpc.result(id, tool_json.object([])))
     }
     if connection.phase != Phase.Ready {
-        return Some(tool_rpc.error(Some(id), -32002, "MCP is not initialized", None))
+        return Some(tool_rpc.error(Some(id), -32002, "server is not initialized", None))
     }
+    let params = message.params
     Some(
-        match method {
-            "tools/list" => list(connection.release, id, params, false)
-            "tools/call" => call(caps, &connection, id, params, false)
-            _ => tool_rpc.error(Some(id), -32601, "no method `{method}`", None)
+        match message.method {
+            "tools/list" if tool_json.get(params, "cursor").is_some() =>
+                tool_rpc.error(
+                    Some(id),
+                    -32602,
+                    "the tool list has no continuation cursor",
+                    None,
+                )
+            "tools/list" =>
+                tool_rpc.result(
+                    id,
+                    tool_json.object([tool_json.member("tools", tools(false))]),
+                )
+            "tools/call" => legacy_call(caps, &connection, id, params)
+            "resources/list" if tool_json.get(params, "cursor").is_some() =>
+                tool_rpc.error(
+                    Some(id),
+                    -32602,
+                    "the resource list has no continuation cursor",
+                    None,
+                )
+            "resources/list" => match resources(caps, connection.input.standard) {
+                Ok(listed) =>
+                    tool_rpc.result(
+                        id,
+                        tool_json.object([tool_json.member("resources", listed)]),
+                    )
+                Err(why) => tool_rpc.error(Some(id), -32603, why, None)
+            }
+            "resources/read" => match read_resource(caps, connection, params) {
+                Ok(contents) => tool_rpc.result(id, contents)
+                Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
+            }
+            method => tool_rpc.error(Some(id), -32601, "no method `{method}`", None)
         },
     )
 }
 
-fn initialize(
-    connection: inout Connection,
-    id: json.Value,
-    params: json.Value,
-) -> json.Value {
+fn initialize(connection: inout Connection, message: Message) -> json.Value? {
+    let id = message.id ?? return None
     if connection.phase != Phase.Initialize {
-        return tool_rpc.error(
-            Some(id),
-            -32600,
-            "MCP is already initializing or initialized",
-            None,
-        )
+        return failure(Some(id), -32600, "initialize may be sent exactly once")
     }
-    let requested = tool_json.text(params, "protocolVersion") ?? ""
-    let client = tool_json.get(params, "clientInfo") ?? json.Value.Null
-    let capabilities = tool_json.get(params, "capabilities") ?? json.Value.Null
-    if requested == "" || !valid_identity(client) || !tool_rpc.object(capabilities) {
-        return tool_rpc.error(
-            Some(id),
-            -32602,
-            "initialize needs protocolVersion, capabilities and clientInfo",
-            None,
-        )
+    let asked = match initialize_version(message.params) {
+        Ok(version) => version
+        Err(why) => return failure(Some(id), -32602, why)
     }
-    let version = if legacy.contains(requested) { requested } else { legacy[0] }
+    let speaking = if legacy.contains(asked) { asked } else { legacy[0] }
     connection.phase = Phase.Initialized
     connection.era = Era.Legacy
-    tool_rpc.result(
-        id,
-        tool_json.object(
-            [
-                tool_json.member("protocolVersion", json.Value.Text(version)),
-                tool_json.member("capabilities", server_capabilities()),
-                tool_json.member("serverInfo", server(connection.release)),
-                tool_json.member(
-                    "instructions",
-                    json
-                        .Value
-                        .Text("Open a Wizzy file or project, then ask a compiler query."),
-                ),
-            ],
+    Some(
+        tool_rpc.result(
+            id,
+            tool_json.object(
+                [
+                    tool_json.member("protocolVersion", json.Value.Text(speaking)),
+                    tool_json.member("capabilities", server_capabilities()),
+                    tool_json.member("serverInfo", server(connection.release)),
+                    tool_json.member(
+                        "instructions",
+                        json
+                            .Value
+                            .Text(
+                                "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file` before asking about source. Use `members` after a dot, `holes` to find `???`, and `contextFor` at a hole.",
+                            ),
+                    ),
+                ],
+            ),
         ),
     )
 }
 
-fn modern_metadata(meta: json.Value?) -> Bool {
-    match meta {
+fn initialize_version(params: json.Value) -> Result<String, String> {
+    if !tool_rpc.object(params) {
+        return Err("initialize needs parameters")
+    }
+    let version =
+        tool_json.text(params, "protocolVersion")
+            ?? return Err("initialize needs a string `protocolVersion`")
+    if !tool_rpc.object(tool_json.get(params, "capabilities") ?? json.Value.Null) {
+        return Err("initialize needs object `capabilities`")
+    }
+    let client = tool_json.get(params, "clientInfo") ?? json.Value.Null
+    if !tool_rpc.object(client) {
+        return Err("initialize needs object `clientInfo`")
+    }
+    if tool_json.text(client, "name").is_none()
+        || tool_json.text(client, "version").is_none() {
+        return Err("initialize `clientInfo` needs string `name` and `version`")
+    }
+    Ok(version)
+}
+
+fn modern_attempt(message: Message) -> Bool {
+    if message.method == "server/discover" {
+        return true
+    }
+    match tool_json.get(message.params, "_meta") {
         None => false
         Some(json.Value.Object(fields)) =>
             fields.any(
@@ -224,9 +306,9 @@ fn modern_metadata(meta: json.Value?) -> Bool {
     }
 }
 
-fn valid_identity(value: json.Value) -> Bool {
-    (tool_json.text(value, "name") ?? "") != ""
-        && (tool_json.text(value, "version") ?? "") != ""
+enum MetadataError {
+    Invalid(String)
+    Unsupported(String)
 }
 
 fn modern_request(
@@ -235,108 +317,301 @@ fn modern_request(
     id: json.Value,
     method: String,
     params: json.Value,
-    meta: json.Value?,
 ) -> json.Value
     uses env, fs.read
 {
-    let metadata =
-        meta
-            ?? return tool_rpc.error(
-                Some(id),
-                -32602,
-                "modern requests need object params._meta",
-                None,
+    match validate_metadata(params) {
+        Err(MetadataError.Invalid(why)) => {
+            let meta = tool_json.get(params, "_meta") ?? json.Value.Null
+            if tool_json.get(meta, version_key).is_some() {
+                connection.era = Era.Modern
+            }
+            return tool_rpc.error(Some(id), -32602, why, None)
+        }
+        Err(MetadataError.Unsupported(requested)) => {
+            connection.era = Era.Modern
+            let data = tool_json.object(
+                [
+                    tool_json.member("supported", tool_json.strings([modern])),
+                    tool_json.member("requested", json.Value.Text(requested)),
+                ],
             )
-    let version =
-        tool_json.text(metadata, version_key)
-            ?? return tool_rpc.error(
+            return tool_rpc.error(
                 Some(id),
-                -32602,
-                "modern requests need a string protocol version in _meta",
-                None,
+                -32022,
+                "Unsupported protocol version",
+                Some(data),
             )
-    if version != modern {
-        connection.era = Era.Modern
-        let data = tool_json.object(
-            [
-                tool_json.member("requested", json.Value.Text(version)),
-                tool_json.member("supported", tool_json.strings([modern])),
-            ],
-        )
-        return tool_rpc.error(
-            Some(id),
-            -32022,
-            "Unsupported protocol version",
-            Some(data),
-        )
-    }
-    let capabilities = tool_json.get(metadata, capabilities_key) ?? json.Value.Null
-    let identity = tool_json.get(metadata, client_key)
-    let logging = tool_json.text(metadata, log_key)
-    let progress = tool_json.get(metadata, "progressToken")
-    if !tool_rpc.object(capabilities)
-        || (identity.is_some() && !valid_identity(identity ?? json.Value.Null))
-        || (
-            tool_json.get(metadata, log_key).is_some()
-                && ![
-                    "debug",
-                    "info",
-                    "notice",
-                    "warning",
-                    "error",
-                    "critical",
-                    "alert",
-                    "emergency",
-                ].contains(logging ?? "")
-        )
-        || (progress.is_some() && !tool_rpc.valid_id(progress ?? json.Value.Null)) {
-        connection.era = Era.Modern
-        return tool_rpc.error(
-            Some(id),
-            -32602,
-            "modern request metadata has an invalid shape",
-            None,
-        )
+        }
+        Ok(()) => {}
     }
     connection.era = Era.Modern
+    let cached = [
+        tool_json.member("ttlMs", tool_json.number(3600000)),
+        tool_json.member("cacheScope", json.Value.Text("public")),
+    ]
     match method {
-        "server/discover" =>
-            modern_reply(
-                connection.release,
-                id,
-                cache(
-                    [
-                        tool_json.member(
-                            "supportedVersions",
-                            tool_json.strings([modern]),
+        "server/discover" => {
+            var fields = [
+                tool_json.member("supportedVersions", tool_json.strings([modern])),
+                tool_json.member("capabilities", server_capabilities()),
+                tool_json.member(
+                    "instructions",
+                    json
+                        .Value
+                        .Text(
+                            "Start with the Wizzy quickstart at `{skill_scheme}SKILL.md`. Call `open` with a project `root` or a loose `file`. Pass its `workspace` handle to source queries such as `members`, `holes` and `contextFor`. Call `{close_tool}` when finished; one compiler process holds up to {workspace_limit} workspaces.",
                         ),
-                        tool_json.member("capabilities", server_capabilities()),
-                        tool_json.member(
-                            "instructions",
-                            json
-                                .Value
-                                .Text(
-                                    "Open a Wizzy file or project. Include its workspace handle in subsequent tool calls.",
-                                ),
-                        ),
-                    ],
                 ),
+            ]
+            fields.extend(cached)
+            modern_reply(connection.release, id, fields)
+        }
+        "tools/list" if tool_json.get(params, "cursor").is_some() =>
+            tool_rpc.error(
+                Some(id),
+                -32602,
+                "the tool list has no continuation cursor",
+                None,
             )
-        "tools/list" => list(connection.release, id, params, true)
-        "tools/call" => call(caps, &connection, id, params, true)
+        "tools/list" => {
+            var fields = [tool_json.member("tools", tools(true))]
+            fields.extend(cached)
+            modern_reply(connection.release, id, fields)
+        }
+        "tools/call" => modern_call(caps, &connection, id, params)
+        "resources/list" if tool_json.get(params, "cursor").is_some() =>
+            tool_rpc.error(
+                Some(id),
+                -32602,
+                "the resource list has no continuation cursor",
+                None,
+            )
+        "resources/list" => match resources(caps, connection.input.standard) {
+            Ok(listed) => {
+                var fields = [tool_json.member("resources", listed)]
+                fields.extend(cached)
+                modern_reply(connection.release, id, fields)
+            }
+            Err(why) => tool_rpc.error(Some(id), -32603, why, None)
+        }
+        "resources/read" => match read_resource(caps, connection, params) {
+            Ok(json.Value.Object(fields)) => modern_reply(connection.release, id, fields)
+            Ok(_) => tool_rpc.error(Some(id), -32603, "a resource is an object", None)
+            Err((code, why)) => tool_rpc.error(Some(id), code, why, None)
+        }
         _ => tool_rpc.error(Some(id), -32601, "no method `{method}`", None)
     }
 }
 
+fn validate_metadata(params: json.Value) -> Result<(), MetadataError> {
+    let meta = tool_json.get(params, "_meta") ?? json.Value.Null
+    let fields = match meta {
+        json.Value.Object(fields) => fields
+        _ =>
+            return Err(
+                MetadataError.Invalid("modern requests need object `params._meta`"),
+            )
+    }
+    if !fields.all(fn(field) { meta_key(field.key) }) {
+        return Err(MetadataError.Invalid("request metadata contains an invalid key"))
+    }
+    let version =
+        tool_json.text(meta, version_key)
+            ?? return Err(
+                MetadataError.Invalid(
+                    "modern requests need a string protocol version in `_meta`",
+                ),
+            )
+    if version != modern {
+        return Err(MetadataError.Unsupported(version))
+    }
+    let capabilities =
+        tool_json.get(meta, capabilities_key)
+            ?? return Err(
+                MetadataError.Invalid(
+                    "modern requests need client capabilities in `_meta`",
+                ),
+            )
+    if !client_capabilities(capabilities) {
+        return Err(
+            MetadataError.Invalid("client capabilities in `_meta` have an invalid shape"),
+        )
+    }
+    if let Some(info) = tool_json.get(meta, client_key) {
+        if !implementation(info) {
+            return Err(
+                MetadataError.Invalid(
+                    "client info in `_meta` needs valid string `name` and `version` fields",
+                ),
+            )
+        }
+    }
+    if let Some(level) = tool_json.get(meta, log_key) {
+        let levels = [
+            "debug",
+            "info",
+            "notice",
+            "warning",
+            "error",
+            "critical",
+            "alert",
+            "emergency",
+        ]
+        let valid = match level {
+            json.Value.Text(name) => levels.contains(name)
+            _ => false
+        }
+        if !valid {
+            return Err(MetadataError.Invalid("the request log level is invalid"))
+        }
+    }
+    if let Some(token) = tool_json.get(meta, "progressToken") {
+        if !tool_rpc.valid_id(token) {
+            return Err(
+                MetadataError.Invalid("the progress token must be a string or integer"),
+            )
+        }
+    }
+    Ok(())
+}
+
+fn meta_key(key: String) -> Bool {
+    let parts = key.split("/")
+    if parts.len() == 1 {
+        return meta_name(key)
+    }
+    parts.len() == 2 && parts[0] != "" && parts[0].split(".").all(meta_label)
+        && meta_name(parts[1])
+}
+
+fn alphanumeric(byte: Uint8) -> Bool {
+    tool_paths.alpha(byte) || 48 <= byte <= 57
+}
+
+fn meta_name(name: String) -> Bool {
+    let bytes = name.encode_utf8()
+    if bytes.len() == 0 {
+        return true
+    }
+    if !alphanumeric(bytes[0]) || !alphanumeric(bytes[bytes.len() - 1]) {
+        return false
+    }
+    for byte in bytes {
+        if !alphanumeric(byte) && byte != 45 && byte != 95 && byte != 46 {
+            return false
+        }
+    }
+    true
+}
+
+fn meta_label(label: String) -> Bool {
+    let bytes = label.encode_utf8()
+    if bytes.len() == 0 || !tool_paths.alpha(bytes[0])
+        || !alphanumeric(bytes[bytes.len() - 1]) {
+        return false
+    }
+    for byte in bytes {
+        if !alphanumeric(byte) && byte != 45 {
+            return false
+        }
+    }
+    true
+}
+
+fn objects(value: json.Value, names: List<String>) -> Bool {
+    names.all(fn(name) { tool_json.get(value, name).map(tool_rpc.object) ?? true })
+}
+
+fn client_capabilities(value: json.Value) -> Bool {
+    if !tool_rpc.object(value)
+        || !objects(
+            value,
+            ["roots", "sampling", "elicitation", "experimental", "extensions"],
+        )
+        || !objects(
+            tool_json.get(value, "sampling") ?? json.Value.Null,
+            ["context", "tools"],
+        )
+        || !objects(
+            tool_json.get(value, "elicitation") ?? json.Value.Null,
+            ["form", "url"],
+        ) {
+        return false
+    }
+    if let Some(json.Value.Object(fields)) = tool_json.get(value, "experimental") {
+        if !fields.all(fn(field) { tool_rpc.object(field.value) }) {
+            return false
+        }
+    }
+    if let Some(json.Value.Object(fields)) = tool_json.get(value, "extensions") {
+        let valid = fields.all(
+            fn(field) {
+                field.key.contains("/") && meta_key(field.key)
+                    && tool_rpc.object(field.value)
+            },
+        )
+        if !valid {
+            return false
+        }
+    }
+    true
+}
+
+fn implementation(value: json.Value) -> Bool {
+    if !tool_rpc.object(value) || tool_json.text(value, "name").is_none()
+        || tool_json.text(value, "version").is_none()
+        || ["title", "description", "websiteUrl"].any(
+            fn(name) {
+                tool_json.get(value, name).is_some()
+                    && tool_json.text(value, name).is_none()
+            },
+        ) {
+        return false
+    }
+    match tool_json.get(value, "icons") {
+        None => true
+        Some(json.Value.Array(icons)) => icons.all(icon)
+        Some(_) => false
+    }
+}
+
+fn icon(value: json.Value) -> Bool {
+    let theme = tool_json.get(value, "theme")
+    if !tool_rpc.object(value) || tool_json.text(value, "src").is_none()
+        || (
+            tool_json.get(value, "mimeType").is_some()
+                && tool_json.text(value, "mimeType").is_none()
+        )
+        || (
+            theme.is_some()
+                && !["light", "dark"].contains(tool_json.text(value, "theme") ?? "")
+        ) {
+        return false
+    }
+    match tool_json.get(value, "sizes") {
+        None => true
+        Some(json.Value.Array(sizes)) =>
+            sizes.all(
+                fn(size) {
+                    match size {
+                        json.Value.Text(_) => true
+                        _ => false
+                    }
+                },
+            )
+        Some(_) => false
+    }
+}
+
 fn server_capabilities() -> json.Value {
+    let unchanging = tool_json.object(
+        [tool_json.member("listChanged", json.Value.Bool(false))],
+    )
     tool_json.object(
         [
-            tool_json.member(
-                "tools",
-                tool_json.object(
-                    [tool_json.member("listChanged", json.Value.Bool(false))],
-                ),
-            ),
+            tool_json.member("tools", unchanging),
+            tool_json.member("resources", unchanging),
         ],
     )
 }
@@ -345,16 +620,10 @@ fn server(release: String) -> json.Value {
     tool_json.object(
         [
             tool_json.member("name", json.Value.Text("wzi")),
+            tool_json.member("title", json.Value.Text("Wizzy compiler")),
             tool_json.member("version", json.Value.Text(release)),
         ],
     )
-}
-
-fn cache(fields: List<json.Member>) -> List<json.Member> {
-    var result = fields
-    result.push(tool_json.member("ttlMs", tool_json.number(3600000)))
-    result.push(tool_json.member("cacheScope", json.Value.Text("public")))
-    result
 }
 
 fn modern_reply(
@@ -373,187 +642,369 @@ fn modern_reply(
     tool_rpc.result(id, tool_json.object(result))
 }
 
-fn list(release: String, id: json.Value, params: json.Value, newer: Bool) -> json.Value {
-    if tool_json.get(params, "cursor").is_some() {
-        return tool_rpc.error(
-            Some(id),
-            -32602,
-            "the tool list has no continuation cursor",
-            None,
-        )
+fn skill_names(caps: Caps, standard: String) -> Result<List<String>, String>
+    uses fs.read
+{
+    let folder = match fs.read_only(caps, "{standard}/skill") {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot read the skill: {error}")
     }
-    let closed = [
-        Param(
-            name: "workspace",
-            kind: Kind.Text,
-            rule: Rule.Required,
-            about: "workspace handle returned by open",
-        ),
-    ]
-    var tools = query_catalogue
-        .catalogue()
-        .map(
-            fn(item) {
-                var params = item.params
-                if newer && query_catalogue.needs_program(item.question) {
-                    params.extend(closed)
-                }
-                tool(item.name, item.summary, params)
-            },
-        )
-    if newer {
-        tools.push(
-            tool(close_tool, "Release a workspace and its retained program.", closed),
-        )
+    var names = List<String>()
+    var pending = ["."]
+    while let Some(directory) = pending.pop() {
+        let entries = match fs.list_dir(folder, directory) {
+            Ok(entries) => entries
+            Err(error) => return Err("cannot read the skill: {error}")
+        }
+        for entry in entries {
+            let name = if directory == "." { entry } else { "{directory}/{entry}" }
+            match fs.stat(folder, name) {
+                Ok(found) if found.kind == fs.Kind.Dir => pending.push(name)
+                Ok(_) => names.push(name)
+                Err(error) => return Err("cannot read the skill: {error}")
+            }
+        }
     }
-    let result = [tool_json.member("tools", json.Value.Array(tools))]
-    if newer {
-        modern_reply(release, id, cache(result))
-    } else {
-        tool_rpc.result(id, tool_json.object(result))
-    }
+    Ok(names.sorted())
 }
 
-fn tool(name: String, description: String, params: List<Param>) -> json.Value {
-    var schema = [
-        tool_json.member(
-            "$schema",
-            json.Value.Text("https://json-schema.org/draft/2020-12/schema"),
-        ),
-        tool_json.member("type", json.Value.Text("object")),
-        tool_json.member("additionalProperties", json.Value.Bool(false)),
-        tool_json.member(
-            "properties",
-            tool_json.object(
-                params.map(
-                    fn(param) {
-                        let schema = match param.kind {
-                            Kind.Text =>
-                                [tool_json.member("type", json.Value.Text("string"))]
-                            Kind.Nonnegative | Kind.Revision =>
-                                [
-                                    tool_json.member("type", json.Value.Text("integer")),
-                                    tool_json.member("minimum", tool_json.number(0)),
-                                ]
-                        }
-                        var fields = schema
-                        fields.push(
-                            tool_json.member("description", json.Value.Text(param.about)),
+fn mime_type(name: String) -> String {
+    if name.to_lower().ends_with(".md") { "text/markdown" } else { "text/plain" }
+}
+
+fn resources(caps: Caps, standard: String) -> Result<json.Value, String> uses fs.read {
+    let names = try skill_names(caps, standard)
+    Ok(
+        json
+            .Value
+            .Array(
+                names.map(
+                    fn(name) {
+                        tool_json.object(
+                            [
+                                tool_json.member(
+                                    "uri",
+                                    json.Value.Text("{skill_scheme}{name}"),
+                                ),
+                                tool_json.member("name", json.Value.Text(name)),
+                                tool_json.member(
+                                    "mimeType",
+                                    json.Value.Text(mime_type(name)),
+                                ),
+                            ],
                         )
-                        tool_json.member(param.name, tool_json.object(fields))
                     },
                 ),
             ),
-        ),
-    ]
-    let required = params
-        .filter(fn(param) { param.rule == Rule.Required })
-        .map(fn(param) { param.name })
-    if required.len() > 0 {
-        schema.push(tool_json.member("required", tool_json.strings(required)))
+    )
+}
+
+fn read_resource(
+    caps: Caps,
+    connection: Connection,
+    params: json.Value,
+) -> Result<json.Value, (Int, String)>
+    uses fs.read
+{
+    let uri =
+        tool_json.text(params, "uri")
+            ?? return Err((-32602, "resources/read needs a string `uri`"))
+    let missing = (-32002, "no resource `{uri}`")
+    if !uri.starts_with(skill_scheme) {
+        return Err(missing)
     }
-    var groups = Map<String, List<String>>()
-    for param in params {
-        if let Rule.ExactlyOne(group) = param.rule {
-            var names = groups[group] ?? []
-            names.push(param.name)
-            groups[group] = names
+    let name = uri.slice(skill_scheme.len()..uri.len())
+    let standard = connection.input.standard
+    let names = match skill_names(caps, standard) {
+        Ok(names) => names
+        Err(why) => return Err((-32603, why))
+    }
+    if !names.contains(name) {
+        return Err(missing)
+    }
+    let folder = match fs.read_only(caps, "{standard}/skill") {
+        Ok(folder) => folder
+        Err(error) => return Err((-32603, "cannot read the skill: {error}"))
+    }
+    let text = match fs.read_text(folder, name) {
+        Ok(text) => text
+        Err(error) => return Err((-32603, "cannot read the skill: {error}"))
+    }
+    let level = connection.input.toolchain.levels.get(0) ?? ""
+    let parts = text.split(skill_scope)
+    let published = if name == "references/language.md" && parts.len() > 1 {
+        let rest = parts[1..parts.len()].join(skill_scope)
+        "{parts[0]}This copy tracks Wizzy toolchain {connection.release}, language level {level}.{rest}"
+    } else {
+        text
+    }
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member(
+                    "contents",
+                    json
+                        .Value
+                        .Array(
+                            [
+                                tool_json.object(
+                                    [
+                                        tool_json.member("uri", json.Value.Text(uri)),
+                                        tool_json.member(
+                                            "mimeType",
+                                            json.Value.Text(mime_type(name)),
+                                        ),
+                                        tool_json.member(
+                                            "text",
+                                            json.Value.Text(published),
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                ),
+            ],
+        ),
+    )
+}
+
+fn tools(newer: Bool) -> json.Value {
+    var listed = query_catalogue.catalogue().map(fn(entry) { tool(entry, newer) })
+    if newer {
+        listed.push(
+            tool_json.object(
+                [
+                    tool_json.member("name", json.Value.Text(close_tool)),
+                    tool_json.member(
+                        "description",
+                        json
+                            .Value
+                            .Text("Release a workspace handle and its compiler state."),
+                    ),
+                    tool_json.member(
+                        "inputSchema",
+                        tool_json.object(
+                            [
+                                tool_json.member(
+                                    "$schema",
+                                    json.Value.Text(schema_dialect),
+                                ),
+                                tool_json.member("type", json.Value.Text("object")),
+                                tool_json.member(
+                                    "properties",
+                                    tool_json.object(
+                                        [
+                                            tool_json.member(
+                                                "workspace",
+                                                workspace_property(),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                                tool_json.member(
+                                    "required",
+                                    tool_json.strings(["workspace"]),
+                                ),
+                                tool_json.member(
+                                    "additionalProperties",
+                                    json.Value.Bool(false),
+                                ),
+                            ],
+                        ),
+                    ),
+                ],
+            ),
+        )
+    }
+    json.Value.Array(listed)
+}
+
+fn workspace_property() -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("type", json.Value.Text("string")),
+            tool_json.member(
+                "description",
+                json.Value.Text("the handle returned by `open`"),
+            ),
+        ],
+    )
+}
+
+fn tool(entry: Entry, newer: Bool) -> json.Value {
+    let program = query_catalogue.needs_program(entry.question)
+    var description = [entry.summary]
+    if program {
+        description.push(
+            if newer {
+                " Pass the `workspace` returned by `open`."
+            } else {
+                " Call `open` first."
+            },
+        )
+    }
+    var groups = List<String>()
+    var properties = List<json.Member>()
+    var required = List<String>()
+    for param in entry.params {
+        var schema = match param.kind {
+            Kind.Text => [tool_json.member("type", json.Value.Text("string"))]
+            Kind.Nonnegative | Kind.Revision =>
+                [
+                    tool_json.member("type", json.Value.Text("integer")),
+                    tool_json.member("minimum", tool_json.number(0)),
+                ]
+        }
+        schema.push(tool_json.member("description", json.Value.Text(param.about)))
+        properties.push(tool_json.member(param.name, tool_json.object(schema)))
+        match param.rule {
+            Rule.Required => required.push(param.name)
+            Rule.ExactlyOne(group) if !groups.contains(group) => groups.push(group)
+            Rule.ExactlyOne(_) => {}
         }
     }
-    var exclusive = List<List<json.Member>>()
-    for (_, names) in groups {
-        exclusive.push(choice(names))
-    }
-    if exclusive.len() == 1 {
-        schema.extend(exclusive[0])
-    } else if exclusive.len() > 1 {
-        schema.push(
-            tool_json.member("allOf", json.Value.Array(exclusive.map(tool_json.object))),
+    let members = groups.map(
+        fn(group) {
+            entry
+                .params
+                .filter(fn(param) { param.rule == Rule.ExactlyOne(group) })
+                .map(fn(param) { param.name })
+        },
+    )
+    for names in members {
+        description.push(
+            " Give exactly one of {names.map(fn(name) { "`{name}`" }).join(" or ")}.",
         )
+    }
+    if newer && entry.question == query_catalogue.Question.Open {
+        description.push(
+            " It returns a process-local handle valid until `{close_tool}` or exit.",
+        )
+    }
+    if newer && program {
+        properties.push(tool_json.member("workspace", workspace_property()))
+        required.push("workspace")
+    }
+    var schema = [
+        tool_json.member("$schema", json.Value.Text(schema_dialect)),
+        tool_json.member("type", json.Value.Text("object")),
+        tool_json.member("properties", tool_json.object(properties)),
+        tool_json.member("required", tool_json.strings(required)),
+        tool_json.member("additionalProperties", json.Value.Bool(false)),
+    ]
+    if members.len() > 0 {
+        let exclusive = members.map(
+            fn(names) {
+                let alternatives = names.map(
+                    fn(name) {
+                        tool_json.object(
+                            [tool_json.member("required", tool_json.strings([name]))],
+                        )
+                    },
+                )
+                tool_json.object(
+                    [tool_json.member("oneOf", json.Value.Array(alternatives))],
+                )
+            },
+        )
+        schema.push(tool_json.member("allOf", json.Value.Array(exclusive)))
     }
     tool_json.object(
         [
-            tool_json.member("name", json.Value.Text(name)),
-            tool_json.member("description", json.Value.Text(description)),
+            tool_json.member("name", json.Value.Text(entry.name)),
+            tool_json.member("description", json.Value.Text(description.join(""))),
             tool_json.member("inputSchema", tool_json.object(schema)),
         ],
     )
 }
 
-fn choice(names: List<String>) -> List<json.Member> {
-    let alternatives = names.map(
-        fn(name) {
-            tool_json.object([tool_json.member("required", tool_json.strings([name]))])
-        },
-    )
-    [tool_json.member("oneOf", json.Value.Array(alternatives))]
+fn invocation(params: json.Value) -> Result<(String, json.Value), String> {
+    let name =
+        tool_json.text(params, "name") ?? return Err("tools/call needs a string `name`")
+    let arguments = match tool_json.get(params, "arguments") {
+        Some(arguments) if tool_rpc.object(arguments) => arguments
+        Some(_) => return Err("tool arguments must be an object")
+        None => tool_json.object([])
+    }
+    Ok((name, arguments))
 }
 
-fn call(
+fn legacy_call(
     caps: Caps,
     connection: inout Connection,
     id: json.Value,
     params: json.Value,
-    newer: Bool,
 ) -> json.Value
     uses env, fs.read
 {
-    if tool_json.get(params, "task").is_some()
-        || (
-            newer
-                && (
-                    tool_json.get(params, "requestState").is_some()
-                        || tool_json.get(params, "inputResponses").is_some()
-                )
-        ) {
+    if !tool_rpc.object(params) {
+        return tool_rpc.error(Some(id), -32602, "tools/call needs parameters", None)
+    }
+    if tool_json.get(params, "task").is_some() {
         return tool_rpc.error(
             Some(id),
             -32602,
-            "continued or task-augmented calls are not supported",
+            "task-augmented tool calls are not supported",
             None,
         )
     }
-    let name =
-        tool_json.text(params, "name")
-            ?? return tool_rpc.error(
-                Some(id),
-                -32602,
-                "tools/call needs a string name",
-                None,
-            )
-    let args = tool_json.get(params, "arguments") ?? tool_json.object([])
-    if !tool_rpc.object(args) {
-        return tool_rpc.error(
-            Some(id),
-            -32602,
-            "tools/call arguments must be an object",
-            None,
-        )
+    let (name, arguments) = match invocation(params) {
+        Ok(called) => called
+        Err(why) => return tool_rpc.error(Some(id), -32602, why, None)
     }
-    if query_catalogue.lookup(name).is_none() && !(newer && name == close_tool) {
+    if query_catalogue.lookup(name).is_none() {
         return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`", None)
     }
-    let result = if newer {
-        workspace_call(caps, &connection, name, args)
-    } else {
-        query_service.call(caps, &connection.implicit, name, args)
+    let outcome = match query_service.call(caps, &connection.implicit, name, arguments) {
+        Ok(value) if !tool_rpc.object(value) =>
+            Ok(tool_json.object([tool_json.member("result", value)]))
+        answered => answered
     }
-    let (payload, text, failed) = match result {
-        Ok(value) => {
-            let content = if !newer && !tool_rpc.object(value) {
-                tool_json.object([tool_json.member("result", value)])
-            } else {
-                value
-            }
-            (content, json.write(content), false)
-        }
-        Err(error) =>
+    tool_rpc.result(id, tool_json.object(tool_result(outcome)))
+}
+
+fn modern_call(
+    caps: Caps,
+    connection: inout Connection,
+    id: json.Value,
+    params: json.Value,
+) -> json.Value
+    uses env, fs.read
+{
+    if !tool_rpc.object(params) {
+        return tool_rpc.error(Some(id), -32602, "tools/call needs parameters", None)
+    }
+    if ["task", "requestState", "inputResponses"].any(
+        fn(key) { tool_json.get(params, key).is_some() },
+    ) {
+        return tool_rpc.error(
+            Some(id),
+            -32602,
+            "continued or task-augmented tool calls are not supported",
+            None,
+        )
+    }
+    let (name, arguments) = match invocation(params) {
+        Ok(called) => called
+        Err(why) => return tool_rpc.error(Some(id), -32602, why, None)
+    }
+    if name != close_tool && query_catalogue.lookup(name).is_none() {
+        return tool_rpc.error(Some(id), -32602, "unknown tool `{name}`", None)
+    }
+    let outcome = workspace_call(caps, &connection, name, arguments)
+    modern_reply(connection.release, id, tool_result(outcome))
+}
+
+fn tool_result(outcome: Result<json.Value, String>) -> List<json.Member> {
+    let (text, failed, payload) = match outcome {
+        Ok(value) => (tool_json.pretty(value), false, value)
+        Err(why) =>
             (
-                tool_json.object(
-                    [tool_json.member("error", tool_json.query_failure(error))],
-                ),
-                error,
+                why,
                 true,
+                tool_json.object(
+                    [tool_json.member("error", tool_json.query_failure(why))],
+                ),
             )
     }
     let twin = tool_json.object(
@@ -562,16 +1013,11 @@ fn call(
             tool_json.member("text", json.Value.Text(text)),
         ],
     )
-    let fields = [
+    [
         tool_json.member("content", json.Value.Array([twin])),
         tool_json.member("isError", json.Value.Bool(failed)),
         tool_json.member("structuredContent", payload),
     ]
-    if newer {
-        modern_reply(connection.release, id, fields)
-    } else {
-        tool_rpc.result(id, tool_json.object(fields))
-    }
 }
 
 fn workspace_call(
@@ -592,13 +1038,29 @@ fn workspace_call(
         let answer = try query_service.call(caps, &service, name, args)
         let fields = match answer {
             json.Value.Object(fields) => fields
-            _ => return Err("open did not return a file list")
+            _ => return Err("the compiler returned an invalid open result")
         }
         let handle = try workspace_handle(caps, connection.workspaces)
         connection.workspaces[handle] = service
         var result = fields
         result.push(tool_json.member("workspace", json.Value.Text(handle)))
         return Ok(tool_json.object(result))
+    }
+    let fields = match args {
+        json.Value.Object(fields) => fields
+        _ => return Err("`{name}` parameters must be an object")
+    }
+    if name == close_tool {
+        if fields.len() != 1 {
+            return Err("`{close_tool}` accepts only `workspace`")
+        }
+        let handle =
+            tool_json.text(args, "workspace")
+                ?? return Err("`{close_tool}` needs a string `workspace`")
+        if connection.workspaces.remove(handle).is_none() {
+            return Err("unknown or closed workspace `{handle}`")
+        }
+        return Ok(tool_json.object([tool_json.member("closed", json.Value.Bool(true))]))
     }
     if let Some(entry) = query_catalogue.lookup(name) {
         if !query_catalogue.needs_program(entry.question) {
@@ -607,23 +1069,14 @@ fn workspace_call(
     }
     let handle =
         tool_json.text(args, "workspace")
-            ?? return Err("`{name}` needs a workspace handle")
+            ?? return Err("`{name}` needs a string `workspace`")
     var service =
-        connection.workspaces[handle] ?? return Err("unknown or closed workspace handle")
-    let fields = match args {
-        json.Value.Object(fields) => fields.filter(fn(field) { field.key != "workspace" })
-        _ => return Err("arguments must be an object")
-    }
-    if name == close_tool {
-        if fields.len() != 0 {
-            return Err("`{close_tool}` takes only a workspace handle")
-        }
-        let _ = connection.workspaces.remove(handle)
-        return Ok(tool_json.object([tool_json.member("closed", json.Value.Bool(true))]))
-    }
-    let result = try query_service.call(caps, &service, name, tool_json.object(fields))
+        connection.workspaces[handle]
+            ?? return Err("unknown or closed workspace `{handle}`")
+    let without = fields.filter(fn(field) { field.key != "workspace" })
+    let result = query_service.call(caps, &service, name, tool_json.object(without))
     connection.workspaces[handle] = service
-    Ok(result)
+    result
 }
 
 fn workspace_handle(
@@ -642,30 +1095,25 @@ fn workspace_handle(
 }
 
 fn random_handle(caps: Caps) -> Result<String, String> uses fs.read {
+    let failed = "cannot create a workspace handle: the system's random source failed"
     let folder = match fs.read_only(caps, "/dev") {
         Ok(folder) => folder
-        Err(_) =>
-            return Err(
-                "cannot create a workspace handle: the system's random source failed",
-            )
+        Err(_) => return Err(failed)
     }
     var file = match fs.open_read(folder, "urandom") {
         Ok(file) => file
-        Err(_) =>
-            return Err(
-                "cannot create a workspace handle: the system's random source failed",
-            )
+        Err(_) => return Err(failed)
     }
     let bytes = fs.read(&file, 16)
     close(file)
-    if let Ok(bytes) = bytes {
-        if bytes.len() == 16 {
+    match bytes {
+        Ok(read) if read.len() == 16 => {
             var parts = ["ws_"]
-            for byte in bytes {
+            for byte in read {
                 parts.push("{Int(byte):02x}")
             }
-            return Ok(parts.join(""))
+            Ok(parts.join(""))
         }
+        _ => Err(failed)
     }
-    Err("cannot create a workspace handle: the system's random source failed")
 }

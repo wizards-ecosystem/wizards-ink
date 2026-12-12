@@ -41,24 +41,6 @@ pub fn valid_id(value: json.Value) -> Bool {
     }
 }
 
-pub fn parse(value: json.Value) -> Result<Message, Invalid> {
-    let written = tool_json.get(value, "id")
-    let id = match written {
-        Some(id) if valid_id(id) => Some(id)
-        _ => None
-    }
-    let method = tool_json.text(value, "method") ?? ""
-    if !object(value) || tool_json.text(value, "jsonrpc") != Some("2.0") || method == ""
-        || (written.is_some() && id.is_none()) {
-        return Err(Invalid(id, code: -32600, message: "invalid JSON-RPC request"))
-    }
-    let params = tool_json.get(value, "params") ?? tool_json.object([])
-    if !object(params) {
-        return Err(Invalid(id, code: -32602, message: "params must be an object"))
-    }
-    Ok(Message(id, method, params))
-}
-
 pub fn result(id: json.Value, result: json.Value) -> json.Value {
     tool_json.object(
         [

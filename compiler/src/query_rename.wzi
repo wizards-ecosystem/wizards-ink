@@ -209,7 +209,7 @@ fn require_vacant(
     old: String,
     path: String,
 ) -> Result<(), String>
-    uses env, fs.read
+    uses fs.read
 {
     if !(try query_inputs.vacant(caps, input, path)) {
         return Err(

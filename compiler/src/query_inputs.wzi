@@ -144,6 +144,7 @@ fn load_project(
 ) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
+    try admitted(input, root)
     let folder = try directory(caps, input, root)
     let overlay = relative_buffers(root, buffers)
     let result = loader.load_project_with_sources(
@@ -200,6 +201,7 @@ fn load_file(
 ) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
+    try admitted(input, path)
     let (parent, name) = tool_paths.split(path)
     let stem =
         tool_paths.source_name(name)
@@ -335,32 +337,43 @@ pub fn read(
     }
 }
 
-pub fn path_of(input: Input, path: String) -> String {
-    match input.root {
-        Some(root) if !path.starts_with("/") =>
-            tool_paths.lexical(tool_paths.join(root.path, path))
-        _ => tool_paths.lexical(path)
+fn within(root: SourceRoot, path: String) -> Result<String, OpenError> {
+    let absolute = if path.starts_with("/") {
+        tool_paths.lexical(path)
+    } else {
+        tool_paths.lexical(tool_paths.join(root.path, path))
+    }
+    let prefix = if root.path == "/" { "/" } else { "{root.path}/" }
+    if absolute == root.path {
+        Ok(".")
+    } else if absolute.starts_with(prefix) {
+        Ok(absolute.slice(prefix.len()..absolute.len()))
+    } else {
+        Err(
+            OpenError.Refused(
+                "outside-root",
+                "`{path}` is outside `{root.path}`, which is all this service answers about",
+            ),
+        )
     }
 }
 
+fn admitted(input: Input, path: String) -> Result<(), OpenError> {
+    if let Some(root) = input.root {
+        let _ = try within(root, path)
+    }
+    Ok(())
+}
+
 fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, OpenError>
-    uses env, fs.read
+    uses fs.read
 {
     let found = if let Some(root) = input.root {
-        let absolute = tool_paths.absolute(path)
-        if absolute == root.path {
+        let relative = try within(root, path)
+        if relative == "." {
             return Ok(root.folder)
         }
-        let prefix = if root.path == "/" { "/" } else { "{root.path}/" }
-        if !absolute.starts_with(prefix) {
-            return Err(
-                OpenError.Refused(
-                    "outside-root",
-                    "`{path}` is outside the source root `{root.path}`",
-                ),
-            )
-        }
-        fs.read_only(root.folder, absolute.slice(prefix.len()..absolute.len()))
+        fs.read_only(root.folder, relative)
     } else {
         fs.read_only(caps, path)
     }

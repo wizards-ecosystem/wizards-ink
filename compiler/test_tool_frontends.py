@@ -167,6 +167,7 @@ def main():
         scratch = Path(scratch)
         standard = scratch / "standard"
         shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
+        shutil.copytree(REPOSITORY / "crates/wzi/skill", standard / "skill")
         for relative in ("wizc/src/prelude.wzi", "wizir/src/language.toml"):
             shutil.copy(REPOSITORY / "crates" / relative, standard)
         host = Path(shutil.which(reference) or reference).with_name("wizfiles" + Path(reference).suffix)

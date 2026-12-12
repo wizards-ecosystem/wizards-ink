@@ -245,5 +245,65 @@
   "cwd": "{dir}",
   "env": {"WZI_FILES_HOST": "{files_host}"},
   "args": ["new", "project_one"]
+},
+{
+  "name": "mcp malformed lines",
+  "args": ["mcp", "--root", "{dir}"],
+  "files": {
+    "main.wzi": "fn main() {}\n"
+  },
+  "steps": [
+    {"raw": "[{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}]\n"},
+    {"send": {"method": "initialize", "params": {"protocolVersion": "1999-01-01", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}}, "id": 1, "jsonrpc": "2.0"}},
+    {"send": {"method": "notifications/initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "/etc/passwd"}}, "id": 2, "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "../../etc/passwd"}}, "id": 3, "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "missing", "arguments": {}}, "id": 4, "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "typeAt", "arguments": []}, "id": 5, "jsonrpc": "2.0"}},
+    {"send": {"method": "resources/list", "params": {}, "id": 6, "jsonrpc": "2.0"}},
+    {"send": {"method": "notifications/cancelled", "params": {"requestId": 6}, "jsonrpc": "2.0"}}
+  ]
+},
+{
+  "name": "mcp legacy",
+  "args": ["mcp", "--root", "{dir}/work"],
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "steps": [
+    {"send": {"method": "tools/list", "params": {}, "id": 18446744073709551615, "jsonrpc": "2.0"}},
+    {"send": {"method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}}, "id": 1, "jsonrpc": "2.0"}},
+    {"send": {"method": "notifications/initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "src/main.wzi"}}, "id": 2, "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "typeAt", "arguments": {"file": "src/main.wzi", "line": 4, "column": 12}}, "id": 3, "jsonrpc": "2.0"}},
+    {"send": {"method": "ping", "id": 4, "jsonrpc": "2.0"}},
+    {"send": {"method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": 5, "jsonrpc": "2.0"}}
+  ]
+},
+{
+  "name": "mcp modern",
+  "args": ["mcp", "--root", "{dir}/work"],
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "steps": [
+    {"send": {"method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "discover", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "list", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "explain", "arguments": {"code": "missing-effect"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "explain", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "explained", "arguments": {}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "explained", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "{dir}/outside.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "outside", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "../outside.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "escape", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "open", "arguments": {"file": "src/main.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "open", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "typeAt", "arguments": {"workspace": "{workspace}", "file": "src/main.wzi", "line": 4, "column": 12}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "type", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "sarif", "arguments": {"workspace": "{workspace}"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "sarif", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "capabilities", "arguments": {"workspace": "{workspace}", "file": "src/main.wzi"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "capabilities", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "closeWorkspace", "arguments": {"workspace": "{workspace}"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "close", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/call", "params": {"name": "typeAt", "arguments": {"workspace": "{workspace}", "file": "src/main.wzi", "line": 4, "column": 12}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "closed", "jsonrpc": "2.0"}},
+    {"send": {"method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2025-01-01"}}, "id": "old-version", "jsonrpc": "2.0"}}
+  ]
 }
 ]
