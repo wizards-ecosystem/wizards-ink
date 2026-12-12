@@ -48,7 +48,8 @@ impl<'run> Host<'run> {
 }
 
 /// A primitive's outcome. `inout` holds the new value of each `inout` parameter in order; `rest` holds
-/// the argument remainders the call still owns, in parameter order, which its cleanup closes.
+/// the argument remainders the call still owns, in parameter order, which its cleanup closes. A failed
+/// primitive hands its `inout` arguments back unchanged, first in `rest`.
 pub(crate) enum Outcome {
     Done {
         value: Value,
@@ -595,9 +596,12 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                         return Outcome::Undefined("a write of a value of no number domain");
                     };
                     let Some((from, to)) = window(at, size, length) else {
-                        return panic(format!(
-                            "write of {size} bytes at {at} is out of bounds (length {length})"
-                        ));
+                        return Outcome::Failed {
+                            fail: Fail::Panic(format!(
+                                "write of {size} bytes at {at} is out of bounds (length {length})"
+                            )),
+                            rest: vec![data],
+                        };
                     };
                     let mut octets = octets(&data).to_vec();
                     octets[from..to].copy_from_slice(&encoded);

@@ -1934,6 +1934,7 @@ impl<'program> Machine<'program> {
         let mut params = Vec::with_capacity(args.got.len());
         let mut temps = Vec::new();
         let mut writeback = Vec::new();
+        let primitive = matches!(&*term, Term::Primitive(..));
         for (param, got) in args.got {
             let slot = match got {
                 Got::Value(value) => Slot::Val(value),
@@ -1945,15 +1946,17 @@ impl<'program> Machine<'program> {
                     Ok(value) => Slot::Loan(value),
                     Err(fault) => return self.fault(fault, Rule::RCall),
                 },
+                // A primitive is one step, so taking a `Copy` place and putting it back if the step
+                // fails is the copy step 1 makes, without sharing the value the primitive writes.
                 Got::Inout(fixed, copy) => {
-                    let value = if copy {
+                    let value = if copy && !primitive {
                         self.present(&fixed)
                     } else {
                         self.take(&fixed)
                     };
                     match value {
                         Ok(value) => {
-                            writeback.push((fixed, param));
+                            writeback.push((fixed, param, copy));
                             Slot::Val(value)
                         }
                         Err(fault) => return self.fault(fault, Rule::RCall),
@@ -1963,7 +1966,7 @@ impl<'program> Machine<'program> {
             params.push((param, slot));
         }
         params.sort_by_key(|(param, _)| *param);
-        writeback.sort_by_key(|(_, param)| *param);
+        writeback.sort_by_key(|(_, param, _)| *param);
         match &*term {
             Term::Primitive(prim, ..) => {
                 let values = params
@@ -1972,6 +1975,10 @@ impl<'program> Machine<'program> {
                         Slot::Val(value) | Slot::Loan(value) => value,
                         Slot::Empty => Value::Hole,
                     })
+                    .collect();
+                let writeback = writeback
+                    .into_iter()
+                    .map(|(fixed, _, copy)| (fixed, copy))
                     .collect();
                 self.primitive(*prim, values, writeback, temps, site)
             }
@@ -1992,7 +1999,7 @@ impl<'program> Machine<'program> {
                 let target = self.code(code);
                 let writeback = writeback
                     .into_iter()
-                    .map(|(fixed, param)| (fixed, target.params[param as usize].slot))
+                    .map(|(fixed, param, _)| (fixed, target.params[param as usize].slot))
                     .collect();
                 self.enter(code, closure, slots, writeback, temps, site, false);
                 Ok(())
@@ -2114,7 +2121,7 @@ impl<'program> Machine<'program> {
         &mut self,
         prim: Prim,
         values: Vec<Value>,
-        writeback: Vec<(Fixed, u32)>,
+        writeback: Vec<(Fixed, bool)>,
         temps: Vec<Value>,
         site: Site,
     ) -> Stepped {
@@ -2147,7 +2154,22 @@ impl<'program> Machine<'program> {
                 self.unwind_values(held, site, Pending::Value(value));
             }
             Outcome::Undefined(what) => return Err(self.no_rule(crate::prim::rule(prim), what)),
-            Outcome::Failed { fail, rest } => {
+            Outcome::Failed { fail, mut rest } => {
+                for (fixed, copy) in writeback {
+                    if !copy {
+                        continue;
+                    }
+                    if rest.is_empty() {
+                        return Err(self.no_rule(
+                            crate::prim::rule(prim),
+                            "a failed primitive that keeps its inout argument",
+                        ));
+                    }
+                    let original = rest.remove(0);
+                    if let Err(fault) = self.write(&fixed, original) {
+                        return self.fault(fault, Rule::PPure);
+                    }
+                }
                 let failure = match fail {
                     Fail::Panic(message) => self.failure(Kind::Panic, message, site),
                     Fail::Exit(code) => {
