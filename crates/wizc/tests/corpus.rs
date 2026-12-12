@@ -2,7 +2,7 @@
 //!
 //! A program's first line may be a mode header: `// run` (the default), `// check` (must check clean, is not run)
 //! or `// check-fail`. A `run` program passes every `test` block it declares on the VM and, when it has a `main`,
-//! runs it on the VM, from its monomorphized image on the VM, and on the native tier, which must agree; that run's stdout, stderr and exit code are compared
+//! runs it on the VM, from its monomorphized image on the VM, and as its executable's code loaded in process, which must agree; that run's stdout, stderr and exit code are compared
 //! with `<name>.stdout`, `.stderr` and `.exit` beside it (an absent file means empty output and exit 0).
 //! A `check-fail` program names its diagnostics inline, `//~ ERROR <code>` on the offending line or
 //! `//~^ ERROR <code>` on the line below it; only severity, code and line are compared.
@@ -63,12 +63,12 @@ use wizc::interp;
 use wizc::level::Level;
 use wizc::project::{self, ModuleData};
 use wizc::syntax;
+use wizc::vm;
 use wizc::vm::fault_matrix::SimulationWorld;
-use wizc::vm::{self, NativeTier};
 use wizcore::{IMPLEMENTED, Rule};
 use wizexec::authority::Launch;
+use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::ExecutionProfile;
-use wizexec::native::CompiledProgram;
 use wizexec::runtime::{HostOccurrence, ScheduleStrategy, SimulationDriver};
 use wizir::code::Program;
 use wizir::expr::{Align, BinOp, FmtKind};
@@ -817,8 +817,8 @@ enum Engine<'program> {
     Vm,
     /// The VM on a program compiled already, which a sweep may have altered.
     Compiled(&'program Program),
-    CompiledNative(&'program Program, &'program CompiledProgram),
-    Native(&'program Program, &'program CompiledProgram),
+    /// The program's executable code, loaded in process.
+    Native(&'program wizgen::Loaded<'program>),
 }
 
 /// A simulated host with the case's arguments, files, input, processes and network.
@@ -863,19 +863,9 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
     let profile = ExecutionProfile::default();
     wizc::memory::reset_runtime_counters();
     let outcome = catch_unwind(AssertUnwindSafe(|| match engine {
-        Engine::Vm => vm::run_main_on(&built.checked, &units, launch, driver, profile, None),
+        Engine::Vm => vm::run_main_with_profile(&built.checked, &units, launch, driver, profile),
         Engine::Compiled(program) => vm::run_compiled_main(program, launch, driver, profile),
-        Engine::CompiledNative(program, native) => {
-            vm::run_compiled_main_native(program, native, launch, driver, profile)
-        }
-        Engine::Native(program, native) => vm::run_main_on(
-            &built.checked,
-            &units,
-            launch,
-            driver,
-            profile,
-            Some(NativeTier { program, native }),
-        ),
+        Engine::Native(loaded) => loaded.run::<wizbin::Core>(driver),
     }));
     let counters = wizc::memory::runtime_counters();
     wizc::memory::stop_runtime_counters();
@@ -908,6 +898,38 @@ fn run_on(built: &Built, engine: Engine<'_>, driver: &mut SimulationDriver) -> O
 }
 
 static NATIVE_COMPARED: AtomicUsize = AtomicUsize::new(0);
+
+/// `program`, a mono image of the case, run as its executable's code loaded in process on the case's host.
+fn observe_loaded(
+    built: &Built,
+    case: &Case,
+    program: &Program,
+    optimized: bool,
+) -> Result<Observed, String> {
+    let record = LaunchRecord {
+        launch: built.launch.clone(),
+        profile: ExecutionProfile::default(),
+    };
+    let loaded = if optimized {
+        wizgen::load(program, &record)
+    } else {
+        wizgen::load_unoptimized(program, &record)
+    }?;
+    NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
+    Ok(observe(built, case, Engine::Native(&loaded)))
+}
+
+/// How a loaded run differs from the VM's: its output or exit, or an allocation it never freed ([ADR-0236] item
+/// 11). Native code keeps its own counts, so the VM's are not its measure.
+fn loaded_divergence(engine: &str, vm: &Observed, native: &Observed) -> Option<String> {
+    if (&native.stdout, &native.stderr, native.exit) != (&vm.stdout, &vm.stderr, vm.exit) {
+        return Some(format!(
+            "{engine} diverged\n  vm:     {vm:?}\n  native: {native:?}"
+        ));
+    }
+    (native.counted.allocations != native.counted.logical_frees)
+        .then(|| format!("{engine} left allocations unfreed: {:?}", native.counted))
+}
 
 fn tests_declared(modules: &[ModuleData]) -> usize {
     modules
@@ -1029,7 +1051,9 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         failures.extend(oracle_check(case, built, &vm, driver.host_occurrences()));
     }
     let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    match vm::compile_mono(&built.checked, &units) {
+    let mono = vm::compile_mono(&built.checked, &units);
+    drop(units);
+    match &mono {
         Ok(mono) => {
             let observed = observe(built, case, Engine::Compiled(&mono));
             failures.extend(looked_inside("mono image", resources));
@@ -1052,19 +1076,14 @@ fn execute(case: &Case, built: &Built, declared: usize, bless: bool) -> Vec<Stri
         }
         Err(error) => failures.push(format!("mono image does not compile: {error}")),
     }
-    drop(units);
-    match wizgen::compile(&built.program) {
-        Ok(native) => {
-            NATIVE_COMPARED.fetch_add(1, Ordering::Relaxed);
-            let native = observe(built, case, Engine::Native(&built.program, &native));
-            failures.extend(looked_inside("native tier", resources));
-            if native != vm {
-                failures.push(format!(
-                    "native run diverged\n  vm:     {vm:?}\n  native: {native:?}"
-                ));
+    if let Ok(mono) = &mono {
+        match observe_loaded(built, case, mono, true) {
+            Ok(native) => {
+                failures.extend(looked_inside("native code", resources));
+                failures.extend(loaded_divergence("native code", &vm, &native));
             }
+            Err(error) => failures.push(format!("the executable's lowering failed: {error}")),
         }
-        Err(error) => failures.push(format!("native lowering failed: {error}")),
     }
     failures
 }
@@ -2217,13 +2236,12 @@ fn reported_by_wzi_run(built: &Built, case: &Case, program: String) -> Reported 
     driver.args = std::iter::once(program)
         .chain(user_arguments(case).iter().cloned())
         .collect();
-    let outcome = vm::run_main_on(
+    let outcome = vm::run_main_with_profile(
         &built.checked,
         &units,
         &built.launch,
         &mut driver,
         ExecutionProfile::default(),
-        None,
     );
     let mut stderr = driver.stderr.clone();
     if let Some(error) = outcome.entry_error {

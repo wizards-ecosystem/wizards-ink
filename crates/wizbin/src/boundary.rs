@@ -33,7 +33,8 @@ pub trait Extension: Sized {
     ) -> Outcome;
 }
 
-pub(super) struct Core;
+#[derive(Debug)]
+pub struct Core;
 
 impl Extension for Core {
     const COMPONENTS: bool = false;
@@ -177,9 +178,8 @@ impl<E: Extension> Machine<'_, E> {
                 ));
             }
         };
-        let Some(mut state) = start(self.native, body, args) else {
-            return Err(self.raise(module, span, "the import has no compiled entry".into()));
-        };
+        let mut state =
+            start(self.native, body, args).map_err(|error| self.raise(module, span, error))?;
         state.set_captures(captures);
         let info = self.program.body(body);
         state.box_parameters(&info.cells, info.param_count());

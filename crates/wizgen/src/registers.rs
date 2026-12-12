@@ -30,10 +30,9 @@ pub(super) struct NativeRegisters {
     pub(super) unwind: Vec<Vec<bool>>,
     /// A direct entry returns its result in machine registers and marks every other exit with an opaque tag.
     pub(super) direct_entry: bool,
-    standalone: bool,
     pub(super) handoffs: RefCell<Vec<usize>>,
     /// One cold exit per instruction and kind, which every exit of that kind at the instruction shares.
-    /// `None` is the instruction's call request to the trampoline, which takes a summary value and tag.
+    /// `None` is the instruction's call request to the trampoline.
     exits: RefCell<HashMap<(usize, Option<ExitKind>), Block>>,
     returned: Cell<Option<Block>>,
 }
@@ -56,7 +55,6 @@ impl NativeRegisters {
             published,
             unwind,
             direct_entry,
-            standalone,
         } = init;
         let mut values = Vec::with_capacity(count as usize);
         let mut tags = Vec::with_capacity(count as usize);
@@ -104,7 +102,6 @@ impl NativeRegisters {
             published,
             unwind,
             direct_entry: direct_entry.is_some(),
-            standalone,
             handoffs: RefCell::new(Vec::new()),
             exits: RefCell::new(HashMap::new()),
             returned: Cell::new(None),
@@ -149,7 +146,7 @@ impl NativeRegisters {
         }
     }
 
-    /// `pc`'s call request, which takes the summary value and tag, and whether it is still to be filled.
+    /// `pc`'s call request, and whether it is still to be filled.
     pub(super) fn call_exit(&self, builder: &mut FunctionBuilder<'_>, pc: usize) -> (Block, bool) {
         self.shared_exit(builder, pc, None)
     }
@@ -165,10 +162,9 @@ impl NativeRegisters {
             return (*block, false);
         }
         let block = builder.create_block();
-        if kind.is_none() {
-            builder.append_block_param(block, types::I64);
+        if kind.is_some() {
+            builder.append_block_param(block, types::I32);
         }
-        builder.append_block_param(block, types::I32);
         builder.set_cold_block(block);
         exits.insert((pc, kind), block);
         (block, true)
@@ -231,11 +227,7 @@ impl NativeRegisters {
 
     pub(super) fn tag(&self, builder: &mut FunctionBuilder<'_>, reg: Reg) -> Value {
         let tag = self.raw_tag(builder, reg);
-        if self.standalone {
-            builder.ins().band_imm_u(tag, SLOT_KIND_MASK)
-        } else {
-            tag
-        }
+        builder.ins().band_imm_u(tag, SLOT_KIND_MASK)
     }
 
     pub(super) fn raw_tag(&self, builder: &mut FunctionBuilder<'_>, reg: Reg) -> Value {
@@ -398,7 +390,6 @@ pub(super) struct NativeRegisterInit<'direct_entry> {
     pub(super) published: Vec<Vec<bool>>,
     pub(super) unwind: Vec<Vec<bool>>,
     pub(super) direct_entry: Option<DirectEntry<'direct_entry>>,
-    pub(super) standalone: bool,
 }
 
 pub(super) struct DirectEntry<'arguments> {

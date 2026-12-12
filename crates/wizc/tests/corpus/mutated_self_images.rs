@@ -46,10 +46,10 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
             let wrong = vm::decode_for(&wrong_type, &built.checked, &units)
                 .expect("the accepted mutant binds to the source");
             let interpreted = observe(built, case, Engine::Compiled(&wrong));
-            let native = wizgen::compile(&wrong).expect("native lowers");
-            let compiled = observe(built, case, Engine::CompiledNative(&wrong, &native));
+            let compiled = observe_loaded(built, case, &wrong, true).expect("native lowers");
             assert_eq!(
-                interpreted, compiled,
+                loaded_divergence("native code", &interpreted, &compiled),
+                None,
                 "the engines disagree on the erased-field mutant"
             );
             assert_eq!(
@@ -71,10 +71,11 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
     let program = vm::decode_for(&changed, &built.checked, &units)
         .expect("a value-only mutation verifies against the source");
     let interpreted = observe(built, case, Engine::Compiled(&program));
-    let native = wizgen::compile(&program).expect("the mutated image lowers to native code");
-    let compiled = observe(built, case, Engine::CompiledNative(&program, &native));
+    let compiled = observe_loaded(built, case, &program, true)
+        .expect("the mutated image lowers to native code");
     assert_eq!(
-        interpreted, compiled,
+        loaded_divergence("native code", &interpreted, &compiled),
+        None,
         "the engines disagree on the accepted mutant"
     );
     assert_eq!(interpreted.stdout, b"made o\nclosing o\nclosed inner 2\n");
@@ -111,9 +112,11 @@ pub(super) fn terminal(case: &Case, built: &Built, bytes: &[u8]) {
         let program = vm::decode_for(&encoded, &built.checked, &units)
             .expect("a terminal instruction with no successors is structurally valid");
         let interpreted = observe(built, case, Engine::Compiled(&program));
-        let native = wizgen::compile(&program).expect("the terminal lowers");
-        let compiled = observe(built, case, Engine::CompiledNative(&program, &native));
-        assert_eq!(interpreted, compiled);
+        let compiled = observe_loaded(built, case, &program, true).expect("the terminal lowers");
+        assert_eq!(
+            loaded_divergence("native code", &interpreted, &compiled),
+            None
+        );
         assert_eq!(interpreted.stdout, b"Hello, Wizzy!\n");
         assert_eq!(interpreted.exit, 1);
         assert!(

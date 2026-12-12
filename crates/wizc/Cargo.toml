@@ -45,6 +45,8 @@ wit-parser.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 cap-std.workspace = true
+wizbin.workspace = true
+wizbin-component = { path = "../wizbin-component" }
 wizcomp.workspace = true
 wizgen.workspace = true
 

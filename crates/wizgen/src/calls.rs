@@ -6,17 +6,13 @@ use wizexec::native::{LocalWriteback, SLOT_PLACE_BORROWED};
 use wizir::code::{BodyId, Reg};
 
 use super::eligibility::DirectParameterKind;
-use super::emit::{
-    EmitContext, direct_scalar_kind_at, emit_block_release, emit_direct_predicate, fallback_if,
-    store_exit,
-};
-use super::guarded_returns::{DirectConstant, DirectGuardedReturn};
+use super::emit::{EmitContext, direct_scalar_kind_at, fallback_if, store_exit};
 use super::registers::NativeRegisters;
 use super::state::{STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR};
 use super::{
-    CLEARED_TAGS, EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET,
-    EXIT_VALUE, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_OPAQUE, SLOT_UNINIT,
-    STATUS_CALL, STATUS_VALUE_CALL,
+    EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET, EXIT_VALUE,
+    OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_OPAQUE, SLOT_UNINIT, STATUS_CALL,
+    STATUS_VALUE_CALL,
 };
 
 #[derive(Clone, Copy)]
@@ -50,11 +46,11 @@ pub(super) fn emit_call(
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
     emit_argument_checks(builder, context, call);
     if !call.writebacks.is_empty() {
-        emit_request(builder, context, call, None);
+        emit_request(builder, context, call);
         return;
     }
     let Some(callee) = context.direct_functions[target.0 as usize] else {
-        emit_request(builder, context, call, None);
+        emit_request(builder, context, call);
         return;
     };
 
@@ -68,7 +64,7 @@ pub(super) fn emit_call(
     });
     let fuel = regs.fuel(builder);
     let mut direct = emit_machine_call_permitted(builder, context, allowance, fuel, dst);
-    if context.standalone && !regs.direct_entry {
+    if !regs.direct_entry {
         for (offset, kind) in kinds.iter().enumerate() {
             if matches!(kind, DirectParameterKind::Scalar(_)) {
                 continue;
@@ -85,11 +81,10 @@ pub(super) fn emit_call(
     builder.ins().brif(direct, machine, &[], trampoline, &[]);
 
     builder.switch_to_block(trampoline);
-    emit_trampoline_call(builder, context, call);
+    emit_request(builder, context, call);
 
     builder.switch_to_block(machine);
     let remaining = builder.ins().iadd_imm_s(fuel, -1);
-    emit_guarded_returns(builder, context, call, continuation, remaining);
 
     let window = emit_callee_window(builder, context);
     let allowance = builder.ins().iadd_imm_s(allowance, -1);
@@ -193,13 +188,13 @@ fn emit_argument_checks(
                     .ins()
                     .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
                 let block = builder.ins().bor(owned, borrowed);
-                if context.standalone && !regs.direct_entry {
+                if regs.direct_entry {
+                    block
+                } else {
                     let place = builder
                         .ins()
                         .icmp_imm_s(IntCC::Equal, tag, SLOT_PLACE_BORROWED);
                     builder.ins().bor(block, place)
-                } else {
-                    block
                 }
             }
             DirectParameterKind::Tagged => {
@@ -241,74 +236,6 @@ fn emit_machine_call_permitted(
     let direct = builder.ins().band(admitted, fueled);
     let direct = builder.ins().band(direct, dst_free);
     builder.ins().band(direct, roomy)
-}
-
-fn emit_trampoline_call(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    call: NativeCall<'_>,
-) {
-    for summary in &context.guarded_returns[call.target.0 as usize] {
-        let next_summary = builder.create_block();
-        emit_summary_conditions(builder, context, call, summary, next_summary);
-        emit_request(builder, context, call, Some(summary_result(summary.result)));
-        builder.switch_to_block(next_summary);
-    }
-    emit_request(builder, context, call, None);
-}
-
-fn emit_guarded_returns(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    call: NativeCall<'_>,
-    continuation: Block,
-    remaining: Value,
-) {
-    let NativeCall {
-        dst,
-        start,
-        count,
-        target,
-        ..
-    } = call;
-    let regs = context.regs;
-    let kinds = &context.direct_parameter_kinds[target.0 as usize];
-    // A guarded constant return stands for the call only where releasing the arguments only clears them.
-    let mut cleared = None;
-    for (offset, kind) in kinds.iter().enumerate().take(count as usize) {
-        if *kind != DirectParameterKind::Tagged {
-            continue;
-        }
-        let tag = regs.tag(builder, start + offset as Reg);
-        let clears = emit_tag_in(builder, tag, &CLEARED_TAGS);
-        cleared = Some(match cleared {
-            Some(all) => builder.ins().band(all, clears),
-            None => clears,
-        });
-    }
-    for summary in &context.guarded_returns[target.0 as usize] {
-        let next_summary = builder.create_block();
-        emit_summary_conditions(builder, context, call, summary, next_summary);
-        let (value, tag) = summary_result(summary.result);
-        if let Some(cleared) = cleared {
-            let inline = builder.create_block();
-            let request = builder.create_block();
-            builder.ins().brif(cleared, inline, &[], request, &[]);
-            builder.switch_to_block(request);
-            emit_request(builder, context, call, Some((value, tag)));
-            builder.switch_to_block(inline);
-        }
-        emit_block_argument_releases(builder, context, call, &summary.releases);
-        for reg in start..start + count {
-            regs.clear(builder, reg);
-        }
-        let value = builder.ins().iconst(types::I64, value);
-        let tag = builder.ins().iconst(types::I64, tag);
-        regs.set(builder, dst, value, tag);
-        regs.set_fuel(builder, remaining);
-        builder.ins().jump(continuation, &[]);
-        builder.switch_to_block(next_summary);
-    }
 }
 
 fn emit_callee_window(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>) -> Value {
@@ -368,29 +295,6 @@ fn emit_staged_call(
     regs.return_control(builder);
 }
 
-fn emit_summary_conditions(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    call: NativeCall<'_>,
-    summary: &DirectGuardedReturn,
-    next_summary: Block,
-) {
-    for condition in &summary.conditions {
-        let actual =
-            emit_direct_predicate(builder, context, call.pc, call.start, condition.predicate);
-        let matches = if condition.expected {
-            actual
-        } else {
-            builder.ins().icmp_imm_s(IntCC::Equal, actual, 0)
-        };
-        let next_condition = builder.create_block();
-        builder
-            .ins()
-            .brif(matches, next_condition, &[], next_summary, &[]);
-        builder.switch_to_block(next_condition);
-    }
-}
-
 pub(super) fn emit_value_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -417,12 +321,7 @@ pub(super) fn emit_value_call(
     regs.return_control(builder);
 }
 
-fn emit_request(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    call: NativeCall<'_>,
-    summary: Option<(i64, i64)>,
-) {
+fn emit_request(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, call: NativeCall<'_>) {
     let NativeCall {
         pc,
         dst,
@@ -432,20 +331,12 @@ fn emit_request(
         writebacks,
     } = call;
     let EmitContext { regs, exit, .. } = context;
-    let (value, tag) = summary.unwrap_or((0, SLOT_UNINIT));
-    let value = builder.ins().iconst(types::I64, value);
-    let tag = builder.ins().iconst(types::I32, tag);
     let (request, fresh) = regs.call_exit(builder, pc);
-    builder
-        .ins()
-        .jump(request, &[BlockArg::Value(value), BlockArg::Value(tag)]);
+    builder.ins().jump(request, &[]);
     if !fresh {
         return;
     }
     builder.switch_to_block(request);
-    let &[value, tag] = builder.block_params(request) else {
-        unreachable!("a call request takes a value and a tag")
-    };
     let mut live = published_across_call(regs, pc);
     live[start as usize..(start + count) as usize].fill(true);
     for entry in writebacks {
@@ -459,8 +350,6 @@ fn emit_request(
     }
     regs.spill_live(builder, &live);
     regs.spill_fuel(builder, exit);
-    store_exit(builder, exit, EXIT_VALUE, value);
-    store_exit(builder, exit, EXIT_TAG, tag);
     for (offset, value) in [
         (EXIT_PC, pc as i64),
         (EXIT_DST, i64::from(dst)),
@@ -473,50 +362,6 @@ fn emit_request(
         store_exit(builder, exit, offset, value);
     }
     regs.return_control(builder);
-}
-
-fn summary_result(result: DirectConstant) -> (i64, i64) {
-    match result {
-        DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
-        DirectConstant::FieldlessBlock(id, variant) => (
-            wizexec::interp::value::Block::fieldless_raw(
-                wizexec::interp::value::BLOCK_ENUM,
-                id.0,
-                variant,
-            ),
-            SLOT_BLOCK_OBJECT,
-        ),
-    }
-}
-
-/// The block arguments a guarded constant return stands in for, released in the order the callee
-/// frees them.
-fn emit_block_argument_releases(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    call: NativeCall<'_>,
-    releases: &[u32],
-) {
-    let regs = context.regs;
-    let kinds = &context.direct_parameter_kinds[call.target.0 as usize];
-    for &param in releases.iter().filter(|&&param| param < call.count) {
-        if kinds.get(param as usize) != Some(&DirectParameterKind::Block) {
-            continue;
-        }
-        let reg = call.start + param;
-        let tag = regs.tag(builder, reg);
-        let owned = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_OBJECT);
-        let release = builder.create_block();
-        let released = builder.create_block();
-        builder.ins().brif(owned, release, &[], released, &[]);
-        builder.switch_to_block(release);
-        let block = regs.value(builder, reg);
-        emit_block_release(builder, context, block);
-        builder.ins().jump(released, &[]);
-        builder.switch_to_block(released);
-    }
 }
 
 fn published_across_call(regs: &NativeRegisters, pc: usize) -> Vec<bool> {

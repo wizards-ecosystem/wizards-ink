@@ -1533,26 +1533,6 @@ pub fn record_cleanup_visits(values: u64) {
     count(|counters| counters.cleanup_visits += values);
 }
 
-/// Count operations compiled code made inline, reported when it returns to the runtime.
-#[cfg(not(target_family = "wasm"))]
-pub fn record_inline_counts(retains: u64, releases: u64) {
-    count(|counters| {
-        counters.retains += retains;
-        counters.releases += releases;
-    });
-}
-
-/// A construction compiled code removed, with the free its release would have made ([ADR-0216]).
-#[cfg(not(target_family = "wasm"))]
-pub fn record_elided_construction() {
-    count(|counters| {
-        counters.allocations += 1;
-        counters.releases += 1;
-        counters.logical_frees += 1;
-        counters.peak_live = counters.peak_live.max(counters.live + 1);
-    });
-}
-
 pub fn reset_counters() {
     let _ = engine(|engine| {
         let live = engine.live;

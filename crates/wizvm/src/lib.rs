@@ -17,8 +17,6 @@ mod frames;
 mod hosts;
 mod iteration;
 pub mod matrix;
-#[cfg(not(target_family = "wasm"))]
-mod native;
 mod places;
 mod scheduler;
 mod supervise;
@@ -107,8 +105,6 @@ enum Slot {
     Bool(bool),
     Unit,
     Direct(Value),
-    #[cfg(not(target_family = "wasm"))]
-    Native(wizexec::native::NativeObject),
     Cell(Heap<RefCell<Value>>),
     Borrowed(usize),
     BorrowedPlace {
@@ -164,20 +160,6 @@ struct Frame {
     /// Argument owners the current call has taken so far, oldest first.
     taken: Vec<CleanupDrop>,
     call_site: Site,
-    #[cfg(not(target_family = "wasm"))]
-    native: Option<Box<wizexec::native::NativeState>>,
-    #[cfg(not(target_family = "wasm"))]
-    native_resident: bool,
-    #[cfg(not(target_family = "wasm"))]
-    native_suppressed_pc: Option<usize>,
-    /// The loop regions whose list guards failed in this activation, which
-    /// the VM runs from then on.
-    #[cfg(not(target_family = "wasm"))]
-    native_refused: Vec<u32>,
-    /// A chunk the scheduler ran before the frame existed, which the frame's
-    /// next step takes as its result.
-    #[cfg(not(target_family = "wasm"))]
-    native_chunk: Option<(wizexec::native::NativeChunk, u32)>,
 }
 
 struct WriteFailure {
@@ -240,8 +222,6 @@ pub struct Vm<'program> {
     #[cfg(not(target_family = "wasm"))]
     natives: binding::Natives,
     global_exit: Option<wizexec::scheduler::Termination>,
-    #[cfg(not(target_family = "wasm"))]
-    native: Option<&'program wizexec::native::CompiledProgram>,
     /// Drops last: every other field drops under this active heap task and defers into its queue.
     teardown: Teardown,
 }
@@ -296,7 +276,7 @@ impl Vm<'_> {
         } else {
             self.step_instruction_inner()
         };
-        self.observe_separations(None);
+        self.observe_separations();
         drop(span);
         self.separation_origin = None;
         result
@@ -387,42 +367,11 @@ impl Vm<'_> {
         if delivering {
             return self.drive_frame_cleanup(index).map(Step::Leave);
         }
-        #[cfg(not(target_family = "wasm"))]
-        let resident = self.frames[index].native_resident;
-        #[cfg(target_family = "wasm")]
-        let resident = false;
-        if !resident
-            && !continuing_cleanup
+        if !continuing_cleanup
             && heap::retirements_pending()
             && let Some(result) = self.begin_retirement(index, Site { module, span })
         {
             return result.map(Step::Leave);
-        }
-        // Native code keeps no value to its block's end, so a body that may hold one runs on the
-        // VM while any channel is live ([ADR-0209]); a cleanup the VM is running stays with it.
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(native) = self.native
-            && !continuing_cleanup
-        {
-            if info.holds_copies && wizexec::interp::value::channels_live() {
-                if resident {
-                    self.export_native(index);
-                    return Ok(Step::Leave(None));
-                }
-            } else if resident {
-                self.resume_plan(index);
-                return self.step_native(index).map(Step::Leave);
-            }
-            let suppressed = self.frames[index].native_suppressed_pc.take() == Some(pc);
-            let refused = native
-                .guarded_region(body, pc)
-                .is_some_and(|region| self.frames[index].native_refused.contains(&region));
-            let supported = native.supports_region(body, pc);
-            if supported && !suppressed && !refused {
-                self.resume_plan(index);
-                self.import_native(index);
-                return self.step_native(index).map(Step::Leave);
-            }
         }
         let frame = &mut self.frames[index];
         frame.entry_params = None;
@@ -1212,17 +1161,6 @@ impl Vm<'_> {
             }
 
             Op::IsVariant(dst, src, enumeration, variant) => {
-                #[cfg(not(target_family = "wasm"))]
-                let native = match self.resolved_slot(base + src as usize) {
-                    Slot::Native(value) => value.enum_tag(),
-                    _ => None,
-                };
-                #[cfg(not(target_family = "wasm"))]
-                let hit = native.map_or_else(
-                    || self.read_reg(base, src).variant_of() == Some((enumeration, variant)),
-                    |(id, actual)| id == enumeration && actual == variant,
-                );
-                #[cfg(target_family = "wasm")]
                 let hit = self.read_reg(base, src).variant_of() == Some((enumeration, variant));
                 self.set_bool(base, dst, hit);
             }
@@ -1374,15 +1312,14 @@ impl Vm<'_> {
         result
     }
 
-    /// The report of each copy-on-write separation the span recorded, at `native` or the instruction.
-    fn observe_separations(&mut self, native: Option<wizexec::runtime::observations::SourceSite>) {
+    /// The report of each copy-on-write separation the span recorded, at the instruction.
+    fn observe_separations(&mut self) {
         if self.separations.is_none() {
             return;
         }
-        let (task, site) = match (native, self.separation_origin) {
-            (Some(site), _) => (Some(self.current_key()), Some(site)),
-            (None, Some((task, site))) => (Some(task), Some(site)),
-            (None, None) => (
+        let (task, site) = match self.separation_origin {
+            Some((task, site)) => (Some(task), Some(site)),
+            None => (
                 self.tasks
                     .get(self.current)
                     .and_then(Option::as_ref)
@@ -1401,10 +1338,7 @@ impl Vm<'_> {
                 .observe(wizexec::runtime::observations::Observation {
                     task,
                     site,
-                    kind: wizexec::runtime::observations::Kind::CopyOnWrite {
-                        elements,
-                        native: native.is_some(),
-                    },
+                    kind: wizexec::runtime::observations::Kind::CopyOnWrite { elements },
                 });
         }
         if refused {
@@ -1604,7 +1538,7 @@ impl Drop for Vm<'_> {
         if let Some(dispatched) = &self.dispatched {
             heap::record_instructions(dispatched);
         }
-        self.observe_separations(None);
+        self.observe_separations();
         heap::deactivate_frame();
         // The fields drop after this body and defer into the teardown task, which drops last.
         self.teardown.0.activate();
@@ -1636,32 +1570,6 @@ impl Host for Vm<'_> {
 
     fn root(&self) -> Value {
         self.root.clone().expect("a test run mints its root first")
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl wizexec::native::NativeHost for Vm<'_> {
-    fn program(&self) -> &Program {
-        self.program
-    }
-
-    fn redact(&self, message: String) -> String {
-        self.capability_state.redact(message)
-    }
-
-    fn literal(&mut self, index: u32) -> Value {
-        wizexec::interp::value::load_literal(
-            &mut self.literals[index as usize],
-            &self.program.strings[index as usize],
-        )
-    }
-
-    fn constants(&mut self) -> &mut ConstantCache {
-        &mut self.consts
-    }
-
-    fn depth(&mut self) -> &mut wizexec::execution::CallDepth {
-        &mut self.task_mut(self.current).depth
     }
 }
 

@@ -23,13 +23,7 @@ use super::dataflow::{op_successors, unique_reaching_assignment};
 use super::eligibility::{
     DirectParameterKind, cleanup_needs_runtime, fallthrough_only, field_path, list_index,
 };
-use super::emit::{
-    EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
-    store_exit,
-};
-use super::fusion::{FusedStruct, FusionRun, fused_struct_projects};
-use super::guarded_returns::DirectGuardedReturn;
-use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
+use super::emit::{EmitContext, Targets, direct_scalar_kind_at, emit_op, store_exit};
 use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{EXIT_PC, EXIT_STATUS, NATIVE_FRAME_SETUP, STATUS_INVALID_PC, ScalarType};
@@ -41,7 +35,6 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) direct_functions: &'direct_functions [Option<cranelift::module::FuncId>],
     pub(super) machine_stride: usize,
     pub(super) direct_entry: bool,
-    pub(super) standalone: bool,
     pub(super) channel_retirements: bool,
     /// Where the direct entry hands its frame to the resumable entry, which must resume there.
     pub(super) handoffs: &'direct_functions [usize],
@@ -49,21 +42,16 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) program: &'direct_functions Program,
     pub(super) direct_parameter_kinds: &'direct_functions [Vec<DirectParameterKind>],
     pub(super) block_results: &'direct_functions [bool],
-    pub(super) guarded_returns: &'direct_functions [Vec<DirectGuardedReturn>],
     pub(super) kinds: &'direct_functions [Option<ScalarType>],
-    pub(super) native: &'direct_functions [bool],
     pub(super) entries: &'direct_functions [bool],
-    pub(super) direct: bool,
 }
 
 pub(super) struct CompiledFunction {
     pub(super) handoffs: Vec<usize>,
     pub(super) frame: usize,
-    pub(super) guard_regions: Vec<Option<u32>>,
 }
 
 struct FusedInstructions {
-    structs: Vec<Option<FusedStruct>>,
     list_reads: Vec<bool>,
     skipped: Vec<bool>,
 }
@@ -71,11 +59,9 @@ struct FusedInstructions {
 struct BodyAnalysis {
     sign: SignFacts,
     guards: RangeGuards,
-    list_guards: ListGuards,
     aliasable: Vec<bool>,
     resumable: Vec<bool>,
     retire_checks: Vec<bool>,
-    guarded_entries: Vec<bool>,
     fused: FusedInstructions,
     initialized: Vec<Option<Vec<bool>>>,
     owners: Vec<Vec<bool>>,
@@ -86,7 +72,6 @@ struct BodyAnalysis {
 struct BodyBlocks {
     blocks: Vec<Block>,
     entry_blocks: Vec<Option<Block>>,
-    guarded: Vec<Option<Block>>,
     preheaders: Vec<Option<Block>>,
 }
 
@@ -136,7 +121,6 @@ macro_rules! native_helpers {
 }
 
 native_helpers! {
-    construct_project: helpers::wizzy_native_construct_project_struct as fn(_, _, _, _, _, _, _) -> _;
     field: helpers::wizzy_native_field as fn(_, _, _, _, _, _) -> _;
     check_fields: helpers::wizzy_native_check_fields as fn(_, _, _, _) -> _;
     write_fields: helpers::wizzy_native_write_fields as fn(_, _, _, _, _, _) -> _;
@@ -158,11 +142,9 @@ native_helpers! {
     iter_advance: helpers::wizzy_native_iter_advance as fn(_, _, _) -> _;
     iter_element: helpers::wizzy_native_iter_element as fn(_, _, _, _) -> _;
     iter_take: hosted::wizzy_native_iter_take as fn(_, _) -> _;
-    task_join: helpers::wizzy_native_task_join as fn(_, _, _) -> _;
     block_construct: helpers::wizzy_native_block_construct as fn(_, _, _, _, _, _, _, _, _) -> _;
     block_release: helpers::wizzy_native_block_release as fn(_);
     stage_call: continuation::wizzy_native_stage_call as fn(_, _, _, _, _, _, _, _, _, _, _, _);
-    spawn: continuation::wizzy_native_spawn as fn(_, _, _, _) -> _;
     text: hosted::wizzy_native_text as fn(_, _, _) -> _;
     concat: hosted::wizzy_native_concat as fn(_, _, _, _) -> _;
     format: hosted::wizzy_native_format as fn(_, _, _, _) -> _;
@@ -286,7 +268,6 @@ pub(super) fn compile_body(
         ..
     } = *plan;
     let analysis = analyze_body(plan)?;
-    let guard_regions = guard_regions(&analysis.list_guards);
     let pointer = module.target_config().pointer_type();
     let signature = if direct_entry {
         direct_signature(module, &direct_parameter_kinds[body_id.0 as usize])
@@ -315,7 +296,6 @@ pub(super) fn compile_body(
     Ok(CompiledFunction {
         handoffs,
         frame: frame + NATIVE_FRAME_SETUP,
-        guard_regions,
     })
 }
 
@@ -339,45 +319,56 @@ pub(super) fn direct_signature(module: &dyn Module, kinds: &[DirectParameterKind
     signature
 }
 
-fn guard_regions(list_guards: &ListGuards) -> Vec<Option<u32>> {
-    list_guards
-        .regions
-        .iter()
-        .map(|&region| {
-            (!list_guards.guards[region].is_empty())
-                .then(|| u32::try_from(region).expect("a body's loop regions fit u32"))
-        })
-        .collect()
+/// Where the body's resumable entry is entered: its entries, each call and what follows it, and
+/// each instruction a call, spawn, builtin, runtime cleanup or yielding branch hands back to.
+fn resume_points(body: &Body, program: &Program, entries: &[bool]) -> Vec<bool> {
+    let mut resumable = entries.to_vec();
+    for (pc, op) in body.code.iter().enumerate() {
+        let call = matches!(
+            op,
+            Op::Call(
+                _,
+                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_) | Callee::Bound(..),
+                _,
+                _,
+                _
+            ) | Op::CallDefault(..)
+                | Op::ConstRef(..)
+        );
+        if call {
+            resumable[pc] = true;
+        }
+        let continues = call
+            || matches!(
+                *op,
+                Op::Spawn(..)
+                    | Op::MapLit(_, _, _, true)
+                    | Op::Call(_, Callee::Builtin(_), _, _, _)
+            )
+            || matches!(*op, Op::Cleanup(_, index) if cleanup_needs_runtime(body, program, index));
+        if continues && let Some(continuation) = resumable.get_mut(pc + 1) {
+            *continuation = true;
+        }
+        if let Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) = *op
+            && let Some(target) = resumable.get_mut(target as usize)
+        {
+            *target = true;
+        }
+    }
+    resumable
 }
 
 fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     let BodyCompile {
         body,
         program,
-        native,
         entries,
         ..
     } = *plan;
     let sign = SignFacts::analyze(body, program);
     let guards = RangeGuards::analyze(body, program);
-    // A speculative guard can fail even when no indexed access runs. Only
-    // the tier that can resume the region on the VM may use that strategy.
-    let list_guards = if plan.standalone {
-        ListGuards::checked(body)
-    } else {
-        native_list_guards(body, program, native, &sign)
-    };
     let aliasable = aliasable_registers(body);
-    let mut resumable = native_resume_points(body, native, entries);
-    for (pc, op) in body.code.iter().enumerate() {
-        if native[pc]
-            && (matches!(*op, Op::Cleanup(_, index) if cleanup_needs_runtime(body, program, index))
-                || matches!(*op, Op::MapLit(_, _, _, true))
-                || (plan.standalone && matches!(*op, Op::Call(_, Callee::Builtin(_), _, _, _))))
-        {
-            resumable[pc + 1] = true;
-        }
-    }
+    let mut resumable = resume_points(body, program, entries);
     for &pc in plan.handoffs {
         resumable[pc] = true;
     }
@@ -385,7 +376,6 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     for (resumable, check) in resumable.iter_mut().zip(&retire_checks) {
         *resumable |= *check;
     }
-    let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
     let fused = fused_instructions(plan);
     let preserved = owning_registers(body, program);
     let initialized = initialized_registers(body, program);
@@ -394,11 +384,9 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     Ok(BodyAnalysis {
         sign,
         guards,
-        list_guards,
         aliasable,
         resumable,
         retire_checks,
-        guarded_entries,
         fused,
         initialized,
         owners: preserved,
@@ -412,21 +400,16 @@ fn declare_field_paths(
     function: &mut Function,
     plan: &BodyCompile<'_>,
 ) -> Result<HashMap<u32, (GlobalValue, u32)>, String> {
-    let BodyCompile {
-        body,
-        program,
-        native,
-        ..
-    } = *plan;
+    let BodyCompile { body, program, .. } = *plan;
     let mut field_paths = HashMap::new();
-    for (pc, op) in body.code.iter().enumerate() {
+    for op in &body.code {
         let (Op::Load(_, operand!(_, path, _))
         | Op::CheckPlace(_, path)
         | Op::WritePath(local_place!(_, path), _)) = *op
         else {
             continue;
         };
-        if !native[pc] || field_paths.contains_key(&path) {
+        if field_paths.contains_key(&path) {
             continue;
         }
         let Some(fields) = field_path(program, path) else {
@@ -482,8 +465,6 @@ fn emit_function(
     let targets = Targets {
         blocks: &body_blocks.blocks,
         preheaders: &body_blocks.preheaders,
-        guarded: &body_blocks.guarded,
-        regions: &analysis.list_guards.regions,
     };
     builder.switch_to_block(entry);
     builder.append_block_params_for_function_params(entry);
@@ -512,8 +493,6 @@ fn emit_function(
         exit,
         helpers: helper_refs,
         body,
-        guarded_lists: &analysis.list_guards.lists,
-        guarded_borrows: &analysis.list_guards.borrows,
         aliasable: &analysis.aliasable,
         sign: &analysis.sign,
         guards: &analysis.guards,
@@ -521,17 +500,13 @@ fn emit_function(
         field_paths,
         direct_parameter_kinds,
         block_results: plan.block_results,
-        guarded_returns: plan.guarded_returns,
         owners: &analysis.owners,
         kinds: plan.kinds,
-        fused_structs: &analysis.fused.structs,
         fused_list_reads: &analysis.fused.list_reads,
         direct_functions: &direct_functions,
         allowance,
         machine_stride: plan.machine_stride,
-        direct: plan.direct,
-        standalone: plan.standalone,
-        loans: plan.standalone && plan.body.has_linear(),
+        loans: plan.body.has_linear(),
         channel_retirements: plan.channel_retirements,
         retire_checks: &analysis.retire_checks,
     };
@@ -542,14 +517,7 @@ fn emit_function(
         &analysis.resumable,
         context,
     );
-    emit_resume_entries(
-        &mut builder,
-        context,
-        &body_blocks,
-        &analysis.initialized,
-        &analysis.guarded_entries,
-        &analysis.list_guards,
-    );
+    emit_resume_entries(&mut builder, context, &body_blocks, &analysis.initialized);
     drop(analysis.initialized);
     emit_instructions(
         &mut builder,
@@ -600,12 +568,7 @@ fn simplify_block_graph(function: &mut Function) {
     reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
 )]
 fn retirement_checks(plan: &BodyCompile<'_>, resumable: &[bool]) -> Vec<bool> {
-    let BodyCompile {
-        body,
-        program,
-        native,
-        ..
-    } = *plan;
+    let BodyCompile { body, program, .. } = *plan;
     let mut checks = vec![false; body.code.len()];
     if !plan.channel_retirements {
         return checks;
@@ -626,17 +589,17 @@ fn retirement_checks(plan: &BodyCompile<'_>, resumable: &[bool]) -> Vec<bool> {
             .into_iter()
             .all(|reg| body.typing.scalar[reg as usize])
     };
-    checks[0] = native[0];
+    checks[0] = true;
     for (pc, op) in body.code.iter().copied().enumerate() {
         if resumable[pc] {
-            checks[pc] |= native[pc];
+            checks[pc] = true;
         }
         if scalar_only(op) {
             continue;
         }
         for successor in op_successors(body, pc) {
             if let Some(check) = checks.get_mut(successor) {
-                *check |= native[successor];
+                *check = true;
             }
         }
     }
@@ -657,38 +620,14 @@ fn aliasable_registers(body: &Body) -> Vec<bool> {
 }
 
 fn fused_instructions(plan: &BodyCompile<'_>) -> FusedInstructions {
-    let BodyCompile {
-        body,
-        program,
-        kinds,
-        native,
-        entries,
-        direct,
-        ..
-    } = *plan;
-    if plan.channel_retirements {
-        return FusedInstructions {
-            structs: vec![None; body.code.len()],
-            list_reads: vec![false; body.code.len()],
-            skipped: vec![false; body.code.len()],
-        };
-    }
-    // A direct body builds each block through its construction helper, which struct fusion does not describe.
-    let mut covered = vec![false; body.code.len()];
-    let run = FusionRun {
-        body,
-        native,
-        entries,
-    };
-    let (fused_structs, struct_skipped) = if direct {
-        (vec![None; body.code.len()], vec![false; body.code.len()])
+    let len = plan.body.code.len();
+    let mut skipped = vec![false; len];
+    let list_reads = if plan.channel_retirements {
+        vec![false; len]
     } else {
-        fused_struct_projects(run, program, kinds, &mut covered)
+        fuse_list_reads(plan, &mut skipped)
     };
-    let mut skipped = struct_skipped;
-    let list_reads = fuse_list_reads(plan, &mut covered, &mut skipped);
     FusedInstructions {
-        structs: fused_structs,
         list_reads,
         skipped,
     }
@@ -732,11 +671,6 @@ fn new_body_blocks(
     let BodyCompile {
         body, direct_entry, ..
     } = *plan;
-    let BodyAnalysis {
-        resumable,
-        guarded_entries,
-        ..
-    } = analysis;
     let leaders = block_leaders(plan, analysis);
     let mut current = None;
     let blocks: Vec<_> = leaders
@@ -748,17 +682,10 @@ fn new_body_blocks(
             current.expect("the first instruction starts a block")
         })
         .collect();
-    let entry_blocks: Vec<_> = resumable
+    let entry_blocks: Vec<_> = analysis
+        .resumable
         .iter()
-        .zip(guarded_entries)
-        .map(|(resumable, guarded)| {
-            (!direct_entry && (*resumable || *guarded)).then(|| builder.create_block())
-        })
-        .collect();
-    let guarded_blocks: Vec<_> = entry_blocks
-        .iter()
-        .zip(guarded_entries)
-        .map(|(block, guarded)| block.filter(|_| *guarded))
+        .map(|resumable| (!direct_entry && *resumable).then(|| builder.create_block()))
         .collect();
     let headers = loop_headers(body);
     let preheaders: Vec<_> = headers
@@ -768,7 +695,6 @@ fn new_body_blocks(
     BodyBlocks {
         blocks,
         entry_blocks,
-        guarded: guarded_blocks,
         preheaders,
     }
 }
@@ -798,7 +724,6 @@ fn entry_registers(
             count: body.registers,
             published,
             unwind,
-            standalone: plan.standalone,
             direct_entry: direct_entry.then(|| DirectEntry {
                 fuel: params[1],
                 arguments: &params[3..params.len() - 2],
@@ -871,8 +796,6 @@ fn emit_resume_entries(
     context: EmitContext<'_>,
     body_blocks: &BodyBlocks,
     initialized: &[Option<Vec<bool>>],
-    guarded_entries: &[bool],
-    list_guards: &ListGuards,
 ) {
     let EmitContext { regs, body, .. } = context;
     let BodyBlocks {
@@ -897,11 +820,6 @@ fn emit_resume_entries(
                 regs.set(builder, reg, value, tag);
             }
         }
-        if guarded_entries[pc] {
-            for guard in &list_guards.guards[list_guards.regions[pc]] {
-                emit_int_list_guard(builder, context, pc, *guard);
-            }
-        }
         builder
             .ins()
             .jump(preheaders[pc].unwrap_or(blocks[pc]), &[]);
@@ -916,8 +834,7 @@ fn emit_instructions(
     context: EmitContext<'_>,
     skipped: &[bool],
 ) -> Result<(), String> {
-    let BodyCompile { body, native, .. } = *plan;
-    let EmitContext { regs, exit, .. } = context;
+    let body = plan.body;
     let BodyBlocks {
         blocks, preheaders, ..
     } = body_blocks;
@@ -932,11 +849,7 @@ fn emit_instructions(
             }
             builder.switch_to_block(blocks[pc]);
         }
-        if native[pc] {
-            emit_op(builder, op, pc, targets, context)?;
-        } else {
-            emit_vm_fallback(builder, regs, exit, pc);
-        }
+        emit_op(builder, op, pc, targets, context)?;
     }
     Ok(())
 }
@@ -1064,15 +977,10 @@ fn remove_block_param(
     function.dfg.change_to_alias(param, replacement);
 }
 
-fn fuse_list_reads(
-    plan: &BodyCompile<'_>,
-    covered: &mut [bool],
-    skipped: &mut [bool],
-) -> Vec<bool> {
+fn fuse_list_reads(plan: &BodyCompile<'_>, skipped: &mut [bool]) -> Vec<bool> {
     let BodyCompile {
         body,
         program,
-        native,
         entries,
         ..
     } = *plan;
@@ -1081,10 +989,7 @@ fn fuse_list_reads(
         let Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) = body.code[pc] else {
             continue;
         };
-        if native[pc]
-            && native[pc + 1]
-            && !covered[pc]
-            && !covered[pc + 1]
+        if !skipped[pc]
             && !entries[pc + 1]
             && !body.cells.contains(&src)
             && !body.cells.contains(&dst)
@@ -1099,30 +1004,17 @@ fn fuse_list_reads(
         {
             fused_list_reads[pc] = true;
             skipped[pc + 1] = true;
-            covered[pc] = true;
-            covered[pc + 1] = true;
         }
     }
     fused_list_reads
 }
 
 fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
-    let BodyCompile {
-        body,
-        native,
-        entries,
-        ..
-    } = *plan;
-    let BodyAnalysis {
-        resumable,
-        guarded_entries,
-        ..
-    } = analysis;
+    let BodyCompile { body, entries, .. } = *plan;
     let mut leaders: Vec<_> = entries
         .iter()
-        .zip(guarded_entries)
-        .zip(resumable)
-        .map(|((entry, guarded), resumable)| *entry || *guarded || *resumable)
+        .zip(&analysis.resumable)
+        .map(|(entry, resumable)| *entry || *resumable)
         .collect();
     leaders[0] = true;
     for (pc, op) in body.code.iter().copied().enumerate() {
@@ -1157,12 +1049,6 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
                 }
             }
             _ => {}
-        }
-        if !native[pc] {
-            leaders[pc] = true;
-            if let Some(leader) = leaders.get_mut(pc + 1) {
-                *leader = true;
-            }
         }
     }
     leaders

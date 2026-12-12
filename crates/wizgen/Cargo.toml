@@ -16,6 +16,7 @@ categories = ["compilers"]
 workspace = true
 
 [dependencies]
+wizbin.workspace = true
 wizexec.workspace = true
 wizir.workspace = true
 cranelift = { workspace = true, features = ["object"] }

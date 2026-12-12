@@ -30,14 +30,6 @@ use wizexec::interp::ExecutionError;
 use wizvm::matrix::MatrixOptions;
 use wizvm::{MainState, Vm};
 
-/// A program and its native lowering: the tier [`run_main_on`] runs it on.
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy, Debug)]
-pub struct NativeTier<'program> {
-    pub program: &'program Program,
-    pub native: &'program wizexec::native::CompiledProgram,
-}
-
 /// `fn main()` on the VM with guest stdout in `out`; `seed` fixes every `std.random` draw
 /// ([ADR-0030]).
 pub fn run_main(
@@ -77,19 +69,6 @@ pub fn run_main_with_profile(
     driver: &mut dyn wizexec::runtime::RuntimeDriver,
     profile: wizexec::execution::ExecutionProfile,
 ) -> wizexec::interp::RunOutcome {
-    run_main_on(checked, units, launch, driver, profile, None)
-}
-
-/// The one launcher of `fn main()` on either tier; without a native tier it compiles for the VM.
-pub fn run_main_on(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    launch: &wizexec::authority::Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-    profile: wizexec::execution::ExecutionProfile,
-    #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
-    #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
-) -> wizexec::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
         return finished(
             driver,
@@ -105,35 +84,16 @@ pub fn run_main_on(
             )),
         );
     }
-    let compiled;
-    let program = match native {
-        #[cfg(not(target_family = "wasm"))]
-        Some(tier) => tier.program,
-        #[cfg(target_family = "wasm")]
-        Some(never) => match never {},
-        None => match compile(checked, units) {
-            Ok(program) => {
-                compiled = program;
-                &compiled
-            }
-            Err(error) => {
-                return finished(
-                    driver,
-                    wizexec::interp::RunOutcome::failed(format!("error: {error}")),
-                );
-            }
-        },
+    let program = match compile(checked, units) {
+        Ok(program) => program,
+        Err(error) => {
+            return finished(
+                driver,
+                wizexec::interp::RunOutcome::failed(format!("error: {error}")),
+            );
+        }
     };
-    if !belongs_to(program, checked) {
-        return finished(
-            driver,
-            wizexec::interp::RunOutcome::failed(format!(
-                "error: {}",
-                wizexec::interp::ExecutionError::ProgramMismatch
-            )),
-        );
-    }
-    launch_main(program, launch, driver, profile, native, None).0
+    launch_main(&program, launch, driver, profile, None).0
 }
 
 /// A machine for `program`, which must have been compiled from this check.
@@ -147,21 +107,6 @@ pub fn machine<'program>(
         return Err(ExecutionError::ProgramMismatch);
     }
     Vm::start(program, driver, profile)
-}
-
-/// [`machine`] on the native tier lowered from the same program.
-#[cfg(not(target_family = "wasm"))]
-pub fn native_machine<'program>(
-    program: &'program Program,
-    checked: &'program Checked,
-    driver: &'program mut dyn wizexec::runtime::RuntimeDriver,
-    native: &'program wizexec::native::CompiledProgram,
-    profile: ExecutionProfile,
-) -> Result<Vm<'program>, ExecutionError> {
-    if !belongs_to(program, checked) {
-        return Err(ExecutionError::ProgramMismatch);
-    }
-    Vm::start_native(program, driver, native, profile)
 }
 
 /// The coverage `vm` collected, once its program is shown to be compiled from this check and these units.
@@ -229,7 +174,7 @@ pub fn run_compiled_main(
             ),
         );
     }
-    launch_main(program, launch, driver, profile, None, None).0
+    launch_main(program, launch, driver, profile, None).0
 }
 
 /// `fn main()` of a compiled program on the VM within `steps` instructions, and whether it reached that bound: the
@@ -252,35 +197,7 @@ pub fn run_compiled_main_within(
             false,
         );
     }
-    launch_main(program, launch, driver, profile, None, Some(steps))
-}
-
-/// `fn main()` of a compiled program on its native lowering.
-#[cfg(not(target_family = "wasm"))]
-pub fn run_compiled_main_native(
-    program: &Program,
-    native: &wizexec::native::CompiledProgram,
-    launch: &wizexec::authority::Launch,
-    driver: &mut dyn wizexec::runtime::RuntimeDriver,
-    profile: wizexec::execution::ExecutionProfile,
-) -> wizexec::interp::RunOutcome {
-    if program.main.is_none() {
-        return finished(
-            driver,
-            wizexec::interp::RunOutcome::failed(
-                "error: the program has no `fn main()`".to_string(),
-            ),
-        );
-    }
-    launch_main(
-        program,
-        launch,
-        driver,
-        profile,
-        Some(NativeTier { program, native }),
-        None,
-    )
-    .0
+    launch_main(program, launch, driver, profile, Some(steps))
 }
 
 fn launch_main(
@@ -288,19 +205,10 @@ fn launch_main(
     launch: &wizexec::authority::Launch,
     driver: &mut dyn wizexec::runtime::RuntimeDriver,
     profile: wizexec::execution::ExecutionProfile,
-    #[cfg(not(target_family = "wasm"))] native: Option<NativeTier<'_>>,
-    #[cfg(target_family = "wasm")] native: Option<std::convert::Infallible>,
     steps: Option<u64>,
 ) -> (wizexec::interp::RunOutcome, bool) {
     let main = program.main.expect("a launched program has a `main`");
-    let machine = match native {
-        #[cfg(not(target_family = "wasm"))]
-        Some(tier) => Vm::start_native(program, driver, tier.native, profile),
-        #[cfg(target_family = "wasm")]
-        Some(never) => match never {},
-        None => Vm::start(program, driver, profile),
-    };
-    let prepared = machine.map(|mut vm| -> Result<_, String> {
+    let prepared = Vm::start(program, driver, profile).map(|mut vm| -> Result<_, String> {
         if let Some(steps) = steps {
             vm.bound_matrix(MatrixOptions {
                 steps_per_phase: steps,

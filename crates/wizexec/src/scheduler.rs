@@ -195,43 +195,30 @@ impl Ready {
 #[derive(Clone, Debug)]
 pub enum TaskHandle {
     Heap(Heap<RefCell<TaskResult>>),
-    #[cfg(not(target_family = "wasm"))]
-    Compact(crate::native::NativeScalarTask),
 }
 
 impl TaskHandle {
     pub fn is_unique(&self) -> bool {
         match self {
             Self::Heap(handle) => handle.is_unique(),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.is_unique(),
         }
     }
 
     pub fn set_running(&self, key: TaskKey) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(key),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_running(key),
         }
     }
 
     pub fn set_done(&self, value: Value) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_done(
-                crate::native::NativeValue::of_guest(&value)
-                    .unwrap_or_else(|| unreachable!("a compact scalar task returned {value:?}")),
-            ),
         }
     }
 
     pub fn set_cancelled(&self) {
         match self {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Cancelled,
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_cancelled(),
         }
     }
 
@@ -244,21 +231,12 @@ impl TaskHandle {
                     _ => None,
                 }
             }
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => {
-                handle.set_exited();
-                None
-            }
         }
     }
 
     fn is_done(&self) -> bool {
         match self {
             Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => {
-                matches!(handle.status(), crate::native::NativeTaskStatus::Done(_))
-            }
         }
     }
 }

@@ -1762,6 +1762,8 @@ dependencies = [
  "windows-sys 0.61.2",
  "wit-component",
  "wit-parser",
+ "wizbin",
+ "wizbin-component",
  "wizcomp",
  "wizcore",
  "wizexec",
@@ -1804,6 +1806,7 @@ name = "wizgen"
 version = "0.3.0"
 dependencies = [
  "cranelift",
+ "wizbin",
  "wizc",
  "wizexec",
  "wizir",

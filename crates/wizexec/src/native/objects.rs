@@ -1,27 +1,21 @@
 use std::cell::RefCell;
 
-use crate::execution::{CallDepth, CallOwnership};
+use crate::execution::CallOwnership;
 use crate::interp::heap::FrameContext;
 use crate::interp::value::{
-    BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, NativeIntList, TaskResult, Value as GuestValue,
+    BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, NativeIntList, Value as GuestValue,
     ValueProjection,
 };
-use wizir::code::{BodyId, Reg, ScalarType};
+use wizir::code::{BodyId, Reg};
 use wizir::ids::EnumId;
 
 use super::aggregates::NativeIntMap;
 use super::state::NativeView;
-use super::tasks::{NativeScalarClosure, NativeScalarTask};
+use super::tasks::NativeScalarClosure;
 use super::{
     NativeValue, SLOT_BLOCK_OBJECT, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_OBJECT, SLOT_OBJECT,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_OBJECT,
 };
-
-#[derive(Debug)]
-pub enum NativePendingHandle {
-    Heap(Heap<RefCell<TaskResult>>),
-    Compact(NativeScalarTask),
-}
 
 #[derive(Clone, Debug)]
 pub enum NativeObject {
@@ -32,7 +26,6 @@ pub enum NativeObject {
     /// A struct or enum value, which a register holds as a pointer to its block.
     Block(Block),
     ScalarClosure(NativeScalarClosure),
-    ScalarTask(NativeScalarTask),
 }
 
 impl NativeObject {
@@ -80,11 +73,9 @@ impl NativeObject {
                     ..NativeView::default()
                 }
             }
-            Self::Guest(_)
-            | Self::Cell(_)
-            | Self::Block(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_) => NativeView::default(),
+            Self::Guest(_) | Self::Cell(_) | Self::Block(_) | Self::ScalarClosure(_) => {
+                NativeView::default()
+            }
         }
     }
 
@@ -97,7 +88,6 @@ impl NativeObject {
             Self::IntMap(map) => GuestValue::Map(map.into_map()),
             Self::Block(block) => GuestValue::of_block(block),
             Self::ScalarClosure(value) => value.into_value(),
-            Self::ScalarTask(value) => value.into_value(),
         }
     }
 
@@ -128,8 +118,7 @@ impl NativeObject {
             | Self::Block(_)
             | Self::IntList(_)
             | Self::IntMap(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_) => None,
+            | Self::ScalarClosure(_) => None,
         }
     }
 
@@ -149,8 +138,7 @@ impl NativeObject {
             | Self::Cell(_)
             | Self::IntMap(_)
             | Self::Block(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_) => None,
+            | Self::ScalarClosure(_) => None,
         }
     }
 
@@ -161,8 +149,7 @@ impl NativeObject {
             | Self::Cell(_)
             | Self::IntList(_)
             | Self::Block(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_) => None,
+            | Self::ScalarClosure(_) => None,
         }
     }
 
@@ -173,16 +160,13 @@ impl NativeObject {
             | Self::Cell(_)
             | Self::IntList(_)
             | Self::Block(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_) => None,
+            | Self::ScalarClosure(_) => None,
         }
     }
 
     pub(super) fn slot_tag(&self) -> i64 {
         match self {
-            Self::Guest(_) | Self::Cell(_) | Self::ScalarClosure(_) | Self::ScalarTask(_) => {
-                SLOT_OBJECT
-            }
+            Self::Guest(_) | Self::Cell(_) | Self::ScalarClosure(_) => SLOT_OBJECT,
             Self::Block(_) => SLOT_BLOCK_OBJECT,
             Self::IntMap(map) if map.is_unique() => SLOT_INT_MAP_OBJECT,
             Self::IntMap(_) => SLOT_SHARED_INT_MAP_OBJECT,
@@ -248,33 +232,6 @@ pub enum NativeSlot {
         reg: Reg,
         path: Vec<ValueProjection>,
     },
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct NativeSpawnDestination {
-    pub(super) register: Reg,
-    pub(super) result_scalar: Option<ScalarType>,
-}
-
-#[derive(Debug)]
-pub struct NativeSpawn {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub caller_body: BodyId,
-    pub pc: u32,
-    pub dst: NativeSpawnDestination,
-}
-
-/// A task compiled code started; the VM registers it before it acts on the chunk that started it.
-#[derive(Debug)]
-pub struct NativeStartedTask {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub caller_body: BodyId,
-    pub pc: u32,
-    pub handle: NativePendingHandle,
-    pub depth: CallDepth,
-    pub ownership: CallOwnership,
 }
 
 #[derive(Debug)]

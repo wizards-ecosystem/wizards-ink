@@ -7,12 +7,6 @@ use super::{Panic, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
     pub(super) fn iteration_length(&self, base: usize, source: Reg, site: Site) -> Trap<i64> {
-        #[cfg(not(target_family = "wasm"))]
-        if let Slot::Native(wizexec::native::NativeObject::IntList(list)) =
-            self.resolved_slot(base + source as usize)
-        {
-            return Ok(list.values().len() as i64);
-        }
         let value = self.read_checked(base, source, site)?;
         collection_len(&value).map(|len| len as i64).ok_or_else(|| {
             self.raise_boxed(
@@ -55,17 +49,6 @@ impl Vm<'_> {
     ) -> Trap<Value> {
         let at = self.iteration_index(base, cursor, site)?;
         if mode == Mode::Copy {
-            #[cfg(not(target_family = "wasm"))]
-            if let Slot::Native(wizexec::native::NativeObject::IntList(list)) =
-                self.resolved_slot(base + source as usize)
-            {
-                return list
-                    .values()
-                    .get(at)
-                    .copied()
-                    .map(Value::Int)
-                    .ok_or_else(|| self.iteration_position_failure(site));
-            }
             let value = self.read_checked(base, source, site)?;
             return live_iteration_position(&value, at)
                 .then(|| iter_element(&value, at))
@@ -73,11 +56,6 @@ impl Vm<'_> {
         }
 
         let slot = base + source as usize;
-        #[cfg(not(target_family = "wasm"))]
-        if matches!(self.regs[slot], Slot::Native(_)) {
-            let value = self.move_reg(base, source);
-            self.regs[slot] = Slot::Direct(self.materialize(value));
-        }
         let value = match &mut self.regs[slot] {
             Slot::Direct(value) => take_at(value, at),
             Slot::Cell(cell) => take_at(&mut cell.borrow_mut(), at),

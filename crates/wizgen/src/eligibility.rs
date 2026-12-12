@@ -36,21 +36,6 @@ struct BlockFacts<'facts> {
     results: &'facts [bool],
 }
 
-pub(super) fn result_kind(body: &Body, kinds: &[Option<ScalarType>]) -> Option<ScalarType> {
-    let mut result = None;
-    for op in &body.code {
-        let Op::Return(reg) = *op else {
-            continue;
-        };
-        let kind = kinds[reg as usize]?;
-        match result {
-            Some(existing) if existing != kind => return None,
-            _ => result = Some(kind),
-        }
-    }
-    result
-}
-
 pub(super) fn region_register_kinds(body: &Body) -> Vec<Option<ScalarType>> {
     let mut kinds = body.typing.kinds();
     for op in &body.code {
@@ -68,28 +53,6 @@ pub(super) fn region_register_kinds(body: &Body) -> Vec<Option<ScalarType>> {
         kinds[dst as usize] = None;
     }
     kinds
-}
-
-pub(super) fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarType>> {
-    let count = body
-        .code
-        .iter()
-        .filter_map(|op| capture_copy(*op))
-        .map(|(_, index)| index as usize + 1)
-        .max()
-        .unwrap_or(0);
-    let mut captures = vec![None; count];
-    for op in &body.code {
-        let Some((dst, index)) = capture_copy(*op) else {
-            continue;
-        };
-        let kind = body.typing.kind(dst)?;
-        match captures[index as usize] {
-            Some(existing) if existing != kind => return None,
-            _ => captures[index as usize] = Some(kind),
-        }
-    }
-    captures.into_iter().collect()
 }
 
 /// Bodies of direct calls and operations; the only text one holds is a panic's message, which the
@@ -224,7 +187,7 @@ pub(super) fn value_refusal(
         return None;
     };
     if admission.scheduling && class != OwnershipClass::Resource && task_owners_are_native(op)
-        || admission.standalone && resource_op_is_native(pc, body, program)
+        || resource_op_is_native(pc, body, program)
     {
         return None;
     }
@@ -339,7 +302,6 @@ fn task_owners_are_native(op: Op) -> bool {
 
 #[derive(Clone, Copy)]
 pub(super) struct Admission {
-    pub standalone: bool,
     pub scheduling: bool,
     pub linear: bool,
 }
@@ -356,10 +318,9 @@ pub(super) fn op_is_native(
     let local = |reg: Reg| !body.cells.contains(&reg);
     if let Op::BuiltinRef(dst, id) = op {
         let kind = program.world.builtins[id.0 as usize].row.kind;
-        return local(dst)
-            && (runs_on_host(kind) || admission.standalone && schedules_builtin_ref(op, program));
+        return local(dst) && (runs_on_host(kind) || schedules_builtin_ref(op, program));
     }
-    if admission.standalone && (schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..))) {
+    if schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..)) {
         return admission.scheduling
             && native_regs(op, program).into_iter().all(local)
             && (!matches!(op, Op::Call(_, _, _, _, 1..))
@@ -369,18 +330,13 @@ pub(super) fn op_is_native(
         return false;
     }
     if let Op::Cleanup(scratch, plan) = op {
-        return local(scratch)
-            && program.cleanups[plan as usize].vacancies.is_empty()
-            && (admission.standalone || !cleanup_needs_runtime(body, program, plan));
+        return local(scratch) && program.cleanups[plan as usize].vacancies.is_empty();
     }
-    if hosted_place_is_native(op, body, program)
-        || closure_is_native(op, body, program, admission.standalone)
-    {
+    if hosted_place_is_native(op, body, program) || closure_is_native(op, body, program) {
         return true;
     }
-    if let Op::TupleWrite(root, path, _, _, class) = op {
-        return (admission.standalone || !class.is_linear())
-            && root_is_writable(body, root)
+    if let Op::TupleWrite(root, path, _, _, _) = op {
+        return root_is_writable(body, root)
             && selectors_are_local(&program.paths[path as usize], local);
     }
     if !body.cells.is_empty()
@@ -449,18 +405,12 @@ pub(super) fn op_is_native(
                     .get(path as usize)
                     .is_some_and(|parts| !parts.is_empty() && selectors_are_local(parts, local))
         }
-        Op::Spawn(dst, src) => {
-            (!admission.standalone || admission.scheduling) && local(dst) && local(src)
-        }
         Op::IterLen(dst, src)
         | Op::IterAdvance(dst, src)
         | Op::IsVariant(dst, src, _, _)
         | Op::Format(dst, src, _) => local(dst) && local(src),
-        Op::IterElem(dst, local_operand!(src, OperandMode::Copy), index) => {
+        Op::IterElem(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move), index) => {
             local(dst) && local(src) && local(index)
-        }
-        Op::IterElem(dst, local_operand!(src, OperandMode::Move), index) => {
-            admission.standalone && local(dst) && local(src) && local(index)
         }
         Op::Call(dst, callee @ Callee::Bound(reg, _), start, count, 0) => {
             let width = wizir::code::call_window(
@@ -478,11 +428,7 @@ pub(super) fn op_is_native(
         | Op::List(dst, start, count)
         | Op::Tuple(dst, start, count)
         | Op::Concat(dst, start, count) => local(dst) && window_is_local(body, start, count),
-        Op::MapLit(dst, start, pairs, displaced) => {
-            (!displaced || admission.standalone)
-                && local(dst)
-                && window_is_local(body, start, pairs * 2)
-        }
+        Op::MapLit(dst, start, pairs, _) => local(dst) && window_is_local(body, start, pairs * 2),
         Op::Call(
             dst,
             callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
@@ -505,33 +451,14 @@ pub(super) fn op_is_native(
                 } else {
                     !program.bindings.is_empty()
                 };
-                return admission.standalone
-                    && declared
+                return declared
                     && matches!(op, Op::Call(dst, _, start, 1, 0) if local(dst) && local(start));
             }
-            wait_kind(kind).is_none()
-                && builtin_call_is_native(op, body, kinds, program)
-                && (admission.standalone
-                    || !builtin_writeback(program, op)
-                        .is_some_and(|entry| entry.ownership.is_linear()))
+            wait_kind(kind).is_none() && builtin_call_is_native(op, body, kinds, program)
         }
         Op::Panic(src) | Op::Return(src) => local(src),
         _ => false,
     }
-}
-
-pub(super) fn native_capture_preloads(body: &Body, program: &Program) -> Option<Vec<(Reg, usize)>> {
-    let mut loads = Vec::new();
-    let mut prefix = true;
-    for op in &body.code {
-        match capture_copy(*op) {
-            Some((dst, index)) if prefix => loads.push((dst, index as usize)),
-            Some(_) => return None,
-            None if accesses_capture(*op, program) => return None,
-            None => prefix = false,
-        }
-    }
-    Some(loads)
 }
 
 pub(super) fn scalar_closure_plan(
@@ -570,43 +497,11 @@ pub(super) fn scalar_closure_plan(
     })
 }
 
-fn accesses_capture(op: Op, program: &Program) -> bool {
-    match op {
-        Op::Load(_, operand!(Root::Capture(_), _, _))
-        | Op::Decompose(_, operand!(Root::Capture(_), _, _), _)
-        | Op::CheckPlace(Root::Capture(_), _)
-        | Op::Store(
-            wizir::code::Place {
-                root: Root::Capture(_),
-                ..
-            },
-            _,
-        )
-        | Op::WritePath(
-            wizir::code::Place {
-                root: Root::Capture(_),
-                ..
-            },
-            _,
-        ) => true,
-        Op::Closure(_, _, captures) => program.captures[captures as usize].iter().any(|source| {
-            matches!(
-                source,
-                CaptureSrc::Shared(Root::Capture(_))
-                    | CaptureSrc::Boxed(Root::Capture(_))
-                    | CaptureSrc::Snapshot(operand!(Root::Capture(_), _, _))
-            )
-        }),
-        _ => false,
-    }
-}
-
-fn closure_is_native(op: Op, body: &Body, program: &Program, standalone: bool) -> bool {
-    let Op::Closure(dst, target, captures) = op else {
+fn closure_is_native(op: Op, body: &Body, program: &Program) -> bool {
+    let Op::Closure(dst, _, captures) = op else {
         return false;
     };
     !body.cells.contains(&dst)
-        && (standalone || !program.body(target).has_linear())
         && program.captures[captures as usize]
             .iter()
             .all(|source| match *source {
@@ -615,9 +510,7 @@ fn closure_is_native(op: Op, body: &Body, program: &Program, standalone: bool) -
                 | CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy)) => {
                     root_is_copyable(body, root)
                 }
-                CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Move)) => {
-                    standalone || root_is_copyable(body, root)
-                }
+                CaptureSrc::Snapshot(operand!(_, 0, OperandMode::Move)) => true,
                 CaptureSrc::Snapshot(_) => false,
             })
 }
@@ -795,13 +688,6 @@ pub(super) fn call_retains_linear_cleanup(
                     .get(drop.slot as usize)
                     .is_some_and(|class| class.is_linear())
         })
-}
-
-fn capture_copy(op: Op) -> Option<(Reg, u32)> {
-    match op {
-        Op::Load(dst, operand!(Root::Capture(index), 0, OperandMode::Copy)) => Some((dst, index)),
-        _ => None,
-    }
 }
 
 fn direct_shape(op: Op, body: &Body, program: &Program) -> bool {
@@ -1002,9 +888,7 @@ fn load_is_native(
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Load(_, local_operand!(src, _)) => local(src),
-        Op::Load(dst, local_operand!(src, path, OperandMode::Borrow))
-            if admission.standalone && admission.linear =>
-        {
+        Op::Load(dst, local_operand!(src, path, OperandMode::Borrow)) if admission.linear => {
             local(dst)
                 && local(src)
                 && dst != src

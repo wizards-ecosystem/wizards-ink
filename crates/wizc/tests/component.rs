@@ -10,7 +10,7 @@ use wit_component::{ComponentEncoder, StringEncoding, embed_component_metadata};
 use wit_parser::Resolve;
 
 use wizc::project;
-use wizc::vm::{self, NativeTier};
+use wizc::vm;
 use wizexec::authority::Launch;
 use wizexec::execution::{Budget, ExecutionProfile, FailureCause};
 use wizexec::foreign::sources::{LockedComponent, Sources};
@@ -97,7 +97,7 @@ fn run(source: &str, artifacts: &Artifacts) -> Ran {
     run_on(source, artifacts, false)
 }
 
-/// The program on the VM, or on native code with the VM running what native code does not.
+/// The program on the VM, or as its executable's code loaded in process with the component runtime.
 fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
     let source = source.to_string();
     let sources = Sources {
@@ -133,20 +133,24 @@ fn run_on(source: &str, artifacts: &Artifacts, native: bool) -> Ran {
         let mut printed = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut printed, &mut stderr);
-        let tier = native.then(|| {
-            let program = vm::compile(&checked, &units).unwrap();
-            let native = wizgen::compile(&program).unwrap();
-            (program, native)
-        });
-        let outcome = vm::run_main_on(
-            &checked,
-            &units,
-            &launch,
-            &mut driver,
-            ExecutionProfile::default(),
-            tier.as_ref()
-                .map(|(program, native)| NativeTier { program, native }),
-        );
+        let outcome = if native {
+            let mono = vm::compile_mono(&checked, &units).unwrap();
+            let record = wizexec::authority::record::LaunchRecord {
+                launch,
+                profile: ExecutionProfile::default(),
+            };
+            wizgen::load(&mono, &record)
+                .unwrap()
+                .run::<wizbin_component::Runtime>(&mut driver)
+        } else {
+            vm::run_main_with_profile(
+                &checked,
+                &units,
+                &launch,
+                &mut driver,
+                ExecutionProfile::default(),
+            )
+        };
         drop(driver);
         Ran {
             stdout: String::from_utf8(printed).unwrap(),
