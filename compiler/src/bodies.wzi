@@ -4453,6 +4453,7 @@ fn choose(
         }
     }
     let arg = args[at]
+    let before = mark(c)
     let ty = if arg.by_ref {
         place(&c, arg.value)
     } else {
@@ -4483,6 +4484,12 @@ fn choose(
     }
     if let Some(winner) = first_matching_tier(matching) {
         if matching[winner].len() == 1 {
+            let target = matching[winner][0]
+            if !arg.by_ref && view.kind(c.s, arg.value) == ClosureExpr
+                && lends(c, target, 0) {
+                undo(&c, before)
+                return finish_call(&c, target, args, None, expected)
+            }
             let what = if arg.by_ref { "this inout argument" } else { "this expression" }
             let first = First(
                 ty,
