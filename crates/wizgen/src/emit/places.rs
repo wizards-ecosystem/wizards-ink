@@ -476,7 +476,7 @@ fn emit_cloning_copy(
         .ins()
         .brif(block_source, copied_block, &[], copied_scalar, &[]);
     builder.switch_to_block(copied_block);
-    emit_block_retain(builder, context.state, value);
+    emit_block_retain(builder, context, value);
     if releases_dst {
         emit_release_held(builder, context, pc, dst);
     }

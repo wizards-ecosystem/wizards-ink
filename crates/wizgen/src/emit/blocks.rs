@@ -112,7 +112,7 @@ pub(super) fn emit_block_field_load(
             // A lent field is retained: a borrowed register must name the register whose
             // count keeps its block alive, and a field's block has no register of its own.
             OperandMode::Copy | OperandMode::Borrow => {
-                emit_block_retain(builder, context.state, field_block);
+                emit_block_retain(builder, context, field_block);
             }
         }
     }
@@ -243,14 +243,18 @@ fn emit_block_take(
     builder.ins().jump(taken, &[]);
 
     builder.switch_to_block(share);
-    emit_block_retain(builder, context.state, field_block);
+    emit_block_retain(builder, context, field_block);
     builder.ins().jump(taken, &[]);
 
     builder.switch_to_block(taken);
 }
 
 /// One more count on a block; an immortal block, which other threads read, is never written.
-pub(super) fn emit_block_retain(builder: &mut FunctionBuilder<'_>, state: Value, block: Value) {
+pub(super) fn emit_block_retain(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    block: Value,
+) {
     let word = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), block, BLOCK_WORD);
@@ -264,8 +268,7 @@ pub(super) fn emit_block_retain(builder: &mut FunctionBuilder<'_>, state: Value,
     builder
         .ins()
         .store(MemFlagsData::trusted(), counted, block, BLOCK_WORD);
-    let one = builder.ins().iconst(types::I8, 1);
-    emit_count(builder, state, STATE_RETAINS, one);
+    emit_count(builder, context, STATE_RETAINS);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -301,22 +304,24 @@ pub(crate) fn emit_block_release(
     builder
         .ins()
         .store(MemFlagsData::trusted(), word, block, BLOCK_WORD);
-    let one = builder.ins().iconst(types::I8, 1);
-    emit_count(builder, context.state, STATE_RELEASES, one);
+    emit_count(builder, context, STATE_RELEASES);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
 }
 
-fn emit_count(builder: &mut FunctionBuilder<'_>, state: Value, offset: i32, counted: Value) {
-    let counted = builder.ins().uextend(types::I64, counted);
+/// One inline count operation for the runtime's counters, which only a hosted run can turn on.
+fn emit_count(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, offset: i32) {
+    if context.standalone {
+        return;
+    }
     let total = builder
         .ins()
-        .load(types::I64, MemFlagsData::trusted(), state, offset);
-    let total = builder.ins().iadd(total, counted);
+        .load(types::I64, MemFlagsData::trusted(), context.state, offset);
+    let total = builder.ins().iadd_imm_s(total, 1);
     builder
         .ins()
-        .store(MemFlagsData::trusted(), total, state, offset);
+        .store(MemFlagsData::trusted(), total, context.state, offset);
 }
 
 pub(super) fn emit_field_path_helper(
