@@ -82,6 +82,8 @@ pub const SLOT_SHARED_INT_MAP_BORROWED: i64 = 14;
 /// A pointer to a block whose count the register holds, or one its owner keeps ([ADR-0216]).
 pub const SLOT_BLOCK_OBJECT: i64 = 19;
 pub const SLOT_BLOCK_BORROWED: i64 = 20;
+/// Index into the native task’s table of frame-relative place loans.
+pub const SLOT_PLACE_BORROWED: i64 = 33;
 /// `SLOT_FIXED + IntKind as i64` for a narrow integer domain, `SLOT_RAW + FloatKind as i64` for a raw float.
 pub const SLOT_FIXED: i64 = 21;
 pub const SLOT_RAW: i64 = 31;
@@ -124,13 +126,14 @@ pub const CLEARED_TAGS: [i64; 14] = [
     SLOT_RAW + FloatKind::F32 as i64,
     SLOT_RAW + FloatKind::F64 as i64,
 ];
-pub const BORROWED_TAGS: [i64; 6] = [
+pub const BORROWED_TAGS: [i64; 7] = [
     SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_BLOCK_BORROWED,
+    SLOT_PLACE_BORROWED,
 ];
 
 pub const STATUS_FINISHED: u32 = 0;
@@ -183,7 +186,14 @@ pub fn native_host_wait(
     kind: wizir::builtin::Builtin,
 ) -> Option<crate::interp::builtins::WaitKind> {
     use crate::interp::builtins::{WaitKind, wait_kind};
-    wait_kind(kind).filter(|kind| matches!(kind, WaitKind::Sleep { .. }))
+    use wizir::builtin::CapOp;
+    // The parked call keeps its arguments in the register window and delivers one result.
+    wait_kind(kind).filter(|kind| {
+        matches!(
+            kind,
+            WaitKind::Sleep { .. } | WaitKind::Net(CapOp::NetConnect | CapOp::NetListen)
+        )
+    })
 }
 
 /// Counted per OS thread since the last reset.

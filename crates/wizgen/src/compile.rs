@@ -527,6 +527,7 @@ fn emit_function(
         machine_stride: plan.machine_stride,
         direct: plan.direct,
         standalone: plan.standalone,
+        loans: plan.standalone && plan.body.has_linear(),
         channel_retirements: plan.channel_retirements,
     };
     emit_entry_dispatch(

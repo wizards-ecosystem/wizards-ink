@@ -12,13 +12,14 @@ use wizir::code::{BodyId, Reg, Root};
 use wizir::ids::EnumId;
 
 use super::cleanup::NativeDelivery;
-use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeStartedTask};
+use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeSlot, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
     NativeValue, OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
     SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
-    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
-    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, ScalarType,
+    SLOT_OBJECT, SLOT_OPAQUE, SLOT_PLACE_BORROWED, SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
+    SLOT_UNINIT, ScalarType,
 };
 
 pub const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
@@ -115,6 +116,13 @@ impl Drop for NativeViews {
     }
 }
 
+#[derive(Clone, Debug)]
+struct PlaceLoan {
+    frame: usize,
+    root: Reg,
+    fields: Vec<u32>,
+}
+
 #[repr(C)]
 #[derive(Debug)]
 pub struct NativeState {
@@ -162,6 +170,9 @@ pub struct NativeState {
     pub(super) delivery: Option<NativeDelivery>,
     pub(super) reuse_frames: bool,
     pub(super) heap_frame: Option<FrameContext>,
+    place_loans: Vec<Option<Rc<PlaceLoan>>>,
+    free_place_loans: Vec<usize>,
+    collect_place_loans_at: usize,
 }
 
 impl NativeState {
@@ -209,6 +220,9 @@ impl NativeState {
             delivery: None,
             reuse_frames: false,
             heap_frame: None,
+            place_loans: Vec::new(),
+            free_place_loans: Vec::new(),
+            collect_place_loans_at: 32,
         }
     }
 
@@ -409,15 +423,19 @@ impl NativeState {
     }
 
     pub(super) fn object_handle(&self, reg: Reg) -> Option<usize> {
-        if !self.owned(reg) && !self.borrowed(reg) {
-            return None;
-        }
-        let at = reg as usize * 2;
-        if is_block_tag(self.registers[at + 1]) {
+        let [value, tag] = self.registers.as_chunks::<2>().0[reg as usize];
+        Self::slot_handle(value, tag)
+    }
+
+    fn slot_handle(value: i64, tag: i64) -> Option<usize> {
+        if is_block_tag(tag)
+            || tag == SLOT_PLACE_BORROWED
+            || !is_owned_tag(tag) && !is_borrowed_tag(tag)
+        {
             return None;
         }
         if matches!(
-            self.registers[at + 1],
+            tag,
             SLOT_INT_LIST_OBJECT
                 | SLOT_INT_LIST_BORROWED
                 | SLOT_SHARED_INT_LIST_OBJECT
@@ -427,13 +445,13 @@ impl NativeState {
                 | SLOT_INT_MAP_BORROWED
                 | SLOT_SHARED_INT_MAP_BORROWED
         ) {
-            let view = std::ptr::with_exposed_provenance::<NativeView>(self.registers[at] as usize);
+            let view = std::ptr::with_exposed_provenance::<NativeView>(value as usize);
             // SAFETY: specialized tags are installed only beside an address `NativeViews`
             // handed out, whose allocation lives as long as this state.
             let view = unsafe { view.as_ref() }?;
             usize::try_from(view.handle).ok()
         } else {
-            usize::try_from(self.registers[at]).ok()
+            usize::try_from(value).ok()
         }
     }
 
@@ -595,6 +613,13 @@ impl NativeState {
     }
 
     pub(super) fn clone_object(&mut self, dst: Reg, src: Reg) -> bool {
+        if self.borrows_place(src) {
+            let Some(value) = self.copy_value(src) else {
+                return false;
+            };
+            self.write_value(dst, value);
+            return true;
+        }
         if let Some(value) = self.read(src) {
             self.write(dst, value);
             return true;
@@ -717,30 +742,198 @@ impl NativeState {
         self.read(reg).is_some() || self.owned(reg) || self.borrowed(reg)
     }
 
+    pub(super) fn borrows_place(&self, reg: Reg) -> bool {
+        self.registers[reg as usize * 2 + 1] == SLOT_PLACE_BORROWED
+    }
+
+    pub(super) fn export_place_loan(&self, reg: Reg) -> NativeSlot {
+        let index = self.registers[reg as usize * 2] as usize;
+        let loan = self.place_loans[index]
+            .as_ref()
+            .expect("a borrowed place names a retained loan");
+        let (frame, reg) = (loan.frame, loan.root);
+        if loan.fields.is_empty() {
+            NativeSlot::Borrowed { frame, reg }
+        } else {
+            NativeSlot::BorrowedPlace {
+                frame,
+                reg,
+                fields: loan.fields.clone(),
+            }
+        }
+    }
+
+    pub(super) fn lend_place(&mut self, dst: Reg, src: Reg, fields: Vec<u32>) -> bool {
+        let [value, tag] = self.registers.as_chunks::<2>().0[src as usize];
+        let Some(scalar) = self
+            .with_value(src, |value| {
+                let selected = fields
+                    .iter()
+                    .try_fold(value, |at, &field| at.field(field))?;
+                Some(NativeValue::of_guest(selected))
+            })
+            .flatten()
+        else {
+            return false;
+        };
+        if let Some(value) = scalar {
+            self.write(dst, value);
+            return true;
+        }
+        let loan = if tag == SLOT_PLACE_BORROWED {
+            let Some(origin) = self
+                .place_loans
+                .get(value as usize)
+                .and_then(Option::as_ref)
+            else {
+                return false;
+            };
+            if origin.frame == self.call_frames.len() && origin.root == dst {
+                return false;
+            }
+            if fields.is_empty() {
+                self.write_slot(dst, [value, tag]);
+                return true;
+            }
+            PlaceLoan {
+                frame: origin.frame,
+                root: origin.root,
+                fields: origin.fields.iter().copied().chain(fields).collect(),
+            }
+        } else {
+            let (frame, root) = if is_owned_tag(tag) {
+                (self.call_frames.len(), src)
+            } else {
+                let Some(owner) = self.unambiguous_owner(value, tag) else {
+                    return false;
+                };
+                owner
+            };
+            if frame == self.call_frames.len() && root == dst {
+                return false;
+            }
+            PlaceLoan {
+                frame,
+                root,
+                fields,
+            }
+        };
+        if self.free_place_loans.is_empty() && self.place_loans.len() >= self.collect_place_loans_at
+        {
+            self.collect_place_loans();
+        }
+        let index = self
+            .free_place_loans
+            .pop()
+            .unwrap_or(self.place_loans.len());
+        if index == self.place_loans.len() {
+            self.place_loans.push(None);
+        }
+        self.place_loans[index] = Some(Rc::new(loan));
+        self.write_slot(dst, [index as i64, SLOT_PLACE_BORROWED]);
+        true
+    }
+
+    fn unambiguous_owner(&self, value: i64, tag: i64) -> Option<(usize, Reg)> {
+        let tag = super::continuation::owner_tag(tag)?;
+        let mut owners = self
+            .call_frames
+            .iter()
+            .map(|frame| frame.registers.as_slice())
+            .chain(std::iter::once(self.registers.as_slice()))
+            .enumerate()
+            .flat_map(|(frame, window)| {
+                window
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(reg, &slot)| {
+                        (slot == [value, tag]).then_some((frame, reg as Reg))
+                    })
+            });
+        let owner = owners.next()?;
+        owners.next().is_none().then_some(owner)
+    }
+
+    fn collect_place_loans(&mut self) {
+        let mut live = vec![false; self.place_loans.len()];
+        for window in self
+            .call_frames
+            .iter()
+            .map(|frame| frame.registers.as_slice())
+            .chain(std::iter::once(self.registers.as_slice()))
+        {
+            for &[value, tag] in window.as_chunks::<2>().0 {
+                if tag == SLOT_PLACE_BORROWED {
+                    live[value as usize] = true;
+                }
+            }
+        }
+        let mut count = 0usize;
+        for (index, used) in live.into_iter().enumerate() {
+            if used {
+                count += 1;
+            } else {
+                self.place_loans[index] = None;
+                self.free_place_loans.push(index);
+            }
+        }
+        self.collect_place_loans_at = count.saturating_mul(2).saturating_add(32);
+    }
+
     /// `read` applied to the value in `reg` as the VM holds it, which stays in `reg`.
     pub(super) fn with_value<R>(
         &mut self,
         reg: Reg,
         read: impl FnOnce(&GuestValue) -> R,
     ) -> Option<R> {
-        if let Some(value) = self.read(reg) {
-            return Some(read(&value.into_guest()));
+        let [value, tag] = self.registers.as_chunks::<2>().0[reg as usize];
+        if tag != SLOT_PLACE_BORROWED {
+            return self.with_slot_value(value, tag, read);
         }
-        let at = reg as usize * 2;
-        if is_block_tag(self.registers[at + 1]) {
-            // SAFETY: a block register points at a live block; this view is never dropped, so
-            // the block keeps the count its holder owns.
+        let loan = Rc::clone(self.place_loans.get(value as usize)?.as_ref()?);
+        let window = if loan.frame == self.call_frames.len() {
+            &self.registers
+        } else {
+            &self.call_frames.get(loan.frame)?.registers
+        };
+        let &[value, tag] = window.as_chunks::<2>().0.get(loan.root as usize)?;
+        if !is_owned_tag(tag) {
+            return None;
+        }
+        self.with_slot_value(value, tag, |value| {
+            let field = loan
+                .fields
+                .iter()
+                .try_fold(value, |at, &field| at.field(field))?;
+            Some(read(field))
+        })?
+    }
+
+    fn with_slot_value<R>(
+        &mut self,
+        value: i64,
+        tag: i64,
+        read: impl FnOnce(&GuestValue) -> R,
+    ) -> Option<R> {
+        if let Some(kind) = ScalarType::from_tag(tag) {
+            return Some(read(&kind.decode(value).into_guest()));
+        }
+        if is_block_tag(tag) {
+            // SAFETY: a block register points at a live block; this view gives back no count.
             let value = std::mem::ManuallyDrop::new(GuestValue::of_block(unsafe {
-                Block::from_raw(self.registers[at])
+                Block::from_raw(value)
             }));
             return Some(read(&value));
         }
-        let handle = self.object_handle(reg)?;
+        let handle = Self::slot_handle(value, tag)?;
         if !self.sync_object(handle) {
             return None;
         }
         let result = match self.objects[handle].as_ref()? {
             NativeObject::Guest(value) => read(value),
+            NativeObject::Cell(cell) => read(&cell.borrow()),
             object => read(&object.clone().into_value()),
         };
         self.retag_int_list(handle);
@@ -859,15 +1052,7 @@ pub(super) fn is_owned_tag(tag: i64) -> bool {
 }
 
 pub(super) fn is_borrowed_tag(tag: i64) -> bool {
-    matches!(
-        tag,
-        SLOT_BORROWED
-            | SLOT_INT_LIST_BORROWED
-            | SLOT_SHARED_INT_LIST_BORROWED
-            | SLOT_INT_MAP_BORROWED
-            | SLOT_SHARED_INT_MAP_BORROWED
-            | SLOT_BLOCK_BORROWED
-    )
+    super::BORROWED_TAGS.contains(&tag)
 }
 
 pub(super) fn is_block_tag(tag: i64) -> bool {

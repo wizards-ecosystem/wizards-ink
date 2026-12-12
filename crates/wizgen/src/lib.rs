@@ -411,19 +411,21 @@ fn prepare_body(
     let standalone = refusals.is_some();
     let ownership = wizir::memory::OwnershipFlow::new(program, body);
     let admission = eligibility::Admission {
+        linear: body.has_linear(),
         standalone,
         scheduling,
     };
     let mut native = vec![false; body.code.len()];
     let mut retained_linear_calls = vec![false; body.code.len()];
     ownership.walk(program, body, |pc, classes| {
-        native[pc] = op_is_native(pc, body, &kinds, program, classes, admission);
+        let refusal = eligibility::value_refusal(pc, body, program, classes, admission);
+        native[pc] = op_is_native(pc, body, &kinds, program, refusal, admission);
         retained_linear_calls[pc] =
             native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
         if !native[pc]
             && let Some(refusals) = refusals.as_deref_mut()
         {
-            object::refuse(refusals, program, index, pc, classes);
+            object::refuse(refusals, program, index, pc, refusal);
         }
     });
     let wholly_native = native.iter().all(|supported| *supported);

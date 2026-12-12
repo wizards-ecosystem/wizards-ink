@@ -56,7 +56,7 @@ impl Vm<'_> {
         match resume {
             Some(TaskResume::ChannelSent(_)) => owned.clear(),
             Some(TaskResume::ChannelReceived(_, Some(value))) => owned.push(value),
-            Some(TaskResume::Host(completion)) => self.release_reply(&completion),
+            Some(TaskResume::Host(completion)) => completion.discard(&mut self.driver),
             Some(TaskResume::ChannelReceived(_, None)) | None => {}
         }
         self.task_mut(self.current).pending_op = None;

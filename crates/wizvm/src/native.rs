@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use wizexec::execution::{FailureCause, FailureSite};
 use wizexec::interp::heap::{TaskActivation, TaskContext};
-use wizexec::interp::value::{Capture, Value};
+use wizexec::interp::value::{Capture, Value, ValueProjection};
 use wizexec::interp::{StackEntry, heap};
 use wizexec::native::{NativeChunk, NativeObject, NativeSlot, NativeValue};
 use wizexec::runtime::RuntimeDriver;
@@ -625,6 +625,13 @@ impl Vm<'_> {
                 NativeSlot::Owned(NativeObject::Cell(cell)) => Slot::Cell(cell),
                 NativeSlot::Owned(value) => Slot::Native(value),
                 NativeSlot::Borrowed { frame, reg } => Slot::Borrowed(bases[frame] + reg as usize),
+                NativeSlot::BorrowedPlace { frame, reg, fields } => Slot::BorrowedPlace {
+                    owner: bases[frame] + reg as usize,
+                    path: fields
+                        .into_iter()
+                        .map(|field| ValueProjection::Field(field as usize))
+                        .collect(),
+                },
             };
             self.regs[base + reg] = value;
         }

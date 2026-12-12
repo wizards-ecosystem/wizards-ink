@@ -2,7 +2,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::SlotTag;
-use wizexec::native::LocalWriteback;
+use wizexec::native::{LocalWriteback, SLOT_PLACE_BORROWED};
 use wizir::code::{BodyId, Reg};
 
 use super::eligibility::DirectParameterKind;
@@ -67,7 +67,19 @@ pub(super) fn emit_call(
         )
     });
     let fuel = regs.fuel(builder);
-    let direct = emit_machine_call_permitted(builder, context, allowance, fuel, dst);
+    let mut direct = emit_machine_call_permitted(builder, context, allowance, fuel, dst);
+    if context.standalone && !regs.direct_entry {
+        for (offset, kind) in kinds.iter().enumerate() {
+            if matches!(kind, DirectParameterKind::Scalar(_)) {
+                continue;
+            }
+            let tag = regs.tag(builder, start + offset as Reg);
+            let no_place = builder
+                .ins()
+                .icmp_imm_s(IntCC::NotEqual, tag, SLOT_PLACE_BORROWED);
+            direct = builder.ins().band(direct, no_place);
+        }
+    }
     let machine = builder.create_block();
     let trampoline = builder.create_block();
     builder.ins().brif(direct, machine, &[], trampoline, &[]);
@@ -180,7 +192,15 @@ fn emit_argument_checks(
                 let borrowed = builder
                     .ins()
                     .icmp_imm_s(IntCC::Equal, tag, SLOT_BLOCK_BORROWED);
-                builder.ins().bor(owned, borrowed)
+                let block = builder.ins().bor(owned, borrowed);
+                if context.standalone && !regs.direct_entry {
+                    let place = builder
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, SLOT_PLACE_BORROWED);
+                    builder.ins().bor(block, place)
+                } else {
+                    block
+                }
             }
             DirectParameterKind::Tagged => {
                 let tag = regs.tag(builder, source);

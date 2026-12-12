@@ -7,9 +7,8 @@ use cranelift::object::{ObjectBuilder, ObjectModule};
 use cranelift::prelude::{
     AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, settings, types,
 };
-use wizir::code::{Body, Callee, Op, OwnershipClass, Program};
+use wizir::code::{Body, Callee, Op, Program};
 
-use super::eligibility::value_refusal;
 use super::{Target, isa_flags, lower_fitting};
 
 const ENTRIES_SYMBOL: &str = "wizzy_entries";
@@ -150,9 +149,12 @@ pub(super) fn refuse(
     program: &Program,
     body: usize,
     pc: usize,
-    classes: &[OwnershipClass],
+    refusal: Option<&str>,
 ) {
-    let class = refusal_class(program, &program.bodies[body], pc, classes);
+    let class = refusal.map_or_else(
+        || refusal_class(program, &program.bodies[body], pc),
+        str::to_owned,
+    );
     if !refusals
         .iter()
         .rev()
@@ -177,10 +179,7 @@ pub(super) fn refused(program: &Program, refusals: &[Refusal]) -> String {
     message
 }
 
-fn refusal_class(program: &Program, body: &Body, pc: usize, classes: &[OwnershipClass]) -> String {
-    if let Some(reason) = value_refusal(pc, body, program, classes) {
-        return reason.to_string();
-    }
+fn refusal_class(program: &Program, body: &Body, pc: usize) -> String {
     let op = body.code[pc];
     let Op::Call(_, callee, _, _, writebacks) = op else {
         return op.name().to_string();

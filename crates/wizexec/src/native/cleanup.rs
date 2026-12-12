@@ -970,6 +970,12 @@ fn slot_value(
             NativeSlot::Owned(object) => return Some(object.clone().into_value()),
             NativeSlot::Scalar(scalar) => return Some(scalar.into_guest()),
             NativeSlot::Borrowed { frame: owner, reg } => (frame, register) = (*owner, *reg),
+            NativeSlot::BorrowedPlace { frame, reg, fields } => {
+                let NativeSlot::Owned(owner) = frames.get(*frame)?.slots.get(*reg as usize)? else {
+                    return None;
+                };
+                return owner.clone().into_value().copy_fields(fields);
+            }
             NativeSlot::Uninit | NativeSlot::Opaque => return None,
         }
     }
@@ -985,7 +991,7 @@ fn take_slot(slot: &mut NativeSlot) -> Value {
         NativeSlot::Owned(object) => object.into_value(),
         NativeSlot::Scalar(value) => value.into_guest(),
         NativeSlot::Uninit => Value::unit(),
-        NativeSlot::Borrowed { .. } | NativeSlot::Opaque => {
+        NativeSlot::Borrowed { .. } | NativeSlot::BorrowedPlace { .. } | NativeSlot::Opaque => {
             unreachable!("a cleanup slot owns its value")
         }
     }

@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
 
+use super::RuntimeDriver;
 use super::files::Handle;
 use super::network::{NetOutcome, NetRequest};
 
@@ -109,6 +110,13 @@ pub struct Completion {
 }
 
 impl Completion {
+    /// Gives back a handle whose completion never reached a guest value.
+    pub fn discard(self, driver: &mut dyn RuntimeDriver) {
+        if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) = self.result {
+            let _ = driver.network(NetRequest::Close { handle });
+        }
+    }
+
     pub fn render(&self) -> String {
         let outcome = match &self.result {
             Ok(Reply::Done) => "Ok".to_string(),

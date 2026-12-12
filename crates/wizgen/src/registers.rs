@@ -5,13 +5,9 @@ use cranelift::frontend::Variable;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
 
 use crate::SlotTag;
-use wizexec::native::builtin_writeback;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
-use wizir::code::{
-    BodyId, Callee, CaptureSrc, Mode as OperandMode, Op, Proj, Reg, Root, local_operand,
-    local_place, operand, unary,
-};
+use wizir::code::{BodyId, Mode as OperandMode, Op, Reg, Root};
 use wizir::ids::BuiltinId;
 
 use super::eligibility::{DirectParameterKind, path_is_empty};
@@ -156,15 +152,19 @@ impl NativeRegisters {
             if std::mem::replace(&mut seen[reg as usize], true) {
                 continue;
             }
-            let value = self.value(builder, reg);
-            let tag = self.tag(builder, reg);
-            builder
-                .ins()
-                .store(MemFlagsData::trusted(), value, self.base, value_offset(reg));
-            builder
-                .ins()
-                .store(MemFlagsData::trusted(), tag, self.base, tag_offset(reg));
+            self.spill_one(builder, reg);
         }
+    }
+
+    fn spill_one(&self, builder: &mut FunctionBuilder<'_>, reg: Reg) {
+        let value = self.value(builder, reg);
+        let tag = self.tag(builder, reg);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), value, self.base, value_offset(reg));
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), tag, self.base, tag_offset(reg));
     }
 
     pub(super) fn spill_published(&self, builder: &mut FunctionBuilder<'_>, pc: usize) {
@@ -175,7 +175,7 @@ impl NativeRegisters {
         debug_assert_eq!(live.len(), self.values.len());
         for (reg, live) in live.iter().copied().enumerate() {
             if live {
-                self.spill(builder, [reg as Reg]);
+                self.spill_one(builder, reg as Reg);
             } else {
                 let tag = builder.ins().iconst(types::I64, SLOT_UNINIT);
                 builder.ins().store(
@@ -282,90 +282,11 @@ pub(super) struct DirectEntry<'arguments> {
 }
 
 pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
-    match op {
-        Op::Assign(..)
-        | Op::Load(..)
-        | Op::Store(..)
-        | Op::CheckPlace(..)
-        | Op::ReadPath(..)
-        | Op::WritePath(..)
-        | Op::TupleWrite(..) => place_op_regs(op, program),
-        Op::Decompose(dst, local_operand!(src, OperandMode::Move), _) => vec![dst, src],
-        Op::Decompose(dst, operand!(Root::Capture(_), 0, OperandMode::Move), _) => vec![dst],
-        Op::Call(..) => call_regs(op, program),
-        Op::Cleanup(scratch, plan) => std::iter::once(scratch)
-            .chain(
-                program.cleanups[plan as usize]
-                    .entries
-                    .iter()
-                    .map(|drop| drop.slot),
-            )
-            .collect(),
-        Op::Int(reg, _)
-        | Op::Float(reg, _)
-        | Op::Bool(reg, _)
-        | Op::Unit(reg)
-        | Op::VariantRef(reg, _, _)
-        | Op::FnRef(reg, _)
-        | Op::StructCtorRef(reg, _)
-        | Op::Release(reg)
-        | Op::JumpIfFalse(reg, _)
-        | Op::JumpIfTrue(reg, _)
-        | Op::IncrementInt(reg, _)
-        | Op::CallDefault(reg, _)
-        | Op::ConstRef(reg, _)
-        | Op::Number(reg, _)
-        | Op::None(reg)
-        | Op::Str(reg, _)
-        | Op::Panic(reg)
-        | Op::Return(reg) => vec![reg],
-        Op::Concat(dst, start, count)
-        | Op::List(dst, start, count)
-        | Op::Tuple(dst, start, count) => {
-            std::iter::once(dst).chain(start..start + count).collect()
-        }
-        #[expect(
-            clippy::unnested_or_patterns,
-            reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
-        )]
-        unary!(dst, src)
-        | Op::Spawn(dst, src)
-        | Op::IterLen(dst, src)
-        | Op::IterAdvance(dst, src)
-        | Op::IsVariant(dst, src, _, _)
-        | Op::Format(dst, src, _)
-        | Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
-            vec![dst, src]
-        }
-        Op::Closure(dst, _, captures) => std::iter::once(dst)
-            .chain(closure_source_regs(program, captures))
-            .collect(),
-        Op::Supervise(dst, closure, policy) => [dst, closure].into_iter().chain(policy).collect(),
-        Op::MapLit(dst, start, pairs, _) => std::iter::once(dst)
-            .chain(start..start + pairs * 2)
-            .collect(),
-        Op::IterElem(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move), at) => {
-            vec![dst, src, at]
-        }
-        Op::AddInt(dst, a, b)
-        | Op::SubInt(dst, a, b)
-        | Op::MulInt(dst, a, b)
-        | Op::DivInt(dst, a, b)
-        | Op::RemInt(dst, a, b)
-        | Op::AddFloat(dst, a, b)
-        | Op::SubFloat(dst, a, b)
-        | Op::MulFloat(dst, a, b)
-        | Op::DivFloat(dst, a, b)
-        | Op::Numeric(dst, a, b, _)
-        | Op::Eq(dst, a, b)
-        | Op::Ne(dst, a, b)
-        | Op::Lt(dst, a, b)
-        | Op::Le(dst, a, b)
-        | Op::Gt(dst, a, b)
-        | Op::Ge(dst, a, b) => vec![dst, a, b],
-        Op::JumpIfIntGe(value, limit, _) => vec![value, limit],
-        _ => Vec::new(),
-    }
+    op.effects(program.tables())
+        .accesses
+        .into_iter()
+        .map(|(reg, _)| reg)
+        .collect()
 }
 
 pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: Builtin) -> bool {
@@ -409,127 +330,4 @@ fn initial_direct_register(
         }
     };
     (value, tag)
-}
-
-fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
-    match op {
-        Op::Load(dst, local_operand!(src, path, _)) if path != 0 => std::iter::once(dst)
-            .chain(std::iter::once(src))
-            .chain(path_regs(program, path))
-            .collect(),
-        Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
-        | Op::Load(
-            dst,
-            local_operand!(
-                src,
-                OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
-            ),
-        )
-        | Op::Store(
-            local_place!(dst),
-            local_operand!(src, OperandMode::Copy | OperandMode::Move),
-        ) => vec![dst, src],
-        Op::Load(dst, operand!(Root::Capture(_), path, _)) => std::iter::once(dst)
-            .chain(path_regs(program, path))
-            .collect(),
-        Op::Store(
-            wizir::code::Place {
-                root: Root::Capture(_),
-                ..
-            },
-            local_operand!(src, _),
-        ) => vec![src],
-        Op::WritePath(
-            wizir::code::Place {
-                root: Root::Capture(_),
-                path,
-            },
-            local_operand!(src, _),
-        ) => std::iter::once(src)
-            .chain(path_regs(program, path))
-            .collect(),
-        Op::CheckPlace(Root::Capture(_), path) => path_regs(program, path).collect(),
-        Op::TupleWrite(root, path, source, _, _) => {
-            let destination = match root {
-                Root::Local(reg) => Some(reg),
-                Root::Capture(_) => None,
-            };
-            std::iter::once(source)
-                .chain(destination)
-                .chain(path_regs(program, path))
-                .collect()
-        }
-        Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
-            .chain(path_regs(program, path))
-            .collect(),
-        Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => std::iter::once(dst)
-            .chain(std::iter::once(src))
-            .chain(path_regs(program, path))
-            .collect(),
-        Op::WritePath(
-            local_place!(root, path),
-            local_operand!(value, OperandMode::Copy | OperandMode::Move),
-        ) => std::iter::once(root)
-            .chain(std::iter::once(value))
-            .chain(path_regs(program, path))
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
-    match op {
-        Op::Call(dst, Callee::Value(callee) | Callee::Bound(callee, _), start, count, _) => {
-            [dst, callee]
-                .into_iter()
-                .chain(start..start + count)
-                .collect()
-        }
-        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 1..) => {
-            op.effects(program.tables()).changes().collect()
-        }
-        Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
-            std::iter::once(dst).chain(start..start + count).collect()
-        }
-        Op::Call(dst, Callee::Builtin(_), start, count, _) => {
-            let mut registers: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
-            if let Some(entry) = builtin_writeback(program, op) {
-                let place = entry.source.place;
-                if let Root::Local(root) = place.root {
-                    registers.push(root);
-                }
-                registers.extend(path_regs(program, place.path));
-            }
-            registers
-        }
-        _ => Vec::new(),
-    }
-}
-
-fn closure_source_regs(program: &Program, captures: u32) -> impl Iterator<Item = Reg> + '_ {
-    program
-        .captures
-        .get(captures as usize)
-        .into_iter()
-        .flatten()
-        .filter_map(|source| match source {
-            CaptureSrc::Shared(Root::Local(reg))
-            | CaptureSrc::Boxed(Root::Local(reg))
-            | CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Copy | OperandMode::Move)) => {
-                Some(*reg)
-            }
-            _ => None,
-        })
-}
-
-fn path_regs(program: &Program, path: u32) -> impl Iterator<Item = Reg> + '_ {
-    program
-        .paths
-        .get(path as usize)
-        .into_iter()
-        .flatten()
-        .filter_map(|projection| match projection {
-            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => Some(*reg),
-            Proj::Field(_) => None,
-        })
 }

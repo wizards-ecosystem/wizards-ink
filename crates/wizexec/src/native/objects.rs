@@ -247,7 +247,15 @@ pub enum NativeSlot {
     Opaque,
     Scalar(NativeValue),
     Owned(NativeObject),
-    Borrowed { frame: usize, reg: Reg },
+    Borrowed {
+        frame: usize,
+        reg: Reg,
+    },
+    BorrowedPlace {
+        frame: usize,
+        reg: Reg,
+        fields: Vec<u32>,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]

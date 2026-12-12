@@ -1,7 +1,7 @@
 use wizexec::interp::builtins::{Host, Outcome, Prepared, WaitKind};
 use wizexec::interp::value::Value;
-use wizexec::runtime::host::{Completion, Reply};
-use wizexec::runtime::{NetRequest, RuntimeDriver};
+use wizexec::runtime::RuntimeDriver;
+use wizexec::runtime::host::Completion;
 
 use super::tasks::{TaskResume, WaitReason, WaitToken};
 use super::{Site, Trap, Vm};
@@ -31,16 +31,7 @@ impl Vm<'_> {
             return;
         };
         if let Some(TaskResume::Host(completion)) = self.take_resume(WaitToken::Host(op)) {
-            self.release_reply(&completion);
-        }
-    }
-
-    /// A reply no guest value will hold gives its handle back to the driver.
-    pub(super) fn release_reply(&mut self, completion: &Completion) {
-        if let Ok(Reply::Socket { handle, .. } | Reply::Listening { handle, .. }) =
-            completion.result
-        {
-            let _ = self.driver.network(NetRequest::Close { handle });
+            completion.discard(&mut self.driver);
         }
     }
 

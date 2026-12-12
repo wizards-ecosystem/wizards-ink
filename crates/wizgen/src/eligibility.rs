@@ -199,24 +199,36 @@ pub(super) fn selected_field(program: &Program, path: u32) -> Option<u32> {
     }
 }
 
-/// What refuses the instruction at `pc` whatever its kind: the values it holds or touches.
+/// Only reads, including drops, see a register's incoming class. A write starts a new value.
 pub(super) fn value_refusal(
     pc: usize,
     body: &Body,
     program: &Program,
     classes: &[OwnershipClass],
+    admission: Admission,
 ) -> Option<&'static str> {
-    if body.holds_channels {
-        Some("a body whose bindings hold a channel")
-    } else if body.result_ownership[pc].is_linear()
-        || native_regs(body.code[pc], program)
-            .into_iter()
-            .any(|reg| classes[reg as usize].is_linear())
-    {
-        Some("a linear or resource value")
-    } else {
-        None
+    let op = body.code[pc];
+    let mut class = body.result_ownership[pc];
+    if admission.linear && class != OwnershipClass::Resource {
+        for (slot, access) in op.effects(program.tables()).accesses {
+            if access.reads() {
+                class = class.max(classes[slot as usize]);
+            }
+        }
     }
+    let reason = if class.is_linear() {
+        "a linear or resource value"
+    } else if body.holds_channels && !admission.scheduling {
+        "a body whose bindings hold a channel"
+    } else {
+        return None;
+    };
+    if admission.scheduling && class != OwnershipClass::Resource && task_owners_are_native(op)
+        || admission.standalone && resource_op_is_native(pc, body, program)
+    {
+        return None;
+    }
+    Some(reason)
 }
 
 fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
@@ -232,6 +244,11 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
                     && projected_move(program, path))
                 && (body.result_ownership[pc] != OwnershipClass::Resource
                     || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
+        }
+        Op::Load(_, local_operand!(_, path, OperandMode::Borrow))
+            if field_path(program, path).is_some() =>
+        {
+            true
         }
         Op::Assign(_, local_operand!(_, OperandMode::Move))
         | Op::Load(
@@ -257,6 +274,7 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
         )
         | Op::CallDefault(..)
         | Op::VariantRef(..)
+        | Op::None(..)
         | Op::Decompose(..)
         | Op::List(..)
         | Op::Tuple(..)
@@ -311,32 +329,23 @@ pub(super) fn schedule_op(
     }
 }
 
-fn task_owners_are_native(
-    op: Op,
-    pc: usize,
-    body: &Body,
-    program: &Program,
-    classes: &[OwnershipClass],
-) -> bool {
-    body.result_ownership[pc] != OwnershipClass::Resource
-        && native_regs(op, program)
-            .into_iter()
-            .all(|reg| classes[reg as usize] != OwnershipClass::Resource)
-        && matches!(
-            op,
-            Op::Spawn(..)
-                | Op::Cleanup(..)
-                | Op::Release(..)
-                | Op::Load(_, local_operand!(_, OperandMode::Move))
-                | Op::Assign(_, local_operand!(_, OperandMode::Move))
-                | Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
-        )
+fn task_owners_are_native(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Spawn(..)
+            | Op::Cleanup(..)
+            | Op::Release(..)
+            | Op::Load(_, local_operand!(_, OperandMode::Move))
+            | Op::Assign(_, local_operand!(_, OperandMode::Move))
+            | Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
+    )
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Admission {
     pub standalone: bool,
     pub scheduling: bool,
+    pub linear: bool,
 }
 
 pub(super) fn op_is_native(
@@ -344,7 +353,7 @@ pub(super) fn op_is_native(
     body: &Body,
     kinds: &[Option<ScalarType>],
     program: &Program,
-    classes: &[OwnershipClass],
+    value_refusal: Option<&str>,
     admission: Admission,
 ) -> bool {
     let op = body.code[pc];
@@ -357,19 +366,8 @@ pub(super) fn op_is_native(
     if admission.standalone && (schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..))) {
         return admission.scheduling && native_regs(op, program).into_iter().all(local);
     }
-    if value_refusal(pc, body, program, classes).is_some() {
-        let counted_channels = admission.scheduling
-            && body.holds_channels
-            && !body.result_ownership[pc].is_linear()
-            && native_regs(op, program)
-                .into_iter()
-                .all(|reg| !classes[reg as usize].is_linear());
-        let scheduled_owners =
-            admission.scheduling && task_owners_are_native(op, pc, body, program, classes);
-        let resource_owner = admission.standalone && resource_op_is_native(pc, body, program);
-        if !resource_owner && !scheduled_owners && !counted_channels {
-            return false;
-        }
+    if value_refusal.is_some() {
+        return false;
     }
     if let Op::Cleanup(scratch, plan) = op {
         return local(scratch)

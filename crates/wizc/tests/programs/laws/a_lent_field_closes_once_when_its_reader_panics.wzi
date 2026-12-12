@@ -1,0 +1,39 @@
+// run
+// rules: R-CALL, R-CLEAN, R-UNWIND
+resource Ticket {
+    n: Int
+}
+
+fn close(ticket: Ticket) uses io {
+    let Ticket(n: n) = ticket
+    print("closed {n}")
+}
+
+struct Holder {
+    ticket: Ticket
+}
+
+fn boom() {
+    panic("boom")
+}
+
+fn read_ticket(ticket: read Ticket, fails: Bool) uses io {
+    if fails {
+        boom()
+    }
+    print("read {ticket.n}")
+}
+
+fn main() uses io {
+    {
+        let holder = Holder(ticket: Ticket(n: 6))
+        read_ticket(holder.ticket, false)
+        print("returned")
+    }
+    let result = supervise {
+        let holder = Holder(ticket: Ticket(n: 7))
+        read_ticket(holder.ticket, true)
+    }
+    assert result.is_err()
+    print("settled")
+}

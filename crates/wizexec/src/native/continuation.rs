@@ -1147,7 +1147,9 @@ impl NativeState {
             let mut slots = Vec::with_capacity(self.register_count());
             for (reg, origin) in origins.into_iter().enumerate() {
                 let reg = reg as Reg;
-                slots.push(if let Some((frame, reg)) = origin {
+                slots.push(if self.borrows_place(reg) {
+                    self.export_place_loan(reg)
+                } else if let Some((frame, reg)) = origin {
                     NativeSlot::Borrowed { frame, reg }
                 } else if let Some(value) = self.read(reg) {
                     NativeSlot::Scalar(value)
@@ -1323,7 +1325,7 @@ pub unsafe extern "C" fn wizzy_native_stage_call(
     }
 }
 
-fn owner_tag(tag: i64) -> Option<i64> {
+pub(super) fn owner_tag(tag: i64) -> Option<i64> {
     Some(match tag {
         SLOT_BORROWED => SLOT_OBJECT,
         SLOT_INT_LIST_BORROWED => SLOT_INT_LIST_OBJECT,

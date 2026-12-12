@@ -69,6 +69,7 @@ pub(super) struct EmitContext<'regs> {
     pub(super) machine_stride: usize,
     pub(super) direct: bool,
     pub(super) standalone: bool,
+    pub(super) loans: bool,
     pub(super) channel_retirements: bool,
 }
 

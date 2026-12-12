@@ -163,8 +163,8 @@ CPU baseline. The Linux executable links statically and its entry table holds ab
 Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
 instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision, channel
-operations and timer waits hand scheduling requests to `wizexec`. A timer parks its task
-until the driver reports completion or cancellation abandons the wait. The VM and executable
+operations hand scheduling requests to `wizexec`. Timer, socket connect and listener setup
+calls park until the driver reports completion or cancellation abandons the wait. The VM and executable
 use the same task slots, ready queue, scope results and channel transitions. Bodies are
 local symbols (`wizzy_body_N`, `wizzy_direct_N`).
 They call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
@@ -324,7 +324,14 @@ and a taken place keeps its `Unit` writeback hole across tier exits. Specialized
 frames never address root-register helpers: an unproved representation falls back before
 mutation, explicit-window helpers validate the whole window, and the caller accepts only
 a result tag consistent with the checked signature. Native borrows retain their exact
-representation family. An exit publishes only the registers its instruction reads or
+representation family. A standalone borrow of a resource field records the owning frame,
+register and field path. A read follows that path from the current owner, so a write to
+a sibling can detach the block without invalidating the borrow or extending the resource's
+life. The native ownership check joins the incoming classes of the instruction's reads
+and drops with the class of its result. A write-only destination starts a new value even
+when a resource used the same register earlier.
+
+An exit publishes only the registers its instruction reads or
 that may own a value, and a trap only those that may own a value. A loop carries across
 its back edge only values it changes: its forward entries meet in a preheader, a resume
 entry fixes the tag of every register it proves initialized with a known scalar kind,

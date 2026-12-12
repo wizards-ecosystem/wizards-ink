@@ -281,6 +281,19 @@ pub unsafe extern "C" fn wizzy_native_field(
     }
     // SAFETY: the caller owns an aligned path of count indices through the call.
     let path = unsafe { std::slice::from_raw_parts(fields, count as usize) };
+    if state.borrows_place(src) {
+        if transfer != 0 {
+            return HELPER_FALLBACK;
+        }
+        let Some(value) = state
+            .with_value(src, |value| value.copy_fields(path))
+            .flatten()
+        else {
+            return HELPER_FALLBACK;
+        };
+        state.write_value(dst, value);
+        return HELPER_SUCCESS;
+    }
     let source_handle = state.object_handle(src);
     if state.borrowed(src) && state.owned(dst) {
         let same_object = source_handle.is_some() && source_handle == state.object_handle(dst);
@@ -620,24 +633,40 @@ pub unsafe extern "C" fn wizzy_native_map_read(
     {
         return HELPER_FALLBACK;
     }
-    let Some(handle) = state.object_handle(src) else {
-        return HELPER_FALLBACK;
-    };
-    if !state.sync_object(handle) {
-        return HELPER_FALLBACK;
-    }
-    let value = if let (Some(NativeObject::IntMap(map)), Some(NativeValue::Int(key))) =
-        (state.objects[handle].as_ref(), state.read(key))
-    {
-        map.get(key).map(GuestValue::Int)
-    } else {
+    let value = if state.borrows_place(src) {
         let Some(key) = state.with_value(key, MapKey::of).flatten() else {
             return HELPER_FALLBACK;
         };
-        match state.objects[handle].as_ref() {
-            Some(NativeObject::Guest(GuestValue::Map(map))) => map.get(&key).cloned(),
-            Some(NativeObject::IntMap(_)) => None,
-            _ => return HELPER_FALLBACK,
+        let Some(value) = state
+            .with_value(src, |value| match value {
+                GuestValue::Map(map) => Some(map.get(&key).cloned()),
+                _ => None,
+            })
+            .flatten()
+        else {
+            return HELPER_FALLBACK;
+        };
+        value
+    } else {
+        let Some(handle) = state.object_handle(src) else {
+            return HELPER_FALLBACK;
+        };
+        if !state.sync_object(handle) {
+            return HELPER_FALLBACK;
+        }
+        if let (Some(NativeObject::IntMap(map)), Some(NativeValue::Int(key))) =
+            (state.objects[handle].as_ref(), state.read(key))
+        {
+            map.get(key).map(GuestValue::Int)
+        } else {
+            let Some(key) = state.with_value(key, MapKey::of).flatten() else {
+                return HELPER_FALLBACK;
+            };
+            match state.objects[handle].as_ref() {
+                Some(NativeObject::Guest(GuestValue::Map(map))) => map.get(&key).cloned(),
+                Some(NativeObject::IntMap(_)) => None,
+                _ => return HELPER_FALLBACK,
+            }
         }
     };
     let variant = u32::from(value.is_none());
@@ -666,10 +695,14 @@ pub unsafe extern "C" fn wizzy_native_is_variant(
             .block_enum_tag(src)
             .map(|(actual, actual_variant)| actual.0 == id && actual_variant == variant)
     } else {
-        state
-            .object_handle(src)
-            .and_then(|handle| state.objects[handle].as_ref()?.enum_tag())
-            .map(|(actual, actual_variant)| actual.0 == id && actual_variant == variant)
+        let tag = if state.borrows_place(src) {
+            state.with_value(src, GuestValue::variant_of).flatten()
+        } else {
+            state
+                .object_handle(src)
+                .and_then(|handle| state.objects[handle].as_ref()?.enum_tag())
+        };
+        tag.map(|(actual, actual_variant)| actual.0 == id && actual_variant == variant)
     };
     let Some(matches) = matches else {
         return HELPER_FALLBACK;
@@ -766,18 +799,27 @@ pub unsafe extern "C" fn wizzy_native_iter_len(state: *mut NativeState, dst: u32
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let Some(handle) = elided_source_handle(state, dst, src) else {
-        return HELPER_FALLBACK;
-    };
-    if !state.sync_object(handle) {
+    if dst as usize >= state.register_count() || src as usize >= state.register_count() {
         return HELPER_FALLBACK;
     }
-    let len = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(value)) if iterable_guest(value) => Some(iter_len(value)),
-        Some(NativeObject::IntMap(map)) => Some(map.entries().len()),
-        Some(NativeObject::IntList(list)) => Some(list.values().len()),
-        Some(NativeObject::TaskList(list)) => Some(list.len()),
-        _ => None,
+    let len = if state.borrows_place(src) {
+        state
+            .with_value(src, |value| iterable_guest(value).then(|| iter_len(value)))
+            .flatten()
+    } else {
+        let Some(handle) = state.object_handle(src) else {
+            return HELPER_FALLBACK;
+        };
+        if !state.sync_object(handle) {
+            return HELPER_FALLBACK;
+        }
+        match state.objects[handle].as_ref() {
+            Some(NativeObject::Guest(value)) if iterable_guest(value) => Some(iter_len(value)),
+            Some(NativeObject::IntMap(map)) => Some(map.entries().len()),
+            Some(NativeObject::IntList(list)) => Some(list.values().len()),
+            Some(NativeObject::TaskList(list)) => Some(list.len()),
+            _ => None,
+        }
     };
     let Some(len) = len.and_then(|len| i64::try_from(len).ok()) else {
         return HELPER_FALLBACK;
@@ -796,15 +838,29 @@ pub unsafe extern "C" fn wizzy_native_iter_advance(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
-    let Some((handle, index)) = synced_indexed_source(state, dst, src, dst) else {
-        return HELPER_FALLBACK;
-    };
-    let next = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(value)) if iterable_guest(value) => iter_advance(value, index),
-        Some(NativeObject::IntMap(_) | NativeObject::IntList(_) | NativeObject::TaskList(_)) => {
-            index
+    let next = if let Some(index) = native_index(state, dst, src, dst)
+        && state.borrows_place(src)
+    {
+        let Some(next) = state
+            .with_value(src, |value| {
+                iterable_guest(value).then(|| iter_advance(value, index))
+            })
+            .flatten()
+        else {
+            return HELPER_FALLBACK;
+        };
+        next
+    } else {
+        let Some((handle, index)) = synced_indexed_source(state, dst, src, dst) else {
+            return HELPER_FALLBACK;
+        };
+        match state.objects[handle].as_ref() {
+            Some(NativeObject::Guest(value)) if iterable_guest(value) => iter_advance(value, index),
+            Some(
+                NativeObject::IntMap(_) | NativeObject::IntList(_) | NativeObject::TaskList(_),
+            ) => index,
+            _ => return HELPER_FALLBACK,
         }
-        _ => return HELPER_FALLBACK,
     };
     let Ok(next) = i64::try_from(next) else {
         return HELPER_FALLBACK;
@@ -836,6 +892,21 @@ pub unsafe extern "C" fn wizzy_native_iter_element(
     let Some(state) = (unsafe { state.as_mut() }) else {
         return HELPER_FALLBACK;
     };
+    if let Some(index) = native_index(state, dst, src, index)
+        && state.borrows_place(src)
+    {
+        let Some(value) = state
+            .with_value(src, |value| {
+                crate::interp::value::live_iteration_position(value, index)
+                    .then(|| iter_element(value, index))
+            })
+            .flatten()
+        else {
+            return HELPER_FALLBACK;
+        };
+        state.write_value(dst, value);
+        return HELPER_SUCCESS;
+    }
     let Some((handle, index)) = synced_indexed_source(state, dst, src, index) else {
         return HELPER_FALLBACK;
     };
@@ -952,18 +1023,23 @@ fn synced_indexed_source(
     src: u32,
     index: u32,
 ) -> Option<(usize, usize)> {
+    let index = native_index(state, dst, src, index)?;
+    let handle = state.object_handle(src)?;
+    state.sync_object(handle).then_some((handle, index))
+}
+
+#[inline]
+fn native_index(state: &NativeState, dst: u32, src: u32, index: u32) -> Option<usize> {
     if [dst, src, index]
         .into_iter()
         .any(|reg| reg as usize >= state.register_count())
     {
         return None;
     }
-    let Some(NativeValue::Int(index)) = state.read(index) else {
+    let NativeValue::Int(index) = state.read(index)? else {
         return None;
     };
-    let index = usize::try_from(index).ok()?;
-    let handle = state.object_handle(src)?;
-    state.sync_object(handle).then_some((handle, index))
+    usize::try_from(index).ok()
 }
 
 #[inline]

@@ -245,8 +245,11 @@ impl Scheduler<'_> {
             let idle = self.ready.is_empty();
             let mut completed = false;
             if !self.host_ops.is_empty() {
-                for completion in self.host.driver().complete(idle) {
+                let completions = self.host.driver().complete(idle);
+                completed = !completions.is_empty();
+                for completion in completions {
                     let Some(key) = self.host_ops.remove(&completion.op) else {
+                        completion.discard(self.host.driver());
                         continue;
                     };
                     let task = self
@@ -256,9 +259,8 @@ impl Scheduler<'_> {
                     assert!(task.wait == Some(Wait::Host(completion.op)));
                     task.completion = Some(completion);
                     self.ready.enqueue(key.slot as usize);
-                    completed = true;
                 }
-                if idle {
+                if idle && !completed {
                     self.signal();
                 }
             }
@@ -278,7 +280,9 @@ impl Scheduler<'_> {
         if self.host_ops.remove(&op).is_some() {
             self.host.driver().abandon(op);
         }
-        task.completion = None;
+        if let Some(completion) = task.completion.take() {
+            completion.discard(self.host.driver());
+        }
     }
 
     fn resume_stalled(&mut self) -> usize {
@@ -1110,6 +1114,11 @@ impl Scheduler<'_> {
         let Some(parent) = task.parent else {
             for op in std::mem::take(&mut self.host_ops).into_keys() {
                 self.host.driver().abandon(op);
+            }
+            for task in self.tasks.iter_mut().flatten() {
+                if let Some(completion) = task.completion.take() {
+                    completion.discard(self.host.driver());
+                }
             }
             return Some(self.root_outcome(outcome));
         };
