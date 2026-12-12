@@ -538,11 +538,6 @@ pub fn fields(document: Value, at: Path, wanted: String) -> Result<Fields, Error
     }
 }
 
-/// The struct or labeled variant read from `fields`.
-pub fn done<T>(fields: Fields, value: T) -> Result<T, Error> {
-    Ok(value)
-}
-
 /// The field written under `name`, or what its type reads when the object
 /// has no such key.
 pub fn field<T: Json>(fields: Fields, name: String) -> Result<T, Error> {
@@ -593,11 +588,6 @@ pub fn refuse<T>(tagged: Tagged) -> Result<T, Error> {
             problem: "`{tagged.name}` is not a variant of {tagged.wanted}",
         ),
     )
-}
-
-/// The variant read from `tagged`.
-pub fn done<T>(tagged: Tagged, value: T) -> Result<T, Error> {
-    Ok(value)
 }
 
 /// A variant without a payload, written with `null`.
@@ -1257,7 +1247,7 @@ conform SlotSnapshot<T: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<SlotSnapshot<T>, Error> {
         let fields = try document.fields(at, "SlotSnapshot")
-        fields.done(
+        Ok(
             SlotSnapshot(
                 generation: try fields.field("generation"),
                 value: try fields.field("value"),
@@ -1284,9 +1274,7 @@ conform ArenaSnapshot<T: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<ArenaSnapshot<T>, Error> {
         let fields = try document.fields(at, "ArenaSnapshot")
-        fields.done(
-            ArenaSnapshot(tag: try fields.field("tag"), slots: try fields.field("slots")),
-        )
+        Ok(ArenaSnapshot(tag: try fields.field("tag"), slots: try fields.field("slots")))
     }
 
     fn absent(at: Path) -> Result<ArenaSnapshot<T>, Error> {
@@ -1310,7 +1298,7 @@ conform LinkSnapshot<E: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<LinkSnapshot<E>, Error> {
         let fields = try document.fields(at, "LinkSnapshot")
-        fields.done(
+        Ok(
             LinkSnapshot(
                 generation: try fields.field("generation"),
                 value: try fields.field("value"),
@@ -1340,7 +1328,7 @@ conform GraphSnapshot<N: Json, E: Json> to Json {
 
     fn decode(document: Value, at: Path) -> Result<GraphSnapshot<N, E>, Error> {
         let fields = try document.fields(at, "GraphSnapshot")
-        fields.done(
+        Ok(
             GraphSnapshot(
                 tag: try fields.field("tag"),
                 nodes: try fields.field("nodes"),

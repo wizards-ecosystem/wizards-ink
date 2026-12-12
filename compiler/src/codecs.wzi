@@ -221,6 +221,12 @@ fn end_call(b: inout Builder, call: Call) {
     let _ = b.node(call.callee, CallExpr)
 }
 
+fn ok_call(b: inout Builder) -> Call {
+    let callee = b.mark()
+    b.name("Ok", Some(PreludeVariant("Result")))
+    arguments(&b, callee)
+}
+
 fn json_call(b: inout Builder, function: String) -> Call {
     let callee = b.mark()
     b.name("json", Some(StandardJson))
@@ -416,16 +422,14 @@ fn read_fields(b: inout Builder, base: String, fields: List<Field>) {
 fn decode_struct(b: inout Builder, codec: Codec) {
     let fields = b.bind("fields")
     opened(&b, fields, "fields", codec.name)
-    let done = json_call(&b, "done")
-    name_arg(&b, fields, false)
-    b.token(Comma, ",")
+    let ok = ok_call(&b)
     let built = constructor(&b, codec.name, None)
     let call = arguments(&b, built)
     read_fields(&b, fields, codec.fields)
     end_call(&b, call)
     let _ = b.node(built, Arg)
-    end_call(&b, done)
-    b.statement(done.callee)
+    end_call(&b, ok)
+    b.statement(ok.callee)
 }
 
 fn read_payload(b: inout Builder, tagged: String, case: Case) -> String? {
@@ -499,9 +503,7 @@ fn decode_enum(b: inout Builder, codec: Codec) {
         b.token(FatArrow, "=>")
         let body = b.block()
         let binder = read_payload(&b, tagged, case)
-        let done = json_call(&b, "done")
-        name_arg(&b, tagged, false)
-        b.token(Comma, ",")
+        let ok = ok_call(&b)
         let built = constructor(&b, codec.name, Some(case.name))
         if case.count > 0 {
             let call = arguments(&b, built)
@@ -509,8 +511,8 @@ fn decode_enum(b: inout Builder, codec: Codec) {
             end_call(&b, call)
         }
         let _ = b.node(built, Arg)
-        end_call(&b, done)
-        b.statement(done.callee)
+        end_call(&b, ok)
+        b.statement(ok.callee)
         b.end_block(body)
         let _ = b.node(arm, MatchArm)
     }
