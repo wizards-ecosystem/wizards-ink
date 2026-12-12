@@ -816,7 +816,11 @@ impl Generations<'_> {
         check.extend(["--format", "json", "--deny-warnings"]);
         compiler.diagnostics(b"", &check, &[]);
         let image = compiler.compare(b"", &args, 0);
-        compare("self-compilation and B", &fs::read(retained).unwrap(), &image);
+        compare(
+            "self-compilation and B",
+            &fs::read(retained).unwrap(),
+            &image,
+        );
         let built = built_of(case, Some(&self.directory.join("compiler")))
             .expect("stage 0 builds the compiler");
         let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
@@ -835,12 +839,11 @@ impl Generations<'_> {
 
     fn single_file(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
         let input = case.source.as_bytes();
-        match wizc::fmt::format_at(&case.source, case.level) {
-            Ok(expected) => assert_eq!(self.compare(input, &["fmt"], 0), expected.as_bytes()),
-            Err(_) => {
-                let (out, error) = self.compare_output(input, &["fmt"], 1);
-                assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
-            }
+        if let Ok(expected) = wizc::fmt::format_at(&case.source, case.level) {
+            assert_eq!(self.compare(input, &["fmt"], 0), expected.as_bytes());
+        } else {
+            let (out, error) = self.compare_output(input, &["fmt"], 1);
+            assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
         }
         let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
         let mut expected = if case.mode == Mode::Run {

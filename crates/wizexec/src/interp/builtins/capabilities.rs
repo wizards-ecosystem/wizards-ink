@@ -976,10 +976,7 @@ impl dyn Host + '_ {
             .filter(|name| visible(vars, text(name)))
             .cloned()
             .collect();
-        Value::new_struct(
-            VARS,
-            [Value::List(WzList::new(kept)), Value::Bool(true)],
-        )
+        Value::new_struct(VARS, [Value::List(WzList::new(kept)), Value::Bool(true)])
     }
 }
 

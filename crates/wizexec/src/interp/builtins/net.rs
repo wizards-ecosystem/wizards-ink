@@ -112,19 +112,11 @@ impl dyn Host + '_ {
             io::ErrorKind::InvalidInput => (INVALID, error.to_string()),
             _ => (OTHER, format!("{what}: {error}")),
         };
-        self.err_value(Value::new_enum(
-            NET_ERROR,
-            variant,
-            [Value::str(detail)],
-        ))
+        self.err_value(Value::new_enum(NET_ERROR, variant, [Value::str(detail)]))
     }
 
     fn net_invalid(&self, detail: String) -> Value {
-        self.err_value(Value::new_enum(
-            NET_ERROR,
-            INVALID,
-            [Value::str(detail)],
-        ))
+        self.err_value(Value::new_enum(NET_ERROR, INVALID, [Value::str(detail)]))
     }
 
     fn net_revoked(&mut self, chain: &Value, required: String) -> Option<GrantDenied> {
@@ -452,7 +444,10 @@ impl dyn Host + '_ {
         match result {
             Err(error) => (self.net_error(&error, &what), writeback(args)),
             Ok(Reply::Socket { handle, .. }) => (
-                self.ok_value(Value::new_struct(SOCKET, [Value::Int(handle as i64), chain])),
+                self.ok_value(Value::new_struct(
+                    SOCKET,
+                    [Value::Int(handle as i64), chain],
+                )),
                 writeback(args),
             ),
             Ok(Reply::Listening { handle, port }) => (
