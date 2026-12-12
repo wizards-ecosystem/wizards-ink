@@ -6,7 +6,7 @@ fn mint(handed: Delegated<Caps>) -> io.Console {
 }
 
 fn relay<T>(item: T) {
-    let ch: Channel<T> = channel(1) //~ ERROR missing-bound ERROR missing-bound
+    let ch: Channel<T> = channel(1) //~ ERROR missing-bound
     ch.send(item)
 }
 
@@ -18,7 +18,7 @@ fn as_a_result(caps: Caps) {
 }
 
 fn on_a_channel() {
-    let lines: Channel<io.Console> = channel(1) //~ ERROR missing-bound ERROR missing-bound
+    let lines: Channel<io.Console> = channel(1) //~ ERROR missing-bound
     lines.close()
 }
 
