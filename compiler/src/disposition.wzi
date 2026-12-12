@@ -9,6 +9,7 @@
 
 import instructions.Access
 import instructions.Effect
+import ownership_flow
 import wirm
 import wirm.Body
 import instructions.Kind
@@ -25,6 +26,7 @@ struct Owner {
     reg: Int
     stamp: Int
     holds_resource: Bool
+    temporary: Bool
     /// The field paths moved out of it, each ascending.
     moved: List<List<Int>>
 }
@@ -46,6 +48,7 @@ struct Pass {
     /// Each bound slot's binding instruction, from which a write keeps the binding's place.
     binding_pc: Map<Int, Int>
     stamp_base: Int
+    live_after: Map<Int, Set<Int>>
 }
 
 /// Writes every plan of the finished body `b` from its instructions and the bindings its scopes
@@ -70,7 +73,13 @@ pub fn annotate(program: inout wirm.Program, b: inout Body) {
             bound_at[binding.at] = acquisitions
         }
     }
-    let pass = Pass(held, bound_at, binding_pc, stamp_base: b.params.len() + 1)
+    let pass = Pass(
+        held,
+        bound_at,
+        binding_pc,
+        stamp_base: b.params.len() + 1,
+        live_after: ownership_flow.temporary_liveness(program, b),
+    )
     let starts = block_starts(b)
     let entries = fixed_point(program, b, pass, starts)
     for block in 0..starts.len() - 1 {
@@ -98,6 +107,7 @@ fn initial(b: Body, pass: Pass) -> State {
                     reg,
                     stamp: reg,
                     holds_resource: param.class == Resource,
+                    temporary: false,
                     moved: [],
                 ),
             )
@@ -443,9 +453,17 @@ fn transfer(
                         reg: slot,
                         stamp: pass.stamp_base + pc,
                         holds_resource: false,
+                        temporary: true,
                         moved: [],
                     ),
                 )
+            }
+        }
+    }
+    if pass.live_after.len() > 0 {
+        for owner in state.owners {
+            if owner.temporary && !pass.live_after[owner.reg].unwrap().contains(pc) {
+                let _ = take(&state, owner.reg)
             }
         }
     }
@@ -490,7 +508,14 @@ fn wrote(
                     holds_resource: found.holds_resource && class == Resource,
                 )
             }
-            None => Owner(reg, stamp: fresh, holds_resource: class == Resource, moved: [])
+            None =>
+                Owner(
+                    reg,
+                    stamp: fresh,
+                    holds_resource: class == Resource,
+                    temporary: false,
+                    moved: [],
+                )
         }
         acquire(&state, owner)
     } else if pass.held[reg] && !borrows {
@@ -498,7 +523,10 @@ fn wrote(
             Some(found) => found.stamp
             None => fresh
         }
-        acquire(&state, Owner(reg, stamp, holds_resource: false, moved: []))
+        acquire(
+            &state,
+            Owner(reg, stamp, holds_resource: false, temporary: false, moved: []),
+        )
     }
 }
 

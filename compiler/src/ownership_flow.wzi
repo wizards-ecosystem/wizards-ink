@@ -103,6 +103,34 @@ pub fn live_in(indexed: Liveness, reg: Int) -> Set<Int> {
     live
 }
 
+/// Before unwind plans exist, the ordinary reads and explicit cleanup candidates
+/// tell us which acquisitions survive an instruction. Reading the inferred plans
+/// here would let a temporary keep itself alive.
+pub fn temporary_liveness(program: wirm.Program, b: Body) -> Map<Int, Set<Int>> {
+    var slots = Set<Int>()
+    for binding in b.bindings {
+        if binding.temporary {
+            slots.add(binding.slot)
+        }
+    }
+    var after = Map<Int, Set<Int>>()
+    if slots.len() == 0 {
+        return after
+    }
+    let flows = (0..b.ops.len()).map(fn(pc) { flow(program, b, pc) })
+    let indexed = liveness(control_edges(b), flows, b.registers)
+    for slot in slots {
+        var out = Set<Int>()
+        for pc in live_in(indexed, slot) {
+            for previous in indexed.previous[pc] {
+                out.add(previous)
+            }
+        }
+        after[slot] = out
+    }
+    after
+}
+
 pub fn control_edges(b: Body) -> List<List<Int>> {
     let count = b.ops.len()
     (0..count).map(

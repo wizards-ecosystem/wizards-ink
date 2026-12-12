@@ -9,6 +9,7 @@ import disposition
 import entail
 import holds
 import holds.Holds
+import instructions
 import lower_calls
 import lower_cleanup
 import lower_exprs
@@ -856,6 +857,35 @@ pub fn writes(l: inout Lowering, pc: Int, ty: TypeId) {
     let rep = rep(&l, ty)
     if rep != AnyRep {
         l.b.narrow(pc, rep)
+    }
+    if found == Counted {
+        let release = holds.release(l.world, l.held, closed(&l, ty))
+        if release != holds.Release.Unordered {
+            record_temporary(&l.b, pc, release)
+        }
+    }
+}
+
+/// A result that reaches a channel enters the unwind order at its actual write.
+/// A lent value never enters it and a named binding has its own lexical acquisition.
+fn record_temporary(b: inout wirm.Body, pc: Int, release: holds.Release) {
+    let row = b.table.rows[b.ops[pc]]
+    for written in row.effects {
+        if let instructions.Effect.Plain(at, instructions.Access.Write) = written {
+            if row.operands[at].kind == instructions.Kind.RegArg {
+                let slot = b.words[disposition.word_of(b, pc, at)]
+                if slot >= b.shadow_end {
+                    b
+                        .bindings
+                        .push(
+                            wirm.ScopeBinding(slot, at: pc, held: true, temporary: true),
+                        )
+                    b.holds_copies = true
+                    b.holds_channels =
+                        b.holds_channels || release == holds.Release.Lexical
+                }
+            }
+        }
     }
 }
 

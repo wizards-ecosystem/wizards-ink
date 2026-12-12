@@ -35,6 +35,13 @@ pub fn open_tasks(l: inout Lowering, node: NodeId) {
     l.scopes.push(Scope(node, tasks: true, bound: []))
 }
 
+/// An earlier operand of an unfinished expression participates in an explicit
+/// exit (return, break or try) while the remaining operands are evaluated.
+pub fn pending(l: inout Lowering, node: NodeId) -> Bool {
+    let ty = lower.type_of(l, node) ?? return false
+    needs_release(&l, ty)
+}
+
 pub fn needs_release(l: inout Lowering, ty: TypeId) -> Bool {
     match lower.class(&l, ty) {
         Linear | Resource => true
@@ -117,15 +124,6 @@ pub fn acquire_copy(
     )
     let pc = l.b.assign(owner, source, at)
     lower.writes(&l, pc, ty)
-    l
-        .b
-        .bindings
-        .push(wirm.ScopeBinding(slot: owner.index, at: pc, held: true, temporary: true))
-    l.b.holds_copies = true
-    l.b.holds_channels =
-        l.b.holds_channels
-            || holds.release(l.world, l.held, lower.closed(&l, ty))
-                == holds.Release.Lexical
     owner
 }
 

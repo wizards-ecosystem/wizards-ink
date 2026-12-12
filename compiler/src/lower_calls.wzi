@@ -460,7 +460,7 @@ fn held(l: inout Lowering, items: List<Item>, window: Register) -> List<Register
     var regs = List<Register>()
     for item in items {
         match item.seat {
-            Owned if is_linear(&l, item.node) =>
+            Owned if lower_cleanup.pending(&l, item.node) =>
                 regs.push(Register(index: window.index + item.param))
             LentTemporary(offset) => regs.push(Register(index: window.index + offset))
             _ => {}

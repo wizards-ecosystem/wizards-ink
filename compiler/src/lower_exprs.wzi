@@ -906,6 +906,10 @@ fn gather(l: inout Lowering, step: Step) {
         for _ in 0..count {
             let _ = lower.value(&l)
         }
+        for _ in 0..lower.restore(&l) {
+            let reg = Register(index: lower.restore(&l))
+            lower_cleanup.let_go(&l, reg)
+        }
         let (dst, mark) = opened(&l)
         let pc = match kind {
             TupleExpr => l.b.gather("Tuple", dst, start, count, at)
@@ -927,6 +931,16 @@ fn gather(l: inout Lowering, step: Step) {
     }
     open(&l, step.want)
     let start = l.b.window(found.len())
+    var held = 0
+    for index in 0..found.len() {
+        if lower_cleanup.pending(&l, found[index]) {
+            let reg = Register(index: start.index + index)
+            lower_cleanup.hold(&l, reg)
+            lower.save(&l, reg.index)
+            held += 1
+        }
+    }
+    lower.save(&l, held)
     lower.save(&l, start.index)
     lower.save(&l, found.len())
     lower.resume(&l, step, 1)

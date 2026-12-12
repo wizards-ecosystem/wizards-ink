@@ -1,0 +1,71 @@
+// run
+// rules: R-CALL, R-CLEAN, R-UNWIND
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn take(ch: Channel<Ledger>, ignored: Int) {}
+
+fn borrow(ch: read Channel<Ledger>, ignored: Int) {}
+
+fn fail() -> Int {
+    panic("later operand")
+}
+
+fn expect_failure(outcome: Result<(), Fault>) {
+    match outcome {
+        Ok(_) => panic("expected failure")
+        Err(_) => ()
+    }
+}
+
+fn return_early() uses io {
+    let older = Ledger(name: "return owner")
+    take(
+        filled("return argument"),
+        {
+            return
+        },
+    )
+}
+
+fn main() uses io {
+    expect_failure(
+        supervise {
+            let older = Ledger(name: "call owner")
+            take(filled("call argument"), fail())
+        },
+    )
+    expect_failure(
+        supervise {
+            let older = Ledger(name: "read owner")
+            borrow(filled("read argument"), fail())
+        },
+    )
+    expect_failure(
+        supervise {
+            let older = Ledger(name: "tuple owner")
+            let _ = (filled("tuple element"), fail())
+        },
+    )
+    expect_failure(
+        supervise {
+            let older = Ledger(name: "nested owner")
+            let _ = ((filled("nested element"), 1), fail())
+        },
+    )
+    return_early()
+    print("after")
+}
