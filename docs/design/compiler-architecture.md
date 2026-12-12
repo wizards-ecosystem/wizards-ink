@@ -1199,13 +1199,16 @@ python3 scripts/verify.py generations ../wizzy-bootstrap
 
 The runner checks the retained inputs, binaries and host against the run's manifest.
 It runs the [tool frontend test](../../compiler/test_tool_frontends.py) against A, B
-and C with the staged `wzi` as a reference. It then compares the executable compilers
-with B on the VM for each single-file run case. Their formatting and diagnostics must
-agree with stage 0. Each image must verify against the source. Where the program has
-a `main`, it must agree with stage 0, the native tier and the recorded answer.
-`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks;
-for debugging, a direct Cargo test can use `WIZZY_CASES` to select labels. Even a full
-run here leaves projects, non-run cases and alternate schedules to other checks.
+and C with the staged `wzi` as a reference. It compares each executable compiler with B on
+the VM for every run case, including projects. Single-file formatting and diagnostics
+must agree with stage 0. A rejected project must give the same load error and produce
+no image. For an accepted project the runner compares the diagnostics and the image.
+Each image must verify against the source. Where the program has a `main`, it must agree
+with stage 0, the native tier and the recorded answer. The worker pool reports failures
+across the run. Non-run inputs and alternate schedules have separate checks.
+
+`verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
+Use `WIZZY_CASES` with Cargo directly to debug a subset.
 
 The executable comparison builds each selected run program twice from source and
 compares the linked bytes before it starts a process. Each link has its own fresh

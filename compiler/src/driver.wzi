@@ -156,15 +156,17 @@ pub fn read_project(
     ) {
         Ok(loaded) => loaded
         Err(loader.Unloaded.Refused(error)) => {
-            return Ok(
-                Err(
-                    ProjectFailure(
-                        code: error.code,
-                        message: error.message,
-                        path: Some(error.path),
-                    ),
-                ),
-            )
+            let path = if absolute && error.path.starts_with("./") {
+                tool_paths.join(wanted.root, tool_paths.lexical(error.path))
+            } else {
+                error.path
+            }
+            let message = if path == error.path {
+                error.message
+            } else {
+                error.message.replace(error.path, path)
+            }
+            return Ok(Err(ProjectFailure(code: error.code, message, path: Some(path))))
         }
         Err(loader.Unloaded.NotYet(what)) => {
             return Ok(

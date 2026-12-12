@@ -639,8 +639,8 @@ impl Generations<'_> {
 }
 
 #[test]
-#[ignore = "requires retained bootstrap artifacts; compares every single-file run case"]
-fn retained_generations_compare_single_file_run_corpus() {
+#[ignore = "requires retained bootstrap artifacts; compares every run case and project refusal"]
+fn retained_generations_compare_run_corpus() {
     let builds = directory("WIZZY_BOOTSTRAP")
         .canonicalize()
         .expect("the retained builds directory");
@@ -722,13 +722,46 @@ fn retained_generations_compare_single_file_run_corpus() {
     };
     let chosen: Vec<_> = cases()
         .into_iter()
-        .filter(|case| case.project.is_none() && runs(case) && selected(&case.label))
+        .filter(|case| case.mode == Mode::Run && selected(&case.label))
         .collect();
     require_selection(chosen.len());
-    assert!(!chosen.is_empty(), "no single-file run cases");
-    for case in &chosen {
-        eprintln!("comparing {}", case.label);
-        let probe = |args: &[&str]| generations.compare(case.source.as_bytes(), args, 0);
+    assert!(!chosen.is_empty(), "no run cases");
+    let failures = on_workers_where(
+        &chosen,
+        1,
+        |_| true,
+        |case| {
+            eprintln!("comparing {}", case.label);
+            if let Some(root) = &case.project {
+                let disk = materialized(root).expect("a host that supports project fixtures");
+                let failures = generations.project(case, &disk);
+                if disk != *root {
+                    fs::remove_dir_all(disk).unwrap();
+                }
+                failures
+            } else {
+                let bytes = generations.single_file(case);
+                let built = built_of(case, None).expect("stage 0 builds the run case");
+                compare_built(case, &built, &bytes)
+            }
+        },
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    let projects = chosen.iter().filter(|case| case.project.is_some()).count();
+    eprintln!(
+        "compared {} single files and {projects} projects or refusals{}",
+        chosen.len() - projects,
+        if std::env::var_os("WIZZY_CASES").is_some() {
+            " (filtered)"
+        } else {
+            ""
+        }
+    );
+}
+
+impl Generations<'_> {
+    fn single_file(&self, case: &Case) -> Vec<u8> {
+        let probe = |args: &[&str]| self.compare(case.source.as_bytes(), args, 0);
         let formatted = probe(&["fmt"]);
         assert_eq!(
             formatted,
@@ -755,29 +788,64 @@ fn retained_generations_compare_single_file_run_corpus() {
             }
         }
         assert_eq!(actual, expected, "{}: stage 0 diagnostics", case.label);
-        let bytes = probe(&["image", "std", &case.file]);
-        let built = built_of(case, None).expect("stage 0 builds the run case");
-        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-        let program = vm::decode_for(&bytes, &built.checked, &units)
-            .expect("the image verifies against the source");
-        if built.checked.main_entry().is_some() {
-            let (run, mut failures) = compare_image(case, &built, &program);
-            failures.extend(super::compare(case, &run, false));
-            assert!(
-                failures.is_empty(),
-                "{}: {}",
-                case.label,
-                failures.join("\n")
-            );
-        }
+        probe(&["image", "std", &case.file])
     }
-    eprintln!(
-        "compared {} single-file run cases{}; projects and non-run inputs are not covered",
-        chosen.len(),
-        if std::env::var_os("WIZZY_CASES").is_some() {
-            " (filtered)"
-        } else {
-            ""
-        }
-    );
+
+    fn project(&self, case: &Case, disk: &Path) -> Vec<String> {
+        let mut files = self.host.clone();
+        seed_tree(disk, Path::new("/"), &mut files);
+        let project = Generations {
+            host: &files,
+            ..*self
+        };
+        let name = disk.to_str().expect("a UTF-8 project path");
+        let levels = supported_levels();
+        let args = [
+            "project-image",
+            name,
+            "std",
+            env!("CARGO_PKG_VERSION"),
+            &levels,
+            host_target(),
+        ];
+        let built = match project::load_project(disk) {
+            Ok((modules, entry)) => {
+                build_modules(case, modules, entry).expect("stage 0 builds the run project")
+            }
+            Err(wizc::compiler_control::CompilerError::Load(error)) => {
+                let (out, diagnostics) = project.compare_output(b"", &args, 1);
+                assert!(out.is_empty(), "an invalid package produced an image");
+                assert_eq!(diagnostics, syntax::dump::load_error(&error));
+                let refused = Observed {
+                    stdout: Vec::new(),
+                    stderr: format!("{error}\n"),
+                    exit: 1,
+                    counted: Counted::default(),
+                };
+                return super::compare(case, &refused, false);
+            }
+            Err(error) => panic!("{}: {error}", case.label),
+        };
+        let mut check = args.to_vec();
+        check[0] = "project-check";
+        check.extend(["--format", "json"]);
+        let diagnostics = project.compare(b"", &check, 0);
+        let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
+        let actual: Value = serde_json::from_slice(&diagnostics).unwrap();
+        assert_eq!(actual, serde_json::to_value(expected).unwrap());
+        let bytes = project.compare(b"", &args, 0);
+        compare_built(case, &built, &bytes)
+    }
+}
+
+fn compare_built(case: &Case, built: &Built, bytes: &[u8]) -> Vec<String> {
+    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+    let program = vm::decode_for(bytes, &built.checked, &units)
+        .expect("the image verifies against the source");
+    if built.checked.main_entry().is_none() {
+        return Vec::new();
+    }
+    let (run, mut failures) = compare_image(case, built, &program);
+    failures.extend(super::compare(case, &run, false));
+    failures
 }

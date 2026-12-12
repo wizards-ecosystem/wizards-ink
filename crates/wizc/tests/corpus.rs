@@ -2237,6 +2237,10 @@ fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
             0,
         )
     };
+    build_modules(case, modules, entry)
+}
+
+fn build_modules(case: &Case, modules: Vec<ModuleData>, entry: usize) -> Result<Built, String> {
     let checked = project::check_modules(&modules, entry).map_err(|error| error.to_string())?;
     build(
         case,

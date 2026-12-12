@@ -1456,39 +1456,40 @@ fn package_roots() -> Vec<PathBuf> {
     found
 }
 
+fn seed_tree(dir: &Path, base: &Path, host: &mut Host) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let entry = entry.expect("directory entry");
+        let path = entry.path();
+        let Ok(relative) = path.strip_prefix(base) else {
+            continue;
+        };
+        let key = format!("/{}", relative.to_string_lossy().replace('\\', "/"));
+        let kind = entry.file_type().expect("an entry's kind");
+        if kind.is_symlink() {
+            let target = std::fs::read_link(&path).expect("a link's target");
+            host.links
+                .insert(key, target.to_string_lossy().replace('\\', "/"));
+        } else if kind.is_dir() {
+            seed_tree(&path, base, host);
+        } else if kind.is_file() {
+            host.files
+                .insert(key, std::fs::read(&path).expect("a project file"));
+        } else {
+            host.others.insert(key);
+        }
+    }
+}
+
 /// What a project's loader may read, keyed by its path from the repository root under `/`:
 /// everything under the project, and under each directory its `wzi.toml` names by `path`, each
 /// entry as what it is, a link never followed; a manifest stage 0 cannot read names no
 /// dependency, since both compilers refuse that package.
 fn project_files(root: &Path) -> Host {
-    fn walk(dir: &Path, host: &mut Host) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries {
-            let entry = entry.expect("directory entry");
-            let path = entry.path();
-            let Ok(relative) = path.strip_prefix(repo()) else {
-                continue;
-            };
-            let key = format!("/{}", relative.to_string_lossy().replace('\\', "/"));
-            let kind = entry.file_type().expect("an entry's kind");
-            if kind.is_symlink() {
-                let target = std::fs::read_link(&path).expect("a link's target");
-                host.links
-                    .insert(key, target.to_string_lossy().replace('\\', "/"));
-            } else if kind.is_dir() {
-                walk(&path, host);
-            } else if kind.is_file() {
-                host.files
-                    .insert(key, std::fs::read(&path).expect("a project file"));
-            } else {
-                host.others.insert(key);
-            }
-        }
-    }
     let mut files = Host::default();
-    walk(root, &mut files);
+    seed_tree(root, repo(), &mut files);
     let label = label_of(root);
     for entry in world_entries(root) {
         match entry {
@@ -1511,7 +1512,7 @@ fn project_files(root: &Path) -> Host {
     };
     for relative in dependency_paths(&doc) {
         if let Ok(target) = root.join(relative).canonicalize() {
-            walk(&target, &mut files);
+            seed_tree(&target, repo(), &mut files);
         }
     }
     files
@@ -1753,6 +1754,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     COMPOUND_IMAGE,
     mutated_self_images::CASE,
     "crates/wizc/tests/programs/core/a_failed_default_leaves_pending_arguments_with_its_caller.wzi",
+    "crates/wizc/tests/programs/laws/a_pending_channel_retires_before_older_bindings.wzi",
     "crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi",
     "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
     "crates/wizc/tests/programs/core/a_timer_wakes_and_can_be_abandoned_at_its_wait.wzi",
