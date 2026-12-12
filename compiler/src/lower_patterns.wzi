@@ -6,7 +6,6 @@
 
 import lower
 import lower.Lowering
-import lower.Step
 import lower.Value
 import lower.Want
 import lower_cleanup
@@ -72,11 +71,11 @@ struct DiscardPosition {
 }
 
 /// Lowers a `match` or a `let` statement.
-pub fn pattern(l: inout Lowering, step: Step) {
-    match view.kind(l.s, step.node) {
-        MatchExpr => match_expr(&l, step)
-        LetStmt => let_statement(&l, step)
-        kind => lower.not_yet(&l, "{kind}")
+pub fn pattern(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    match view.kind(l.s, node) {
+        MatchExpr => match_expr(&l, node, want)
+        LetStmt => let_statement(&l, node)
+        kind => lower.stop(&l, "{kind}")
     }
 }
 
@@ -105,48 +104,35 @@ fn wildcard(l: Lowering, pattern: NodeId) -> Bool {
 /// `let pattern = value`: one name takes the value straight into its slot; any other pattern
 /// takes the value apart from wherever it was computed. A `let` binding never changes, so its
 /// slots are steady; a `var`'s are not.
-fn let_statement(l: inout Lowering, step: Step) {
-    let pattern = lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `let`")
-    if step.phase == 0 {
-        var value = pattern
-        while let Some(next) = lower.next_sibling(l, value) {
-            value = next
-        }
-        match slot_of(l, pattern) {
-            Some(slot) if !lower.is_cell(l, slot) => {
-                lower.save(&l, slot)
-                lower.resume(&l, step, 1)
-                return lower.schedule(&l, value, Into(Register(index: slot)))
-            }
-            _ => {}
-        }
-        lower.save(&l, l.b.mark())
-        lower.resume(&l, step, 2)
-        return lower.schedule(&l, value, Anywhere)
+fn let_statement(l: inout Lowering, node: NodeId) -> Value? {
+    let pattern = lower.first_child(l, node) ?? return lower.stop(&l, "a `let`")
+    var value = pattern
+    while let Some(next) = lower.next_sibling(l, value) {
+        value = next
     }
-    let slots = if step.phase == 1 {
-        let _ = lower.value(&l)
-        [(lower.restore(&l), l.b.ops.len() - 1)]
-    } else {
-        let from = lower.read(l, lower.value(&l))
-        let mark = lower.restore(&l)
-        let found = take_apart(&l, pattern, from, Kept) ?? return
-        var value = pattern
-        while let Some(next) = lower.next_sibling(l, value) {
-            value = next
+    let slots = match slot_of(l, pattern) {
+        Some(slot) if !lower.is_cell(l, slot) => {
+            let _ = lower.expr(&l, value, Into(Register(index: slot))) ?? return None
+            [(slot, l.b.ops.len() - 1)]
         }
-        abandon(&l, from, value)
-        l.b.free_to(mark)
-        found
+        _ => {
+            let mark = l.b.mark()
+            let found = lower.expr(&l, value, Anywhere) ?? return None
+            let from = lower.read(l, found)
+            let bound = take_apart(&l, pattern, from, Kept) ?? return None
+            abandon(&l, from, value)
+            l.b.free_to(mark)
+            bound
+        }
     }
-    let steady = !view.has_token(l.s, step.node, Var)
+    let steady = !view.has_token(l.s, node, Var)
     for (slot, at) in slots {
         if steady {
             lower.settle(&l, slot)
         }
         lower_cleanup.own(&l, slot, at)
     }
-    lower.answer(&l, Unwanted)
+    Some(Unwanted)
 }
 
 /// The scrutinee of `let pattern = value`, the test of an `if` or a `while`.
@@ -210,30 +196,6 @@ pub fn bind(l: inout Lowering, pattern: NodeId, from: Register) -> Bool {
     true
 }
 
-/// What a `match` keeps across its phases: its destination (-1 for none), the temporaries' mark
-/// below the scrutinee, the label every arm ends at, and the scrutinee's register.
-struct Open {
-    dst: Int
-    mark: Int
-    end: Label
-    from: Register
-}
-
-fn keep(l: inout Lowering, open: Open) {
-    lower.save(&l, open.dst)
-    lower.save(&l, open.mark)
-    lower.save(&l, open.end.index)
-    lower.save(&l, open.from.index)
-}
-
-fn reopen(l: inout Lowering) -> Open {
-    let from = Register(index: lower.restore(&l))
-    let end = Label(index: lower.restore(&l))
-    let mark = lower.restore(&l)
-    let dst = lower.restore(&l)
-    Open(dst, mark, end, from)
-}
-
 /// A named scrutinee stays with its binding. A temporary with observable cleanup belongs
 /// to the selected arm and must also unwind if a test or guard fails.
 fn match_owner(l: inout Lowering, node: NodeId, from: Register) -> TypeId? {
@@ -245,161 +207,115 @@ fn match_owner(l: inout Lowering, node: NodeId, from: Register) -> TypeId? {
     if lower_cleanup.needs_release(&l, ty) { Some(ty) } else { None }
 }
 
-/// A `match`: the scrutinee once, then each arm in order: its pattern's tests, failing to the next
-/// arm; its guard, over bindings lent for the look; its bindings; its body into the match's
-/// destination; and a jump to the end. Phase 1 follows the scrutinee; an arm at node `n` resumes
-/// at `2 * (n + 1)` after its guard and one more after its body.
-fn match_expr(l: inout Lowering, step: Step) {
-    if step.phase == 0 {
-        let dst = match step.want {
-            ForEffect => -1
-            want => lower.target(&l, want).index
+/// A `match`: the scrutinee once, then each arm in order, failing to the next, each ending at the
+/// one end; the last arm's failure, when a test can fail, is unreachable.
+fn match_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let dst = lower.arms(&l, want)
+    let mark = l.b.mark()
+    let end = l.b.label()
+    let scrutinee = lower.first_child(l, node) ?? return lower.stop(&l, "a `match`")
+    let value = lower.expr(&l, scrutinee, Anywhere) ?? return None
+    var from = lower.read(l, value)
+    if let Some(ty) = match_owner(&l, node, from) {
+        if lower.class(&l, ty) == Ownership.Counted {
+            from = lower_cleanup.acquire_copy(&l, value, ty, lower.span(l, node))
         }
-        lower.save(&l, dst)
-        lower.save(&l, l.b.mark())
-        lower.save(&l, l.b.label().index)
-        let scrutinee =
-            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `match`")
-        lower.resume(&l, step, 1)
-        return lower.schedule(&l, scrutinee, Anywhere)
     }
-    if step.phase == 1 {
-        let value = lower.value(&l)
-        var from = lower.read(l, value)
-        if let Some(ty) = match_owner(&l, step.node, from) {
-            if lower.class(&l, ty) == Ownership.Counted {
-                from = lower_cleanup.acquire_copy(&l, value, ty, lower.span(l, step.node))
+    var arm =
+        view.child(l.s, node, MatchArm) ?? return lower.stop(&l, "a `match` with no arms")
+    loop {
+        let next = match_arm(&l, node, arm, from, dst) ?? return None
+        let at = lower.span(l, arm)
+        var following = lower.next_sibling(l, arm)
+        while let Some(sibling) = following {
+            if view.kind(l.s, sibling) == MatchArm {
+                break
             }
+            following = lower.next_sibling(l, sibling)
         }
-        lower.save(&l, from.index)
-        let open = reopen(&l)
-        let first =
-            view.child(l.s, step.node, MatchArm)
-                ?? return lower.not_yet(&l, "a `match` with no arms")
-        return start_arm(&l, step, open, first)
-    }
-    let arm = NodeId(index: step.phase / 2 - 1)
-    if step.phase % 2 == 0 {
-        let guard = lower.read(l, lower.value(&l))
-        let guard_cells = lower.restore(&l)
-        l.guard_cells.truncate(guard_cells)
-        let guard_mark = lower.restore(&l)
-        let selector_mark = lower.restore(&l)
-        let next = Label(index: lower.restore(&l))
-        let open = reopen(&l)
-        let _ = l.b.branch("JumpIfFalse", guard, next, lower.span(l, arm))
-        l.b.free_to(guard_mark)
-        return enter_body(&l, step, open, arm, next, selector_mark)
-    }
-    let _ = lower.value(&l)
-    let next = Label(index: lower.restore(&l))
-    let open = reopen(&l)
-    lower_cleanup.close(&l, arm)
-    let at = lower.span(l, arm)
-    var following = lower.next_sibling(l, arm)
-    while let Some(node) = following {
-        if view.kind(l.s, node) == MatchArm {
-            break
+        if let Some(sibling) = following {
+            if l.b.reachable() {
+                let _ = l.b.jump(end, at)
+            }
+            l.b.bind(next)
+            arm = sibling
+            continue
         }
-        following = lower.next_sibling(l, node)
-    }
-    if let Some(node) = following {
-        if l.b.reachable() {
-            let _ = l.b.jump(open.end, at)
+        if l.b.waiting[next.index] >= 0 {
+            if l.b.reachable() {
+                let _ = l.b.jump(end, at)
+            }
+            l.b.bind(next)
+            let _ = l.b.bare("Unreachable", at)
+        } else {
+            l.b.bind(next)
         }
-        l.b.bind(next)
-        return start_arm(&l, step, open, node)
+        break
     }
-    if l.b.waiting[next.index] >= 0 {
-        if l.b.reachable() {
-            let _ = l.b.jump(open.end, at)
-        }
-        l.b.bind(next)
-        let _ = l.b.bare("Unreachable", at)
-    } else {
-        l.b.bind(next)
-    }
-    l.b.bind(open.end)
-    l.b.free_to(open.mark)
-    if open.dst < 0 {
-        lower.answer(&l, Unwanted)
-    } else {
-        lower.deliver(&l, step.want, Register(index: open.dst))
-    }
+    l.b.bind(end)
+    l.b.free_to(mark)
+    lower.joined(dst)
 }
 
-/// An arm's tests, then its guard over lent bindings, or straight to its body.
-fn start_arm(l: inout Lowering, step: Step, open: Open, arm: NodeId) {
-    let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
+/// One arm: its pattern's tests, failing to the label it answers; its guard, over bindings lent for
+/// the look; its bindings taken for good; and its body into the match's destination.
+fn match_arm(
+    l: inout Lowering,
+    node: NodeId,
+    arm: NodeId,
+    from: Register,
+    dst: Register?,
+) -> Label? {
+    let pattern = lower.first_child(l, arm) ?? return lower.stop(&l, "a `match` arm")
     let next = l.b.label()
     lower_cleanup.open(&l, arm)
-    if match_owner(&l, step.node, open.from).is_some() {
-        lower_cleanup.hold(&l, open.from)
+    if match_owner(&l, node, from).is_some() {
+        lower_cleanup.hold(&l, from)
     }
-    let selector_mark = tests(&l, pattern, open.from, next)
+    let selector_mark = tests(&l, pattern, from, next)
     let after = lower.next_sibling(l, pattern)
     let guard = match after {
         Some(node) if view.kind(l.s, node) == MatchGuard => lower.first_child(l, node)
         _ => None
     }
-    match guard {
-        Some(condition) => {
-            let guard_mark = l.b.mark()
-            let guard_cells = l.guard_cells.len()
-            var pending = [pattern]
-            while let Some(part) = pending.pop() {
-                if let Some(row) = typed.row(l.typed, part) {
-                    if let Some(BindsSlot(slot)) = l.typed.matched[row] {
-                        if lower.is_cell(l, slot) && lower.guard_view(l, slot).is_none() {
-                            l.guard_cells.push((slot, l.b.temp()))
-                        }
+    if let Some(condition) = guard {
+        let guard_mark = l.b.mark()
+        let guard_cells = l.guard_cells.len()
+        var pending = [pattern]
+        while let Some(part) = pending.pop() {
+            if let Some(row) = typed.row(l.typed, part) {
+                if let Some(BindsSlot(slot)) = l.typed.matched[row] {
+                    if lower.is_cell(l, slot) && lower.guard_view(l, slot).is_none() {
+                        l.guard_cells.push((slot, l.b.temp()))
                     }
                 }
-                pending.extend(view.children(l.s, part))
             }
-            let _ = take_apart(&l, pattern, open.from, Lent) ?? return
-            keep(&l, open)
-            lower.save(&l, next.index)
-            lower.save(&l, selector_mark)
-            lower.save(&l, guard_mark)
-            lower.save(&l, guard_cells)
-            lower.resume(&l, step, 2 * (arm.index + 1))
-            lower.schedule(&l, condition, Anywhere)
+            pending.extend(view.children(l.s, part))
         }
-        None => enter_body(&l, step, open, arm, next, selector_mark)
+        let _ = take_apart(&l, pattern, from, Lent) ?? return None
+        let holds = lower.expr(&l, condition, Anywhere) ?? return None
+        l.guard_cells.truncate(guard_cells)
+        let _ = l.b.branch("JumpIfFalse", lower.read(l, holds), next, lower.span(l, arm))
+        l.b.free_to(guard_mark)
     }
-}
-
-/// An arm's bindings taken for good, then its body into the match's destination.
-fn enter_body(
-    l: inout Lowering,
-    step: Step,
-    open: Open,
-    arm: NodeId,
-    next: Label,
-    selector_mark: Int,
-) {
-    let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
-    if !bind(&l, pattern, open.from) {
-        return
+    if !bind(&l, pattern, from) {
+        return None
     }
-    if let Some(ty) = match_owner(&l, step.node, open.from) {
+    if let Some(ty) = match_owner(&l, node, from) {
         // The bindings own their copies now. A linear residue stays with the arm.
         if lower.class(&l, ty) == Ownership.Counted {
-            lower_cleanup.let_go(&l, open.from)
-            lower_cleanup.release(&l, [open.from.index], lower.span(l, step.node))
+            lower_cleanup.let_go(&l, from)
+            lower_cleanup.release(&l, [from.index], lower.span(l, node))
         }
     }
     l.b.free_to(selector_mark)
     var body = pattern
-    while let Some(node) = lower.next_sibling(l, body) {
-        body = node
+    while let Some(sibling) = lower.next_sibling(l, body) {
+        body = sibling
     }
-    keep(&l, open)
-    lower.save(&l, next.index)
-    lower.resume(&l, step, 2 * (arm.index + 1) + 1)
-    let want = if open.dst < 0 { ForEffect } else { Into(Register(index: open.dst)) }
-    lower.schedule(&l, body, want)
+    let _ = lower.expr(&l, body, lower.into(dst)) ?? return None
+    lower_cleanup.close(&l, arm)
+    Some(next)
 }
 
 /// The tests of `pattern` against the value in `from`, each branching to `fail` when it fails.
@@ -740,7 +656,7 @@ pub fn take_apart(
         }
         match view.kind(l.s, node) {
             PathPat | TuplePat => {
-                let row = typed.row(l.typed, node) ?? return gone(&l, "a pattern")
+                let row = typed.row(l.typed, node) ?? return lower.stop(&l, "a pattern")
                 let parts = match l.typed.matched[row] {
                     Some(BindsSlot(slot)) if wildcard(l, node) => {
                         if let Some(pos) = discards.starts[node.index] {
@@ -786,7 +702,7 @@ pub fn take_apart(
                     }
                     None if view.kind(l.s, node) == TuplePat =>
                         numbered(view.children(l.s, node))
-                    None => return gone(&l, "a pattern the check left unresolved")
+                    None => return lower.stop(&l, "a pattern the check left unresolved")
                 }
                 var index = parts.len() - 1
                 while index >= 0 {
@@ -811,7 +727,7 @@ pub fn take_apart(
                         discards,
                     )
                 } else if binds(&l, node) {
-                    return gone(&l, "an or-pattern without a selected alternative")
+                    return lower.stop(&l, "an or-pattern without a selected alternative")
                 }
             }
             _ => {}
@@ -1042,10 +958,10 @@ fn left_behind(
     parts: List<(Int, NodeId)>,
     taking: Taking,
 ) -> List<TypeId>? {
-    let ty = lower.type_of(l, node) ?? return gone_types(&l, "an untyped pattern")
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped pattern")
     let args = match types.kind(l.world.types, lower.closed(&l, ty)) {
         Nominal(_, run) => types.items(l.world.types, run)
-        _ => return gone_types(&l, "a nominal pattern over another type")
+        _ => return lower.stop(&l, "a nominal pattern over another type")
     }
     if taking == Lent {
         return Some(args)
@@ -1056,7 +972,7 @@ fn left_behind(
         }
         let part = types.instantiate(&l.world.types, declared[at], args)
         if lower.class(&l, part) == Ownership.Resource {
-            return gone_types(&l, "a resource a pattern's `..` leaves behind")
+            return lower.stop(&l, "a resource a pattern's `..` leaves behind")
         }
     }
     Some(args)
@@ -1127,14 +1043,4 @@ fn binds(l: inout Lowering, pattern: NodeId) -> Bool {
         pending.extend(view.children(l.s, node))
     }
     false
-}
-
-fn gone(l: inout Lowering, what: String) -> List<(Int, Int)>? {
-    lower.not_yet(&l, what)
-    None
-}
-
-fn gone_types(l: inout Lowering, what: String) -> List<TypeId>? {
-    lower.not_yet(&l, what)
-    None
 }

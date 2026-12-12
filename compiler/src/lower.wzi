@@ -677,7 +677,7 @@ fn run(l: inout Lowering, depth: Int) {
             TryExpr => lower_calls.try_expr(&l, next)
             FieldExpr | IndexExpr | RefExpr | AssignStmt => lower_places.place(&l, next)
             MatchExpr | LetStmt | PathPat | TuplePat | LiteralPat | RangePat | OrPat =>
-                lower_patterns.pattern(&l, next)
+                answered(&l, lower_patterns.pattern(&l, next.node, next.want))
             IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>
                 answered(&l, lower_loops.control(&l, next.node, next.want))
             ScopeExpr | SpawnExpr | SuperviseExpr => lower_tasks.task(&l, next)
