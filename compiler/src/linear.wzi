@@ -653,6 +653,11 @@ fn moved_use(w: inout Walk, place: Int, start: Int, end: Int) -> Bool {
             ("this part of the value may already have been moved", from, to)
         Live => return false
     }
+    move_error(&w, start, end, from, to, message)
+    true
+}
+
+fn move_error(w: inout Walk, start: Int, end: Int, from: Int, to: Int, message: String) {
     let refused = report.error("use-after-move", start, end, message)
     let labeled = report.with_label(refused, from, to, "moved here")
     w
@@ -666,7 +671,6 @@ fn moved_use(w: inout Walk, place: Int, start: Int, end: Int) -> Bool {
                 ),
             ),
         )
-    true
 }
 
 fn refuse(
@@ -1004,11 +1008,34 @@ fn restore_place(w: inout Walk, node: NodeId) {
                 "move the containing value out before assigning its replacement",
             )
     }
-    let parent = w.places.parents[place]
-    if w.moves.covering(w.places, parent).is_some() {
-        return read(&w, place, node)
+    let start = view.start(w.s, node)
+    let end = view.end(w.s, node)
+    if let Some((prior, status)) = w.moves.covering(w.places, w.places.parents[place]) {
+        let (message, from, to) = match status {
+            Moved(from, to) if w.places.parents[prior] < 0 =>
+                ("the containing value is not available to assign through", from, to)
+            Maybe(from, to) if w.places.parents[prior] < 0 =>
+                ("the containing value is not available to assign through", from, to)
+            Moved(from, to) => ("the containing part was already moved", from, to)
+            Maybe(from, to) =>
+                ("the containing part may already have been moved", from, to)
+            Live => return
+        }
+        return move_error(&w, start, end, from, to, message)
     }
     let root = storage.root_of(w.places, place)
+    if w.holds[root] == Some(Borrowed) || w.holds[root] == Some(Lent) {
+        return w
+            .diagnostics
+            .push(
+                report.error(
+                    "resource-overwritten",
+                    start,
+                    end,
+                    "this would overwrite a linear value owned by the caller",
+                ),
+            )
+    }
     let ty = w.body.types[row(w, node)] ?? return
     if w.holds[root] != Some(Owned) || !linear_parts_moved(&w, place, ty) {
         return refuse_at(
@@ -1022,8 +1049,6 @@ fn restore_place(w: inout Walk, node: NodeId) {
     let restored = w.moves.restore(w.places, place)
     w.unwind_roots.add(root)
     if w.loops.len() > 0 {
-        let start = view.start(w.s, node)
-        let end = view.end(w.s, node)
         for part in restored {
             w.restored.push((part, start, end))
         }
