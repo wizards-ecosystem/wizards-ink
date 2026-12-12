@@ -244,7 +244,9 @@ plugins, `supervise` and graph domains.
 - **WIR-M images run inside the toolchain.** A launch is derived from the verified image's own code:
   the effects of the host operations and the native bindings it can reach from its entry
   ([ADR-0237](docs/decisions/0237-a-launch-is-derived-from-the-verified-image-it-runs.md)); no command
-  outside the corpus and the bootstrap harness yet runs an image read from a file.
+  outside the corpus and the bootstrap harness yet runs an image read from a file. An image's code can
+  construct a capability value with any bounds, so a scoped grant confines only the toolchain's own output:
+  an image from another producer is confined by effect, not by scope.
 - **The compiler written in Wizzy is partial.** Its offline loader reads path dependencies and
   cached registry trees, verifies signed releases and selects dependencies for an explicit
   target. It checks trust records for tool-free build steps, including native library digests.

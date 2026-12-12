@@ -56,7 +56,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         let (modules, checked) = clean(source);
         let denied = Allowance::parse(&[], true).unwrap();
         assert_eq!(
-            Launch::authorize(&checked, &modules, &denied),
+            Launch::authorize(&checked, &modules, &denied).unwrap(),
             Err(LaunchRefusal {
                 withheld: Withheld {
                     effects: vec!["io".to_string()],
@@ -71,7 +71,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
             vec!["io".to_string(), "io".to_string()],
         ] {
             let allowance = Allowance::parse(&flags, false).unwrap();
-            let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
+            let launch = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap();
             assert_eq!(launch.root().effects(), ["io"]);
             for vm in [false, true] {
                 let result = execute(&checked, &modules, &launch, vm);
@@ -111,7 +111,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         let launch = |flags: &[&str], deny_all| {
             let flags: Vec<String> = flags.iter().map(ToString::to_string).collect();
             let allowance = Allowance::parse(&flags, deny_all).unwrap();
-            Launch::authorize(&checked, &modules, &allowance)
+            Launch::authorize(&checked, &modules, &allowance).unwrap()
         };
         assert_eq!(
             launch(&[], true).unwrap_err().withheld,
@@ -181,34 +181,89 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
     assert_eq!(original.effects, ["io"]);
     assert_eq!(original.native.len(), 1);
     let (module, item) = (program.bindings[0].module.0, program.bindings[0].item);
-    let edits: [fn(&mut wizir::code::Program); 4] = [
-        |program| program.entry_effects.clear(),
-        |program| {
-            for site in &mut program.bindings {
-                std::sync::Arc::make_mut(&mut site.binding).class = EvidenceClass::TrustedNative;
-            }
-        },
-        |program| program.bindings.clear(),
-        |program| program.components.clear(),
+    let toucher = |class| NativeReach {
+        binding: "main.toucher".to_string(),
+        class,
+    };
+    assert_eq!(original.native, [toucher(EvidenceClass::OpaqueNative)]);
+    type Edit = fn(&mut wizir::code::Program);
+    let edits: [(&str, Edit, Option<Vec<NativeReach>>); 4] = [
+        (
+            "entry effects cleared",
+            |program| program.entry_effects.clear(),
+            Some(vec![toucher(EvidenceClass::OpaqueNative)]),
+        ),
+        (
+            "binding relabelled trusted",
+            |program| {
+                std::sync::Arc::make_mut(&mut program.bindings[0].binding).class =
+                    EvidenceClass::TrustedNative;
+            },
+            Some(vec![toucher(EvidenceClass::TrustedNative)]),
+        ),
+        (
+            "binding table cleared",
+            |program| program.bindings.clear(),
+            Some(vec![NativeReach {
+                binding: format!("main.<item {item}>"),
+                class: EvidenceClass::OpaqueNative,
+            }]),
+        ),
+        (
+            "binding declared twice",
+            |program| {
+                let site = &program.bindings[0];
+                let twin = wizir::code::BindingSite {
+                    module: site.module,
+                    item: site.item,
+                    binding: std::sync::Arc::clone(&site.binding),
+                };
+                program.bindings.push(twin);
+            },
+            None,
+        ),
     ];
-    let mut accepted = 0;
-    for edit in edits {
+    for (name, edit, native) in edits {
         let mut edited = wizir::image::decode(&bytes).unwrap();
         edit(&mut edited);
-        let Ok(decoded) =
-            wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes))
-        else {
+        let decoded = wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes));
+        let Some(native) = native else {
+            assert!(decoded.is_err(), "{name}: the decoder accepts it");
             continue;
         };
-        accepted += 1;
+        let decoded = decoded.unwrap_or_else(|error| panic!("{name}: {error}"));
         let withheld = Launch::derive(&decoded, &deny_all).unwrap_err().withheld;
-        assert_eq!(withheld.effects, original.effects);
-        assert_eq!(withheld.native.len(), original.native.len());
+        assert_eq!(withheld.effects, original.effects, "{name}");
+        assert_eq!(withheld.native, native, "{name}");
         let unflagged = Launch::unflagged_for(&decoded);
-        assert!(unflagged.grants("io"));
-        assert!(unflagged.opens(module, item));
+        assert!(unflagged.grants("io"), "{name}");
+        assert!(unflagged.opens(module, item), "{name}");
     }
-    assert!(accepted > 0);
+}
+
+#[test]
+fn a_close_written_into_any_struct_is_required_by_the_launch() {
+    let (modules, checked) = clean(
+        "pub fn shout(_: Caps) uses io {\n    print(\"closed\")\n}\n\nfn main(caps: Caps) {}\n",
+    );
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let mut program = wizc::vm::compile(&checked, &units).unwrap();
+    let deny_all = Allowance::parse(&[], true).unwrap();
+    let shout = program
+        .world
+        .fns
+        .iter()
+        .position(|info| info.name == "shout")
+        .unwrap();
+    let body = program.fns[shout].0 as usize;
+    program.bodies[body].retires_argument = true;
+    let caps = program.world.caps.0 as usize;
+    program.world.structs[caps].close =
+        Some(wizir::ids::Close::Fn(wizir::ids::FnId(shout as u32)));
+    let edited = wizir::image::decode(&wizir::image::encode(&program).unwrap())
+        .expect("the verifier admits a close of the root's struct");
+    let refused = Launch::derive(&edited, &deny_all).unwrap_err();
+    assert_eq!(refused.withheld.effects, ["io"]);
 }
 
 #[test]
@@ -229,7 +284,7 @@ fn capabilities_cannot_cross_a_data_channel() {
     );
     let (modules, checked) = clean(PURE);
     let denied = Allowance::parse(&[], true).unwrap();
-    let launch = Launch::authorize(&checked, &modules, &denied).unwrap();
+    let launch = Launch::authorize(&checked, &modules, &denied).unwrap().unwrap();
     assert!(launch.root().effects().is_empty());
     assert_eq!(
         execute(&checked, &modules, &launch, true),
@@ -250,7 +305,7 @@ fn substituted_execution_units_are_refused_without_driver_effects() {
     let (modules, checked) = clean(DEPUTY);
     let (other_modules, _) = clean(RETAINED);
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let launch = Launch::unflagged(&checked, &units);
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     for vm in [false, true] {
         let refused = execute(&checked, &other_modules, &launch, vm);
         assert_ne!(refused.0, 0);
@@ -284,7 +339,7 @@ fn cleanup_runs_once_on_success_and_panic() {
         let (modules, checked) = clean(source);
         let denied = Allowance::parse(&[], true).unwrap();
         assert_eq!(
-            Launch::authorize(&checked, &modules, &denied),
+            Launch::authorize(&checked, &modules, &denied).unwrap(),
             Err(LaunchRefusal {
                 withheld: Withheld {
                     effects: vec!["io".to_string()],
@@ -295,7 +350,7 @@ fn cleanup_runs_once_on_success_and_panic() {
             })
         );
         let allowance = Allowance::parse(&["io".to_string()], false).unwrap();
-        let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
+        let launch = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap();
         let walked = execute(&checked, &modules, &launch, false);
         let compiled = execute(&checked, &modules, &launch, true);
         assert_eq!(walked, compiled);
@@ -316,7 +371,7 @@ fn vm_cancellation_shields_suspending_cleanup() {
         "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
     ));
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let launch = Launch::unflagged(&checked, &units);
+    let launch = Launch::unflagged(&checked, &units).unwrap();
     let result = execute(&checked, &modules, &launch, true);
     assert_ne!(result.0, 0);
     assert_eq!(result.1, "closed sibling\n");
@@ -343,7 +398,7 @@ struct Simulated {
 fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Simulated {
     let (modules, checked) = clean(source);
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let unflagged = Launch::unflagged(&checked, &units);
+    let unflagged = Launch::unflagged(&checked, &units).unwrap();
     let launch = launch.unwrap_or(&unflagged);
     let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
     let mut driver = world.driver(
@@ -454,7 +509,7 @@ fn a_scoped_grant_bounds_what_the_root_can_narrow() {
     let (modules, checked) = clean(SCOPED);
     let flags = ["fs.read:/sandbox/data".to_string(), "io".to_string()];
     let allowance = Allowance::parse(&flags, false).unwrap();
-    let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
+    let launch = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap();
     for vm in [false, true] {
         let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
         assert_eq!(run.failure, "");
@@ -649,7 +704,7 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
     ] {
         let (modules, checked) = clean(ambient);
         let allowance = Allowance::parse(&flags, false).unwrap();
-        let refused = Launch::authorize(&checked, &modules, &allowance).unwrap_err();
+        let refused = Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap_err();
         assert!(refused.withheld.effects.is_empty(), "{ambient}");
         assert_eq!(
             refused.withheld.ambient,
@@ -664,7 +719,7 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
         "fixtures/embedded/programs/capability_threats/ambient_none-04.wzi"
     ));
     let allowance = Allowance::parse(&flags, false).unwrap();
-    assert!(Launch::authorize(&checked, &modules, &allowance).is_ok());
+    assert!(Launch::authorize(&checked, &modules, &allowance).unwrap().is_ok());
 }
 
 #[test]

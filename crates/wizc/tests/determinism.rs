@@ -74,7 +74,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let outcome = wizc::vm::run_main_with_driver(
         &checked,
         &units,
-        &Launch::unflagged(&checked, &units),
+        &Launch::unflagged(&checked, &units).unwrap(),
         &mut seeded,
     );
     assert_eq!(outcome.code, 0);
@@ -86,7 +86,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let replayed = wizc::vm::run_main_with_driver(
         &checked,
         &units,
-        &Launch::unflagged(&checked, &units),
+        &Launch::unflagged(&checked, &units).unwrap(),
         &mut replay,
     );
     assert_eq!(replayed.code, 0);
@@ -102,7 +102,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let refused = wizc::vm::run_main_with_profile(
         &checked,
         &units,
-        &Launch::unflagged(&checked, &units),
+        &Launch::unflagged(&checked, &units).unwrap(),
         &mut elsewhere,
         shallower,
     );
@@ -121,7 +121,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let fifo_outcome = wizc::vm::run_main_with_driver(
         &checked,
         &units,
-        &Launch::unflagged(&checked, &units),
+        &Launch::unflagged(&checked, &units).unwrap(),
         &mut fifo,
     );
     assert_eq!(fifo_outcome.code, 0);

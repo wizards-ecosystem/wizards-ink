@@ -1,7 +1,7 @@
 //! What a program may do: manifests derived from the effect system, and the launches of the programs compiled from it.
 
-use std::collections::BTreeSet;
-use wizexec::authority::{Allowance, Launch, LaunchRefusal, RootGrant, audit, within};
+use wizexec::authority::{Allowance, Launch, LaunchRefusal, audit, within};
+use wizexec::interp::ExecutionError;
 
 use wizir::language;
 
@@ -52,22 +52,23 @@ pub struct ManifestDeclaration {
     pub callable: CallableFacts,
 }
 
-/// The launches of a program compiled from checked source, each derived from the compiled code ([ADR-0237]).
+/// The launches of a program compiled from checked source, each derived from the compiled code ([ADR-0237]);
+/// the outer error is the compilation's.
 pub trait CheckedLaunch: Sized {
     fn authorize(
         checked: &Checked,
         modules: &[ModuleData],
         allowance: &Allowance,
-    ) -> Result<Self, LaunchRefusal>;
+    ) -> Result<Result<Self, LaunchRefusal>, ExecutionError>;
 
     fn for_test(
         checked: &Checked,
         units: &[ModuleUnit<'_>],
         index: usize,
         allowance: &Allowance,
-    ) -> Self;
+    ) -> Result<Self, ExecutionError>;
 
-    fn unflagged(checked: &Checked, units: &[ModuleUnit<'_>]) -> Self;
+    fn unflagged(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Self, ExecutionError>;
 }
 
 impl CheckedLaunch for Launch {
@@ -75,12 +76,9 @@ impl CheckedLaunch for Launch {
         checked: &Checked,
         modules: &[ModuleData],
         allowance: &Allowance,
-    ) -> Result<Self, LaunchRefusal> {
+    ) -> Result<Result<Self, LaunchRefusal>, ExecutionError> {
         let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-        compiled(checked, &units).map_or_else(
-            || Ok(nothing()),
-            |program| Self::derive(&program, allowance),
-        )
+        crate::vm::compile(checked, &units).map(|program| Self::derive(&program, allowance))
     }
 
     fn for_test(
@@ -88,28 +86,14 @@ impl CheckedLaunch for Launch {
         units: &[ModuleUnit<'_>],
         index: usize,
         allowance: &Allowance,
-    ) -> Self {
-        compiled(checked, units).map_or_else(nothing, |program| {
-            Self::derive_test(&program, index, allowance)
-        })
+    ) -> Result<Self, ExecutionError> {
+        crate::vm::compile(checked, units)
+            .map(|program| Self::derive_test(&program, index, allowance))
     }
 
-    fn unflagged(checked: &Checked, units: &[ModuleUnit<'_>]) -> Self {
-        compiled(checked, units).map_or_else(nothing, |program| Self::unflagged_for(&program))
+    fn unflagged(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Self, ExecutionError> {
+        crate::vm::compile(checked, units).map(|program| Self::unflagged_for(&program))
     }
-}
-
-fn compiled(checked: &Checked, units: &[ModuleUnit<'_>]) -> Option<wizir::code::Program> {
-    crate::vm::compile(checked, units).ok()
-}
-
-/// A program that does not compile runs nothing, so its launch grants nothing.
-fn nothing() -> Launch {
-    Launch::new(
-        RootGrant::new(Vec::new(), Vec::new()),
-        Vec::new(),
-        BTreeSet::new(),
-    )
 }
 
 pub(super) fn leaves_inference_complete(code: &str) -> bool {

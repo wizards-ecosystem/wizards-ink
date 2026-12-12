@@ -160,10 +160,10 @@ fn run_with(modules: &[Module], libraries: Vec<LockedLibrary>, allow: Option<&[&
         let (modules, checked) = checked_modules(&modules);
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let launch = match &allow {
-            None => Launch::unflagged(&checked, &units),
+            None => Launch::unflagged(&checked, &units).unwrap(),
             Some(flags) => {
                 let allowance = Allowance::parse(flags, true).unwrap();
-                Launch::authorize(&checked, &modules, &allowance).unwrap()
+                Launch::authorize(&checked, &modules, &allowance).unwrap().unwrap()
             }
         }
         .with_components(sources);

@@ -248,7 +248,7 @@ struct ForeignSites<'program> {
 impl<'program> ForeignSites<'program> {
     fn new(launch: &Launch, program: &'program Program) -> Result<Self, RecordError> {
         let root = &launch.root;
-        let reached = wizir::reach::reach(program, wizir::reach::Entry::Main).unwrap_or_default();
+        let reached = wizir::reach::reach(program, wizir::reach::Entry::Main);
         if !root
             .effects
             .iter()

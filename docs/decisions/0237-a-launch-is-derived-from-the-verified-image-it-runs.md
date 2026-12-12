@@ -42,13 +42,18 @@ image and no source is read to authorize it, and every launch, stage 0's include
 
 1. **Reach.** From the entry body (`fn main()` or one `test` block), every body an operand of a reached
    body names is reached: a call's callee, each arm of a bound requirement call, a function or builtin
-   value, a closure's body, a constant's initializer, a default argument's body, and the `close` of every
-   resource struct a reached body constructs. A builtin instruction's row in
+   value, a closure's body (and the body its site maps to), a constant's initializer and a default
+   argument's body. The `close` of every struct in the image is reached, whether or not a reached body
+   constructs one, because the runtime makes values of structs no body constructs (the root `Caps`, a
+   delegated capability) and cleanup takes the close from the struct, not from the code that made the
+   value. Every instruction is classified by an exhaustive match, so one added to the table cannot be
+   skipped, and a reference outside the program's tables stops the derivation. A builtin instruction's row in
    [language.toml](../../crates/wizir/src/language.toml) gives the effects it carries and whether it reaches
    the host without a capability (an ambient use). A native call names its binding by the constant its
    generated wrapper passes; a forward constant analysis over the body's blocks reads it, and a call
    whose binding is not a constant is charged with every binding its module declares. This is
-   `wizir::reach`, which reads a verified `Program` only.
+   `wizir::reach`, which reads a verified `Program` only. An image that declares two bindings at one
+   module and item is refused by the reader, so a granted name loads exactly one library.
 2. **The launch.** The root holds every reached effect; an open launch opens every reached binding and a
    restricted one only those a `native:` grant names. A restricted launch is refused for a reached effect
    no grant covers, an ambient use only a scoped grant covers, a reached binding no grant names, and a
@@ -101,6 +106,13 @@ can do, and in each case the derived answer is the sound one:
   for authority as well as for the checker.
 - Authority: the root, its bounds, the announced and opened bindings are derived; ADR-0223 item 1's load
   rule applies to the derived set; the runtime still refuses a call into a binding it did not open.
+  The launch is confined by effect, not by scope, for an image from an untrusted producer: the verifier
+  checks only the field count of a struct construction, and a capability operation reads its grants and
+  bounds from the value's own fields, so code can construct a `Caps` value with any bounds. Every effect
+  is still required by the reach, but a scoped grant (`fs.read:/tmp/x`, `net.connect:host`,
+  `process:exe`) does not confine a hand-written image. This predates the derivation (source matching
+  never compared code either). Until capability values are host-minted values the instruction set cannot
+  construct, the host accepts only its own toolchain's output for a scoped launch.
 - Concurrency: none; a spawned or supervised body is a closure the reach follows.
 - Tooling: `wzi capabilities`, `wzi effects` and `--audit`'s manifest still report the source summary,
   which states promises; the launch states what the code can do.

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::builtin::Builtin;
 use crate::code::{Body, BodyId, Callee, Mode, Op, Program, Reg, Root};
-use crate::ids::{BuiltinId, Close, FnId, StructId};
+use crate::ids::{BuiltinId, Close, FnId};
 use crate::verify::{block_starts, successors};
 
 /// Where a launch starts: `fn main()` or one `test` block, by its place among the program's tests.
@@ -26,11 +26,16 @@ pub struct Reach {
     pub bindings: BTreeSet<(u32, u32)>,
 }
 
-/// The reach of `entry`, or `None` when the program has no such entry.
-pub fn reach(program: &Program, entry: Entry) -> Option<Reach> {
+/// The reach of `entry` in a verified program: nothing when it has no `main`. Every struct's `close` is reached, since
+/// the runtime makes values of structs no body constructs (the root `Caps`, a delegated capability). A reference
+/// outside the program's tables is no verified program, and panics rather than being skipped.
+pub fn reach(program: &Program, entry: Entry) -> Reach {
     let start = match entry {
-        Entry::Main => program.fn_body(program.main_fn()?)?,
-        Entry::Test(index) => *program.tests.get(index)?,
+        Entry::Main => match program.main_fn() {
+            Some(main) => fn_body(program, main),
+            None => return Reach::default(),
+        },
+        Entry::Test(index) => program.tests[index],
     };
     let mut walk = Walk {
         program,
@@ -39,15 +44,21 @@ pub fn reach(program: &Program, entry: Entry) -> Option<Reach> {
         pending: Vec::new(),
     };
     for info in &program.world.structs {
-        if let Some(Close::Builtin(id)) = info.close {
-            walk.builtin(id);
+        match info.close {
+            Some(Close::Fn(close)) => walk.function(close),
+            Some(Close::Builtin(close)) => walk.builtin(close),
+            None => {}
         }
     }
     walk.body(start);
     while let Some(body) = walk.pending.pop() {
         walk.visit(body);
     }
-    Some(walk.reach)
+    walk.reach
+}
+
+fn fn_body(program: &Program, id: FnId) -> BodyId {
+    program.fns[id.0 as usize]
 }
 
 struct Walk<'program> {
@@ -59,25 +70,19 @@ struct Walk<'program> {
 
 impl Walk<'_> {
     fn body(&mut self, id: BodyId) {
-        if let Some(seen) = self.seen.get_mut(id.0 as usize)
-            && !*seen
-        {
+        let seen = &mut self.seen[id.0 as usize];
+        if !*seen {
             *seen = true;
             self.pending.push(id);
         }
     }
 
     fn function(&mut self, id: FnId) {
-        if let Some(body) = self.program.fn_body(id) {
-            self.body(body);
-        }
+        self.body(fn_body(self.program, id));
     }
 
     fn builtin(&mut self, id: BuiltinId) {
-        let Some(declaration) = self.program.world.builtins.get(id.0 as usize) else {
-            return;
-        };
-        let row = declaration.row;
+        let row = self.program.world.builtins[id.0 as usize].row;
         let capability = matches!(row.kind, Builtin::Cap(op) if !op.is_ambient());
         for &effect in &row.effects {
             self.reach.effects.insert(effect);
@@ -87,51 +92,26 @@ impl Walk<'_> {
         }
     }
 
-    /// A value of a resource struct is abandoned to its `close`, so making one reaches it.
-    fn construct(&mut self, id: StructId) {
-        match self
-            .program
-            .world
-            .structs
-            .get(id.0 as usize)
-            .and_then(|info| info.close)
-        {
-            Some(Close::Fn(close)) => self.function(close),
-            Some(Close::Builtin(close)) => self.builtin(close),
-            None => {}
-        }
-    }
-
     fn callee(&mut self, callee: Callee) {
         let program = self.program;
         match callee {
-            Callee::Fn(_) | Callee::Dictionary(_) => {
-                if let Some(id) = program.function(callee) {
-                    self.function(id);
-                }
+            Callee::Fn(id) => self.function(id),
+            Callee::Dictionary(index) => {
+                self.function(program.dictionary_calls[index as usize].function);
             }
             Callee::Bound(_, index) => {
-                let arms = program
-                    .bound_calls
-                    .get(index as usize)
-                    .map_or(&[][..], |call| call.arms.as_slice());
-                for &arm in arms {
-                    if let Some(call) = program.dictionary_calls.get(arm as usize) {
-                        self.function(call.function);
-                    }
+                for &arm in &program.bound_calls[index as usize].arms {
+                    self.function(program.dictionary_calls[arm as usize].function);
                 }
             }
             Callee::Builtin(id) => self.builtin(id),
-            Callee::Struct(id) => self.construct(id),
-            Callee::Variant(..) | Callee::Value(_) => {}
+            Callee::Struct(_) | Callee::Variant(..) | Callee::Value(_) => {}
         }
     }
 
     fn visit(&mut self, id: BodyId) {
         let program = self.program;
-        let Some(body) = program.bodies.get(id.0 as usize) else {
-            return;
-        };
+        let body = &program.bodies[id.0 as usize];
         let mut native = false;
         for &op in &body.code {
             // Exhaustive, so an instruction added to the table is classified here before any image can use it.
@@ -145,18 +125,10 @@ impl Walk<'_> {
                     native |= native_call(program, builtin);
                     self.builtin(builtin);
                 }
-                Op::StructCtorRef(_, id) => self.construct(id),
-                Op::ConstRef(_, constant) => {
-                    if let Some(&body) = program.consts.get(constant.0 as usize) {
-                        self.body(body);
-                    }
-                }
+                Op::ConstRef(_, constant) => self.body(program.consts[constant.0 as usize]),
                 Op::Closure(_, closure, _) => {
                     self.body(closure);
-                    if let Some(&(module, site, instance)) = program
-                        .bodies
-                        .get(closure.0 as usize)
-                        .and_then(|body| body.site.as_ref())
+                    if let Some((module, site, instance)) = program.bodies[closure.0 as usize].site
                         && let Some(&target) =
                             program.closure_bodies.get(&(module.0, site, instance))
                     {
@@ -172,6 +144,7 @@ impl Walk<'_> {
                 | Op::Unit(..)
                 | Op::Assign(..)
                 | Op::Release(..)
+                | Op::StructCtorRef(..)
                 | Op::VariantRef(..)
                 | Op::Load(..)
                 | Op::Store(..)
@@ -242,11 +215,7 @@ impl Walk<'_> {
 }
 
 fn native_call(program: &Program, id: BuiltinId) -> bool {
-    program
-        .world
-        .builtins
-        .get(id.0 as usize)
-        .is_some_and(|declaration| declaration.row.kind == Builtin::NativeCall)
+    program.world.builtins[id.0 as usize].row.kind == Builtin::NativeCall
 }
 
 /// A native call's operand tuple begins with its binding's item, a constant in every wrapper; a call whose item is no
@@ -342,10 +311,7 @@ fn step(program: &Program, op: Op, facts: &mut Facts) {
     let made = match op {
         Op::Int(_, value) => Some(Fact::Int(value)),
         Op::Assign(_, source) | Op::Load(_, source)
-            if program
-                .paths
-                .get(source.place.path as usize)
-                .is_some_and(Vec::is_empty)
+            if program.paths[source.place.path as usize].is_empty()
                 && matches!(source.mode, Mode::Copy | Mode::Move) =>
         {
             match source.place.root {

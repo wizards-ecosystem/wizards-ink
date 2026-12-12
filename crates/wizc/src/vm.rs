@@ -46,7 +46,8 @@ pub fn run_main(
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let mut stderr = Vec::new();
-    let launch = wizexec::authority::Launch::unflagged(checked, units);
+    let launch = wizexec::authority::Launch::unflagged(checked, units)
+        .map_err(|error| format!("error: {error}"))?;
     let mut driver = wizexec::runtime::ProductionDriver::new(args, seed, out, &mut stderr);
     let outcome = run_main_with_driver(checked, units, &launch, &mut driver);
     drop(driver);

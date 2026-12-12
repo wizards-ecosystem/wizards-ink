@@ -64,7 +64,7 @@ fn simulate(source: &str, seed: u64) -> Vec<Simulated> {
     std::thread::spawn(move || {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
-        let launch = Launch::unflagged(&checked, &units);
+        let launch = Launch::unflagged(&checked, &units).unwrap();
         let mut runs = Vec::new();
         if !source.contains("spawn ") {
             let mut tree = SimulationDriver::new(seed);
@@ -119,7 +119,7 @@ fn production(source: &str, tree_walk: bool) -> Vec<String> {
     std::thread::spawn(move || {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
-        let launch = Launch::unflagged(&checked, &units);
+        let launch = Launch::unflagged(&checked, &units).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut out, &mut err);
         let outcome = if tree_walk {
@@ -200,7 +200,7 @@ fn a_fault_report_leaves_secret_text_out() {
         let outcome = vm::run_main_with_driver(
             &checked,
             &units,
-            &Launch::unflagged(&checked, &units),
+            &Launch::unflagged(&checked, &units).unwrap(),
             &mut driver,
         );
         finished("VM", &driver, outcome)

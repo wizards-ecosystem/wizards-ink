@@ -41,10 +41,10 @@ fn checked(source: &str) -> (Vec<ModuleData>, Checked) {
 fn launch(checked: &Checked, modules: &[ModuleData], flags: &[String]) -> Launch {
     if flags.is_empty() {
         let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-        return Launch::unflagged(checked, &units);
+        return Launch::unflagged(checked, &units).unwrap();
     }
     let allowance = Allowance::parse(flags, false).unwrap();
-    Launch::authorize(checked, modules, &allowance).unwrap()
+    Launch::authorize(checked, modules, &allowance).unwrap().unwrap()
 }
 
 #[derive(Clone, Default)]

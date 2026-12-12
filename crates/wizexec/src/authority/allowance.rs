@@ -188,7 +188,7 @@ impl Launch {
     /// The launch of `fn main()` under `allowance`, derived from the program's code, or what it was refused; a program with
     /// no `main` gets an empty root, and whether that is a usage error is the caller's call.
     pub fn derive(program: &Program, allowance: &Allowance) -> Result<Self, LaunchRefusal> {
-        let reach = reach(program, Entry::Main).unwrap_or_default();
+        let reach = reach(program, Entry::Main);
         let reached = reached_bindings(program, &reach);
         let withheld = allowance.withheld(&reach, &reached);
         if !withheld.is_empty() {
@@ -200,7 +200,7 @@ impl Launch {
     /// The launch of `test` block `index`: what it reaches, bounded by the flags, with only its granted bindings; a test may
     /// do anything, so nothing is refused before it runs.
     pub fn derive_test(program: &Program, index: usize, allowance: &Allowance) -> Self {
-        let reach = reach(program, Entry::Test(index)).unwrap_or_default();
+        let reach = reach(program, Entry::Test(index));
         let reached = reached_bindings(program, &reach);
         let launch = granted(&reach, &reached, allowance);
         #[cfg(not(target_family = "wasm"))]
@@ -218,7 +218,7 @@ impl Launch {
     ) -> Result<Vec<NativeReach>, LaunchRefusal> {
         let mut together = Reach::default();
         for &index in selected {
-            let reach = reach(program, Entry::Test(index)).unwrap_or_default();
+            let reach = reach(program, Entry::Test(index));
             together.effects.extend(reach.effects);
             together.ambient.extend(reach.ambient);
             together.bindings.extend(reach.bindings);
@@ -233,7 +233,7 @@ impl Launch {
 
     /// The launch a run with no narrowing flags performs.
     pub fn unflagged_for(program: &Program) -> Self {
-        let reach = reach(program, Entry::Main).unwrap_or_default();
+        let reach = reach(program, Entry::Main);
         let reached = reached_bindings(program, &reach);
         granted(&reach, &reached, &Allowance::default())
     }
