@@ -78,7 +78,9 @@ impl Written {
             | (Self::Task(element), Shape::Task(part))
             | (Self::Chan(element), Shape::Chan(part)) => vec![(element, *part)],
             (Self::Map(key, value), Shape::Map(k, v)) => vec![(key, *k), (value, *v)],
-            (Self::Tuple(written), Shape::Tuple(parts)) => written.iter().zip(parts.iter().copied()).collect(),
+            (Self::Tuple(written), Shape::Tuple(parts)) => {
+                written.iter().zip(parts.iter().copied()).collect()
+            }
             (Self::Struct(id, written), Shape::Struct(declared, parts)) if id == declared => {
                 written.iter().zip(parts.iter().copied()).collect()
             }
@@ -207,9 +209,11 @@ fn declared(row: &'static language::Type) -> Declared {
         Nominal::Enum(..) => split(body)
             .into_iter()
             .map(|variant| match variant.split_once('(') {
-                Some((_, payload)) => split(payload.strip_suffix(')').unwrap_or_else(|| {
-                    refuse("a variant's payload closes")
-                }))
+                Some((_, payload)) => split(
+                    payload
+                        .strip_suffix(')')
+                        .unwrap_or_else(|| refuse("a variant's payload closes")),
+                )
                 .into_iter()
                 .map(|ty| read(ty))
                 .collect(),
@@ -237,7 +241,11 @@ pub(crate) fn world(types: &mut Types) -> (Vec<RunStruct>, Vec<RunEnum>) {
                 structs.push(RunStruct {
                     name: name.to_string(),
                     generics,
-                    fields: declared.names.iter().map(|name| (*name).to_string()).collect(),
+                    fields: declared
+                        .names
+                        .iter()
+                        .map(|name| (*name).to_string())
+                        .collect(),
                     field_types,
                     close: None,
                 });
@@ -259,7 +267,9 @@ pub(crate) fn world(types: &mut Types) -> (Vec<RunStruct>, Vec<RunEnum>) {
 
 /// Each catalogue declaration's type parameters and field types (a struct's as its one variant), in
 /// the order of the image's struct and enum tables.
-pub(crate) fn templates(types: &mut Types) -> (Vec<(u32, Vec<TypeId>)>, Vec<(u32, Vec<Vec<TypeId>>)>) {
+pub(crate) fn templates(
+    types: &mut Types,
+) -> (Vec<(u32, Vec<TypeId>)>, Vec<(u32, Vec<Vec<TypeId>>)>) {
     let (mut structs, mut enums) = (Vec::new(), Vec::new());
     for (row, declared) in language::types().iter().zip(declarations()) {
         let params: Vec<TypeId> = (0..declared.generics)

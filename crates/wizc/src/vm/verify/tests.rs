@@ -1,6 +1,5 @@
 use wizir::verify::{InvalidBytecode, verify};
 
-
 use wizir::code::{
     Body, BodyId, Callee, CleanupDrop, CleanupPlan, Op, OwnershipClass, PlanKind, Program, Reg,
     Root, Type, TypeId, Types, Typing,

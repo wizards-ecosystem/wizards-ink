@@ -339,7 +339,10 @@ pub fn project(
             let payloads = &world.enums.get(id.0 as usize)?.payloads;
             let mut found: Option<TypeId> = None;
             let mut agree = true;
-            for template in payloads.iter().filter_map(|payload| payload.get(field as usize)) {
+            for template in payloads
+                .iter()
+                .filter_map(|payload| payload.get(field as usize))
+            {
                 let part = types.instantiate(*template, &args);
                 agree &= found.is_none_or(|known| known == part);
                 found = Some(part);
@@ -353,7 +356,9 @@ pub fn project(
         (Shape::List(element), Proj::Index(_)) => element,
         (Shape::Bytes, Proj::Index(_)) => types.intern(Shape::Fixed(IntKind::U8)),
         (Shape::Map(_, value), Proj::Key(_)) if place => value,
-        (Shape::Map(_, value), Proj::Key(_)) => types.intern(Shape::Enum(world.option, vec![value])),
+        (Shape::Map(_, value), Proj::Key(_)) => {
+            types.intern(Shape::Enum(world.option, vec![value]))
+        }
         (Shape::List(_) | Shape::Bytes, Proj::Slice(_)) => ty,
         _ => return None,
     })
@@ -427,7 +432,10 @@ pub fn builtin_signature(
 /// The catalogue's declarations, which a program's world begins with, their field types in `types`.
 pub fn catalogue_world(
     types: &mut Types,
-) -> (Vec<crate::run_world::RunStruct>, Vec<crate::run_world::RunEnum>) {
+) -> (
+    Vec<crate::run_world::RunStruct>,
+    Vec<crate::run_world::RunEnum>,
+) {
     catalogue::world(types)
 }
 
@@ -597,7 +605,9 @@ impl Walker<'_, '_> {
                     }
                 });
             }
-            ResultRule::Function(id) => self.function_value(context.fns.get(id.0 as usize).copied()),
+            ResultRule::Function(id) => {
+                self.function_value(context.fns.get(id.0 as usize).copied())
+            }
             ResultRule::Builtin(id) => {
                 let mut types = context.types.borrow_mut();
                 match builtin_signature(&mut types, world, id.0, &[]) {
@@ -650,7 +660,13 @@ impl Walker<'_, '_> {
             ResultRule::Element(tuple, path) => {
                 let any = context.types.borrow_mut().any();
                 let mut ty = Self::held(state, tuple).unwrap_or(any);
-                for &proj in context.tables.paths.get(path as usize).into_iter().flatten() {
+                for &proj in context
+                    .tables
+                    .paths
+                    .get(path as usize)
+                    .into_iter()
+                    .flatten()
+                {
                     let mut types = context.types.borrow_mut();
                     ty = project(&mut types, world, ty, proj, true).unwrap_or(any);
                 }
@@ -683,7 +699,10 @@ impl Walker<'_, '_> {
             ResultRule::Task(closure) => Shape::Task(self.returned(state, closure)),
             ResultRule::Supervised(closure) => {
                 let value = self.returned(state, closure);
-                let fault = context.types.borrow_mut().intern(Shape::Struct(FAULT, Vec::new()));
+                let fault = context
+                    .types
+                    .borrow_mut()
+                    .intern(Shape::Struct(FAULT, Vec::new()));
                 Shape::Enum(world.result, vec![value, fault])
             }
             ResultRule::Fields(source, declaration) => {
@@ -708,10 +727,14 @@ impl Walker<'_, '_> {
                 }))
             }
             ResultRule::Constant(id) => {
-                return Some(Type::Owned(self.body_result(context.consts.get(id.0 as usize).copied())));
+                return Some(Type::Owned(
+                    self.body_result(context.consts.get(id.0 as usize).copied()),
+                ));
             }
             ResultRule::Body(body) => return Some(Type::Owned(self.body_result(Some(body)))),
-            ResultRule::Call(callee) => return Some(Type::Owned(self.call_result(op, callee, state))),
+            ResultRule::Call(callee) => {
+                return Some(Type::Owned(self.call_result(op, callee, state)));
+            }
         };
         Some(Type::Owned(context.types.borrow_mut().intern(shape)))
     }
@@ -766,9 +789,8 @@ impl Walker<'_, '_> {
 
     /// What a closure register's body returns.
     fn returned(&self, state: &[Type], closure: Reg) -> TypeId {
-        let result = Self::held(state, closure).and_then(|id| {
-            instance(self.context.types.borrow().get(id)?)
-        });
+        let result = Self::held(state, closure)
+            .and_then(|id| instance(self.context.types.borrow().get(id)?));
         result.unwrap_or_else(|| self.context.types.borrow_mut().any())
     }
 
@@ -823,34 +845,36 @@ impl Walker<'_, '_> {
                 }
             })
             .collect();
-        let result = match callee {
-            Callee::Fn(id) => Some(self.body_result(context.fns.get(id.0 as usize).copied())),
-            Callee::Dictionary(index) => context
-                .tables
-                .dictionary_calls
-                .get(index as usize)
-                .map(|declaration| {
-                    self.body_result(context.fns.get(declaration.function.0 as usize).copied())
-                }),
-            Callee::Builtin(id) => {
-                let mut types = context.types.borrow_mut();
-                builtin_signature(&mut types, context.world, id.0, &arguments)
-                    .map(|(_, result)| result)
-            }
-            Callee::Struct(id) => arguments
-                .iter()
-                .copied()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|actual| instance(&self.constructor(id, Some(&actual)))),
-            Callee::Variant(id, variant) => arguments
-                .iter()
-                .copied()
-                .collect::<Option<Vec<_>>>()
-                .and_then(|actual| instance(&self.variant(id, variant, Some(&actual)))),
-            Callee::Value(reg) => Self::held(state, reg)
-                .and_then(|id| instance(context.types.borrow().get(id)?)),
-            Callee::Bound(..) => None,
-        };
+        let result =
+            match callee {
+                Callee::Fn(id) => Some(self.body_result(context.fns.get(id.0 as usize).copied())),
+                Callee::Dictionary(index) => context
+                    .tables
+                    .dictionary_calls
+                    .get(index as usize)
+                    .map(|declaration| {
+                        self.body_result(context.fns.get(declaration.function.0 as usize).copied())
+                    }),
+                Callee::Builtin(id) => {
+                    let mut types = context.types.borrow_mut();
+                    builtin_signature(&mut types, context.world, id.0, &arguments)
+                        .map(|(_, result)| result)
+                }
+                Callee::Struct(id) => arguments
+                    .iter()
+                    .copied()
+                    .collect::<Option<Vec<_>>>()
+                    .and_then(|actual| instance(&self.constructor(id, Some(&actual)))),
+                Callee::Variant(id, variant) => arguments
+                    .iter()
+                    .copied()
+                    .collect::<Option<Vec<_>>>()
+                    .and_then(|actual| instance(&self.variant(id, variant, Some(&actual)))),
+                Callee::Value(reg) => {
+                    Self::held(state, reg).and_then(|id| instance(context.types.borrow().get(id)?))
+                }
+                Callee::Bound(..) => None,
+            };
         result.unwrap_or_else(|| context.types.borrow_mut().any())
     }
 

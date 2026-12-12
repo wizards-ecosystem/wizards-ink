@@ -34,8 +34,15 @@ fn entries(program: &Program, context: &Context<'_>) -> Result<(), InvalidByteco
         let site = CodeLocation::in_body(id);
         site.require(
             closed(&types, body.result)
-                && body.captures.iter().all(|capture| closed(&types, capture.ty))
-                && body.narrowings.iter().flatten().all(|&ty| closed(&types, ty))
+                && body
+                    .captures
+                    .iter()
+                    .all(|capture| closed(&types, capture.ty))
+                && body
+                    .narrowings
+                    .iter()
+                    .flatten()
+                    .all(|&ty| closed(&types, ty))
                 && body
                     .entry
                     .iter()
@@ -246,10 +253,15 @@ fn operands(
     match op {
         Op::Load(_, source) => place_type(context, body, state, source.place, site).map(drop),
         // A copying path read takes a map key as a value: an option of what the key holds.
-        Op::ReadPath(_, source) => {
-            projected(context, body, state, source.place, source.mode != Mode::Copy, site)
-                .map(drop)
-        }
+        Op::ReadPath(_, source) => projected(
+            context,
+            body,
+            state,
+            source.place,
+            source.mode != Mode::Copy,
+            site,
+        )
+        .map(drop),
         Op::WritePath(place, _) => place_type(context, body, state, place, site).map(drop),
         Op::CheckPlace(root, path) => {
             place_type(context, body, state, Place { root, path }, site).map(drop)
@@ -294,9 +306,7 @@ fn operands(
         Op::Return(src) => {
             let types = context.types.borrow();
             site.require(
-                held(src)
-                    .id()
-                    .is_some_and(|ty| types.le(ty, body.result)),
+                held(src).id().is_some_and(|ty| types.le(ty, body.result)),
                 "a return delivers its body's result type",
             )?;
             for (slot, param) in body.params.iter().enumerate() {
@@ -444,7 +454,10 @@ fn call(
         }
         Callee::Builtin(id) => {
             let signature = builtin_signature(&mut types, context.world, id.0, &arguments);
-            Some(site.present(signature, "a call names an existing builtin")?.0)
+            Some(
+                site.present(signature, "a call names an existing builtin")?
+                    .0,
+            )
         }
         Callee::Struct(id) => {
             let info = site.present(
@@ -452,23 +465,32 @@ fn call(
                 "a constructor names an existing struct",
             )?;
             let actual: Vec<TypeId> = arguments.iter().flatten().copied().collect();
-            Some(crate::types::constructed(&mut types, info.generics, &info.field_types, Some(&actual)).1)
+            Some(
+                crate::types::constructed(
+                    &mut types,
+                    info.generics,
+                    &info.field_types,
+                    Some(&actual),
+                )
+                .1,
+            )
         }
         Callee::Variant(id, variant) => {
-            let payload = site.present(
-                context
-                    .world
-                    .enums
-                    .get(id.0 as usize)
-                    .and_then(|info| Some((info.generics, info.payloads.get(variant as usize)?))),
-                "a constructor names an existing variant",
-            )?;
+            let payload =
+                site.present(
+                    context.world.enums.get(id.0 as usize).and_then(|info| {
+                        Some((info.generics, info.payloads.get(variant as usize)?))
+                    }),
+                    "a constructor names an existing variant",
+                )?;
             let actual: Vec<TypeId> = arguments.iter().flatten().copied().collect();
             Some(crate::types::constructed(&mut types, payload.0, payload.1, Some(&actual)).1)
         }
         Callee::Value(reg) => {
             let callable = held(reg).id().and_then(|id| match types.get(id) {
-                Some(Shape::Closure(params, _) | Shape::Callable(params, _)) => Some(params.clone()),
+                Some(Shape::Closure(params, _) | Shape::Callable(params, _)) => {
+                    Some(params.clone())
+                }
                 _ => None,
             });
             Some(site.present(callable, "a value call's callee is a function value")?)
@@ -480,10 +502,9 @@ fn call(
     if let Some(params) = params {
         site.require(
             (params.len() == count as usize || (!exact && params.len() < count as usize))
-                && arguments
-                    .iter()
-                    .zip(&params)
-                    .all(|(argument, &param)| argument.is_none_or(|argument| types.le(argument, param))),
+                && arguments.iter().zip(&params).all(|(argument, &param)| {
+                    argument.is_none_or(|argument| types.le(argument, param))
+                }),
             "a call's argument has its parameter's type",
         )?;
     }

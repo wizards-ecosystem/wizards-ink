@@ -1,6 +1,6 @@
 use crate::code::{
-    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass, TypeId,
-    Writeback,
+    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass,
+    TypeId, Writeback,
 };
 use crate::span::Span;
 

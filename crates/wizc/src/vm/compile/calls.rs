@@ -4,8 +4,7 @@ use crate::check::world::{CleanupHold, Evidence};
 use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use wizir::code::{
     BoundCallDecl, Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op,
-    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType,
-    Writeback,
+    Operand, OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
 };
 use wizir::ids::{ExprId, Site};
 use wizir::ids::{FnId, ModuleId};

@@ -135,7 +135,9 @@ impl Shape {
             | Self::Task(element)
             | Self::Chan(element) => (Some(*element), &[], None),
             Self::Map(key, value) => (Some(*key), &[], Some(*value)),
-            Self::Tuple(parts) | Self::Struct(_, parts) | Self::Enum(_, parts) => (None, parts, None),
+            Self::Tuple(parts) | Self::Struct(_, parts) | Self::Enum(_, parts) => {
+                (None, parts, None)
+            }
             Self::Closure(params, result) | Self::Callable(params, result) => {
                 (None, params, Some(*result))
             }
@@ -218,7 +220,11 @@ impl Types {
         let id = TypeId(self.shapes.len() as u32);
         let params = match shape {
             Shape::Param(index) => index.saturating_add(1),
-            _ => shape.components().map(|part| self.params(part)).max().unwrap_or(0),
+            _ => shape
+                .components()
+                .map(|part| self.params(part))
+                .max()
+                .unwrap_or(0),
         };
         self.params.push(params);
         self.index.insert(shape.clone(), id);
@@ -245,7 +251,9 @@ impl Types {
 
     /// Whether a declaration's type parameter occurs in it, so no register can hold it.
     pub fn is_open(&self, id: TypeId) -> bool {
-        self.params.get(id.0 as usize).is_none_or(|&params| params > 0)
+        self.params
+            .get(id.0 as usize)
+            .is_none_or(|&params| params > 0)
     }
 
     /// One past the highest type parameter it names, or zero.
@@ -279,7 +287,9 @@ impl Types {
 
     /// Each pair of entries is compared once, so a table that shares its parts cannot make it costly.
     fn le_within(&self, ty: TypeId, other: TypeId, proven: &mut HashSet<(TypeId, TypeId)>) -> bool {
-        if ty == other || matches!(self.get(other), Some(Shape::Any)) || proven.contains(&(ty, other))
+        if ty == other
+            || matches!(self.get(other), Some(Shape::Any))
+            || proven.contains(&(ty, other))
         {
             return true;
         }
@@ -287,7 +297,8 @@ impl Types {
             return false;
         }
         let (shape, wider) = (self.shape(ty), self.shape(other));
-        let (narrow, wide): (Vec<_>, Vec<_>) = (shape.components().collect(), wider.components().collect());
+        let (narrow, wide): (Vec<_>, Vec<_>) =
+            (shape.components().collect(), wider.components().collect());
         let within = narrow.len() == wide.len()
             && narrow
                 .iter()

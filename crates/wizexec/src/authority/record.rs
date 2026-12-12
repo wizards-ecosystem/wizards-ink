@@ -619,7 +619,12 @@ mod tests {
         let (structs, enums) = wizir::types::catalogue_world(&mut program.types);
         program.enum_variant_arities = enums
             .iter()
-            .map(|info| info.payloads.iter().map(|payload| payload.len() as u32).collect())
+            .map(|info| {
+                info.payloads
+                    .iter()
+                    .map(|payload| payload.len() as u32)
+                    .collect()
+            })
             .collect();
         program.world.structs = structs;
         program.world.enums = enums;

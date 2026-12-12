@@ -364,7 +364,10 @@ impl Compiler<'_> {
             this.note_ownership(window, OwnershipClass::Counted);
             this.declare_value(index, module, &Ty::Int);
             let pc = this.emit_field(window, collection, OperandMode::Copy, 0, at);
-            let range = this.program.types.intern(Shape::Struct(this.checked.world.range, Vec::new()));
+            let range = this
+                .program
+                .types
+                .intern(Shape::Struct(this.checked.world.range, Vec::new()));
             this.narrow(pc, range);
             this.read_range(window, [limit, end, inclusive], at);
             this.enter_descent(for_loop, end, inclusive);

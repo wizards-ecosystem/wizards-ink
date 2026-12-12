@@ -12,8 +12,8 @@ mod verify {
 }
 
 pub use checked_image::{CheckedImageError, decode_for};
-pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::intern_type;
+pub use compile::{compile, compile_mono, compile_unpropagated};
 pub(crate) use compile::{compile_every, compile_session};
 pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_launched, run_tests_observed_launched,

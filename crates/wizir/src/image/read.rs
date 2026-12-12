@@ -129,7 +129,12 @@ pub(super) fn image(bytes: &[u8], catalogue: &Catalogue) -> Read<Program> {
     let enum_variant_arities = world
         .enums
         .iter()
-        .map(|info| info.payloads.iter().map(|payload| payload.len() as u32).collect())
+        .map(|info| {
+            info.payloads
+                .iter()
+                .map(|payload| payload.len() as u32)
+                .collect()
+        })
         .collect();
     let bodies = reader.seq(1, Reader::body)?;
     let (fns, run_fns) = reader
@@ -637,7 +642,9 @@ impl Reader<'_> {
             let name = reader.str()?;
             let generics = reader.u32()?;
             let (variants, payloads) = reader
-                .seq(8, |reader| Ok((reader.str()?, reader.seq(4, Reader::type_id)?)))?
+                .seq(8, |reader| {
+                    Ok((reader.str()?, reader.seq(4, Reader::type_id)?))
+                })?
                 .into_iter()
                 .unzip();
             let labels = reader.seq(4, |reader| reader.seq(4, Reader::str))?;
@@ -662,12 +669,13 @@ impl Reader<'_> {
         if !leads {
             return self.fail("the type tables begin with this toolchain's built-in types");
         }
-        let (struct_templates, enum_templates) =
-            crate::types::catalogue_templates(&mut self.types);
+        let (struct_templates, enum_templates) = crate::types::catalogue_templates(&mut self.types);
         let declared = structs
             .iter()
             .zip(&struct_templates)
-            .all(|(info, (generics, fields))| info.generics == *generics && info.field_types == *fields)
+            .all(|(info, (generics, fields))| {
+                info.generics == *generics && info.field_types == *fields
+            })
             && enums
                 .iter()
                 .zip(&enum_templates)
