@@ -7,6 +7,8 @@ pub let header_limit = 8192
 
 pub let header_block_limit = 65536
 
+let line_feed: Uint8 = 0x0a
+
 pub struct Line {
     bytes: Bytes
     ending: Ending
@@ -26,9 +28,9 @@ pub enum Read {
 
 pub fn line(limit: Int, drain: Bool) -> Read uses io {
     let most = limit + 2
-    let bytes = io.read_until(0x0a, most) ?? return End
+    let bytes = io.read_until(line_feed, most) ?? return End
     let length = bytes.len()
-    if bytes[length - 1] != 0x0a {
+    if bytes[length - 1] != line_feed {
         if length > limit {
             if length == most && drain {
                 skip_line(most)
@@ -43,12 +45,12 @@ pub fn line(limit: Int, drain: Bool) -> Read uses io {
         return TooLong
     }
     let ending = if crlf { Ending.Crlf } else { Ending.Lf }
-    LineRead(Line(bytes[0..kept], ending))
+    LineRead(Line(bytes: bytes[0..kept], ending))
 }
 
 fn skip_line(most: Int) uses io {
-    while let Some(piece) = io.read_until(0x0a, most) {
-        if piece.len() < most || piece[piece.len() - 1] == 0x0a {
+    while let Some(piece) = io.read_until(line_feed, most) {
+        if piece.len() < most || piece[piece.len() - 1] == line_feed {
             return
         }
     }
