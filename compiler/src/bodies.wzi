@@ -6628,8 +6628,10 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
                 return scalar(&c, shown)
             }
             if let Some(bounds) = world.container(c.world.built_in_types, written.text) {
+                let table = traits.table(c.known.traits, world.Trait.Transfer, c.module)
                 for at in 0..args.len() {
-                    if bounds.get(at) == Some(Some(world.Trait.Transfer)) {
+                    if bounds.get(at) == Some(Some(world.Trait.Transfer))
+                        && !traits.holds(c.world, table, args[at], c.bounds) {
                         c
                             .requirements
                             .push(
@@ -6641,6 +6643,7 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
                                     written: true,
                                 ),
                             )
+                        args[at] = c.world.types.failed()
                     }
                 }
                 return c.world.types.container(written.text, args)
