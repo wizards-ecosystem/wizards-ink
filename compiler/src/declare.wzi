@@ -1687,7 +1687,7 @@ fn resolve_effect_paths(
     found.sorted()
 }
 
-fn resolve_effect(found: World, module: Int, segments: List<String>) -> Int? {
+pub fn resolve_effect(found: World, module: Int, segments: List<String>) -> Int? {
     let text = segments.join(".")
     if let Some(local) = world.effect_named(found, text, module) {
         return Some(local)

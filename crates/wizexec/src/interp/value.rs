@@ -13,7 +13,7 @@ pub use super::heap::{Block, Heap};
 pub use super::key::MapKey;
 pub use crate::execution::TaskKey;
 pub use bytes::WzBytes;
-pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan};
+pub use cleanup::{argument_plan, cleanup_plan, cleanup_values, owned_plan, retired_leaves};
 pub use collections::SliceRequest;
 pub use collections::{WzMap, WzSet};
 pub use collections::{

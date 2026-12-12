@@ -178,6 +178,47 @@ def run(directory, bootstrap, compiler):
     assert "fn make" in [definition["what"] for definition in before["result"]["related"]]
     assert before["result"]["revision"] == 0 and after["result"]["revision"] == 1
 
+    authority = work / "authority.wzi"
+    authority.write_text(
+        "fn invoke(work: fn() -> Int) -> Int { work() }\n\n"
+        "fn answer() -> Int { 42 }\n\n"
+        "fn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\n"
+        "fn with_default() -> Int { defaulted() }\n\n"
+        'pub fn emit() uses io { print("hello") }\n\n'
+        "fn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\n"
+        'test "effect" { print("test") }\n',
+        encoding="utf-8",
+    )
+    authority_requests = [
+        request("open", {"file": str(authority)}, "open-authority"),
+        request("effects", identity="effect-rows"),
+        request("capabilities", {"file": str(authority)}, "authority"),
+    ]
+    authority_replies = {
+        reply["id"]: reply["result"]
+        for reply in map(json.loads, launched("serve", stdin=b"\n".join(map(encoded, authority_requests)) + b"\n").splitlines()[1:])
+    }
+    effects = {row["function"]: row for row in authority_replies["effect-rows"]}
+    assert effects["answer"]["fip"] and effects["defaulted"]["fip"]
+    assert not effects["with_default"]["fip"] and not effects["invoke"]["fip"]
+    assert effects["invoke"]["forwards"] == ["work"]
+    assert effects["emit"]["inferred"] == ["io"] and effects["emit"]["behavior"] == ["state"]
+    assert effects["emit"]["origins"] == [{"module": "std", "effect": "io", "provenance": "ambient"}]
+    manifest = authority_replies["authority"]
+    assert manifest["unsound"] is None and not manifest["full_authority"]
+    assert manifest["program"]["inferred"][0]["reached_by"] == ["authority.emit"]
+    assert manifest["tests"]["inferred"][0]["reached_by"] == ['test "effect"']
+    if bootstrap is not None:
+        for command_name, key in [("effects", "effect-rows"), ("capabilities", "authority")]:
+            result = subprocess.run(
+                [bootstrap, command_name, authority, "--json"],
+                stdout=subprocess.PIPE, check=True, timeout=30,
+            )
+            seed = json.loads(result.stdout)
+            if command_name == "effects":
+                seed = seed["effects"]
+            assert authority_replies[key] == seed
+
     html = launched("doc", terms).decode()
     assert "The &lt;strong&gt;answer&lt;/strong&gt;." in html
     assert "secret" not in html
@@ -295,6 +336,8 @@ def run(directory, bootstrap, compiler):
             assert re.fullmatch(r"ws_[0-9a-f]{32}", handle)
             arguments = {"workspace": handle, **position}
             assert call("typeAt", arguments)["structuredContent"] == shared_answer
+            report = call("capabilities", {"workspace": handle, "file": "src/main.wzi"})["structuredContent"]
+            assert report["program"]["inferred"] == [] and report["unsound"] is None
             assert call("closeWorkspace", {"workspace": handle})["structuredContent"] == {"closed": True}
             assert call("typeAt", arguments)["isError"]
         finally:

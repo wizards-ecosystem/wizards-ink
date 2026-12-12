@@ -1148,6 +1148,13 @@ a `main`, it must agree with stage 0, the native tier and the recorded answer.
 `WIZZY_CASES` restricts the corpus by label. Even a full run here leaves projects,
 non-run cases and alternate schedules to other checks.
 
+The executable comparison builds each selected run program twice from source and
+compares the linked bytes before it starts a process. Each link has its own fresh
+directory. The runner copies the executable alone into another empty directory and
+compares its output, failures and exit status with the FIFO VM. An object refusal
+fails this check. Cases that need a simulated host are reported separately and
+supply no standalone execution evidence.
+
 #### Replaying from verified archives
 
 `scripts/seed.py` prepares an isolated source, vendor directory and Rust installation,

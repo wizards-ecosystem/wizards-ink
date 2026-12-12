@@ -18,6 +18,8 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
+use wizir::run_world::RunWorld;
+
 use crate::runtime::observations::Crossing;
 
 use super::value::Value;
@@ -357,6 +359,22 @@ pub struct RunningMachine(PhantomData<Rc<()>>);
 pub struct DomainLayout {
     pub arena: u32,
     pub values: usize,
+}
+
+impl DomainLayout {
+    pub fn for_world(world: &RunWorld) -> Option<Self> {
+        let arena = world.domains?.arena;
+        let values = world
+            .structs
+            .get(arena.0 as usize)?
+            .fields
+            .iter()
+            .position(|field| field == "values")?;
+        Some(Self {
+            arena: arena.0,
+            values,
+        })
+    }
 }
 
 impl RunningMachine {

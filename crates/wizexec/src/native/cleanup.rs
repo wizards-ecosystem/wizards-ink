@@ -8,7 +8,7 @@ use crate::execution::{CallOwnership, FailureSite, TaskKey};
 use crate::interp::builtins::Host;
 use crate::interp::value::{
     Capture, Heap, MapKey, PlaceError, PlaceStep, SliceRequest, Value, WzMap, argument_plan,
-    cleanup_plan, cleanup_values, owned_plan,
+    cleanup_plan, cleanup_values, owned_plan, retired_leaves,
 };
 use crate::interp::{Panic, StackEntry};
 
@@ -78,6 +78,7 @@ enum AfterCleanup {
         delivery: Option<Value>,
         advance: bool,
     },
+    Return(Option<Value>),
     Unwind(Unwind),
 }
 
@@ -143,8 +144,8 @@ impl NativeExecution {
             .is_some_and(|active| active.scopes.iter().any(|boundary| boundary.key == scope))
     }
 
-    pub(super) fn retire_values(&mut self, values: Vec<Value>, host: &dyn NativeHost) {
-        let leaves = scope_leaves(values, host.program());
+    pub(super) fn retire_pending(&mut self, host: &dyn NativeHost) {
+        let leaves = retired_leaves(&host.program().world);
         if leaves.is_empty() {
             return;
         }
@@ -240,8 +241,29 @@ impl NativeExecution {
     }
 
     pub(super) fn fail_preserving_stack(&mut self, host: &mut dyn NativeHost, failure: Box<Panic>) {
+        self.fail_delivery(host, failure, None);
+    }
+
+    pub(super) fn fail_delivery(
+        &mut self,
+        host: &mut dyn NativeHost,
+        failure: Box<Panic>,
+        received: Option<Value>,
+    ) {
+        let mut leaves = received.map_or_else(Leaves::new, |value| {
+            cleanup_plan(value, &host.program().world, &[])
+        });
+        leaves.extend(retired_leaves(&host.program().world));
         let active = self.active.take().expect("an active native task");
-        self.cleanup.push(Cleanup::unwind(*active, host, failure));
+        let mut cleanup = Cleanup::unwind(*active, host, failure);
+        if !leaves.is_empty() {
+            cleanup
+                .stack
+                .clone_from(&cleanup.failure.as_ref().expect("a failed delivery").stack);
+            leaves.append(&mut cleanup.leaves);
+            cleanup.leaves = leaves;
+        }
+        self.cleanup.push(cleanup);
     }
 
     pub fn step(
@@ -268,10 +290,27 @@ impl NativeExecution {
                         .state
                         .take_value(reg)
                         .ok_or("native return has no value")?;
+                    let program = host.program();
+                    let site = site(program, active.state.body, active.state.pc);
+                    let stack = active.trace(program);
+                    drop(active);
+                    let leaves = retired_leaves(&program.world);
+                    if !leaves.is_empty() {
+                        self.cleanup.push(Cleanup {
+                            leaves,
+                            stack,
+                            site,
+                            failure: None,
+                            ownership: None,
+                            after: AfterCleanup::Return(Some(value)),
+                        });
+                        continue;
+                    }
                     if self.cleanup.is_empty() {
                         return Ok(NativeExecutionStep::Returned(value));
                     }
                 }
+                NativeChunk::Retire => self.retire_pending(host),
                 NativeChunk::Cleanup { dst, plan } => {
                     let active = self.active.take().expect("an active native task");
                     self.cleanup
@@ -364,6 +403,10 @@ impl NativeExecution {
             }
             return Ok(None);
         }
+        cleanup.leaves = retired_leaves(&host.program().world);
+        if !cleanup.leaves.is_empty() {
+            return Ok(None);
+        }
         if let AfterCleanup::Unwind(unwind) = &mut cleanup.after
             && let Some((work, site, stack)) =
                 unwind.next(host, cleanup.failure.as_mut().expect("an unwind's failure"))
@@ -379,8 +422,12 @@ impl NativeExecution {
             return Ok(None);
         }
         if cleanup.failure.is_some()
-            && let AfterCleanup::Instruction { delivery, .. } = &mut cleanup.after
-            && let Some(value) = delivery.take()
+            && let Some(value) = match &mut cleanup.after {
+                AfterCleanup::Instruction { delivery, .. } | AfterCleanup::Return(delivery) => {
+                    delivery.take()
+                }
+                AfterCleanup::Unwind(_) => None,
+            }
         {
             cleanup.leaves = cleanup_plan(value, &host.program().world, &[]);
             return Ok(None);
@@ -390,6 +437,13 @@ impl NativeExecution {
             ownership.retire(host.depth());
         }
         match (cleanup.after, cleanup.failure) {
+            (AfterCleanup::Return(value), None) => {
+                if self.cleanup.is_empty() {
+                    return Ok(Some(NativeExecutionStep::Returned(
+                        value.expect("a successful return retains its result"),
+                    )));
+                }
+            }
             (
                 AfterCleanup::Instruction {
                     mut active,
@@ -404,7 +458,9 @@ impl NativeExecution {
                         .state
                         .write_value(dst, delivery.unwrap_or_else(Value::unit));
                 }
-                active.state.return_unwind = None;
+                if advance {
+                    active.state.return_unwind = None;
+                }
                 active.state.pc += u32::from(advance);
                 self.active = Some(active);
             }
@@ -425,10 +481,12 @@ impl NativeExecution {
                 }
                 self.cleanup.push(Cleanup::unwind(*active, host, failure));
             }
-            (AfterCleanup::Unwind(_), Some(failure)) => match self.cleanup.last_mut() {
-                Some(cleanup) => cleanup.record(failure),
-                None => return Ok(Some(NativeExecutionStep::Failed(failure))),
-            },
+            (AfterCleanup::Unwind(_) | AfterCleanup::Return(_), Some(failure)) => {
+                match self.cleanup.last_mut() {
+                    Some(cleanup) => cleanup.record(failure),
+                    None => return Ok(Some(NativeExecutionStep::Failed(failure))),
+                }
+            }
             (AfterCleanup::Unwind(_), None) => unreachable!("unwind starts with a failure"),
         }
         Ok(None)
@@ -454,6 +512,7 @@ impl Cleanup {
                 &drop.moved,
                 drop.holds_resource,
             ));
+            leaves.extend(retired_leaves(&program.world));
         }
         Self {
             leaves,
@@ -626,7 +685,7 @@ impl Unwind {
             {
                 return Some((UnwindWork::Scope(scope.key), site, self.trace(program)));
             }
-            let leaves = if let Some(drop) = cursor.entries.next() {
+            let mut leaves = if let Some(drop) = cursor.entries.next() {
                 let mut vacancies = Vec::new();
                 cursor.vacancies.retain(|place| {
                     if place.root == Root::Local(drop.slot) {
@@ -653,6 +712,13 @@ impl Unwind {
                     site,
                     failure,
                 );
+                let frame = self.frames.last_mut().expect("an unwinding frame");
+                frame.slots.clear();
+                frame.captures.clear();
+                let leaves = retired_leaves(&program.world);
+                if !leaves.is_empty() {
+                    return Some((UnwindWork::Leaves(leaves), site, self.trace(program)));
+                }
                 let frame = self.frames.pop().expect("an unwinding frame");
                 self.caller = frame.caller;
                 self.cursor = None;
@@ -661,6 +727,7 @@ impl Unwind {
                 }
                 continue;
             };
+            leaves.extend(retired_leaves(&program.world));
             if !leaves.is_empty() {
                 return Some((UnwindWork::Leaves(leaves), site, self.trace(program)));
             }
@@ -683,10 +750,12 @@ impl Unwind {
 }
 
 fn scope_leaves(values: Vec<Value>, program: &Program) -> Leaves {
-    values
-        .into_iter()
-        .flat_map(|value| cleanup_plan(value, &program.world, &[]))
-        .collect()
+    let mut leaves = Leaves::new();
+    for value in values {
+        leaves.extend(cleanup_plan(value, &program.world, &[]));
+        leaves.extend(retired_leaves(&program.world));
+    }
+    leaves
 }
 
 fn unwind_cursor(

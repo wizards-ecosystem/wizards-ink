@@ -2,6 +2,7 @@
 // declaration read as Wizzy, a function's type text by the rule a signature is read with, each
 // resolved against the world.
 
+import effect_rows
 import lexer
 import parser
 import parser.Fragment
@@ -97,11 +98,13 @@ pub fn source(written: String) -> Result<Language, String> {
         }
         if section.name == "effects" && !section.repeated {
             for entry in section.entries {
-                if let Err(why) = standard_effect(entry, standard) {
-                    return Err("{entry.at.line}: {why}")
+                let full_authority = match standard_effect(entry, standard) {
+                    Ok(full_authority) => full_authority
+                    Err(why) => return Err("{entry.at.line}: {why}")
                 }
                 standard.push(entry.key)
-                let _ = world.declare_effect(&found, entry.key, -1, true)
+                let at = world.declare_effect(&found, entry.key, -1, true)
+                found.effects[at].full_authority = full_authority
             }
             continue
         }
@@ -300,7 +303,7 @@ fn built_in(found: World, name: String) -> Bool {
 
 /// Whether an `[effects]` entry reads: an effect not written before, and an inline table of its
 /// grant's target form and whether it is full authority.
-fn standard_effect(entry: Entry, standard: List<String>) -> Result<(), String> {
+fn standard_effect(entry: Entry, standard: List<String>) -> Result<Bool, String> {
     if standard.contains(entry.key) {
         return Err("`{entry.key}` is written twice")
     }
@@ -322,8 +325,7 @@ fn standard_effect(entry: Entry, standard: List<String>) -> Result<(), String> {
     if !targets.contains(target) {
         return Err("`{target}` is no grant target")
     }
-    let _ = try flag(facts, "full-authority")
-    Ok(())
+    flag(facts, "full-authority")
 }
 
 /// Every `[[function]]` row added to the world's built-ins, or why a row does not read.
@@ -569,6 +571,13 @@ fn function(
         }
         cleanup.push(index)
     }
+    var behavior = if try flag(entries, "allocates") { effect_rows.allocates } else { 0 }
+    for facet in try texts(entries, "behavior") {
+        let bit =
+            effect_rows.behavior.index_of(facet)
+                ?? return Err(refuse("`{facet}` is no behavioral facet"))
+        behavior = behavior | (1 << bit)
+    }
     Ok(
         Builtin(
             name,
@@ -577,6 +586,7 @@ fn function(
             generics,
             signature: Signature(params, result, effects),
             cleanup,
+            behavior,
             wrapper_only: try flag(entries, "wrapper-only"),
             identity,
         ),

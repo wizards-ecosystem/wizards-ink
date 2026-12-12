@@ -221,9 +221,6 @@ pub(super) fn value_refusal(
 
 fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
     let op = body.code[pc];
-    if body.holds_channels {
-        return false;
-    }
     match op {
         Op::Call(_, Callee::Builtin(id), _, _, _) => {
             runs_on_host(program.world.builtins[id.0 as usize].row.kind)

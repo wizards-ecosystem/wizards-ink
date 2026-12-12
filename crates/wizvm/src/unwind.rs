@@ -2,9 +2,7 @@ use std::collections::VecDeque;
 
 use crate::coverage::{Outcome, Phase};
 use wizexec::execution::{CallAdmission, CallOwnership, FailureCause};
-use wizexec::interp::value::{
-    Value, argument_plan, cleanup_plan, cleanup_values, drain_deferred, owned_plan,
-};
+use wizexec::interp::value::{Value, argument_plan, cleanup_values, drain_deferred, owned_plan};
 use wizexec::interp::{Panic, heap};
 use wizir::code::{Callee, CleanupDrop, OwnershipClass, Place, Reg, Root, resume_plan};
 use wizir::ids::Close;
@@ -803,13 +801,7 @@ impl Vm<'_> {
 
     /// What identities retired since the last step still owned, as close calls in handover order.
     fn retired_leaves(&mut self) -> VecDeque<(Close, Value)> {
-        let mut leaves = VecDeque::new();
-        while heap::retirements_pending() {
-            for value in heap::take_retired() {
-                leaves.extend(cleanup_plan(value, &self.program.world, &[]));
-            }
-        }
-        leaves
+        wizexec::interp::value::retired_leaves(&self.program.world)
     }
 
     /// The frame's current plan: the argument owners it has taken, newest first, then the plan's

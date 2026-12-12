@@ -225,7 +225,6 @@ fn lower(
     let helpers = declare_helpers(module)?;
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
-    let facts = analyze_program(program, excluded, standalone);
     let has_channel = program.bodies.iter().any(|body| {
         body.holds_channels
             || body.code.iter().any(|op| {
@@ -242,25 +241,13 @@ fn lower(
                 )
             })
     });
-    // Channel retirement still needs its own cleanup continuation.
+    let facts = analyze_program(program, excluded, standalone, standalone && has_channel);
     let scheduling = standalone
         && program.bodies.iter().any(|body| {
             body.code
                 .iter()
                 .any(|op| eligibility::schedule_op(*op, program).is_some())
-        })
-        && (!has_channel
-            || !program.cleanups.iter().any(|plan| {
-                plan.retiring.is_some() || plan.entries.iter().any(|entry| entry.holds_resource)
-            }) && !program.bodies.iter().any(|body| {
-                let resource = wizir::code::OwnershipClass::Resource;
-                body.params.iter().any(|param| param.ownership == resource)
-                    || body
-                        .captures
-                        .iter()
-                        .any(|capture| capture.ownership == resource)
-                    || body.result_ownership.contains(&resource)
-            }));
+        });
     let mut prepared = Vec::with_capacity(program.bodies.len());
     let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
     let mut refusals = Vec::new();
@@ -332,6 +319,7 @@ struct PreparedBody {
 
 struct ProgramFacts {
     standalone: bool,
+    channel_retirements: bool,
     guarded_returns: Vec<Vec<DirectGuardedReturn>>,
     direct_bodies: Vec<bool>,
     direct_parameter_kinds: Vec<Vec<DirectParameterKind>>,
@@ -380,7 +368,12 @@ fn scalar_closure_plans(
     )
 }
 
-fn analyze_program(program: &Program, excluded: &[bool], standalone: bool) -> ProgramFacts {
+fn analyze_program(
+    program: &Program,
+    excluded: &[bool],
+    standalone: bool,
+    channel_retirements: bool,
+) -> ProgramFacts {
     let guarded_returns = program
         .bodies
         .iter()
@@ -392,13 +385,18 @@ fn analyze_program(program: &Program, excluded: &[bool], standalone: bool) -> Pr
             summaries
         })
         .collect::<Vec<_>>();
-    let direct_bodies = direct_body_candidates(program, excluded);
+    let direct_bodies = if channel_retirements {
+        vec![false; program.bodies.len()]
+    } else {
+        direct_body_candidates(program, excluded)
+    };
     let DirectParameterAnalysis {
         kinds: direct_parameter_kinds,
         block_results,
     } = direct_parameter_analysis(program, &direct_bodies);
     ProgramFacts {
         standalone,
+        channel_retirements,
         guarded_returns,
         direct_bodies,
         direct_parameter_kinds,
@@ -591,6 +589,7 @@ fn compile_prepared_bodies(
                     machine_stride,
                     direct_entry,
                     standalone: facts.standalone,
+                    channel_retirements: facts.channel_retirements,
                     handoffs: &handoffs,
                     body: &program.bodies[index],
                     program,

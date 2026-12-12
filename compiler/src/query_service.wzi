@@ -3,6 +3,7 @@ import def_hash
 import diagnostics
 import driver
 import format_check
+import query_authority
 import query_catalogue
 import query_catalogue.Question
 import query_facts
@@ -85,6 +86,21 @@ pub fn call(
                 holes.extend(query_holes.all(program.snapshot))
             }
             Ok(json.Value.Array(holes))
+        }
+        Question.Effects => {
+            if service.programs.len() == 0 {
+                return Err("no program is open: call `open` first")
+            }
+            var rows = List<json.Value>()
+            for program in service.programs {
+                rows.extend(query_authority.effects(program.snapshot))
+            }
+            Ok(json.Value.Array(rows))
+        }
+        Question.Capabilities => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let (snapshot, _) = try file_of(service, file)
+            Ok(query_authority.capabilities(snapshot))
         }
         Question.DefHash => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")

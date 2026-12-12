@@ -39,6 +39,7 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) machine_stride: usize,
     pub(super) direct_entry: bool,
     pub(super) standalone: bool,
+    pub(super) channel_retirements: bool,
     /// Where the direct entry hands its frame to the resumable entry, which must resume there.
     pub(super) handoffs: &'direct_functions [usize],
     pub(super) body: &'direct_functions Body,
@@ -146,6 +147,8 @@ native_helpers! {
     map_write: helpers::wizzy_native_map_write as fn(_, _, _, _, _) -> _;
     is_variant: helpers::wizzy_native_is_variant as fn(_, _, _, _, _) -> _;
     release: helpers::wizzy_native_release as fn(_, _) -> _;
+    shadow_release: helpers::wizzy_native_shadow_release as fn(_, _, _) -> _;
+    retirements_pending: helpers::wizzy_native_retirements_pending as fn() -> _;
     closure: helpers::wizzy_native_closure as fn(_, _, _, _) -> _;
     iter_len: helpers::wizzy_native_iter_len as fn(_, _, _) -> _;
     iter_advance: helpers::wizzy_native_iter_advance as fn(_, _, _) -> _;
@@ -186,6 +189,14 @@ fn import<F: HelperAbi + Copy>(
 
 trait HelperAbi {
     fn signature(module: &dyn Module) -> Signature;
+}
+
+impl<R: HelperReturn> HelperAbi for unsafe extern "C" fn() -> R {
+    fn signature(module: &dyn Module) -> Signature {
+        let mut signature = module.make_signature();
+        signature.returns.extend(R::abi().map(AbiParam::new));
+        signature
+    }
 }
 
 trait HelperArgument {
@@ -355,6 +366,9 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
     for (pc, op) in body.code.iter().enumerate() {
+        if plan.channel_retirements && native[pc] {
+            resumable[pc] = true;
+        }
         if native[pc]
             && (matches!(*op, Op::Cleanup(_, plan) if resource_cleanup(program, plan))
                 || matches!(*op, Op::MapLit(_, _, _, true))
@@ -511,6 +525,7 @@ fn emit_function(
         machine_stride: plan.machine_stride,
         direct: plan.direct,
         standalone: plan.standalone,
+        channel_retirements: plan.channel_retirements,
     };
     emit_entry_dispatch(
         &mut builder,
@@ -591,6 +606,13 @@ fn fused_instructions(plan: &BodyCompile<'_>) -> FusedInstructions {
         direct,
         ..
     } = *plan;
+    if plan.channel_retirements {
+        return FusedInstructions {
+            structs: vec![None; body.code.len()],
+            list_reads: vec![false; body.code.len()],
+            skipped: vec![false; body.code.len()],
+        };
+    }
     // A direct body builds each block through its construction helper, which struct fusion does not describe.
     let mut covered = vec![false; body.code.len()];
     let run = FusionRun {

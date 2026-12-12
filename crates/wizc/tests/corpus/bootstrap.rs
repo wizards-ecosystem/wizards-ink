@@ -113,15 +113,10 @@ fn the_compiler_reproduces_its_image_and_executable() {
         if !matches!(label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE) {
             continue;
         }
-        match compiled_against_vm(case, &toolchain, &built, &program) {
-            Executable::Ran(failures) => {
-                assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
-            }
-            Executable::Failed(why) | Executable::Refused(why) => {
-                panic!("cannot build {label}: {why}")
-            }
-            Executable::NoMain => panic!("{label} needs a main function"),
-        }
+        let executable = link_program(&toolchain, &built, &program)
+            .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
+        compare_executable(case, &toolchain, &built, &executable)
+            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
     }
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();

@@ -17,6 +17,8 @@ pub enum Question {
     Hover
     Format
     DefHash
+    Effects
+    Capabilities
 }
 
 pub enum Kind {
@@ -160,6 +162,18 @@ pub fn catalogue() -> List<Entry> {
             name: "hover",
             summary: "What the compiler knows about the thing at a position.",
             params: position(),
+        ),
+        Entry(
+            question: Question.Effects,
+            name: "effects",
+            summary: "What every function in the program can do.",
+            params: [],
+        ),
+        Entry(
+            question: Question.Capabilities,
+            name: "capabilities",
+            summary: "The derived authority manifest of the program containing a file: inferred requirements and each declaration's inferred authority beside its declared ceiling.",
+            params: [text("file", "path of a file in the program")],
         ),
         Entry(
             question: Question.DefHash,

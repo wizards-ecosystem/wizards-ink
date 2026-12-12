@@ -26,9 +26,10 @@ use super::{
     SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
     SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP,
-    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SCHEDULE,
-    STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED,
-    ScalarType, ScheduleOp, TRAP_RAISED, count_transition, direct_stack_floor, stack,
+    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_RETIRE,
+    STATUS_SCHEDULE, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK,
+    STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition, direct_stack_floor,
+    stack,
 };
 
 enum ReturnedWriteback {
@@ -194,6 +195,7 @@ impl CompiledProgram {
                     };
                     return Ok((chunk, remaining));
                 }
+                STATUS_RETIRE => return Ok((NativeChunk::Retire, remaining)),
                 STATUS_SCHEDULE => {
                     use crate::scheduler::channels::Operation;
                     let channel = |op| NativeSchedule::Channel {

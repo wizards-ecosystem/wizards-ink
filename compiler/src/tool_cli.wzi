@@ -142,7 +142,7 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
             || (file.is_some() && root.is_some()) {
             return Err("`{question}` takes one target (--root or --file) and no position")
         }
-        if entry.question == Question.Format || entry.question == Question.DefHash {
+        if entry.params.any(fn(param) { param.name == "file" }) {
             [
                 tool_json.member(
                     "file",

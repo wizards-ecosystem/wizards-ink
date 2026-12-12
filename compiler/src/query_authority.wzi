@@ -1,0 +1,386 @@
+import std.json
+import diagnostics
+import effect_rows
+import effect_rows.Forest
+import effects.Summary
+import outline
+import query_inputs.Snapshot
+import tool_json
+import tool_locations
+import tool_locations.Location
+import tree.NodeKind
+import view
+import world.World
+
+/// A declaration and the checked callable facts shared by the authority surfaces.
+struct Declaration {
+    module: String
+    name: String
+    location: Location
+    public: Bool
+    declared: List<String>?
+    forwards: List<String>
+    cleanup: List<String>
+    summary: Summary
+}
+
+pub fn effects(snapshot: Snapshot) -> List<json.Value> {
+    let found = snapshot.analysis.program.world
+    let forest = effect_rows.forest(found)
+    var keyed = List<((String, String, Int), Int)>()
+    for index in 0..found.fns.len() {
+        if program_function(snapshot, index) {
+            let def = found.fns[index]
+            let summary = snapshot.analysis.effects.functions[index]
+            let inferred = effect_rows.canonical(found, forest, summary.ground)
+            keyed.push(
+                ((found.modules[def.module].name, def.name, inferred.len()), index),
+            )
+        }
+    }
+    keyed.sort()
+    keyed.map(
+        fn((_, index)) {
+            let def = function(snapshot, index)
+            let facts = callable(found, forest, def)
+            var fields = [
+                tool_json.member("module", json.Value.Text(def.module)),
+                tool_json.member("function", json.Value.Text(def.name)),
+                tool_json.member("pub", json.Value.Bool(def.public)),
+            ]
+            fields.extend(facts)
+            fields.push(tool_json.member("fip", json.Value.Bool(is_fip(def.summary))))
+            tool_json.object(fields)
+        },
+    )
+}
+
+pub fn capabilities(snapshot: Snapshot) -> json.Value {
+    let found = snapshot.analysis.program.world
+    let forest = effect_rows.forest(found)
+    let entry = snapshot.analysis.entry_unit + found.hosts
+    var main = List<Declaration>()
+    var public_api = List<Declaration>()
+    for index in 0..found.fns.len() {
+        if !program_function(snapshot, index) {
+            continue
+        }
+        let def = found.fns[index]
+        if def.name == "main" && def.module == entry && def.conformance.is_none() {
+            main.push(function(snapshot, index))
+        }
+        if def.public {
+            public_api.push(function(snapshot, index))
+        }
+    }
+    if main.len() != 1 {
+        main = []
+    }
+    let tests = (0..found.tests.len()).map(
+        fn(index) { test_declaration(snapshot, index) },
+    )
+    let (program, program_full) = category(found, forest, main, public_api, false)
+    let (package, package_full) = category(found, forest, public_api, public_api, false)
+    let (testing, tests_full) = category(found, forest, tests, tests, true)
+    var roots = main
+    roots.extend(public_api)
+    roots.extend(tests)
+    let unsound = unsoundness(snapshot, roots)
+    tool_json.object(
+        [
+            tool_json.member("program", program),
+            tool_json.member("package", package),
+            tool_json.member("tests", testing),
+            tool_json.member(
+                "full_authority",
+                json.Value.Bool(program_full || package_full || tests_full),
+            ),
+            tool_json.member(
+                "unsound",
+                unsound.map(fn(why) { json.Value.Text(why) }) ?? json.Value.Null,
+            ),
+        ],
+    )
+}
+
+fn program_function(snapshot: Snapshot, index: Int) -> Bool {
+    let found = snapshot.analysis.program.world
+    let def = found.fns[index]
+    let unit = def.module - found.hosts
+    if unit < 0 || unit >= snapshot.count || found.modules[def.module].standard {
+        return false
+    }
+    let outlined = snapshot.modules[unit].outlined.outline
+    // The seed hides derived codecs. Foreign wrappers are callable declarations.
+    def.item < outlined.items.nodes.len()
+        || outline.generated_at(outlined, def.item).is_some()
+}
+
+fn function(snapshot: Snapshot, index: Int) -> Declaration {
+    let found = snapshot.analysis.program.world
+    let def = found.fns[index]
+    let unit = def.module - found.hosts
+    let outlined = snapshot.modules[unit].outlined
+    let summary = snapshot.analysis.effects.functions[index]
+    let written = if let Some(item) = outlined.outline.items.nodes.get(def.item) {
+        view.child(outlined.syntax, item, NodeKind.UsesClause).is_some()
+    } else {
+        def.signature.effects.len() > 0
+    }
+    Declaration(
+        module: found.modules[def.module].name,
+        name: def.name,
+        location: Location(
+            source: snapshot.units[unit],
+            start: def.name_start,
+            end: def.name_end,
+        ),
+        public: def.public,
+        declared: if written { Some(names(found, def.signature.effects)) } else { None },
+        forwards: summary
+            .forwarded
+            .map(fn(param) { def.signature.params[param].label })
+            .filter(fn(label) { label.is_some() })
+            .map(fn(label) { label ?? "" }),
+        cleanup: summary.cleanup.map(fn(param) { def.generics.names[param] }),
+        summary,
+    )
+}
+
+fn test_declaration(snapshot: Snapshot, index: Int) -> Declaration {
+    let found = snapshot.analysis.program.world
+    let def = found.tests[index]
+    let unit = def.module - found.hosts
+    let s = snapshot.modules[unit].outlined.syntax
+    Declaration(
+        module: found.modules[def.module].name,
+        name: def.name,
+        location: Location(
+            source: snapshot.units[unit],
+            start: view.start(s, def.node),
+            end: view.end(s, def.node),
+        ),
+        public: false,
+        declared: None,
+        forwards: [],
+        cleanup: [],
+        summary: snapshot.analysis.effects.tests[index],
+    )
+}
+
+fn names(found: World, ids: List<Int>) -> List<String> {
+    ids.map(fn(id) { found.effects[id].path }).sorted()
+}
+
+fn incomplete(summary: Summary) -> Bool {
+    summary.incomplete || summary.pending.is_some()
+}
+
+fn is_fip(summary: Summary) -> Bool {
+    !incomplete(summary) && summary.behavior & effect_rows.allocates == 0
+}
+
+fn callable(found: World, forest: Forest, def: Declaration) -> List<json.Member> {
+    let summary = def.summary
+    let inferred = names(found, effect_rows.canonical(found, forest, summary.ground))
+    let reserved = (def.declared ?? []).filter(fn(name) { !inferred.contains(name) })
+    var behavior = List<String>()
+    for bit in 0..effect_rows.behavior.len() {
+        if summary.behavior & (1 << bit) != 0 {
+            behavior.push(effect_rows.behavior[bit])
+        }
+    }
+    let provenance = summary
+        .origins
+        .map(
+            fn((id, origin)) {
+                let row = found.effects[id]
+                let module = if row.owner < 0 {
+                    "std"
+                } else {
+                    found.modules[row.owner].name
+                }
+                (module, row.path, origin)
+            },
+        )
+    let origins = provenance
+        .sorted()
+        .map(
+            fn((module, name, origin)) {
+                tool_json.object(
+                    [
+                        tool_json.member("module", json.Value.Text(module)),
+                        tool_json.member("effect", json.Value.Text(name)),
+                        tool_json.member("provenance", json.Value.Text(origin)),
+                    ],
+                )
+            },
+        )
+    let evidence = summary
+        .evidence
+        .map(
+            fn((class, _, _, _, via)) {
+                tool_json.object(
+                    [
+                        tool_json.member(
+                            "class",
+                            json
+                                .Value
+                                .Text(
+                                    [
+                                        "checked",
+                                        "component-enforced",
+                                        "trusted-native",
+                                        "opaque-native",
+                                    ][class],
+                                ),
+                        ),
+                        tool_json.member("via", json.Value.Text(via)),
+                    ],
+                )
+            },
+        )
+    [
+        tool_json.member("inferred", tool_json.strings(inferred)),
+        tool_json.member(
+            "declared",
+            def.declared.map(tool_json.strings) ?? json.Value.Null,
+        ),
+        tool_json.member("behavior", tool_json.strings(behavior)),
+        tool_json.member("unknown", json.Value.Bool(incomplete(summary))),
+        tool_json.member("origins", json.Value.Array(origins)),
+        tool_json.member("reserved", tool_json.strings(reserved)),
+        tool_json.member("forwards", tool_json.strings(def.forwards)),
+        tool_json.member("cleanup_forwards", tool_json.strings(def.cleanup)),
+        tool_json.member("evidence", json.Value.Array(evidence)),
+    ]
+}
+
+fn category(
+    found: World,
+    forest: Forest,
+    declarations: List<Declaration>,
+    candidates: List<Declaration>,
+    testing: Bool,
+) -> (json.Value, Bool) {
+    var keyed = List<((String, String, Int, Int, String), Int)>()
+    var ground = Set<Int>()
+    var full = false
+    for index in 0..declarations.len() {
+        let def = declarations[index]
+        let at = def.location
+        keyed.push(((def.module, at.source.name, at.start, at.end, def.name), index))
+        for id in def.summary.ground {
+            ground.add(id)
+        }
+        if def.summary.evidence.any(fn((class, _, _, _, _)) { class == 3 }) {
+            full = true
+        }
+    }
+    keyed.sort()
+    let declared = keyed.map(
+        fn((_, index)) {
+            let def = declarations[index]
+            tool_json.object(
+                [
+                    tool_json.member("module", json.Value.Text(def.module)),
+                    tool_json.member("name", json.Value.Text(def.name)),
+                    tool_json.member(
+                        "declared_at",
+                        tool_locations.structured(def.location),
+                    ),
+                    tool_json.member(
+                        "callable",
+                        tool_json.object(callable(found, forest, def)),
+                    ),
+                ],
+            )
+        },
+    )
+    let canonical = effect_rows.canonical(found, forest, ground.to_list())
+    let ordered = canonical.map(fn(id) { (found.effects[id].path, id) }).sorted()
+    var inferred = List<json.Value>()
+    for (name, id) in ordered {
+        let authority = requires_full(found, forest, id)
+        full = full || authority
+        var reached = Set<String>()
+        for def in candidates {
+            if def.summary.ground.any(fn(used) { effect_rows.covers(forest, id, used) }) {
+                reached.add(
+                    if testing {
+                        "test \"{def.name}\""
+                    } else {
+                        "{def.module}.{def.name}"
+                    },
+                )
+            }
+        }
+        inferred.push(
+            tool_json.object(
+                [
+                    tool_json.member("effect", json.Value.Text(name)),
+                    tool_json.member("full_authority", json.Value.Bool(authority)),
+                    tool_json.member("ambient", json.Value.Bool(name == "ambient")),
+                    tool_json.member(
+                        "reached_by",
+                        tool_json.strings(reached.to_list().sorted()),
+                    ),
+                ],
+            ),
+        )
+    }
+    (
+        tool_json.object(
+            [
+                tool_json.member("inferred", json.Value.Array(inferred)),
+                tool_json.member("declarations", json.Value.Array(declared)),
+            ],
+        ),
+        full,
+    )
+}
+
+fn requires_full(found: World, forest: Forest, id: Int) -> Bool {
+    var at = id
+    while at >= 0 {
+        if found.effects[at].full_authority {
+            return true
+        }
+        at = forest.parents[at]
+    }
+    false
+}
+
+fn unsoundness(snapshot: Snapshot, roots: List<Declaration>) -> String? {
+    let complete = [
+        "missing-effect",
+        "dead-effect",
+        "wrong-effects",
+        "uncanonical-effects",
+    ]
+    var first: String? = None
+    var count = 0
+    for index in 0..snapshot.count {
+        for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
+            if !issue.warning && !complete.contains(issue.code) {
+                first = Some(first ?? issue.code)
+                count += 1
+            }
+        }
+    }
+    if let Some(code) = first {
+        let rest = if count > 1 { " and {count - 1} more" } else { "" }
+        return Some(
+            "this program does not check ({code}{rest}), so a call the compiler could not resolve may reach an effect that is not listed here",
+        )
+    }
+    if roots.any(fn(def) { incomplete(def.summary) }) {
+        return Some(
+            "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here",
+        )
+    }
+    if let Some(why) = snapshot.analysis.pending {
+        return Some("the compiler could not finish analysis: {why}")
+    }
+    None
+}

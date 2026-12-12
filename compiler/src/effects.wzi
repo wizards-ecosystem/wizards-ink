@@ -6,9 +6,11 @@
 
 import bodies
 import crossing
+import declare
 import declare.Unit
 import effect_rows
 import effect_rows.Forest
+import foreign
 import holds
 import generated
 import outline
@@ -16,6 +18,7 @@ import linear
 import report
 import report.Diagnostic
 import storage
+import token
 import tree.NodeId
 import typed
 import tree.NodeKind
@@ -44,6 +47,11 @@ pub struct Summary {
     cleanup: List<Int>
     pending: String?
     capture: crossing.Refused?
+    behavior: Int
+    origins: List<(Int, String)>
+    incomplete: Bool
+    allocating_defaults: List<Int>
+    evidence: List<(Int, Int, Int, Int, String)>
 }
 
 /// Every function's and test's summary, by index in the world's lists, and the ground set of the
@@ -226,11 +234,22 @@ fn program(
 }
 
 fn nothing() -> Summary {
-    Summary(ground: [], forwarded: [], cleanup: [], pending: None, capture: None)
+    Summary(
+        ground: [],
+        forwarded: [],
+        cleanup: [],
+        pending: None,
+        capture: None,
+        behavior: 0,
+        origins: [],
+        incomplete: false,
+        allocating_defaults: [],
+        evidence: [],
+    )
 }
 
 fn unknown(what: String) -> Summary {
-    Summary(ground: [], forwarded: [], cleanup: [], pending: Some(what), capture: None)
+    Summary(..nothing(), pending: Some(what), incomplete: true)
 }
 
 fn join(left: Summary, right: Summary) -> Summary {
@@ -240,6 +259,11 @@ fn join(left: Summary, right: Summary) -> Summary {
         cleanup: union(left.cleanup, right.cleanup),
         pending: if left.pending.is_some() { left.pending } else { right.pending },
         capture: if left.capture.is_some() { left.capture } else { right.capture },
+        behavior: left.behavior | right.behavior,
+        origins: merged(left.origins, right.origins),
+        incomplete: left.incomplete || right.incomplete,
+        allocating_defaults: union(left.allocating_defaults, right.allocating_defaults),
+        evidence: merged(left.evidence, right.evidence),
     )
 }
 
@@ -247,12 +271,27 @@ fn join(left: Summary, right: Summary) -> Summary {
 /// which each call fills.
 fn direct(found: Summary) -> Summary {
     Summary(
-        ground: found.ground,
+        ..found,
         forwarded: [],
         cleanup: [],
         pending: None,
         capture: None,
+        allocating_defaults: [],
     )
+}
+
+fn merged<T: Hash + Ord>(left: List<T>, right: List<T>) -> List<T> {
+    if left.len() == 0 || left == right {
+        return right
+    }
+    if right.len() == 0 {
+        return left
+    }
+    var both = left.to_set()
+    for origin in right {
+        both.add(origin)
+    }
+    both.to_list().sorted()
 }
 
 /// Two sorted lists merged, each element once.
@@ -282,13 +321,16 @@ fn set_of(ids: List<Int>) -> List<Int> {
 }
 
 fn builtin_summary(found: World, builtin: Int) -> Summary {
+    let primitive = found.builtins[builtin]
     Summary(
-        ground: set_of(found.builtins[builtin].signature.effects),
-        forwarded: [],
-        cleanup: [],
-        pending: None,
-        capture: None,
+        ..with_origins(primitive.signature.effects, "ambient"),
+        behavior: primitive.behavior,
     )
+}
+
+fn with_origins(ids: List<Int>, provenance: String) -> Summary {
+    let ground = set_of(ids)
+    Summary(..nothing(), ground, origins: ground.map(fn(id) { (id, provenance) }))
 }
 
 /// The parameters of a signature typed by a bare function type at the top, whose argument's
@@ -318,11 +360,8 @@ fn row_summary(row: Row) -> Summary {
     match row {
         Uses(effects) =>
             Summary(
-                ground: set_of(effects),
-                forwarded: [],
-                cleanup: [],
-                pending: None,
-                capture: None,
+                ..with_origins(effects, "supplied"),
+                behavior: effect_rows.any_behavior,
             )
         _ => unknown("effects through an inferred row")
     }
@@ -338,6 +377,7 @@ struct Site {
     forwarded: List<Bool>
     frames: List<Int>
     captured: Map<Int, crossing.Refused>
+    binding_values: Set<Int>
 }
 
 struct Reading {
@@ -364,14 +404,58 @@ fn site_of(p: Program, at: Int, block: NodeId, forwarded: List<Int>) -> Site {
     for slot in 0..body.slots.len() {
         flags.push(forwarded.contains(slot))
     }
+    let frames = storage.frames(s, body)
     Site(
         body,
         s,
         block,
         forwarded: flags,
-        frames: storage.frames(s, body),
+        frames,
         captured: p.captured[at],
+        binding_values: bound_values(s, body, block),
     )
+}
+
+/// Local bindings keep their actual function value facts. A return or argument flowing into a
+/// concrete row exposes a retained origin instead.
+fn bound_values(s: Syntax, body: Body, block: NodeId) -> Set<Int> {
+    var retained = Set<Int>()
+    if body.row_flows.len() == 0 {
+        return retained
+    }
+    let first = block.index - s.tree.size[block.index] + 1
+    for index in first..block.index + 1 {
+        let node = NodeId(index)
+        let kind = view.kind(s, node)
+        if kind != LetStmt && kind != AssignStmt {
+            continue
+        }
+        let parts = view.children(s, node)
+        let target = parts.get(0) ?? continue
+        let value = parts.last() ?? continue
+        if target == value {
+            continue
+        }
+        let row = target.index - body.first
+        let binding = if kind == LetStmt {
+            match body.matched[row] {
+                Some(BindsSlot(_)) => true
+                _ => false
+            }
+        } else {
+            match body.names[row] {
+                Some(LocalSlot(_)) | Some(CaptureIndex(_)) => true
+                _ => false
+            }
+        }
+        if binding {
+            for branch in value_branches(s, value) {
+                retained.add(branch.index)
+            }
+            retained.add(value.index)
+        }
+    }
+    retained
 }
 
 /// The summary of a body's own frame: a pass over its rows in postorder, so each node's children
@@ -417,8 +501,16 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
         AssignStmt => assign(r, &w, node, frame)
         _ => {}
     }
+    if builds_heap(r.p.found, s, body, node) {
+        absorb(&w, frame, allocation())
+    }
+    if view.kind(s, node) == SpawnExpr || view.kind(s, node) == SuperviseExpr {
+        absorb(&w, frame, Summary(..nothing(), behavior: effect_rows.suspends))
+    }
     if let Some(call) = body.calls[row] {
         called(r, &w, node, frame, call)
+    } else if matches_unknown(view.kind(s, node)) {
+        absorb(&w, frame, Summary(..nothing(), incomplete: true))
     }
     let found = if body.closures[row].is_some() {
         let inner = w.frames[row] ?? nothing()
@@ -434,15 +526,61 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     w.values[row] = found
     if let Some(value) = found {
         for destination in body.row_flows[node.index] ?? [] {
-            if let Some(Open(into)) = destination {
-                let before = w.rows[into] ?? nothing()
-                let after = join(before, value)
-                if before != after {
-                    w.rows[into] = after
-                    w.again = true
+            match destination {
+                Some(Open(into)) => {
+                    let before = w.rows[into] ?? nothing()
+                    let after = join(before, value)
+                    if before != after {
+                        w.rows[into] = after
+                        w.again = true
+                    }
                 }
+                Some(Uses(_)) if !r.site.binding_values.contains(node.index) => {
+                    let origins = value.ground.map(fn(id) { (id, "retained") })
+                    absorb(
+                        &w,
+                        frame,
+                        Summary(..nothing(), origins, evidence: value.evidence),
+                    )
+                }
+                _ => {}
             }
         }
+    }
+}
+
+fn allocation() -> Summary {
+    Summary(..nothing(), behavior: effect_rows.allocates)
+}
+
+fn matches_unknown(kind: NodeKind) -> Bool {
+    match kind {
+        HoleExpr | CallExpr | RejectedFunction => true
+        _ => false
+    }
+}
+
+fn builds_heap(found: World, s: Syntax, body: Body, node: NodeId) -> Bool {
+    let row = node.index - body.first
+    match view.kind(s, node) {
+        ClosureExpr | RangeExpr | SpawnExpr | SuperviseExpr | MapExpr => true
+        ListExpr | TupleExpr => view.children(s, node).len() > 0
+        StringExpr => view.child(s, node, StringHole).is_some()
+        IndexExpr => body.indexes[row] == Some(typed.IndexKind.MapKey)
+        UnaryExpr | BinaryExpr => match body
+            .types[row]
+            .map(fn(ty) { found.types.kind(ty) }) {
+            Some(Never) => false
+            Some(Scalar(name)) => !found.built_in_types.foreign.contains_key(name)
+            _ => true
+        }
+        CallExpr => match body.calls[row].map(fn(call) { call.callee }) {
+            Some(Constructs(_)) | Some(Updates(_)) => true
+            Some(CallsVariant(def, variant)) =>
+                found.defs[def].variants[variant].payload.len() > 0
+            _ => false
+        }
+        _ => false
     }
 }
 
@@ -505,7 +643,13 @@ fn named(
         ConstantRef(_) => structural(r.p.found, ty, w.rows) ?? nothing()
         LocalSlot(slot) => slot_value(r, &w, (frame, slot))
         CaptureIndex(index) => match captured(r.site, frame, index) {
-            Some(place) => slot_value(r, &w, place)
+            Some(place) => {
+                let value = slot_value(r, &w, place)
+                let origins = set_of(value.origins.map(fn((id, _)) { id })).map(
+                    fn(id) { (id, "captured") },
+                )
+                Summary(..value, origins)
+            }
             None => nothing()
         }
         VariantRef(_, _) | ConstructorRef(_) => nothing()
@@ -517,13 +661,7 @@ fn named(
 fn slot_value(r: Reading, w: inout Walk, place: (Int, Int)) -> Summary {
     let (frame, slot) = place
     if frame < 0 && (r.site.forwarded.get(slot) ?? false) {
-        return Summary(
-            ground: [],
-            forwarded: [slot],
-            cleanup: [],
-            pending: None,
-            capture: None,
-        )
+        return Summary(..nothing(), forwarded: [slot])
     }
     w.read.add(place)
     if let Some(bound) = w.slots[place] {
@@ -657,6 +795,27 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsFunction(callee) => {
             let reached = r.summaries[callee]
             absorb(&w, frame, direct(reached))
+            for param in reached.allocating_defaults {
+                if let Some(Defaulted(_, _)) = call.sources.get(param) {
+                    absorb(&w, frame, allocation())
+                }
+            }
+            for proof in call.evidence {
+                if let typed.Evidence.ByConformance(id) = proof {
+                    for implementation in r.p.found.conformances[id].implementations {
+                        if let Some(index) = implementation {
+                            absorb(
+                                &w,
+                                frame,
+                                Summary(
+                                    ..nothing(),
+                                    evidence: r.summaries[index].evidence,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
             for param in reached.cleanup {
                 if let Some(ty) = call.type_args.get(param) {
                     abandon(r, &w, frame, ty)
@@ -678,17 +837,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsRequirement(contract, requirement, _) => {
             let signature =
                 r.p.found.interfaces[contract].requirements[requirement].signature
-            absorb(
-                &w,
-                frame,
-                Summary(
-                    ground: set_of(signature.effects),
-                    forwarded: [],
-                    cleanup: [],
-                    pending: None,
-                    capture: None,
-                ),
-            )
+            absorb(&w, frame, row_summary(Uses(signature.effects)))
             for param in forwarded_params(r.p.found, signature) {
                 let found =
                     argument(r, w, call.sources.get(param), args, receiver) ?? nothing()
@@ -696,6 +845,7 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             }
         }
         CallsValue(ty) => {
+            absorb(&w, frame, allocation())
             let callee = view.children(s, node).get(0)
             let summary =
                 valued(r, w, callee)
@@ -766,14 +916,21 @@ fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Su
     }
     let at = p.functions[function] ?? return unknown("effects through an untyped body")
     let forwarded = forwarded_params(p.found, declared.signature)
-    let read = walk(Reading(p, site: site_of(p, at, block, forwarded), summaries))
+    let site = site_of(p, at, block, forwarded)
+    let read = walk(Reading(p, site, summaries))
     var found = read.frames[-1] ?? nothing()
-    let unit = p.units[declared.module - p.found.hosts]
-    if let Some(built) = outline.generated_at(unit.outline, declared.item) {
-        if let Some(generated.Wrapper.NativeFunction(_, _, _)) = built.wrapper {
-            found.ground = union(found.ground, set_of(declared.signature.effects))
+    for index in 0..declared.defaults.len() {
+        if let Some(node) = declared.defaults[index] {
+            let low = node.index - site.s.tree.size[node.index] + 1
+            for row in low..node.index + 1 {
+                if builds_heap(p.found, site.s, site.body, NodeId(index: row)) {
+                    found.allocating_defaults.push(index)
+                    break
+                }
+            }
         }
     }
+    found = join(found, wrapper_summary(p, declared))
     if declared.public {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
@@ -782,6 +939,67 @@ fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Su
         }
     }
     found
+}
+
+/// Foreign reach is keyed by the original declaration and member, as its primitive is.
+fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
+    let unit = p.units[declared.module - p.found.hosts]
+    let built = outline.generated_at(unit.outline, declared.item) ?? return nothing()
+    let wrapper = built.wrapper ?? return nothing()
+    let (item, member) = match wrapper {
+        generated.Wrapper.Instantiate(item, _) |
+            generated.Wrapper.ComponentClose(item, _) => (item, -1)
+        generated.Wrapper.ComponentFunction(item, member, _) |
+            generated.Wrapper.NativeFunction(item, member, _) => (item, member)
+        generated.Wrapper.NativeClose(item, member, _) => (item, member)
+    }
+    let node = unit.outline.items.nodes[item]
+    let def = foreign.read(unit.syntax, node)
+    let (class, via, effects, slot) = if def.isolated {
+        let via = def.members.get(member).map(fn(entry) { ".{entry.name.text}" }) ?? ""
+        var effects = List<Int>()
+        for entry in def.members {
+            if entry.kind == token.TokenKind.Import {
+                if let Some(clause) = entry.effects {
+                    for path in view.children_of(unit.syntax, clause, EffectPath) {
+                        let segments = view
+                            .words(unit.syntax, path)
+                            .map(fn(word) { word.text })
+                        if let Some(id) = declare.resolve_effect(
+                            p.found,
+                            declared.module,
+                            segments,
+                        ) {
+                            effects.push(id)
+                        }
+                    }
+                }
+            }
+        }
+        (
+            1,
+            "component {def.name.text}{via}",
+            effects,
+            if member < 0 { def.members.len() } else { member },
+        )
+    } else {
+        let class = if foreign.header_word(def, "trust") == Some("trusted-native") {
+            2
+        } else {
+            3
+        }
+        let via = if let generated.Wrapper.NativeClose(_, _, owned_type) = wrapper {
+            "{owned_type}.close"
+        } else {
+            let entry = def.members.get(member) ?? return nothing()
+            entry.name.text
+        }
+        (class, "binding {def.name.text}.{via}", declared.signature.effects, member)
+    }
+    Summary(
+        ..with_origins(effects, "supplied"),
+        evidence: [(class, declared.module, item, slot, via)],
+    )
 }
 
 fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
@@ -851,6 +1069,15 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         let call = body.calls[row] ?? continue
         for ty in cleanup_arguments(p.found, call) {
             dependencies(p.found, &closers, &reached, ty)
+        }
+        for proof in call.evidence {
+            if let typed.Evidence.ByConformance(id) = proof {
+                for implementation in p.found.conformances[id].implementations {
+                    if let Some(index) = implementation {
+                        reached.add(index)
+                    }
+                }
+            }
         }
         if let CallsFunction(callee) = call.callee {
             reached.add(callee)

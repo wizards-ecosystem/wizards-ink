@@ -171,6 +171,7 @@ pub struct Effect {
     owner: Int
     public: Bool
     declared: Bool
+    full_authority: Bool
 }
 
 /// What one module's names mean in signatures: its types and interfaces, its own and imported,
@@ -202,6 +203,7 @@ pub struct Builtin {
     signature: Signature
     /// Type parameters whose arguments the builtin may clean up.
     cleanup: List<Int>
+    behavior: Int
     /// Only generated foreign wrappers may name this primitive.
     wrapper_only: Bool
     /// Its identity across toolchains: module, name, parameters and result as the row writes
@@ -545,7 +547,17 @@ pub fn declare_effect(world: inout World, path: String, owner: Int, public: Bool
             Some(known) => known
             None => {
                 let id = world.effects.len()
-                world.effects.push(Effect(path: partial, owner, public, declared: false))
+                world
+                    .effects
+                    .push(
+                        Effect(
+                            path: partial,
+                            owner,
+                            public,
+                            declared: false,
+                            full_authority: false,
+                        ),
+                    )
                 world.effect_ids[(partial, owner)] = id
                 world.labels.effects.push(partial)
                 id

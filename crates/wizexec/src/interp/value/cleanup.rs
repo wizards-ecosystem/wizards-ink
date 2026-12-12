@@ -5,6 +5,18 @@ use wizir::ids::StructId;
 use wizir::run_world::RunWorld;
 
 use super::{Capture, Value};
+use crate::interp::heap::{retirements_pending, take_retired};
+
+/// What retiring identities owned, in handover order, including nested retirements.
+pub fn retired_leaves(world: &RunWorld) -> VecDeque<(Close, Value)> {
+    let mut leaves = VecDeque::new();
+    while retirements_pending() {
+        for value in take_retired() {
+            leaves.extend(cleanup_plan(value, world, &[]));
+        }
+    }
+    leaves
+}
 
 /// The plan of a `close`'s own argument still whole when that `close` fails: its fields', never
 /// the same `close` again.

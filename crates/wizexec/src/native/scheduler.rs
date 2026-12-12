@@ -8,7 +8,7 @@ use wizir::span::Span;
 use crate::execution::{CallAdmission, CallDepth, CallOwnership, FUEL, FailureCause, TaskKey};
 use crate::interp::Panic;
 use crate::interp::heap::{
-    TaskActivation, TaskContext, deactivate_task, retirements_pending, take_retired,
+    DomainLayout, RunningMachine, TaskActivation, TaskContext, deactivate_task, retirements_pending,
 };
 use crate::interp::value::{
     ChanSender, ChanState, ClosureValue, Heap, TaskResult, Value, drain_deferred,
@@ -40,7 +40,7 @@ struct Parent {
 enum Wait {
     Join(TaskKey),
     Scope(usize),
-    Send(u64),
+    Send(u64, Reg),
     Receive(u64),
 }
 
@@ -89,7 +89,7 @@ impl Task {
         if let Some(channel) = self.channel.take() {
             let mut state = channel.borrow_mut();
             match wait {
-                Some(Wait::Send(_)) => state.senders.retain(|sender| sender.task != self.key),
+                Some(Wait::Send(..)) => state.senders.retain(|sender| sender.task != self.key),
                 Some(Wait::Receive(_)) => state.receivers.retain(|&receiver| receiver != self.key),
                 _ => unreachable!("a parked channel belongs to its waiting operation"),
             }
@@ -117,6 +117,14 @@ impl Task {
             self.execution.trace(host.program()),
         ))
     }
+
+    fn fail_handoff(&mut self, host: &mut dyn NativeHost, failure: Box<Panic>) {
+        let received = match self.reply.take() {
+            Some(Reply::Received(_, received)) => received,
+            _ => None,
+        };
+        self.execution.fail_delivery(host, failure, received);
+    }
 }
 
 struct Scheduler<'run> {
@@ -142,6 +150,7 @@ pub fn run(
     execution: NativeExecution,
     admission: CallOwnership,
 ) -> Result<Outcome, String> {
+    let _running = RunningMachine::new(DomainLayout::for_world(&host.program().world));
     let profile = host.depth().profile();
     let root = Task {
         key: TaskKey::ROOT,
@@ -264,7 +273,7 @@ impl Scheduler<'_> {
                 NativeExecutionStep::Suspended(chunk, remaining) => {
                     task.fuel = remaining;
                     if retirements_pending() {
-                        task.execution.retire_values(take_retired(), self.host);
+                        task.execution.retire_pending(self.host);
                         continue;
                     }
                     if self.checkpoint(task) {
@@ -307,7 +316,6 @@ impl Scheduler<'_> {
 
     fn checkpoint(&mut self, task: &mut Task) -> bool {
         if task.cancelling && !task.execution.closing() {
-            task.reply = None;
             let failure = if task.key == TaskKey::ROOT {
                 self.termination.take()
             } else {
@@ -316,18 +324,17 @@ impl Scheduler<'_> {
             .unwrap_or_else(|| {
                 task.failure(self.host, FailureCause::Cancellation, "task cancelled")
             });
-            task.execution.fail_preserving_stack(self.host, failure);
+            task.fail_handoff(self.host, failure);
         } else if let Some((failed, _)) = task.scopes.iter().enumerate().find(|(index, scope)| {
             scope.failure.is_some()
                 && scope.domain.is_none()
                 && task.execution.has_active_scope(*index)
         }) {
-            task.reply = None;
             let mut failure = task.scopes[failed].failure.take().expect("a failed scope");
             let (_, _, module, span) = task.site(self.host);
             failure.unwind_module = module;
             failure.unwind_span = span;
-            task.execution.fail_preserving_stack(self.host, failure);
+            task.fail_handoff(self.host, failure);
         } else {
             return false;
         }
@@ -661,17 +668,14 @@ impl Scheduler<'_> {
         };
         let state = task.execution.state_mut();
         let _ = state.take_value(start);
-        if matches!(op, Operation::Send) {
-            let _ = state.take_value(start + 1);
-        }
         state.write_value(dst, result);
         Ok(Progress::Continue)
     }
 
-    fn waiting(&self, key: TaskKey, wait: Wait) -> bool {
-        self.tasks
-            .get_task(key)
-            .is_some_and(|task| !task.cancelling && task.wait == Some(wait))
+    fn waiting(&self, key: TaskKey, matches: impl FnOnce(Wait) -> bool) -> bool {
+        self.tasks.get_task(key).is_some_and(|task| {
+            (!task.cancelling || task.execution.closing()) && task.wait.is_some_and(matches)
+        })
     }
 
     fn wake_channel(&mut self, key: TaskKey, reply: Option<Reply>) {
@@ -679,6 +683,14 @@ impl Scheduler<'_> {
             .tasks
             .get_task_mut(key)
             .expect("a waiting task is live");
+        if let Some(Reply::Sent(id)) = reply {
+            let Some(Wait::Send(waiting_id, payload)) = task.wait else {
+                unreachable!("a send completes for a parked sender");
+            };
+            assert_eq!(id, waiting_id);
+            // Once the queue hands the value over, cancellation must not close it in the sender.
+            let _ = task.execution.state_mut().take_value(payload);
+        }
         task.reply = reply;
         self.ready.enqueue(key.slot as usize);
     }
@@ -691,20 +703,25 @@ impl Scheduler<'_> {
                 _ => Err("a native send resumed with a different reply".into()),
             };
         }
-        let value = task
-            .execution
-            .state_mut()
-            .copy_value(arg)
-            .ok_or("a native send has no value")?;
         let target = channels::send_to(&mut channel.borrow_mut(), |receiver| {
-            self.waiting(receiver, Wait::Receive(id))
+            self.waiting(receiver, |wait| wait == Wait::Receive(id))
         });
+        let state = task.execution.state_mut();
+        let value = match target {
+            SendTo::Closed => {
+                return Ok(Progress::Fail(task.failure(
+                    self.host,
+                    FailureCause::Panic,
+                    "sent on a closed channel",
+                )));
+            }
+            // The parked sender remains responsible for the value until a reader accepts it.
+            SendTo::Wait => state.copy_value(arg),
+            _ => state.take_value(arg),
+        }
+        .ok_or("a native send has no value")?;
         match target {
-            SendTo::Closed => Ok(Progress::Fail(task.failure(
-                self.host,
-                FailureCause::Panic,
-                "sent on a closed channel",
-            ))),
+            SendTo::Closed => unreachable!("a closed send cannot transfer its value"),
             SendTo::Receiver(receiver) => {
                 self.wake_channel(receiver, Some(Reply::Received(id, Some(value))));
                 Ok(Progress::Continue)
@@ -719,7 +736,7 @@ impl Scheduler<'_> {
                     value,
                 });
                 task.channel = Some(channel);
-                Ok(Progress::Park(Wait::Send(id)))
+                Ok(Progress::Park(Wait::Send(id, arg)))
             }
         }
     }
@@ -735,7 +752,10 @@ impl Scheduler<'_> {
             sender,
             closed,
         } = channels::receive_from(&mut channel.borrow_mut(), |sender| {
-            self.waiting(sender, Wait::Send(id))
+            self.waiting(
+                sender,
+                |wait| matches!(wait, Wait::Send(channel, _) if channel == id),
+            )
         });
         if let Some(sender) = sender {
             if queued.is_some() {
@@ -757,8 +777,13 @@ impl Scheduler<'_> {
         let id = channel.borrow().id;
         let channels::Closed { receivers, senders } = channels::close(
             &mut channel.borrow_mut(),
-            |receiver| self.waiting(receiver, Wait::Receive(id)),
-            |sender| self.waiting(sender, Wait::Send(id)),
+            |receiver| self.waiting(receiver, |wait| wait == Wait::Receive(id)),
+            |sender| {
+                self.waiting(
+                    sender,
+                    |wait| matches!(wait, Wait::Send(channel, _) if channel == id),
+                )
+            },
         );
         for (receiver, value) in receivers {
             self.wake_channel(receiver, Some(Reply::Received(id, value)));
@@ -834,7 +859,7 @@ impl Scheduler<'_> {
             || match owner.wait {
                 Some(Wait::Join(key)) => key == task.key,
                 Some(Wait::Scope(index)) => index == parent.scope && scope.children.is_empty(),
-                Some(Wait::Send(_) | Wait::Receive(_)) | None => false,
+                Some(Wait::Send(..) | Wait::Receive(_)) | None => false,
             };
         if failed && scope.domain.is_none() {
             let siblings: Vec<_> = scope.children.values().copied().collect();

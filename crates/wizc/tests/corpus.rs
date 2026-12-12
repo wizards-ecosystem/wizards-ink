@@ -1701,104 +1701,125 @@ fn every_executable_behaves_as_the_vm() {
         .into_iter()
         .filter(|case| selected(&case.label))
         .collect();
-    require_selection(cases.len());
-    let ran = AtomicUsize::new(0);
-    let seeded = AtomicUsize::new(0);
-    let refused = Mutex::new(Vec::new());
-    let failures = on_workers(&cases, 1, |case| {
+    let mut ran = 0;
+    let mut seeded = 0;
+    let mut refused = Vec::new();
+    let mut failures = Vec::new();
+    // A concurrent fork can inherit another worker's writable executable until exec.
+    // Keep the link, copy and launch sequence in one process lane.
+    for case in cases.iter().filter(|case| runs(case)) {
         if !case.files.is_empty()
             || !case.directories.is_empty()
             || case.world != SimulationWorld::default()
         {
-            seeded.fetch_add(1, Ordering::Relaxed);
-            return Vec::new();
+            seeded += 1;
+            continue;
         }
-        match executable_against_vm(case, &toolchain) {
-            Executable::Ran(failures) => {
-                ran.fetch_add(1, Ordering::Relaxed);
-                failures
+        match catch_unwind(AssertUnwindSafe(|| executable_against_vm(case, &toolchain))) {
+            Ok(Ok(())) => ran += 1,
+            Ok(Err(ExecutableError::NoMain)) => {}
+            Ok(Err(ExecutableError::Refused(why))) => {
+                refused.push(format!("{}: {why}", case.label));
             }
-            Executable::Refused(why) => {
-                refused
-                    .lock()
-                    .unwrap()
-                    .push(format!("{}: {why}", case.label));
-                Vec::new()
+            Ok(Err(ExecutableError::Failed(why))) => {
+                failures.push(format!("{}: {why}", case.label));
             }
-            Executable::NoMain => Vec::new(),
-            Executable::Failed(failure) => vec![failure],
+            Err(_) => failures.push(format!(
+                "{}: the compiler or a backend panicked",
+                case.label
+            )),
         }
-    });
-    let mut refused = refused.into_inner().unwrap();
+    }
+    require_selection(ran + refused.len() + seeded + failures.len());
     refused.sort();
     println!(
-        "{} built and run as executables; {} refused by the object backend; {} left to the VM for a seeded host",
-        ran.into_inner(),
+        "{ran} built twice and run as executables; {} refused by the object backend; {seeded} left to the VM for a seeded host",
         refused.len(),
-        seeded.into_inner()
     );
     for refusal in &refused {
         println!("  refused {refusal}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        refused.is_empty(),
+        "{} programs failed to build",
+        refused.len()
+    );
+    assert!(ran > 0, "no executable ran");
 }
 
-enum Executable {
-    Ran(Vec<String>),
+#[derive(Debug)]
+enum ExecutableError {
     Refused(String),
     NoMain,
     Failed(String),
 }
 
-/// `case` built as `wzi build` builds it, run alone in an empty directory with no environment, and compared with
-/// what `wzi run` reports of it on the VM under FIFO.
-fn executable_against_vm(case: &Case, toolchain: &wizgen::Toolchain) -> Executable {
-    let built = match built_of(case, case.project.as_deref()) {
-        Ok(built) => built,
-        Err(error) => return Executable::Failed(format!("does not compile: {error}")),
+fn executable_against_vm(
+    case: &Case,
+    toolchain: &wizgen::Toolchain,
+) -> Result<(), ExecutableError> {
+    let build = || {
+        let built = built_of(case, case.project.as_deref()).map_err(ExecutableError::Failed)?;
+        if built.checked.main_entry().is_none() {
+            return Err(ExecutableError::NoMain);
+        }
+        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+        let mono = vm::compile_mono(&built.checked, &units).map_err(|error| {
+            ExecutableError::Failed(format!("mono image does not compile: {error}"))
+        })?;
+        let bytes = link_program(toolchain, &built, &mono)?;
+        Ok((built, bytes))
     };
-    if built.checked.main_entry().is_none() {
-        return Executable::NoMain;
+    let (_, first) = build()?;
+    let (built, second) =
+        build().map_err(|error| ExecutableError::Failed(format!("second build: {error:?}")))?;
+    if first != second {
+        let at = first
+            .iter()
+            .zip(&second)
+            .position(|(a, b)| a != b)
+            .unwrap_or(first.len().min(second.len()));
+        return Err(ExecutableError::Failed(format!(
+            "two builds differ at byte {at} ({} and {} bytes)",
+            first.len(),
+            second.len()
+        )));
     }
-    let units: Vec<_> = built.modules.iter().map(|module| module.unit()).collect();
-    let mono = match vm::compile_mono(&built.checked, &units) {
-        Ok(mono) => mono,
-        Err(error) => return Executable::Failed(format!("mono image does not compile: {error}")),
-    };
-    compiled_against_vm(case, toolchain, &built, &mono)
+    compare_executable(case, toolchain, &built, &second)
 }
 
-fn compiled_against_vm(
-    case: &Case,
+fn link_program(
     toolchain: &wizgen::Toolchain,
     built: &Built,
     mono: &Program,
-) -> Executable {
+) -> Result<Vec<u8>, ExecutableError> {
     let record = wizexec::authority::record::LaunchRecord {
         launch: built.launch.clone(),
         profile: ExecutionProfile::default(),
     };
-    let record = match record.encode() {
-        Ok(record) => record,
-        Err(error) => return Executable::Refused(error.to_string()),
-    };
-    let object = match wizgen::object(mono, &record, toolchain.target()) {
-        Ok(object) => object,
-        Err(refusal) => return Executable::Refused(refused_classes(&refusal)),
-    };
-    let executable = match wizgen::link(toolchain, &object) {
-        Ok(executable) => executable,
-        Err(error) => return Executable::Failed(error),
-    };
-    let (program, ran) = run_alone(&executable, toolchain.target(), case);
+    let record = record
+        .encode()
+        .map_err(|error| ExecutableError::Refused(error.to_string()))?;
+    let object = wizgen::object(mono, &record, toolchain.target())
+        .map_err(|why| ExecutableError::Refused(refused_classes(&why)))?;
+    wizgen::link(toolchain, &object).map_err(ExecutableError::Failed)
+}
+
+fn compare_executable(
+    case: &Case,
+    toolchain: &wizgen::Toolchain,
+    built: &Built,
+    executable: &[u8],
+) -> Result<(), ExecutableError> {
+    let (program, ran) = run_alone(executable, toolchain.target(), case);
     let vm = reported_by_wzi_run(built, case, program);
-    Executable::Ran(if ran == vm {
-        Vec::new()
-    } else {
-        vec![format!(
+    if ran != vm {
+        return Err(ExecutableError::Failed(format!(
             "the executable diverged from the VM\n  vm:         {vm:?}\n  executable: {ran:?}"
-        )]
-    })
+        )));
+    }
+    Ok(())
 }
 
 /// The distinct instruction classes an object refusal lists, or the whole refusal when it lists none.

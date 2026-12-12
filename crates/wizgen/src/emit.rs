@@ -17,7 +17,7 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 use crate::SlotTag;
 use crate::aggregates::Shape;
 use crate::eligibility::{scalar_closure_plan, schedule_op};
-use wizexec::native::{STATUS_SCHEDULE, STATUS_SPAWN};
+use wizexec::native::{STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN};
 use wizir::code::Program;
 use wizir::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
 
@@ -69,6 +69,7 @@ pub(super) struct EmitContext<'regs> {
     pub(super) machine_stride: usize,
     pub(super) direct: bool,
     pub(super) standalone: bool,
+    pub(super) channel_retirements: bool,
 }
 
 /// Every way into a loop except its back edges meets in the preheader, so the header carries only what the loop changes.
@@ -123,6 +124,16 @@ pub(super) fn emit_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let regs = context.regs;
+    if context.channel_retirements {
+        let check = builder.ins().call(context.helpers.retirements_pending, &[]);
+        let pending = builder.inst_results(check)[0];
+        exit_if(builder, regs, pending, context.exit, pc, STATUS_RETIRE);
+        if let Op::Store(wizir::code::local_place!(reg), _) = op
+            && let Some(shadow) = context.body.shadow_of(reg)
+        {
+            emit_release_register(builder, context, pc, shadow);
+        }
+    }
     if context.standalone {
         let handoff = if let Op::Spawn(dst, src) = op {
             Some((STATUS_SPAWN, 0, dst, src, 0))
@@ -153,7 +164,9 @@ pub(super) fn emit_op(
         | Op::WritePath(..)
         | Op::TupleWrite(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
-        Op::Cleanup(_, plan) if resource_cleanup(context.program, plan) => {
+        Op::Cleanup(_, plan)
+            if resource_cleanup(context.program, plan) || context.channel_retirements =>
+        {
             emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
             Ok(())
         }
@@ -339,6 +352,19 @@ fn emit_value_op(
                 return Err("native VariantRef requires a declared payload-free value".into());
             }
             emit_variant_construct(builder, context, pc, dst, (0, 0), (id, variant));
+        }
+        Op::Release(reg)
+            if context.channel_retirements && context.body.shadow_of(reg).is_some() =>
+        {
+            let shadow = context.body.shadow_of(reg).expect("a shadowed release");
+            emit_state_helper_call(
+                builder,
+                context,
+                pc,
+                &[reg, shadow],
+                helpers.shadow_release,
+                &[i64::from(reg), i64::from(shadow)],
+            );
         }
         Op::Release(reg) if context.body.cells.contains(&reg) => {}
         Op::Release(reg) => emit_release_register(builder, context, pc, reg),

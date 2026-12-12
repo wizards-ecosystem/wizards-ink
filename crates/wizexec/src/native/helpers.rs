@@ -695,6 +695,33 @@ pub unsafe extern "C" fn wizzy_native_release(state: *mut NativeState, reg: u32)
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn wizzy_native_retirements_pending() -> i32 {
+    i32::from(crate::interp::heap::retirements_pending())
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wizzy_native_shadow_release(
+    state: *mut NativeState,
+    reg: u32,
+    shadow: u32,
+) -> i32 {
+    // SAFETY: compiled code passes its active state and the verified binding's two registers.
+    let Some(state) = (unsafe { state.as_mut() }) else {
+        return HELPER_FALLBACK;
+    };
+    if crate::interp::value::channels_live() {
+        let value = state.with_value(reg, |value| value.reaches_channel().then(|| value.clone()));
+        if let Some(Some(value)) = value {
+            state.write_value(shadow, value);
+        }
+    }
+    if state.cell(reg).is_none() {
+        state.clear_register(reg);
+    }
+    HELPER_SUCCESS
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn wizzy_native_closure(
     state: *mut NativeState,
     dst: u32,

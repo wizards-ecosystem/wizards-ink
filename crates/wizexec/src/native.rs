@@ -147,6 +147,7 @@ pub const STATUS_SYNTHETIC: u32 = 9;
 pub const STATUS_VALUE_CALL: u32 = 10;
 pub const STATUS_CLEANUP: u32 = 11;
 pub const STATUS_SCHEDULE: u32 = 12;
+pub const STATUS_RETIRE: u32 = 13;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(u32)]
@@ -344,6 +345,7 @@ pub enum NativeChunk {
         plan: u32,
     },
     Schedule(NativeSchedule),
+    Retire,
     MapLiteral {
         dst: Reg,
         start: Reg,

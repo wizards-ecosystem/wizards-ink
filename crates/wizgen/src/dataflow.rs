@@ -111,6 +111,9 @@ pub(super) fn owning_registers(body: &Body, program: &Program) -> Vec<Vec<bool>>
         for &reg in &body.cells {
             state[reg as usize] = true;
         }
+        for reg in body.shadow_start..body.shadow_end {
+            state[reg as usize] = true;
+        }
     }
     states
 }

@@ -35,6 +35,7 @@ impl Vm<'_> {
         match chunk {
             NativeChunk::Spawn { dst, src } => self.spawn_from_native(index, state, dst, src),
             NativeChunk::Schedule(_)
+            | NativeChunk::Retire
             | NativeChunk::Cleanup { .. }
             | NativeChunk::MapLiteral { .. }
             | NativeChunk::CallDelivery { .. } => {
@@ -484,6 +485,7 @@ impl Vm<'_> {
         let transition = match chunk {
             NativeChunk::Spawn { .. } => NativeTransition::Spawn,
             NativeChunk::Schedule(_)
+            | NativeChunk::Retire
             | NativeChunk::Cleanup { .. }
             | NativeChunk::MapLiteral { .. }
             | NativeChunk::CallDelivery { .. } => {

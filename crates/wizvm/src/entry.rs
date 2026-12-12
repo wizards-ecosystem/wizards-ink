@@ -12,7 +12,6 @@ use wizexec::interp::value::{Heap, TaskKey, TaskResult, Value};
 use wizexec::interp::{ConstantCache, LoadedModule};
 use wizir::code::Program;
 use wizir::ids::{FnId, ModuleId};
-use wizir::run_world::RunWorld;
 use wizir::span::Span;
 
 use super::tasks::{SchedulerTaskHandle, Task, TaskState};
@@ -289,7 +288,7 @@ impl<'program> Vm<'program> {
         let root_heap = TaskContext::new(TaskActivation::Active);
         let observing = driver.observing();
         Self {
-            _running: heap::RunningMachine::new(domain_layout(&program.world)),
+            _running: heap::RunningMachine::new(heap::DomainLayout::for_world(&program.world)),
             linear: program
                 .bodies
                 .iter()
@@ -399,18 +398,4 @@ fn session_cell(held: Slot) -> Slot {
             unreachable!("session state stores values, not runtime borrows")
         }
     }
-}
-
-fn domain_layout(world: &RunWorld) -> Option<heap::DomainLayout> {
-    let arena = world.domains?.arena;
-    let values = world
-        .structs
-        .get(arena.0 as usize)?
-        .fields
-        .iter()
-        .position(|field| field == "values")?;
-    Some(heap::DomainLayout {
-        arena: arena.0,
-        values,
-    })
 }

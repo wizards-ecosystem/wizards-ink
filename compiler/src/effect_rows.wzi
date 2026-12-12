@@ -1,6 +1,15 @@
 import world
 import world.World
 
+/// Behavior facets, in the order their names sort on the tool surfaces.
+pub let behavior = ["nondeterministic", "nonportable", "state", "suspend", "terminate"]
+
+pub let suspends = 1 << 3
+
+pub let allocates = 1 << 5
+
+pub let any_behavior = (1 << 6) - 1
+
 /// The effect forest: each effect's parent namespace, -1 for a root, and its children.
 pub struct Forest {
     parents: List<Int>
@@ -71,7 +80,7 @@ pub fn clause(found: World, forest: Forest, set: List<Int>) -> String {
 }
 
 /// Whether `outer` is `inner` or a namespace above it.
-fn covers(forest: Forest, outer: Int, inner: Int) -> Bool {
+pub fn covers(forest: Forest, outer: Int, inner: Int) -> Bool {
     var at = inner
     while at >= 0 {
         if at == outer {
