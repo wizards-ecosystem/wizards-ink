@@ -7,6 +7,9 @@ use unicode_width::UnicodeWidthStr as _;
 const MARKER: &str = "// Generated from unicode-width ";
 const LAST: u32 = 0x10_FFFF;
 
+/// A code point or inclusive range, `None` for the catch-all, with its columns and state.
+type Arm = (Option<(u32, u32)>, (u32, u32));
+
 fn main() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let version = locked_version(&read(&crate_dir.join("../../Cargo.lock")));
@@ -150,7 +153,7 @@ fn registry(version: &str) -> PathBuf {
 }
 
 /// The initializer of `static NAME`, from its `=` to the line that closes it.
-fn static_body<'a>(source: &'a str, name: &str) -> &'a str {
+fn static_body<'source>(source: &'source str, name: &str) -> &'source str {
     let start = source
         .find(&format!("static {name}:"))
         .unwrap_or_else(|| panic!("no static {name}"));
@@ -164,7 +167,7 @@ fn static_body<'a>(source: &'a str, name: &str) -> &'a str {
     &body[..end]
 }
 
-fn function<'a>(source: &'a str, name: &str) -> &'a str {
+fn function<'source>(source: &'source str, name: &str) -> &'source str {
     let start = source
         .find(&format!("fn {name}("))
         .unwrap_or_else(|| panic!("no fn {name}"));
@@ -220,12 +223,8 @@ fn width_infos(source: &str) -> HashMap<String, u32> {
         .collect()
 }
 
-/// The arms `lookup_width` gives a code point its packed table marks as special: a code point or
-/// range, or `None` for the catch-all, with its columns and state.
-fn special_cases(
-    body: &str,
-    infos: &HashMap<String, u32>,
-) -> Vec<(Option<(u32, u32)>, (u32, u32))> {
+/// The arms `lookup_width` gives a code point its packed table marks as special.
+fn special_cases(body: &str, infos: &HashMap<String, u32>) -> Vec<Arm> {
     body.lines()
         .filter_map(|line| {
             let (pattern, result) = line.trim().split_once(" => (")?;
