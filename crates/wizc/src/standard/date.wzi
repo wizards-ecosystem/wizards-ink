@@ -49,12 +49,12 @@ pub fn days_in_month(year: Int, month: Int) -> Int {
 
 /// The day of the week, 1 for Monday to 7 for Sunday; a date that does not exist panics.
 pub fn weekday(civil: Date) -> Int {
-    floor_mod(days_from_civil(civil) + 3, 7) + 1
+    (days_from_civil(civil) + 3).rem_euclid(7) + 1
 }
 
 /// The UTC time `seconds` after 1970-01-01T00:00:00Z; negative seconds are before it.
 pub fn from_unix(seconds: Int) -> DateTime {
-    let days = floor_div(seconds, 86400)
+    let days = seconds.div_euclid(86400)
     let rest = seconds - days * 86400
     DateTime(
         civil: civil_from_days(days),
@@ -195,18 +195,6 @@ fn number(c: List<String>, at: Int, width: Int) -> Int {
     value
 }
 
-fn floor_div(a: Int, b: Int) -> Int {
-    let quotient = a / b
-    if a % b < 0 {
-        return quotient - 1
-    }
-    quotient
-}
-
-fn floor_mod(a: Int, b: Int) -> Int {
-    a - floor_div(a, b) * b
-}
-
 fn within(field: String, value: Int, top: Int) {
     if value < 0 || value > top {
         panic("{field} {value} is not in 0..={top}")
@@ -220,7 +208,7 @@ fn days_from_civil(civil: Date) -> Int {
         panic("day {civil.day} is not in 1..={length}")
     }
     let y = if civil.month <= 2 { civil.year - 1 } else { civil.year }
-    let era = floor_div(y, 400)
+    let era = y.div_euclid(400)
     let year_of_era = y - era * 400
     let march_month = if civil.month > 2 { civil.month - 3 } else { civil.month + 9 }
     let day_of_year = (153 * march_month + 2) / 5 + civil.day - 1
@@ -230,7 +218,7 @@ fn days_from_civil(civil: Date) -> Int {
 
 fn civil_from_days(days: Int) -> Date {
     let z = days + 719468
-    let era = floor_div(z, 146097)
+    let era = z.div_euclid(146097)
     let day_of_era = z - era * 146097
     let year_of_era =
         (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365
