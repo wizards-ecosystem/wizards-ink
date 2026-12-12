@@ -6,6 +6,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use super::activation::member_of;
 use super::assess::{Facts, declared_foreign};
 use super::build::PluginDecl;
+use super::digest::tree_digest;
 use super::lock::{Acknowledgment, Lock, LockSource, LockedPackage, Provenance};
 use super::policy::Policy;
 use super::registry::{Registry, Row};
@@ -239,7 +240,7 @@ pub(super) fn path_member(
     let file = read_member(request, &files, relative, name, None)?;
     Ok(Fetched {
         file,
-        tree: store::digest_of(&files),
+        tree: tree_digest(&files),
         files,
     })
 }

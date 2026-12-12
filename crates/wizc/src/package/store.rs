@@ -457,10 +457,6 @@ fn io_at(label: &str, error: &io::Error) -> CompilerError {
     unreadable_package(Path::new(label), error)
 }
 
-pub(super) fn digest_of(files: &Files) -> String {
-    tree_digest(files)
-}
-
 pub(super) fn manifest_digest(files: &Files) -> String {
     let manifest = files
         .iter()
@@ -546,7 +542,7 @@ pub(super) fn cached(
         ));
     };
     let files = read_tree(request, &dir, &path)?;
-    if digest_of(&files) != tree {
+    if tree_digest(&files) != tree {
         return Err(refuse(
             "artifact-mismatch",
             &path,

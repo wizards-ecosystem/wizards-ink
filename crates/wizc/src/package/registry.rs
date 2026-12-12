@@ -8,7 +8,7 @@ use cap_std::fs::{Dir, OpenOptions};
 
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::digest::is_digest;
+use super::digest::{is_digest, tree_digest};
 use super::fields::{Fields, REGISTRY_CODES};
 use super::file::{Doc, Section, emit};
 use super::lock::Provenance;
@@ -17,8 +17,8 @@ use super::schema::{
 };
 use super::sign::{self, Owner, Signer};
 use super::store::{
-    Files, Project, cannot_write, digest_of, manifest_digest, place_tree, read_manifest,
-    read_record, read_tree, unreadable, write_atomic,
+    Files, Project, cannot_write, manifest_digest, place_tree, read_manifest, read_record,
+    read_tree, unreadable, write_atomic,
 };
 use super::{PACKAGE_FILE, parse_doc, refuse};
 use wizir::toml::{Entry, Pos, Value};
@@ -648,7 +648,7 @@ impl Registry {
             .open_dir(&relative)
             .map_err(|error| unreadable(Path::new(&path), &error))?;
         let files = read_tree(request, &dir, &path)?;
-        if digest_of(&files) != tree {
+        if tree_digest(&files) != tree {
             return Err(refuse(
                 "artifact-mismatch",
                 &path,
@@ -867,7 +867,7 @@ pub(super) fn publish(
         .map_err(|error| unreadable(Path::new(&label), &error))?;
     let file = parse_package_file(request, &label, &text, false)?;
     let files = read_tree(request, &project.dir, &package_dir.display().to_string())?;
-    let tree = digest_of(&files);
+    let tree = tree_digest(&files);
     let manifest = manifest_digest(&files);
     let name = &file.name;
     let mut held = registry.lock(request)?;
