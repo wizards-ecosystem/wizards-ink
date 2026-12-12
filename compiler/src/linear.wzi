@@ -1165,7 +1165,11 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
     let loans = w.loans.len()
     let field = view.kind(w.s, callee) == FieldExpr
     let optional = field && view.has_token(w.s, callee, QuestionDot)
-    let base = if field && (receiver.is_some() || optional) {
+    let reads_field = match found.callee {
+        CallsValue(_) => true
+        _ => false
+    }
+    let base = if field && (receiver.is_some() || optional || reads_field) {
         view.children(w.s, callee).get(0)
     } else {
         None

@@ -7,6 +7,7 @@ use wizir::ids::StructId;
 use wizir::ids::{ExprId, Site};
 use wizir::span::Span;
 
+use super::calls::ReceiverPassing;
 use super::moves::merge;
 use super::storage::{Path, Result, State};
 use super::{Flow, Walk, loops, pop_scalar, push_scalar};
@@ -428,9 +429,10 @@ impl<'budget> Walk<'budget> {
         work: &mut Work<'budget>,
     ) -> Result<()> {
         work.push(|| Frame::Writebacks(expr))?;
-        if self.receiver_reads(expr)? && self.is_read_loan(base)? {
+        let reads = self.receiver_reads(expr)?;
+        if reads && self.is_read_loan(base)? {
             work.push(|| Frame::EndReadLoan)?;
-        } else if self.receiver_borrows(expr)? || self.receiver_reads(expr)? {
+        } else if reads || !matches!(self.receiver_passing(expr)?, ReceiverPassing::Value) {
             work.push(|| Frame::Discard(base, Site::Expr(expr)))?;
         } else {
             work.push(|| Frame::Consume(base))?;

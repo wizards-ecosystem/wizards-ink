@@ -1,0 +1,37 @@
+// run
+// rules: R-UNWIND
+
+resource Route {
+    name: String
+    handle: fn(Int) -> Int uses io
+}
+
+fn close(route: Route) uses io {
+    match route {
+        Route(name: name, handle: _) => print("closed {name}")
+    }
+}
+
+fn double(n: Int) -> Int uses io {
+    print("handled {n}")
+    n * 2
+}
+
+fn route(name: String) -> Route {
+    Route(name: name, handle: double)
+}
+
+fn fail() -> Int {
+    panic("argument failed")
+}
+
+fn main() uses io {
+    assert route("normal").handle(5) == 10
+    assert (Some(route("optional"))?.handle(3) ?? 0) == 6
+    let missing: Route? = None
+    assert missing?.handle(fail()).is_none()
+    let failed = supervise {
+        route("abnormal").handle(fail())
+    }
+    assert failed.is_err()
+}

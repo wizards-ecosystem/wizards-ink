@@ -1,8 +1,10 @@
 use crate::ast::{self, ExprKind};
+use crate::check::NameRes;
 use crate::compiler_control::CompilerError;
 use wizir::ids::{ExprId, Site};
 use wizir::span::Span;
 
+use super::calls::ReceiverPassing;
 use super::driver::{BlockState, ClosureState, Frame, Use, Work};
 use super::storage::{Ownership, Path, Result, State};
 use super::{Flow, PlaceRoot, Walk, is_published_closure_body, owned_vec};
@@ -197,21 +199,47 @@ impl<'budget> Walk<'budget> {
             args,
             optional,
         })?;
-        let usage = if self.receiver_borrows(expr)? {
-            if self.receiver_mutates(expr)? {
-                self.check_mutation(base)?;
+        let usage = match self.receiver_passing(expr)? {
+            ReceiverPassing::CallableField => self.callable_receiver_use(base)?,
+            ReceiverPassing::Inout => {
+                if self.receiver_mutates(expr)? {
+                    self.check_mutation(base)?;
+                }
+                Use::Place
             }
-            Use::Place
-        } else if self.receiver_reads(expr)? {
-            if self.is_read_loan(base)? {
-                work.push(|| Frame::ReadLoan(base))?;
+            ReceiverPassing::Value if self.receiver_reads(expr)? => {
+                if self.is_read_loan(base)? {
+                    work.push(|| Frame::ReadLoan(base))?;
+                }
+                Use::Borrow
             }
-            Use::Borrow
-        } else {
-            Use::Value
+            ReceiverPassing::Value => Use::Value,
         };
         work.push(|| Frame::Expr(base, usage))?;
         Ok(())
+    }
+
+    fn callable_receiver_use(&self, mut receiver: ExprId) -> Result<Use> {
+        loop {
+            match self.expr_kind(receiver)? {
+                ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ExprKind::Index { base, .. } => {
+                    receiver = *base;
+                }
+                ExprKind::Name(_) => {
+                    self.budget.lookup(4)?;
+                    return Ok(match self.tables.name_resolutions.get(&receiver) {
+                        Some(NameRes::Local(_) | NameRes::Capture(_)) => Use::Place,
+                        _ => Use::Borrow,
+                    });
+                }
+                _ => return Ok(Use::Borrow),
+            }
+        }
     }
 
     fn start_call(

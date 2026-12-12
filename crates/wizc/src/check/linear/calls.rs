@@ -7,6 +7,12 @@ use wizir::ids::ExprId;
 use super::storage::{Ownership, Path, Result};
 use super::{PlaceRoot, Walk, owned_vec, push_scalar};
 
+pub(super) enum ReceiverPassing {
+    Value,
+    Inout,
+    CallableField,
+}
+
 impl Walk<'_> {
     /// Exclusive access begins after every argument, so a place an argument moved is gone.
     pub(super) fn check_access(&mut self, call: ExprId) -> Result<()> {
@@ -122,12 +128,12 @@ impl Walk<'_> {
         Ok(false)
     }
 
-    pub(super) fn receiver_borrows(&self, expr: ExprId) -> Result<bool> {
+    pub(super) fn receiver_passing(&self, expr: ExprId) -> Result<ReceiverPassing> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_resolutions.get(&expr) else {
-            return Ok(false);
+            return Ok(ReceiverPassing::Value);
         };
-        let borrows = match &resolution.target {
+        let inout = match &resolution.target {
             CallTarget::Fn(id) => {
                 self.budget.lookup(4)?;
                 self.world
@@ -151,12 +157,16 @@ impl Walk<'_> {
                     .first()
                     .is_some_and(|parameter| parameter.inout)
             }
-            CallTarget::Value => true,
+            CallTarget::Value => return Ok(ReceiverPassing::CallableField),
             CallTarget::StructCtor(_) | CallTarget::StructUpdate(_) | CallTarget::Variant(..) => {
                 false
             }
         };
-        Ok(borrows)
+        Ok(if inout {
+            ReceiverPassing::Inout
+        } else {
+            ReceiverPassing::Value
+        })
     }
 
     fn writeback_argument(
@@ -170,7 +180,11 @@ impl Walk<'_> {
             _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
         };
         match source {
-            crate::check::ArgSource::Receiver if self.receiver_borrows(call)? => Ok(receiver),
+            crate::check::ArgSource::Receiver
+                if matches!(self.receiver_passing(call)?, ReceiverPassing::Inout) =>
+            {
+                Ok(receiver)
+            }
             crate::check::ArgSource::Given(index) => {
                 self.budget.lookup(4)?;
                 let arg = args

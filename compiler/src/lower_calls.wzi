@@ -6,6 +6,7 @@ import holds
 import lower
 import lower.Lowering
 import lower.Step
+import lower.Value
 import lower.Want
 import lower_cleanup
 import lower_places
@@ -66,12 +67,12 @@ pub fn call(l: inout Lowering, step: Step) {
     }
     if optional {
         optional_call(&l, step, found, callee, items)
-    } else if value_type(found).is_some() && field {
-        return lower.not_yet(&l, "a call of a function a field holds")
+    } else if let (Some(field), Some(ty)) = (l.typed.fields[at], value_type(found)) {
+        field_call(&l, step, found, callee, items, field, ty)
     } else if step.phase == 0 {
         enter(&l, step, found, callee, items)
     } else {
-        finish(&l, step, found, items)
+        finish(&l, step, found, items, None)
     }
 }
 
@@ -114,6 +115,65 @@ fn schedule_arguments(l: inout Lowering, items: List<Item>, window: Register) {
             Placed | Lent => Located
         }
         lower.schedule(&l, item.node, want)
+    }
+}
+
+fn field_call(
+    l: inout Lowering,
+    step: Step,
+    found: typed.Call,
+    callee: NodeId,
+    items: List<Item>,
+    field: Int,
+    function_ty: TypeId,
+) {
+    let base =
+        lower.first_child(l, callee) ?? return lower.not_yet(&l, "a call's receiver")
+    let ty = lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped receiver")
+    let located = typed.is_place(l.s, l.typed, base)
+    let retained = !located && !lower_places.copyable(&l, ty)
+    match step.phase {
+        0 => {
+            let dst = lower.target(&l, step.want)
+            let mark = l.b.mark()
+            let count = window_size(found, items)
+            let window = if count == 0 { dst } else { l.b.window(count) }
+            lower.save(&l, dst.index)
+            lower.save(&l, mark)
+            lower.save(&l, window.index)
+            lower.resume(&l, step, 1)
+            lower.schedule(&l, base, if located { Located } else { Anywhere })
+        }
+        1 => {
+            let window = lower.restore(&l)
+            let place = if located {
+                lower.located(&l)
+            } else {
+                let reg = lower.read(l, lower.value(&l))
+                if retained {
+                    lower_cleanup.hold(&l, reg)
+                    lower.save(&l, reg.index)
+                }
+                wirm.Place(root: Local(reg), path: wirm.PathId(index: 0))
+            }
+            var path = l.program.paths.items[place.path.index]
+            path.push(ToField(field))
+            let selected = wirm.Place(root: place.root, path: wirm.path(&l.program, path))
+            let function = l.b.temp()
+            let pc = l
+                .b
+                .load(
+                    function,
+                    wirm.Operand(place: selected, mode: Copied),
+                    lower.span(l, step.node),
+                )
+            lower.writes(&l, pc, function_ty)
+            lower.answer(&l, Written(function))
+            lower.save(&l, window)
+            lower.resume(&l, step, 2)
+            schedule_arguments(&l, items, Register(index: window))
+        }
+        _ => finish(&l, step, found, items, if retained { Some(ty) } else { None })
     }
 }
 
@@ -426,7 +486,13 @@ fn argument_places(
     places
 }
 
-fn finish(l: inout Lowering, step: Step, found: typed.Call, items: List<Item>) {
+fn finish(
+    l: inout Lowering,
+    step: Step,
+    found: typed.Call,
+    items: List<Item>,
+    retained: TypeId?,
+) {
     let places = argument_places(&l, items, window_size(found, items))
     let value = if value_type(found).is_some() {
         Some(lower.read(l, lower.value(&l)))
@@ -434,6 +500,11 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call, items: List<Item>) {
         None
     }
     let window = Register(index: lower.restore(&l))
+    let receiver = if retained.is_some() {
+        Some(Register(index: lower.restore(&l)))
+    } else {
+        None
+    }
     let mark = lower.restore(&l)
     let dst = Register(index: lower.restore(&l))
     let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped call")
@@ -455,6 +526,10 @@ fn finish(l: inout Lowering, step: Step, found: typed.Call, items: List<Item>) {
     }
     for reg in held(&l, items, window) {
         lower_cleanup.let_go(&l, reg)
+    }
+    if let (Some(reg), Some(ty)) = (receiver, retained) {
+        lower_cleanup.let_go(&l, reg)
+        lower_cleanup.discard(&l, reg, ty, step.node)
     }
     l.b.free_to(mark)
     if types.kind(l.world.types, ty) == Never {

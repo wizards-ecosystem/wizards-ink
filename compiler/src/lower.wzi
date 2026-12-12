@@ -324,14 +324,33 @@ fn test_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     let declared = l.world.tests[index]
     let name = "test \"{declared.name}\""
     let t = l.typed_tests[index] ?? return not_yet(&l, "{name}, a body no check typed")
-    if declared.takes_caps {
-        return not_yet(&l, "a test that takes the root capability")
-    }
     begin(&l, t, declared.module, [], [])
     let span = span(l, declared.node)
     l.b = wirm.body(l.program.table, name, declared.module, span, [], t.slots.len())
+    if declared.takes_caps {
+        test_root(&l, span)
+    }
     frame(&l, t.root, [])
     finish(&l, id)
+}
+
+fn test_root(l: inout Lowering, at: wirm.Span) {
+    for index in 0..l.world.builtins.len() {
+        let builtin = l.world.builtins[index]
+        if builtin.module == l.world.prelude && builtin.name == "%test_root" {
+            let callee = wirm.Callee.ToBuiltin(builtin_id(&l, index))
+            let slot = Register(index: 0)
+            let cell = is_cell(l, slot.index)
+            let target = if cell { l.b.temp() } else { slot }
+            let pc = l.b.call(target, callee, target, 0, wirm.WritebacksId(index: 0), at)
+            writes(&l, pc, builtin.signature.result)
+            if cell {
+                let _ = store_cell(&l, slot.index, target, at)
+            }
+            return
+        }
+    }
+    panic("the language source does not name the test root builtin")
 }
 
 /// A closure's body, `spawn`'s and `supervise`'s included: its own frame over its enclosing
