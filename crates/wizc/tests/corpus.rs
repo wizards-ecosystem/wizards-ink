@@ -1144,6 +1144,18 @@ fn materialized(root: &Path) -> Option<PathBuf> {
     Some(copy)
 }
 
+/// The project at `root` loaded by stage 0 as `materialized` holds it; `None` where this host cannot.
+fn load_materialized(
+    root: &Path,
+) -> Option<Result<(Vec<ModuleData>, usize), wizc::compiler_control::CompilerError>> {
+    let disk = materialized(root)?;
+    let loaded = project::load_project(&disk);
+    if disk.as_path() != root {
+        let _ = std::fs::remove_dir_all(&disk);
+    }
+    Some(loaded)
+}
+
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("create the second checkout");
     for entry in std::fs::read_dir(from).expect("read the project") {
@@ -2229,7 +2241,9 @@ fn reported_by_wzi_run(built: &Built, case: &Case, program: String) -> Reported 
 /// One run program compiled, or a project loaded from `root`.
 fn built_of(case: &Case, root: Option<&Path>) -> Result<Built, String> {
     let (modules, entry) = if let Some(root) = root {
-        project::load_project(root).map_err(|error| error.to_string())?
+        load_materialized(root)
+            .ok_or("its `world` needs a Unix host")?
+            .map_err(|error| error.to_string())?
     } else {
         let module = analyzed_at(&case.name, &case.file, case.source.clone(), case.level);
         (
@@ -2270,7 +2284,7 @@ fn runs(case: &Case) -> bool {
         && case
             .project
             .as_deref()
-            .is_none_or(|root| project::load_project(root).is_ok())
+            .is_none_or(|root| matches!(load_materialized(root), Some(Ok(_))))
 }
 
 /// `on_workers` over the cases `keep` keeps.
