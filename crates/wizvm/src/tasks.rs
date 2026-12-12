@@ -443,7 +443,7 @@ impl Vm<'_> {
         if self.cancellation_checkpoint(site, anchor) {
             return Some(self.cancellation(site));
         }
-        let open = self.task(self.current).open.clone();
+        let open = &self.task(self.current).open;
         let floor = self.cleanup_floor().min(open.len());
         let Some(failed) = open[floor..]
             .iter()
@@ -466,16 +466,14 @@ impl Vm<'_> {
             }
             return None;
         };
-        let failed = floor + failed;
+        let open = open[floor + failed..].to_vec();
         // Leaving through a failed scope abandons everything nested in it.
-        for scope in &open[failed..] {
+        for scope in &open {
             for child in self.scope(*scope).living_children() {
                 self.cancel_task(child);
             }
         }
-        let deferred = open[failed..]
-            .iter()
-            .any(|scope| self.scope(*scope).live > 0);
+        let deferred = open.iter().any(|scope| self.scope(*scope).live > 0);
         self.observe_transition(
             self.current_key(),
             wizexec::runtime::observations::Kind::ScopeFailureCheckpoint {
@@ -503,14 +501,11 @@ impl Vm<'_> {
             return None;
         }
         // The unwind leaves these scopes as their frames go, like any other exit.
-        self.scope_mut(open[failed])
-            .failure
-            .take()
-            .map(|mut failure| {
-                failure.unwind_module = site.module;
-                failure.unwind_span = site.span;
-                failure
-            })
+        self.scope_mut(open[0]).failure.take().map(|mut failure| {
+            failure.unwind_module = site.module;
+            failure.unwind_span = site.span;
+            failure
+        })
     }
 
     pub(super) fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
