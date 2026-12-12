@@ -1,0 +1,29 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+enum Slot {
+    Full(Ledger)
+    Empty
+}
+
+struct Desk {
+    slot: Slot
+    extra: Ledger
+}
+
+fn main() uses io {
+    let desk = Desk(slot: Full(Ledger(name: "slotted")), extra: Ledger(name: "extra"))
+    match desk.slot {
+        Full(ledger) => print("took {ledger.name}")
+        Empty => print("empty")
+    }
+    print("done")
+}

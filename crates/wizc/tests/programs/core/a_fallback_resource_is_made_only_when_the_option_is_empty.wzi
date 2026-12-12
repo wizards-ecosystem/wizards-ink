@@ -1,0 +1,24 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn fresh(name: String) -> Ledger uses io {
+    print("making {name}")
+    Ledger(name: name)
+}
+
+fn main() uses io {
+    let held: Ledger? = Some(Ledger(name: "held"))
+    let first = held ?? fresh("spare")
+    print("have {first.name}")
+    let none: Ledger? = None
+    let second = none ?? fresh("spare")
+    print("have {second.name}")
+}

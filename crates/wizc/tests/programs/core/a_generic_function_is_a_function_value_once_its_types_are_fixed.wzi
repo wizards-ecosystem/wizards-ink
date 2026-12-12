@@ -1,0 +1,16 @@
+// run
+fn pair<T>(x: T) -> (T, T) {
+    (x, x)
+}
+
+fn apply(f: fn(Int) -> (Int, Int), n: Int) -> (Int, Int) {
+    f(n)
+}
+
+fn main() uses io {
+    let words: fn(String) -> (String, String) = pair
+    print("{words("a")}")
+    print("{apply(pair, 4)}")
+    let flags = [true, false].map(pair)
+    print("{flags}")
+}

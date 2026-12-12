@@ -1,0 +1,15 @@
+// run
+import std.math
+
+fn show(x: read Float) uses io {
+    print("{x}")
+}
+
+fn twice(x: read Float) -> Float {
+    x * 2.0
+}
+
+fn main() uses io {
+    show(math.pi)
+    print("{twice(math.e)}")
+}
