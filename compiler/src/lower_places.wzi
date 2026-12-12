@@ -631,15 +631,22 @@ fn tuple_assign(
         let into = located(&l, leaf) ?? return None
         let ty = lower.type_of(l, leaf) ?? return lower.stop(&l, "an untyped place")
         let class = lower.class(&l, ty)
-        if class == Ownership.Linear || class == Ownership.Resource {
-            return lower.not_yet(&l, "a linear value written by a tuple assignment")
-        }
         let source = wirm.path(&l.program, parts.map(fn(part) { ToField(part) }))
         let at = lower.span(l, leaf)
+        if let Local(slot) = into.place.root {
+            if into.place.path.index == 0 && !copyable(&l, ty) {
+                lower_cleanup.release(&l, [slot.index], at)
+            }
+        }
         let _ = l
             .b
             .tuple_write(into.place.root, into.place.path, whole, source, class, at)
         l.b.free_to(leaf_mark)
+    }
+    if let Some(ty) = lower.type_of(l, value) {
+        if !copyable(&l, ty) {
+            lower_cleanup.release(&l, [whole.index], lower.span(l, node))
+        }
     }
     l.b.free_to(mark)
     Some(Unwanted)

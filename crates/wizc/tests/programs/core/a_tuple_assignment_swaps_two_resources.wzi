@@ -1,0 +1,18 @@
+// run
+resource Token {
+    name: String
+}
+
+fn close(t: Token) uses io {
+    let Token(name) = t
+    print("close {name}")
+}
+
+fn main() uses io {
+    var a = Token(name: "a")
+    var b = Token(name: "b")
+    (a, b) = (b, a)
+    print("swapped")
+    let Token(name) = a
+    print("a holds {name}")
+}
