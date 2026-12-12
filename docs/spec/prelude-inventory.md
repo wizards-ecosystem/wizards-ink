@@ -486,6 +486,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `map` | `fn map<T, resource U>(List<T>, fn(T) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `map` | `fn map<resource T, resource U>(Option<T>, fn(T) -> U) -> Option<U>` | Wizzy | none | forwards callback, forwards cleanup T |
 | `prelude` | `map` | `fn map<resource U>(Range, fn(Int) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
+| `prelude` | `map` | `fn map<resource U>(Stride, fn(Int) -> U) -> List<U>` | Wizzy | none | forwards callback, forwards cleanup U |
 | `prelude` | `max` | `fn max(Float, Float) -> Float` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int, Int) -> Int` | primitive | none | none |
 | `prelude` | `max` | `fn max(Int128, Int128) -> Int128` | primitive | none | none |
@@ -583,6 +584,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `prelude` | `target` | `fn target<resource N, resource E>(read Graph<N, E>, Link<N, E>) -> Handle<N>` | Wizzy | none | none |
 | `prelude` | `to_bytes` | `fn to_bytes(List<Uint8>) -> Bytes` | primitive | none | none |
 | `prelude` | `to_list` | `fn to_list(Range) -> List<Int>` | Wizzy | none | none |
+| `prelude` | `to_list` | `fn to_list(Stride) -> List<Int>` | Wizzy | none | none |
 | `prelude` | `to_list` | `fn to_list<T: Hash>(Set<T>) -> List<T>` | Wizzy | none | none |
 | `prelude` | `to_lower` | `fn to_lower(String) -> String` | primitive | none | none |
 | `prelude` | `to_set` | `fn to_set<T: Hash>(List<T>) -> Set<T>` | Wizzy | none | none |

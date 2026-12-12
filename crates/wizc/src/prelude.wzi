@@ -87,6 +87,22 @@ pub fn reversed(window: Range) -> Stride {
     Stride(window: window)
 }
 
+pub fn to_list(window: Stride) -> List<Int> {
+    var out = List<Int>()
+    for i in window {
+        out.push(i)
+    }
+    out
+}
+
+pub fn map<resource U>(window: Stride, f: fn(Int) -> U) -> List<U> {
+    var out: List<U> = []
+    for i in window {
+        out.push(f(i))
+    }
+    out
+}
+
 pub fn map<resource U>(window: Range, f: fn(Int) -> U) -> List<U> {
     var out: List<U> = []
     for i in window {

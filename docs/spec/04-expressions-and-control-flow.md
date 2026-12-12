@@ -294,7 +294,7 @@ An inclusive range reaching `Int`'s largest value terminates and does not overfl
 `(a..b).reversed()` and `(a..=b).reversed()` count down instead. They return a `Stride`,
 a prelude type that is an opaque plain value: it visits the values the range holds from the
 last to the first, `(1..4).reversed()` giving 3, 2, 1 and `(1..=4).reversed()` giving 4, 3,
-2, 1. `for` accepts a `Stride` as it accepts a `Range`, and `for i in (a..b).reversed()` does not
+2, 1. `for`, `to_list()` and `map(f)` take a `Stride` as they take a `Range`, and `for i in (a..b).reversed()` does not
 allocate a Range or a Stride merely to take it apart again. An empty range reversed runs zero
 times. A reversed inclusive range that starts at `Int`'s smallest value or
 ends at its largest terminates. A `Stride` is not a window: `xs[(0..2).reversed()]` is a

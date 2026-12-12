@@ -1,0 +1,8 @@
+// run
+fn main() uses io {
+    let maximum = 9223372036854775807
+    let names = (1..=3).reversed().map(fn(i) { "n{i}" })
+    print("{(1..5).reversed().to_list()} {names} {(4..4).reversed().to_list()}")
+    let top = ((maximum - 1)..=maximum).reversed().map(fn(i) { maximum - i })
+    print("{top} {(5..2).reversed().map(fn(i) { i })}")
+}
