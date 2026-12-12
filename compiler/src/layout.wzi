@@ -48,8 +48,25 @@ pub struct Docs {
     broken_ends: List<Bool>
 }
 
+let nil_doc = 0
+
+let line_doc = 1
+
+let soft_line_doc = 2
+
+let hard_line_doc = 3
+
+let blank_doc = 4
+
+let break_parent_doc = 5
+
+let soft_space_doc = 6
+
+let broken_comma_doc = 7
+
+/// No documents but those that take no argument, each made once, at the ids above.
 pub fn docs() -> Docs {
-    Docs(
+    var d = Docs(
         pieces: [],
         texts: [],
         first: [],
@@ -61,6 +78,23 @@ pub fn docs() -> Docs {
         broken_run: [],
         broken_ends: [],
     )
+    reach(&d, 0, false, 0, false)
+    let _ = add(&d, Concat, "", 0, 0, false)
+    reach(&d, 1, false, 0, true)
+    let _ = add(&d, Line, "", 0, 0, false)
+    reach(&d, 0, false, 0, true)
+    let _ = add(&d, SoftLine, "", 0, 0, false)
+    reach(&d, 0, true, 0, true)
+    let _ = add(&d, HardLine, "", 0, 0, true)
+    reach(&d, 0, true, 0, true)
+    let _ = add(&d, Blank, "", 0, 0, true)
+    reach(&d, 0, false, 0, false)
+    let _ = add(&d, BreakParent, "", 0, 0, true)
+    reach(&d, 1, false, 1, false)
+    let _ = add(&d, SoftSpace, "", 0, 0, false)
+    reach(&d, 0, false, 1, false)
+    let _ = add(&d, BrokenComma, "", 0, 0, false)
+    d
 }
 
 fn add(
@@ -133,43 +167,35 @@ pub fn multiline(d: inout Docs, text: String) -> Int {
 }
 
 pub fn line(d: inout Docs) -> Int {
-    reach(&d, 1, false, 0, true)
-    add(&d, Line, "", 0, 0, false)
+    line_doc
 }
 
 pub fn soft_line(d: inout Docs) -> Int {
-    reach(&d, 0, false, 0, true)
-    add(&d, SoftLine, "", 0, 0, false)
+    soft_line_doc
 }
 
 pub fn hard_line(d: inout Docs) -> Int {
-    reach(&d, 0, true, 0, true)
-    add(&d, HardLine, "", 0, 0, true)
+    hard_line_doc
 }
 
 pub fn blank(d: inout Docs) -> Int {
-    reach(&d, 0, true, 0, true)
-    add(&d, Blank, "", 0, 0, true)
+    blank_doc
 }
 
 pub fn break_parent(d: inout Docs) -> Int {
-    reach(&d, 0, false, 0, false)
-    add(&d, BreakParent, "", 0, 0, true)
+    break_parent_doc
 }
 
 pub fn soft_space(d: inout Docs) -> Int {
-    reach(&d, 1, false, 1, false)
-    add(&d, SoftSpace, "", 0, 0, false)
+    soft_space_doc
 }
 
 pub fn broken_comma(d: inout Docs) -> Int {
-    reach(&d, 0, false, 1, false)
-    add(&d, BrokenComma, "", 0, 0, false)
+    broken_comma_doc
 }
 
 pub fn nil(d: inout Docs) -> Int {
-    reach(&d, 0, false, 0, false)
-    add(&d, Concat, "", d.parts.len(), 0, false)
+    nil_doc
 }
 
 pub fn concat(d: inout Docs, parts: List<Int>) -> Int {
