@@ -1,0 +1,53 @@
+// run
+// rules: R-CANCEL, P-NET
+// world: {"network": {"servers": [{"address": "10.0.0.5", "port": 80, "response": ["reply"], "delayMs": 50}]}}
+// stdin: 10.0.0.5\n80\nfinish\n
+import std.io
+import std.net
+
+resource Marker {
+    name: String
+}
+
+fn close(marker: Marker) uses io {
+    match marker {
+        Marker(name: name) => print(name)
+    }
+}
+
+struct Connection {
+    marker: Marker
+    socket: net.Socket
+}
+
+fn read_once(socket: net.Socket, ready: Channel<()>) uses io {
+    var held = Connection(marker: Marker(name: "connection closed"), socket: socket)
+    ready.send(())
+    let _ = net.read(&held.socket, 16)
+    print("unexpected read")
+}
+
+fn stop(ready: Channel<()>) {
+    let _ = ready.receive()
+    panic("cancel the reader")
+}
+
+fn main(caps: Caps) uses io, net.connect {
+    let address = io.read_line().unwrap().unwrap()
+    let port = io.read_line().unwrap().unwrap().parse_int().unwrap()
+    let host = net.host(caps, address).unwrap()
+    let socket = net.connect(host, port).unwrap()
+    let ready: Channel<()> = channel(0)
+    let result = supervise {
+        scope {
+            let _ = spawn stop(ready)
+            let _ = spawn read_once(socket, ready)
+        }
+    }
+    match result {
+        Ok(_) => print("unexpected return")
+        Err(fault) => print("supervised: {fault.message()}")
+    }
+    io.flush()
+    assert io.read_line().unwrap().unwrap() == "finish"
+}

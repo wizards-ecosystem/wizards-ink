@@ -1,6 +1,6 @@
 #[cfg(not(target_family = "wasm"))]
 use crate::code::Program;
-use crate::code::{Body, Effects, Op, Reg, Root, Tables};
+use crate::code::{Body, Effects, Op, ParamMode, Reg, Root, Tables};
 use crate::verify;
 
 /// The registers an instruction reads, and those whose value it may change.
@@ -10,7 +10,7 @@ pub(super) struct Flow {
 }
 
 pub(super) fn body_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
-    body.code.iter().map(|&op| flow(op, tables)).collect()
+    body.code.iter().map(|&op| flow(body, op, tables)).collect()
 }
 
 pub(super) fn root_local(root: Root) -> Option<Reg> {
@@ -27,7 +27,7 @@ pub(super) fn plan_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
         .iter()
         .enumerate()
         .map(|(pc, &op)| {
-            let mut flow = flow(op, tables);
+            let mut flow = flow(body, op, tables);
             for reg in Effects::of_plan(tables, body.unwind[pc]).uses() {
                 if !flow.uses.contains(&reg) {
                     flow.uses.push(reg);
@@ -85,10 +85,21 @@ pub(super) fn solve_liveness(
     }
 }
 
-fn flow(op: Op, tables: Tables<'_>) -> Flow {
+fn flow(body: &Body, op: Op, tables: Tables<'_>) -> Flow {
     let effects = op.effects(tables);
+    let mut uses: Vec<_> = effects.uses().collect();
+    // A normal return delivers every inout parameter as well as the explicit
+    // result. Its final store is observable even if the callee never reads it.
+    if matches!(op, Op::Return(_)) {
+        for (slot, param) in body.params.iter().enumerate() {
+            let reg = slot as Reg;
+            if param.mode == ParamMode::Inout && !uses.contains(&reg) {
+                uses.push(reg);
+            }
+        }
+    }
     Flow {
-        uses: effects.uses().collect(),
+        uses,
         defs: effects.changes().collect(),
     }
 }

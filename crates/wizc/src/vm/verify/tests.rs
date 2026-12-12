@@ -2,7 +2,7 @@ use wizir::verify::{InvalidBytecode, verify};
 
 use wizir::code::{
     Body, BodyId, Callee, CleanupDrop, CleanupPlan, Op, OwnershipClass, PlanKind, Program, Reg,
-    Rep, Type, Typing,
+    Rep, Root, Type, Typing,
 };
 use wizir::ids::ModuleId;
 use wizir::span::Span;
@@ -267,6 +267,64 @@ fn a_malformed_image_is_refused_or_traps() {
         );
         assert!(outcome.failure.unwrap_or_default().contains(trap), "{name}");
     }
+}
+
+#[test]
+fn inout_representation_must_match_on_entry_and_return() {
+    let mut inout = crate::vm::compile_source(
+        "fn reset(x: inout Int) { x = 5 }\n\
+         fn main() uses io {\n var x = 1\n let y = true\n reset(&x)\n print(\"{x} {y}\")\n}\n",
+    );
+    assert_eq!(verify_program(&inout), Ok(()));
+    let main = inout
+        .bodies
+        .iter()
+        .find(|body| body.name == "main")
+        .unwrap();
+    let boolean = main
+        .code
+        .iter()
+        .find_map(|op| match *op {
+            Op::Bool(reg, true) => Some(reg),
+            _ => None,
+        })
+        .expect("the live Boolean");
+    let writebacks = main
+        .code
+        .iter()
+        .find_map(|op| match *op {
+            Op::Call(_, Callee::Fn(_), _, _, id) if id != 0 => Some(id),
+            _ => None,
+        })
+        .expect("the inout call");
+    let index = writebacks as usize;
+    let original = inout.writebacks[index][0].source.place.root;
+    inout.writebacks[index][0].source.place.root = Root::Local(boolean);
+    assert_eq!(
+        refused(&inout),
+        "a writeback's source has its parameter's type"
+    );
+    inout.writebacks[index][0].source.place.root = original;
+
+    let reset = inout
+        .bodies
+        .iter_mut()
+        .find(|body| body.name == "reset")
+        .unwrap();
+    let (pc, reg) = reset
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match *op {
+            Op::Int(reg, 5) => Some((pc, reg)),
+            _ => None,
+        })
+        .expect("the assigned integer");
+    reset.code[pc] = Op::Bool(reg, true);
+    assert_eq!(
+        refused(&inout),
+        "a return restores each inout parameter's representation"
+    );
 }
 
 #[test]

@@ -255,10 +255,21 @@ fn operands(
             )?;
             place_rep(shapes, body, state, Place { root, path }, site).map(drop)
         }
-        Op::Return(src) => site.require(
-            held(src).rep().is_some_and(|rep| rep.le(body.result)),
-            "a return delivers its body's result representation",
-        ),
+        Op::Return(src) => {
+            site.require(
+                held(src).rep().is_some_and(|rep| rep.le(body.result)),
+                "a return delivers its body's result representation",
+            )?;
+            for (slot, param) in body.params.iter().enumerate() {
+                if param.mode == ParamMode::Inout {
+                    site.require(
+                        state[slot].le(body.entry[slot]),
+                        "a return restores each inout parameter's representation",
+                    )?;
+                }
+            }
+            Ok(())
+        }
         Op::Spawn(_, closure) | Op::Supervise(_, closure, _) => site.require(
             held(closure) == Type::Owned(Rep::Closure),
             "a task runs an owned closure",
@@ -362,6 +373,12 @@ fn call(
     let program = shapes.program;
     let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
     let seated = &program.writebacks[writebacks as usize];
+    // Whole places retain their representation. A projected field or element can
+    // have its type erased in WIR-M, but the path must still be valid.
+    let writeback_rep = |place: Place| -> Result<Option<Rep>, InvalidBytecode> {
+        let rep = place_rep(shapes, body, state, place, site)?;
+        Ok((rep != Rep::Any || program.paths[place.path as usize].is_empty()).then_some(rep))
+    };
     if let Callee::Builtin(id) = callee {
         let row = program.world.builtins[id.0 as usize].row;
         for (slot, param) in row.params.iter().enumerate() {
@@ -369,20 +386,10 @@ fn call(
                 .first()
                 .filter(|writeback| writeback.param as usize == slot);
             let argument = if let Some(writeback) = writeback {
-                let place = writeback.source.place;
-                if program.paths[place.path as usize].is_empty() {
-                    match place.root {
-                        Root::Local(reg) => held(reg).rep(),
-                        Root::Capture(index) => Some(body.captures[index as usize].rep),
-                    }
-                } else {
-                    let rep = place_rep(shapes, body, state, place, site)?;
-                    if rep == Rep::Any {
-                        // Field and element representations can be erased.
-                        continue;
-                    }
-                    Some(rep)
-                }
+                let Some(rep) = writeback_rep(writeback.source.place)? else {
+                    continue;
+                };
+                Some(rep)
             } else {
                 held(start + slot as u32).rep()
             };
@@ -394,13 +401,23 @@ fn call(
         }
         return Ok(());
     }
-    for writeback in seated {
-        place_rep(shapes, body, state, writeback.source.place, site)?;
-    }
     let target = program
         .function(callee)
         .and_then(|function| program.fns.get(function.0 as usize))
         .and_then(|&target| program.bodies.get(target.0 as usize));
+    for writeback in seated {
+        let actual = writeback_rep(writeback.source.place)?;
+        if let (Some(target), Some(actual)) = (target, actual) {
+            site.require(
+                target
+                    .entry
+                    .get(writeback.param as usize)
+                    .and_then(|param| param.rep())
+                    .is_some_and(|expected| actual.le(expected)),
+                "a writeback's source has its parameter's type",
+            )?;
+        }
+    }
     for slot in 0..count {
         if seated.iter().any(|writeback| writeback.param == slot) {
             continue;

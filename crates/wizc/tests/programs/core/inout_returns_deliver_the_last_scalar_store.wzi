@@ -1,0 +1,32 @@
+// run
+// rules: E-EXPR
+
+fn reset(value: inout Int) {
+    value = 5
+}
+
+fn choose(number: inout Int, flag: inout Bool, early: Bool) -> Int {
+    if early {
+        number = 11
+        flag = true
+        return 1
+    }
+    number = 23
+    flag = false
+    2
+}
+
+fn main() uses io {
+    var number = 1
+    reset(&number)
+    assert number == 5
+    var flag = false
+    let first = choose(&number, &flag, true)
+    assert first == 1 && number == 11 && flag
+    let second = choose(&number, &flag, false)
+    assert second == 2 && number == 23 && !flag
+    var items = [0, 1]
+    reset(&items[1])
+    assert items == [0, 5]
+    print("inout values arrived on both returns")
+}

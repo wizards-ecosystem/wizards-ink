@@ -1897,15 +1897,26 @@ enum StandaloneWorld<'case> {
     Process(String, Vec<u8>),
     Network {
         listener: std::net::TcpListener,
-        response: &'case [u8],
+        action: NetworkAction<'case>,
     },
+}
+
+enum NetworkAction<'case> {
+    Reply(&'case [u8]),
+    AwaitEof,
 }
 
 const PARKED_READ_CASE: &str = concat!(
     "crates/wizc/tests/programs/capabilities/",
     "a_read_parked_before_a_revocation_completes_and_the_next_is_denied.wzi",
 );
+const CANCELLED_READ_CASE: &str = concat!(
+    "crates/wizc/tests/programs/capabilities/",
+    "a_cancelled_projected_read_closes_its_socket.wzi",
+);
 const REVOCATION_MARKER: &[u8] = b"revoked\n";
+const CANCELLATION_MARKER: &[u8] = b"connection closed\nsupervised: cancel the reader\n";
+const CANCELLATION_ACK: &str = "finish\n";
 
 fn standalone_world<'case>(
     case: &'case Case,
@@ -1964,7 +1975,6 @@ fn standalone_world<'case>(
     }
     if let [server] = world.network.servers.as_slice()
         && let [response] = server.response.as_slice()
-        && case.label == PARKED_READ_CASE
         && world.processes.is_empty()
         && world.network.names.is_empty()
         && world.network.clients.is_empty()
@@ -1972,14 +1982,18 @@ fn standalone_world<'case>(
         && !server.refuse
         && server.delay_ms != 0
         && (1..=16).contains(&response.len())
-        && case.stdin == format!("{}\n{}\n", server.address, server.port).as_bytes()
     {
+        let (action, tail) = match case.label.as_str() {
+            PARKED_READ_CASE => (NetworkAction::Reply(response.as_bytes()), ""),
+            CANCELLED_READ_CASE => (NetworkAction::AwaitEof, CANCELLATION_ACK),
+            _ => return Err(unsupported()),
+        };
+        if case.stdin != format!("{}\n{}\n{tail}", server.address, server.port).as_bytes() {
+            return Err(unsupported());
+        }
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
-        return Ok(StandaloneWorld::Network {
-            listener,
-            response: response.as_bytes(),
-        });
+        return Ok(StandaloneWorld::Network { listener, action });
     }
     Err(unsupported())
 }
@@ -2037,15 +2051,24 @@ fn run_alone(
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("start the executable");
-    let mut stdin = child.stdin.take().expect("the executable's input");
-    let feeder = std::thread::spawn(move || {
-        let _ = stdin.write_all(&input);
-    });
     let output = match world {
-        StandaloneWorld::Plain => child.wait_with_output(),
-        world => run_scripted(child, world),
+        world @ StandaloneWorld::Network {
+            action: NetworkAction::AwaitEof,
+            ..
+        } => run_scripted(child, world, &input),
+        world => {
+            let mut stdin = child.stdin.take().expect("the executable's input");
+            let feeder = std::thread::spawn(move || {
+                let _ = stdin.write_all(&input);
+            });
+            let output = match world {
+                StandaloneWorld::Plain => child.wait_with_output(),
+                world => run_scripted(child, world, &[]),
+            };
+            feeder.join().expect("the input is fed");
+            output
+        }
     };
-    feeder.join().expect("the input is fed");
     std::fs::remove_dir_all(&directory).expect("remove the executable's directory");
     let output = output?;
     Ok((
@@ -2061,6 +2084,7 @@ fn run_alone(
 fn run_scripted(
     mut child: std::process::Child,
     world: StandaloneWorld<'_>,
+    input: &[u8],
 ) -> std::io::Result<std::process::Output> {
     use std::io::{Read, Write};
     use std::time::{Duration, Instant};
@@ -2070,13 +2094,13 @@ fn run_scripted(
     let mut stdout = child.stdout.take().expect("piped stdout");
     let mut stderr = child.stderr.take().expect("piped stderr");
     let network = match world {
-        StandaloneWorld::Network { listener, response } => Some((listener, response)),
+        StandaloneWorld::Network { listener, action } => Some((listener, action)),
         _ => None,
     };
-    let marker = if network.is_some() {
-        REVOCATION_MARKER
-    } else {
-        &[]
+    let marker = match &network {
+        Some((_, NetworkAction::Reply(_))) => REVOCATION_MARKER,
+        Some((_, NetworkAction::AwaitEof)) => CANCELLATION_MARKER,
+        None => &[],
     };
     let (seen, wait) = std::sync::mpsc::sync_channel(1);
     std::thread::scope(|threads| {
@@ -2094,15 +2118,44 @@ fn run_scripted(
             Ok::<_, std::io::Error>(bytes)
         });
         let status = (|| {
-            if let Some((listener, response)) = &network {
+            if let Some((listener, action)) = &network {
+                if matches!(action, NetworkAction::AwaitEof) {
+                    child
+                        .stdin
+                        .as_mut()
+                        .expect("parked executable input")
+                        .write_all(input)?;
+                }
                 if wait.recv_timeout(limit) != Ok(true) {
                     return Err(std::io::Error::other(
                         "the executable did not announce the network reply",
                     ));
                 }
-                let (mut stream, _) = listener.accept()?;
-                stream.set_write_timeout(Some(limit))?;
-                stream.write_all(response)?;
+                let (mut stream, peer) = listener.accept()?;
+                if peer.ip() != std::net::Ipv4Addr::LOCALHOST {
+                    return Err(std::io::Error::other(
+                        "unexpected connection to the fixture",
+                    ));
+                }
+                match action {
+                    NetworkAction::Reply(response) => {
+                        stream.set_write_timeout(Some(limit))?;
+                        stream.write_all(response)?;
+                    }
+                    NetworkAction::AwaitEof => {
+                        stream.set_read_timeout(Some(limit))?;
+                        if stream.read(&mut [0])? != 0 || child.try_wait()?.is_some() {
+                            return Err(std::io::Error::other(
+                                "cancellation must close the socket before the executable exits",
+                            ));
+                        }
+                        child
+                            .stdin
+                            .take()
+                            .expect("parked executable input")
+                            .write_all(CANCELLATION_ACK.as_bytes())?;
+                    }
+                }
             }
             loop {
                 if let Some(status) = child.try_wait()? {
