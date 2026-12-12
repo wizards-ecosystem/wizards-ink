@@ -144,7 +144,8 @@ fn combine(first: String, second: String) -> Result<Int, String> uses io {
 
 The implicit call's authority and behavior facts join the caller's full capture summary.
 For a generic resource, the compiler substitutes the resource's type arguments into
-its `close` function's cleanup captures. The implicit call is exempt from guest-call depth.
+its `close` function's cleanup captures. Type arguments that reach no cleanup contribute
+no cleanup effects. The implicit call is exempt from guest-call depth.
 An explicit guest close and any ordinary helper inside close use the same task budget. No
 fresh allowance is granted, and admitted guest permits remain occupied until retirement.
 If a helper reaches the limit, remaining cleanup continues with the typed primary or

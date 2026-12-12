@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use crate::ast;
 use crate::check::ModuleTables;
 use crate::check::components::{Components, pop_index, sequence, strongly_connected};
@@ -9,7 +11,7 @@ use crate::check::transaction::retire::{
     self, Retirement, Transferred, TransferredVec, admit, record,
 };
 use crate::check::types::materialize::{Controlled, Producer};
-use crate::check::world::World;
+use crate::check::world::{CleanupShapes, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use crate::compiler_control::materialize::{RetirementPermit, reserve_next, reserve_vec};
@@ -70,6 +72,7 @@ struct Inputs<'input> {
     budget: &'input dyn Budget,
     world: &'input World,
     modules: &'input [(String, &'input ast::Module)],
+    cleanup_shapes: &'input RefCell<CleanupShapes>,
 }
 
 impl<'input> Inputs<'input> {
@@ -88,12 +91,30 @@ impl<'input> Inputs<'input> {
                 module,
                 ast: module_ast(self.modules, module),
                 analysis,
+                cleanup_shapes: self.cleanup_shapes,
                 tables: tables_of(tables, module),
                 program: tables,
                 modules: self.modules,
             },
             report,
             slots,
+        )
+    }
+
+    fn reset_cleanup(self, analysis: &EffectAnalysis) -> Result<(), CompilerError> {
+        self.cleanup_shapes
+            .borrow_mut()
+            .reset_in(self.world, self.budget, |close| {
+                analysis.fns[close.0 as usize].cleanup_params.as_slice()
+            })
+    }
+
+    fn update_cleanup(self, index: usize, demanded: &[u32]) -> Result<(), CompilerError> {
+        self.cleanup_shapes.borrow_mut().update_in(
+            self.world,
+            self.budget,
+            function_id(self.budget, index)?,
+            demanded,
         )
     }
 }
@@ -139,6 +160,9 @@ impl Solving<'_, '_> {
         let mut queue = sequence(budget, 0)?;
         let mut queue_capacity = 0;
         for &index in group {
+            if !self.analysis.fns[index].cleanup_params.is_empty() {
+                self.inputs.update_cleanup(index, &[])?;
+            }
             replace_summary(
                 budget,
                 &mut self.analysis.fns[index],
@@ -164,7 +188,13 @@ impl Solving<'_, '_> {
                 graph_changed |= self.graph[index].insert_in(budget, *callee)?;
             }
             self.slots[index] = Some(next_slots);
-            let grew = self.analysis.fns[index].absorb_in(budget, &effects)?;
+            let summary = &mut self.analysis.fns[index];
+            let cleanup_count = summary.cleanup_params.len();
+            let grew = summary.absorb_in(budget, &effects)?;
+            if summary.cleanup_params.len() > cleanup_count {
+                self.inputs
+                    .update_cleanup(index, summary.cleanup_params.as_slice())?;
+            }
             retire::finish(budget, effects, Ok(()))?;
             discard_walk(budget, calls, diagnostics)?;
             if graph_changed {
@@ -232,10 +262,12 @@ pub(in crate::check) fn check(
     mut pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<EffectAnalysis, CompilerError> {
     validate(budget, world, modules, tables, storage)?;
+    let cleanup_shapes = RefCell::new(CleanupShapes::new_in(world, budget)?);
     let inputs = Inputs {
         budget,
         world,
         modules,
+        cleanup_shapes: &cleanup_shapes,
     };
     let count = world.fns.len();
     let mut progress = Progress::new(
@@ -256,6 +288,7 @@ pub(in crate::check) fn check(
         &mut graph,
         &mut seed,
     )?;
+    inputs.reset_cleanup(&seed)?;
     discover_edges(
         inputs,
         tables,
@@ -278,6 +311,7 @@ pub(in crate::check) fn check(
         retire::finish(budget, candidates, Ok(()))?;
         retire::finish(budget, bodies, Ok(()))?;
         retire::finish(budget, progress, Ok(()))?;
+        cleanup_shapes.borrow().prepare_drop_in(budget)?;
         budget.poll()?;
         return Ok(analysis);
     }
@@ -307,6 +341,7 @@ pub(in crate::check) fn check(
     ambient::crossings(budget, world, &analysis, tables, storage)?;
     verify::reserved_primitives(budget, world, modules, tables, storage)?;
     retire::finish(budget, progress, Ok(()))?;
+    cleanup_shapes.borrow().prepare_drop_in(budget)?;
     budget.poll()?;
     Ok(analysis)
 }
@@ -611,6 +646,7 @@ fn settle(
                 )?;
             }
         }
+        inputs.reset_cleanup(&analysis)?;
         let mut bodies = sequence::<Option<BodyEffects>>(budget, count)?;
         let mut slots = sequence::<Option<SlotEffects>>(budget, count)?;
         let mut queued = sequence::<bool>(budget, count)?;

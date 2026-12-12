@@ -52,7 +52,7 @@ impl Reach {
 type Declaration = (bool, u32);
 
 #[derive(Debug)]
-pub(in crate::check) struct Shapes {
+pub(super) struct Shapes {
     reach: Reach,
     /// The resource leaves use their registered closers' cleanup parameters.
     close_params: bool,
@@ -74,10 +74,7 @@ impl Shapes {
         Ok(shapes)
     }
 
-    pub(in crate::check) fn prepare_drop<M: Materializer>(
-        &self,
-        meter: &M,
-    ) -> Result<(), M::Error> {
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(3)?;
         for formula in self.structs.iter().chain(&self.enums) {
             formula.prepare_drop(meter)?;
@@ -111,78 +108,12 @@ impl Shapes {
         Ok(domain)
     }
 
-    /// Cleanup captures compose through aggregate declarations and through the resource's own
-    /// `close`, whose type parameters need not be in resource argument order.
-    pub(in crate::check) fn cleanup_in<'effects>(
-        world: &World,
-        budget: &dyn Budget,
-        cleanup_params: impl Fn(FnId) -> &'effects [u32],
-    ) -> Result<Self, CompilerError> {
-        let meter = &Controlled(budget);
-        let domain = Self::domain(world, meter)?;
-        let mut shapes = Self::allocated(world, Reach::Resource, meter)?;
-        shapes.close_params = true;
-        for (index, info) in world.structs.iter().enumerate() {
-            meter.work(1)?;
-            if !info.resource {
-                continue;
-            }
-            let shape = &mut shapes.structs[index];
-            shape.always = true;
-            let (signature, demanded, sorted) = match info.close {
-                Some(Close::Fn(id)) => {
-                    let close = world.fn_info(id);
-                    (
-                        close.params.first().map(|param| &param.ty),
-                        cleanup_params(id),
-                        true,
-                    )
-                }
-                Some(Close::Builtin(id)) => {
-                    let close = world.builtin(id);
-                    (close.params.first(), close.cleanup.as_slice(), false)
-                }
-                None => continue,
-            };
-            let Some(Ty::Struct(_, args)) = signature else {
-                continue;
-            };
-            if demanded.is_empty() {
-                continue;
-            }
-            let search_work = if sorted {
-                demanded.len().ilog2() as usize + 2
-            } else {
-                demanded.len()
-            };
-            for (position, arg) in args.iter().enumerate() {
-                meter.work(search_work)?;
-                let Ty::Param(param) = arg else {
-                    continue;
-                };
-                let forwards = if sorted {
-                    demanded.binary_search(param).is_ok()
-                } else {
-                    demanded.contains(param)
-                };
-                if forwards {
-                    shape.insert(meter.index(position)?, meter)?;
-                }
-            }
-        }
-        shapes.settle_over(world, &domain, meter)?;
-        meter.work(domain.len())?;
-        Ok(shapes)
+    pub(super) fn struct_params(&self, id: StructId) -> &[u32] {
+        &self.structs[id.0 as usize].params
     }
 
-    pub(in crate::check) fn params_in(
-        &self,
-        world: &World,
-        budget: &dyn Budget,
-        ty: &Ty,
-    ) -> Result<Vec<u32>, CompilerError> {
-        let meter = &Controlled(budget);
-        self.of(world, ty, meter)?.into_params(meter)
+    pub(super) fn enum_params(&self, id: EnumId) -> &[u32] {
+        &self.enums[id.0 as usize].params
     }
 
     /// The least fixed point over `domain`, every declaration; recursion through a declaration is unbounded, the greatest point of that question.
@@ -228,7 +159,18 @@ impl Shapes {
         domain: &[Declaration],
         meter: &M,
     ) -> Result<(), M::Error> {
-        // A declaration is settled again only when one it names changed, so a chain settles in one pass.
+        let readers = self.readers(world, domain, meter)?;
+        let mut work = Work::new(domain.len(), meter)?;
+        work.all(meter)?;
+        self.settle_pending(world, domain, &readers, &mut work, meter)
+    }
+
+    fn readers<M: Producer>(
+        &self,
+        world: &World,
+        domain: &[Declaration],
+        meter: &M,
+    ) -> Result<Vec<Vec<usize>>, M::Error> {
         let structs = world.structs.len();
         let position = |is_struct: bool, index: u32| {
             if is_struct {
@@ -247,6 +189,9 @@ impl Shapes {
         }
         for (at, &(is_struct, index)) in domain.iter().enumerate() {
             meter.work(1)?;
+            if self.fixed_resource(world, is_struct, index) {
+                continue;
+            }
             let mut pending: Vec<&Ty> = if is_struct {
                 world.structs[index as usize]
                     .fields
@@ -262,6 +207,9 @@ impl Shapes {
             };
             while let Some(ty) = pending.pop() {
                 meter.work(1)?;
+                if self.close_params && matches!(ty, Ty::Fn(..) | Ty::Chan(_)) {
+                    continue;
+                }
                 let named = match ty {
                     Ty::Struct(id, _) => Some(position(true, id.0)),
                     Ty::Enum(id, _) => Some(position(false, id.0)),
@@ -275,33 +223,34 @@ impl Shapes {
                 pending.extend(ty.children());
             }
         }
-        let mut queued = Vec::new();
-        meter.grow(&mut queued, &mut 0, domain.len())?;
-        queued.resize(domain.len(), true);
-        let mut pending: Vec<usize> = Vec::new();
-        let mut capacity = 0;
-        meter.grow(&mut pending, &mut capacity, domain.len())?;
-        pending.extend((0..domain.len()).rev());
-        while let Some(at) = pending.pop() {
-            meter.work(1)?;
-            queued[at] = false;
+        Ok(readers)
+    }
+
+    fn settle_pending<M: Producer>(
+        &mut self,
+        world: &World,
+        domain: &[Declaration],
+        readers: &[Vec<usize>],
+        work: &mut Work,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        while let Some(at) = work.pop(meter)? {
             let (is_struct, index) = domain[at];
-            if self.close_params && is_struct && world.structs[index as usize].resource {
+            if self.fixed_resource(world, is_struct, index) {
                 continue;
             }
             let next = self.declared(world, is_struct, index, meter)?;
             if settle(self.slot(is_struct, index), next, meter)? {
                 for &reader in &readers[at] {
-                    meter.work(1)?;
-                    if !queued[reader] {
-                        queued[reader] = true;
-                        meter.grow(&mut pending, &mut capacity, 1)?;
-                        pending.push(reader);
-                    }
+                    work.wake(reader, meter)?;
                 }
             }
         }
         meter.poll()
+    }
+
+    fn fixed_resource(&self, world: &World, is_struct: bool, index: u32) -> bool {
+        self.close_params && is_struct && world.structs[index as usize].resource
     }
 
     fn leaf(&self, world: &World, is_struct: bool, index: u32) -> Option<bool> {
@@ -461,6 +410,237 @@ impl Shapes {
             },
         }
     }
+}
+
+struct Work {
+    pending: Vec<usize>,
+    queued: Vec<bool>,
+}
+
+impl Work {
+    fn new<M: Producer>(count: usize, meter: &M) -> Result<Self, M::Error> {
+        meter.nodes(1)?;
+        meter.prepay_retirement(3)?;
+        let mut pending = Vec::new();
+        meter.grow(&mut pending, &mut 0, count)?;
+        let mut queued = Vec::new();
+        meter.grow(&mut queued, &mut 0, count)?;
+        meter.work(count)?;
+        queued.resize(count, false);
+        Ok(Self { pending, queued })
+    }
+
+    fn all<M: Producer>(&mut self, meter: &M) -> Result<(), M::Error> {
+        meter.work(self.queued.len())?;
+        self.pending.clear();
+        self.pending.extend((0..self.queued.len()).rev());
+        self.queued.fill(true);
+        Ok(())
+    }
+
+    fn wake<M: Producer>(&mut self, at: usize, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)?;
+        if !self.queued[at] {
+            self.queued[at] = true;
+            self.pending.push(at);
+        }
+        Ok(())
+    }
+
+    fn pop<M: Materializer>(&mut self, meter: &M) -> Result<Option<usize>, M::Error> {
+        meter.work(1)?;
+        if let Some(at) = self.pending.pop() {
+            self.queued[at] = false;
+            Ok(Some(at))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+/// One cleanup shape table for an effects check. Only readers of a changed `close` need settling.
+pub(in crate::check) struct CleanupShapes {
+    shapes: Shapes,
+    domain: Vec<Declaration>,
+    readers: Vec<Vec<usize>>,
+    work: Work,
+    settled: bool,
+}
+
+impl CleanupShapes {
+    pub(in crate::check) fn new_in(
+        world: &World,
+        budget: &dyn Budget,
+    ) -> Result<Self, CompilerError> {
+        let meter = &Controlled(budget);
+        let domain = Shapes::domain(world, meter)?;
+        let mut shapes = Shapes::allocated(world, Reach::Resource, meter)?;
+        shapes.close_params = true;
+        let readers = shapes.readers(world, &domain, meter)?;
+        let work = Work::new(domain.len(), meter)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(5)?;
+        Ok(Self {
+            shapes,
+            domain,
+            readers,
+            work,
+            settled: false,
+        })
+    }
+
+    pub(in crate::check) fn reset_in<'effects>(
+        &mut self,
+        world: &World,
+        budget: &dyn Budget,
+        demands: impl Fn(FnId) -> &'effects [u32],
+    ) -> Result<(), CompilerError> {
+        let meter = &Controlled(budget);
+        for (index, info) in world.structs.iter().enumerate() {
+            meter.work(1)?;
+            if info.resource {
+                let next = resource_formula(world, info.close, &demands, meter)?;
+                if settle(&mut self.shapes.structs[index], next, meter)? && self.settled {
+                    for &reader in &self.readers[index] {
+                        self.work.wake(reader, meter)?;
+                    }
+                }
+            }
+        }
+        if self.settled {
+            self.clear_readers(meter)?;
+        } else {
+            self.work.all(meter)?;
+        }
+        self.settle_pending(world, meter)?;
+        self.settled = true;
+        Ok(())
+    }
+
+    /// Effect iteration unions summaries. Restarting an SCC can also clear a seeded summary.
+    pub(in crate::check) fn update_in(
+        &mut self,
+        world: &World,
+        budget: &dyn Budget,
+        close: FnId,
+        demanded: &[u32],
+    ) -> Result<(), CompilerError> {
+        let meter = &Controlled(budget);
+        if !world.is_own_close(close) {
+            return Ok(());
+        }
+        let Ty::Struct(resource, _) = &world.fn_info(close).params[0].ty else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        let at = resource.0 as usize;
+        let next = resource_formula(world, Some(Close::Fn(close)), |_| demanded, meter)?;
+        if !settle(&mut self.shapes.structs[at], next, meter)? {
+            return Ok(());
+        }
+        for &reader in &self.readers[at] {
+            self.work.wake(reader, meter)?;
+        }
+        if demanded.is_empty() {
+            self.clear_readers(meter)?;
+        }
+        self.settle_pending(world, meter)
+    }
+
+    // Clear affected cycles before re-solving after a seed is withdrawn.
+    fn clear_readers<M: Producer>(&mut self, meter: &M) -> Result<(), M::Error> {
+        let mut next = 0;
+        while let Some(&at) = self.work.pending.get(next) {
+            meter.work(1)?;
+            let (is_struct, index) = self.domain[at];
+            settle(
+                self.shapes.slot(is_struct, index),
+                Formula::new(false, meter)?,
+                meter,
+            )?;
+            for &reader in &self.readers[at] {
+                self.work.wake(reader, meter)?;
+            }
+            next += 1;
+        }
+        Ok(())
+    }
+
+    fn settle_pending<M: Producer>(&mut self, world: &World, meter: &M) -> Result<(), M::Error> {
+        self.shapes
+            .settle_pending(world, &self.domain, &self.readers, &mut self.work, meter)
+    }
+
+    pub(in crate::check) fn for_type_in(
+        &self,
+        world: &World,
+        budget: &dyn Budget,
+        ty: &Ty,
+    ) -> Result<(Vec<u32>, Vec<Close>), CompilerError> {
+        world.cleanup_reaches_in(budget, ty, &self.shapes)
+    }
+
+    pub(in crate::check) fn prepare_drop_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<(), CompilerError> {
+        let meter = &Controlled(budget);
+        self.shapes.prepare_drop(meter)?;
+        meter.work(self.domain.len())?;
+        meter.work(self.work.queued.len())?;
+        meter.work(self.work.pending.len())?;
+        for readers in &self.readers {
+            meter.work(1)?;
+            meter.work(readers.len())?;
+        }
+        meter.poll()
+    }
+}
+
+fn resource_formula<'effects, M: Producer>(
+    world: &World,
+    close: Option<Close>,
+    demands: impl Fn(FnId) -> &'effects [u32],
+    meter: &M,
+) -> Result<Formula, M::Error> {
+    let mut shape = Formula::new(true, meter)?;
+    let (signature, demanded, sorted) = match close {
+        Some(Close::Fn(id)) => (
+            world.fn_info(id).params.first().map(|param| &param.ty),
+            demands(id),
+            true,
+        ),
+        Some(Close::Builtin(id)) => {
+            let close = world.builtin(id);
+            (close.params.first(), close.cleanup.as_slice(), false)
+        }
+        None => return Ok(shape),
+    };
+    let Some(Ty::Struct(_, args)) = signature else {
+        return Ok(shape);
+    };
+    let Some(log) = demanded.len().checked_ilog2() else {
+        return Ok(shape);
+    };
+    let search_work = if sorted {
+        log as usize + 2
+    } else {
+        demanded.len()
+    };
+    for (position, arg) in args.iter().enumerate() {
+        meter.work(search_work)?;
+        let Ty::Param(param) = arg else {
+            continue;
+        };
+        let forwards = if sorted {
+            demanded.binary_search(param).is_ok()
+        } else {
+            demanded.contains(param)
+        };
+        if forwards {
+            shape.insert(meter.index(position)?, meter)?;
+        }
+    }
+    Ok(shape)
 }
 
 enum Step<'ty> {

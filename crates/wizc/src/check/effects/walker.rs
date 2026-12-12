@@ -1,10 +1,12 @@
+use std::cell::RefCell;
+
 use crate::ast;
 use crate::check::linear::{Crossing, Refusal, written_empty};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
 use crate::check::types::{EffectRow, InterfaceId, Row, Ty};
-use crate::check::world::{self, Evidence, Shapes, World};
+use crate::check::world::{self, CleanupShapes, Evidence, World};
 use crate::check::{CaptureSource, ModuleTables, NameRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
@@ -60,6 +62,7 @@ pub(super) struct WalkInputs<'budget> {
     pub(super) module: ModuleId,
     pub(super) ast: &'budget ast::Module,
     pub(super) analysis: &'budget EffectAnalysis,
+    pub(super) cleanup_shapes: &'budget RefCell<CleanupShapes>,
     pub(super) tables: &'budget ModuleTables,
     pub(super) program: &'budget [ModuleTables],
     pub(super) modules: &'budget [(String, &'budget ast::Module)],
@@ -85,8 +88,7 @@ pub(super) struct Walk<'budget> {
     erased: bool,
     /// What a call of a foreign declaration's wrapper is handed: each argument, or each branch that gives its value.
     callbacks: OrderedSet<u32>,
-    /// Cleanup captures for this walk's fixed view of the function summaries.
-    cleanup_shapes: Option<Shapes>,
+    cleanup_shapes: &'budget RefCell<CleanupShapes>,
     /// The function's, test's or value's own body, whose cleanup plans hold outside any closure.
     root: Option<ExprId>,
 }
@@ -103,6 +105,7 @@ impl<'budget> Walk<'budget> {
             module,
             ast,
             analysis,
+            cleanup_shapes,
             tables,
             program,
             modules,
@@ -134,7 +137,7 @@ impl<'budget> Walk<'budget> {
             diagnostics,
             erased: false,
             callbacks,
-            cleanup_shapes: None,
+            cleanup_shapes,
             root: None,
         })
     }
@@ -224,9 +227,6 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         self.budget
             .work(self.callbacks.retirement_work_in(self.budget)?)?;
-        if let Some(shapes) = &self.cleanup_shapes {
-            shapes.prepare_drop(&Controlled(self.budget))?;
-        }
         self.budget.poll()?;
         let Self {
             effects,
@@ -724,36 +724,26 @@ impl<'budget> Walk<'budget> {
     pub(super) fn absorb_cleanup(&mut self, ty: &Ty) -> Result<(), CompilerError> {
         let world = self.world;
         let analysis = self.analysis;
-        let calls = world.cleanup_fns_in(self.budget, ty)?;
-        let mut project = false;
+        let (params, calls) = self
+            .cleanup_shapes
+            .borrow()
+            .for_type_in(world, self.budget, ty)?;
         for &close in &calls {
             self.budget.work(1)?;
             match close {
                 Close::Fn(close) => {
                     self.calls.insert_in(self.budget, close)?;
                     self.budget.work(1)?;
-                    let found = &analysis.fns[close.0 as usize];
-                    project |= !found.cleanup_params.is_empty();
-                    self.absorb_direct(found)?;
+                    self.absorb_direct(&analysis.fns[close.0 as usize])?;
                 }
                 Close::Builtin(close) => {
                     let found = self.primitive_summary(world.builtin(close))?;
-                    project |= !found.cleanup_params.is_empty();
                     self.absorb_direct(&found)?;
                     retire_effects(self.budget, found)?;
                 }
             }
         }
         self.retire_sequence(calls.len())?;
-        if project && self.cleanup_shapes.is_none() {
-            self.cleanup_shapes = Some(Shapes::cleanup_in(world, self.budget, |close| {
-                analysis.fns[close.0 as usize].cleanup_params.as_slice()
-            })?);
-        }
-        let params = match &self.cleanup_shapes {
-            Some(shapes) => shapes.params_in(world, self.budget, ty)?,
-            None => world.cleanup_params_in(self.budget, ty)?,
-        };
         let bounds = self
             .scopes
             .first()

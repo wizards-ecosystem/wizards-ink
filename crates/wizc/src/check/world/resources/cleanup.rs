@@ -4,10 +4,10 @@ use std::collections::HashSet;
 use crate::check::types::Ty;
 use crate::check::types::materialize::{Controlled, Materializer, Producer, finish_owner};
 use crate::check::world::World;
+use crate::check::world::shapes::Shapes;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::budget::Budget;
 use wizir::ids::Close;
-use wizir::ids::{EnumId, StructId};
 
 pub(in crate::check::world) struct PrepaidSequence<T> {
     pub(in crate::check::world) values: Vec<T>,
@@ -83,133 +83,123 @@ impl PrepaidSet {
     }
 }
 
-struct PendingTy(Ty);
-
 impl World {
-    pub(in crate::check) fn cleanup_fns_in(
+    pub(in crate::check::world) fn cleanup_reaches_in(
         &self,
         budget: &dyn Budget,
         ty: &Ty,
-    ) -> Result<Vec<Close>, CompilerError> {
-        self.cleanup_fns_with(&Controlled(budget), ty)
+        shapes: &Shapes,
+    ) -> Result<(Vec<u32>, Vec<Close>), CompilerError> {
+        self.cleanup_reaches_with(&Controlled(budget), ty, shapes)
     }
 
-    fn cleanup_fns_with<M: Producer>(&self, meter: &M, ty: &Ty) -> Result<Vec<Close>, M::Error> {
+    fn cleanup_reaches_with<'ty, M: Producer>(
+        &'ty self,
+        meter: &M,
+        ty: &'ty Ty,
+        shapes: &Shapes,
+    ) -> Result<(Vec<u32>, Vec<Close>), M::Error> {
         meter.work(1)?;
-        meter.nodes(4)?;
-        let mut found = PrepaidSequence::new_with(meter)?;
+        meter.nodes(5)?;
+        let mut params = PrepaidSequence::new_with(meter)?;
+        let mut closes = PrepaidSequence::new_with(meter)?;
         let mut seen_structs = PrepaidSet::new_with(meter)?;
         let mut seen_enums = PrepaidSet::new_with(meter)?;
-        let mut pending: PrepaidSequence<PendingTy> = PrepaidSequence::new_with(meter)?;
+        let mut pending = PrepaidSequence::new_with(meter)?;
         let result = (|| {
-            push_type(meter, &mut pending, || ty.copy_with(meter))?;
-            while let Some(PendingTy(mut ty)) = pending.pop_with(meter)?.into_inner() {
-                match &mut ty {
-                    Ty::Tuple(parts) => {
-                        append_types(meter, &mut pending, parts)?;
-                    }
-                    Ty::List(inner)
-                    | Ty::Set(inner)
-                    | Ty::Deque(inner)
-                    | Ty::Heap(inner)
-                    | Ty::Task(inner) => {
-                        push_boxed_type(meter, &mut pending, inner)?;
-                    }
-                    Ty::Map(key, value) => {
-                        push_boxed_types(meter, &mut pending, key, value)?;
-                    }
+            push_type(meter, &mut pending, ty, true)?;
+            while let Some((ty, caller)) = pending.pop_with(meter)?.into_inner() {
+                match ty {
+                    Ty::Param(param) if caller => insert_found(meter, &mut params, *param)?,
                     Ty::Struct(id, args) => {
-                        self.scan_struct(
+                        let info = self.struct_info(*id);
+                        follow_arguments(
                             meter,
-                            &mut found,
-                            &mut seen_structs,
                             &mut pending,
-                            *id,
+                            shapes.struct_params(*id),
                             args,
+                            caller,
                         )?;
-                        retire_type(meter, &ty)?;
+                        if info.resource {
+                            if let Some(close) = info.close {
+                                insert_found(meter, &mut closes, close)?;
+                            }
+                        } else if remember(meter, &mut seen_structs, id.0)? {
+                            for (_, field) in &info.fields {
+                                push_type(meter, &mut pending, field, false)?;
+                            }
+                        }
                     }
                     Ty::Enum(id, args) => {
-                        self.scan_enum(meter, &mut seen_enums, &mut pending, *id, args)?;
-                        retire_type(meter, &ty)?;
+                        follow_arguments(
+                            meter,
+                            &mut pending,
+                            shapes.enum_params(*id),
+                            args,
+                            caller,
+                        )?;
+                        if remember(meter, &mut seen_enums, id.0)? {
+                            for (_, payload) in &self.enum_info(*id).variants {
+                                meter.work(1)?;
+                                for field in payload {
+                                    push_type(meter, &mut pending, field, false)?;
+                                }
+                            }
+                        }
                     }
-                    Ty::Int
-                    | Ty::Float
-                    | Ty::Fixed(_)
-                    | Ty::Raw(_)
-                    | Ty::Bool
-                    | Ty::Str
-                    | Ty::Bytes
-                    | Ty::Never
-                    | Ty::Error
-                    | Ty::Fn(..)
-                    | Ty::Chan(_)
-                    | Ty::Param(_)
-                    | Ty::Var(_) => retire_type(meter, &ty)?,
+                    Ty::Tuple(_)
+                    | Ty::List(_)
+                    | Ty::Set(_)
+                    | Ty::Deque(_)
+                    | Ty::Heap(_)
+                    | Ty::Task(_)
+                    | Ty::Map(..) => {
+                        for part in ty.children() {
+                            push_type(meter, &mut pending, part, caller)?;
+                        }
+                    }
+                    _ => {}
                 }
             }
             meter.poll()?;
-            Ok(found)
+            Ok((params.into_inner(), closes.into_inner()))
         })();
         let result = seen_structs.finish(meter, result);
         let result = seen_enums.finish(meter, result);
-        pending
-            .finish(meter, result)
-            .map(PrepaidSequence::into_inner)
+        pending.finish(meter, result)
     }
+}
 
-    fn scan_struct<M: Producer>(
-        &self,
-        meter: &M,
-        found: &mut PrepaidSequence<Close>,
-        seen: &mut PrepaidSet,
-        pending: &mut PrepaidSequence<PendingTy>,
-        id: StructId,
-        args: &[Ty],
-    ) -> Result<(), M::Error> {
-        for arg in args {
-            push_type(meter, pending, || arg.copy_with(meter))?;
-        }
+// The formula follows the instantiated arguments. Each declaration supplies its concrete
+// leaves once, in its own type vocabulary, so recursion never expands a substitution.
+fn follow_arguments<'ty, M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidSequence<(&'ty Ty, bool)>,
+    params: &[u32],
+    args: &'ty [Ty],
+    caller: bool,
+) -> Result<(), M::Error> {
+    for &param in params {
         meter.work(1)?;
-        let info = self.struct_info(id);
-        if info.resource {
-            if let Some(close) = info.close {
-                insert_found(meter, found, close)?;
-            }
-        } else if remember(meter, seen, id.0)? {
-            for index in 0..info.fields.len() {
-                push_type(meter, pending, || {
-                    info.fields[index].1.instantiate_with(args, meter)
-                })?;
-            }
+        if let Some(arg) = args.get(param as usize) {
+            push_type(meter, pending, arg, caller)?;
         }
-        Ok(())
     }
+    Ok(())
+}
 
-    fn scan_enum<M: Producer>(
-        &self,
-        meter: &M,
-        seen: &mut PrepaidSet,
-        pending: &mut PrepaidSequence<PendingTy>,
-        id: EnumId,
-        args: &[Ty],
-    ) -> Result<(), M::Error> {
-        for arg in args {
-            push_type(meter, pending, || arg.copy_with(meter))?;
-        }
-        if remember(meter, seen, id.0)? {
-            meter.work(1)?;
-            let info = self.enum_info(id);
-            for variant in 0..info.variants.len() {
-                meter.work(1)?;
-                let payload = &info.variants[variant].1;
-                for part in payload {
-                    push_type(meter, pending, || part.instantiate_with(args, meter))?;
-                }
-            }
-        }
-        Ok(())
-    }
+fn push_type<'ty, M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidSequence<(&'ty Ty, bool)>,
+    ty: &'ty Ty,
+    caller: bool,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    meter.poll()?;
+    pending.values.push((ty, caller));
+    Ok(())
 }
 
 fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Error> {
@@ -219,79 +209,10 @@ fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Er
     meter.poll()
 }
 
-fn push_type<M: Producer>(
+fn insert_found<T: Ord, M: Producer>(
     meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    make: impl FnOnce() -> Result<Ty, M::Error>,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    let ty = make()?;
-    meter.poll()?;
-    pending.values.push(PendingTy(ty));
-    Ok(())
-}
-
-fn append_types<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    values: &mut Vec<Ty>,
-) -> Result<(), M::Error> {
-    meter.grow(&mut pending.values, &mut pending.capacity, values.len())?;
-    for _ in 0..values.len() {
-        meter.prepay_retirement(1)?;
-    }
-    meter.work(2)?;
-    meter.work(values.len())?;
-    meter.poll()?;
-    for value in values.drain(..) {
-        pending.values.push(PendingTy(value));
-    }
-    Ok(())
-}
-
-fn push_boxed_type<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    value: &mut Box<Ty>,
-) -> Result<(), M::Error> {
-    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(4)?;
-    meter.poll()?;
-    pending.values.push(PendingTy(value.take()));
-    Ok(())
-}
-
-fn push_boxed_types<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    key: &mut Box<Ty>,
-    value: &mut Box<Ty>,
-) -> Result<(), M::Error> {
-    meter.grow(&mut pending.values, &mut pending.capacity, 2)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(7)?;
-    meter.poll()?;
-    pending.values.push(PendingTy(key.take()));
-    pending.values.push(PendingTy(value.take()));
-    Ok(())
-}
-
-fn retire_type<M: Producer>(meter: &M, ty: &Ty) -> Result<(), M::Error> {
-    meter.work(ty.retirement_work_with(meter)?)?;
-    meter.poll()
-}
-
-fn insert_found<M: Producer>(
-    meter: &M,
-    found: &mut PrepaidSequence<Close>,
-    id: Close,
+    found: &mut PrepaidSequence<T>,
+    id: T,
 ) -> Result<(), M::Error> {
     let (mut low, mut high) = (0, found.len());
     while low < high {

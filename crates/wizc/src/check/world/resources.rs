@@ -83,14 +83,6 @@ impl World {
             .collect()
     }
 
-    pub(in crate::check) fn cleanup_params_in(
-        &self,
-        budget: &dyn Budget,
-        ty: &Ty,
-    ) -> Result<Vec<u32>, CompilerError> {
-        self.resource_params_with(ty, &Controlled(budget))
-    }
-
     pub(in crate::check) fn resolve_resource_cleanups_in(
         &mut self,
         budget: &dyn Budget,
