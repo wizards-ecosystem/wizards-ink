@@ -63,7 +63,7 @@ fn host_with(source: &str, use_vm: bool, profile: ExecutionProfile, args: Vec<St
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units = units(&modules);
-        let launch = Launch::unflagged(&checked);
+        let launch = Launch::unflagged(&checked, &units);
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(args, 7, &mut stdout, &mut stderr).traced();

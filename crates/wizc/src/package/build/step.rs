@@ -5,10 +5,9 @@ use std::path::{Path, PathBuf};
 use cap_std::fs::Dir;
 
 use crate::api::Session;
-use crate::authority::Allowance;
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::Severity;
-use wizexec::authority::Launch;
+use wizexec::authority::{Allowance, Launch};
 use wizexec::execution::ExecutionProfile;
 use wizexec::runtime::ProductionDriver;
 use wizir::ids::MainAbi;
@@ -123,7 +122,7 @@ pub(super) fn run(
             ),
         ));
     }
-    let allowance = Allowance::parse(checked.world(), &decl.grants(), false).map_err(|error| {
+    let allowance = Allowance::parse(&decl.grants(), false).map_err(|error| {
         launch_refused(
             step,
             "declares more than this toolchain provides",

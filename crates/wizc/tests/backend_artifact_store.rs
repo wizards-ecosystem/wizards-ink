@@ -108,7 +108,7 @@ fn a_fault_injected_in_a_supervised_request_ends_that_request_only() {
                 max_report_bytes: MatrixOptions::MAX_SUPPORTED_REPORT_BYTES,
                 ..MatrixOptions::default()
             },
-            allowance: &wizc::authority::Allowance::default(),
+            allowance: &wizexec::authority::Allowance::default(),
             assess_publication: Some(violations),
         },
     )

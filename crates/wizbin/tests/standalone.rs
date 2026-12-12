@@ -70,7 +70,7 @@ fn both(path: &str, source: String) -> (Ran, Ran) {
     .expect("the prelude loads");
     let checked = project::check_modules(&modules, 0).expect("the program checks");
     let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-    let launch = Launch::unflagged(&checked);
+    let launch = Launch::unflagged(&checked, &units);
     let profile = ExecutionProfile::default();
     let args = vec![path.to_string()];
 

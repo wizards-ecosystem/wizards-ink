@@ -38,7 +38,7 @@ fn child(mode: &str) {
         "env-names" => {
             let (modules, checked) = checked(ENV_NAMES);
             let units = units(&modules);
-            let launch = Launch::unflagged(&checked);
+            let launch = Launch::unflagged(&checked, &units);
             let mut stdout = std::io::stdout();
             let mut stderr = std::io::stderr();
             let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);
@@ -270,7 +270,7 @@ fn produce(source: &str, signal: Option<HostSignal>) -> Run {
     let running = std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units = units(&modules);
-        let launch = Launch::unflagged(&checked);
+        let launch = Launch::unflagged(&checked, &units);
         let mut stdout = sink;
         let mut stderr = Vec::new();
         let mut driver = ProductionDriver::new(Vec::new(), 7, &mut stdout, &mut stderr).traced();
@@ -300,7 +300,7 @@ fn simulate(fixture: &Fixture, source: &str) -> Run {
     let world = SimulationWorld::from_json(&fixture.world).unwrap();
     let (modules, checked) = checked(source);
     let units = units(&modules);
-    let launch = Launch::unflagged(&checked);
+    let launch = Launch::unflagged(&checked, &units);
     let mut driver: SimulationDriver = world.driver(3, ExecutionProfile::default());
     driver.strategy = ScheduleStrategy::Fifo;
     // A world holds names as text, so a host that cannot name an entry is simulated by the answer that host gives.
@@ -502,7 +502,7 @@ impl Write for Unflushed {
 fn a_failed_final_flush_fails_the_run() {
     let (modules, checked) = checked("fn main() uses io {\n    print(\"held\")\n}\n");
     let units = units(&modules);
-    let launch = Launch::unflagged(&checked);
+    let launch = Launch::unflagged(&checked, &units);
     let mut stdout = Unflushed;
     let mut stderr = Vec::new();
     let mut driver = ProductionDriver::new(Vec::new(), 1, &mut stdout, &mut stderr);

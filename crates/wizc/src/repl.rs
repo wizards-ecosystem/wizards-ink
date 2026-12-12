@@ -1,14 +1,13 @@
 //! `wzi repl`: each entry joins one accumulating source, is checked whole, and only its new code runs.
 //! A name written again takes over; what held it is renamed, so `:source` still does what ran.
 
-use crate::authority::CheckedLaunch;
 use std::cell::RefCell;
 use std::fmt;
 use std::io::Write;
 
 use crate::RootDatabase;
 use crate::api::{RenameError, RetireWithRequest, Session, WorkspaceChange};
-use crate::authority::{Allowance, AllowanceError, AuditReport, Withheld};
+use crate::authority::AuditReport;
 use crate::check::world::ValueDef;
 use crate::check::{Binding, Checked, PreparedTemporaryChecked};
 use crate::compiler_control::budget::Budget;
@@ -23,7 +22,7 @@ use crate::interp::{ModuleUnit, render_panic};
 use crate::project::{self, ModuleData};
 use crate::syntax::token::{Token, TokenKind};
 use crate::vm;
-use wizexec::authority::{AuditDriver, AuditLog, Launch};
+use wizexec::authority::{Allowance, AllowanceError, AuditDriver, AuditLog, Launch, Withheld};
 use wizexec::execution::ExecutionProfile;
 use wizexec::interp::{ExecutionError, Panic};
 use wizir::code::Body as CompiledBody;
@@ -103,18 +102,11 @@ impl Repl {
         let request = CompilerRequest::new(CompilerProfile::default());
         let db = RootDatabase::default();
         let built = repl.compile(&request, &db)?;
-        repl.allowance = Allowance::parse(&built.checked.world, allow, deny_all)
-            .map_err(ReplError::Allowance)?;
+        repl.allowance = Allowance::parse(allow, deny_all).map_err(ReplError::Allowance)?;
         request.try_publish().map_err(ReplError::Compiler)?;
-        let world = &built.checked.world;
-        let (_, unmatched) = repl.allowance.native_grants(world, &[], std::iter::empty());
-        if !unmatched.is_empty() {
-            let withheld = Withheld {
-                unmatched,
-                ..Withheld::default()
-            };
+        if let Err(refusal) = Launch::derive(&built.program, &repl.allowance) {
             return Err(ReplError::Rejected(Rejection::bare(
-                withheld.explain("the session", "uses"),
+                refusal.withheld.explain("the session", "uses"),
             )));
         }
         Ok(repl)
@@ -124,12 +116,9 @@ impl Repl {
         &self.allowance
     }
 
-    /// Whether the session's allowance covers `effect`, resolved in the world of the program built so far.
-    pub fn permits(&self, effect: &str) -> Result<bool, ReplError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let built = self.compile(&request, &RootDatabase::default())?;
-        request.try_publish().map_err(ReplError::Compiler)?;
-        Ok(self.allowance.permits(&built.checked.world, effect))
+    /// Whether the session's allowance covers `effect`.
+    pub fn permits(&self, effect: &str) -> bool {
+        self.allowance.permits(effect)
     }
 
     pub fn last_failure(&self) -> Option<&Panic> {
@@ -305,6 +294,12 @@ impl Repl {
             Ok(compiled) => compiled,
             Err(error) => return finish_repl_modules(request, modules, Err(error)),
         };
+        if let Err(refusal) = Launch::derive(&program, &self.allowance) {
+            let refused = prepare_allowance_text(request, &refusal.withheld)
+                .map_err(CompileError::from)
+                .and_then(|text| Err(Rejection::bare(text).into()));
+            return finish_repl_modules(request, modules, refused);
+        }
         let modules = PreparedReplModules::new(request, modules)?;
         Ok(Built {
             modules,
@@ -392,7 +387,7 @@ impl Repl {
         let mut audit = self.audit.take();
         if let Some(log) = audit.as_mut() {
             log.learn(&units);
-            if let Ok(launch) = Launch::authorize(&checked, &modules, &self.allowance) {
+            if let Ok(launch) = Launch::derive(&program, &self.allowance) {
                 log.grown(&launch, checked.entry);
             }
         }
@@ -525,13 +520,7 @@ impl Repl {
             };
             return Err(Rejection::new(lead.code, rendered, taken).into());
         }
-        let entry = &inferred.effects.fns[inferred_main.0 as usize];
-        let ground = &entry.ground;
-        let withheld = self.allowance.missing(&inferred.world, modules, entry);
-        if !withheld.is_empty() {
-            let text = prepare_allowance_text(request, &withheld)?;
-            return Err(Rejection::bare(text).into());
-        }
+        let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
         let clause = inferred
             .world
             .effects
@@ -1452,17 +1441,6 @@ fn prepare_allowance_text(
         )?;
         answer.push_str(&reach.binding)?;
         answer.push_str("`")?;
-    }
-    if withheld.unknown {
-        if !withheld.effects.is_empty()
-            || !withheld.ambient.is_empty()
-            || !withheld.native.is_empty()
-        {
-            answer.push_str("\n")?;
-        }
-        answer.push_str(
-            "error: this entry uses code whose effects are not fully known, so the session's grants cannot be shown to cover it",
-        )?;
     }
     answer.finish()
 }

@@ -207,6 +207,27 @@ impl Launch {
         launch
     }
 
+    /// The bindings the flags grant that the `selected` tests reach together, or what they were refused, before any runs.
+    pub fn admit_tests(
+        program: &Program,
+        selected: &[usize],
+        allowance: &Allowance,
+    ) -> Result<Vec<NativeReach>, LaunchRefusal> {
+        let mut together = Reach::default();
+        for &index in selected {
+            let reach = reach(program, Entry::Test(index)).unwrap_or_default();
+            together.effects.extend(reach.effects);
+            together.ambient.extend(reach.ambient);
+            together.bindings.extend(reach.bindings);
+        }
+        let reached = reached_bindings(program, &together);
+        let withheld = allowance.withheld(&together, &reached);
+        if !withheld.is_empty() {
+            return Err(LaunchRefusal { withheld });
+        }
+        Ok(granted(&together, &reached, allowance).natives)
+    }
+
     /// The launch a run with no narrowing flags performs.
     pub fn unflagged_for(program: &Program) -> Self {
         let reach = reach(program, Entry::Main).unwrap_or_default();

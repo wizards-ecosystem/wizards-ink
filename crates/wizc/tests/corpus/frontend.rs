@@ -1851,8 +1851,7 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
             return ImageRun::Compared(vec![error]);
         }
     };
-    let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
-    let program = match vm::decode_for(&bytes, &built.checked, &units) {
+    let program = match image::decode(&bytes) {
         Ok(program) => program,
         Err(error) => return ImageRun::Compared(vec![error.to_string()]),
     };

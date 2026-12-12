@@ -136,12 +136,12 @@ impl Walk<'_> {
         for &op in &body.code {
             match op {
                 Op::Call(_, callee, ..) => {
-                    native |= self.is_native(callee);
+                    native |= matches!(callee, Callee::Builtin(id) if native_call(program, id));
                     self.callee(callee);
                 }
                 Op::FnRef(_, function) => self.function(function),
                 Op::BuiltinRef(_, builtin) => {
-                    native |= self.is_native(Callee::Builtin(builtin));
+                    native |= native_call(program, builtin);
                     self.builtin(builtin);
                 }
                 Op::StructCtorRef(_, id) => self.construct(id),
@@ -159,11 +159,14 @@ impl Walk<'_> {
         }
     }
 
-    fn is_native(&self, callee: Callee) -> bool {
-        matches!(callee, Callee::Builtin(id)
-            if self.program.world.builtins.get(id.0 as usize)
-                .is_some_and(|declaration| declaration.row.kind == Builtin::NativeCall))
-    }
+}
+
+fn native_call(program: &Program, id: BuiltinId) -> bool {
+    program
+        .world
+        .builtins
+        .get(id.0 as usize)
+        .is_some_and(|declaration| declaration.row.kind == Builtin::NativeCall)
 }
 
 /// A native call's operand tuple begins with its binding's item, a constant in every wrapper; a call whose item is no
@@ -187,9 +190,7 @@ fn bindings_called(program: &Program, body: &Body) -> BTreeSet<(u32, u32)> {
         for pc in start..end {
             let op = body.code[pc];
             if let Op::Call(_, Callee::Builtin(builtin), window, _, _) = op
-                && program.world.builtins.get(builtin.0 as usize).is_some_and(|declaration| {
-                    declaration.row.kind == Builtin::NativeCall
-                })
+                && native_call(program, builtin)
             {
                 match facts.get(&window) {
                     Some(&Fact::Head(item)) => match u32::try_from(item) {
@@ -201,9 +202,7 @@ fn bindings_called(program: &Program, body: &Body) -> BTreeSet<(u32, u32)> {
                     _ => called.extend(every()),
                 }
             } else if let Op::BuiltinRef(_, builtin) = op
-                && program.world.builtins.get(builtin.0 as usize).is_some_and(|declaration| {
-                    declaration.row.kind == Builtin::NativeCall
-                })
+                && native_call(program, builtin)
             {
                 called.extend(every());
             }

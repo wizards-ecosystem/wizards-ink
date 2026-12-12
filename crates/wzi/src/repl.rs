@@ -16,7 +16,10 @@ pub(super) fn repl(
         Err(error) => return fail(Format::Human, error),
     };
     let opened = wizc::repl::Repl::with_grants_and_profile(allow, deny_all, profile)
-        .and_then(|repl| repl.permits("process").map(|process| (repl, process)));
+        .map(|repl| {
+            let process = repl.permits("process");
+            (repl, process)
+        });
     match opened {
         Ok((repl, process)) => {
             if let Err(failure) = warn_unconfined_child(repl.allowance().mode(), process) {

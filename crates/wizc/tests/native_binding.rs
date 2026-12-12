@@ -6,7 +6,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::Allowance;
+use wizexec::authority::Allowance;
 use wizc::project;
 use wizc::vm;
 use wizexec::authority::Launch;
@@ -160,9 +160,9 @@ fn run_with(modules: &[Module], libraries: Vec<LockedLibrary>, allow: Option<&[&
         let (modules, checked) = checked_modules(&modules);
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
         let launch = match &allow {
-            None => Launch::unflagged(&checked),
+            None => Launch::unflagged(&checked, &units),
             Some(flags) => {
-                let allowance = Allowance::parse(checked.world(), flags, true).unwrap();
+                let allowance = Allowance::parse(flags, true).unwrap();
                 Launch::authorize(&checked, &modules, &allowance).unwrap()
             }
         }
@@ -194,7 +194,7 @@ fn test_denied(modules: &[Module], libraries: Vec<LockedLibrary>) -> Vec<(String
     std::thread::spawn(move || {
         let (modules, checked) = checked_modules(&modules);
         let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-        let allowance = Allowance::parse(checked.world(), &[], true)
+        let allowance = Allowance::parse(&[], true)
             .unwrap()
             .with_locked(Some(sources));
         vm::run_tests_launched(

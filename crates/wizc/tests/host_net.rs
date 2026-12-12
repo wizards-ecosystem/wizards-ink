@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
-use wizc::authority::Allowance;
+use wizexec::authority::Allowance;
 use wizc::check::Checked;
 use wizc::project::{self, ModuleData};
 use wizc::vm::fault_matrix::SimulationWorld;
@@ -40,9 +40,10 @@ fn checked(source: &str) -> (Vec<ModuleData>, Checked) {
 
 fn launch(checked: &Checked, modules: &[ModuleData], flags: &[String]) -> Launch {
     if flags.is_empty() {
-        return Launch::unflagged(checked);
+        let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+        return Launch::unflagged(checked, &units);
     }
-    let allowance = Allowance::parse(checked.world(), flags, false).unwrap();
+    let allowance = Allowance::parse(flags, false).unwrap();
     Launch::authorize(checked, modules, &allowance).unwrap()
 }
 

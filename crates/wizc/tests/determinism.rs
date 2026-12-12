@@ -72,7 +72,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
 
     let mut seeded = SimulationDriver::new(1234);
     let outcome =
-        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut seeded);
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked, &units), &mut seeded);
     assert_eq!(outcome.code, 0);
     let recording = seeded.recording();
     assert_eq!(recording.profile(), ExecutionProfile::default());
@@ -80,7 +80,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
 
     let mut replay = SimulationDriver::replay(recording);
     let replayed =
-        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut replay);
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked, &units), &mut replay);
     assert_eq!(replayed.code, 0);
     assert_eq!(seeded.stdout, replay.stdout);
     assert_eq!(replay.divergence(), None);
@@ -94,7 +94,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let refused = wizc::vm::run_main_with_profile(
         &checked,
         &units,
-        &Launch::unflagged(&checked),
+        &Launch::unflagged(&checked, &units),
         &mut elsewhere,
         shallower,
     );
@@ -111,7 +111,7 @@ fn a_recorded_concurrent_run_replays_decisions_and_effects() {
     let mut fifo = SimulationDriver::new(0);
     fifo.strategy = ScheduleStrategy::Fifo;
     let fifo_outcome =
-        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked), &mut fifo);
+        wizc::vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked, &units), &mut fifo);
     assert_eq!(fifo_outcome.code, 0);
     assert_eq!(fifo.stdout, seeded.stdout);
 }

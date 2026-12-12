@@ -56,7 +56,7 @@ fn run(source: &str, max_call_depth: Option<u32>) -> Run {
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
         let units = units(&modules);
-        let launch = wizexec::authority::Launch::unflagged(&checked);
+        let launch = wizexec::authority::Launch::unflagged(&checked, &units);
         let profile = max_call_depth.map_or_else(ExecutionProfile::default, |max_call_depth| {
             ExecutionOptions { max_call_depth }.validate().unwrap()
         });

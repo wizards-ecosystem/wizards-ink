@@ -1,5 +1,5 @@
 use wizc::authority::CheckedLaunch;
-use wizc::authority::{Allowance, LaunchRefusal, Withheld};
+use wizexec::authority::{Allowance, LaunchRefusal, Withheld};
 use wizc::project::{self, ModuleData};
 use wizexec::authority::{Launch, NativeReach};
 use wizexec::runtime::{RuntimeDriver, SimulationDriver};
@@ -54,7 +54,7 @@ fn execute(
 fn callbacks_cannot_launder_authority_past_the_launch_filter() {
     for (source, output) in [(DEPUTY, "permitted\n"), (RETAINED, "retained\n")] {
         let (modules, checked) = clean(source);
-        let denied = Allowance::parse(checked.world(), &[], true).unwrap();
+        let denied = Allowance::parse(&[], true).unwrap();
         assert_eq!(
             Launch::authorize(&checked, &modules, &denied),
             Err(LaunchRefusal {
@@ -63,7 +63,6 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
                     ambient: Vec::new(),
                     native: Vec::new(),
                     unmatched: Vec::new(),
-                    unknown: false,
                 }
             })
         );
@@ -71,7 +70,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
             vec!["io".to_string()],
             vec!["io".to_string(), "io".to_string()],
         ] {
-            let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+            let allowance = Allowance::parse(&flags, false).unwrap();
             let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
             assert_eq!(launch.root().effects(), ["io"]);
             for vm in [false, true] {
@@ -111,7 +110,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
         };
         let launch = |flags: &[&str], deny_all| {
             let flags: Vec<String> = flags.iter().map(ToString::to_string).collect();
-            let allowance = Allowance::parse(checked.world(), &flags, deny_all).unwrap();
+            let allowance = Allowance::parse(&flags, deny_all).unwrap();
             Launch::authorize(&checked, &modules, &allowance)
         };
         assert_eq!(
@@ -142,7 +141,7 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
 fn a_target_beyond_the_grammar_is_refused_before_execution() {
     let (_, checked) = clean(PURE);
     for flag in ["time:x", "net.listen:api.example.com", "fs.read:"] {
-        assert!(Allowance::parse(checked.world(), &[flag.to_string()], false).is_err());
+        assert!(Allowance::parse(&[flag.to_string()], false).is_err());
     }
 }
 
@@ -163,7 +162,7 @@ fn capabilities_cannot_cross_a_data_channel() {
         "`Caps` must cross between tasks here: `Channel` needs it, but it does not"
     );
     let (modules, checked) = clean(PURE);
-    let denied = Allowance::parse(checked.world(), &[], true).unwrap();
+    let denied = Allowance::parse(&[], true).unwrap();
     let launch = Launch::authorize(&checked, &modules, &denied).unwrap();
     assert!(launch.root().effects().is_empty());
     assert_eq!(
@@ -184,7 +183,8 @@ fn capabilities_cannot_cross_a_data_channel() {
 fn substituted_execution_units_are_refused_without_driver_effects() {
     let (modules, checked) = clean(DEPUTY);
     let (other_modules, _) = clean(RETAINED);
-    let launch = Launch::unflagged(&checked);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let launch = Launch::unflagged(&checked, &units);
     for vm in [false, true] {
         let refused = execute(&checked, &other_modules, &launch, vm);
         assert_ne!(refused.0, 0);
@@ -216,7 +216,7 @@ fn cleanup_runs_once_on_success_and_panic() {
         ),
     ] {
         let (modules, checked) = clean(source);
-        let denied = Allowance::parse(checked.world(), &[], true).unwrap();
+        let denied = Allowance::parse(&[], true).unwrap();
         assert_eq!(
             Launch::authorize(&checked, &modules, &denied),
             Err(LaunchRefusal {
@@ -225,11 +225,10 @@ fn cleanup_runs_once_on_success_and_panic() {
                     ambient: Vec::new(),
                     native: Vec::new(),
                     unmatched: Vec::new(),
-                    unknown: false,
                 }
             })
         );
-        let allowance = Allowance::parse(checked.world(), &["io".to_string()], false).unwrap();
+        let allowance = Allowance::parse(&["io".to_string()], false).unwrap();
         let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
         let walked = execute(&checked, &modules, &launch, false);
         let compiled = execute(&checked, &modules, &launch, true);
@@ -250,7 +249,8 @@ fn vm_cancellation_shields_suspending_cleanup() {
     let (modules, checked) = clean(include_str!(
         "fixtures/embedded/programs/resources/cancellation_runs_shielded_cleanup_that_may_suspend-01.wzi"
     ));
-    let launch = Launch::unflagged(&checked);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let launch = Launch::unflagged(&checked, &units);
     let result = execute(&checked, &modules, &launch, true);
     assert_ne!(result.0, 0);
     assert_eq!(result.1, "closed sibling\n");
@@ -277,7 +277,7 @@ struct Simulated {
 fn simulate(source: &str, world: &str, launch: Option<&Launch>, vm: bool) -> Simulated {
     let (modules, checked) = clean(source);
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let unflagged = Launch::unflagged(&checked);
+    let unflagged = Launch::unflagged(&checked, &units);
     let launch = launch.unwrap_or(&unflagged);
     let world = wizc::vm::fault_matrix::SimulationWorld::from_json(world).unwrap();
     let mut driver = world.driver(
@@ -387,7 +387,7 @@ fn a_scoped_grant_bounds_what_the_root_can_narrow() {
         include_str!("fixtures/embedded/programs/capability_threats/scoped-01.wzi");
     let (modules, checked) = clean(SCOPED);
     let flags = ["fs.read:/sandbox/data".to_string(), "io".to_string()];
-    let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+    let allowance = Allowance::parse(&flags, false).unwrap();
     let launch = Launch::authorize(&checked, &modules, &allowance).unwrap();
     for vm in [false, true] {
         let run = simulate(SCOPED, SANDBOX, Some(&launch), vm);
@@ -582,12 +582,12 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
         ),
     ] {
         let (modules, checked) = clean(ambient);
-        let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+        let allowance = Allowance::parse(&flags, false).unwrap();
         let refused = Launch::authorize(&checked, &modules, &allowance).unwrap_err();
         assert!(refused.withheld.effects.is_empty(), "{ambient}");
         assert_eq!(
             refused.withheld.ambient,
-            [wizc::authority::AmbientUse {
+            [wizexec::authority::AmbientUse {
                 effect: "fs.read".to_string(),
                 grant: "fs.read:./data".to_string()
             }],
@@ -597,7 +597,7 @@ fn a_scoped_grant_refuses_every_ambient_path_to_its_effect() {
     let (modules, checked) = clean(include_str!(
         "fixtures/embedded/programs/capability_threats/ambient_none-04.wzi"
     ));
-    let allowance = Allowance::parse(checked.world(), &flags, false).unwrap();
+    let allowance = Allowance::parse(&flags, false).unwrap();
     assert!(Launch::authorize(&checked, &modules, &allowance).is_ok());
 }
 

@@ -1,21 +1,17 @@
-//! What a program may do: manifests derived from the effect system, and the launch flags that shrink it.
-//! A flag is enforced entirely before `main`, since the effects a run can have are the ones its clause proves.
+//! What a program may do: manifests derived from the effect system, and the launches of the programs compiled from it.
 
 use std::collections::BTreeSet;
-use wizexec::authority::{Bound, Launch, NativeReach, RootGrant, audit, net_target};
+use wizexec::authority::{Allowance, Launch, LaunchRefusal, RootGrant, audit, within};
 
-use wizir::language::{self, Target};
+use wizir::language;
 
 use crate::api::{CallableFacts, Location, Session};
 use crate::check::Checked;
 use crate::check::effects::{EffectSet, FnEffects};
 use crate::check::world::World;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
-use crate::foreign::evidence::ForeignId;
+use crate::interp::ModuleUnit;
 use crate::project::ModuleData;
-use wizir::foreign::evidence::EvidenceClass;
-use wizir::ids::ModuleId;
-use wizir::language::std_modules;
 
 /// A run's audit beside the static manifest of the program it ran.
 pub type AuditReport = audit::AuditReport<Manifest>;
@@ -56,493 +52,22 @@ pub struct ManifestDeclaration {
     pub callable: CallableFacts,
 }
 
-/// What a launch was allowed to do; `None` means every effect the program declares.
-#[derive(Clone, Default, Debug)]
-pub struct Allowance {
-    pub effects: Option<BTreeSet<String>>,
-    scoped: Vec<(String, String)>,
-    /// The native bindings `--allow native:<module>.<binding>` names, which nothing else grants.
-    natives: Vec<String>,
-    #[cfg(not(target_family = "wasm"))]
-    components: Option<wizexec::foreign::sources::Sources>,
-}
-
-/// The grant form of a native binding, which is no effect: no grant confines native code ([ADR-0208], [ADR-0212]).
-const NATIVE: &str = "native";
-
-impl Allowance {
-    /// Where the program's locked libraries and components are read from; a test launch hands them on.
-    #[cfg(not(target_family = "wasm"))]
-    #[must_use]
-    pub fn with_locked(mut self, sources: Option<wizexec::foreign::sources::Sources>) -> Self {
-        self.components = sources;
-        self
-    }
-
-    /// The allowance `--allow` flags grant; `deny_all` starts from nothing, so any effect is refused.
-    /// `effect:target` narrows the grant to one target, enforced when a capability is narrowed ([ADR-0187]).
-    pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
-        if allow.is_empty() && !deny_all {
-            return Ok(Self::default());
-        }
-        let mut effects = BTreeSet::new();
-        let mut scoped = Vec::new();
-        let mut natives = Vec::new();
-        for grant in allow {
-            let Some((effect, target)) = grant.split_once(':') else {
-                if grant == NATIVE {
-                    return Err(AllowanceError::Target {
-                        grant: grant.clone(),
-                        reason: "`native` names one binding: write `native:<module>.<binding>`"
-                            .to_string(),
-                    });
-                }
-                if world.effects.lookup(grant).is_none() {
-                    return Err(AllowanceError::Unknown(grant.clone()));
-                }
-                effects.insert(grant.clone());
-                continue;
-            };
-            if effect == NATIVE {
-                native_target(grant, target)?;
-                if !natives.iter().any(|held| held == target) {
-                    natives.push(target.to_string());
-                }
-                continue;
-            }
-            let forms: Vec<Target> = language::effects()
-                .iter()
-                .filter(|standard| within(standard.path, effect))
-                .map(|standard| standard.target)
-                .collect();
-            if !forms.is_empty() && forms.iter().all(|form| *form == Target::None) {
-                return Err(AllowanceError::NoTarget(effect.to_string()));
-            }
-            if world.effects.lookup(effect).is_none() {
-                return Err(AllowanceError::Unknown(effect.to_string()));
-            }
-            check_target(grant, effect, &forms, target)?;
-            let entry = (effect.to_string(), target.to_string());
-            if !scoped.contains(&entry) {
-                scoped.push(entry);
-            }
-        }
-        scoped.sort();
-        natives.sort();
-        Ok(Self {
-            #[cfg(not(target_family = "wasm"))]
-            components: None,
-            effects: Some(effects),
-            scoped,
-            natives,
-        })
-    }
-
-    /// The bindings the `native:` grants name that `needed` reaches, and the grants that name none of them.
-    pub fn native_grants<'needed>(
-        &self,
-        world: &World,
-        modules: &[ModuleData],
-        needed: impl IntoIterator<Item = &'needed FnEffects>,
-    ) -> (Vec<NativeReach>, Vec<String>) {
-        let mut reached = native_reaches(world, modules, needed);
-        reached.retain(|reach| self.natives.contains(&reach.binding));
-        let unmatched = self
-            .natives
-            .iter()
-            .filter(|grant| !reached.iter().any(|reach| &reach.binding == *grant))
-            .cloned()
-            .collect();
-        (reached, unmatched)
-    }
-
-    /// Open when no flag narrowed the launch; restricted when any `--allow` or `--deny-all` did ([ADR-0187]).
-    pub fn mode(&self) -> audit::Mode {
-        if self.effects.is_none() {
-            audit::Mode::Open
-        } else {
-            audit::Mode::Restricted
-        }
-    }
-
-    /// Whether an effect is inside what was granted; `--allow fs` covers `fs.read`.
-    pub fn permits(&self, world: &World, effect: &str) -> bool {
-        let Some(granted) = &self.effects else {
-            return true;
-        };
-        let Some(inner) = world.effects.lookup(effect) else {
-            return false;
-        };
-        let covers = |grant: &str| {
-            world
-                .effects
-                .lookup(grant)
-                .is_some_and(|outer| world.effects.covers(outer, inner))
-        };
-        granted.iter().any(|grant| covers(grant))
-            || self.scoped.iter().any(|(grant, _)| covers(grant))
-    }
-
-    /// What a program needs and was not given; empty means it may start.
-    /// A scoped grant bounds a capability, so it never covers an ambient use of its effect,
-    /// and a restricted launch runs a native reach of either class only when a flag names its binding.
-    pub fn missing(&self, world: &World, modules: &[ModuleData], needed: &FnEffects) -> Withheld {
-        let Some(granted) = &self.effects else {
-            return Withheld::default();
-        };
-        let mut native = native_reaches(world, modules, [needed]);
-        native.retain(|reach| !self.natives.contains(&reach.binding));
-        let mut effects: Vec<String> = needed
-            .ground
-            .iter()
-            .map(|id| world.effects.path(id).to_string())
-            .filter(|path| !self.permits(world, path))
-            .collect();
-        effects.sort();
-        effects.dedup();
-        let covers = |grant: &str, inner| {
-            world
-                .effects
-                .lookup(grant)
-                .is_some_and(|outer| world.effects.covers(outer, inner))
-        };
-        let mut ambient = Vec::new();
-        for id in needed.ambient.iter() {
-            if granted.iter().any(|grant| covers(grant, id)) {
-                continue;
-            }
-            if let Some((grant, target)) = self.scoped.iter().find(|(grant, _)| covers(grant, id)) {
-                ambient.push(AmbientUse {
-                    effect: world.effects.path(id).to_string(),
-                    grant: format!("{grant}:{target}"),
-                });
-            }
-        }
-        ambient.sort();
-        ambient.dedup();
-        Withheld {
-            effects,
-            ambient,
-            native,
-            unmatched: Vec::new(),
-            unknown: needed.unknown,
-        }
-    }
-
-    /// The bindings `needed` reaches that a `native:` grant names, and the declarations, by module and item, a launch for it opens:
-    /// each one it reaches when open, only the granted ones when restricted, so no other library is loaded ([ADR-0223]).
-    fn opens<'module, 'needed>(
-        &self,
-        world: &World,
-        ast: impl Fn(usize) -> Option<&'module crate::ast::Module>,
-        needed: impl IntoIterator<Item = &'needed FnEffects>,
-    ) -> (Vec<NativeReach>, BTreeSet<(u32, u32)>) {
-        let sites = native_sites(world, ast, needed);
-        let opens = sites
-            .iter()
-            .filter(|(reach, _)| self.effects.is_none() || self.natives.contains(&reach.binding))
-            .map(|(_, item)| *item)
-            .collect();
-        let mut granted: Vec<NativeReach> = sites
-            .into_iter()
-            .map(|(reach, _)| reach)
-            .filter(|reach| self.natives.contains(&reach.binding))
-            .collect();
-        granted.dedup();
-        (granted, opens)
-    }
-
-    /// The bound each needed effect carries: none when an unscoped grant covers it, else the union of the scoped targets that do.
-    fn bounds(&self, world: &World, needed: &[String]) -> Vec<Bound> {
-        let Some(granted) = &self.effects else {
-            return Vec::new();
-        };
-        let covers = |grant: &str, effect: &str| match (
-            world.effects.lookup(grant),
-            world.effects.lookup(effect),
-        ) {
-            (Some(outer), Some(inner)) => world.effects.covers(outer, inner),
-            _ => false,
-        };
-        let mut bounds = Vec::new();
-        for effect in needed {
-            if granted.iter().any(|grant| covers(grant, effect)) {
-                continue;
-            }
-            for (grant, target) in &self.scoped {
-                if covers(grant, effect) {
-                    bounds.push(Bound {
-                        effect: effect.clone(),
-                        target: target.clone(),
-                    });
-                }
-            }
-        }
-        bounds.sort();
-        bounds.dedup();
-        bounds
-    }
-}
-
-/// The native bindings `needed` reaches, once each, named as `--allow native:` spells them.
-fn native_reaches<'needed>(
-    world: &World,
-    modules: &[ModuleData],
-    needed: impl IntoIterator<Item = &'needed FnEffects>,
-) -> Vec<NativeReach> {
-    let mut reaches: Vec<NativeReach> =
-        native_sites(world, |at| modules.get(at).map(ModuleData::ast), needed)
-            .into_iter()
-            .map(|(reach, _)| reach)
-            .collect();
-    reaches.dedup();
-    reaches
-}
-
-/// Each native binding `needed` reaches, with the module and item of its declaration, sorted by reach.
-fn native_sites<'module, 'needed>(
-    world: &World,
-    ast: impl Fn(usize) -> Option<&'module crate::ast::Module>,
-    needed: impl IntoIterator<Item = &'needed FnEffects>,
-) -> Vec<(NativeReach, (u32, u32))> {
-    let mut sites: Vec<_> = needed
-        .into_iter()
-        .flat_map(|effects| effects.evidence.iter())
-        .filter(|entry| {
-            matches!(
-                entry.class,
-                EvidenceClass::TrustedNative | EvidenceClass::OpaqueNative
-            )
-        })
-        .map(|entry| {
-            let reach = NativeReach {
-                binding: binding_path(world, &ast, entry.via),
-                class: entry.class,
-            };
-            (reach, (entry.via.module, entry.via.item))
-        })
-        .collect();
-    sites.sort();
-    sites.dedup();
-    sites
-}
-
-/// The binding a reach names, as `--allow native:` spells it: its module's path and the declaration's name.
-fn binding_path<'module>(
-    world: &World,
-    ast: &impl Fn(usize) -> Option<&'module crate::ast::Module>,
-    via: ForeignId,
-) -> String {
-    let module = &world.module(ModuleId(via.module)).name;
-    let declared = (via.module as usize)
-        .checked_sub(std_modules())
-        .and_then(ast)
-        .and_then(|module| module.items.get(via.item as usize));
-    match declared {
-        Some(crate::ast::Item::Foreign(def)) => format!("{module}.{}", def.name.text),
-        _ => format!("{module}.<item {}>", via.item),
-    }
-}
-
-/// What a launch was refused: effects no flag covers, ambient uses that only a scoped flag covers,
-/// native bindings no flag names, `native:` grants that name no binding the program reaches, and code whose effects are not known.
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-pub struct Withheld {
-    pub effects: Vec<String>,
-    pub ambient: Vec<AmbientUse>,
-    pub native: Vec<NativeReach>,
-    pub unmatched: Vec<String>,
-    pub unknown: bool,
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct AmbientUse {
-    pub effect: String,
-    pub grant: String,
-}
-
-impl Withheld {
-    pub fn is_empty(&self) -> bool {
-        self.effects.is_empty()
-            && self.ambient.is_empty()
-            && self.native.is_empty()
-            && self.unmatched.is_empty()
-            && !self.unknown
-    }
-
-    pub fn absorb(&mut self, other: Self) {
-        self.effects.extend(other.effects);
-        self.effects.sort();
-        self.effects.dedup();
-        self.ambient.extend(other.ambient);
-        self.ambient.sort();
-        self.ambient.dedup();
-        self.native.extend(other.native);
-        self.native.sort();
-        self.native.dedup();
-        self.unmatched.extend(other.unmatched);
-        self.unmatched.sort();
-        self.unmatched.dedup();
-        self.unknown |= other.unknown;
-    }
-
-    /// The refusal in the words every frontend uses, for a `subject` such as "this program" that `verb`s.
-    pub fn explain(&self, subject: &str, verb: &str) -> String {
-        let mut lines = Vec::new();
-        if !self.effects.is_empty() {
-            let flags = self
-                .effects
-                .iter()
-                .map(|effect| format!("--allow {effect}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            lines.push(format!(
-                "error: {subject} {verb} {}, which you did not allow\n  = help: add {flags}, or drop the flags to grant everything it declares",
-                self.effects.join(", ")
-            ));
-        }
-        for used in &self.ambient {
-            lines.push(format!(
-                "error: {subject} {verb} {} ambiently, and `--allow {}` bounds only a capability\n  = help: pass a capability to the code that needs {}, or allow `{}` without a target",
-                used.effect, used.grant, used.effect, used.effect
-            ));
-        }
-        for reach in &self.native {
-            lines.push(format!(
-                "error: {subject} {verb} the {} binding `{}`, {}, and you did not allow it\n  = help: add --allow native:{}, or drop the flags to grant everything it declares",
-                reach.class.name(),
-                reach.binding,
-                reach.hazard(),
-                reach.binding
-            ));
-        }
-        for grant in &self.unmatched {
-            lines.push(format!(
-                "error: `--allow native:{grant}` names no binding {subject} {verb}\n  = help: drop the flag, or name a binding as `wzi capabilities` lists it"
-            ));
-        }
-        if self.unknown {
-            lines.push(format!(
-                "error: {subject} {verb} code whose effects are not fully known, so no grant can be shown to cover it\n  = help: fix the errors `wzi check` reports, or drop the flags to grant everything it declares"
-            ));
-        }
-        lines.join("\n")
-    }
-}
-
-/// A target fits a grant when it fits the form of some standard effect the grant covers; a refusal gives the first form's reason.
-fn check_target(
-    grant: &str,
-    effect: &str,
-    forms: &[Target],
-    target: &str,
-) -> Result<(), AllowanceError> {
-    let refuse = |reason: String| AllowanceError::Target {
-        grant: grant.to_string(),
-        reason,
-    };
-    if target.is_empty() {
-        return Err(refuse("the target is empty".to_string()));
-    }
-    let mut first = None;
-    for form in forms {
-        match fits(*form, effect, target) {
-            Ok(()) => return Ok(()),
-            Err(reason) => {
-                first.get_or_insert(reason);
-            }
-        }
-    }
-    let reason = first.unwrap_or_else(|| "this effect has no target form yet".to_string());
-    Err(refuse(reason))
-}
-
-fn fits(form: Target, effect: &str, target: &str) -> Result<(), String> {
-    match form {
-        Target::None => Err(format!("`{effect}` takes no target")),
-        Target::Executable if target.contains('\0') => {
-            Err("an executable cannot contain NUL".to_string())
-        }
-        Target::Path | Target::Executable => Ok(()),
-        Target::Host => match net_target(target) {
-            None => Err(format!(
-                "`{effect}` takes a host, `host:port` or `[address]:port`"
-            )),
-            Some(_) => Ok(()),
-        },
-        Target::HostAndPort => match net_target(target) {
-            Some((_, Some(_))) => Ok(()),
-            _ => Err(format!("`{effect}` takes a host and a port")),
-        },
-        Target::Variables if target.split(',').all(identifier) => Ok(()),
-        Target::Variables => Err(format!(
-            "`{effect}` takes variable names separated by commas"
-        )),
-    }
-}
-
-fn native_target(grant: &str, target: &str) -> Result<(), AllowanceError> {
-    let reason = if target.is_empty() {
-        "the target is empty"
-    } else if target.contains('.') && target.split('.').all(identifier) {
-        return Ok(());
-    } else {
-        "`native` takes a binding as `<module>.<binding>`"
-    };
-    Err(AllowanceError::Target {
-        grant: grant.to_string(),
-        reason: reason.to_string(),
-    })
-}
-
-fn identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
-}
-
-#[derive(Debug)]
-pub enum AllowanceError {
-    Unknown(String),
-    /// `time:x`: the effect names a capability with nothing to narrow.
-    NoTarget(String),
-    Target {
-        grant: String,
-        reason: String,
-    },
-}
-
-impl std::fmt::Display for AllowanceError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unknown(grant) => write!(formatter, "no effect named `{grant}`"),
-            Self::NoTarget(effect) => write!(formatter, "`{effect}` takes no target"),
-            Self::Target { grant, reason } => write!(formatter, "`--allow {grant}`: {reason}"),
-        }
-    }
-}
-
-/// The launches computed from checked source; the runtime's `Launch` holds what they decided.
+/// The launches of a program compiled from checked source, each derived from the compiled code ([ADR-0237]).
 pub trait CheckedLaunch: Sized {
-    /// A program with no entry gets an empty root; whether that is a usage error is the caller's call.
     fn authorize(
         checked: &Checked,
         modules: &[ModuleData],
         allowance: &Allowance,
     ) -> Result<Self, LaunchRefusal>;
 
-    /// The root a `test` block receives: its own canonical ground effects, bounded by the flags, and its own granted bindings.
     fn for_test(
         checked: &Checked,
-        units: &[crate::interp::ModuleUnit<'_>],
+        units: &[ModuleUnit<'_>],
         index: usize,
         allowance: &Allowance,
     ) -> Self;
 
-    /// The launch a run with no narrowing flags performs.
-    fn unflagged(checked: &Checked) -> Self;
+    fn unflagged(checked: &Checked, units: &[ModuleUnit<'_>]) -> Self;
 }
 
 impl CheckedLaunch for Launch {
@@ -551,56 +76,35 @@ impl CheckedLaunch for Launch {
         modules: &[ModuleData],
         allowance: &Allowance,
     ) -> Result<Self, LaunchRefusal> {
-        let needed = required(checked);
-        let mut withheld = needed
-            .map(|needed| allowance.missing(checked.world(), modules, needed))
-            .unwrap_or_default();
-        let (_, unmatched) = allowance.native_grants(checked.world(), modules, needed);
-        withheld.unmatched = unmatched;
-        if !withheld.is_empty() {
-            return Err(LaunchRefusal { withheld });
-        }
-        let (natives, opens) = allowance.opens(
-            checked.world(),
-            |at| modules.get(at).map(ModuleData::ast),
-            needed,
-        );
-        let effects = granted(checked);
-        let bounds = allowance.bounds(checked.world(), &effects);
-        Ok(Self::new(RootGrant::new(effects, bounds), natives, opens))
+        let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+        compiled(checked, &units).map_or_else(|| Ok(nothing()), |program| {
+            Self::derive(&program, allowance)
+        })
     }
 
     fn for_test(
         checked: &Checked,
-        units: &[crate::interp::ModuleUnit<'_>],
+        units: &[ModuleUnit<'_>],
         index: usize,
         allowance: &Allowance,
     ) -> Self {
-        let world = checked.world();
-        let needed = &checked.effects().tests[index];
-        let effects = canonical(world, &needed.ground);
-        let bounds = allowance.bounds(world, &effects);
-        let (natives, opens) =
-            allowance.opens(world, |at| units.get(at).map(|unit| unit.ast), [needed]);
-        let launch = Self::new(RootGrant::new(effects, bounds), natives, opens);
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(sources) = allowance.components.clone() {
-            return launch.with_components(sources);
-        }
-        launch
+        compiled(checked, units).map_or_else(nothing, |program| {
+            Self::derive_test(&program, index, allowance)
+        })
     }
 
-    fn unflagged(checked: &Checked) -> Self {
-        let (natives, opens) =
-            Allowance::default().opens(checked.world(), |_| None, required(checked));
-        Self::new(RootGrant::new(granted(checked), Vec::new()), natives, opens)
+    fn unflagged(checked: &Checked, units: &[ModuleUnit<'_>]) -> Self {
+        compiled(checked, units).map_or_else(nothing, |program| Self::unflagged_for(&program))
     }
 }
 
-/// Why a launch was refused, before anything ran.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct LaunchRefusal {
-    pub withheld: Withheld,
+fn compiled(checked: &Checked, units: &[ModuleUnit<'_>]) -> Option<wizir::code::Program> {
+    crate::vm::compile(checked, units).ok()
+}
+
+/// A program that does not compile runs nothing, so its launch grants nothing.
+fn nothing() -> Launch {
+    Launch::new(RootGrant::new(Vec::new(), Vec::new()), Vec::new(), BTreeSet::new())
 }
 
 pub(super) fn leaves_inference_complete(code: &str) -> bool {
@@ -632,15 +136,7 @@ pub(super) fn is_full_authority(path: &str) -> bool {
         .any(|effect| effect.full_authority && within(path, effect.path))
 }
 
-/// Whether `path` is the effect `outer` or one nested under it.
-fn within(path: &str, outer: &str) -> bool {
-    path == outer
-        || path
-            .strip_prefix(outer)
-            .is_some_and(|tail| tail.starts_with('.'))
-}
-
-/// The effects the entry needs, canonical and sorted: what an unflagged launch grants.
+/// The effects the checked entry needs, canonical and sorted: what the image's entry effects record.
 pub(crate) fn granted(checked: &Checked) -> Vec<String> {
     required(checked).map_or_else(Vec::new, |needed| {
         canonical(checked.world(), &needed.ground)
