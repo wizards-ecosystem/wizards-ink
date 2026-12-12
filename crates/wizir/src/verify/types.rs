@@ -1,3 +1,5 @@
+mod builtins;
+
 use crate::code::{
     Access, BodyId, Callee, Frame, Mode, Need, Op, OwnershipClass, ParamMode, Rep, Root, Type,
     Typing,
@@ -45,13 +47,34 @@ fn entries(program: &Program) -> Result<(), InvalidBytecode> {
         )?;
     }
     for (id, info) in program.world.structs.iter().enumerate() {
-        if let Some(Close::Fn(close)) = info.close {
-            takes(
+        let id = StructId(id as u32);
+        match info.close {
+            Some(Close::Fn(close)) => takes(
                 program,
                 program.fns.get(close.0 as usize).copied(),
-                StructId(id as u32),
+                id,
                 "a resource's close takes the resource",
-            )?;
+            )?,
+            Some(Close::Builtin(close)) => {
+                let site = CodeLocation::default();
+                let row = site
+                    .get(
+                        &program.world.builtins,
+                        close.0,
+                        "a resource's builtin close names an existing builtin",
+                    )?
+                    .row;
+                site.require(
+                    !row.first_read
+                        && !row.first_inout
+                        && row.name == "close"
+                        && row.result == "()"
+                        && matches!(row.params.as_slice(), [param]
+                            if builtins::parameter(row, param) == Rep::of_struct(id)),
+                    "a builtin close takes its resource by value and returns Unit",
+                )?;
+            }
+            None => {}
         }
     }
     Ok(())
@@ -163,9 +186,15 @@ fn operands(
             held(closure) == Type::Owned(Rep::Closure),
             "a task runs an owned closure",
         ),
-        Op::Call(_, callee, start, count, writebacks) => {
-            call(program, state, site, callee, start, count, writebacks)
-        }
+        Op::Call(_, callee, start, count, writebacks) => call(
+            program,
+            body,
+            state,
+            site,
+            callee,
+            (start, count),
+            writebacks,
+        ),
         _ => Ok(()),
     }
 }
@@ -182,20 +211,45 @@ fn transfers(op: Op) -> bool {
     }
 }
 
-/// A known callee's parameters take its arguments' representations; a lent argument stays lent in the
-/// callee's slot whatever the parameter. A value, bound or builtin callee's arguments are checked at its
-/// entry.
+/// A known callee supplies the expected representation of each argument.
 fn call(
     program: &Program,
+    body: &Body,
     state: &[Type],
     site: CodeLocation,
     callee: Callee,
-    start: u32,
-    count: u32,
+    (start, count): (u32, u32),
     writebacks: u32,
 ) -> Result<(), InvalidBytecode> {
     let held = |reg: u32| state.get(reg as usize).copied().unwrap_or(Type::Void);
     let seated = &program.writebacks[writebacks as usize];
+    if let Callee::Builtin(id) = callee {
+        let row = program.world.builtins[id.0 as usize].row;
+        for (slot, param) in row.params.iter().enumerate() {
+            let writeback = seated
+                .first()
+                .filter(|writeback| writeback.param as usize == slot);
+            let argument = if let Some(writeback) = writeback {
+                let place = writeback.source.place;
+                if !program.paths[place.path as usize].is_empty() {
+                    // The representation of a projected value is erased.
+                    continue;
+                }
+                match place.root {
+                    Root::Local(reg) => held(reg).rep(),
+                    Root::Capture(index) => Some(body.captures[index as usize].rep),
+                }
+            } else {
+                held(start + slot as u32).rep()
+            };
+            let expected = builtins::parameter(row, param);
+            site.require(
+                argument.is_some_and(|actual| actual.le(expected)),
+                "a builtin argument has its declared representation",
+            )?;
+        }
+        return Ok(());
+    }
     let target = program
         .function(callee)
         .and_then(|function| program.fns.get(function.0 as usize))
