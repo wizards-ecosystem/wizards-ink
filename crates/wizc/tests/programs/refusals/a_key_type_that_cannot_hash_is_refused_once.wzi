@@ -1,0 +1,5 @@
+// check-fail
+fn main() uses io {
+    let seen: Set<Float> = Set() //~ ERROR set-element-type
+    print("{seen.len()}")
+}

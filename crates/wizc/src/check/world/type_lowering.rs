@@ -20,7 +20,7 @@ use super::materialize::{function, leaf, nominal, tuple, vector};
 use super::{
     BuiltinType, ContainerKind, ContainerType, RejectedSignature, SignatureTypeCheck, TypeDef,
     World, builtin_type, copy_bounds_for_world, copy_names_for_world, copy_ty_for_world,
-    declarations, prepare_ty_vector_drop, with_display_in,
+    declarations, prepare_ty_drop, prepare_ty_vector_drop, with_display_in,
 };
 
 enum Step {
@@ -233,18 +233,21 @@ pub(super) struct TypeLoweringOutput<'output> {
 }
 
 impl TypeLoweringOutput<'_> {
+    /// Whether the argument is refused now; a deferred check answers later, at the signature.
     pub(super) fn require_bound(
         &mut self,
         meter: &Controlled<'_>,
         world: &World,
         requirement: BoundRequirement<'_>,
-    ) -> Result<(), CompilerError> {
+    ) -> Result<bool, CompilerError> {
         match &mut self.checks {
-            TypeCheckMode::Immediate => {
-                world.report_missing_bound(meter, requirement, self.diagnostics)
-            }
+            TypeCheckMode::Immediate => refused(
+                meter,
+                self.diagnostics,
+                world.require_type_bound_in(meter.0, requirement)?,
+            ),
             TypeCheckMode::Deferred { checks, capacity } => {
-                push_bound_check(meter, checks, capacity, requirement)
+                push_bound_check(meter, checks, capacity, requirement).map(|()| false)
             }
         }
     }
@@ -254,16 +257,39 @@ impl TypeLoweringOutput<'_> {
         meter: &Controlled<'_>,
         world: &World,
         requirement: HashableRequirement<'_>,
-    ) -> Result<(), CompilerError> {
+    ) -> Result<bool, CompilerError> {
         match &mut self.checks {
-            TypeCheckMode::Immediate => {
-                world.report_unhashable(meter, requirement, self.diagnostics)
-            }
+            TypeCheckMode::Immediate => refused(
+                meter,
+                self.diagnostics,
+                world.require_hashable_in(meter.0, requirement)?,
+            ),
             TypeCheckMode::Deferred { checks, capacity } => {
-                push_hashable_check(meter, checks, capacity, requirement)
+                push_hashable_check(meter, checks, capacity, requirement).map(|()| false)
             }
         }
     }
+}
+
+fn refused(
+    meter: &Controlled<'_>,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+    found: Option<Transferred<Diagnostic>>,
+) -> Result<bool, CompilerError> {
+    match found {
+        Some(diagnostic) => {
+            diagnostics.push(meter.0, diagnostic)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// A written argument that fails its bound is reported once and lowers as the error type, so no later use repeats it.
+fn refuse_argument(meter: &Controlled<'_>, arg: &mut Ty) -> Result<(), CompilerError> {
+    prepare_ty_drop(arg, meter)?;
+    *arg = leaf(meter, || Ty::Error)?;
+    Ok(())
 }
 
 impl World {
@@ -911,7 +937,7 @@ impl World {
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         container: &'static ContainerType,
-        args: Vec<Ty>,
+        mut args: Vec<Ty>,
         span: Span,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
@@ -927,38 +953,43 @@ impl World {
             return invalid_type(meter, args);
         }
         meter.work(1)?;
-        for (arg, bound) in args.iter().zip(&container.bounds) {
-            let position = match (bound, container.kind) {
-                (None, _) => continue,
-                (Some(Trait::Hash), ContainerKind::Map) => HashablePosition::MapKey,
-                (Some(Trait::Hash), ContainerKind::Set) => HashablePosition::SetElement,
-                (Some(wanted), _) => {
-                    output.require_bound(
-                        meter,
-                        self,
-                        BoundRequirement {
-                            scope: scope.bound_scope(),
-                            arg,
-                            wanted: *wanted,
-                            owner: name,
-                            span,
-                        },
-                    )?;
-                    continue;
-                }
+        for (arg, bound) in args.iter_mut().zip(&container.bounds) {
+            let Some(wanted) = *bound else {
+                continue;
             };
-            output.require_hashable(
-                meter,
-                self,
-                HashableRequirement {
-                    from: scope.module_id,
-                    ty: arg,
-                    bounds: scope.bounds,
-                    names: scope.generics,
-                    span,
-                    position,
-                },
-            )?;
+            let hashable = match (wanted, container.kind) {
+                (Trait::Hash, ContainerKind::Map) => Some(HashablePosition::MapKey),
+                (Trait::Hash, ContainerKind::Set) => Some(HashablePosition::SetElement),
+                _ => None,
+            };
+            let failed = match hashable {
+                Some(position) => output.require_hashable(
+                    meter,
+                    self,
+                    HashableRequirement {
+                        from: scope.module_id,
+                        ty: arg,
+                        bounds: scope.bounds,
+                        names: scope.generics,
+                        span,
+                        position,
+                    },
+                )?,
+                None => output.require_bound(
+                    meter,
+                    self,
+                    BoundRequirement {
+                        scope: scope.bound_scope(),
+                        arg,
+                        wanted,
+                        owner: name,
+                        span,
+                    },
+                )?,
+            };
+            if failed {
+                refuse_argument(meter, arg)?;
+            }
         }
         let mut values = args.into_iter();
         match (container.kind.unary(), values.next(), values.next()) {
@@ -1039,7 +1070,11 @@ impl World {
         application: TypeApplication,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        let TypeApplication { def, args, span } = application;
+        let TypeApplication {
+            def,
+            mut args,
+            span,
+        } = application;
         let (expected, name, bounds) = match def {
             TypeDef::Struct(id) => {
                 let info = self.struct_info(id);
@@ -1050,12 +1085,13 @@ impl World {
                 (info.generics as usize, info.name.as_str(), &info.bounds)
             }
         };
-        for (arg, wanted) in args.iter().zip(bounds) {
+        for (arg, wanted) in args.iter_mut().zip(bounds) {
+            let mut failed = false;
             for &trait_ in wanted {
                 if trait_ == Trait::Copy && wanted.implies_copy() {
                     continue;
                 }
-                output.require_bound(
+                failed |= output.require_bound(
                     meter,
                     self,
                     BoundRequirement {
@@ -1066,6 +1102,9 @@ impl World {
                         span,
                     },
                 )?;
+            }
+            if failed {
+                refuse_argument(meter, arg)?;
             }
         }
         if !type_arity(meter, args.len(), expected, name, span, output)? {
