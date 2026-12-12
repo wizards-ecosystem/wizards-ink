@@ -71,6 +71,8 @@ pub(super) struct EmitContext<'regs> {
     pub(super) standalone: bool,
     pub(super) loans: bool,
     pub(super) channel_retirements: bool,
+    /// Where queued channel closes run before the instruction.
+    pub(super) retire_checks: &'regs [bool],
 }
 
 /// Every way into a loop except its back edges meets in the preheader, so the header carries only what the loop changes.
@@ -125,7 +127,7 @@ pub(super) fn emit_op(
     context: EmitContext<'_>,
 ) -> Result<(), String> {
     let regs = context.regs;
-    if context.channel_retirements {
+    if context.retire_checks[pc] {
         let check = builder.ins().call(context.helpers.retirements_pending, &[]);
         let pending = builder.inst_results(check)[0];
         // The hosted tier exports the active continuation to the VM at this
@@ -136,11 +138,12 @@ pub(super) fn emit_op(
             STATUS_VM_FALLBACK
         };
         exit_if(builder, regs, pending, context.exit, pc, status);
-        if let Op::Store(wizir::code::local_place!(reg), _) = op
-            && let Some(shadow) = context.body.shadow_of(reg)
-        {
-            emit_release_register(builder, context, pc, shadow);
-        }
+    }
+    if context.channel_retirements
+        && let Op::Store(wizir::code::local_place!(reg), _) = op
+        && let Some(shadow) = context.body.shadow_of(reg)
+    {
+        emit_release_register(builder, context, pc, shadow);
     }
     if context.standalone {
         let handoff = if let Op::Spawn(dst, src) = op {

@@ -14,10 +14,12 @@ use cranelift::prelude::{
 use crate::SlotTag;
 use wizir::code::Program;
 use wizir::code::{
-    Body, BodyId, Callee, Mode as OperandMode, Op, Proj, local_operand, local_place, operand,
+    Body, BodyId, Callee, Mode as OperandMode, Op, Proj, binary, constant, local_operand,
+    local_place, operand, unary,
 };
 
-use super::dataflow::unique_reaching_assignment;
+use super::dataflow::{op_successors, unique_reaching_assignment};
+use super::registers::native_regs;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::eligibility::{
     DirectParameterKind, cleanup_needs_runtime, fallthrough_only, field_path, list_index,
@@ -73,6 +75,7 @@ struct BodyAnalysis {
     list_guards: ListGuards,
     aliasable: Vec<bool>,
     resumable: Vec<bool>,
+    retire_checks: Vec<bool>,
     guarded_entries: Vec<bool>,
     fused: FusedInstructions,
     initialized: Vec<Option<Vec<bool>>>,
@@ -368,9 +371,6 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
     for (pc, op) in body.code.iter().enumerate() {
-        if plan.channel_retirements && native[pc] {
-            resumable[pc] = true;
-        }
         if native[pc]
             && (matches!(*op, Op::Cleanup(_, index) if cleanup_needs_runtime(body, program, index))
                 || matches!(*op, Op::MapLit(_, _, _, true))
@@ -381,6 +381,10 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     }
     for &pc in plan.handoffs {
         resumable[pc] = true;
+    }
+    let retire_checks = retirement_checks(plan, &resumable);
+    for (resumable, check) in resumable.iter_mut().zip(&retire_checks) {
+        *resumable |= *check;
     }
     let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
     let fused = fused_instructions(plan);
@@ -394,6 +398,7 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
         list_guards,
         aliasable,
         resumable,
+        retire_checks,
         guarded_entries,
         fused,
         initialized,
@@ -529,6 +534,7 @@ fn emit_function(
         standalone: plan.standalone,
         loans: plan.standalone && plan.body.has_linear(),
         channel_retirements: plan.channel_retirements,
+        retire_checks: &analysis.retire_checks,
     };
     emit_entry_dispatch(
         &mut builder,
@@ -585,6 +591,53 @@ fn simplify_block_graph(function: &mut Function) {
             return;
         }
     }
+}
+
+/// Where compiled code must first run the channel closes queued so far: at each place it resumes,
+/// and after any instruction that can release a value. A run of scalar arithmetic and jumps
+/// releases nothing, so the queue the previous check left empty is still empty after it.
+fn retirement_checks(plan: &BodyCompile<'_>, resumable: &[bool]) -> Vec<bool> {
+    let BodyCompile {
+        body,
+        program,
+        native,
+        ..
+    } = *plan;
+    let mut checks = vec![false; body.code.len()];
+    if !plan.channel_retirements {
+        return checks;
+    }
+    let scalar_only = |op: Op| {
+        matches!(
+            op,
+            constant!(_)
+                | binary!(_, _, _)
+                | unary!(_, _)
+                | Op::Jump(_)
+                | Op::BackEdge(_)
+                | Op::IncrementInt(..)
+                | Op::JumpIfFalse(..)
+                | Op::JumpIfTrue(..)
+                | Op::JumpIfIntGe(..)
+        ) && native_regs(op, program)
+            .into_iter()
+            .all(|reg| body.typing.scalar[reg as usize])
+    };
+    checks[0] = native[0];
+    for (pc, op) in body.code.iter().copied().enumerate() {
+        if resumable[pc] {
+            checks[pc] |= native[pc];
+        }
+        if scalar_only(op) {
+            continue;
+        }
+        for successor in op_successors(body, pc) {
+            if let Some(check) = checks.get_mut(successor) {
+                *check |= native[successor];
+            }
+        }
+    }
+    checks
 }
 
 /// Parameters, which a caller may pass as borrows of one owner, and both ends of every borrow.
