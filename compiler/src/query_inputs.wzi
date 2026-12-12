@@ -464,6 +464,34 @@ pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot,
     checked_replacement(snapshot, modules, program)
 }
 
+/// The snapshot with one module's text replaced, or `None` when the edit changes what it imports.
+pub fn revised(
+    snapshot: Snapshot,
+    index: Int,
+    text: String,
+) -> Result<Snapshot?, String> {
+    let (modules, program) = replacement(snapshot, index, text)
+    if imported(modules[index]) != imported(snapshot.modules[index]) {
+        return Ok(None)
+    }
+    Ok(Some(try checked_replacement(snapshot, modules, program)))
+}
+
+fn imported(module: Module) -> List<(List<String>, String?)> {
+    module
+        .outlined
+        .outline
+        .imports
+        .map(
+            fn(entry) {
+                (
+                    entry.path.map(fn(word) { word.text }),
+                    entry.binding.map(fn(word) { word.text }),
+                )
+            },
+        )
+}
+
 pub fn recheck_standard(
     caps: Caps,
     input: Input,

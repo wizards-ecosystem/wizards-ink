@@ -605,12 +605,13 @@ pub fn change(
         if source.is_none() && anchoring(program.target, file) {
             continue
         }
-        let snapshot = try query_inputs.opened(
-            caps,
-            next.input,
-            program.target,
-            next.buffers,
-        )
+        let kept = match (source, module_index(program.snapshot, file)) {
+            (Some(text), Some(at)) => try query_inputs.revised(program.snapshot, at, text)
+            _ => None
+        }
+        let snapshot =
+            kept
+                ?? try query_inputs.opened(caps, next.input, program.target, next.buffers)
         let advanced = revisions(program.snapshot, snapshot)
         let next_snapshot = Snapshot(..snapshot, revisions: advanced)
         if module_index(snapshot, file).is_some() {
