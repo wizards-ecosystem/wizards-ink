@@ -8,7 +8,7 @@ import std.json
 struct Note {
     title: String
     text: String? as "body"
-    layers: Option<Option<Int>>
+    layers: Option<Int?>
     marks: List<Int?>
     counts: Map<String, Int?>
     boxed: Box<Int?>
