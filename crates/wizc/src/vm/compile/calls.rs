@@ -805,8 +805,14 @@ impl<'checked> Compiler<'checked> {
         state.none_jump = Some((jump, (mode == OperandMode::Move).then_some(reg)));
         let payload = self.temp();
         let ty = self.optional_receiver_ty(base);
-        self.declare_value(payload, module, ty);
-        self.emit_field(payload, reg, mode, 0, at);
+        let ownership = self.declare_value(payload, module, ty);
+        let pc = self.emit_field(payload, reg, mode, 0, at);
+        if mode == OperandMode::Copy
+            && !ownership.is_linear()
+            && self.checked.world.cleanup_hold(&self.close(ty)) != CleanupHold::None
+        {
+            self.frame_mut().held_temps.push((pc, payload));
+        }
         if mode == OperandMode::Move {
             self.dispose_residue(reg, vec![vec![0]], at);
         }

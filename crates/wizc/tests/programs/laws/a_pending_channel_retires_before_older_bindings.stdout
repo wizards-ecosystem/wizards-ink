@@ -9,3 +9,17 @@ closed nested owner
 closed return argument
 closed return owner
 after
+closed closure result
+closed closure owner
+closed optional projection
+after
+closed coalesced
+after
+during optional read
+after
+closed named optional receiver
+closed optional fail receiver
+closed optional fail owner
+closed optional return receiver
+closed optional return owner
+after

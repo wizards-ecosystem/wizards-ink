@@ -41,6 +41,40 @@ fn return_early() uses io {
     )
 }
 
+struct Box {
+    ch: Channel<Ledger>
+    marker: Int
+}
+
+fn maybe_box(name: String) -> Box? uses io {
+    Some(Box(ch: filled(name), marker: 42))
+}
+
+fn count(ch: Channel<Ledger>) -> Int {
+    1
+}
+
+fn take_callback(run: fn() -> Int, ignored: Int) {}
+
+fn take_box(box: Box, ignored: Int) {}
+
+fn read_box(box: read Box, ignored: Int) uses io {
+    print("during optional read")
+}
+
+fn optional_return_early() uses io {
+    let older = Ledger(name: "optional return owner")
+    let _ = maybe_box("optional return receiver")?.take_box(
+        {
+            return
+        },
+    )
+}
+
+fn after() uses io {
+    print("after")
+}
+
 fn main() uses io {
     expect_failure(
         supervise {
@@ -68,4 +102,33 @@ fn main() uses io {
     )
     return_early()
     print("after")
+    expect_failure(
+        supervise {
+            let older = Ledger(name: "closure owner")
+            take_callback(
+                {
+                    let ch = filled("closure result")
+                    fn() -> Int { count(ch) }
+                },
+                fail(),
+            )
+        },
+    )
+    let _ = maybe_box("optional projection")?.marker
+    after()
+    let _ = Some(filled("coalesced")) ?? filled("unused alternative")
+    after()
+    {
+        let watched = maybe_box("named optional receiver")
+        let _ = watched?.read_box(1)
+        after()
+    }
+    expect_failure(
+        supervise {
+            let older = Ledger(name: "optional fail owner")
+            let _ = maybe_box("optional fail receiver")?.read_box(fail())
+        },
+    )
+    optional_return_early()
+    after()
 }

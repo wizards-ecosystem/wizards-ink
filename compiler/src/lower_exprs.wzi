@@ -839,7 +839,12 @@ fn or_else(l: inout Lowering, step: Step) {
             lower.schedule(&l, children[0], Anywhere)
         }
         1 => {
-            let left = lower.read(l, lower.value(&l))
+            let preceding = lower.value(&l)
+            let left = lower.read(l, preceding)
+            let temporary = match preceding {
+                Written(_) => lower.type_of(l, children[0])
+                _ => None
+            }
             let (dst, mark) = opened(&l)
             let option = match l.program.prelude {
                 Some(found) => found.option
@@ -860,9 +865,15 @@ fn or_else(l: inout Lowering, step: Step) {
             let ty =
                 lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `??`")
             lower.writes(&l, pc, ty)
+            if let Some(ty) = temporary {
+                lower_cleanup.discard(&l, left, ty, children[0])
+            }
             let end = l.b.label()
             let _ = l.b.jump(end, at)
             l.b.bind(otherwise)
+            if let Some(ty) = temporary {
+                lower_cleanup.discard(&l, left, ty, children[0])
+            }
             lower.save(&l, dst.index)
             lower.save(&l, mark)
             lower.save(&l, end.index)
@@ -1069,7 +1080,15 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
     let body = lower.closure_request(&l, node, found)
     let captures = wirm.capture_list(&l.program, sources)
     let pc = l.b.closure(dst, body, captures, lower.span(l, node))
-    l.b.set_class(pc, class)
+    if let (Counted, ClosureExpr, Some(ty)) = (
+        class,
+        view.kind(l.s, node),
+        lower.type_of(l, node),
+    ) {
+        lower.writes(&l, pc, ty)
+    } else {
+        l.b.set_class(pc, class)
+    }
     true
 }
 

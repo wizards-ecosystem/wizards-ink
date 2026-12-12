@@ -216,6 +216,7 @@ fn optional_call(
     let retained =
         reads && !located
             && (linear || (param.is_none() && lower_cleanup.needs_release(&l, ty)))
+    let seats_owner = (!linear || !reads) && lower_cleanup.needs_release(&l, inner)
     let at = lower.span(l, step.node)
     match step.phase {
         0 => {
@@ -238,7 +239,7 @@ fn optional_call(
             } else {
                 received
             }
-            let cleanup = !borrowed && (linear || retained)
+            let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
             let end = lower_places.optional_branch(
                 &l,
                 step.node,
@@ -268,9 +269,8 @@ fn optional_call(
                         lower.lends(&l, pc, inner)
                     } else {
                         lower.writes(&l, pc, inner)
-                        if linear {
+                        if seats_owner {
                             lower_cleanup.hold(&l, seated)
-                            lower_cleanup.discard(&l, value, ty, step.node)
                         }
                     }
                 }
@@ -300,6 +300,9 @@ fn optional_call(
                     lower.writes(&l, pc, field_ty)
                     lower.save(&l, function.index)
                 }
+            }
+            if cleanup && !retained {
+                lower_cleanup.release(&l, [value.index], at)
             }
             lower.save(&l, dst.index)
             lower.save(&l, mark)
@@ -336,7 +339,7 @@ fn optional_call(
             ) {
                 return lower.not_yet(&l, what)
             }
-            if linear && !reads {
+            if seats_owner {
                 if let Some(param) = param {
                     lower_cleanup.let_go(&l, Register(index: window.index + param))
                 }

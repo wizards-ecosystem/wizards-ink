@@ -215,7 +215,7 @@ fn optional_field(l: inout Lowering, step: Step) {
     let mark = lower.restore(&l)
     let dst = Register(index: lower.restore(&l))
     optional_value(&l, base, value, ty, borrowed)
-    let cleanup = !borrowed && !copyable(&l, ty)
+    let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
     let end = optional_branch(&l, step.node, result, value, cleanup, dst)
     let read = if result.payload.is_some() { l.b.temp() } else { dst }
     let path = wirm.path(&l.program, [ToField(0), ToField(field)])
