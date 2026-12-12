@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -651,7 +652,39 @@ def lsp_lifecycle(launched, bootstrap):
         assert replies == list(frames(seed.stdout))
 
 
+def create_project(directory, bootstrap, compiler):
+    host = Path(bootstrap).with_name("wizfiles" + Path(bootstrap).suffix)
+    env = {**os.environ, "WZI_FILES_HOST": str(host.resolve())}
+    actual, reference = directory / "actual", directory / "reference"
+    actual.mkdir()
+    reference.mkdir()
+
+    def files(root):
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    def create(executable, cwd, name):
+        return subprocess.run([executable, "new", name], cwd=cwd, env=env, capture_output=True, timeout=120)
+
+    expected = create(bootstrap, reference, "project_one")
+    made = create(compiler, actual, "project_one")
+    assert expected.returncode == made.returncode == 0, (expected.stderr, made.stderr)
+    assert made.stdout == expected.stdout and made.stderr == expected.stderr
+    snapshot = files(reference)
+    assert snapshot and files(actual) == snapshot
+    for name in ("project_one", "std", "if", "2bad", "bad-name"):
+        refused = create(compiler, actual, name)
+        assert refused.returncode != 0 and files(actual) == snapshot, (name, refused.stderr)
+    partial = actual / "partial"
+    request = {"version": 1, "scaffold": {"root": str(partial), "files": [
+        {"path": "first", "source": "ok"}, {"path": "../escape", "source": "refused"},
+    ]}}
+    failed = subprocess.run([host], input=encoded(request), capture_output=True, timeout=30)
+    assert failed.returncode != 0 and not partial.exists() and files(actual) == snapshot
+
+
 def run(directory, bootstrap, compiler):
+    if compiler is not None and bootstrap is not None:
+        create_project(directory, bootstrap, compiler)
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
     for relative in ["wizc/src/prelude.wzi", "wizir/src/language.toml"]:

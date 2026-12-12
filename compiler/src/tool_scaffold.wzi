@@ -1,0 +1,77 @@
+import std.env
+import std.io
+import std.json
+import manifest
+import tool_files
+import tool_json
+
+fn file(path: String, source: String) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("path", json.Value.Text(path)),
+            tool_json.member("source", json.Value.Text(source)),
+        ],
+    )
+}
+
+fn request(name: String, release: String) -> Result<json.Value, String> {
+    if let Some(why) = manifest.name_problem(name, ["2026"]) {
+        return Err(
+            "`{name}` is not a project name: {why}. A project name is a Wizzy identifier: a letter, then letters, digits or `_`.",
+        )
+    }
+    let package =
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nlevel = \"2026\"\ntoolchain = \"{release}\"\n"
+    let main =
+        "pub fn greeting() -> String {{\n    \"Hello, Wizzy!\"\n}}\n\nfn main() uses io {{\n    print(greeting())\n}}\n"
+    let test_source =
+        "import main\n\ntest \"the greeting names the language\" {{\n    assert main.greeting() == \"Hello, Wizzy!\"\n}}\n"
+    let agents =
+        "# Wizzy project\n\n- Read `wzi skill show` before writing Wizzy. Run `wzi query --help` to ask the compiler about saved source.\n- After each change run `wzi fmt`, `wzi check --deny-warnings` and `wzi test`; repeat until the last two pass.\n- Never broaden a program's authority (`uses` clauses, `--allow`) without the user's approval.\n"
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member("version", tool_json.number(1)),
+                tool_json.member(
+                    "scaffold",
+                    tool_json.object(
+                        [
+                            tool_json.member("root", json.Value.Text(name)),
+                            tool_json.member(
+                                "files",
+                                json
+                                    .Value
+                                    .Array(
+                                        [
+                                            file("wzi.toml", package),
+                                            file("src/main.wzi", main),
+                                            file("tests/main_test.wzi", test_source),
+                                            file("AGENTS.md", agents),
+                                        ],
+                                    ),
+                            ),
+                        ],
+                    ),
+                ),
+            ],
+        ),
+    )
+}
+
+pub fn run(caps: Caps, words: List<String>) -> Result<Bool, String>
+    uses env, io, process
+{
+    if words.len() != 1 {
+        return Err("new needs one project name")
+    }
+    let name = words[0]
+    let release = env.var("WZI_RELEASE") ?? "0.3.0"
+    if manifest.parse_version(release).is_none() {
+        return Err("WZI_RELEASE must be a toolchain version")
+    }
+    let payload = try request(name, release)
+    try tool_files.transact(caps, payload)
+    io.write("created {name}/\n")
+    io.flush()
+    Ok(true)
+}

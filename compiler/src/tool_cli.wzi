@@ -17,11 +17,12 @@ import tool_explain
 import tool_mcp
 import tool_lsp
 import tool_paths
+import tool_scaffold
 import tool_transition
 import tool_json
 
 pub fn launch(caps: Caps, command: String, words: List<String>)
-    uses env, fs.read, io, proc
+    uses env, fs.read, io, proc, process
 {
     match run(caps, command, words) {
         Ok(true) => {}
@@ -46,8 +47,11 @@ pub fn launch(caps: Caps, command: String, words: List<String>)
 }
 
 fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
-    uses env, fs.read, io
+    uses env, fs.read, io, process
 {
+    if command == "new" {
+        return tool_scaffold.run(caps, words)
+    }
     var args = words
     var standard_path: String? = None
     if args.get(0) == Some("--standard-sources") {

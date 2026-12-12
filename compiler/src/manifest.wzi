@@ -477,16 +477,9 @@ fn check_identifier(
     }
 }
 
-/// A package's name follows the identifier rule and is neither a keyword nor `std`.
-fn check_name(
-    path: String,
-    name: String,
-    at: Pos,
-    what: String,
-    levels: List<String>,
-) -> Result<(), LoadError> {
+pub fn name_problem(name: String, levels: List<String>) -> String? {
     let written = name.encode_utf8()
-    let problem = if let Some(why) = identifier_problem(name) {
+    if let Some(why) = identifier_problem(name) {
         Some(why)
     } else if levels.any(
         fn(level) { token.keywords_at(Some(level)).contains_key(written) },
@@ -497,7 +490,17 @@ fn check_name(
     } else {
         None
     }
-    match problem {
+}
+
+/// A package's name follows the identifier rule and is neither a keyword nor `std`.
+fn check_name(
+    path: String,
+    name: String,
+    at: Pos,
+    what: String,
+    levels: List<String>,
+) -> Result<(), LoadError> {
+    match name_problem(name, levels) {
         Some(why) => {
             let code = if name == "std" { "reserved-package-name" } else { invalid_code }
             Err(refusal(code, path, Some(at), "`{name}` is not a {what}: {why}"))

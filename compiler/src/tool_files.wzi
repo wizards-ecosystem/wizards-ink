@@ -1,0 +1,73 @@
+import std.env
+import std.json
+import std.process
+import tool_paths
+
+pub fn transact(caps: Caps, request: json.Value) -> Result<(), String> uses env, process {
+    let host =
+        env.var("WZI_FILES_HOST")
+            ?? return Err("WZI_FILES_HOST is required for file transactions")
+    if !absolute_host(host) {
+        return Err("WZI_FILES_HOST must name an absolute executable path")
+    }
+    let command = process.Command(
+        exe: host,
+        argv: [host],
+        cwd: ".",
+        env: [],
+        stdin: process.Stdio.Piped,
+        stdout: process.Stdio.Null,
+        stderr: process.Stdio.Inherit,
+    )
+    let bytes = json.write(request).encode_utf8()
+    var child = match process.spawn(process.runner(caps), command) {
+        Ok(child) => child
+        Err(error) => return Err("cannot start file transaction host: {error}")
+    }
+    let written = match process.take_stdin(&child) {
+        Some(pipe) => write_all(pipe, bytes)
+        None => Err("the file transaction host has no input pipe")
+    }
+    let finished = process.wait(child)
+    try written
+    match finished {
+        Ok(process.Status.Exited(0)) => Ok(())
+        Ok(process.Status.Exited(code)) =>
+            Err("file transaction host exited with status {code}")
+        Ok(process.Status.Signaled(signal)) =>
+            Err("file transaction host was terminated by signal {signal}")
+        Err(error) => Err("cannot wait for the file transaction host: {error}")
+    }
+}
+
+fn write_all(stream: process.Pipe, bytes: Bytes) -> Result<(), String> uses process {
+    var stream = stream
+    var at = 0
+    while at < bytes.len() {
+        let stop = min(bytes.len(), at + 65536)
+        let count = match process.write(&stream, bytes[at..stop]) {
+            Ok(count) => count
+            Err(error) => return Err("cannot write to the file transaction host: {error}")
+        }
+        if count <= 0 || count > stop - at {
+            return Err("the file transaction host did not accept its input")
+        }
+        at += count
+    }
+    stream.close()
+    Ok(())
+}
+
+fn absolute_host(path: String) -> Bool {
+    let bytes = path.encode_utf8()
+    for byte in bytes {
+        if byte == 0 {
+            return false
+        }
+    }
+    if path.starts_with("/") {
+        return !path.starts_with("//")
+    }
+    bytes.len() >= 3 && tool_paths.alpha(bytes[0]) && bytes[1] == 58
+        && (bytes[2] == 47 || bytes[2] == 92)
+}

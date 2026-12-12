@@ -1188,7 +1188,8 @@ python3 scripts/verify.py bootstrap --out ../repeated --against ../wizzy-bootstr
 This checks the compiler and standard sources, retained toolchain pin and lockfile, target,
 linker files, runtime archives and each A, B and C output. The two input files are copied
 before building and checked against the checkout again before the manifest is written.
-The Rust host tool's digest is recorded separately. Comparing runs alone does not establish the provenance of the Rust
+The manifest records the Rust host and the staged host tools separately.
+The generation checks rehash both before executing them. Comparing runs alone does not establish the provenance of the Rust
 archives or prove that the seed can build offline.
 
 To exercise the retained compilers, use the same checkout and directory.
@@ -1331,6 +1332,17 @@ For a project with target-specific dependencies, pass `linux`, `macos`, `windows
 `unknown` immediately after the levels argument. An unknown host activates only
 unconditional dependencies. Set `WZI_TARGET` to the same value for the query tools.
 
+The `new NAME` command checks the package name against the language level, writes the
+manifest and sources and creates the project only at an unused path. Set
+`WZI_FILES_HOST` to the absolute path of the staged `bin/wizfiles`. The compiler
+sends the complete transaction on the child's standard input. This grants the
+compiler process authority. Use the helper from the same trusted toolchain.
+
+Both CLIs share the [file transaction](../../crates/wzi/src/transaction.rs).
+It holds file identities across publication, checks the original contents and
+keeps backups until the batch succeeds. During rollback it preserves a concurrent
+editor's replacement and reports any files it could not safely restore.
+
 The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
 `def-hash`, `explain` and `doc`.
 Put `--standard-sources DIR` immediately after the command or set `WZI_STANDARD_SOURCES`.
@@ -1383,6 +1395,11 @@ graph. A structural property records whether the declaration itself supplies it 
 which generic arguments can contribute it. A task owns its result for cleanup.
 Callable parameter and return types describe how to call a function and supply no
 values to its capture set.
+
+The last-use pass and branch release planner share the same register liveness
+at block entries. A temporary moved into a local takes that binding's lifetime.
+A subsequent assignment replaces the value without changing the binding's place
+in the cleanup order.
 
 The ownership walk records the values that need cleanup on each exit, including
 temporaries held across arguments. Effect inference reads those frames and follows

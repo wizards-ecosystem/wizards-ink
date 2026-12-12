@@ -108,6 +108,8 @@ def verify_retained(out: Path):
         raise ValueError("the retained artifacts differ from the bootstrap manifest")
     if fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}") != manifest.get("host"):
         raise ValueError("the retained stage-0 compiler differs from the bootstrap manifest")
+    if tree_fingerprint(out / "toolchain" / "bin") != manifest.get("host_tools"):
+        raise ValueError("the retained host tools differ from the bootstrap manifest")
     return manifest
 
 
@@ -116,7 +118,10 @@ def record(out, provenance, reference):
     items = artifacts(out)
     # The host tool is provenance only. Compare its outputs and both runtime archives.
     host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")
-    data = {"kind": "wizzy-bootstrap-v1", "host": host, "source": provenance, "artifacts": items}
+    data = {
+        "kind": "wizzy-bootstrap-v1", "host": host, "source": provenance, "artifacts": items,
+        "host_tools": tree_fingerprint(out / "toolchain" / "bin"),
+    }
     if reference is not None:
         differences = sorted(
             name for name in items.keys() | reference.keys()

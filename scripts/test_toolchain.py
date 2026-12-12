@@ -29,7 +29,7 @@ class ToolchainStaging(unittest.TestCase):
                 file(f"sysroot/share/doc/rust/{notice}")
             target_lib = f"sysroot/lib/rustlib/{target}/lib"
             file(f"{target_lib}/self-contained/libc.a")
-            for program in ("wzi", "wizrun"):
+            for program in ("wzi", "wizrun", "wizfiles"):
                 file(f"cargo/release/{program}{toolchain.EXE}")
             file(f"cargo/{target}/release/libwizbin.a", b"core archive")
             file("Cargo.lock")
@@ -65,6 +65,12 @@ class ToolchainStaging(unittest.TestCase):
                 bootstrap_artifacts.record(out, None, None)
                 bootstrap_artifacts.verify_retained(out)
                 bootstrap_artifacts.verify_checkout(out)
+                guest = root / "bin" / f"wizfiles{toolchain.EXE}"
+                original = guest.read_bytes()
+                guest.write_bytes(b"substituted helper")
+                with self.assertRaises(ValueError):
+                    bootstrap_artifacts.verify_retained(out)
+                guest.write_bytes(original)
                 for name in ("Cargo.lock", "rust-toolchain.toml"):
                     current = checkout / name
                     original = current.read_bytes()
