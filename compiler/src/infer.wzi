@@ -204,6 +204,30 @@ pub fn fail_unsolved(infer: inout Infer, types: inout Types, ty: TypeId) {
     }
 }
 
+/// Whether the unknown `ty` appears in `within` after following inference bindings.
+pub fn open_in(infer: Infer, types: inout Types, ty: TypeId, within: TypeId) -> Bool {
+    let wanted = shallow(infer, &types, ty)
+    match types.kind(wanted) {
+        Unsolved(index) => occurs(infer, &types, index, within)
+        _ => false
+    }
+}
+
+/// Settles unknowns reachable from a hole to the uninhabited type.
+pub fn settle_uninhabited(infer: inout Infer, types: inout Types, ty: TypeId) {
+    let never = types.intern(Never)
+    var pending = [ty]
+    while let Some(next) = pending.pop() {
+        let found = shallow(infer, &types, next)
+        if !types.settled[found.index] {
+            match types.kind(found) {
+                Unsolved(index) => bind(&infer, index, never)
+                _ => push_parts(types, found, &pending)
+            }
+        }
+    }
+}
+
 fn push_parts(types: Types, ty: TypeId, pending: inout List<TypeId>) {
     match types.kind(ty) {
         Tuple(parts) | Container(_, parts) | Nominal(_, parts) =>

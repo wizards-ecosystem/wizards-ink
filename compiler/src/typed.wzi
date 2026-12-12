@@ -123,6 +123,10 @@ pub struct Closure {
     capture_cells: List<Int>
 }
 
+pub struct Hole {
+    expected: String?
+}
+
 /// One definition's typed body.
 pub struct Body {
     owner: Owner
@@ -140,7 +144,7 @@ pub struct Body {
     /// Whether an expression is `Never` only because a hole's type settled it.
     owed: List<Bool>
     /// Each typed hole's node and its expected type in the definition's own vocabulary.
-    holes: Map<Int, String>
+    holes: Map<Int, Hole>
     /// What each name read as a value resolved to.
     names: List<Resolution?>
     calls: List<Call?>
@@ -178,7 +182,7 @@ pub fn empty(owner: Owner, module: Int, first: Int, root: NodeId) -> Body {
         floats: no,
         flattened: no,
         owed: no,
-        holes: Map<Int, String>(),
+        holes: Map<Int, Hole>(),
         names: nothing.map(fn(_) { None }),
         calls: nothing.map(fn(_) { None }),
         fields: nothing.map(fn(_) { None }),

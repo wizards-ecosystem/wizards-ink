@@ -246,12 +246,40 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
         ImageRun::Outside(reason) => panic!("typed hole: {reason}"),
     }
 
-    let mut unsupported = frontend_driver(&args, &standard, b"fn main() { let _ = ??? }");
-    let outcome = run_frontend(&mut unsupported);
-    assert_eq!(outcome.code, 1);
-    assert!(outcome.failure.is_none());
-    assert!(unsupported.stdout.is_empty());
-    assert!(unsupported.stderr.contains("not-yet"));
+    for (source, message) in [
+        (
+            "fn main() { let _ = ??? }\n",
+            "nothing here says what `???` should be",
+        ),
+        (
+            "fn main() { let _: Int = ???(7) }\n",
+            "`???` here is fn(Int) -> Int",
+        ),
+        (
+            "fn main() { let _: Int = ???.len() }\n",
+            "`???` here is Arena<_>",
+        ),
+    ] {
+        let mut checked = frontend_driver(&args, &standard, source.as_bytes());
+        let outcome = run_frontend(&mut checked);
+        assert_eq!(outcome.code, 0, "{}", checked.stderr);
+        assert!(outcome.failure.is_none());
+        assert!(checked.stdout.is_empty());
+        assert!(checked.stderr.contains(message), "{}", checked.stderr);
+        assert!(!checked.stderr.contains("error["), "{}", checked.stderr);
+
+        let mut case = typed_hole_example();
+        case.source = source.to_owned();
+        match runs_alike_from_its_image(&case) {
+            ImageRun::Compared(errors) => assert!(errors.is_empty(), "{}", errors.join("\n")),
+            ImageRun::Outside(reason) => panic!("{source}: {reason}"),
+        }
+    }
+
+    let mut unknown = frontend_driver(&args, &standard, b"fn main() { let _ = [] }\n");
+    assert_eq!(run_frontend(&mut unknown).code, 1);
+    assert!(unknown.stderr.contains("error[cannot-infer]"));
+    assert!(!unknown.stderr.contains("warning[hole]"));
 
     let config = std::fs::read(repo().join("examples/v0.3/config_loader.wzi"))
         .expect("the JSON config example");
@@ -927,10 +955,10 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
         b"",
     );
     for driver in [stdin, project] {
-        assert!(matches!(
-            image_output(driver),
-            Err(ImageFailure::Unsupported(_))
-        ));
+        match image_output(driver) {
+            Ok(image) => assert!(!image.is_empty()),
+            Err(_) => panic!("an unconstrained hole must still produce an image"),
+        }
     }
 
     for (release, levels) in [("bad-release", "2026"), ("0.3.0", "2026,")] {

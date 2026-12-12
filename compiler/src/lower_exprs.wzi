@@ -76,11 +76,14 @@ fn opened(l: inout Lowering) -> (Register, Int) {
 }
 
 fn typed_hole(l: inout Lowering, step: Step) {
-    let expected =
-        l.typed.holes[step.node.index]
-            ?? return lower.not_yet(&l, "a hole without a settled type")
+    let hole =
+        l.typed.holes[step.node.index] ?? return lower.not_yet(&l, "an untyped hole")
     let at = lower.span(l, step.node)
-    let text = wirm.string(&l.program, "reached a hole: `???` here has to be {expected}")
+    let wording = match hole.expected {
+        Some(expected) => "reached a hole: `???` here has to be {expected}"
+        None => "reached a hole"
+    }
+    let text = wirm.string(&l.program, wording)
     let message = l.b.temp()
     let _ = l.b.str(message, text, at)
     let _ = l.b.panic(message, at)

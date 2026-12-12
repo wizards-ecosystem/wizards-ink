@@ -530,8 +530,35 @@ fn begin(
 fn finish(c: inout Checker) {
     infer.settle_rows(&c.infer)
     settle_conversions(&c)
-    uninferred(&c)
     let names = types.Names(..c.world.labels, params: c.generics)
+    var holes = Map<Int, typed.Hole>()
+    var open = Set<Int>()
+    for entry in c.typed {
+        if let Some(node) = entry.node {
+            if !entry.pattern && infer.unsolved(c.infer, &c.world.types, entry.ty) {
+                let found = shallow(&c, entry.ty)
+                if let Unsolved(_) = c.world.types.kind(found) {
+                    open.add(node.index)
+                }
+            }
+            if view.kind(c.s, node) == HoleExpr {
+                let found = infer.resolved(c.infer, &c.world.types, entry.ty)
+                let expected = match c.world.types.kind(found) {
+                    Unsolved(_) | Failed => None
+                    _ => Some(types.display(c.world.types, names, found))
+                }
+                holes[node.index] = typed.Hole(expected)
+            }
+        }
+    }
+    for entry in c.typed {
+        if let Some(node) = entry.node {
+            if view.kind(c.s, node) == HoleExpr {
+                infer.settle_uninhabited(&c.infer, &c.world.types, entry.ty)
+            }
+        }
+    }
+    uninferred(&c)
     let current = c.current ?? return
     let root = current.root
     let first = root.index - c.s.tree.size[root.index] + 1
@@ -610,25 +637,22 @@ fn finish(c: inout Checker) {
         }
         if let Some(node) = entry.node {
             if let Some(at) = typed.row(body, node) {
-                if view.kind(c.s, node) == HoleExpr {
-                    if is_failed(&c, ty) {
-                        not_yet(&c, "a hole without a settled type")
-                    } else {
-                        let text = types.display(c.world.types, names, ty)
-                        body.holes[node.index] = text
-                        let warning = report.warning(
-                            "hole",
-                            entry.start,
-                            entry.end,
-                            "`???` here is {text}",
-                        )
-                        let ask = report.suggest(
-                            "ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`",
-                            [],
-                        )
-                        c.diagnostics.push(report.with_fix(warning, ask))
+                if let Some(hole) = holes[node.index] {
+                    body.holes[node.index] = hole
+                    let message = match hole.expected {
+                        Some(text) => "`???` here is {text}"
+                        None =>
+                            "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell"
                     }
+                    let warning = report.warning("hole", entry.start, entry.end, message)
+                    let ask = report.suggest(
+                        "ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`",
+                        [],
+                    )
+                    c.diagnostics.push(report.with_fix(warning, ask))
                 }
+                body.owed[at] =
+                    open.contains(node.index) && c.world.types.kind(ty) == Never
                 body.types[at] = Some(ty)
                 body.linear[at] = linear
                 body.floats[at] = floats
@@ -3151,7 +3175,7 @@ fn call_at(
             let word = view.words(c.s, callee).get(0) ?? return c.world.types.failed()
             if local(c, word.text).is_some() {
                 let ty = infer_expr(&c, callee, None)
-                return finish_call(&c, Value(ty), args, None, expected)
+                return call_value(&c, ty, args, expected)
             }
             let required = receiverless_requirements(&c, word.text)
             if required.len() == 1 {
@@ -3188,9 +3212,35 @@ fn call_at(
         }
         _ => {
             let ty = infer_expr(&c, callee, None)
-            finish_call(&c, Value(ty), args, None, expected)
+            call_value(&c, ty, args, expected)
         }
     }
+}
+
+/// A callable whose type is open through a hole gets its signature from this call.
+fn call_value(
+    c: inout Checker,
+    ty: TypeId,
+    args: List<Argument>,
+    expected: TypeId?,
+) -> TypeId {
+    var through_hole = false
+    for entry in c.typed {
+        if let Some(node) = entry.node {
+            if view.kind(c.s, node) == HoleExpr
+                && infer.open_in(c.infer, &c.world.types, ty, entry.ty) {
+                through_hole = true
+                break
+            }
+        }
+    }
+    if through_hole {
+        let params = fresh_args(&c, args.len())
+        let result = expected ?? fresh(&c)
+        let callable = c.world.types.function(params, result, Row.Uses([]))
+        let _ = infer.unify(&c.infer, &c.world.types, ty, callable)
+    }
+    finish_call(&c, Value(ty), args, None, expected)
 }
 
 /// `try` passes an error of type `from` out of a body whose error type is `to`: an unknown side
