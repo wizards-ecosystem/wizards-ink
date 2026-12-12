@@ -35,6 +35,11 @@ jobs:
         with:
           python-version: "3.13.7"
       - run: python scripts/verify.py land
+      - name: Show the compiler formatter's proposed changes
+        if: failure() && hashFiles('target/fuzz/wzi') != ''
+        run: |
+          target/fuzz/wzi fmt compiler/src
+          git diff --no-color -- compiler/src
 
   # Every commit a stranger submits carries a Signed-off-by line (CONTRIBUTING.md, "License and sign-off").
   dco:
