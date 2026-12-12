@@ -1,0 +1,249 @@
+[
+{
+  "name": "lsp lifecycle",
+  "args": ["lsp"],
+  "steps": [
+    {"send": {"method": "textDocument/hover", "id": "before", "jsonrpc": "2.0"}},
+    {"send": {"method": "initialize", "id": "init", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "id": "waiting", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "untitled:wizzy-lifecycle", "languageId": "wizzy", "version": 1, "text": "fn main() {}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": [], "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "id": "still-waiting", "jsonrpc": "2.0"}},
+    {"send": {"jsonrpc": "2.0", "id": "response", "result": null}},
+    {"send": {"method": "initialized", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "untitled:wizzy-lifecycle", "languageId": "wizzy", "version": 1, "text": "fn main() {}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "id": 2147483648, "jsonrpc": "2.0"}},
+    {"send": {"method": "extension/probe", "params": [], "id": -2147483648, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "params": [], "id": "array", "jsonrpc": "2.0"}},
+    {"send": {"method": "extension/null", "id": "null-params", "jsonrpc": "2.0", "params": null}},
+    {"send": {"method": "textDocument/didClose", "params": false, "id": "notification-id", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose", "params": false, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didClose"}},
+    {"send": {"method": "shutdown", "id": "end", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/hover", "id": "after", "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "jsonrpc": "2.0"}}
+  ]
+},
+{
+  "name": "explain serve",
+  "args": ["serve"],
+  "steps": [
+    {"send": {"method": "explained", "id": "list"}},
+    {"send": {"method": "explain", "params": {"code": "missing-effect"}, "id": "missing-effect"}},
+    {"send": {"method": "explain", "params": {"code": "unparsed-hole"}, "id": "unparsed-hole"}},
+    {"send": {"method": "explain", "params": {"code": "unlisted-fixture-explanation"}, "id": "absent"}}
+  ]
+},
+{
+  "name": "explain list",
+  "args": ["explain", "--list", "--json"]
+},
+{
+  "name": "explain text",
+  "args": ["explain", "missing-effect"]
+},
+{
+  "name": "explain absent",
+  "args": ["explain", "unlisted-fixture-explanation", "--json"]
+},
+{
+  "name": "rename lsp document changes",
+  "args": ["lsp"],
+  "files": {
+    "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n",
+    "src/mirror.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n"
+  },
+  "tree": true,
+  "steps": [
+    {"send": {"method": "initialize", "params": {"rootUri": "{uri}", "capabilities": {"workspace": {"workspaceEdit": {"documentChanges": true, "resourceOperations": ["rename"]}}}}, "id": "init", "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/src/main.wzi", "languageId": "wizzy", "version": 9, "text": "/// Revising 🌿\nimport terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/rename", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 4, "character": 23}, "newName": "fetch"}, "id": "function", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/rename", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 1, "character": 8}, "newName": "items"}, "id": "module", "jsonrpc": "2.0"}},
+    {"send": {"method": "shutdown", "params": {}, "id": "shutdown", "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "jsonrpc": "2.0"}}
+  ]
+},
+{
+  "name": "query type",
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "args": ["query", "typeAt", "--file", "{dir}/work/src/main.wzi", "--line", "5", "--column", "13"]
+},
+{
+  "name": "query outside the file",
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "args": ["query", "typeAt", "--file", "{dir}/work/src/main.wzi", "--line", "100", "--column", "1"]
+},
+{
+  "name": "def-hash",
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "args": ["def-hash", "{dir}/work/src/main.wzi", "--json"]
+},
+{
+  "name": "authority serve",
+  "args": ["serve"],
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/authority.wzi"}, "id": "open-authority"}},
+    {"send": {"method": "effects", "id": "effect-rows"}},
+    {"send": {"method": "capabilities", "params": {"file": "{dir}/authority.wzi"}, "id": "authority"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/reach.wzi"}, "id": "open-reach"}},
+    {"send": {"method": "effects", "id": "reach-rows"}}
+  ]
+},
+{
+  "name": "effects file",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["effects", "{dir}/authority.wzi", "--json"]
+},
+{
+  "name": "effects package",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["effects", "{dir}/packaged", "--offline", "--json"]
+},
+{
+  "name": "capabilities file",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["capabilities", "{dir}/authority.wzi", "--json"]
+},
+{
+  "name": "capabilities package",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["capabilities", "{dir}/packaged", "--offline", "--json"]
+},
+{
+  "name": "effects reach",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["effects", "{dir}/reach.wzi", "--json"]
+},
+{
+  "name": "authority transition unreadable",
+  "files": {
+    "authority.wzi": "fn invoke(work: fn() -> Int) -> Int { work() }\n\nfn answer() -> Int { 42 }\n\nfn defaulted(items: List<Int> = [1]) -> Int { items.len() }\n\nfn with_default() -> Int { defaulted() }\n\npub fn emit() uses io { print(\"hello\") }\n\nfn main() uses io {\n    let _ = invoke(work: answer)\n    emit()\n}\n\ntest \"effect\" { print(\"test\") }\n",
+    "reach.wzi": "pub enum ClockError {\n    Failed(Int64)\n}\n\npub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }\n\nbinding clock from \"libclock\" {\n    abi c\n    trust trusted-native\n    affinity any\n    twin none\n    error ClockError\n\n    fn ticks() -> Int64\n        symbol \"clock_ticks\"\n        returns value\n        callbacks none\n        reentrancy none\n}\n\nfn read_clock() -> Int64 { clock.ticks() }\nlet held = read_clock\nlet fetch = held\n\nfn indirect() -> Int64 { fetch() }\n\nfn unpack() -> Int64 {\n    let (f, _) = (read_clock, 1)\n    f()\n}\n\nfn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }\nfn answer() -> Int64 { 42 }\nfn explicit() -> Int64 { invoke(answer) }\nfn omitted() -> Int64 { invoke() }\n\nfn main() {\n    let _ = indirect()\n    let _ = unpack()\n    let _ = explicit()\n    let _ = omitted()\n}\n",
+    "transition.wzi": "pub fn chosen() uses io {}\n",
+    "transition.txt": "pub fn chosen() uses io { print(\"new\") }\n",
+    "packaged/wzi.toml": "[package]\nname = \"capabilities_fixture\"\nversion = \"1.0.0\"\ntoolchain = \"0.3.0\"\n",
+    "packaged/src/main.wzi": "fn main() { print(\"missing ceiling\") }\n"
+  },
+  "args": ["authority-transition", "{dir}/transition.wzi", "{dir}/missing.txt", "--before-line", "1", "--before-column", "8", "--after-line", "1", "--after-column", "8", "--json"]
+},
+{
+  "name": "interface diff serve",
+  "args": ["serve"],
+  "files": {
+    "surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses io { number }\n\npub fn choose(value: Int) -> Int { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Int { 1 }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() {}\n",
+    "later/surface.wzi": "import std.time\n\npub opaque struct Token<T: Ord> { secret: T }\n\npub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\npub interface Readable {\n    fn read(value: Self) -> Int\n}\n\nconform Mode to Readable {\n    fn read(value: Mode) -> Int {\n        let _ = value\n        1\n    }\n}\n\npub effect cache.rebuild\n\npub fn answer(number: Int = 5) -> Int uses fs.read, io { number }\n\npub fn choose(value: Int) -> Int uses io { value }\n\npub fn choose(value: Bool) -> Bool { value }\n\nfn argument() -> Bool { true }\n\nfn observe() uses time {\n    let _ = choose(argument())\n    time.sleep_ms(1)\n}\n\nfn helper() uses io { print(\"changed\") }\n"
+  },
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/surface.wzi"}, "id": "base"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/later/surface.wzi"}, "id": "patch"}},
+    {"send": {"method": "interfaceDiff", "params": {"base": "{dir}/surface.wzi", "file": "{dir}/later/surface.wzi"}, "id": "diff"}},
+    {"send": {"method": "diffCertificate", "params": {"base": "{dir}/surface.wzi", "file": "{dir}/later/surface.wzi"}, "id": "certificate"}},
+    {"send": {"method": "versionCheck", "params": {"base": "{dir}/surface.wzi", "file": "{dir}/later/surface.wzi", "previous": "1.2.3", "proposed": "1.2.4"}, "id": "refused"}},
+    {"send": {"method": "versionCheck", "params": {"base": "{dir}/surface.wzi", "file": "{dir}/later/surface.wzi", "previous": "1.2.3", "proposed": "2.0.0"}, "id": "accepted"}}
+  ]
+},
+{
+  "name": "sarif serve",
+  "args": ["serve"],
+  "files": {
+    "SARIF café #/src/main.wzi": "fn main() { print(\"proof\") }\r\n\r\nfn sample() -> (String, Int) { (\"🌿\", ???) }\r\n",
+    "empty SARIF project/.keep": ""
+  },
+  "steps": [
+    {"send": {"method": "sarif", "id": "absent"}},
+    {"send": {"method": "open", "params": {"file": "{dir}/SARIF café #/src/main.wzi"}, "id": "open"}},
+    {"send": {"method": "sarif", "id": "report"}}
+  ]
+},
+{
+  "name": "sarif check",
+  "files": {
+    "SARIF café #/src/main.wzi": "fn main() { print(\"proof\") }\r\n\r\nfn sample() -> (String, Int) { (\"🌿\", ???) }\r\n",
+    "empty SARIF project/.keep": ""
+  },
+  "reference": ["check", "{dir}/SARIF café #/src/main.wzi", "--format", "sarif"],
+  "candidate": ["project-check", "{dir}/SARIF café #", "{std}", "0.3.0", "2026", "--format=sarif"]
+},
+{
+  "name": "sarif unreadable",
+  "files": {
+    "bad/src/main.wzi": [255]
+  },
+  "reference": ["check", "{dir}/bad/src/main.wzi", "--format", "sarif"],
+  "candidate": ["project-check", "{dir}/bad", "{std}", "0.3.0", "2026", "--format", "sarif"]
+},
+{
+  "name": "new project",
+  "compiled": true,
+  "tree": true,
+  "cwd": "{dir}",
+  "env": {"WZI_FILES_HOST": "{files_host}"},
+  "args": ["new", "project_one"]
+}
+]
