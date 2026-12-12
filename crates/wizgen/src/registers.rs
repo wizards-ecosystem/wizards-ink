@@ -33,7 +33,8 @@ pub(super) struct NativeRegisters {
     standalone: bool,
     pub(super) handoffs: RefCell<Vec<usize>>,
     /// One cold exit per instruction and kind, which every exit of that kind at the instruction shares.
-    pub(super) exits: RefCell<HashMap<(usize, ExitKind), Block>>,
+    /// `None` is the instruction's call request to the trampoline, which takes a summary value and tag.
+    exits: RefCell<HashMap<(usize, Option<ExitKind>), Block>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -120,7 +121,7 @@ impl NativeRegisters {
     ) {
         let continued = builder.create_block();
         let code = builder.ins().iconst(types::I32, i64::from(code));
-        let (target, fresh) = self.shared_exit(builder, pc, kind);
+        let (target, fresh) = self.shared_exit(builder, pc, Some(kind));
         builder
             .ins()
             .brif(condition, target, &[BlockArg::Value(code)], continued, &[]);
@@ -139,24 +140,32 @@ impl NativeRegisters {
         code: u32,
     ) {
         let code = builder.ins().iconst(types::I32, i64::from(code));
-        let (target, fresh) = self.shared_exit(builder, pc, kind);
+        let (target, fresh) = self.shared_exit(builder, pc, Some(kind));
         builder.ins().jump(target, &[BlockArg::Value(code)]);
         if fresh {
             self.fill_exit(builder, exit, pc, kind, target);
         }
     }
 
+    /// `pc`'s call request, which takes the summary value and tag, and whether it is still to be filled.
+    pub(super) fn call_exit(&self, builder: &mut FunctionBuilder<'_>, pc: usize) -> (Block, bool) {
+        self.shared_exit(builder, pc, None)
+    }
+
     fn shared_exit(
         &self,
         builder: &mut FunctionBuilder<'_>,
         pc: usize,
-        kind: ExitKind,
+        kind: Option<ExitKind>,
     ) -> (Block, bool) {
         let mut exits = self.exits.borrow_mut();
         if let Some(block) = exits.get(&(pc, kind)) {
             return (*block, false);
         }
         let block = builder.create_block();
+        if kind.is_none() {
+            builder.append_block_param(block, types::I64);
+        }
         builder.append_block_param(block, types::I32);
         builder.set_cold_block(block);
         exits.insert((pc, kind), block);

@@ -1,4 +1,4 @@
-use cranelift::codegen::ir::MemFlagsData;
+use cranelift::codegen::ir::{BlockArg, MemFlagsData};
 use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::SlotTag;
@@ -432,6 +432,20 @@ fn emit_request(
         writebacks,
     } = call;
     let EmitContext { regs, exit, .. } = context;
+    let (value, tag) = summary.unwrap_or((0, SLOT_UNINIT));
+    let value = builder.ins().iconst(types::I64, value);
+    let tag = builder.ins().iconst(types::I32, tag);
+    let (request, fresh) = regs.call_exit(builder, pc);
+    builder
+        .ins()
+        .jump(request, &[BlockArg::Value(value), BlockArg::Value(tag)]);
+    if !fresh {
+        return;
+    }
+    builder.switch_to_block(request);
+    let &[value, tag] = builder.block_params(request) else {
+        unreachable!("a call request takes a value and a tag")
+    };
     let mut live = published_across_call(regs, pc);
     live[start as usize..(start + count) as usize].fill(true);
     for entry in writebacks {
@@ -445,16 +459,14 @@ fn emit_request(
     }
     regs.spill_live(builder, &live);
     regs.spill_fuel(builder, exit);
-    let (value, tag) = summary.unwrap_or((0, SLOT_UNINIT));
-    let value = builder.ins().iconst(types::I64, value);
     store_exit(builder, exit, EXIT_VALUE, value);
+    store_exit(builder, exit, EXIT_TAG, tag);
     for (offset, value) in [
         (EXIT_PC, pc as i64),
         (EXIT_DST, i64::from(dst)),
         (EXIT_START, i64::from(start)),
         (EXIT_COUNT, i64::from(count)),
         (EXIT_TARGET, i64::from(target.0)),
-        (EXIT_TAG, tag),
         (EXIT_STATUS, i64::from(STATUS_CALL)),
     ] {
         let value = builder.ins().iconst(types::I32, value);
