@@ -62,6 +62,10 @@ class ToolchainStaging(unittest.TestCase):
 
                 bootstrap_artifacts.record(out, None, None)
                 bootstrap_artifacts.verify_retained(out)
-                file(f"out/toolchain/lib/wizzy/{target}/libwizbin_component.a", b"changed component archive")
-                with self.assertRaises(ValueError):
-                    bootstrap_artifacts.verify_retained(out)
+                for name in (f"bin/rust-lld{toolchain.EXE}", f"{target}/libc.a", f"{target}/libwizbin_component.a"):
+                    staged = root / "lib" / "wizzy" / name
+                    original = staged.read_bytes()
+                    staged.write_bytes(b"changed input")
+                    with self.assertRaises(ValueError, msg=name):
+                        bootstrap_artifacts.verify_retained(out)
+                    staged.write_bytes(original)

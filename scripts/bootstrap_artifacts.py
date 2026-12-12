@@ -39,12 +39,17 @@ def artifacts(out):
     first = out / "builds" / "first"
     second = out / "builds" / "second"
     substrate = out / "toolchain" / "lib" / "wizzy" / target
+    linker = substrate.parent / "bin" / f"rust-lld{EXE}"
     items = {
         "target": target,
         "Cargo.lock": fingerprint(ROOT / "Cargo.lock"),
         "rust-toolchain.toml": fingerprint(ROOT / "rust-toolchain.toml"),
         "compiler": tree_fingerprint(first / "compiler"),
         "std": tree_fingerprint(first / "std"),
+        "rust-lld": fingerprint(linker),
+        "linker-libraries": tree_fingerprint(substrate.parent / "lib"),
+        **{f"link/{path.name}": fingerprint(path) for path in sorted(substrate.iterdir())
+           if path.name not in RUNTIME_ARCHIVES.values()},
         **{name: fingerprint(substrate / name) for name in RUNTIME_ARCHIVES.values()},
         "first/A": fingerprint(first / f"A{EXE}"),
         "second/A": fingerprint(second / f"A{EXE}"),
