@@ -214,9 +214,13 @@ pub fn is_pattern(kind: NodeKind) -> Bool {
 }
 
 pub fn token(f: inout Formatter, index: Int) -> Int {
-    let leading = skip(&f, index)
+    let leading = comments_before(&f, index)
+    advance_past(&f, index)
     let doc = layout.text(&f.d, text_of(f, index))
-    layout.concat(&f.d, [leading, doc])
+    match leading {
+        Some(comments) => layout.concat(&f.d, [comments, doc])
+        None => doc
+    }
 }
 
 /// Takes a token the caller writes again in canonical form, keeping the comments before it.
@@ -360,9 +364,13 @@ fn comment_text(f: Formatter, index: Int) -> String {
 
 /// Comments mid-construct; the printed line decides on a space or a break.
 pub fn gap_doc(f: inout Formatter, target: Int) -> Int {
+    comments_before(&f, target) ?? layout.nil(&f.d)
+}
+
+fn comments_before(f: inout Formatter, target: Int) -> Int? {
     let found = gap(&f, target)
     if found.comments.len() == 0 {
-        return layout.nil(&f.d)
+        return None
     }
     var parts = List<Int>()
     for comment in found.comments {
@@ -377,7 +385,7 @@ pub fn gap_doc(f: inout Formatter, target: Int) -> Int {
         parts.push(layout.text(&f.d, comment.text))
         parts.push(layout.hard_line(&f.d))
     }
-    concat(&f, parts)
+    Some(concat(&f, parts))
 }
 
 pub fn leading_doc(f: inout Formatter, child: NodeId) -> Int {
