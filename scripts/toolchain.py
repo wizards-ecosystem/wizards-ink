@@ -77,7 +77,7 @@ def musl_compiler_env(target: str, host: str) -> dict[str, str]:
     return {**env, dashed: compiler}
 
 
-def stage(root: Path, binary_target: str | None) -> None:
+def stage(root: Path, binary_target: str | None, *, archives_only: bool = False) -> None:
     if root.exists() or root.is_symlink():
         sys.exit(f"{root} already exists")
     target = TARGETS.get((platform.system(), platform.machine()))
@@ -127,13 +127,28 @@ def stage(root: Path, binary_target: str | None) -> None:
         binary_directory /= binary_target
 
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
-    remaps = [f"--remap-path-prefix={ROOT}=.", f"--remap-path-prefix={cargo_home}=cargo"]
-    remaps.extend(f"--remap-path-prefix={path}=cargo-registry" for path in sorted(registry_roots))
-    remap = "\x1f".join(remaps)
-    runtime_env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": remap}
+    prefixes = [(str(ROOT), "."), (str(cargo_home), "cargo"), (str(cargo_target), "target")]
+    prefixes.extend((str(path), "cargo-registry") for path in sorted(registry_roots))
+    runtime_env = dict(os.environ)
+    if windows:
+        flags = (f"--remap-path-prefix={path}={name}" for path, name in prefixes)
+        runtime_env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(flags)
+    else:
+        # Keep checkout and vendor paths out of Cargo's unit hashes as well as
+        # rustc's source locations. The wrapper also remaps each generated OUT_DIR.
+        runtime_env.update({
+            "CARGO_ENCODED_RUSTFLAGS": "-Ctarget-cpu=x86-64",
+            "RUSTC_WRAPPER": str(ROOT / "scripts" / "runtime_rustc.py"),
+            "WIZZY_RUNTIME_PREFIXES": json.dumps(prefixes),
+        })
     for package in RUNTIME_ARCHIVES:
         env = runtime_env if package == "wizbin" else {**runtime_env, **component_env}
         cargo_build("--offline", "-p", package, "--target", target, env=env)
+    if archives_only:
+        root.mkdir(parents=True)
+        for name in RUNTIME_ARCHIVES.values():
+            shutil.copy2(cargo_target / target / "release" / name, root / name)
+        return
     cargo_build(*binaries, env={**os.environ, **component_env} if (binary_target or host) == target else None)
 
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -171,8 +186,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Stage a toolchain that `wzi build` links executables with.")
     parser.add_argument("root", type=Path)
     parser.add_argument("--target", help="Cargo target for the host binaries")
+    parser.add_argument("--archives-only", action="store_true", help="build only the runtime archives for comparison")
     args = parser.parse_args()
-    stage(args.root.absolute(), args.target)
+    stage(args.root.absolute(), args.target, archives_only=args.archives_only)
 
 
 if __name__ == "__main__":
