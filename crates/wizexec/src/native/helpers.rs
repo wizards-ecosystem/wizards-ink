@@ -411,12 +411,13 @@ pub unsafe extern "C" fn wizzy_native_clone_object(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_list_read(
+pub unsafe extern "C" fn wizzy_native_read_index(
     state: *mut NativeState,
     dst: u32,
     src: u32,
     index: u32,
     retire: u32,
+    pc: u32,
 ) -> i32 {
     // SAFETY: callers pass either null or an aligned, live NativeState to which
     // this helper has exclusive access for the duration of the call.
@@ -426,27 +427,36 @@ pub unsafe extern "C" fn wizzy_native_list_read(
     if retire > 1 || (retire == 1 && (dst == src || index == src)) {
         return HELPER_FALLBACK;
     }
-    let Some((handle, index)) = synced_indexed_source(state, dst, src, index) else {
-        return HELPER_FALLBACK;
-    };
-    let value = match state.objects[handle].as_ref() {
-        Some(NativeObject::Guest(GuestValue::List(list))) => {
-            list.get(index).map(std::borrow::Cow::into_owned)
+    if let Some(value) = list_item(state, dst, src, index) {
+        state.write_value(dst, value);
+    } else {
+        // The fast read cannot distinguish a negative or oversized index from
+        // a representation miss. Let the ordinary place operation report the
+        // guest panic at the read, before the fused release can take effect.
+        // SAFETY: the same machine entry lends its live state for this call.
+        let status = unsafe { super::hosted::wizzy_native_indexed_place(state, pc) };
+        if status != HELPER_SUCCESS {
+            return status;
         }
-        Some(NativeObject::Guest(GuestValue::Bytes(bytes))) => {
-            bytes.as_slice().get(index).copied().map(GuestValue::byte)
-        }
-        Some(NativeObject::IntList(list)) => list.values().get(index).copied().map(GuestValue::Int),
-        _ => None,
-    };
-    let Some(value) = value else {
-        return HELPER_FALLBACK;
-    };
-    state.write_value(dst, value);
+    }
     if retire == 1 {
         state.clear_register(src);
     }
     HELPER_SUCCESS
+}
+
+fn list_item(state: &mut NativeState, dst: u32, src: u32, index: u32) -> Option<GuestValue> {
+    let (handle, index) = synced_indexed_source(state, dst, src, index)?;
+    match state.objects[handle].as_ref()? {
+        NativeObject::Guest(GuestValue::List(list)) => {
+            list.get(index).map(std::borrow::Cow::into_owned)
+        }
+        NativeObject::Guest(GuestValue::Bytes(bytes)) => {
+            bytes.as_slice().get(index).copied().map(GuestValue::byte)
+        }
+        NativeObject::IntList(list) => list.values().get(index).copied().map(GuestValue::Int),
+        _ => None,
+    }
 }
 
 #[unsafe(no_mangle)]

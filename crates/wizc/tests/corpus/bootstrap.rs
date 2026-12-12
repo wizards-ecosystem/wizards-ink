@@ -127,7 +127,7 @@ fn the_compiler_reproduces_its_image_and_executable() {
             vm::decode_for(&bytes, &built.checked, &units).expect("the probe image verifies");
         let failures = compare_image(case, &built, &program);
         assert!(failures.is_empty(), "{label}: {}", failures.join("\n"));
-        if label != LINKED_IMAGE {
+        if !matches!(label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE) {
             continue;
         }
         match compiled_against_vm(case, &toolchain, &built, &program) {

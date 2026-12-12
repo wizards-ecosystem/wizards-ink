@@ -1112,7 +1112,8 @@ byte for byte. The runner prints SHA-256 digests and compares all three compiler
 the VM on syntax, formatting, diagnostics and every image the
 [frontend tests](../../crates/wizc/tests/corpus/frontend.rs) pin. Each image has to
 verify and run alike on the VM and native tier, including a program that reaches a typed
-hole. The nested lookup case must also link and run alone. The full corpus, alternate
+hole. Direct and nested lookup cases must also link and run alone, including their
+bounds panics. The full corpus, alternate
 schedules and offline replay from a frozen seed remain separate
 requirements of [G-113](../../ROADMAP.md#v04-self-hosting-m4).
 

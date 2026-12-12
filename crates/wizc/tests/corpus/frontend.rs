@@ -1098,13 +1098,15 @@ fn typed_hole_example() -> Case {
     )
 }
 
-const LINKED_IMAGE: &str =
+const INDEX_IMAGE: &str = "crates/wizc/tests/programs/core/a_list_read_raises_at_the_index.wzi";
+const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "benchmarks/are-we-fast-yet/nbody.wzi",
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",
-    LINKED_IMAGE,
+    INDEX_IMAGE,
+    COMPOUND_IMAGE,
     "crates/wizc/tests/programs/core/a_callable_field_keeps_its_temporary_receiver_through_the_call.wzi",
     "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",

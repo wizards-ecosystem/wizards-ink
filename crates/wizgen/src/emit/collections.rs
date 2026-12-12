@@ -191,13 +191,19 @@ pub(super) fn emit_int_list_read(
         ..
     } = context;
     if context.fused_list_reads[pc] {
-        emit_state_helper_call(
+        emit_raising_helper_call(
             builder,
             context,
             pc,
             &[dst, src, index],
             helpers.list_read,
-            &[i64::from(dst), i64::from(src), i64::from(index), 1],
+            &[
+                i64::from(dst),
+                i64::from(src),
+                i64::from(index),
+                1,
+                pc as i64,
+            ],
         );
         return;
     }
@@ -245,13 +251,19 @@ pub(super) fn emit_int_list_read(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    emit_state_helper_call(
+    emit_raising_helper_call(
         builder,
         context,
         pc,
         &[dst, src, index],
         helpers.list_read,
-        &[i64::from(dst), i64::from(src), i64::from(index), 0],
+        &[
+            i64::from(dst),
+            i64::from(src),
+            i64::from(index),
+            0,
+            pc as i64,
+        ],
     );
     builder.ins().jump(joined, &[]);
 

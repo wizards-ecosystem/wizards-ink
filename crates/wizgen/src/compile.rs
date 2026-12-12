@@ -138,7 +138,7 @@ native_helpers! {
     list_push: helpers::wizzy_native_list_push as fn(_, _, _, _, _) -> _;
     clone_object: helpers::wizzy_native_clone_object as fn(_, _, _) -> _;
     equality: helpers::wizzy_native_equality as fn(_, _, _, _, _) -> _;
-    list_read: helpers::wizzy_native_list_read as fn(_, _, _, _, _) -> _;
+    list_read: helpers::wizzy_native_read_index as fn(_, _, _, _, _, _) -> _;
     list_construct: helpers::wizzy_native_list_construct as fn(_, _, _, _) -> _;
     map_new: helpers::wizzy_native_map_new as fn(_, _) -> _;
     map_construct: helpers::wizzy_native_map_construct as fn(_, _, _, _) -> _;

@@ -1,0 +1,12 @@
+// run
+// rules: E-EXPR
+
+fn read(xs: List<Int>, index: Int) -> Int {
+    xs[index]
+}
+
+fn main() uses io {
+    let xs = [4, 7]
+    print("{read(xs, 1)}")
+    print("{read(xs, 2)}")
+}

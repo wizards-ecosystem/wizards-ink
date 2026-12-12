@@ -322,6 +322,11 @@ pub unsafe extern "C" fn wizzy_native_indexed_place(state: *mut NativeState, pc:
         Op::Load(dst, local_operand!(root, path, mode @ (Mode::Copy | Mode::Move))) => {
             (Some(dst), root, path, mode == Mode::Move)
         }
+        Op::ReadPath(dst, local_operand!(root, path, Mode::Copy))
+            if matches!(program.paths[path as usize].as_slice(), [Proj::Index(_)]) =>
+        {
+            (Some(dst), root, path, false)
+        }
         Op::CheckPlace(Root::Local(root), path) => (None, root, path, false),
         _ => return HELPER_FALLBACK,
     };
