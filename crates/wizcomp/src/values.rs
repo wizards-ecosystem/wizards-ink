@@ -25,6 +25,28 @@ fn mismatch(wit: &Wit, value: &Value) -> String {
     format!("a {value:?} does not cross as {wit:?}")
 }
 
+/// Prepare a transfer without consuming its cleanup obligation. Only a
+/// top-level export argument can carry a resource.
+pub fn argument(
+    cx: &mut Crossing<'_>,
+    wit: &Wit,
+    value: &Value,
+    transfers: &mut std::collections::BTreeSet<u64>,
+) -> Result<Val, String> {
+    let id = match (wit, value) {
+        (Wit::Own(_), Value::Struct(fields)) if fields.len() == 1 => {
+            let id = handle(wit, &fields[0])?;
+            if !transfers.insert(id) {
+                return Err(format!("resource {id} is passed by value twice"));
+            }
+            id
+        }
+        (Wit::Borrow(_), value) => handle(wit, value)?,
+        _ => return lower(cx, wit, value),
+    };
+    cx.resources.lend(id, cx.instance).map(Val::Resource)
+}
+
 pub fn lower(cx: &mut Crossing<'_>, wit: &Wit, value: &Value) -> Result<Val, String> {
     Ok(match (wit, value) {
         (Wit::Bool, Value::Bool(flag)) => Val::Bool(*flag),
@@ -89,10 +111,6 @@ pub fn lower(cx: &mut Crossing<'_>, wit: &Wit, value: &Value) -> Result<Val, Str
                 .map(|(wit, value)| lower(cx, wit, value))
                 .collect::<Result<_, _>>()?,
         ),
-        (Wit::Own(_), value) => Val::Resource(cx.resources.take(handle(wit, value)?, cx.instance)?),
-        (Wit::Borrow(_), value) => {
-            Val::Resource(cx.resources.lend(handle(wit, value)?, cx.instance)?)
-        }
         _ => return Err(mismatch(wit, value)),
     })
 }

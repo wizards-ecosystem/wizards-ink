@@ -53,6 +53,9 @@
     (call $drop (local.get 0))
     (local.get 1))
 
+  (func (export "wizzy:plugin/sessions#finish-after-check") (param i32 i32) (result i32)
+    unreachable)
+
   (func (export "wizzy:plugin/sessions#[method]session.feed")
       (param $rep i32) (param $ptr i32) (param $len i32) (result i32)
     (call $log (local.get $ptr) (local.get $len))

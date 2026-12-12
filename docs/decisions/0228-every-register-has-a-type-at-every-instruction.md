@@ -300,7 +300,7 @@ compilers read (ADR-0226's amendment of the same date gives its shape), and `wiz
 type pass (`wizir::types`, through the generated `Op::result_rule`) and the Wizzy compiler's frame
 pass read one rule per instruction.
 
-**Amended 2026-12-12 (item 8).** The format is version 10. The writers and verifier derive direct
+**Amended 2026-12-12 (item 8).** Starting in version 10, the writers and verifier derive direct
 builtin call results from the declared signature and apply item 3 to their narrowings. Version 9
 writers could emit narrowings that this rule refuses, so the decoder refuses that version at the
 header. This change precedes the compiler-of-record freeze and requires no bootstrap hop.

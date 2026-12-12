@@ -1037,13 +1037,22 @@ impl Reader<'_> {
         let name = self.str()?;
         let artifact = self.str()?;
         let world = self.str()?;
-        let imports = self.seq(13, Reader::function)?;
-        let functions = self.seq(13, Reader::function)?;
+        let imports = self.seq(13, |reader| reader.function(false))?;
+        let functions = self.seq(13, |reader| reader.function(true))?;
         let resources = self.seq(12, |reader| {
+            let member = reader.u32()? as usize;
+            let name = reader.str()?;
+            let methods = reader.seq(13, |reader| {
+                let method = reader.function(true)?;
+                if !matches!(method.params.first(), Some(Wit::Borrow(owner)) if *owner == name) {
+                    return reader.fail("a component method borrows its own resource first");
+                }
+                Ok(method)
+            })?;
             Ok(Resource {
-                member: reader.u32()? as usize,
-                name: reader.str()?,
-                methods: reader.seq(13, Reader::function)?,
+                member,
+                name,
+                methods,
             })
         })?;
         Ok(Declaration {
@@ -1056,16 +1065,20 @@ impl Reader<'_> {
         })
     }
 
-    fn function(&mut self) -> Read<Function> {
-        Ok(Function {
+    fn function(&mut self, export: bool) -> Read<Function> {
+        let function = Function {
             member: self.u32()? as usize,
             name: self.str()?,
-            params: self.seq(1, |reader| reader.wit(0))?,
-            result: self.wit(0)?,
-        })
+            params: self.seq(1, |reader| reader.wit(0, export))?,
+            result: self.wit(0, export)?,
+        };
+        if matches!(function.result, Wit::Borrow(_)) {
+            return self.fail("a component cannot return a borrowed resource");
+        }
+        Ok(function)
     }
 
-    fn wit(&mut self, depth: u32) -> Read<Wit> {
+    fn wit(&mut self, depth: u32, resource: bool) -> Read<Wit> {
         if depth >= MAX_FOREIGN_TYPE_DEPTH {
             return self.fail("a foreign type nests within the format's limit");
         }
@@ -1079,12 +1092,16 @@ impl Reader<'_> {
             5 => Wit::Text,
             6 => Wit::Bytes,
             7 => Wit::Unit,
-            8 => Wit::List(Box::new(self.wit(inner)?)),
-            9 => Wit::Option(Box::new(self.wit(inner)?)),
-            10 => Wit::Result(Box::new(self.wit(inner)?), Box::new(self.wit(inner)?)),
-            11 => Wit::Tuple(self.seq(1, |reader| reader.wit(inner))?),
-            12 => Wit::Own(self.str()?),
-            _ => Wit::Borrow(self.str()?),
+            8 => Wit::List(Box::new(self.wit(inner, false)?)),
+            9 => Wit::Option(Box::new(self.wit(inner, false)?)),
+            10 => Wit::Result(
+                Box::new(self.wit(inner, false)?),
+                Box::new(self.wit(inner, false)?),
+            ),
+            11 => Wit::Tuple(self.seq(1, |reader| reader.wit(inner, false))?),
+            12 if resource => Wit::Own(self.str()?),
+            13 if resource => Wit::Borrow(self.str()?),
+            _ => return self.fail("a resource crosses only as a whole export parameter or result"),
         })
     }
 

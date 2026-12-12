@@ -33,6 +33,11 @@
 - Amended 2026-12-12 (format version 10): direct builtin call results come from the catalogue.
   A direct builtin call carries a narrowing only when the catalogue leaves the representation erased.
   The verifier refuses version 9, whose writers could emit narrowings for known builtin results.
+- Amended 2026-12-12 (format version 11). A component export takes an owned resource as the
+  whole wrapper until every argument and the instance have been checked. Version 10 passed a
+  bare handle without its cleanup obligation. Both writers now preserve the wrapper so a
+  refused call retires it through the same shielded cleanup as any other failed call. Only a
+  borrowed parameter crosses as a handle. The reader enforces the resource positions in spec 15.
 
 ## Problem
 

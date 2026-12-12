@@ -307,13 +307,6 @@ impl Wrapped<'_> {
             params.push(tree.param(&name, ty, (false, param.read))?);
             arguments.push(name);
         }
-        let skip = usize::from(self.instance.is_none());
-        let mut consumed = Vec::new();
-        for (param, argument) in self.member.params.iter().zip(&arguments).skip(skip) {
-            if resource_path(tree.module(), param).is_some() && !param.read {
-                consumed.push((param, argument.clone(), tree.bind("handle")?));
-            }
-        }
         let returned = self
             .member
             .return_type
@@ -322,7 +315,7 @@ impl Wrapped<'_> {
             Some(_) => tree.bind("handle")?,
             None => tree.bind("result")?,
         };
-        let operands = self.operands(tree, &arguments, &consumed)?;
+        let operands = self.operands(tree, &arguments)?;
         let call = tree.primitive("component_call", operands, Some(self.reach))?;
         let target = tree.binder(&result)?;
         let (bound_type, tail) = if let Some(path) = &returned {
@@ -339,18 +332,7 @@ impl Wrapped<'_> {
             (ty, tree.local(&result)?)
         };
         let bound = tree.let_(target, Some(bound_type), call);
-        let mut body = tree.block(vec![bound], Some(tail))?;
-        for (param, argument, handle) in consumed.iter().rev() {
-            let Some(path) = resource_path(tree.module(), param) else {
-                continue;
-            };
-            let path: Vec<&str> = path.iter().map(String::as_str).collect();
-            let bound = tree.binder(handle)?;
-            let pattern = tree.constructor_pat(&path, vec![(Some("handle"), bound)])?;
-            let scrutinee = tree.local(argument)?;
-            let matched = tree.matching(scrutinee, vec![Tree::arm(pattern, body)])?;
-            body = tree.block(Vec::new(), Some(matched))?;
-        }
+        let body = tree.block(vec![bound], Some(tail))?;
         let return_type = self
             .member
             .return_type
@@ -368,13 +350,12 @@ impl Wrapped<'_> {
         })
     }
 
-    /// The slot, the instance's id or the resource's handle, then each argument: a consumed
-    /// resource as the handle taken from it, a lent one as its handle.
+    /// A loan contributes its handle. A consumed resource stays whole so the
+    /// engine can close it if another argument fails before the guest takes it.
     fn operands(
         &self,
         tree: &mut Tree<'_, '_, '_, '_>,
         arguments: &[String],
-        consumed: &[(&Param, String, String)],
     ) -> Result<Vec<ExprId>, CompilerError> {
         let (item, at, method) = self.slot;
         let mut operands = vec![tree.int(item.into())?, tree.int(at.into())?];
@@ -389,13 +370,11 @@ impl Wrapped<'_> {
         }
         let skip = usize::from(self.instance.is_none());
         for (param, argument) in self.member.params.iter().zip(arguments).skip(skip) {
-            let operand = match consumed.iter().find(|(_, name, _)| name == argument) {
-                Some((_, _, bound)) => tree.local(bound)?,
-                None if resource_path(tree.module(), param).is_some() => {
-                    let value = tree.local(argument)?;
-                    tree.field(value, "handle")?
-                }
-                None => tree.local(argument)?,
+            let value = tree.local(argument)?;
+            let operand = if param.read && resource_path(tree.module(), param).is_some() {
+                tree.field(value, "handle")?
+            } else {
+                value
             };
             operands.push(operand);
         }

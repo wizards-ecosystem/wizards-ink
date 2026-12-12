@@ -170,6 +170,7 @@ component formatter from "formatter.wasm" {
     fn open(width: Int32) -> Session
     fn finish(s: Session) -> Int32
     fn finish_with(s: Session, s_handle: Int32) -> Int32
+    fn finish_after_check(s: Session, extra: read Session) -> Int32
     fn explode()
     fn spin()
 }
@@ -360,6 +361,72 @@ fn main() uses io {
         ],
         "one close for each session: the finished one inside `finish`, the other at scope end"
     );
+}
+
+#[test]
+fn an_image_cannot_move_a_component_resource_outside_its_export() {
+    use std::sync::Arc;
+    use wizir::foreign::declaration::Wit;
+    use wizir::image;
+
+    let source = program("fn main() uses io { let _ = formatter.instantiate(log: say) }");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let compiled = vm::compile(&checked, &units).unwrap();
+    let bytes = image::encode(&compiled).unwrap();
+    for case in 0..4 {
+        let mut changed = image::decode(&bytes).unwrap();
+        let declaration = Arc::make_mut(&mut changed.components[0].declaration);
+        let owned = Wit::Own("Session".into());
+        match case {
+            0 => declaration.imports[0].params[0] = owned,
+            1 => declaration.functions[0].params[0] = Wit::Option(Box::new(owned)),
+            2 => declaration.functions[0].result = Wit::Borrow("Session".into()),
+            _ => declaration.resources[0].methods[0].params[0] = owned,
+        }
+        let invalid = image::encode(&changed).unwrap();
+        assert!(matches!(
+            image::decode(&invalid),
+            Err(image::ImageError::Malformed { .. })
+        ));
+    }
+}
+
+#[test]
+fn a_refused_borrow_closes_the_earlier_owner_and_keeps_the_refusal_primary() {
+    let source = program(
+        r#"
+fn main() uses io {
+    let first = formatter.instantiate(log: fn(line: String) {
+        print("first {line}")
+        panic("first close failed")
+    })
+    let second = formatter.instantiate(log: fn(line: String) { print("second {line}") })
+    let other = second.open(9)
+    print("{first.finish_after_check(first.open(7), other)}")
+}
+"#,
+    );
+    let files = formatter_files();
+    for native in [false, true] {
+        let ran = run_on(&source, &files, native);
+        assert_eq!(ran.cause(), &FailureCause::Panic);
+        let failure = ran.outcome.failure_detail.as_ref().unwrap();
+        assert!(
+            failure
+                .message
+                .contains("belongs to another component instance"),
+            "{}",
+            ran.failure()
+        );
+        assert_eq!(ran.lines(), ["first closed", "second closed"]);
+        assert_eq!(failure.suppressed.len(), 1, "{}", ran.failure());
+        assert!(failure.suppressed[0].message.contains("first close failed"));
+    }
 }
 
 #[test]

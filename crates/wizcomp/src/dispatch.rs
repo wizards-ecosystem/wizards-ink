@@ -8,7 +8,7 @@ use wizexec::execution::{
     Budget, CallableIdentity, FailureCause, FailureSite, ResourceLimit, TaskKey,
 };
 use wizexec::interp::Panic;
-use wizexec::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome};
+use wizexec::interp::builtins::{BuiltinFailure, BuiltinSuccess, Outcome, OwnedValue};
 use wizexec::interp::value::Value;
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::observations::{Boundary, ForeignOutcome, Kind};
@@ -20,7 +20,7 @@ use wizir::span::Span;
 
 use crate::link::{Driven, GUEST_FUEL};
 use crate::resources::Resources;
-use crate::values::{Crossing, Enums, lift, lower};
+use crate::values::{Crossing, Enums, argument, lift, lower};
 use crate::world::{Refusal, Slot};
 use crate::{Components, Failure, Live, Val, instantiate};
 
@@ -57,7 +57,10 @@ pub trait Host {
 
 /// Runs one of the generated component primitives with the same boundary on either engine.
 pub fn dispatch(host: &mut impl Host, kind: Builtin, args: &[Value], site: Site) -> Outcome {
-    let mut dispatch = Dispatch { host };
+    let mut dispatch = Dispatch {
+        host,
+        transferred: false,
+    };
     match dispatch.component_operation(kind, args, site) {
         Ok(value) => Ok(BuiltinSuccess {
             value,
@@ -66,13 +69,22 @@ pub fn dispatch(host: &mut impl Host, kind: Builtin, args: &[Value], site: Site)
         }),
         Err(panic) => Err(BuiltinFailure {
             panic,
-            owned: Vec::new(),
+            owned: match args {
+                [value] if kind == Builtin::ComponentCall && !dispatch.transferred => {
+                    vec![OwnedValue {
+                        param: 0,
+                        value: value.clone(),
+                    }]
+                }
+                _ => Vec::new(),
+            },
         }),
     }
 }
 
 struct Dispatch<'host> {
     host: &'host mut dyn Host,
+    transferred: bool,
 }
 
 impl Dispatch<'_> {
@@ -231,6 +243,7 @@ impl Dispatch<'_> {
             return Err(self.component_contract(site, "a call passes the declared parameters"));
         }
         let enums = self.component_enums();
+        let mut transfers = std::collections::BTreeSet::new();
         let params = {
             let mut cx = Crossing {
                 enums,
@@ -241,11 +254,15 @@ impl Dispatch<'_> {
                 .params
                 .iter()
                 .zip(&values)
-                .map(|(wit, value)| lower(&mut cx, wit, value))
+                .map(|(wit, value)| argument(&mut cx, wit, value, &mut transfers))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|message| self.component_contract(site, &message))?
         };
         let mut live = self.component_live(declaration, instance, site)?;
+        for handle in transfers {
+            self.host.components().resources.disown(handle);
+        }
+        self.transferred = true;
         let imports = live.imports.clone();
         let interrupted = self.component_interrupt();
         self.host.observe_foreign(
@@ -313,9 +330,10 @@ impl Dispatch<'_> {
             .host
             .components()
             .resources
-            .take(target, instance)
+            .lend(target, instance)
             .map_err(|message| self.component_contract(site, &message))?;
         let mut live = self.component_live(declaration, instance, site)?;
+        self.host.components().resources.disown(target);
         let imports = live.imports.clone();
         let enums = self.component_enums();
         let interrupted = self.component_interrupt();

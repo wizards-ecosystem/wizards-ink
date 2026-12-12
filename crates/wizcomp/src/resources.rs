@@ -32,10 +32,10 @@ impl Resources {
         }
     }
 
-    pub fn take(&mut self, handle: u64, instance: u64) -> Result<ResourceAny, String> {
-        let resource = self.lend(handle, instance)?;
-        self.held.remove(&handle);
-        Ok(resource)
+    /// Called only after all operands and the live instance have been checked.
+    pub fn disown(&mut self, handle: u64) {
+        let resource = self.held.remove(&handle);
+        debug_assert!(resource.is_some());
     }
 
     pub fn forget_instance(&mut self, instance: u64) {

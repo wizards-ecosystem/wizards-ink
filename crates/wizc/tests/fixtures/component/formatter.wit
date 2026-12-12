@@ -8,6 +8,7 @@ interface sessions {
     open: func(width: s32) -> session;
     finish: func(s: session) -> s32;
     finish-with: func(s: session, extra: s32) -> s32;
+    finish-after-check: func(s: session, extra: borrow<session>) -> s32;
     explode: func();
     spin: func();
 }

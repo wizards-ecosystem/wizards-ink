@@ -176,18 +176,13 @@ fn component_call(
         Integer(method),
         Field(params[0].label, field),
     ]
-    var consumed = List<MatchArm>()
     for index in 0..arguments.len() {
         let param = params[index + 1]
-        match arguments[index] {
-            Some(path) if param.passing == Passing.ByValue => {
-                let handle = b.bind("handle")
-                consumed.push(resource_match(&b, param.label, path, "handle", handle))
-                operands.push(Local(handle))
-            }
-            Some(_) => operands.push(Field(param.label, "handle"))
-            None => operands.push(Local(param.label))
+        let operand = match arguments[index] {
+            Some(_) if param.passing == Passing.Read => Field(param.label, "handle")
+            _ => Local(param.label)
         }
+        operands.push(operand)
     }
     match returned {
         ComponentResult.Handle(path) => {
@@ -208,9 +203,6 @@ fn component_call(
         }
         ComponentResult.Unit => result(&b, "component_call", operands, true)
         ComponentResult.Canonical => result(&b, "component_call", operands, false)
-    }
-    while let Some(arm) = consumed.pop() {
-        finish_match(&b, arm)
     }
 }
 

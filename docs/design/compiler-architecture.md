@@ -361,6 +361,12 @@ program's thread answers each import by entering the handed callable through the
 entry, so the two stacks never mix and no `unsafe` is needed. The runtime is part of the
 toolchain on every target but `wasm32`, where the primitives refuse.
 
+An export receives a borrowed resource's handle and an owned resource's whole
+wrapper. Dispatch checks every argument and takes the live instance before it
+commits any transfer. On refusal the ordinary call cleanup retires the argument
+tuple, preserving the refusal even if a destructor panics. After transfer the
+guest owns the resources and a trap ends that instance.
+
 An object that declares a component names `wizbin_component_main` and links
 `libwizbin_component.a` in place of the core archive. The native trampoline
 leaves the generated register windows before calling a component. An import
@@ -468,7 +474,7 @@ An image is these sections in this order, and nothing follows them.
 | Section | Layout |
 | --- | --- |
 | Magic | the eight bytes `57 49 5a 49 4d 47 00 00` (`WIZIMG` and two zeros) |
-| Format version | `u32`, exactly 10 |
+| Format version | `u32`, exactly 11 |
 | Language level | `str`; empty is the first level, the only one a toolchain supports until [G-116](../../ROADMAP.md) |
 | Builtin table | `seq str`: each builtin the image names, by signature, in ascending byte order, every entry named at least once |
 | Modules | `seq str`: each module's name by module index, the eleven standard pseudo-modules first |
@@ -522,7 +528,9 @@ each `u32` member, `str` name, `seq wit` parameters and `wit` result; and `seq` 
 each `u32` member, `str` name and `seq` methods written as functions. A `wit` is `Bool`, an
 integer then `int-kind`, `Float32`, `Float64`, `Float`, text, bytes, unit, a list then `wit`,
 an option then `wit`, a result then two `wit`, a tuple then `seq wit`, own then `str`, or
-borrow then `str`, nested at most 512 deep.
+borrow then `str`, nested at most 512 deep. Only a whole export parameter or
+result can name an owned resource. Only a whole export parameter can borrow
+one. The first parameter of each method borrows the enclosing resource.
 
 A binding is `str` name and library; evidence class (checked, component-enforced,
 trusted-native, opaque-native); affinity (any, loader); `opt str` twin; `seq` resources of

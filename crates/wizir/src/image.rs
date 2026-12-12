@@ -12,7 +12,7 @@ use crate::language::{self, Nominal};
 use crate::verify::InvalidBytecode;
 
 pub const MAGIC: [u8; 8] = *b"WIZIMG\0\0";
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 /// The language level the image's sources were checked at; empty is the first level.
 pub const FIRST_LEVEL: &str = "";
 
