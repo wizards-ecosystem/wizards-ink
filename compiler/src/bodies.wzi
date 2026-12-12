@@ -1186,9 +1186,10 @@ fn call_text(c: Checker, found: typed.Call) -> String {
             }
         },
     ]
-    // Stage 0 writes a missing argument as the given one at u32::MAX, and leaves out a missing field.
+    // Stage 0 writes a missing argument as the given one at u32::MAX, and leaves out a missing
+    // field or payload value.
     let constructs = match found.callee {
-        Constructs(_) | Updates(_) => true
+        Constructs(_) | Updates(_) | CallsVariant(_, _) => true
         _ => false
     }
     for source in found.sources {
@@ -1575,14 +1576,14 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
                             error_at(
                                 &c,
                                 "inout-pattern",
-                                params[at],
+                                pattern,
                                 "an `inout` parameter must be one plain name so its value has one place to write back to",
                             )
                         Passing.Read if !plain =>
                             error_at(
                                 &c,
                                 "read-pattern",
-                                params[at],
+                                pattern,
                                 "a `read` parameter must be one plain name: taking it apart would move the caller's value",
                             )
                         _ => {}
@@ -1707,10 +1708,15 @@ fn const_expression(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId
 
 /// The expression's type, checked against `expected` where one is given, and written down
 /// where stage 0 writes it; parentheses are transparent.
-fn infer_expr(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
+fn infer_expr(
+    c: inout Checker,
+    node: NodeId,
+    expected: TypeId?,
+    what: String = "this expression",
+) -> TypeId {
     if view.kind(c.s, node) == ParenExpr {
         return match view.children(c.s, node).get(0) {
-            Some(inner) => infer_expr(&c, inner, expected)
+            Some(inner) => infer_expr(&c, inner, expected, what)
             None => c.world.types.failed()
         }
     }
@@ -1728,7 +1734,7 @@ fn infer_expr(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let ty = synthesize(&c, node, expected)
     if let Some(want) = expected {
         let flowed = infer.flowing(&c.infer, &c.world.types, node, ty)
-        expect(&c, node, flowed, want, "this expression")
+        expect(&c, node, flowed, want, what)
     }
     record(&c, node, false, ty)
     ty
@@ -5145,11 +5151,19 @@ fn call_typed(
                         && lends(c, target, slot) {
                         c.lent.add(arg.value.index)
                     }
-                    arg_types.push(infer_expr(&c, arg.value, Some(slots[slot].ty)))
+                    let what = if view.kind(c.s, arg.value) == ClosureExpr {
+                        "this closure"
+                    } else {
+                        "this expression"
+                    }
+                    arg_types.push(infer_expr(&c, arg.value, Some(slots[slot].ty), what))
                 }
             }
             None => {
                 c.failures += 1
+                if let Payload(_) = shape {
+                    sources.push(typed.Source.Given(arg.at))
+                }
                 let ty = infer_expr(&c, arg.value, None)
                 if shape == Parameters && arg.label.is_none() {
                     infer.fail_unsolved(&c.infer, &c.world.types, ty)
@@ -6463,6 +6477,15 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let params = match view.child(c.s, node, ParamList) {
         Some(list) => view.children_of(c.s, list, Param)
         None => []
+    }
+    if expected_result.is_some() && expected_params.len() != params.len() {
+        let noun = if params.len() == 1 { "parameter" } else { "parameters" }
+        error_at(
+            &c,
+            "arity",
+            node,
+            "this closure takes {params.len()} {noun}, but {expected_params.len()} expected here",
+        )
     }
     let entered = open_scope(&c)
     c.frames.push(frame(!c.lent.contains(node.index)))
