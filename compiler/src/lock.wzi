@@ -19,6 +19,7 @@ pub struct Row {
     version: Version
     source: Source
     tree: String
+    registry_key: String?
     /// The locked packages it imports, each written `name@version`.
     dependencies: List<String>
     /// The facts its sources and package file determine: each foreign declaration, each shipped
@@ -232,8 +233,9 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
         entries,
         ["declared", "inferred"],
     )
-    if let Some((entries, at)) = try manifest.inline(row, "provenance") {
-        try read_provenance(path, entries, at)
+    let registry_key = match try manifest.inline(row, "provenance") {
+        Some((entries, at)) => Some(try read_provenance(path, entries, at))
+        None => None
     }
     let dependencies = try texts(row, "dependencies")
     let _ = try texts(authority, "declared")
@@ -269,6 +271,7 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
             version,
             source,
             tree,
+            registry_key,
             dependencies: dependencies.map(item_text),
             native: native.map(item_text),
             components,
@@ -282,7 +285,7 @@ fn item_text(item: (String, Pos)) -> String {
     text
 }
 
-fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<(), LoadError> {
+fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<String, LoadError> {
     let fields = try manifest.closed(
         path,
         codes,
@@ -302,7 +305,8 @@ fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<(), Lo
             return Err(manifest.invalid(fields, at, "`{found}` is not a valid {key}"))
         }
     }
-    Ok(())
+    let (registry, _) = try manifest.required(fields, "registry")
+    Ok(registry)
 }
 
 fn read_acknowledgment(

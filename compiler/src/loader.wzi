@@ -294,7 +294,7 @@ fn finish_program(
     if let Some(found) = graph {
         var scopes = ["": found.imports]
         for member in found.members {
-            scopes[member.name] = Map<String, String>()
+            scopes[member.label] = member.imports
             modules.extend(member.modules)
         }
         packages = Some(scopes)
@@ -456,10 +456,13 @@ struct Graph {
     levels: List<String>
 }
 
-/// A path dependency the lock pins, read from the tree its digest covers: its package file, its
+/// A dependency the lock pins, read from the tree its digest covers: its package file, its
 /// files, its modules and the facts its sources declare.
 struct Member {
     name: String
+    registry: String
+    label: String
+    imports: Map<String, String>
     version: Version
     source: String
     tree: String
@@ -493,9 +496,9 @@ fn package_graph(
             )
         None => None
     }
-    let members = match held {
+    let (members, imports) = match held {
         Some(found) => try locked(workspace, root, package, found, toolchain, names)
-        None => []
+        None => ([], Map<String, String>())
     }
     try check_shadows(package.name, package, try root_stems(workspace, root, sources))
     for member in members {
@@ -504,10 +507,6 @@ fn package_graph(
     }
     try check_plugins(package, members)
     try check_trust(package, members, held)
-    var imports = Map<String, String>()
-    for dependency in package.dependencies {
-        imports[dependency.key] = dependency.key
-    }
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
     let locked_members = members.map(
@@ -541,7 +540,7 @@ fn locked(
     held: lock.Lock,
     toolchain: Toolchain,
     names: world.Names,
-) -> Result<List<Member>, Unloaded>
+) -> Result<(List<Member>, Map<String, String>), Unloaded>
     uses fs.read
 {
     if held.root != package.name {
@@ -554,30 +553,51 @@ fn locked(
         try check_recorded_facts(row, member)
         members.push(member)
     }
-    members.sort_by_key(fn(member) { (member.name, member.version.major) })
-    try verify(package, members)
-    for row in held.packages {
-        // A member is a path package, and a path package's own dependencies are registry
-        // packages, which a lock with no registry rows cannot hold.
-        if row.dependencies.len() > 0 {
+    // Lock rows already have canonical (name, major, source) order. Keep
+    // those indices for edge checks, then give ambiguous names major labels.
+    let edges = try verify(package, members)
+    var counts = Map<String, Int>()
+    for member in members {
+        counts[member.name] = (counts[member.name] ?? 0) + 1
+    }
+    for at in 0..members.len() {
+        let name = members[at].name
+        if counts[name] != Some(1) {
+            let label = "{name}@{members[at].version.major}"
+            members[at].label = label
+            for index in 0..members[at].modules.len() {
+                members[at].modules[index].key.package = label
+            }
+        }
+    }
+    for at in 0..members.len() {
+        var imports = Map<String, String>()
+        var recorded = List<String>()
+        for target in edges[at] {
+            let member = members[target]
+            imports[member.name] = member.label
+            recorded.push("{member.name}@{manifest.shown(member.version)}")
+        }
+        let row = held.packages[at]
+        if row.dependencies != recorded.sorted() {
             let why =
                 "the imports it records for {row.name} {manifest.shown(row.version)} are not the package's own"
             return Err(Unloaded.Refused(stale(why)))
         }
+        members[at].imports = imports
     }
-    for row in held.packages {
-        for member in members {
-            if member.name == row.name {
-                try enforce_evidence(package, member)
-            }
-        }
+    for member in members {
+        try enforce_evidence(package, member)
     }
-    Ok(members)
+    var imports = Map<String, String>()
+    for target in try dependencies(package, index_members(members), members) {
+        imports[members[target].name] = members[target].label
+    }
+    Ok((members, imports))
 }
 
-/// The member a lock row pins: a path dependency the root names at that path, whose tree still
-/// hashes to the row's digest at the row's version. A registry row is answered as not yet
-/// handled where its artifact is cached.
+/// Read the tree once. The manifest, foreign facts and modules all come from
+/// these bytes, including when two imports reach the same cached release.
 fn locked_member(
     workspace: fs.Dir,
     root: String,
@@ -588,27 +608,60 @@ fn locked_member(
 ) -> Result<Member, Unloaded>
     uses fs.read
 {
-    let relative = match row.source {
-        lock.Source.Path(relative) => relative
-        lock.Source.Registry(_) => {
-            let cache = ".wzi/cache/{row.tree}"
-            if try exists(workspace, "{root}/{cache}") {
-                return Err(Unloaded.NotYet("registry packages"))
+    let (relative, source, registry) = match row.source {
+        lock.Source.Path(path) => {
+            if path_of(package, row.name) != Some(path) {
+                let why = "the path dependency `{row.name}` changed since it was locked"
+                return Err(Unloaded.Refused(stale(why)))
             }
-            let why =
-                "the artifact is not cached: run without `--offline` once, with its registry reachable"
-            return Err(Unloaded.Refused(manifest.refusal("not-cached", cache, None, why)))
+            (path, "path:{path}", "")
         }
-    }
-    let changed = "the path dependency `{row.name}` changed since it was locked"
-    if path_of(package, row.name) != Some(relative) {
-        return Err(Unloaded.Refused(stale(changed)))
+        lock.Source.Registry(name) => {
+            if name == "" {
+                return Err(Unloaded.Refused(stale("a registry source has no name")))
+            }
+            let cache = ".wzi/cache/{row.tree}"
+            if !(try exists(workspace, "{root}/{cache}")) {
+                let why =
+                    "the artifact is not cached: run without `--offline` once, with its registry reachable"
+                return Err(Unloaded.Refused(manifest.refusal("not-cached", cache, None, why)))
+            }
+            (cache, "registry:{name}", name)
+        }
     }
     let directory = try dependency_directory(workspace, root, relative)
     let files = try package_tree(workspace, directory, relative)
+    let matches = tree_digest(files) == row.tree
+    if let lock.Source.Registry(name) = row.source {
+        if !matches {
+            let why =
+                "the cached files do not hash to {row.tree}: delete `.wzi/cache` and fetch again"
+            return Err(
+                Unloaded.Refused(manifest.refusal("artifact-mismatch", relative, None, why)),
+            )
+        }
+        if package.registry_keys[name] != row.registry_key {
+            let why =
+                "the registry key `[registries]` pins for `{name}` is not the one {row.name} {manifest.shown(row.version)} was locked under"
+            return Err(Unloaded.Refused(stale(why)))
+        }
+        if row.registry_key.is_some() {
+            return Err(Unloaded.NotYet("registry signature verification"))
+        }
+    }
     let file = try member_file(files, relative, row.name, toolchain)
-    if tree_digest(files) != row.tree || file.version != row.version {
-        return Err(Unloaded.Refused(stale(changed)))
+    if !matches || file.version != row.version {
+        if let lock.Source.Registry(_) = row.source {
+            let why =
+                "the file says {file.name} {manifest.shown(file.version)}, but the dependency asked for {row.name} {manifest.shown(row.version)}"
+            return Err(
+                Unloaded.Refused(
+                    manifest.refusal("package-identity-mismatch", "{relative}/wzi.toml", None, why),
+                ),
+            )
+        }
+        let why = "the path dependency `{row.name}` changed since it was locked"
+        return Err(Unloaded.Refused(stale(why)))
     }
     var modules = List<Module>()
     var native = Set<String>()
@@ -646,8 +699,11 @@ fn locked_member(
     Ok(
         Member(
             name: row.name,
+            label: row.name,
+            imports: Map<String, String>(),
             version: row.version,
-            source: "path:{relative}",
+            source,
+            registry,
             tree: row.tree,
             file,
             files,
@@ -765,57 +821,180 @@ fn check_recorded_facts(row: lock.Row, member: Member) -> Result<(), LoadError> 
     Ok(())
 }
 
-/// The lock holds up on its members' own requirements: every path dependency of the root is
-/// locked, every requirement reached from the root is met, and every member is reached.
-fn verify(package: PackageFile, members: List<Member>) -> Result<(), LoadError> {
-    var start = registry_needs(package)
-    for dependency in package.dependencies {
-        if let manifest.Requirement.Path(_) = dependency.requirement {
-            if !members.any(fn(member) { member.name == dependency.key }) {
-                let why = "the path dependency `{dependency.key}` is not locked"
-                return Err(stale(why))
-            }
-            start.push((dependency.key, None))
+/// Resolve each edge against the locked identity, then walk only the edges
+/// reachable from the root. No registry access or version selection is needed.
+struct BuildList {
+    paths: Map<String, Int>
+    releases: Map<(String, String, Int), Int>
+}
+
+fn index_members(members: List<Member>) -> BuildList {
+    var paths = Map<String, Int>()
+    var releases = Map<(String, String, Int), Int>()
+    for at in 0..members.len() {
+        let member = members[at]
+        if member.registry == "" {
+            paths[member.name] = at
+        } else {
+            releases[(member.registry, member.name, member.version.major)] = at
         }
     }
-    var seen = Set<String>()
-    var pending = [start]
-    while let Some(needs) = pending.pop() {
-        for (name, needed) in needs {
-            if let Some(version) = needed {
-                let why = "{name} {manifest.shown(version)} is required but not locked"
-                return Err(stale(why))
+    BuildList(paths, releases)
+}
+
+fn dependencies(
+    file: PackageFile,
+    index: BuildList,
+    members: List<Member>,
+) -> Result<List<Int>, Unloaded> {
+    var edges = List<Int>()
+    for dependency in file.dependencies {
+        let name = dependency.key
+        match dependency.requirement {
+            manifest.Requirement.Path(_) => {
+                let why = "the path dependency `{name}` is not locked"
+                edges.push(index.paths[name] ?? return Err(Unloaded.Refused(stale(why))))
             }
-            if !seen.contains(name) {
-                seen.add(name)
-                for member in members {
-                    if member.name == name {
-                        pending.push(registry_needs(member.file))
-                    }
+            manifest.Requirement.Registry(needed, registry, targets) => {
+                let why = "{name} {manifest.shown(needed)} is required but not locked"
+                let at =
+                    index.releases[(registry, name, needed.major)]
+                        ?? return Err(Unloaded.Refused(stale(why)))
+                let held = members[at].version
+                if held < needed {
+                    let reason =
+                        "{name} {manifest.shown(needed)} is required but {manifest.shown(held)} is locked"
+                    return Err(Unloaded.Refused(stale(reason)))
                 }
+                if targets.len() > 0 {
+                    return Err(Unloaded.NotYet("target-specific package activation"))
+                }
+                edges.push(at)
             }
         }
     }
-    for member in members {
-        if !seen.contains(member.name) {
-            let why =
-                "it pins {member.name} {manifest.shown(member.version)} which nothing requires"
-            return Err(stale(why))
+    Ok(edges)
+}
+
+fn graph_error(code: String, why: String) -> LoadError {
+    manifest.refusal(code, "wzi.toml", None, why)
+}
+
+fn registry_policy(policy: manifest.Policy, member: Member) -> Result<(), LoadError> {
+    let name = "{member.name} {manifest.shown(member.version)}"
+    if policy.signed {
+        let why =
+            "{name} from `{member.registry}` has no signature under a pinned registry key and `require_provenance` is `signed`"
+        return Err(graph_error("provenance-required", why))
+    }
+    if policy.from_source {
+        for file in member.files {
+            let path = file.path
+            if path != "wzi.toml" && !(path.starts_with("src/") && path.ends_with(".wzi")) {
+                let why =
+                    "{name} holds `{path}`, which is not Wizzy source, and `build_from_source` is set"
+                return Err(graph_error("prebuilt-artifact", why))
+            }
         }
     }
     Ok(())
 }
 
-/// A package file's registry requirements, by name and version; a lock with no registry rows
-/// meets none of them.
-fn registry_needs(file: PackageFile) -> List<(String, Version?)> {
-    var needs = List<(String, Version?)>()
-    for dependency in file.dependencies {
-        if let manifest.Requirement.Registry(version) = dependency.requirement {
-            needs.push((dependency.key, Some(version)))
+fn check_members(package: PackageFile, members: List<Member>) -> Result<(), LoadError> {
+    var readings = Map<String, String>()
+    var identities = Map<(String, Int), String>()
+    for member in members {
+        let name = member.name
+        if name == package.name {
+            let why = "`{name}` is the root package and also one of its own dependencies"
+            return Err(graph_error("self-dependency", why))
+        }
+        if member.registry != "" {
+            try registry_policy(package.policy, member)
+        }
+        let major = member.version.major
+        if let Some(other) = identities[(name, major)] {
+            let why =
+                "`{name}` {major} comes from registries `{other}` and `{member.registry}`: one name is one package"
+            return Err(graph_error("package-identity-mismatch", why))
+        }
+        identities[(name, major)] = member.registry
+        let key = manifest.reading(name)
+        if let Some(other) = readings[key] {
+            if other != name {
+                let why = "`{name}` reads like `{other}`: a build holds one of them"
+                return Err(graph_error("confusable-name", why))
+            }
+        }
+        readings[key] = name
+    }
+    Ok(())
+}
+
+/// An iterative depth-first search keeps the package graph off the call stack.
+fn check_cycles(edges: List<List<Int>>, members: List<Member>) -> Result<(), LoadError> {
+    var done = Set<Int>()
+    var active = Map<Int, Int>()
+    var path = List<String>()
+    for start in 0..members.len() {
+        var stack = [(start, 0)]
+        while let Some((node, next)) = stack.pop() {
+            if done.contains(node) {
+                continue
+            }
+            if next == 0 {
+                let name = members[node].name
+                if let Some(at) = active[node] {
+                    var cycle = List<String>()
+                    for index in at..path.len() {
+                        cycle.push(path[index])
+                    }
+                    cycle.push(name)
+                    let why = "packages depend on each other: {cycle.join(" -> ")}"
+                    return Err(graph_error("dependency-cycle", why))
+                }
+                active[node] = path.len()
+                path.push(name)
+            }
+            if let Some(child) = edges[node].get(next) {
+                stack.push((node, next + 1))
+                stack.push((child, 0))
+            } else {
+                done.add(node)
+                let _ = path.pop()
+            }
         }
     }
-    needs
+    Ok(())
+}
+
+fn verify(
+    package: PackageFile,
+    members: List<Member>,
+) -> Result<List<List<Int>>, Unloaded> {
+    let index = index_members(members)
+    var pending = try dependencies(package, index, members)
+    var edges = members.map(fn(_) { List<Int>() })
+    var seen = Set<Int>()
+    while let Some(at) = pending.pop() {
+        if !seen.contains(at) {
+            seen.add(at)
+            let next = try dependencies(members[at].file, index, members)
+            edges[at] = next
+            pending.extend(next)
+        }
+    }
+    for at in 0..members.len() {
+        if !seen.contains(at) {
+            let member = members[at]
+            let why =
+                "it pins {member.name} {manifest.shown(member.version)} which nothing requires"
+            return Err(Unloaded.Refused(stale(why)))
+        }
+    }
+    try check_members(package, members)
+    try check_cycles(edges, members)
+    Ok(edges)
 }
 
 /// No foreign declaration of `member` claims an evidence class above the root's `max_evidence`.
@@ -824,8 +1003,8 @@ fn enforce_evidence(package: PackageFile, member: Member) -> Result<(), LoadErro
     for fact in member.native {
         let class = fact.split(" ")[0]
         let rank = classes.index_of(class) ?? classes.len() - 1
-        if rank > package.max_evidence {
-            let bound = classes[package.max_evidence]
+        if rank > package.policy.max_evidence {
+            let bound = classes[package.policy.max_evidence]
             let why =
                 "{member.name} {manifest.shown(member.version)} declares `{fact}` and the root's `max_evidence` is `{bound}`"
             return Err(manifest.refusal("evidence-exceeds-policy", "wzi.lock", None, why))

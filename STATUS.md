@@ -245,8 +245,10 @@ plugins, `supervise` and graph domains.
   declarations, not its native or ambient reaches; `wizc::vm::decode_for` accepts one only for the checked
   source it matches, with the launch computed from that source
   ([ADR-0230](docs/decisions/0230-native-code-is-built-ahead-of-time-and-runs-only-what-it-compiled.md)), and only the corpus uses it.
-- **The compiler written in Wizzy is partial.** Its loader refuses a registry package, a member at another
-  language level and a trusted build step with `not-yet`. It checks and lowers a `???` with a settled type.
+- **The compiler written in Wizzy is partial.** Its offline loader reads path dependencies and
+  checksum-only cached registry trees. A registry signature, a target-specific dependency or a
+  trusted build step still reports `not-yet`. The migration rehearsal exercises both directions
+  of an import across levels. It checks and lowers a `???` with a settled type.
   A hole without an inferred type, a move from a linear field and effectful cleanup that needs a drop
   plan can still return `not-yet`.
 - Native library loading has run only on Linux and Windows. On macOS and the BSDs the loader maps a

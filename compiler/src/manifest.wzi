@@ -45,7 +45,7 @@ pub struct Version {
 }
 
 pub enum Requirement {
-    Registry(Version)
+    Registry(Version, String, List<String>)
     Path(String)
 }
 
@@ -78,10 +78,16 @@ pub struct PackageFile {
     level: String
     pinned: Version?
     dependencies: List<Dependency>
-    /// The rank of the highest evidence class `max_evidence` admits.
-    max_evidence: Int
+    registry_keys: Map<String, String>
+    policy: Policy
     plugin: Plugin?
     steps: List<Step>
+}
+
+pub struct Policy {
+    max_evidence: Int
+    signed: Bool
+    from_source: Bool
 }
 
 /// The toolchain running this compiler, as the toolchain that launched it says: its release as
@@ -223,12 +229,13 @@ pub fn read(
         Some(section) => try read_dependencies(path, name, root, section, toolchain.levels)
         None => []
     }
-    if let Some(section) = tables["registries"] {
-        try read_registries(path, section)
+    let registry_keys = match tables["registries"] {
+        Some(section) => try read_registries(path, section)
+        None => Map<String, String>()
     }
-    let max_evidence = match tables["policy"] {
+    let policy = match tables["policy"] {
         Some(section) => try read_policy(path, section)
-        None => evidence_classes.len() - 1
+        None => Policy(max_evidence: evidence_classes.len() - 1, signed: false, from_source: false)
     }
     if let Some(section) = tables["audit"] {
         try read_audit(path, section)
@@ -250,7 +257,8 @@ pub fn read(
             level,
             pinned,
             dependencies,
-            max_evidence,
+            registry_keys,
+            policy,
             plugin,
             steps: built,
         ),
@@ -533,7 +541,7 @@ fn identity(
 
 /// Names that read alike share a reading: case and `_` are ignored, `0` reads as `o`, and `1` and
 /// a capital `I` as `l`.
-fn reading(name: String) -> String {
+pub fn reading(name: String) -> String {
     var out = List<String>()
     for letter in name.chars() {
         match letter {
@@ -574,7 +582,7 @@ fn read_dependencies(
         let requirement = try read_requirement(path, root, entry, fields)
         if let Some(earlier) = by_key[key] {
             let (code, why) = match (found[earlier].requirement, requirement) {
-                (Registry(first), Registry(second)) if first.major != second.major =>
+                (Registry(first, _, _), Registry(second, _, _)) if first.major != second.major =>
                     (
                         "two-majors-in-one-importer",
                         "`{key}` is required at majors {first.major} and {second.major}: a package names a dependency once, and each major is a different package",
@@ -638,8 +646,12 @@ fn read_requirement(
     let (written, at) = try required(fields, "version")
     let why = "`{written}` is not a version: write `major.minor.patch`"
     let version = parse_version(written) ?? return Err(invalid(fields, at, why))
-    if let Some((registry, at)) = try string(fields, "registry") {
-        try check_identifier(path, registry, at, "registry name")
+    let registry = match try string(fields, "registry") {
+        Some((name, at)) => {
+            try check_identifier(path, name, at, "registry name")
+            name
+        }
+        None => "main"
     }
     var targets = List<String>()
     for (target, at) in (try strings(fields, "targets")) ?? [] {
@@ -653,10 +665,11 @@ fn read_requirement(
         }
         targets.push(target)
     }
-    Ok(Registry(version))
+    Ok(Registry(version, registry, targets))
 }
 
-fn read_registries(path: String, section: Section) -> Result<(), LoadError> {
+fn read_registries(path: String, section: Section) -> Result<Map<String, String>, LoadError> {
+    var keys = Map<String, String>()
     let table = try closed(
         path,
         package_codes,
@@ -689,9 +702,10 @@ fn read_registries(path: String, section: Section) -> Result<(), LoadError> {
                     "`{key}` is not a key: write `ed25519:` and the base64 of 32 bytes"
                 return Err(invalid(fields, at, why))
             }
+            keys[entry.key] = key
         }
     }
-    Ok(())
+    Ok(keys)
 }
 
 pub fn is_key(text: String) -> Bool {
@@ -741,8 +755,8 @@ fn sextet(byte: Uint8) -> Int? {
     }
 }
 
-/// `[policy]` checked, answering the rank of the highest evidence class it admits.
-fn read_policy(path: String, section: Section) -> Result<Int, LoadError> {
+/// The constraints a locked graph must satisfy before any package becomes visible.
+fn read_policy(path: String, section: Section) -> Result<Policy, LoadError> {
     let dispositions = ["declared", "inferred", "native", "provenance", "artifacts"]
     var allowed = dispositions
     allowed.extend(["require_provenance", "max_evidence", "build_from_source"])
@@ -754,7 +768,9 @@ fn read_policy(path: String, section: Section) -> Result<Int, LoadError> {
         section.entries,
         allowed,
     )
+    var signed = false
     if let Some((found, at)) = try string(fields, "require_provenance") {
+        signed = found == "signed"
         if found != "signed" && found != "any" {
             return Err(
                 invalid(
@@ -776,7 +792,7 @@ fn read_policy(path: String, section: Section) -> Result<Int, LoadError> {
             "`{found}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
         bound = evidence_classes.index_of(found) ?? return Err(invalid(fields, at, why))
     }
-    let _ = try flag(fields, "build_from_source")
+    let from_source = (try flag(fields, "build_from_source")) ?? false
     for key in dispositions {
         if let Some((found, at)) = try string(fields, key) {
             if !["allow", "warn", "deny"].contains(found) {
@@ -786,7 +802,7 @@ fn read_policy(path: String, section: Section) -> Result<Int, LoadError> {
             }
         }
     }
-    Ok(bound)
+    Ok(Policy(max_evidence: bound, signed, from_source))
 }
 
 fn read_audit(path: String, section: Section) -> Result<(), LoadError> {

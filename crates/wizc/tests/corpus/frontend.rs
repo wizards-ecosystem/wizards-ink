@@ -930,8 +930,8 @@ fn main() {}
 import helper as cells
 
 fn transfers(moving: cells.Moving) {
-    let tag = cells.cells
-    scope { let _ = spawn { let _ = tag } }
+    let tags: Channel<cells.Cells> = channel(1)
+    tags.send(cells.cells)
     let ch: Channel<cells.Moving> = channel(1)
     scope { let _ = spawn { ch.send(moving) } }
 }
@@ -1081,6 +1081,85 @@ plugins = []
         "{}",
         driver.stderr
     );
+}
+
+#[test]
+fn a_locked_registry_graph_uses_only_verified_cached_trees() {
+    let mut host = standard_files();
+    let app = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { version = \"1.0.0\" }\n";
+    let mut lock = String::from(
+        "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n",
+    );
+    let mut cached = String::new();
+    for (name, needs, source, dependencies) in [
+        (
+            "helper",
+            "[dependencies]\nleaf = { version = \"1.0.0\" }\n",
+            "import leaf.tools as source\npub fn answer() -> Int { source.answer() }\n",
+            "[\"leaf@1.1.0\"]",
+        ),
+        ("leaf", "", "pub fn answer() -> Int { 42 }\n", "[]"),
+    ] {
+        let manifest = format!("[package]\nname = \"{name}\"\nversion = \"1.1.0\"\n{needs}");
+        let files = [
+            ("src/tools.wzi".to_string(), source.as_bytes().to_vec()),
+            ("wzi.toml".to_string(), manifest.into_bytes()),
+        ];
+        let tree = wizc::package::tree_digest(&files);
+        cached = format!("/app/.wzi/cache/{tree}");
+        for (path, bytes) in files {
+            host.files.insert(format!("{cached}/{path}"), bytes);
+        }
+        lock.push_str(&format!(
+            r#"
+[[package]]
+name = "{name}"
+version = "1.1.0"
+source = "registry:main"
+tree = "{tree}"
+dependencies = {dependencies}
+authority = {{ declared = [], inferred = [] }}
+native = []
+plugins = []
+"#
+        ));
+    }
+    host.files.insert("/app/wzi.lock".into(), lock.into_bytes());
+    host.files.insert(
+        "/app/src/main.wzi".into(),
+        b"import helper.tools\nfn main() { assert tools.answer() == 42 }\n".to_vec(),
+    );
+    let levels = supported_levels();
+    let args = [
+        "project-check",
+        "app",
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+    ];
+    let run = |host: &Host, reason: Option<&str>| {
+        let mut driver = frontend_driver(&args, host, b"");
+        let code = run_frontend(&mut driver).code;
+        if let Some(reason) = reason {
+            assert_eq!(code, 1);
+            assert!(driver.stderr.contains(reason), "{}", driver.stderr);
+        } else {
+            assert_eq!(code, 0, "{}", driver.stderr);
+            assert_eq!(driver.stdout, b"app: ok\n");
+        }
+    };
+    host.files
+        .insert("/app/wzi.toml".into(), app.as_bytes().to_vec());
+    run(&host, None);
+    let signed = format!("{app}[policy]\nrequire_provenance = \"signed\"\n");
+    host.files
+        .insert("/app/wzi.toml".into(), signed.into_bytes());
+    run(&host, Some("provenance-required"));
+    host.files
+        .insert("/app/wzi.toml".into(), app.as_bytes().to_vec());
+    host.files
+        .insert(format!("{cached}/src/tools.wzi"), Vec::new());
+    run(&host, Some("artifact-mismatch"));
 }
 
 #[test]
