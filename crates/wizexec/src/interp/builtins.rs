@@ -954,12 +954,12 @@ impl dyn Host + '_ {
         span: Span,
     ) -> RawOutcome {
         let Ok(count) = usize::try_from(count) else {
-            let call = if until.is_some() { "read_until" } else { "read_bytes" };
-            return Err(self.panic_at(
-                module,
-                span,
-                format!("{call} count {count} is negative"),
-            ));
+            let call = if until.is_some() {
+                "read_until"
+            } else {
+                "read_bytes"
+            };
+            return Err(self.panic_at(module, span, format!("{call} count {count} is negative")));
         };
         match self.driver().read_bytes(count, until) {
             Ok(None) => Ok((self.none_value(), None)),

@@ -54,12 +54,22 @@ fn main() {
             byte >> (code & 7) & 1 == 1
         })
     };
-    let text_presentation = ranged_leaves(&tables, &props, "starts_non_ideographic_text_presentation_seq");
+    let text_presentation = ranged_leaves(
+        &tables,
+        &props,
+        "starts_non_ideographic_text_presentation_seq",
+    );
     let modifier_base = ranged_leaves(&tables, &props, "is_emoji_modifier_base");
-    let non_transparent: Vec<(u32, u32)> = numbers(static_body(&tables, "NON_TRANSPARENT_ZERO_WIDTHS"))
-        .chunks(6)
-        .map(|six| (six[0] | six[1] << 8 | six[2] << 16, six[3] | six[4] << 8 | six[5] << 16))
-        .collect();
+    let non_transparent: Vec<(u32, u32)> =
+        numbers(static_body(&tables, "NON_TRANSPARENT_ZERO_WIDTHS"))
+            .chunks(6)
+            .map(|six| {
+                (
+                    six[0] | six[1] << 8 | six[2] << 16,
+                    six[3] | six[4] << 8 | six[5] << 16,
+                )
+            })
+            .collect();
 
     let mut runs = Vec::new();
     let mut previous = None;
@@ -77,8 +87,11 @@ fn main() {
          // width and state until the next one: first * 0x40000 + state * 4 + width. The sets are sorted\n\
          // boundaries.\n"
     );
-    let non_transparent_zero =
-        |code: u32| non_transparent.iter().any(|&(low, high)| (low..=high).contains(&code));
+    let non_transparent_zero = |code: u32| {
+        non_transparent
+            .iter()
+            .any(|&(low, high)| (low..=high).contains(&code))
+    };
     let sets: [(&str, &dyn Fn(u32) -> bool); 4] = [
         ("emoji_presentation", &emoji_presentation),
         ("text_presentation", &text_presentation),
@@ -93,7 +106,9 @@ fn main() {
 
     let path = crate_dir.join("src/standard/unicode.wzi");
     let current = read(&path);
-    let kept = current.find(MARKER).expect("the generated tables' first line");
+    let kept = current
+        .find(MARKER)
+        .expect("the generated tables' first line");
     std::fs::write(&path, format!("{}{out}", &current[..kept]))
         .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
 }
@@ -207,7 +222,10 @@ fn width_infos(source: &str) -> HashMap<String, u32> {
 
 /// The arms `lookup_width` gives a code point its packed table marks as special: a code point or
 /// range, or `None` for the catch-all, with its columns and state.
-fn special_cases(body: &str, infos: &HashMap<String, u32>) -> Vec<(Option<(u32, u32)>, (u32, u32))> {
+fn special_cases(
+    body: &str,
+    infos: &HashMap<String, u32>,
+) -> Vec<(Option<(u32, u32)>, (u32, u32))> {
     body.lines()
         .filter_map(|line| {
             let (pattern, result) = line.trim().split_once(" => (")?;
@@ -233,7 +251,10 @@ fn leaf_map(body: &str) -> HashMap<u32, String> {
         .filter_map(|line| {
             let (bits, leaf) = line.trim().split_once(" => ")?;
             let bits = u32::from_str_radix(bits.strip_prefix("0x")?, 16).ok()?;
-            Some((bits, leaf.strip_suffix(',')?.trim_start_matches('&').to_string()))
+            Some((
+                bits,
+                leaf.strip_suffix(',')?.trim_start_matches('&').to_string(),
+            ))
         })
         .collect()
 }
