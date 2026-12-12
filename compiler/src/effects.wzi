@@ -918,8 +918,6 @@ fn receiver_of(s: Syntax, node: NodeId) -> NodeId? {
     view.children(s, callee).get(0)
 }
 
-let untyped_value = "effects through a function value the body pass leaves untyped"
-
 fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call) {
     let s = r.site.s
     let args = arguments(s, node)
@@ -993,15 +991,16 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
             let callee = view.children(s, node).get(0)
             let summary =
                 valued(r, w, callee)
-                    ?? (structural(r.p.found, Some(ty), w.rows) ?? unknown(untyped_value))
+                    ?? (structural(r.p.found, Some(ty), w.rows) ?? nothing())
             absorb(&w, frame, summary)
         }
         Constructs(_) | Updates(_) | CallsVariant(_, _) => {}
     }
 }
 
-/// The function value a parameter is given: a written argument or the receiver; None for one the
-/// call leaves to its default.
+/// The function value a parameter is given: a written argument or the receiver, where one the body
+/// pass left without a function type, after an error, does nothing; None for one the call leaves to
+/// its default.
 fn argument(
     r: Reading,
     w: Walk,
@@ -1009,15 +1008,13 @@ fn argument(
     args: List<(NodeId, Bool)>,
     receiver: NodeId?,
 ) -> Summary? {
-    match source {
-        Some(Given(index)) => match args.get(index) {
-            Some((arg, _)) => Some(valued(r, w, Some(arg)) ?? unknown(untyped_value))
-            None => Some(unknown(untyped_value))
-        }
-        Some(FromReceiver) => Some(valued(r, w, receiver) ?? unknown(untyped_value))
-        Some(Defaulted(_, _)) | Some(Missing) => None
-        None => Some(unknown(untyped_value))
+    let given = match source {
+        Some(Given(index)) => args.get(index).map(fn((arg, _)) { arg })
+        Some(FromReceiver) => receiver
+        Some(Defaulted(_, _)) | Some(Missing) => return None
+        None => None
     }
+    Some(valued(r, w, given) ?? nothing())
 }
 
 /// What a parameter's default does when a call leaves it out, read in the callee's own body.
@@ -1026,7 +1023,7 @@ fn default_value(r: Reading, callee: Int, param: Int) -> Summary {
         Some(Some(node)) => node
         _ => return nothing()
     }
-    let at = r.p.functions[callee] ?? return unknown(untyped_value)
+    let at = r.p.functions[callee] ?? return unknown("effects through an untyped body")
     let body = r.p.bodies[at]
     let row = node.index - body.first
     match body.names.get(row) ?? None {
