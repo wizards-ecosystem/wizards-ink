@@ -32,15 +32,6 @@ import wirm.Rep
 import wirm.Root
 import world.DefKind
 
-/// One step of testing a pattern: a pattern checked at a path of the scrutinee, failing to a
-/// label; a jump to a label; or a label placed here.
-enum Test {
-    Check(NodeId, List<Proj>, Label)
-    Select(Register, Int)
-    Pass(Label)
-    Land(Label)
-}
-
 /// How a binding takes its part: lent, for a guard to look at before the arm is chosen, or for
 /// good, copied when it is copyable and moved when it is not.
 pub enum Taking {
@@ -48,14 +39,12 @@ pub enum Taking {
     Kept
 }
 
-enum BindingStep {
-    Take(NodeId, Register, List<Proj>)
-    DiscardBinding(Register, TypeId, NodeId)
-    EmptyDiscards(Int, Int, NodeId)
-    FreeBindings(Int)
-    SkipUnless(Register, Int, Label, NodeId)
-    JoinBindings(Label)
-    FinishBindings(Label)
+/// What every part of one `take_apart` shares: the whole pattern, how its bindings take their
+/// parts, and where its wildcards' discarded parts go.
+struct Apart {
+    pattern: NodeId
+    taking: Taking
+    discards: Discards
 }
 
 /// Alternatives share disposal positions. An unused register holds an empty value of its class.
@@ -330,47 +319,35 @@ fn tests(l: inout Lowering, pattern: NodeId, from: Register, fail: Label) -> Int
         }
         patterns.extend(view.children(l.s, node))
     }
-    var pending = [Check(pattern, [], fail)]
-    while let Some(next) = pending.pop() {
-        if l.missing.is_some() {
-            break
-        }
-        match next {
-            Select(selector, choice) => {
-                let _ = l.b.int(selector, choice, lower.span(l, pattern))
-            }
-            Pass(label) => {
-                let _ = l.b.jump(label, lower.span(l, pattern))
-            }
-            Land(label) => l.b.bind(label)
-            Check(node, path, otherwise) =>
-                check(&l, &pending, node, path, from, otherwise)
-        }
-    }
+    let _ = check(&l, pattern, pattern, [], from, fail)
     mark
 }
 
+/// The tests of `node`, a part of `pattern` at `path` of the value in `from`, failing to `fail`; its
+/// own temporaries are freed before its parts are tested. False once a part is not yet lowered.
 fn check(
     l: inout Lowering,
-    pending: inout List<Test>,
+    pattern: NodeId,
     node: NodeId,
     path: List<Proj>,
     from: Register,
     fail: Label,
-) {
+) -> Bool {
+    if l.missing.is_some() {
+        return false
+    }
     let at = lower.span(l, node)
     let mark = l.b.mark()
     match view.kind(l.s, node) {
         PathPat | TuplePat => {
-            let row = typed.row(l.typed, node) ?? return lower.not_yet(&l, "a pattern")
+            let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
             let parts = match l.typed.matched[row] {
                 Some(MatchesVariant(_, variant, parts)) => {
                     let ty =
-                        lower.type_of(l, node)
-                            ?? return lower.not_yet(&l, "an untyped pattern")
+                        lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
                     let id = match lower.rep(&l, ty) {
                         EnumRep(id) => id
-                        _ => return lower.not_yet(&l, "a variant pattern over no enum")
+                        _ => return refuse(&l, "a variant pattern over no enum")
                     }
                     let value = part(&l, from, path, node)
                     let same = l.b.temp()
@@ -382,30 +359,36 @@ fn check(
                 Some(BindsSlot(_)) => []
                 None if view.kind(l.s, node) == TuplePat =>
                     numbered(view.children(l.s, node))
-                None => return lower.not_yet(&l, "a pattern the check left unresolved")
+                None => return refuse(&l, "a pattern the check left unresolved")
             }
-            var index = parts.len() - 1
-            while index >= 0 {
-                let (field, inner) = parts[index]
-                pending.push(Check(inner, extended(path, field), fail))
-                index -= 1
+            l.b.free_to(mark)
+            for (field, inner) in parts {
+                if !check(&l, pattern, inner, extended(path, field), from, fail) {
+                    return false
+                }
             }
+            true
         }
         LiteralPat => {
             let value = part(&l, from, path, node)
             let expected = l.b.temp()
             if !literal(&l, node, expected) {
-                return
+                return false
             }
             let same = l.b.temp()
             let _ = l.b.binary("Eq", same, value, expected, at)
             let _ = l.b.branch("JumpIfFalse", same, fail, at)
+            l.b.free_to(mark)
+            true
         }
-        RangePat => range(&l, node, part(&l, from, path, node), fail)
-        OrPat => alternatives(&l, &pending, node, path, fail)
-        kind => return lower.not_yet(&l, "a {kind} pattern")
+        RangePat => {
+            range(&l, node, part(&l, from, path, node), fail)
+            l.b.free_to(mark)
+            l.missing.is_none()
+        }
+        OrPat => alternatives(&l, pattern, node, path, from, fail)
+        kind => refuse(&l, "a {kind} pattern")
     }
-    l.b.free_to(mark)
 }
 
 fn numbered(nodes: List<NodeId>) -> List<(Int, NodeId)> {
@@ -426,31 +409,36 @@ fn extended(path: List<Proj>, field: Int) -> List<Proj> {
 /// failure the pattern's.
 fn alternatives(
     l: inout Lowering,
-    pending: inout List<Test>,
+    pattern: NodeId,
     node: NodeId,
     path: List<Proj>,
+    from: Register,
     fail: Label,
-) {
+) -> Bool {
     let choices = view.children(l.s, node)
     let matched = l.b.label()
     var nexts = List<Label>()
     for _ in 1..choices.len() {
         nexts.push(l.b.label())
     }
-    pending.push(Land(matched))
-    var at = choices.len() - 1
-    while at >= 0 {
-        if at < choices.len() - 1 {
-            pending.push(Land(nexts[at]))
-            pending.push(Pass(matched))
+    let selector = l.pattern_selectors[node.index]
+    let at = lower.span(l, pattern)
+    for choice in 0..choices.len() {
+        let last = choice == choices.len() - 1
+        let otherwise = if last { fail } else { nexts[choice] }
+        if !check(&l, pattern, choices[choice], path, from, otherwise) {
+            return false
         }
-        if let Some(selector) = l.pattern_selectors[node.index] {
-            pending.push(Select(selector, at))
+        if let Some(selector) = selector {
+            let _ = l.b.int(selector, choice, at)
         }
-        let otherwise = if at == choices.len() - 1 { fail } else { nexts[at] }
-        pending.push(Check(choices[at], path, otherwise))
-        at -= 1
+        if !last {
+            let _ = l.b.jump(matched, at)
+            l.b.bind(nexts[choice])
+        }
     }
+    l.b.bind(matched)
+    true
 }
 
 /// The register a part of the scrutinee is looked at in: the scrutinee itself, or the part lent
@@ -599,142 +587,13 @@ pub fn take_apart(
     taking: Taking,
 ) -> List<(Int, Int)>? {
     let mark = l.b.mark()
-    let discards = discard_layout(&l, pattern, taking)
+    let apart = Apart(pattern, taking, discards: discard_layout(&l, pattern, taking))
     var bound = List<(Int, Int)>()
-    var pending = [Take(pattern, from, List<Proj>())]
-    while let Some(step) = pending.pop() {
-        if l.missing.is_some() {
-            return None
-        }
-        let (node, from, path) = match step {
-            Take(node, from, path) => (node, from, path)
-            DiscardBinding(reg, ty, node) => {
-                lower_cleanup.discard(&l, reg, ty, node)
-                continue
-            }
-            EmptyDiscards(start, end, node) => {
-                let at = lower.span(l, node)
-                for pos in start..end {
-                    empty_discard(
-                        &l,
-                        discards.positions[pos].linear,
-                        Ownership.Linear,
-                        at,
-                    )
-                    empty_discard(
-                        &l,
-                        discards.positions[pos].with_close,
-                        Ownership.Resource,
-                        at,
-                    )
-                }
-                continue
-            }
-            FreeBindings(mark) => {
-                l.b.free_to(mark)
-                continue
-            }
-            SkipUnless(selector, choice, next, node) => {
-                let at = lower.span(l, node)
-                let mark = l.b.mark()
-                let expected = l.b.temp()
-                let equal = l.b.temp()
-                let _ = l.b.int(expected, choice, at)
-                let _ = l.b.binary("Eq", equal, selector, expected, at)
-                let _ = l.b.branch("JumpIfFalse", equal, next, at)
-                l.b.free_to(mark)
-                continue
-            }
-            JoinBindings(label) => {
-                let _ = l.b.jump(label, lower.span(l, pattern))
-                continue
-            }
-            FinishBindings(label) => {
-                l.b.bind(label)
-                continue
-            }
-        }
-        match view.kind(l.s, node) {
-            PathPat | TuplePat => {
-                let row = typed.row(l.typed, node) ?? return lower.stop(&l, "a pattern")
-                let parts = match l.typed.matched[row] {
-                    Some(BindsSlot(slot)) if wildcard(l, node) => {
-                        if let Some(pos) = discards.starts[node.index] {
-                            bind_wildcard(
-                                &l,
-                                node,
-                                slot,
-                                from,
-                                path,
-                                discards.positions[pos],
-                            )
-                        }
-                        []
-                    }
-                    Some(BindsSlot(slot)) => {
-                        if let Some(at) = load_binding(
-                            &l,
-                            node,
-                            slot,
-                            from,
-                            path,
-                            taking,
-                        ) {
-                            bound.push((slot, at))
-                        }
-                        []
-                    }
-                    Some(MatchesVariant(def, variant, parts)) => {
-                        let payload = l.world.defs[def].variants[variant].payload
-                        let _ =
-                            left_behind(&l, node, payload, parts, taking) ?? return None
-                        parts
-                    }
-                    Some(MatchesStruct(def, parts)) => {
-                        let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
-                        let args =
-                            left_behind(&l, node, fields, parts, taking) ?? return None
-                        if taking == Kept && l.world.defs[def].kind == ResourceDef
-                            && !decompose(&l, node, from, path, fields, args) {
-                            return None
-                        }
-                        parts
-                    }
-                    None if view.kind(l.s, node) == TuplePat =>
-                        numbered(view.children(l.s, node))
-                    None => return lower.stop(&l, "a pattern the check left unresolved")
-                }
-                var index = parts.len() - 1
-                while index >= 0 {
-                    let (field, inner) = parts[index]
-                    pending.push(Take(inner, from, extended(path, field)))
-                    index -= 1
-                }
-            }
-            OrPat => {
-                if let Some(selector) = l.pattern_selectors[node.index] {
-                    if taking == Kept {
-                        let _ = l.pattern_selectors.remove(node.index)
-                    }
-                    take_alternatives(
-                        &l,
-                        &pending,
-                        node,
-                        from,
-                        path,
-                        taking,
-                        selector,
-                        discards,
-                    )
-                } else if binds(&l, node) {
-                    return lower.stop(&l, "an or-pattern without a selected alternative")
-                }
-            }
-            _ => {}
-        }
+    if !take(&l, apart, pattern, from, [], &bound) {
+        return None
     }
     var dropping = List<Int>()
-    for pos in discards.positions {
+    for pos in apart.discards.positions {
         if let Some(reg) = pos.linear {
             dropping.push(reg.index)
         }
@@ -747,18 +606,108 @@ pub fn take_apart(
     Some(bound)
 }
 
-fn take_alternatives(
+/// Takes `node`, a part of the pattern at `path` of the value in `from`, apart into `bound`; false
+/// once a part is not yet lowered.
+fn take(
     l: inout Lowering,
-    pending: inout List<BindingStep>,
+    apart: Apart,
     node: NodeId,
     from: Register,
     path: List<Proj>,
-    taking: Taking,
+    bound: inout List<(Int, Int)>,
+) -> Bool {
+    if l.missing.is_some() {
+        return false
+    }
+    match view.kind(l.s, node) {
+        PathPat | TuplePat => {
+            let row = typed.row(l.typed, node) ?? return refuse(&l, "a pattern")
+            let parts = match l.typed.matched[row] {
+                Some(BindsSlot(slot)) if wildcard(l, node) => {
+                    if let Some(pos) = apart.discards.starts[node.index] {
+                        bind_wildcard(
+                            &l,
+                            node,
+                            slot,
+                            from,
+                            path,
+                            apart.discards.positions[pos],
+                        )
+                    }
+                    []
+                }
+                Some(BindsSlot(slot)) => {
+                    if let Some(at) = load_binding(
+                        &l,
+                        node,
+                        slot,
+                        from,
+                        path,
+                        apart.taking,
+                    ) {
+                        bound.push((slot, at))
+                    }
+                    []
+                }
+                Some(MatchesVariant(def, variant, parts)) => {
+                    let payload = l.world.defs[def].variants[variant].payload
+                    if left_behind(&l, node, payload, parts, apart.taking).is_none() {
+                        return false
+                    }
+                    parts
+                }
+                Some(MatchesStruct(def, parts)) => {
+                    let fields = l.world.defs[def].fields.map(fn(field) { field.ty })
+                    let args = match left_behind(&l, node, fields, parts, apart.taking) {
+                        Some(args) => args
+                        None => return false
+                    }
+                    if apart.taking == Kept && l.world.defs[def].kind == ResourceDef
+                        && !decompose(&l, node, from, path, fields, args) {
+                        return false
+                    }
+                    parts
+                }
+                None if view.kind(l.s, node) == TuplePat =>
+                    numbered(view.children(l.s, node))
+                None => return refuse(&l, "a pattern the check left unresolved")
+            }
+            for (field, inner) in parts {
+                if !take(&l, apart, inner, from, extended(path, field), &bound) {
+                    return false
+                }
+            }
+            true
+        }
+        OrPat => {
+            if let Some(selector) = l.pattern_selectors[node.index] {
+                if apart.taking == Kept {
+                    let _ = l.pattern_selectors.remove(node.index)
+                }
+                take_alternatives(&l, apart, node, from, path, selector, &bound)
+            } else if binds(&l, node) {
+                refuse(&l, "an or-pattern without a selected alternative")
+            } else {
+                true
+            }
+        }
+        _ => true
+    }
+}
+
+/// The alternative its selector chose taken apart, each guarded by its own test of the selector; an
+/// owned value below the root is moved out first, and what an alternative leaves is released.
+fn take_alternatives(
+    l: inout Lowering,
+    apart: Apart,
+    node: NodeId,
+    from: Register,
+    path: List<Proj>,
     selector: Register,
-    discards: Discards,
-) {
+    bound: inout List<(Int, Int)>,
+) -> Bool {
     let owned = match lower.type_of(l, node) {
-        Some(ty) if taking == Kept => match lower.class(&l, ty) {
+        Some(ty) if apart.taking == Kept => match lower.class(&l, ty) {
             Ownership.Linear | Ownership.Resource => Some(ty)
             _ => None
         }
@@ -766,43 +715,71 @@ fn take_alternatives(
     }
     var root = from
     var projection = path
+    var moved_out = None
     if path.len() > 0 {
         if let Some(ty) = owned {
-            let mark = l.b.mark()
+            moved_out = Some(l.b.mark())
             root = l.b.temp()
             let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
             let pc = l.b.load(root, wirm.Operand(place, mode: Moved), lower.span(l, node))
             lower.writes(&l, pc, ty)
             projection = []
-            pending.push(FreeBindings(mark))
         }
     }
     let choices = view.children(l.s, node)
     let end = l.b.label()
-    pending.push(FinishBindings(end))
-    var choice = choices.len() - 1
+    var skips = choices.map(fn(_) { None })
+    var choice = choices.len() - 2
     while choice >= 0 {
-        let next = if choice < choices.len() - 1 { Some(l.b.label()) } else { None }
-        if let Some(skip) = next {
-            pending.push(FinishBindings(skip))
-            pending.push(JoinBindings(end))
-        }
-        if let Some(start) = discards.starts[node.index] {
-            let end = start + discards.widths[node.index].unwrap()
-            let used = start + (discards.widths[choices[choice].index] ?? 0)
-            if used < end {
-                pending.push(EmptyDiscards(used, end, node))
-            }
-        }
-        if let Some(ty) = owned {
-            pending.push(DiscardBinding(root, ty, node))
-        }
-        pending.push(Take(choices[choice], root, projection))
-        if let Some(skip) = next {
-            pending.push(SkipUnless(selector, choice, skip, node))
-        }
+        skips[choice] = Some(l.b.label())
         choice -= 1
     }
+    let whole = lower.span(l, apart.pattern)
+    let at = lower.span(l, node)
+    for choice in 0..choices.len() {
+        if let Some(skip) = skips[choice] {
+            let mark = l.b.mark()
+            let expected = l.b.temp()
+            let equal = l.b.temp()
+            let _ = l.b.int(expected, choice, at)
+            let _ = l.b.binary("Eq", equal, selector, expected, at)
+            let _ = l.b.branch("JumpIfFalse", equal, skip, at)
+            l.b.free_to(mark)
+        }
+        if !take(&l, apart, choices[choice], root, projection, &bound) {
+            return false
+        }
+        if let Some(ty) = owned {
+            lower_cleanup.discard(&l, root, ty, node)
+        }
+        if let Some(start) = apart.discards.starts[node.index] {
+            let end = start + (apart.discards.widths[node.index] ?? 0)
+            let used = start + (apart.discards.widths[choices[choice].index] ?? 0)
+            for pos in used..end {
+                empty_discard(
+                    &l,
+                    apart.discards.positions[pos].linear,
+                    Ownership.Linear,
+                    at,
+                )
+                empty_discard(
+                    &l,
+                    apart.discards.positions[pos].with_close,
+                    Ownership.Resource,
+                    at,
+                )
+            }
+        }
+        if let Some(skip) = skips[choice] {
+            let _ = l.b.jump(end, whole)
+            l.b.bind(skip)
+        }
+    }
+    l.b.bind(end)
+    if let Some(mark) = moved_out {
+        l.b.free_to(mark)
+    }
+    true
 }
 
 /// Loads one binding's part into its slot by the instruction it answers.
