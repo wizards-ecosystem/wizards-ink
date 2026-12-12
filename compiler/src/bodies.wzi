@@ -492,13 +492,6 @@ fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked 
                     test_body(&c, node, id)
                 }
             }
-            InterfaceDecl => {
-                for requirement in view.children_of(c.s, node, RequirementItem) {
-                    if view.child(c.s, requirement, Block).is_some() {
-                        not_yet(&c, "a requirement's default body")
-                    }
-                }
-            }
             _ => {}
         }
     }

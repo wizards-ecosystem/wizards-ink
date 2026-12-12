@@ -225,16 +225,16 @@ fn lower(
     let helpers = declare_helpers(module)?;
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
-    // Only a program that can create a channel needs retirement exits.
-    let channel_retirements = standalone
-        && program.bodies.iter().any(|body| {
-            body.code.iter().any(|op| match *op {
-                Op::Call(_, Callee::Builtin(id), ..) | Op::BuiltinRef(_, id) => {
-                    registers::is_builtin(program, id, wizir::builtin::Builtin::ChanNew)
-                }
-                _ => false,
-            })
-        });
+    // A callee can retire the last channel in an argument. Both engines must
+    // run its queued closes before the caller executes another instruction.
+    let channel_retirements = program.bodies.iter().any(|body| {
+        body.code.iter().any(|op| match *op {
+            Op::Call(_, Callee::Builtin(id), ..) | Op::BuiltinRef(_, id) => {
+                registers::is_builtin(program, id, wizir::builtin::Builtin::ChanNew)
+            }
+            _ => false,
+        })
+    });
     let facts = analyze_program(program, excluded, standalone, channel_retirements);
     let scheduling = standalone
         && program.bodies.iter().any(|body| {

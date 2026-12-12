@@ -128,7 +128,14 @@ pub(super) fn emit_op(
     if context.channel_retirements {
         let check = builder.ins().call(context.helpers.retirements_pending, &[]);
         let pending = builder.inst_results(check)[0];
-        exit_if(builder, regs, pending, context.exit, pc, STATUS_RETIRE);
+        // The hosted tier exports the active continuation to the VM at this
+        // same pc. Standalone execution drains the queue in its own scheduler.
+        let status = if context.standalone {
+            STATUS_RETIRE
+        } else {
+            STATUS_VM_FALLBACK
+        };
+        exit_if(builder, regs, pending, context.exit, pc, status);
         if let Op::Store(wizir::code::local_place!(reg), _) = op
             && let Some(shadow) = context.body.shadow_of(reg)
         {
@@ -167,7 +174,7 @@ pub(super) fn emit_op(
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
         Op::Cleanup(_, plan)
             if cleanup_needs_runtime(context.body, context.program, plan)
-                || context.channel_retirements =>
+                || (context.standalone && context.channel_retirements) =>
         {
             emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
             Ok(())
