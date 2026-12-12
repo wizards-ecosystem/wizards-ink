@@ -39,6 +39,8 @@ pub enum Value {
     Channel(Rc<ChanRef>),
     Fault(Rc<Fault>),
     Capability(Capability),
+    /// `[P-SECRET]`'s sealed octets, which every rendering shows as `<redacted>`.
+    Secret(Rc<Vec<u8>>),
     Hole,
 }
 
@@ -428,6 +430,7 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
         Value::Channel(_) => text.push_str("<channel>"),
         Value::Fault(_) => text.push_str("<fault>"),
         Value::Capability(_) => text.push_str("<capability>"),
+        Value::Secret(_) => text.push_str("<redacted>"),
         Value::Hole => text.push_str("<moved>"),
     }
 }

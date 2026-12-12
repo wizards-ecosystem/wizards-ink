@@ -358,6 +358,11 @@ pub enum Prim {
     EnvOnly,
     EnvGet,
     EnvNames,
+    SecretWrap,
+    SecretWrapBytes,
+    SecretEqual,
+    SecretExpose,
+    SecretExposeBytes,
     /// `delegate(c)`: `ctor(Delegated, c)` of this datatype.
     Delegate(u32),
     Receive,

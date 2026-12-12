@@ -530,6 +530,7 @@ struct Machine<'program> {
     consts: Vec<Forced>,
     stdout: Vec<u8>,
     stderr: String,
+    remembered: Vec<String>,
     retired: Vec<bool>,
     fired: Vec<u64>,
     trail: VecDeque<Rule>,
@@ -573,6 +574,7 @@ impl<'program> Machine<'program> {
             consts: vec![Forced::Unforced; program.consts.len()],
             stdout: Vec::new(),
             stderr: String::new(),
+            remembered: Vec::new(),
             retired: Vec::new(),
             fired: vec![0; Rule::COUNT],
             trail: VecDeque::new(),
@@ -670,7 +672,7 @@ impl<'program> Machine<'program> {
         self.fire(Rule::GSignal);
         Failure {
             kind,
-            message,
+            message: crate::prim::redacted(&self.remembered, message),
             site,
             stack: self.stack.clone(),
             suppressed: Vec::new(),
@@ -2128,6 +2130,7 @@ impl<'program> Machine<'program> {
             &mut *self.driver,
             &mut self.stdout,
             &mut self.stderr,
+            &mut self.remembered,
         );
         let outcome = crate::prim::apply(&mut host, prim, values);
         if host.requested() {

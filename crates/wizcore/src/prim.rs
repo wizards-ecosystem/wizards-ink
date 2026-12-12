@@ -15,6 +15,7 @@ pub(crate) struct Host<'run> {
     driver: &'run mut dyn Driver,
     stdout: &'run mut Vec<u8>,
     stderr: &'run mut String,
+    remembered: &'run mut Vec<String>,
     requested: bool,
 }
 
@@ -24,12 +25,14 @@ impl<'run> Host<'run> {
         driver: &'run mut dyn Driver,
         stdout: &'run mut Vec<u8>,
         stderr: &'run mut String,
+        remembered: &'run mut Vec<String>,
     ) -> Self {
         Self {
             program,
             driver,
             stdout,
             stderr,
+            remembered,
             requested: false,
         }
     }
@@ -100,6 +103,11 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::DecodeUtf8
         | Prim::StrByteSlice
         | Prim::Number(..) => Rule::PBytes,
+        Prim::SecretWrap
+        | Prim::SecretWrapBytes
+        | Prim::SecretEqual
+        | Prim::SecretExpose
+        | Prim::SecretExposeBytes => Rule::PSecret,
         Prim::ChanNew => Rule::RChannel,
         Prim::ChanSend => Rule::RSend,
         Prim::ChanReceive => Rule::RReceive,
@@ -786,6 +794,31 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 names.iter().map(|name| Value::str(name)).collect(),
             )))
         }
+        Prim::SecretWrap => {
+            let wrapped = next();
+            remember(host.remembered, text(&wrapped));
+            done(Value::Secret(Rc::new(text(&wrapped).as_bytes().to_vec())))
+        }
+        Prim::SecretWrapBytes => done(Value::Secret(Rc::new(octets(&next()).to_vec()))),
+        Prim::SecretEqual => {
+            let (left, right) = (next(), next());
+            done(Value::Bool(sealed(&left) == sealed(&right)))
+        }
+        Prim::SecretExpose => {
+            let secret = next();
+            done(match std::str::from_utf8(sealed(&secret)) {
+                Ok(exposed) => {
+                    remember(host.remembered, exposed);
+                    Value::datum(program.result, 0, vec![Value::str(exposed)])
+                }
+                Err(error) => {
+                    let at = Value::Int(error.valid_up_to() as i64);
+                    let error = Value::datum(program.utf8_error, 0, vec![at]);
+                    Value::datum(program.result, 1, vec![error])
+                }
+            })
+        }
+        Prim::SecretExposeBytes => done(Value::Bytes(Rc::new(sealed(&next()).to_vec()))),
         Prim::Delegate(delegated) => done(Value::datum(delegated, 0, vec![next()])),
         Prim::Receive => match next() {
             Value::Datum(datum) => match Rc::unwrap_or_clone(datum).fields.into_iter().next() {
@@ -1236,6 +1269,33 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::FaultSuppressed
         | Prim::FaultPropagate => unreachable!("the machine runs the concurrency primitives"),
     }
+}
+
+fn sealed(value: &Value) -> &[u8] {
+    match value {
+        Value::Secret(octets) => octets,
+        _ => &[],
+    }
+}
+
+/// `[P-SECRET]`'s remembered texts: at most 1,024 distinct ones of at least 12 octets, the oldest forgotten first.
+fn remember(remembered: &mut Vec<String>, text: &str) {
+    if text.len() < 12 || remembered.iter().any(|known| known == text) {
+        return;
+    }
+    if remembered.len() == 1024 {
+        remembered.remove(0);
+    }
+    remembered.push(text.to_string());
+}
+
+/// A panic message with each remembered secret text replaced by `<redacted>`, the longest first.
+pub(crate) fn redacted(remembered: &[String], message: String) -> String {
+    let mut longest: Vec<&String> = remembered.iter().collect();
+    longest.sort_by_key(|known| std::cmp::Reverse(known.len()));
+    longest.into_iter().fold(message, |message, known| {
+        message.replace(known.as_str(), "<redacted>")
+    })
 }
 
 fn raw_name(width: RawWidth) -> &'static str {
