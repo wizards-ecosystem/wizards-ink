@@ -526,7 +526,11 @@ impl Unifier {
     }
 
     /// Whether the type, followed through its bindings, holds a type that already produced a diagnostic.
-    pub(super) fn mentions_error_in(&self, ty: &Ty, budget: &dyn Budget) -> Result<bool, CompilerError> {
+    pub(super) fn mentions_error_in(
+        &self,
+        ty: &Ty,
+        budget: &dyn Budget,
+    ) -> Result<bool, CompilerError> {
         self.mentions_error_with(ty, &Controlled(budget))
     }
 
