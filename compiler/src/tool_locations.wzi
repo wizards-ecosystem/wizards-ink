@@ -1,0 +1,135 @@
+import std.json
+import tool_json
+import diagnostics.Source
+import utf8
+
+pub enum Units {
+    Scalar
+    Utf16
+}
+
+pub struct Position {
+    line: Int
+    column: Int
+}
+
+pub struct Location {
+    source: Source
+    start: Int
+    end: Int
+}
+
+pub fn offset(source: Source, at: Position, units: Units) -> Int? {
+    let start = source.starts.get(at.line) ?? return None
+    var end = source.starts.get(at.line + 1) ?? source.bytes.len()
+    while end > start
+        && (source.bytes[end - 1] == 0x0a || source.bytes[end - 1] == 0x0d) {
+        end -= 1
+    }
+    var byte = start
+    var column = 0
+    while column < at.column && byte < end {
+        let code = utf8.code_at(source.bytes, byte)
+        byte += bytes(code)
+        column += width(code, units)
+    }
+    if column == at.column { Some(byte) } else { None }
+}
+
+pub fn position(source: Source, offset: Int, units: Units) -> Position {
+    let end = min(max(0, offset), source.bytes.len())
+    var low = 0
+    var high = source.starts.len()
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if source.starts[middle] <= end {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+    var count = 0
+    var byte = source.starts[low]
+    while byte < end {
+        let code = utf8.code_at(source.bytes, byte)
+        if code == 0xd || code == 0xa {
+            break
+        }
+        let step = bytes(code)
+        if byte + step > end {
+            break
+        }
+        byte += step
+        count += width(code, units)
+    }
+    Position(line: low, column: count)
+}
+
+fn bytes(code: Int) -> Int {
+    if code < 0x80 {
+        1
+    } else if code < 0x800 {
+        2
+    } else if code < 0x10000 {
+        3
+    } else {
+        4
+    }
+}
+
+fn width(code: Int, units: Units) -> Int {
+    match units {
+        Scalar => 1
+        Utf16 => if code < 0x10000 { 1 } else { 2 }
+    }
+}
+
+pub fn point(at: Position, key: String) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("line", tool_json.number(at.line)),
+            tool_json.member(key, tool_json.number(at.column)),
+        ],
+    )
+}
+
+pub fn range(location: Location, units: Units) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member(
+                "start",
+                point(position(location.source, location.start, units), "character"),
+            ),
+            tool_json.member(
+                "end",
+                point(position(location.source, location.end, units), "character"),
+            ),
+        ],
+    )
+}
+
+pub fn structured(location: Location) -> json.Value {
+    let source = location.source
+    tool_json.object(
+        [
+            tool_json.member("file", json.Value.Text(source.name)),
+            tool_json.member(
+                "span",
+                tool_json.object(
+                    [
+                        tool_json.member("start", tool_json.number(location.start)),
+                        tool_json.member("end", tool_json.number(location.end)),
+                    ],
+                ),
+            ),
+            tool_json.member(
+                "start",
+                point(position(source, location.start, Scalar), "column"),
+            ),
+            tool_json.member(
+                "end",
+                point(position(source, location.end, Scalar), "column"),
+            ),
+        ],
+    )
+}

@@ -22,7 +22,7 @@ use super::dataflow::{abnormal_cleanup_publication, initialized_registers, ownin
 use super::eligibility::{DirectParameterKind, fallthrough_only, field_path, list_index};
 use super::emit::{
     EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
-    store_exit,
+    resource_cleanup, store_exit,
 };
 use super::fusion::{FusedStruct, FusionRun, fused_struct_projects};
 use super::guarded_returns::DirectGuardedReturn;
@@ -159,7 +159,6 @@ native_helpers! {
     concat: hosted::wizzy_native_concat as fn(_, _, _, _) -> _;
     format: hosted::wizzy_native_format as fn(_, _, _, _) -> _;
     builtin: hosted::wizzy_native_builtin as fn(_, _, _, _, _, _) -> _;
-    cleanup: hosted::wizzy_native_cleanup as fn(_, _) -> _;
     decompose: hosted::wizzy_native_decompose as fn(_, _) -> _;
     indexed_place: hosted::wizzy_native_indexed_place as fn(_, _) -> _;
     cell_place: hosted::wizzy_native_cell_place as fn(_, _) -> _;
@@ -354,6 +353,11 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     };
     let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
+    for (pc, op) in body.code.iter().enumerate() {
+        if native[pc] && matches!(*op, Op::Cleanup(_, plan) if resource_cleanup(program, plan)) {
+            resumable[pc + 1] = true;
+        }
+    }
     for &pc in plan.handoffs {
         resumable[pc] = true;
     }

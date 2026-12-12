@@ -1,0 +1,236 @@
+import std.json
+import tool_json
+
+pub enum Question {
+    Open
+    Edit
+    Diagnostics
+    TypeAt
+    ExpectedType
+    Symbols
+    AllowedEffects
+    Definition
+    Hover
+    Format
+}
+
+pub enum Kind {
+    Text
+    Nonnegative
+}
+
+pub enum Rule {
+    Required
+    ExactlyOne(String)
+}
+
+pub struct Param {
+    name: String
+    kind: Kind
+    rule: Rule
+    about: String
+}
+
+pub struct Entry {
+    question: Question
+    name: String
+    summary: String
+    params: List<Param>
+}
+
+fn text(name: String, about: String) -> Param {
+    Param(name, kind: Kind.Text, rule: Rule.Required, about)
+}
+
+fn position() -> List<Param> {
+    [
+        text("file", "path"),
+        Param(
+            name: "line",
+            kind: Kind.Nonnegative,
+            rule: Rule.Required,
+            about: "zero-based line",
+        ),
+        Param(
+            name: "column",
+            kind: Kind.Nonnegative,
+            rule: Rule.Required,
+            about: "zero-based Unicode scalar column",
+        ),
+    ]
+}
+
+pub fn catalogue() -> List<Entry> {
+    [
+        Entry(
+            question: Question.Open,
+            name: "open",
+            summary: "Open an entry file and everything it imports, or a project directory.",
+            params: [
+                Param(
+                    name: "file",
+                    kind: Kind.Text,
+                    rule: Rule.ExactlyOne("target"),
+                    about: "path to an entry .wzi file",
+                ),
+                Param(
+                    name: "root",
+                    kind: Kind.Text,
+                    rule: Rule.ExactlyOne("target"),
+                    about: "path to a project directory instead",
+                ),
+            ],
+        ),
+        Entry(
+            question: Question.Edit,
+            name: "edit",
+            summary: "Replace one file's text and re-check the program.",
+            params: [
+                text("file", "path of the open file"),
+                text("source", "its new full text"),
+            ],
+        ),
+        Entry(
+            question: Question.Diagnostics,
+            name: "diagnostics",
+            summary: "Every diagnostic in the program, with machine-applicable fixes.",
+            params: [],
+        ),
+        Entry(
+            question: Question.TypeAt,
+            name: "typeAt",
+            summary: "The type of the expression at a position.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.ExpectedType,
+            name: "expectedType",
+            summary: "The type a value written at this position has to have, including between tokens.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Symbols,
+            name: "symbols",
+            summary: "Everything nameable at a position, with types.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.AllowedEffects,
+            name: "allowedEffects",
+            summary: "What a function may do here: the enclosing `uses` clause.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Definition,
+            name: "definition",
+            summary: "Where the name at a position was written.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Hover,
+            name: "hover",
+            summary: "What the compiler knows about the thing at a position.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Format,
+            name: "format",
+            summary: "One file in canonical style.",
+            params: [text("file", "path")],
+        ),
+    ]
+}
+
+pub fn lookup(name: String) -> Entry? {
+    for entry in catalogue() {
+        if entry.name == name {
+            return Some(entry)
+        }
+    }
+    None
+}
+
+pub fn validate(entry: Entry, value: json.Value) -> Result<(), String> {
+    let fields = match value {
+        json.Value.Object(fields) => fields
+        _ => return Err("params must be an object")
+    }
+    var groups = Map<String, List<String>>()
+    var supplied = Set<String>()
+    for field in fields {
+        if !entry.params.any(fn(param) { param.name == field.key }) {
+            return Err("unknown parameter `{field.key}` for `{entry.name}`")
+        }
+        if supplied.contains(field.key) {
+            return Err("duplicate parameter `{field.key}` for `{entry.name}`")
+        }
+        supplied.add(field.key)
+    }
+    for param in entry.params {
+        let provided = tool_json.get(value, param.name)
+        match param.rule {
+            Rule.Required if provided.is_none() =>
+                return Err("`{entry.name}` needs `{param.name}`")
+            Rule.ExactlyOne(group) => {
+                var names = groups[group] ?? []
+                names.push(param.name)
+                groups[group] = names
+            }
+            _ => {}
+        }
+        if let Some(provided) = provided {
+            match param.kind {
+                Kind.Text if tool_json.text(value, param.name).is_none() =>
+                    return Err("`{entry.name}` parameter `{param.name}` must be a string")
+                Kind.Nonnegative if tool_json.nonnegative(provided).is_none() =>
+                    return Err(
+                        "`{entry.name}` parameter `{param.name}` must be a non-negative integer",
+                    )
+                _ => {}
+            }
+        }
+    }
+    for (_, names) in groups {
+        if names.filter(fn(name) { supplied.contains(name) }).len() != 1 {
+            return Err("{entry.name} needs exactly one of {names.join(", ")}")
+        }
+    }
+    Ok(())
+}
+
+pub fn descriptions() -> json.Value {
+    json.Value.Array(catalogue().map(description))
+}
+
+fn description(entry: Entry) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("name", json.Value.Text(entry.name)),
+            tool_json.member("summary", json.Value.Text(entry.summary)),
+            tool_json.member(
+                "params",
+                json.Value.Array(entry.params.map(param_description)),
+            ),
+        ],
+    )
+}
+
+fn param_description(param: Param) -> json.Value {
+    let kind = match param.kind {
+        Text => "string"
+        Nonnegative => "non-negative integer"
+    }
+    let group = match param.rule {
+        Required => json.Value.Null
+        ExactlyOne(name) => json.Value.Text(name)
+    }
+    tool_json.object(
+        [
+            tool_json.member("name", json.Value.Text(param.name)),
+            tool_json.member("type", json.Value.Text(kind)),
+            tool_json.member("required", json.Value.Bool(param.rule == Rule.Required)),
+            tool_json.member("exactlyOneGroup", group),
+            tool_json.member("about", json.Value.Text(param.about)),
+        ],
+    )
+}

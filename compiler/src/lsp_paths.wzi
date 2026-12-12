@@ -1,0 +1,113 @@
+import outline
+import tool_paths
+
+pub fn from_uri(uri: String) -> Result<String, String> {
+    let parts = uri.split(":")
+    if parts.len() < 2 || !scheme(parts[0]) {
+        return Err("document URI needs a valid scheme")
+    }
+    if parts[0].to_lower() != "file" {
+        return Ok(uri)
+    }
+    let hierarchy = parts[1..parts.len()].join(":")
+    if hierarchy.contains("?") || hierarchy.contains("#") || hierarchy.contains("\\") {
+        return Err("file URI must contain an absolute path with no query or fragment")
+    }
+    var path = hierarchy
+    if hierarchy.starts_with("//") {
+        let names = hierarchy.slice(2..hierarchy.len()).split("/")
+        if names.len() < 2 {
+            return Err("file URI needs an absolute path")
+        }
+        let authority = try decode(names[0], false)
+        if authority != "" && authority.to_lower() != "localhost" {
+            return Err("file URI authority must be empty or localhost")
+        }
+        path = "/{names[1..names.len()].join("/")}"
+    }
+    if !path.starts_with("/") {
+        return Err("file URI needs an absolute path")
+    }
+    let decoded = try decode(path, true)
+    Ok(tool_paths.lexical(decoded))
+}
+
+fn scheme(name: String) -> Bool {
+    let bytes = name.encode_utf8()
+    if bytes.len() == 0 || !alpha(bytes[0]) {
+        return false
+    }
+    for index in 1..bytes.len() {
+        let byte = bytes[index]
+        if !alpha(byte) && !(48 <= byte <= 57) && byte != 43 && byte != 45 && byte != 46 {
+            return false
+        }
+    }
+    true
+}
+
+fn alpha(byte: Uint8) -> Bool {
+    65 <= byte <= 90 || 97 <= byte <= 122
+}
+
+fn decode(text: String, path: Bool) -> Result<String, String> {
+    let input = text.encode_utf8()
+    var output = Bytes()
+    var at = 0
+    while at < input.len() {
+        var byte = input[at]
+        if byte == 37 {
+            if at + 2 >= input.len() {
+                return Err("incomplete percent escape in file URI")
+            }
+            let high =
+                outline.hex_digit(input[at + 1])
+                    ?? return Err("invalid percent escape in file URI")
+            let low =
+                outline.hex_digit(input[at + 2])
+                    ?? return Err("invalid percent escape in file URI")
+            byte = Uint8(high * 16 + low)
+            if path && byte == 47 {
+                return Err("file URI path contains a percent-encoded separator")
+            }
+            at += 2
+        }
+        if byte == 0 {
+            return Err("file URI path contains a null byte")
+        }
+        output.push(byte)
+        at += 1
+    }
+    match output.decode_utf8() {
+        Ok(text) => Ok(text)
+        Err(_) => Err("file URI contains invalid UTF-8")
+    }
+}
+
+pub fn uri(path: String) -> String uses env {
+    if tool_paths.virtual(path) {
+        return path
+    }
+    let absolute = tool_paths.absolute(path)
+    var output = Bytes()
+    for byte in absolute.encode_utf8() {
+        if alpha(byte) || 48 <= byte <= 57
+            || [
+                Uint8(45),
+                Uint8(46),
+                Uint8(95),
+                Uint8(126),
+                Uint8(47),
+                Uint8(58),
+            ].contains(byte) {
+            output.push(byte)
+        } else {
+            output.extend("%{Int(byte):02X}".encode_utf8())
+        }
+    }
+    let escaped = match output.decode_utf8() {
+        Ok(escaped) => escaped
+        Err(_) => panic("the encoded URI is ASCII")
+    }
+    if escaped.starts_with("/") { "file://{escaped}" } else { "file:///{escaped}" }
+}

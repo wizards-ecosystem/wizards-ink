@@ -6,6 +6,7 @@ pub mod io;
 #[cfg(not(target_family = "wasm"))]
 pub mod native;
 pub mod runtime;
+pub mod scheduler;
 pub mod sha256;
 #[cfg(feature = "serde")]
 pub mod span;

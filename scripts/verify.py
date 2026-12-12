@@ -2,6 +2,7 @@
 
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
 `bootstrap` builds the compiler through three generations in a fresh directory.
+`generations` compares retained compilers with each other and with the VM.
 `land` is the landing check a batch passes before `main` moves. `night` runs unattended on Linux
 at a clean HEAD: it writes `<out>/<revision>/manifest.json`, with the digest of every retained
 file, and `findings.md`, compared with the previous night. `--dry` prints a plan and runs nothing.
@@ -170,6 +171,7 @@ LAND: tuple[check.Step, ...] = (
 SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
 BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
+GENERATIONS = "frontend::bootstrap::retained_generations_compare_single_file_run_corpus"
 
 # The soak sweeps the corpus under engine settings that must not change a program (Csmith,
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,
@@ -177,7 +179,7 @@ BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executab
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 NIGHT: dict[str, tuple[Command, ...]] = {
     "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "5", "--seconds-per-target", "5400"),),
-    "soak": ((*SOAK, "--skip", LINKED_EXECUTABLES, "--skip", BOOTSTRAP),),
+    "soak": ((*SOAK, "--skip", LINKED_EXECUTABLES, "--skip", BOOTSTRAP, "--skip", GENERATIONS),),
     "asan": (ASAN,),
     "miri": MIRI,
     "compiler-memory": ((PY, "scripts/compiler_memory_gate.py"),),
@@ -340,6 +342,25 @@ def bootstrap(args: argparse.Namespace) -> int:
         raise VerifyError(str(error)) from error
     print("bootstrap: pass")
     return 0
+
+
+def generations(args: argparse.Namespace) -> int:
+    out = args.retained.resolve()
+    compare = (
+        "env", f"WIZZY_BOOTSTRAP={out / 'builds'}",
+        *TEST, "--workspace", "--test", "corpus",
+        "--", "--ignored", "--exact", GENERATIONS, "--nocapture",
+    )
+    if args.dry:
+        print(check.shown(compare))
+        return 0
+    try:
+        expected = bootstrap_artifacts.expected(out / "manifest.json")
+        if bootstrap_artifacts.artifacts(out) != expected:
+            raise VerifyError("the retained artifacts differ from the bootstrap manifest")
+    except (OSError, ValueError) as error:
+        raise VerifyError(str(error)) from error
+    return execute("generations", (compare,))
 
 
 def land(args: argparse.Namespace) -> int:
@@ -605,6 +626,9 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--out", type=Path, required=True, help="new directory for the toolchain, inputs, images and executables")
     one.add_argument("--against", type=Path, help="also match the exact artifacts of a prior bootstrap manifest")
     one.set_defaults(run=bootstrap)
+    one = moments.add_parser("generations", parents=[dry], help="compare retained A, B, C and B on the VM")
+    one.add_argument("retained", type=Path, help="output directory from a successful bootstrap")
+    one.set_defaults(run=generations)
     moments.add_parser("land", parents=[dry], help="format, Clippy and the workspace tests").set_defaults(run=land)
     one = moments.add_parser("night", parents=[dry], help="the unattended night on Linux")
     one.add_argument("--out", type=Path, default=DEFAULT_OUT, help="evidence directory root")

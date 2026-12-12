@@ -1,0 +1,103 @@
+import std.json
+import tool_json
+
+pub struct Message {
+    id: json.Value?
+    method: String
+    params: json.Value
+}
+
+pub struct Invalid {
+    id: json.Value?
+    code: Int
+    message: String
+}
+
+pub fn object(value: json.Value) -> Bool {
+    match value {
+        json.Value.Object(_) => true
+        _ => false
+    }
+}
+
+pub fn valid_id(value: json.Value) -> Bool {
+    match value {
+        json.Value.Text(_) => true
+        json.Value.Number(token) => {
+            let negative = token.starts_with("-")
+            let digits = if negative { token.slice(1..token.len()) } else { token }
+            let limit = if negative {
+                "9223372036854775808"
+            } else {
+                "18446744073709551615"
+            }
+            digits.len() > 0 && digits.is_ascii_digit()
+                && (
+                    digits.len() < limit.len()
+                        || (digits.len() == limit.len() && digits <= limit)
+                )
+        }
+        _ => false
+    }
+}
+
+pub fn parse(value: json.Value) -> Result<Message, Invalid> {
+    let written = tool_json.get(value, "id")
+    let id = match written {
+        Some(id) if valid_id(id) => Some(id)
+        _ => None
+    }
+    let method = tool_json.text(value, "method") ?? ""
+    if !object(value) || tool_json.text(value, "jsonrpc") != Some("2.0") || method == ""
+        || (written.is_some() && id.is_none()) {
+        return Err(Invalid(id, code: -32600, message: "invalid JSON-RPC request"))
+    }
+    let params = tool_json.get(value, "params") ?? tool_json.object([])
+    if !object(params) {
+        return Err(Invalid(id, code: -32602, message: "params must be an object"))
+    }
+    Ok(Message(id, method, params))
+}
+
+pub fn result(id: json.Value, result: json.Value) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("jsonrpc", json.Value.Text("2.0")),
+            tool_json.member("id", id),
+            tool_json.member("result", result),
+        ],
+    )
+}
+
+pub fn error(
+    id: json.Value?,
+    code: Int,
+    message: String,
+    data: json.Value?,
+) -> json.Value {
+    var issue = [
+        tool_json.member("code", tool_json.number(code)),
+        tool_json.member("message", json.Value.Text(message)),
+    ]
+    if let Some(data) = data {
+        issue.push(tool_json.member("data", data))
+    }
+    var fields = [
+        tool_json.member("jsonrpc", json.Value.Text("2.0")),
+        tool_json.member("error", tool_json.object(issue)),
+    ]
+    if let Some(id) = id {
+        fields.push(tool_json.member("id", id))
+    }
+    tool_json.object(fields)
+}
+
+pub fn notification(method: String, params: json.Value) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("jsonrpc", json.Value.Text("2.0")),
+            tool_json.member("method", json.Value.Text(method)),
+            tool_json.member("params", params),
+        ],
+    )
+}

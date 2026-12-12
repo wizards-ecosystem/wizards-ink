@@ -1,0 +1,420 @@
+import std.json
+import tool_json
+import diagnostics
+import query_inputs
+import query_inputs.Snapshot
+import token.TokenKind
+import tool_locations
+import tool_locations.Location
+import tree.NodeId
+import tree.NodeKind
+import typed
+import types
+import types.TypeId
+import view
+import world
+import world.World
+
+pub struct Cursor {
+    index: Int
+    offset: Int
+}
+
+struct Fact {
+    body: typed.Body
+    node: NodeId
+    row: Int
+    ty: TypeId
+}
+
+pub fn issues(snapshot: Snapshot) -> List<json.Value> {
+    var found = List<json.Value>()
+    for index in 0..snapshot.count {
+        for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
+            found.push(diagnostics.structured(snapshot.units[index], issue))
+        }
+    }
+    found
+}
+
+fn fact(snapshot: Snapshot, cursor: Cursor) -> Fact? {
+    let found = snapshot.analysis.program
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    var best: Fact? = None
+    var width = syntax.source.len() + 1
+    for body in found.modules[cursor.index].bodies {
+        for row in 0..body.types.len() {
+            let node = NodeId(index: body.first + row)
+            if view.generated(syntax, node) || view.kind(syntax, node) == NodeKind.Block {
+                continue
+            }
+            let start = view.start(syntax, node)
+            let end = view.end(syntax, node)
+            if start <= cursor.offset && cursor.offset < end && end - start < width {
+                if let Some(ty) = body.types[row] {
+                    if found.world.types.kinds[ty.index] != types.Type.Failed {
+                        best = Some(Fact(body, node, row, ty))
+                        width = end - start
+                    }
+                }
+            }
+        }
+    }
+    best
+}
+
+pub fn generics(found: World, body: typed.Body) -> List<String> {
+    match body.owner {
+        typed.Owner.OfFunction(id) => found.fns[id].generics.names
+        _ => []
+    }
+}
+
+fn call_at(snapshot: Snapshot, cursor: Cursor) -> typed.Callee? {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    for body in snapshot.analysis.program.modules[cursor.index].bodies {
+        for row in 0..body.calls.len() {
+            if let Some(call) = body.calls[row] {
+                let node = NodeId(index: body.first + row)
+                if view.generated(syntax, node) {
+                    continue
+                }
+                if let Some(head) = view.children(syntax, node).get(0) {
+                    let name = view.words(syntax, head).last()
+                    if let Some(name) = name {
+                        if name.start <= cursor.offset && cursor.offset < name.end {
+                            return Some(call.callee)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn type_at(snapshot: Snapshot, cursor: Cursor) -> String? {
+    let found = snapshot.analysis.program.world
+    if let Some(call) = call_at(snapshot, cursor) {
+        match call {
+            typed.Callee.CallsFunction(id) =>
+                return Some(function_type(found, found.fns[id]))
+            typed.Callee.CallsBuiltin(id) => {
+                let builtin = found.builtins[id]
+                return Some(
+                    signature_type(found, builtin.generics.names, builtin.signature),
+                )
+            }
+            _ => {}
+        }
+    }
+    let fact = fact(snapshot, cursor) ?? return None
+    Some(found.display(generics(found, fact.body), fact.ty))
+}
+
+pub fn expected(snapshot: Snapshot, cursor: Cursor) -> Result<String?, String> {
+    if let Some(kind) = written_hole(snapshot, cursor) {
+        return Ok(Some(kind))
+    }
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    if let Some(hit) = fact(snapshot, cursor) {
+        if view.start(syntax, hit.node) < cursor.offset {
+            return Ok(type_at(snapshot, cursor))
+        }
+    }
+    let bytes = syntax.source
+    let before = match bytes[0..cursor.offset].decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err("cursor splits a UTF-8 character")
+    }
+    let after = match bytes[cursor.offset..bytes.len()].decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Err("cursor splits a UTF-8 character")
+    }
+    let candidate = try query_inputs.recheck(snapshot, cursor.index, "{before}???{after}")
+    let probe = Cursor(index: cursor.index, offset: cursor.offset + 1)
+    match written_hole(candidate, probe) {
+        Some(kind) => Ok(Some(kind))
+        None => Ok(type_at(snapshot, cursor))
+    }
+}
+
+fn written_hole(snapshot: Snapshot, cursor: Cursor) -> String? {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    for body in snapshot.analysis.program.modules[cursor.index].bodies {
+        for (id, hole) in body.holes {
+            let node = NodeId(index: id)
+            if !view.generated(syntax, node) && view.start(syntax, node) <= cursor.offset
+                && cursor.offset < view.end(syntax, node) {
+                return hole.expected
+            }
+        }
+    }
+    None
+}
+
+fn function_type(found: World, function: world.Function) -> String {
+    signature_type(found, function.generics.names, function.signature)
+}
+
+pub fn signature_type(
+    found: World,
+    names: List<String>,
+    signature: world.Signature,
+) -> String {
+    let params = signature
+        .params
+        .map(fn(param) { found.display(names, param.ty) })
+        .join(", ")
+    if found.types.is_unit(signature.result) {
+        "fn({params})"
+    } else {
+        "fn({params}) -> {found.display(names, signature.result)}"
+    }
+}
+
+pub fn allowed(snapshot: Snapshot, cursor: Cursor) -> List<String>? {
+    let found = snapshot.analysis.program.world
+    let module = found.hosts + cursor.index
+    for function in found.fns {
+        if function.module == module && function.start <= cursor.offset
+            && cursor.offset <= function.end {
+            return Some(effect_names(found, function.signature.effects))
+        }
+    }
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    for block in found.tests {
+        if block.module == module && view.start(syntax, block.node) <= cursor.offset
+            && cursor.offset <= view.end(syntax, block.node) {
+            return Some(
+                found
+                    .effects
+                    .filter(fn(row) { row.declared })
+                    .map(fn(row) { row.path })
+                    .sorted(),
+            )
+        }
+    }
+    None
+}
+
+pub fn effect_names(found: World, ids: List<Int>) -> List<String> {
+    ids.map(fn(id) { found.effects[id].path }).sorted()
+}
+
+pub fn definition(snapshot: Snapshot, cursor: Cursor) -> Location? {
+    if let Some(call) = call_at(snapshot, cursor) {
+        if let Some(target) = call_location(snapshot, call) {
+            return Some(target)
+        }
+    }
+    let fact = fact(snapshot, cursor) ?? return None
+    let found = snapshot.analysis.program.world
+    match fact.body.names[fact.row] {
+        Some(typed.Resolution.LocalSlot(slot)) =>
+            local(snapshot, cursor, fact, slot, false)
+        Some(typed.Resolution.CaptureIndex(slot)) =>
+            local(snapshot, cursor, fact, slot, true)
+        Some(typed.Resolution.FunctionRef(id)) =>
+            call_location(snapshot, typed.Callee.CallsFunction(id))
+        Some(typed.Resolution.ConstructorRef(id)) |
+            Some(typed.Resolution.VariantRef(id, _)) =>
+            call_location(snapshot, typed.Callee.Constructs(id))
+        Some(typed.Resolution.ConstantRef(id)) => {
+            let def = found.consts[id]
+            item_name(snapshot, def.module, def.start, def.name)
+        }
+        _ => match fact.body.matched[fact.row] {
+            Some(typed.Matched.MatchesStruct(id, _)) |
+                Some(typed.Matched.MatchesVariant(id, _, _)) =>
+                call_location(snapshot, typed.Callee.Constructs(id))
+            _ => None
+        }
+    }
+}
+
+fn local(
+    snapshot: Snapshot,
+    cursor: Cursor,
+    fact: Fact,
+    index: Int,
+    captured: Bool,
+) -> Location? {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    let (frame, slot) = binding_frame(syntax, fact, index, captured) ?? return None
+    for row in 0..fact.row {
+        let node = NodeId(index: fact.body.first + row)
+        if fact.body.matched[row] == Some(typed.Matched.BindsSlot(slot))
+            && enclosing_frame(syntax, fact.body, node) == frame {
+            if let Some(word) = view.first_word(syntax, node) {
+                return Some(
+                    Location(
+                        source: snapshot.units[cursor.index],
+                        start: word.start,
+                        end: word.end,
+                    ),
+                )
+            }
+        }
+    }
+    None
+}
+
+fn enclosing_frame(syntax: view.Syntax, body: typed.Body, node: NodeId) -> Int? {
+    for row in (node.index - body.first + 1)..body.closures.len() {
+        if body.closures[row].is_some() {
+            let root = body.first + row
+            if node.index >= root - syntax.tree.size[root] + 1 {
+                return Some(row)
+            }
+        }
+    }
+    None
+}
+
+fn binding_frame(
+    syntax: view.Syntax,
+    fact: Fact,
+    index: Int,
+    captured: Bool,
+) -> (Int?, Int)? {
+    var frame = enclosing_frame(syntax, fact.body, fact.node)
+    if !captured {
+        return Some((frame, index))
+    }
+    var capture = index
+    while let Some(row) = frame {
+        let closure = fact.body.closures[row] ?? return None
+        let origin = closure.captures.get(capture) ?? return None
+        frame = enclosing_frame(syntax, fact.body, NodeId(index: fact.body.first + row))
+        match origin {
+            typed.Capture.CapturesSlot(slot) => return Some((frame, slot))
+            typed.Capture.CapturesCapture(parent) => {
+                capture = parent
+            }
+        }
+    }
+    None
+}
+
+fn call_location(snapshot: Snapshot, callee: typed.Callee) -> Location? {
+    let found = snapshot.analysis.program.world
+    match callee {
+        typed.Callee.CallsFunction(id) => {
+            let def = found.fns[id]
+            located(snapshot, def.module, def.name_start, def.name_end)
+        }
+        typed.Callee.Constructs(id) |
+            typed.Callee.Updates(id) |
+            typed.Callee.CallsVariant(id, _) => {
+            let def = found.defs[id]
+            located(snapshot, def.module, def.name_start, def.name_end)
+        }
+        _ => None
+    }
+}
+
+fn located(snapshot: Snapshot, module: Int, start: Int, end: Int) -> Location? {
+    let index = module - snapshot.analysis.program.world.hosts
+    let source = snapshot.units.get(index) ?? return None
+    Some(Location(source, start, end))
+}
+
+fn item_name(snapshot: Snapshot, module: Int, start: Int, name: String) -> Location? {
+    let index = module - snapshot.analysis.program.world.hosts
+    let unit = snapshot.modules.get(index) ?? return None
+    let syntax = unit.outlined.syntax
+    for node in unit.outlined.outline.items.nodes {
+        if view.start(syntax, node) != start {
+            continue
+        }
+        for word in view.words(syntax, node) {
+            if word.text == name {
+                return located(snapshot, module, word.start, word.end)
+            }
+        }
+    }
+    None
+}
+
+pub fn doc_comment(syntax: view.Syntax, start: Int) -> String {
+    let tokens = syntax.tokens
+    var low = 0
+    var high = tokens.kinds.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if tokens.starts[middle] < start {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    var lines = List<String>()
+    while low > 0 {
+        low -= 1
+        match tokens.kinds[low] {
+            TokenKind.Whitespace | TokenKind.Newline => {}
+            TokenKind.DocComment => {
+                let word = view.bytes_at(syntax, low)
+                if let Ok(line) = word[3..word.len()].decode_utf8() {
+                    lines.push(line.trim_start())
+                }
+            }
+            _ => break
+        }
+    }
+    lines.reversed().join("\n")
+}
+
+pub fn hover(snapshot: Snapshot, cursor: Cursor) -> json.Value {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    let found = snapshot.analysis.program.world
+    if let Some(call) = call_at(snapshot, cursor) {
+        if let typed.Callee.CallsFunction(id) = call {
+            let def = found.fns[id]
+            let index = def.module - found.hosts
+            let comment = if let Some(module) = snapshot.modules.get(index) {
+                doc_comment(module.outlined.syntax, def.start)
+            } else {
+                ""
+            }
+            let location = call_location(snapshot, call)
+            return hover_value(
+                "fn {def.name}",
+                Some(function_type(found, def)),
+                comment,
+                location,
+            )
+        }
+    }
+    let hit = fact(snapshot, cursor) ?? return json.Value.Null
+    let start = view.start(syntax, hit.node)
+    let end = view.end(syntax, hit.node)
+    let what = match hit.body.names[hit.row] {
+        Some(typed.Resolution.LocalSlot(_)) => "binding"
+        Some(typed.Resolution.CaptureIndex(_)) => "capture"
+        _ => "expression"
+    }
+    let location = Location(source: snapshot.units[cursor.index], start, end)
+    hover_value(
+        what,
+        Some(found.display(generics(found, hit.body), hit.ty)),
+        "",
+        Some(location),
+    )
+}
+
+fn hover_value(what: String, kind: String?, docs: String, at: Location?) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("what", json.Value.Text(what)),
+            tool_json.member("ty", kind.map(json.Value.Text) ?? json.Value.Null),
+            tool_json.member("callable", json.Value.Null),
+            tool_json.member("docs", json.Value.Text(docs)),
+            tool_json.member(
+                "span",
+                at.map(tool_locations.structured) ?? json.Value.Null,
+            ),
+        ],
+    )
+}

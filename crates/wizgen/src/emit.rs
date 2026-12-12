@@ -27,7 +27,7 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind,
+    EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP,
     STATUS_FINISHED, STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VM_FALLBACK, ScalarType,
     TRAP_RAISED,
 };
@@ -131,6 +131,10 @@ pub(super) fn emit_op(
         | Op::WritePath(..)
         | Op::TupleWrite(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
+        Op::Cleanup(_, plan) if resource_cleanup(context.program, plan) => {
+            emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
+            Ok(())
+        }
         Op::ConstRef(..) | Op::CallDefault(..) => {
             if regs.direct_entry {
                 let always = builder.ins().iconst(types::I8, 1);
@@ -176,6 +180,13 @@ pub(super) fn emit_op(
             targets.next(builder, pc)
         }
     }
+}
+
+pub(super) fn resource_cleanup(program: &Program, plan: u32) -> bool {
+    program.cleanups[plan as usize]
+        .entries
+        .iter()
+        .any(|drop| drop.holds_resource)
 }
 
 pub(super) fn emit_vm_fallback(

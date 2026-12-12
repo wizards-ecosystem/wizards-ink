@@ -151,6 +151,33 @@ pub struct Panic {
 }
 
 impl Panic {
+    /// Adds a cleanup failure, keeping one deadlock in the chain.
+    pub fn suppress(&mut self, mut failure: Self) {
+        if self.carries_deadlock() {
+            failure.drop_nested_deadlock();
+            if failure.cause.is_deadlock() {
+                self.suppressed.append(&mut failure.suppressed);
+                return;
+            }
+        }
+        self.suppressed.push(failure);
+    }
+
+    fn carries_deadlock(&self) -> bool {
+        self.cause.is_deadlock() || self.suppressed.iter().any(Self::carries_deadlock)
+    }
+
+    fn drop_nested_deadlock(&mut self) {
+        for mut cause in std::mem::take(&mut self.suppressed) {
+            cause.drop_nested_deadlock();
+            if cause.cause.is_deadlock() {
+                self.suppressed.append(&mut cause.suppressed);
+            } else {
+                self.suppressed.push(cause);
+            }
+        }
+    }
+
     pub fn new(
         message: String,
         cause: FailureCause,

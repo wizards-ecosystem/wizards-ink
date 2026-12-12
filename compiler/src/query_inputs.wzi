@@ -1,0 +1,370 @@
+import std.fs
+import diagnostics
+import driver
+import dump
+import language
+import loader
+import loader.Module
+import lower_world.Unlowered
+import manifest
+import names
+import names.NameClass
+import outline.Outline
+import resolve.ModuleKey
+import resolve.Program
+import tool_paths
+import world
+
+pub enum Target {
+    File(String)
+    Project(String)
+    Virtual(String)
+}
+
+pub struct SourceRoot {
+    path: String
+    folder: fs.Dir
+}
+
+pub struct Input {
+    standard: String
+    root: SourceRoot?
+    toolchain: manifest.Toolchain
+}
+
+pub struct Snapshot {
+    modules: List<Module>
+    count: Int
+    units: List<diagnostics.Source>
+    analysis: driver.Analysis
+    language: language.Language
+    program: Program
+}
+
+pub fn opened(
+    caps: Caps,
+    input: Input,
+    target: Target,
+    buffers: Map<String, String>,
+) -> Result<Snapshot, String>
+    uses env, fs.read
+{
+    let sources = match fs.read_only(caps, input.standard) {
+        Ok(sources) => sources
+        Err(error) => return Err("cannot read the standard sources: {error}")
+    }
+    let language = match driver.language_of(sources) {
+        Ok(Ok(language)) => language
+        Ok(Err(why)) => return Err(why)
+        Err(error) => return Err("cannot read the standard sources: {error}")
+    }
+    let loaded = match target {
+        Project(root) => try load_project(caps, input, root, sources, language, buffers)
+        File(path) => try load_file(caps, input, path, sources, language, buffers)
+        Virtual(uri) => {
+            let text = buffers[uri] ?? return Err("document `{uri}` is not open")
+            let key = ModuleKey(package: "", name: "main")
+            let module = Module(
+                key,
+                path: uri,
+                outlined: loader.outlined(text, language.names),
+            )
+            try complete(sources, [module], language.names)
+        }
+    }
+    snapshot(sources, loaded, language)
+}
+
+fn load_project(
+    caps: Caps,
+    input: Input,
+    root: String,
+    standard: fs.Dir,
+    language: language.Language,
+    buffers: Map<String, String>,
+) -> Result<loader.Loaded, String>
+    uses env, fs.read
+{
+    let folder = try directory(caps, input, root)
+    let overlay = relative_buffers(root, buffers)
+    let result = loader.load_project_with_sources(
+        folder,
+        ".",
+        standard,
+        input.toolchain,
+        language.names,
+        overlay,
+    )
+    match result {
+        Ok(loaded) => {
+            var loaded = loaded
+            loaded.modules = loaded
+                .modules
+                .map(
+                    fn(module) {
+                        Module(
+                            ..module,
+                            path: tool_paths.join(root, tool_paths.lexical(module.path)),
+                        )
+                    },
+                )
+            Ok(loaded)
+        }
+        Err(loader.Unloaded.Refused(error)) =>
+            Err(dump.load_error(error.code, error.path, error.message))
+        Err(loader.Unloaded.NotYet(what)) => Err("not-yet {what}")
+    }
+}
+
+fn relative_buffers(root: String, buffers: Map<String, String>) -> Map<String, String>
+    uses env
+{
+    let absolute_root = tool_paths.absolute(root)
+    let prefix = if absolute_root == "/" { "/" } else { "{absolute_root}/" }
+    var overlay = Map<String, String>()
+    for (path, text) in buffers {
+        let absolute = tool_paths.absolute(path)
+        if !tool_paths.virtual(path) && absolute.starts_with(prefix) {
+            let local = absolute.slice(prefix.len()..absolute.len())
+            overlay["./{local}"] = text
+        }
+    }
+    overlay
+}
+
+fn load_file(
+    caps: Caps,
+    input: Input,
+    path: String,
+    standard: fs.Dir,
+    language: language.Language,
+    buffers: Map<String, String>,
+) -> Result<loader.Loaded, String>
+    uses env, fs.read
+{
+    let (parent, name) = tool_paths.split(path)
+    let stem =
+        tool_paths.source_name(name) ?? return Err("`{path}` is not a .wzi source file")
+    let text = try read(caps, input, buffers, path)
+    let key = ModuleKey(package: "", name: stem)
+    var modules = [Module(key, path, outlined: loader.outlined(text, language.names))]
+    var visited = [stem].to_set()
+    let local = try directory(caps, input, parent)
+    let (_, folder_name) = tool_paths.split(parent)
+    let search = if folder_name == "tests" {
+        let (root, _) = tool_paths.split(parent)
+        [parent, tool_paths.join(root, "src")]
+    } else {
+        [parent]
+    }
+    var cursor = 0
+    while cursor < modules.len() {
+        let module = modules[cursor]
+        cursor += 1
+        for import_item in module.outlined.outline.imports {
+            let wanted = import_item.path[0].text
+            let local_import =
+                import_item.path.len() == 1
+                    || (
+                        import_item.path.len() == 2
+                            && names.is_canonical(
+                                import_item.path[1].text,
+                                NameClass.UpperCamel,
+                            )
+                    )
+            if !local_import || wanted == "std" || visited.contains(wanted) {
+                continue
+            }
+            let file = "{wanted}.wzi"
+            var matched: String? = None
+            for place in search {
+                let candidate = tool_paths.join(place, file)
+                let exists = if place == parent {
+                    local_source(local, file)
+                } else {
+                    match directory(caps, input, place) {
+                        Ok(folder) => local_source(folder, file)
+                        Err(_) => false
+                    }
+                }
+                if exists || buffers.contains_key(tool_paths.absolute(candidate)) {
+                    if let Some(previous) = matched {
+                        return Err(
+                            "two files are both module `{wanted}`: {previous} and {candidate}",
+                        )
+                    }
+                    matched = Some(candidate)
+                }
+            }
+            visited.add(wanted)
+            if let Some(wanted_path) = matched {
+                let text = try read(caps, input, buffers, wanted_path)
+                let key = ModuleKey(package: "", name: wanted)
+                modules.push(
+                    Module(
+                        key,
+                        path: wanted_path,
+                        outlined: loader.outlined(text, language.names),
+                    ),
+                )
+            }
+        }
+    }
+    let (up, _) = tool_paths.split(parent)
+    let root = if folder_name == "src" || folder_name == "tests" { up } else { parent }
+    let workspace = try directory(caps, input, root)
+    let ordinary = modules.len()
+    let loaded = loader.load_entry(
+        workspace,
+        standard,
+        input.toolchain,
+        language.names,
+        modules,
+        relative_buffers(root, buffers),
+    )
+    match loaded {
+        Ok(loaded) => {
+            var published = loaded
+            for index in ordinary..published.modules.len() {
+                let module = published.modules[index]
+                let path = tool_paths.join(root, tool_paths.lexical(module.path))
+                published.modules[index] = Module(..module, path)
+            }
+            Ok(published)
+        }
+        Err(loader.Unloaded.Refused(error)) =>
+            Err(dump.load_error(error.code, error.path, error.message))
+        Err(loader.Unloaded.NotYet(what)) => Err("not-yet {what}")
+    }
+}
+
+fn local_source(folder: fs.Dir, name: String) -> Bool uses fs.read {
+    match fs.stat(folder, name) {
+        Ok(found) => found.kind != fs.Kind.Dir
+        Err(_) => false
+    }
+}
+
+fn read(
+    caps: Caps,
+    input: Input,
+    buffers: Map<String, String>,
+    path: String,
+) -> Result<String, String>
+    uses env, fs.read
+{
+    match buffers[tool_paths.absolute(path)] {
+        Some(text) => Ok(text)
+        None => {
+            let (parent, name) = tool_paths.split(path)
+            let folder = try directory(caps, input, parent)
+            match loader.read_source(folder, name) {
+                Ok(text) => Ok(text)
+                Err(error) => Err(error.message)
+            }
+        }
+    }
+}
+
+pub fn path_of(input: Input, path: String) -> String {
+    match input.root {
+        Some(root) if !path.starts_with("/") =>
+            tool_paths.lexical(tool_paths.join(root.path, path))
+        _ => tool_paths.lexical(path)
+    }
+}
+
+fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, String>
+    uses env, fs.read
+{
+    let found = if let Some(root) = input.root {
+        let absolute = tool_paths.absolute(path)
+        if absolute == root.path {
+            return Ok(root.folder)
+        }
+        let prefix = if root.path == "/" { "/" } else { "{root.path}/" }
+        if !absolute.starts_with(prefix) {
+            return Err("`{path}` is outside the source root `{root.path}`")
+        }
+        fs.read_only(root.folder, absolute.slice(prefix.len()..absolute.len()))
+    } else {
+        fs.read_only(caps, path)
+    }
+    match found {
+        Ok(folder) => Ok(folder)
+        Err(error) => Err("cannot read `{path}`: {error}")
+    }
+}
+
+fn complete(
+    standard: fs.Dir,
+    modules: List<Module>,
+    names: world.Names,
+) -> Result<loader.Loaded, String>
+    uses fs.read
+{
+    let known = match loader.written(standard) {
+        Ok(known) => known
+        Err(error) => return Err("cannot read the standard sources: {error}")
+    }
+    var program = Program(
+        outlines: Map<ModuleKey, Outline>(),
+        packages: None,
+        written: known,
+        names,
+    )
+    for module in modules {
+        program.outlines[module.key] = module.outlined.outline
+    }
+    match loader.add_standard(standard, &program) {
+        Ok(standard) => Ok(loader.Loaded(modules, standard, program))
+        Err(error) => Err("cannot read the standard sources: {error}")
+    }
+}
+
+fn snapshot(
+    sources: fs.Dir,
+    loaded: loader.Loaded,
+    language: language.Language,
+) -> Result<Snapshot, String>
+    uses fs.read
+{
+    var modules = loaded.modules
+    let count = modules.len()
+    var program = loaded.program
+    let prelude = match loader.add_prelude(sources, &program) {
+        Ok(prelude) => prelude
+        Err(error) => return Err("cannot read the standard prelude: {error}")
+    }
+    modules.push(prelude)
+    modules.extend(loaded.standard)
+    checked(modules, count, program, language)
+}
+
+fn checked(
+    modules: List<Module>,
+    count: Int,
+    program: Program,
+    language: language.Language,
+) -> Result<Snapshot, String> {
+    let declaration = driver.declared_units(modules, program, language)
+    let analysis = match driver.analyze_partial(declaration, count, language, 0) {
+        Ok(analysis) => analysis
+        Err(Unlowered.Broken(why)) => return Err(why)
+        Err(Unlowered.NotYet(what)) => return Err("not-yet {what}")
+    }
+    let units = modules.map(
+        fn(module) { diagnostics.source(module.path, module.outlined.syntax.source) },
+    )
+    Ok(Snapshot(modules, count, units, analysis, language, program))
+}
+
+pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot, String> {
+    let previous = snapshot.modules[index]
+    let outlined = loader.outlined(text, snapshot.language.names)
+    var modules = snapshot.modules
+    modules[index] = Module(..previous, outlined)
+    var program = snapshot.program
+    program.outlines[previous.key] = outlined.outline
+    checked(modules, snapshot.count, program, snapshot.language)
+}

@@ -1,0 +1,69 @@
+import std.io
+import std.json
+
+pub let message_limit = 67108864
+
+pub let header_limit = 8192
+
+pub let header_block_limit = 65536
+
+pub struct Line {
+    bytes: Bytes
+    ending: Ending
+}
+
+pub enum Ending {
+    Eof
+    Lf
+    Crlf
+}
+
+pub enum Read {
+    End
+    LineRead(Line)
+    TooLong
+}
+
+pub fn line(limit: Int, drain: Bool) -> Read uses io {
+    var bytes = Bytes()
+    var overflow = false
+    loop {
+        let input = io.read_bytes(1)
+        if let Some(input) = input {
+            if input[0] == 0x0a {
+                let crlf = !overflow && bytes.len() > 0 && bytes[bytes.len() - 1] == 0x0d
+                if crlf {
+                    bytes = bytes[0..bytes.len() - 1]
+                }
+                if overflow || bytes.len() > limit {
+                    return TooLong
+                }
+                let ending = if crlf { Ending.Crlf } else { Ending.Lf }
+                return LineRead(Line(bytes, ending))
+            }
+            if !overflow {
+                bytes.extend(input)
+                if bytes.len() > limit && (bytes.len() > limit + 1 || input[0] != 0x0d) {
+                    if !drain {
+                        return TooLong
+                    }
+                    overflow = true
+                    bytes = Bytes()
+                }
+            }
+        } else {
+            if overflow || bytes.len() > limit {
+                return TooLong
+            }
+            if bytes.len() == 0 {
+                return End
+            }
+            return LineRead(Line(bytes, ending: Ending.Eof))
+        }
+    }
+}
+
+pub fn write_line(payload: json.Value) uses io {
+    io.write("{json.write(payload)}\n")
+    io.flush()
+}

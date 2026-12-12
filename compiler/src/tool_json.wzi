@@ -1,0 +1,74 @@
+import std.json
+
+pub fn member(key: String, value: json.Value) -> json.Member {
+    json.Member(key, value)
+}
+
+pub fn object(members: List<json.Member>) -> json.Value {
+    json.Value.Object(members)
+}
+
+pub fn number(value: Int) -> json.Value {
+    json.Value.Number("{value}")
+}
+
+pub fn strings(values: List<String>) -> json.Value {
+    json.Value.Array(values.map(fn(value) { json.Value.Text(value) }))
+}
+
+pub fn get(value: json.Value, name: String) -> json.Value? {
+    let fields = match value {
+        json.Value.Object(fields) => fields
+        _ => return None
+    }
+    for field in fields {
+        if field.key == name {
+            return Some(field.value)
+        }
+    }
+    None
+}
+
+pub fn text(value: json.Value, name: String) -> String? {
+    match get(value, name) {
+        Some(json.Value.Text(found)) => Some(found)
+        _ => None
+    }
+}
+
+pub fn nonnegative(value: json.Value) -> Int? {
+    match value {
+        json.Value.Number(token) => decimal(token)
+        _ => None
+    }
+}
+
+pub fn decimal(text: String) -> Int? {
+    if text == "" {
+        return None
+    }
+    var value = 0
+    for byte in text.encode_utf8() {
+        let digit = Int(byte) - 48
+        if !(0 <= digit <= 9) || value > (9223372036854775807 - digit) / 10 {
+            return None
+        }
+        value = value * 10 + digit
+    }
+    Some(value)
+}
+
+pub fn integer(value: json.Value, name: String) -> Int? {
+    nonnegative(get(value, name) ?? json.Value.Null)
+}
+
+pub fn texts(values: List<json.Value>) -> List<String>? {
+    var found = List<String>()
+    for value in values {
+        match value {
+            json.Value.Text(text) => found.push(text)
+            _ => return None
+        }
+    }
+    Some(found)
+}

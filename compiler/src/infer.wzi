@@ -16,9 +16,16 @@ pub struct Infer {
     ranks: List<Int>
     bound: List<TypeId?>
     rows: List<Row?>
-    nested: List<(Int, Row)>
+    nested: List<NestedRow>
     flows: List<(NodeId, Row)>
     trail: List<Change>
+}
+
+pub struct NestedRow {
+    node: NodeId
+    copied: Row
+    own: Row
+    widens: Bool
 }
 
 /// One logged change to a class that existed before it: a root joined under another, a root's
@@ -98,12 +105,15 @@ pub fn row(infer: Infer, written: Row) -> Row {
     found
 }
 
-fn unify_rows(infer: inout Infer, left: Row, right: Row) {
+fn unify_rows(infer: inout Infer, left: Row, right: Row) -> Bool {
     match (row(infer, left), row(infer, right)) {
-        (Open(one), Open(other)) if one == other => {}
-        (Open(one), other) => bind_row(&infer, one, other)
-        (other, Open(one)) => bind_row(&infer, one, other)
-        _ => {}
+        (Forwarded, _) | (_, Forwarded) => true
+        (Open(one), Open(other)) if one == other => true
+        (Open(one), other) | (other, Open(one)) => {
+            bind_row(&infer, one, other)
+            true
+        }
+        (one, other) => one == other
     }
 }
 
@@ -120,27 +130,41 @@ pub fn flowing(
     node: NodeId,
     ty: TypeId,
 ) -> TypeId {
-    let found = copy_rows(&infer, &types, ty, true)
+    let found = copy_rows(&infer, &types, node, ty, top: true, widens: true)
     if let Callable(_, _, row) = types.kind(found) {
         infer.flows.push((node, row))
     }
     found
 }
 
-fn copy_rows(infer: inout Infer, types: inout Types, ty: TypeId, top: Bool) -> TypeId {
+fn copy_rows(
+    infer: inout Infer,
+    types: inout Types,
+    node: NodeId,
+    ty: TypeId,
+    top: Bool,
+    widens: Bool,
+) -> TypeId {
     let found = shallow(infer, &types, ty)
     match types.kind(found) {
         Callable(parts, result, own) => {
             var params = List<TypeId>()
             for part in types.items(parts) {
-                params.push(copy_rows(&infer, &types, part, false))
+                params.push(
+                    copy_rows(&infer, &types, node, part, top: false, widens: !widens),
+                )
             }
-            let returned = copy_rows(&infer, &types, result, false)
+            let returned = copy_rows(
+                &infer,
+                &types,
+                node,
+                result,
+                top: false,
+                widens: widens,
+            )
             let copied = fresh_row(&infer)
             if !top {
-                if let Open(index) = copied {
-                    infer.nested.push((index, own))
-                }
+                infer.nested.push(NestedRow(node, copied, own, widens))
             }
             types.function(params, returned, copied)
         }
@@ -151,8 +175,8 @@ fn copy_rows(infer: inout Infer, types: inout Types, ty: TypeId, top: Bool) -> T
 /// Settles the rows copied into function types' parts that nothing decided: each is the row it
 /// copied.
 pub fn settle_rows(infer: inout Infer) {
-    for (index, own) in infer.nested {
-        unify_rows(&infer, Open(index), own)
+    for nested in infer.nested {
+        let _ = unify_rows(&infer, nested.copied, nested.own)
     }
 }
 
@@ -384,7 +408,9 @@ pub fn unify(
                 Callable(one_parts, one_result, one_row),
                 Callable(other_parts, other_result, other_row),
             ) if one_parts.count == other_parts.count => {
-                unify_rows(&infer, one_row, other_row)
+                if !unify_rows(&infer, one_row, other_row) {
+                    return false
+                }
                 pending.push((one_result, other_result))
                 push_pairs(types, one_parts, other_parts, &pending)
             }

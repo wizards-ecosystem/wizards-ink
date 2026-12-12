@@ -63,35 +63,15 @@ fn the_compiler_reproduces_its_image_and_executable() {
             fs::write(target, bytes).unwrap();
         }
     }
+    let compilers = Generations {
+        executables: [&a, &b.executable, &c.executable],
+        directory: &right,
+        program: &b.program,
+        record: &b.record,
+        host: &host,
+    };
     let probe = |input: &Path, args: &[&str], code| {
-        let mut driver = frontend_driver(args, &host, &fs::read(input).unwrap());
-        let outcome =
-            vm::run_compiled_main(&b.program, &b.record.launch, &mut driver, b.record.profile);
-        assert_eq!(outcome.code, code, "{args:?}: {}", driver.stderr);
-        assert!(outcome.failure.is_none() && outcome.entry_error.is_none());
-        for compiler in [&a, &b.executable, &c.executable] {
-            let output = Command::new(compiler)
-                .current_dir(&right)
-                .env_clear()
-                .args(args)
-                .stdin(fs::File::open(input).unwrap())
-                .output()
-                .expect("run the compiler on the probe");
-            assert_eq!(
-                output.status.code(),
-                Some(i32::from(code)),
-                "{} {args:?}: {}",
-                compiler.display(),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            compare("compiler stdout and VM", &driver.stdout, &output.stdout);
-            compare(
-                "compiler stderr and VM",
-                driver.stderr.as_bytes(),
-                &output.stderr,
-            );
-        }
-        driver.stdout
+        compilers.compare(&fs::read(input).unwrap(), args, code)
     };
     let hello = repo().join("examples/v0.1/hello.wzi");
     probe(&hello, &[], 0);
@@ -324,4 +304,212 @@ fn compare(what: &str, first: &[u8], second: &[u8]) {
             second.len()
         );
     }
+}
+
+struct Generations<'run> {
+    executables: [&'run Path; 3],
+    directory: &'run Path,
+    program: &'run Program,
+    record: &'run LaunchRecord,
+    host: &'run Host,
+}
+
+impl Generations<'_> {
+    fn compare(&self, source: &[u8], args: &[&str], code: u8) -> Vec<u8> {
+        use std::io::Write;
+        use std::process::Stdio;
+
+        let mut driver = frontend_driver(args, self.host, source);
+        let result = vm::run_compiled_main(
+            self.program,
+            &self.record.launch,
+            &mut driver,
+            self.record.profile,
+        );
+        assert_eq!(result.code, code, "{args:?}: {}", driver.stderr);
+        assert!(result.failure.is_none() && result.entry_error.is_none());
+        for compiler in self.executables {
+            let mut child = Command::new(compiler)
+                .current_dir(self.directory)
+                .env_clear()
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("run the compiler");
+            let mut input = child.stdin.take().expect("compiler stdin");
+            let output = std::thread::scope(|scope| {
+                let writer = scope.spawn(move || input.write_all(source));
+                let output = child.wait_with_output().expect("the compiler exits");
+                writer.join().unwrap().expect("write the source");
+                output
+            });
+            let name = compiler.display();
+            assert_eq!(
+                output.status.code(),
+                Some(i32::from(code)),
+                "{name} {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            compare(
+                &format!("{name} {args:?} stdout and VM"),
+                &driver.stdout,
+                &output.stdout,
+            );
+            compare(
+                &format!("{name} {args:?} stderr and VM"),
+                driver.stderr.as_bytes(),
+                &output.stderr,
+            );
+        }
+        if code == 0 {
+            assert!(driver.stderr.is_empty(), "{args:?}: {}", driver.stderr);
+        }
+        driver.stdout
+    }
+}
+
+#[test]
+#[ignore = "requires retained bootstrap artifacts; compares every single-file run case"]
+fn retained_generations_compare_single_file_run_corpus() {
+    let builds = directory("WIZZY_BOOTSTRAP")
+        .canonicalize()
+        .expect("the retained builds directory");
+    let first = builds.join("first");
+    let second = builds.join("second");
+    let target = Target::host().expect("a native target");
+    let suffix = target.executable_suffix();
+    let compilers = [
+        first.join(format!("A{suffix}")),
+        first.join(format!("B{suffix}")),
+        second.join(format!("C{suffix}")),
+    ];
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(builds.parent().unwrap().join("manifest.json"))
+            .expect("the bootstrap manifest beside builds"),
+    )
+    .expect("a bootstrap manifest");
+    assert_eq!(manifest["kind"], "wizzy-bootstrap-v1");
+    let b_image = first.join("B.wzm");
+    for (name, path) in [
+        ("first/A", &compilers[0]),
+        ("second/A", &second.join(format!("A{suffix}"))),
+        ("B", &compilers[1]),
+        ("C", &compilers[2]),
+        ("B.wzm", &b_image),
+        ("C.wzm", &second.join("C.wzm")),
+    ] {
+        let bytes = fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let expected = manifest["artifacts"][name]["sha256"]
+            .as_str()
+            .unwrap_or_else(|| panic!("the manifest lacks {name}"));
+        assert_eq!(sha256_hex(&bytes), expected, "{}", path.display());
+    }
+    let source = repo().join("compiler");
+    let sources = wzi_files(&source, true);
+    for dir in [&first, &second] {
+        let compiler = dir.join("compiler");
+        let retained = wzi_files(&compiler, true);
+        assert_eq!(sources.len(), retained.len(), "compiler source count");
+        for path in &sources {
+            let relative = path.strip_prefix(&source).unwrap();
+            assert_eq!(
+                fs::read(path).unwrap(),
+                fs::read(compiler.join(relative)).unwrap(),
+                "{}",
+                relative.display()
+            );
+        }
+        assert_eq!(
+            fs::read(source.join("wzi.toml")).unwrap(),
+            fs::read(compiler.join("wzi.toml")).unwrap()
+        );
+        for (name, bytes) in &standard_files().files {
+            assert_eq!(
+                *bytes,
+                fs::read(dir.join("std").join(name.strip_prefix("/std/").unwrap())).unwrap(),
+                "{name}"
+            );
+        }
+    }
+    let (modules, entry) = project::load_project(&first.join("compiler")).expect("load B's source");
+    let checked = project::check_modules(&modules, entry).expect("check B's source");
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let b = vm::decode_for(&fs::read(b_image).unwrap(), &checked, &units)
+        .expect("B's image verifies against its source");
+    let launch = Launch::authorize(&checked, &modules, &Allowance::default())
+        .expect("authorize B from source");
+    let standard = standard_files();
+    let record = LaunchRecord {
+        launch,
+        profile: ExecutionProfile::default(),
+    };
+    let generations = Generations {
+        executables: compilers.each_ref().map(PathBuf::as_path),
+        program: &b,
+        host: &standard,
+        record: &record,
+        directory: &first,
+    };
+    let chosen: Vec<_> = cases()
+        .into_iter()
+        .filter(|case| case.project.is_none() && runs(case) && selected(&case.label))
+        .collect();
+    require_selection(chosen.len());
+    assert!(!chosen.is_empty(), "no single-file run cases");
+    for case in &chosen {
+        eprintln!("comparing {}", case.label);
+        let probe = |args: &[&str]| generations.compare(case.source.as_bytes(), args, 0);
+        let formatted = probe(&["fmt"]);
+        assert_eq!(
+            formatted,
+            wizc::fmt::format(&case.source)
+                .expect("stage 0 formats")
+                .as_bytes(),
+            "{}: stage 0 format",
+            case.label
+        );
+        let diagnostics = probe(&["check", "std", "--format", "json"]);
+        let actual: Value = if diagnostics.is_empty() {
+            serde_json::json!([])
+        } else {
+            serde_json::from_slice(&diagnostics).expect("JSON diagnostics")
+        };
+        let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
+        let modules = project::with_prelude(vec![module]).expect("load standard sources");
+        let checked = project::check_modules(&modules, 0).expect("check source");
+        let expected = wizc::api::diagnostics_of(&modules, &checked).expect("stage 0 diagnostics");
+        let mut expected = serde_json::to_value(expected).unwrap();
+        for diagnostic in expected.as_array_mut().unwrap() {
+            if diagnostic["file"] == "stdin.wzi" {
+                diagnostic["file"] = Value::String("<stdin>".to_string());
+            }
+        }
+        assert_eq!(actual, expected, "{}: stage 0 diagnostics", case.label);
+        let bytes = probe(&["image", "std", &case.file]);
+        let built = built_of(case, None).expect("stage 0 builds the run case");
+        let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
+        let program = vm::decode_for(&bytes, &built.checked, &units)
+            .expect("the image verifies against the source");
+        if built.checked.main_entry().is_some() {
+            let (run, mut failures) = compare_image(case, &built, &program);
+            failures.extend(super::compare(case, &run, false));
+            assert!(
+                failures.is_empty(),
+                "{}: {}",
+                case.label,
+                failures.join("\n")
+            );
+        }
+    }
+    eprintln!(
+        "compared {} single-file run cases{}; projects and non-run inputs are not covered",
+        chosen.len(),
+        if std::env::var_os("WIZZY_CASES").is_some() {
+            " (filtered)"
+        } else {
+            ""
+        }
+    );
 }

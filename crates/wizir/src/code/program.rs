@@ -333,6 +333,18 @@ impl Program {
         &self.bodies[id.0 as usize]
     }
 
+    /// A suspended call has handed its arguments to a callee. Evaluating a default
+    /// or a constant still leaves the surrounding call's pending arguments here.
+    pub fn suspended_plan(&self, caller: BodyId, pc: u32) -> u32 {
+        let body = self.body(caller);
+        let plan = body.unwind[pc as usize];
+        match body.code[pc as usize] {
+            Op::Call(..) | Op::Cleanup(..) => super::resume_plan(&self.cleanups, plan),
+            Op::CallDefault(..) | Op::ConstRef(..) => plan,
+            _ => unreachable!("a suspended frame is making a call or running cleanup"),
+        }
+    }
+
     pub fn intern_string(&mut self, text: &str) -> u32 {
         if let Some(index) = self.strings.iter().position(|string| string == text) {
             return index as u32;

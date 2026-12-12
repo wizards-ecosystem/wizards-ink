@@ -9,8 +9,15 @@ fn close(t: Token) {
     }
 }
 
+struct Tagged {
+    token: Token
+    tag: Int
+}
+
 fn main() {
     var t = Token(id: 1)
     t = Token(id: 2) //~ ERROR resource-overwritten
-    close(t)
+    let base = Tagged(token: t, tag: 0)
+    let current = Tagged(..base, tag: 1)
+    let _ = Tagged(..current, token: Token(id: 3)) //~ ERROR resource-overwritten
 }

@@ -1,0 +1,399 @@
+import std.json
+import diagnostics
+import driver
+import format_check
+import query_catalogue
+import query_catalogue.Question
+import query_facts
+import query_facts.Cursor
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import query_inputs.Target
+import query_symbols
+import tool_json
+import tool_locations
+import tool_locations.Position
+import tool_locations.Units
+import tool_paths
+
+pub struct Program {
+    target: Target
+    snapshot: Snapshot
+}
+
+pub struct Service {
+    input: Input
+    programs: List<Program>
+    buffers: Map<String, String>
+}
+
+pub fn new(input: Input) -> Service {
+    Service(input, programs: [], buffers: Map<String, String>())
+}
+
+pub fn call(
+    caps: Caps,
+    service: inout Service,
+    name: String,
+    params: json.Value,
+) -> Result<json.Value, String>
+    uses env, fs.read
+{
+    let entry = query_catalogue.lookup(name) ?? return Err("unknown query `{name}`")
+    try query_catalogue.validate(entry, params)
+    match entry.question {
+        Question.Open => {
+            let target = if let Some(file) = tool_json.text(params, "file") {
+                Target.File(query_inputs.path_of(service.input, file))
+            } else {
+                let root =
+                    tool_json.text(params, "root") ?? return Err("missing query root")
+                Target.Project(query_inputs.path_of(service.input, root))
+            }
+            let program = try open(caps, &service, target)
+            let files = program.modules[0..program.count].map(fn(module) { module.path })
+            Ok(tool_json.object([tool_json.member("files", tool_json.strings(files))]))
+        }
+        Question.Edit => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let text =
+                tool_json.text(params, "source") ?? return Err("missing query source")
+            let _ = try file_of(service, file)
+            try change(caps, &service, file, Some(text), false)
+            Ok(tool_json.object([tool_json.member("ok", json.Value.Bool(true))]))
+        }
+        Question.Diagnostics => {
+            if service.programs.len() == 0 {
+                return Err("no program is open: call `open` first")
+            }
+            var found = List<json.Value>()
+            for program in service.programs {
+                found.extend(query_facts.issues(program.snapshot))
+            }
+            Ok(json.Value.Array(found))
+        }
+        Question.Format => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let (snapshot, at) = try file_of(service, file)
+            let text = snapshot.modules[at].outlined.text
+            match driver.canonical(text, format_check.read(text)) {
+                Ok((text, _)) =>
+                    Ok(
+                        tool_json.object(
+                            [tool_json.member("text", json.Value.Text(text))],
+                        ),
+                    )
+                Err(issues) => {
+                    let shown = diagnostics
+                        .ordered(issues)
+                        .map(
+                            fn(issue) {
+                                let diagnostic = diagnostics.structured(
+                                    snapshot.units[at],
+                                    issue,
+                                )
+                                match diagnostic {
+                                    json.Value.Object(fields) =>
+                                        tool_json.object(
+                                            fields.filter(
+                                                fn(field) {
+                                                    field.key != "file"
+                                                        && field.key != "start"
+                                                        && field.key != "end"
+                                                },
+                                            ),
+                                        )
+                                    _ => diagnostic
+                                }
+                            },
+                        )
+                    Ok(
+                        tool_json.object(
+                            [tool_json.member("diagnostics", json.Value.Array(shown))],
+                        ),
+                    )
+                }
+            }
+        }
+        Question.TypeAt |
+            Question.ExpectedType |
+            Question.Symbols |
+            Question.AllowedEffects |
+            Question.Definition |
+            Question.Hover => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let line =
+                tool_json.integer(params, "line") ?? return Err("missing query line")
+            let column =
+                tool_json.integer(params, "column") ?? return Err("missing query column")
+            answer(service, entry.question, file, Position(line, column), Units.Scalar)
+        }
+    }
+}
+
+pub fn answer(
+    service: Service,
+    question: Question,
+    file: String,
+    at: Position,
+    units: Units,
+) -> Result<json.Value, String>
+    uses env
+{
+    let (snapshot, index) = try file_of(service, file)
+    let offset =
+        tool_locations.offset(snapshot.units[index], at, units)
+            ?? return Err("{file}:{at.line}:{at.column} is not in the file")
+    let cursor = Cursor(index, offset)
+    match question {
+        Question.TypeAt =>
+            Ok(
+                tool_json.object(
+                    [
+                        tool_json.member(
+                            "type",
+                            query_facts.type_at(snapshot, cursor).map(json.Value.Text)
+                                ?? json.Value.Null,
+                        ),
+                    ],
+                ),
+            )
+        Question.ExpectedType => {
+            let expected = try query_facts.expected(snapshot, cursor)
+            Ok(
+                tool_json.object(
+                    [
+                        tool_json.member(
+                            "expected_type",
+                            expected.map(json.Value.Text) ?? json.Value.Null,
+                        ),
+                    ],
+                ),
+            )
+        }
+        Question.Symbols =>
+            Ok(
+                query_symbols.json_symbols(
+                    snapshot.analysis.program.world,
+                    query_symbols.at(snapshot, cursor),
+                ),
+            )
+        Question.AllowedEffects =>
+            Ok(
+                tool_json.object(
+                    [
+                        tool_json.member(
+                            "allowed_effects",
+                            query_facts.allowed(snapshot, cursor).map(tool_json.strings)
+                                ?? json.Value.Null,
+                        ),
+                    ],
+                ),
+            )
+        Question.Definition =>
+            Ok(
+                query_facts.definition(snapshot, cursor).map(tool_locations.structured)
+                    ?? json.Value.Null,
+            )
+        Question.Hover => Ok(query_facts.hover(snapshot, cursor))
+        _ => Err("query does not accept a position")
+    }
+}
+
+pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String>
+    uses env
+{
+    if service.programs.len() == 0 {
+        return Err("no program is open: call `open` first")
+    }
+    let file = query_inputs.path_of(service.input, file)
+    for program in service.programs {
+        if let Some(index) = module_index(program.snapshot, file) {
+            return Ok((program.snapshot, index))
+        }
+    }
+    Err("`{file}` is not open")
+}
+
+fn module_index(snapshot: Snapshot, file: String) -> Int? uses env {
+    for index in 0..snapshot.count {
+        if tool_paths.same(snapshot.modules[index].path, file) {
+            return Some(index)
+        }
+    }
+    None
+}
+
+fn same(first: Target, second: Target) -> Bool uses env {
+    match (first, second) {
+        (Target.File(a), Target.File(b)) |
+            (Target.Project(a), Target.Project(b)) |
+            (Target.Virtual(a), Target.Virtual(b)) => tool_paths.same(a, b)
+        _ => false
+    }
+}
+
+pub fn open(
+    caps: Caps,
+    service: inout Service,
+    target: Target,
+) -> Result<Snapshot, String>
+    uses env, fs.read
+{
+    for program in service.programs {
+        if same(program.target, target) {
+            return Ok(program.snapshot)
+        }
+        if let Target.File(file) = target {
+            if module_index(program.snapshot, file).is_some() {
+                return Ok(program.snapshot)
+            }
+        }
+    }
+    let snapshot = try query_inputs.opened(caps, service.input, target, service.buffers)
+    var programs = match target {
+        Target.Project(_) => {
+            var kept = List<Program>()
+            for program in service.programs {
+                if let Target.File(file) = program.target {
+                    if module_index(snapshot, file).is_some() {
+                        continue
+                    }
+                }
+                kept.push(program)
+            }
+            kept
+        }
+        _ => service.programs
+    }
+    programs.push(Program(target, snapshot))
+    try admit(programs, service.buffers)
+    service.programs = programs
+    Ok(snapshot)
+}
+
+pub fn change(
+    caps: Caps,
+    service: inout Service,
+    file: String,
+    source: String?,
+    add: Bool,
+) -> Result<(), String>
+    uses env, fs.read
+{
+    let file = query_inputs.path_of(service.input, file)
+    let key = tool_paths.absolute(file)
+    var next = service
+    if let Some(source) = source {
+        next.buffers[key] = source
+    } else {
+        let _ = next.buffers.remove(key)
+    }
+    var programs = List<Program>()
+    var covered = false
+    for program in next.programs {
+        let touches =
+            module_index(program.snapshot, file).is_some()
+                || includes_directory(program.target, file)
+        if !touches {
+            programs.push(program)
+            continue
+        }
+        if source.is_none() && anchoring(program.target, file) {
+            continue
+        }
+        let snapshot = try query_inputs.opened(
+            caps,
+            next.input,
+            program.target,
+            next.buffers,
+        )
+        covered = covered || module_index(snapshot, file).is_some()
+        programs.push(Program(target: program.target, snapshot))
+    }
+    next.programs = programs
+    if add && !covered && source.is_some() {
+        let target = if tool_paths.virtual(file) {
+            Target.Virtual(file)
+        } else {
+            Target.File(file)
+        }
+        let _ = try open(caps, &next, target)
+    }
+    try admit(next.programs, next.buffers)
+    service = next
+    Ok(())
+}
+
+fn anchoring(target: Target, file: String) -> Bool uses env {
+    match target {
+        Target.File(kept) | Target.Virtual(kept) => tool_paths.same(kept, file)
+        Target.Project(_) => false
+    }
+}
+
+fn includes_directory(target: Target, file: String) -> Bool uses env {
+    if tool_paths.virtual(file) {
+        return false
+    }
+    let (parent, _) = tool_paths.split(file)
+    match target {
+        Target.Project(root) =>
+            tool_paths.same(parent, tool_paths.join(root, "src"))
+                || tool_paths.same(parent, tool_paths.join(root, "tests"))
+        Target.File(entry) => {
+            let (directory, _) = tool_paths.split(entry)
+            if tool_paths.same(parent, directory) {
+                return true
+            }
+            let (root, name) = tool_paths.split(directory)
+            name == "tests" && tool_paths.same(parent, tool_paths.join(root, "src"))
+        }
+        Target.Virtual(_) => false
+    }
+}
+
+fn admit(programs: List<Program>, buffers: Map<String, String>) -> Result<(), String> {
+    if programs.len() > 128 {
+        return Err("resident service state exceeds the 128 program targets limit")
+    }
+    if buffers.len() > 4096 {
+        return Err("resident service state exceeds the 4096 buffers limit")
+    }
+    let limits = [
+        (
+            "program modules",
+            programs.map(fn(program) { program.snapshot.modules.len() }).sum(),
+            4096,
+        ),
+        (
+            "program text bytes",
+            programs.map(fn(program) { source_bytes(program.snapshot) }).sum(),
+            268435456,
+        ),
+        ("buffer text bytes", buffer_bytes(buffers), 268435456),
+    ]
+    for (kind, count, ceiling) in limits {
+        if count > ceiling {
+            return Err("resident service state exceeds the {ceiling} {kind} limit")
+        }
+    }
+    Ok(())
+}
+
+fn source_bytes(snapshot: Snapshot) -> Int {
+    var bytes = 0
+    for module in snapshot.modules {
+        bytes += module.path.byte_count() + module.outlined.text.byte_count()
+    }
+    bytes
+}
+
+fn buffer_bytes(buffers: Map<String, String>) -> Int {
+    var bytes = 0
+    for (path, text) in buffers {
+        bytes += path.byte_count() + text.byte_count()
+    }
+    bytes
+}

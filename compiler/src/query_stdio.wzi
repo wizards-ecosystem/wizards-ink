@@ -1,0 +1,84 @@
+import std.json
+import query_catalogue
+import query_inputs.Input
+import query_service
+import tool_json
+import tool_wire
+
+pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
+    var service = query_service.new(input)
+    tool_wire.write_line(
+        tool_json.object(
+            [
+                tool_json.member("service", json.Value.Text("wzi")),
+                tool_json.member("version", json.Value.Text(release)),
+                tool_json.member("queries", query_catalogue.descriptions()),
+            ],
+        ),
+    )
+    loop {
+        let line = match tool_wire.line(tool_wire.message_limit, true) {
+            tool_wire.Read.End => return
+            tool_wire.Read.LineRead(found) => found
+            tool_wire.Read.TooLong => {
+                error(
+                    json.Value.Null,
+                    "bad request: message exceeds the {tool_wire.message_limit}-byte limit",
+                )
+                continue
+            }
+        }
+        let text = match line.bytes.decode_utf8() {
+            Ok(text) => text
+            Err(_) => {
+                error(json.Value.Null, "bad request: message is not UTF-8")
+                continue
+            }
+        }
+        if text.trim() == "" {
+            continue
+        }
+        let request: json.Value = match json.parse(text) {
+            Ok(value) => value
+            Err(why) => {
+                error(json.Value.Null, "bad request: {json.message(why)}")
+                continue
+            }
+        }
+        let id = tool_json.get(request, "id") ?? json.Value.Null
+        let method = tool_json.text(request, "method") ?? ""
+        if method == "shutdown" {
+            success(id, tool_json.object([tool_json.member("ok", json.Value.Bool(true))]))
+            return
+        }
+        let params = tool_json.get(request, "params") ?? tool_json.object([])
+        match query_service.call(caps, &service, method, params) {
+            Ok(answer) => success(id, answer)
+            Err(why) => error(id, why)
+        }
+    }
+}
+
+fn success(id: json.Value, answer: json.Value) uses io {
+    tool_wire.write_line(
+        tool_json.object(
+            [
+                tool_json.member("id", id),
+                tool_json.member("ok", json.Value.Bool(true)),
+                tool_json.member("result", answer),
+            ],
+        ),
+    )
+}
+
+fn error(id: json.Value, why: String) uses io {
+    tool_wire.write_line(
+        tool_json.object(
+            [
+                tool_json.member("id", id),
+                tool_json.member("ok", json.Value.Bool(false)),
+                tool_json.member("error", json.Value.Text(why)),
+            ],
+        ),
+    )
+}

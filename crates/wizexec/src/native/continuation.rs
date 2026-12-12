@@ -22,10 +22,10 @@ use super::{
     SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
     SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
     SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
-    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_FINISHED,
-    STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN, STATUS_SYNTHETIC,
-    STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
-    TRAP_RAISED, count_transition, direct_stack_floor, stack,
+    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP,
+    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
+    STATUS_SYNTHETIC, STATUS_UNREACHABLE, STATUS_VALUE_CALL, STATUS_VM_FALLBACK, STATUS_YIELDED,
+    ScalarType, TRAP_RAISED, count_transition, direct_stack_floor, stack,
 };
 
 enum ReturnedWriteback {
@@ -129,6 +129,13 @@ impl CompiledProgram {
                         },
                         remaining,
                     ));
+                }
+                STATUS_CLEANUP => {
+                    let Op::Cleanup(dst, plan) = host.program().body(active).code[exit.pc as usize]
+                    else {
+                        return Err(format!("body {} exited at an invalid cleanup", active.0));
+                    };
+                    return Ok((NativeChunk::Cleanup { dst, plan }, remaining));
                 }
                 STATUS_HANDOFF => continue,
                 STATUS_YIELDED if state.evaluating_constant() => continue,

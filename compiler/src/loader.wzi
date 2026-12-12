@@ -148,15 +148,62 @@ pub fn load_project(
 ) -> Result<Loaded, Unloaded>
     uses fs.read
 {
-    let graph = try package_graph(workspace, root, toolchain, names)
+    load_project_with_sources(
+        workspace,
+        root,
+        standard,
+        toolchain,
+        names,
+        Map<String, String>(),
+    )
+}
+
+pub fn load_project_with_sources(
+    workspace: fs.Dir,
+    root: String,
+    standard: fs.Dir,
+    toolchain: Toolchain,
+    names: world.Names,
+    sources: Map<String, String>,
+) -> Result<Loaded, Unloaded>
+    uses fs.read
+{
+    let graph = try package_graph(workspace, root, toolchain, names, sources)
     var modules = List<Module>()
     for directory in ["src", "tests"] {
-        try load_directory(workspace, "{root}/{directory}", &modules, names)
+        try load_directory(workspace, "{root}/{directory}", &modules, names, sources)
     }
     if modules.len() == 0 {
         let why = "no .wzi files under {root}/src or {root}/tests"
         return Err(Unloaded.Refused(manifest.refusal("no-sources", root, None, why)))
     }
+    finish_program(modules, graph, standard, toolchain, names)
+}
+
+pub fn load_entry(
+    workspace: fs.Dir,
+    standard: fs.Dir,
+    toolchain: Toolchain,
+    names: world.Names,
+    modules: List<Module>,
+    sources: Map<String, String>,
+) -> Result<Loaded, Unloaded>
+    uses fs.read
+{
+    let graph = try package_graph(workspace, ".", toolchain, names, sources)
+    finish_program(modules, graph, standard, toolchain, names)
+}
+
+fn finish_program(
+    ordinary: List<Module>,
+    graph: Graph?,
+    standard: fs.Dir,
+    toolchain: Toolchain,
+    names: world.Names,
+) -> Result<Loaded, Unloaded>
+    uses fs.read
+{
+    var modules = ordinary
     var packages: Map<String, Map<String, String>>? = None
     if let Some(found) = graph {
         var scopes = ["": found.imports]
@@ -203,15 +250,12 @@ fn load_directory(
     directory: String,
     modules: inout List<Module>,
     names: world.Names,
+    sources: Map<String, String>,
 ) -> Result<(), LoadError>
     uses fs.read
 {
-    let files = match fs.list_dir(workspace, directory) {
-        Ok(listed) => listed.filter(is_source).sorted()
-        Err(fs.Error.NotFound(_)) => return Ok(())
-        Err(error) => return Err(unreadable_source(directory, manifest.reason(error)))
-    }
-    for name in files {
+    let files = try source_names(workspace, directory, sources)
+    for name in files.sorted() {
         let path = "{directory}/{name}"
         let key = ModuleKey(package: "", name: stem(name))
         for known in modules {
@@ -222,15 +266,44 @@ fn load_directory(
                 return Err(manifest.refusal("duplicate-module", path, None, why))
             }
         }
-        let text = try read(workspace, path)
+        let text = match sources[path] {
+            Some(text) => text
+            None => try read_source(workspace, path)
+        }
         modules.push(Module(key, path, outlined: outlined(text, names)))
     }
     Ok(())
 }
 
+fn source_names(
+    workspace: fs.Dir,
+    directory: String,
+    sources: Map<String, String>,
+) -> Result<List<String>, LoadError>
+    uses fs.read
+{
+    var files = match fs.list_dir(workspace, directory) {
+        Ok(listed) => listed.filter(is_source)
+        Err(fs.Error.NotFound(_)) => []
+        Err(error) => return Err(unreadable_source(directory, manifest.reason(error)))
+    }
+    let prefix = "{directory}/"
+    for (path, _) in sources {
+        if path.starts_with(prefix) {
+            let name = path.slice(prefix.len()..path.len())
+            if !name.contains("/") && is_source(name) && !files.contains(name) {
+                files.push(name)
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// A root source's text; a link is read through, as stage 0 reads one, and a pipe or device it
 /// leads to is refused before it is opened.
-fn read(workspace: fs.Dir, path: String) -> Result<String, LoadError> uses fs.read {
+pub fn read_source(workspace: fs.Dir, path: String) -> Result<String, LoadError>
+    uses fs.read
+{
     if let Ok(found) = fs.stat(workspace, path) {
         if found.kind == fs.Kind.Other {
             let why = "{path} is not a regular source file"
@@ -304,6 +377,7 @@ fn package_graph(
     root: String,
     toolchain: Toolchain,
     names: world.Names,
+    sources: Map<String, String>,
 ) -> Result<Graph?, Unloaded>
     uses fs.read
 {
@@ -321,7 +395,7 @@ fn package_graph(
         Some(found) => try locked(workspace, root, package, found, toolchain, names)
         None => []
     }
-    try check_shadows(package.name, package, try root_stems(workspace, root))
+    try check_shadows(package.name, package, try root_stems(workspace, root, sources))
     for member in members {
         let stems = member.sources.map(fn(name) { stem(name) }).to_set()
         try check_shadows(member.name, member.file, stems)
@@ -587,17 +661,17 @@ fn enforce_evidence(package: PackageFile, member: Member) -> Result<(), LoadErro
 }
 
 /// The module stems of the root's `src/` and `tests/`, as their listings name them.
-fn root_stems(workspace: fs.Dir, root: String) -> Result<Set<String>, LoadError>
+fn root_stems(
+    workspace: fs.Dir,
+    root: String,
+    sources: Map<String, String>,
+) -> Result<Set<String>, LoadError>
     uses fs.read
 {
     var stems = Set<String>()
     for directory in ["src", "tests"] {
-        if let Ok(names) = fs.list_dir(workspace, "{root}/{directory}") {
-            for name in names {
-                if name.ends_with(".wzi") {
-                    stems.add(stem(name))
-                }
-            }
+        for name in try source_names(workspace, "{root}/{directory}", sources) {
+            stems.add(stem(name))
         }
     }
     Ok(stems)

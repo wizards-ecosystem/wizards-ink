@@ -6,7 +6,11 @@
 
 import bodies
 import declare.Unit
+import effect_rows
+import effect_rows.Forest
 import holds
+import generated
+import outline
 import linear
 import report
 import report.Diagnostic
@@ -51,6 +55,7 @@ pub struct Analysis {
 /// The analysis and each unit's effect diagnostics, by unit.
 pub struct Checked {
     analysis: Analysis
+    held: holds.Holds
     diagnostics: List<List<Diagnostic>>
 }
 
@@ -61,17 +66,16 @@ pub fn check(
     units: List<Unit>,
     modules: List<bodies.Checked>,
     cleanup: List<Map<Int, List<linear.Frame>>>,
-    held: holds.Holds,
     reporting: Bool,
 ) -> Checked {
-    var p = program(found, units, modules, cleanup, held)
-    let edges = calls_of(p)
-    var functions = solve(&p, edges)
+    var p = program(found, units, modules, cleanup)
+    let graph = calls_of(p)
+    var functions = solve(&p, graph)
     var tests = List<Summary>()
     for at in 0..found.tests.len() {
         tests.push(summarize_test(p, functions, at))
     }
-    propagate(edges, &functions, &tests, p)
+    propagate(graph, &functions, &tests)
     let main = match found.main {
         Some(entered) => functions[entered.function].ground
         None => []
@@ -79,13 +83,13 @@ pub fn check(
     let analysis = Analysis(functions, tests, main)
     var diagnostics = units.map(fn(_) { List<Diagnostic>() })
     if reporting {
-        let forest = forest_of(found)
+        let forest = effect_rows.forest(found)
         clauses(p, forest, analysis, &diagnostics)
         ceilings(p, forest, analysis, &diagnostics)
         stored_values(p, forest, analysis, &diagnostics)
         polymorphic_values(p, analysis, &diagnostics)
     }
-    Checked(analysis, diagnostics)
+    Checked(analysis, held: p.held, diagnostics)
 }
 
 /// The first construct the analysis cannot account for in a definition `module` declares: a
@@ -116,7 +120,7 @@ pub fn lines(
     analysis: Analysis,
     module: Int,
 ) -> List<String> {
-    let forest = forest_of(found)
+    let forest = effect_rows.forest(found)
     let s = units[module - found.hosts].syntax
     var spanned = List<(Int, Int, String)>()
     for at in 0..found.fns.len() {
@@ -153,7 +157,7 @@ pub fn lines(
 }
 
 fn shown_clause(found: World, forest: Forest, ground: List<Int>) -> String {
-    if ground.len() == 0 { "-" } else { clause(found, forest, ground) }
+    if ground.len() == 0 { "-" } else { effect_rows.clause(found, forest, ground) }
 }
 
 /// The world, each unit, every typed body, the body of each function and test by index into
@@ -166,7 +170,6 @@ struct Program {
     tests: List<Int?>
     untyped: Map<Int, String>
     cleanup: List<Map<Int, List<linear.Frame>>>
-    resources: Map<Int, List<Int>>
     held: holds.Holds
 }
 
@@ -175,7 +178,6 @@ fn program(
     units: List<Unit>,
     modules: List<bodies.Checked>,
     cleanup: List<Map<Int, List<linear.Frame>>>,
-    held: holds.Holds,
 ) -> Program {
     var p = Program(
         found,
@@ -185,8 +187,7 @@ fn program(
         tests: found.tests.map(fn(_) { None }),
         untyped: Map<Int, String>(),
         cleanup,
-        held,
-        resources: Map<Int, List<Int>>(),
+        held: holds.solve(found),
     )
     for index in 0..modules.len() {
         if let Some(what) = modules[index].not_yet {
@@ -202,17 +203,6 @@ fn program(
                     p.tests[owned] = Some(at)
                 }
                 OfConstant(_) => {}
-            }
-            for frame in cleanup[index][body.root.index] ?? [] {
-                for ty in frame.types {
-                    remember(found, &p.resources, TypeId(index: ty))
-                }
-            }
-            for row in body.calls {
-                let call = row ?? continue
-                for ty in cleanup_arguments(found, call) {
-                    remember(found, &p.resources, ty)
-                }
             }
             p.bodies.push(body)
         }
@@ -734,6 +724,12 @@ fn summarize_function(p: Program, summaries: List<Summary>, function: Int) -> Su
     let forwarded = forwarded_params(p.found, declared.signature)
     let read = walk(Reading(p, site: site_of(p, at, block, forwarded), summaries))
     var found = read.frames[-1] ?? nothing()
+    let unit = p.units[declared.module - p.found.hosts]
+    if let Some(built) = outline.generated_at(unit.outline, declared.item) {
+        if let Some(generated.Wrapper.NativeFunction(_, _, _)) = built.wrapper {
+            found.ground = union(found.ground, set_of(declared.signature.effects))
+        }
+    }
     if declared.public {
         if let Some(marker) = world.effect_named(p.found, "ambient", -1) {
             if declared.signature.effects.contains(marker) {
@@ -756,14 +752,40 @@ fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
     read.frames[-1] ?? nothing()
 }
 
-/// The functions each function's body names or calls, and those whose defaults a call of it
-/// leaves out name: what its summary reads.
-fn calls_of(p: Program) -> List<List<Int>> {
+/// Function components in dependency order, their reverse edges, and the tests that
+/// consume summaries without participating in recursion.
+struct Calls {
+    groups: List<List<Int>>
+    callers: List<List<Int>>
+    tests: List<List<Int>>
+}
+
+fn calls_of(p: Program) -> Calls {
+    var closers = Map<Int, List<Int>>()
+    let edges = dependencies_of(p, p.functions, &closers)
+    var callers = edges.map(fn(_) { List<Int>() })
+    for function in 0..edges.len() {
+        for callee in edges[function] {
+            callers[callee].push(function)
+        }
+    }
+    Calls(
+        groups: components(edges),
+        callers,
+        tests: dependencies_of(p, p.tests, &closers),
+    )
+}
+
+fn dependencies_of(
+    p: Program,
+    bodies: List<Int?>,
+    closers: inout Map<Int, List<Int>>,
+) -> List<List<Int>> {
     var edges = List<List<Int>>()
-    for function in 0..p.found.fns.len() {
+    for body in bodies {
         edges.push(
-            match p.functions[function] {
-                Some(at) => reached_by(p, p.bodies[at])
+            match body {
+                Some(at) => reached_by(p, p.bodies[at], &closers)
                 None => []
             },
         )
@@ -771,11 +793,11 @@ fn calls_of(p: Program) -> List<List<Int>> {
     edges
 }
 
-fn reached_by(p: Program, body: Body) -> List<Int> {
+fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> List<Int> {
     var reached = Set<Int>()
     for frame in plans(p, body) {
         for ty in frame.types {
-            dependencies(p, &reached, TypeId(index: ty))
+            dependencies(p.found, &closers, &reached, TypeId(index: ty))
         }
     }
     for row in 0..body.types.len() {
@@ -784,7 +806,7 @@ fn reached_by(p: Program, body: Body) -> List<Int> {
         }
         let call = body.calls[row] ?? continue
         for ty in cleanup_arguments(p.found, call) {
-            dependencies(p, &reached, ty)
+            dependencies(p.found, &closers, &reached, ty)
         }
         if let CallsFunction(callee) = call.callee {
             reached.add(callee)
@@ -814,7 +836,7 @@ fn default_function(p: Program, callee: Int, param: Int) -> Int? {
 
 /// Every function's summary: the call graph's strongly connected components callees first, each
 /// a worklist that walks a member again only when a member it reads changed.
-fn solve(p: inout Program, edges: List<List<Int>>) -> List<Summary> {
+fn solve(p: inout Program, graph: Calls) -> List<Summary> {
     for def in 0..p.found.defs.len() {
         let info = p.found.defs[def]
         if let Some(ClosedByBuiltin(id)) = info.close {
@@ -830,15 +852,9 @@ fn solve(p: inout Program, edges: List<List<Int>>) -> List<Summary> {
             }
         }
     }
-    let count = edges.len()
+    let count = graph.callers.len()
     var summaries = p.found.fns.map(fn(_) { nothing() })
-    var callers = edges.map(fn(_) { List<Int>() })
-    for function in 0..count {
-        for callee in edges[function] {
-            callers[callee].push(function)
-        }
-    }
-    let groups = components(edges)
+    let groups = graph.groups
     var owner = List<Int>()
     var queued = List<Bool>()
     for _ in 0..count {
@@ -870,7 +886,7 @@ fn solve(p: inout Program, edges: List<List<Int>>) -> List<Summary> {
             }
             summaries[member] = next
             if grew {
-                for caller in callers[member] {
+                for caller in graph.callers[member] {
                     if owner[caller] == group && !queued[caller] {
                         queued[caller] = true
                         pending.push(caller)
@@ -978,12 +994,28 @@ fn cleanup_arguments(found: World, call: typed.Call) -> List<TypeId> {
     args
 }
 
-fn dependencies(p: Program, reached: inout Set<Int>, ty: TypeId) {
-    for def in p.resources[ty.index] ?? [] {
-        if let Some(ClosedBy(id)) = p.found.defs[def].close {
+/// Conservative scheduling edges exist only while building the graph. The solved
+/// cleanup shape determines the actual authority each frame needs.
+fn dependencies(
+    found: World,
+    closers: inout Map<Int, List<Int>>,
+    reached: inout Set<Int>,
+    ty: TypeId,
+) {
+    if let Some(ids) = closers[ty.index] {
+        for id in ids {
+            reached.add(id)
+        }
+        return
+    }
+    var ids = List<Int>()
+    for def in holds.closers(found, None, ty) {
+        if let Some(ClosedBy(id)) = found.defs[def].close {
+            ids.push(id)
             reached.add(id)
         }
     }
+    closers[ty.index] = ids
 }
 
 fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
@@ -1010,28 +1042,9 @@ fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
     }
 }
 
-/// Conservative scheduling edges. Only the solved cleanup shape contributes authority.
-fn remember(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) {
-    if memo[ty.index].is_some() {
-        return
-    }
-    memo[ty.index] = holds.closers(found, None, ty)
-}
-
 /// Each summary left unknown makes every caller's unknown, through calls and the cleanups a
 /// body may run.
-fn propagate(
-    edges: List<List<Int>>,
-    functions: inout List<Summary>,
-    tests: inout List<Summary>,
-    p: Program,
-) {
-    var callers = edges.map(fn(_) { List<Int>() })
-    for function in 0..edges.len() {
-        for callee in edges[function] {
-            callers[callee].push(function)
-        }
-    }
+fn propagate(graph: Calls, functions: inout List<Summary>, tests: inout List<Summary>) {
     var pending = List<Int>()
     for function in 0..functions.len() {
         if functions[function].pending.is_some() {
@@ -1040,7 +1053,7 @@ fn propagate(
     }
     while let Some(callee) = pending.pop() {
         let why = functions[callee].pending
-        for caller in callers[callee] {
+        for caller in graph.callers[callee] {
             if functions[caller].pending.is_none() {
                 functions[caller].pending = why
                 pending.push(caller)
@@ -1051,102 +1064,13 @@ fn propagate(
         if tests[index].pending.is_some() {
             continue
         }
-        let at = p.tests[index] ?? continue
-        for callee in reached_by(p, p.bodies[at]) {
+        for callee in graph.tests[index] {
             if functions[callee].pending.is_some() {
                 tests[index].pending = functions[callee].pending
                 break
             }
         }
     }
-}
-
-/// The effect forest: each effect's parent namespace, -1 for a root, and its children.
-struct Forest {
-    parents: List<Int>
-    children: List<List<Int>>
-}
-
-fn forest_of(found: World) -> Forest {
-    var parents = List<Int>()
-    var children = found.effects.map(fn(_) { List<Int>() })
-    for id in 0..found.effects.len() {
-        let known = found.effects[id]
-        let segments = known.path.split(".")
-        var above = List<String>()
-        for at in 0..segments.len() - 1 {
-            above.push(segments[at])
-        }
-        var parent = -1
-        if above.len() > 0 {
-            parent = world.effect_named(found, above.join("."), known.owner) ?? -1
-        }
-        parents.push(parent)
-        if parent >= 0 {
-            children[parent].push(id)
-        }
-    }
-    Forest(parents, children)
-}
-
-/// A set as a clause names it: a namespace stands for its children once every one is present, and
-/// an effect under one present is left out.
-fn canonical(found: World, forest: Forest, set: List<Int>) -> List<Int> {
-    var covered = found.effects.map(fn(_) { false })
-    for id in set {
-        covered[id] = true
-    }
-    var id = found.effects.len() - 1
-    while id >= 0 {
-        let below = forest.children[id]
-        if !found.effects[id].declared && below.len() > 0
-            && below.all(fn(child) { covered[child] }) {
-            covered[id] = true
-        }
-        id -= 1
-    }
-    var kept = List<Int>()
-    for at in 0..found.effects.len() {
-        let parent = forest.parents[at]
-        if parent >= 0 && covered[parent] {
-            covered[at] = true
-        } else if covered[at] {
-            kept.push(at)
-        }
-    }
-    kept
-}
-
-/// A set's canonical members by path, sorted, as a clause lists them.
-fn render(found: World, forest: Forest, set: List<Int>) -> String {
-    canonical(found, forest, set)
-        .map(fn(id) { found.effects[id].path })
-        .sorted()
-        .join(", ")
-}
-
-/// The clause a set is written as: none for the empty set.
-fn clause(found: World, forest: Forest, set: List<Int>) -> String {
-    if set.len() == 0 { "" } else { "uses {render(found, forest, set)}" }
-}
-
-/// Whether `outer` is `inner` or a namespace above it.
-fn covers(forest: Forest, outer: Int, inner: Int) -> Bool {
-    var at = inner
-    while at >= 0 {
-        if at == outer {
-            return true
-        }
-        at = forest.parents[at]
-    }
-    false
-}
-
-/// The effects of `ground` no effect of `ceiling` covers.
-fn outside(forest: Forest, ceiling: List<Int>, ground: List<Int>) -> List<Int> {
-    ground.filter(
-        fn(reached) { !ceiling.any(fn(held) { covers(forest, held, reached) }) },
-    )
 }
 
 /// Where a function's clause is written and where a machine fix writes one: from the end of its
@@ -1163,6 +1087,9 @@ fn written(p: Program, function: Int) -> Written? {
     let body = p.bodies[p.functions[function] ?? return None]
     let s = p.units[declared.module - p.found.hosts].syntax
     let item = body.root
+    if view.generated(s, item) {
+        return None
+    }
     let result = view
         .children(s, item)
         .filter(fn(part) { view.is_type(view.kind(s, part)) })
@@ -1258,8 +1185,8 @@ fn public_clause(
     at: Written,
 ) -> Diagnostic? {
     let ceiling = declared.signature.effects
-    if ceiling != canonical(found, forest, ceiling) {
-        let wanted = clause(found, forest, ceiling)
+    if ceiling != effect_rows.canonical(found, forest, ceiling) {
+        let wanted = effect_rows.clause(found, forest, ceiling)
         let message =
             "`{declared.name}` spells its public authority ceiling the long way: write `{wanted}`"
         let help = "write the one canonical ceiling, `{wanted}`"
@@ -1269,13 +1196,13 @@ fn public_clause(
                 .with_fix(fix(at, help, wanted, true)),
         )
     }
-    let missing = outside(forest, ceiling, ground)
+    let missing = effect_rows.outside(forest, ceiling, ground)
     if missing.len() == 0 {
         return None
     }
-    let wanted = clause(found, forest, union(ceiling, ground))
+    let wanted = effect_rows.clause(found, forest, union(ceiling, ground))
     let message =
-        "`{declared.name}` uses {render(found, forest, missing)} outside its declared public authority ceiling"
+        "`{declared.name}` uses {effect_rows.render(found, forest, missing)} outside its declared public authority ceiling"
     let help = "widen the ceiling without discarding its reserved headroom: `{wanted}`"
     Some(
         report
@@ -1292,22 +1219,22 @@ fn private_clause(
     carried: List<Int>,
     at: Written,
 ) -> Diagnostic? {
-    let actual = canonical(found, forest, ground)
+    let actual = effect_rows.canonical(found, forest, ground)
     if actual == declared.signature.effects {
         return None
     }
-    let claimed = canonical(found, forest, declared.signature.effects)
+    let claimed = effect_rows.canonical(found, forest, declared.signature.effects)
     let missing = actual.filter(fn(id) { !claimed.contains(id) })
     let dead = claimed.filter(fn(id) { !actual.contains(id) })
     let named =
         fn(ids: List<Int>) { ids.map(fn(id) { found.effects[id].path }).join(", ") }
     let name = declared.name
-    let wanted = clause(found, forest, actual)
+    let wanted = effect_rows.clause(found, forest, actual)
     let pronoun = if dead.len() == 1 { "it" } else { "them" }
     let (code, message) = if missing.len() == 0 && dead.len() == 0 {
         (
             "uncanonical-effects",
-            "`{name}` spells its effects the long way: every effect under `{render(found, forest, actual)}` applies",
+            "`{name}` spells its effects the long way: every effect under `{effect_rows.render(found, forest, actual)}` applies",
         )
     } else if missing.len() == 0 && dead.all(fn(id) { !carried.contains(id) }) {
         (
@@ -1367,12 +1294,12 @@ fn ceilings(
             }
             let requirement = contract_info.requirements[index]
             let ceiling = requirement.signature.effects
-            let missing = outside(forest, ceiling, found.ground)
+            let missing = effect_rows.outside(forest, ceiling, found.ground)
             if missing.len() == 0 {
                 continue
             }
             let declared = p.found.fns[implementation]
-            let names = render(p.found, forest, missing)
+            let names = effect_rows.render(p.found, forest, missing)
             let message = if ceiling.len() == 0 {
                 "`{declared.name}` uses {names}, and `{contract_info.name}.{requirement.name}` has no `uses` clause, so it admits none: every implementation stays under its requirement's ceiling"
             } else {
@@ -1457,14 +1384,14 @@ fn beyond_row(
         let required = if ceiling.len() == 0 {
             "an authority-free function"
         } else {
-            "a function that uses at most {render(found, forest, ceiling)}"
+            "a function that uses at most {effect_rows.render(found, forest, ceiling)}"
         }
         let message =
             "this function value's authority is not known, because it comes from {source}, so it cannot flow where {required} is required"
         return Some(report.error("unknown-authority", start, end, message))
     }
     if summary.forwarded.len() > 0 || summary.cleanup.len() > 0 {
-        let used = render(found, forest, summary.ground)
+        let used = effect_rows.render(found, forest, summary.ground)
         let message = if used == "" {
             "this function value forwards a parameter's effects, so it cannot be stored or returned: a bare `fn` parameter is capture-polymorphic, so write the authority it may have into the parameter's type, as `fn() uses io`"
         } else {
@@ -1477,15 +1404,15 @@ fn beyond_row(
             union(summary.ground, set_of(found.fns[index].signature.effects))
         _ => summary.ground
     }
-    let beyond = outside(forest, ceiling, ground)
+    let beyond = effect_rows.outside(forest, ceiling, ground)
     if beyond.len() == 0 {
         return None
     }
-    let extra = render(found, forest, beyond)
+    let extra = effect_rows.render(found, forest, beyond)
     let message = if ceiling.len() == 0 {
         "this function value uses {extra}, but the function type it flows into is authority-free: write `uses {extra}` into that type"
     } else {
-        let kept = render(found, forest, ceiling)
+        let kept = effect_rows.render(found, forest, ceiling)
         "this function value uses {extra}, but the function type it flows into allows only {kept}: widen that type's row to include {extra}"
     }
     Some(report.error("escaping-effectful-fn", start, end, message))

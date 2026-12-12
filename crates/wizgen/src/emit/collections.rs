@@ -5,7 +5,7 @@ use crate::SlotTag;
 use crate::calls::emit_tag_in;
 use crate::dataflow::unique_reaching_assignment;
 use crate::guards::ListGuard;
-use crate::registers::{NativeRegisters, native_regs};
+use crate::registers::NativeRegisters;
 use crate::sign::SignFacts;
 use crate::state::{VIEW_CAPACITY, VIEW_DATA, VIEW_DIRTY, VIEW_LEN};
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, STATUS_GUARD_FAILED,
     ScalarType,
 };
-use wizir::code::{Op, Reg};
+use wizir::code::Reg;
 
 use super::blocks::{direct_scalar_kind_at, emit_block_release, emit_release_held};
 use super::{
@@ -546,17 +546,6 @@ pub(super) fn emit_cleanup(
         ..
     } = context;
     let entries = &program.cleanups[plan as usize].entries;
-    if entries.iter().any(|drop| drop.holds_resource) {
-        emit_state_helper_call(
-            builder,
-            context,
-            pc,
-            &native_regs(Op::Cleanup(dst, plan), program),
-            context.helpers.cleanup,
-            &[pc as i64],
-        );
-        return;
-    }
     for drop in entries {
         let tag = regs.tag(builder, drop.slot);
         let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);

@@ -1,0 +1,253 @@
+import std.json
+import diagnostics
+import outline.ItemKind
+import query_facts
+import query_inputs.Snapshot
+import resolve
+import tool_json
+import token.TokenKind
+import tree.NodeKind
+import view
+
+struct Entry {
+    kind: String
+    name: String
+    signature: String
+    docs: String
+    inferred: List<String>
+    declared: List<String>?
+    reserved: List<String>
+    unknown: Bool
+}
+
+struct Module {
+    name: String
+    items: List<Entry>
+}
+
+pub fn render(
+    snapshot: Snapshot,
+    private: Bool,
+    machine: Bool,
+) -> Result<String, String> {
+    for at in 0..snapshot.count {
+        let source = snapshot.units[at]
+        let issues = diagnostics.ordered(snapshot.analysis.issues[at])
+        for issue in issues {
+            if !issue.warning {
+                return Err(diagnostics.render(source, issue))
+            }
+        }
+    }
+    if let Some(what) = snapshot.analysis.pending {
+        return Err("not-yet {what}")
+    }
+    let modules = collect(snapshot, private)
+    if machine {
+        let payload = tool_json.object(
+            [
+                tool_json.member(
+                    "diagnostics",
+                    json.Value.Array(query_facts.issues(snapshot)),
+                ),
+                tool_json.member("modules", json.Value.Array(modules.map(module_json))),
+            ],
+        )
+        return Ok("{json.write(payload)}\n")
+    }
+    Ok(html(modules))
+}
+
+fn collect(snapshot: Snapshot, private: Bool) -> List<Module> {
+    let found = snapshot.analysis.program.world
+    var modules = List<Module>()
+    for at in 0..snapshot.count {
+        let module = snapshot.modules[at]
+        let items = module.outlined.outline.items
+        let syntax = module.outlined.syntax
+        var entries = List<Entry>()
+        for index in 0..items.nodes.len() {
+            if items.hidden[index] || !(private || items.public[index]) {
+                continue
+            }
+            let node = items.nodes[index]
+            let sealed = view.has_token(syntax, node, TokenKind.Opaque)
+            let kind = match items.kinds[index] {
+                ItemKind.FnDecl => "fn"
+                ItemKind.StructDecl => if sealed { "opaque struct" } else { "struct" }
+                ItemKind.ResourceDecl =>
+                    if sealed { "opaque resource" } else { "resource" }
+                ItemKind.EnumDecl => if sealed { "opaque enum" } else { "enum" }
+                ItemKind.InterfaceDecl => "interface"
+                ItemKind.ValueDecl => "let"
+                _ => continue
+            }
+            let name = items.names[index]
+            let start = view.start(syntax, node)
+            let header = if kind == "let" || (sealed && !private) {
+                ""
+            } else {
+                let end = if kind == "fn" {
+                    let body = view.child(syntax, node, NodeKind.Block)
+                    match body {
+                        Some(block) => view.start(syntax, block)
+                        None => view.end(syntax, node)
+                    }
+                } else {
+                    view.end(syntax, node)
+                }
+                source_text(syntax.source, start, end).trim()
+            }
+            var inferred = List<String>()
+            var declared: List<String>? = None
+            var reserved = List<String>()
+            var unknown = false
+            if kind == "fn" {
+                for id in 0..found.fns.len() {
+                    let function = found.fns[id]
+                    if function.module == found.hosts + at && function.item == index {
+                        let summary = snapshot.analysis.effects.functions[id]
+                        inferred = query_facts.effect_names(found, summary.ground)
+                        unknown = summary.pending.is_some()
+                        if view.child(syntax, node, NodeKind.UsesClause).is_some() {
+                            let ceiling = query_facts.effect_names(
+                                found,
+                                function.signature.effects,
+                            )
+                            reserved = ceiling.filter(
+                                fn(written) {
+                                    !inferred.any(
+                                        fn(used) {
+                                            used == written
+                                                || used.starts_with("{written}.")
+                                        },
+                                    )
+                                },
+                            )
+                            declared = Some(ceiling)
+                        }
+                        break
+                    }
+                }
+            }
+            entries.push(
+                Entry(
+                    kind,
+                    name,
+                    signature: header,
+                    docs: query_facts.doc_comment(syntax, start),
+                    inferred,
+                    declared,
+                    reserved,
+                    unknown,
+                ),
+            )
+        }
+        if entries.len() > 0 {
+            modules.push(Module(name: resolve.qualified(module.key), items: entries))
+        }
+    }
+    modules
+}
+
+fn source_text(bytes: Bytes, start: Int, end: Int) -> String {
+    match bytes[start..end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => panic("the declaration span split a UTF-8 character")
+    }
+}
+
+fn module_json(module: Module) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("name", json.Value.Text(module.name)),
+            tool_json.member("items", json.Value.Array(module.items.map(entry_json))),
+        ],
+    )
+}
+
+fn entry_json(entry: Entry) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("kind", json.Value.Text(entry.kind)),
+            tool_json.member("name", json.Value.Text(entry.name)),
+            tool_json.member("signature", json.Value.Text(entry.signature)),
+            tool_json.member("inferred", tool_json.strings(entry.inferred)),
+            tool_json.member(
+                "declared",
+                entry.declared.map(tool_json.strings) ?? json.Value.Null,
+            ),
+            tool_json.member("reserved", tool_json.strings(entry.reserved)),
+            tool_json.member("unknown", json.Value.Bool(entry.unknown)),
+            tool_json.member("function_types", json.Value.Array([])),
+            tool_json.member("docs", json.Value.Text(entry.docs)),
+        ],
+    )
+}
+
+fn escape(text: String) -> String {
+    text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;")
+}
+
+fn html(modules: List<Module>) -> String {
+    var page = [
+        "<!doctype html>",
+        "<html lang=\"en\"><head><meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "<title>Wizzy documentation</title>",
+        "<style>:root{{color-scheme:light dark}} body{{font:1rem/1.6 system-ui;margin:2rem auto;max-width:65rem;padding:0 1rem}} pre{{overflow:auto;padding:.8rem;background:CanvasText;color:Canvas}} article{{margin:1.5rem 0}} code,pre{{font-family:monospace}} .docs{{white-space:pre-wrap}}</style></head><body>",
+        "<nav aria-label=\"Modules\"><h1>Wizzy</h1><ul>",
+    ]
+    for module in modules {
+        let name = escape(module.name)
+        page.push("<li><a href=\"#{name}\">{name}</a></li>")
+    }
+    page.push("</ul></nav><main>")
+    if modules.len() == 0 {
+        page.push("<p>No items to document.</p>")
+    }
+    for module in modules {
+        let name = escape(module.name)
+        page.push("<section id=\"{name}\"><h2>{name}</h2>")
+        for item in module.items {
+            page.push("<article><h3>{escape(item.kind)} {escape(item.name)}</h3>")
+            if item.signature != "" {
+                page.push("<pre>{escape(item.signature)}</pre>")
+            }
+            if item.kind == "fn" {
+                let state = if item.inferred.len() == 0 {
+                    "none found"
+                } else {
+                    escape(item.inferred.join(", "))
+                }
+                let qualifier = if item.unknown { " (incomplete)" } else { "" }
+                page.push("<p>Inferred authority: {state}{qualifier}</p>")
+                if let Some(declared) = item.declared {
+                    let ceiling = if declared.len() == 0 {
+                        "none"
+                    } else {
+                        escape(declared.join(", "))
+                    }
+                    page.push("<p>Declared ceiling: {ceiling}</p>")
+                }
+                if item.reserved.len() > 0 {
+                    page.push(
+                        "<p>Reserved headroom: {escape(item.reserved.join(", "))}</p>",
+                    )
+                }
+            }
+            if item.docs != "" {
+                page.push("<p class=\"docs\">{escape(item.docs)}</p>")
+            }
+            page.push("</article>")
+        }
+        page.push("</section>")
+    }
+    page.push("</main></body></html>\n")
+    page.join("\n")
+}

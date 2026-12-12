@@ -1,0 +1,62 @@
+import std.env
+
+pub fn join(parent: String, child: String) -> String {
+    if parent == "." {
+        child
+    } else if parent == "/" {
+        "/{child}"
+    } else {
+        "{parent}/{child}"
+    }
+}
+
+pub fn split(path: String) -> (String, String) {
+    let parts = path.split("/")
+    let name = parts.last() ?? ""
+    let parent = parts[0..max(0, parts.len() - 1)].join("/")
+    (if parent != "" { parent } else if path.starts_with("/") { "/" } else { "." }, name)
+}
+
+pub fn virtual(path: String) -> Bool {
+    let parts = path.split(":")
+    parts.len() > 1 && !parts[0].contains("/")
+}
+
+pub fn lexical(path: String) -> String {
+    if virtual(path) {
+        return path
+    }
+    let absolute = path.starts_with("/")
+    var parts = List<String>()
+    for part in path.split("/") {
+        if part == "" || part == "." {
+            continue
+        }
+        if part == ".." && parts.len() > 0 && parts.last() != Some("..") {
+            let _ = parts.pop()
+        } else if part != ".." || !absolute {
+            parts.push(part)
+        }
+    }
+    let joined = parts.join("/")
+    if absolute { "/{joined}" } else if joined == "" { "." } else { joined }
+}
+
+pub fn absolute(path: String) -> String uses env {
+    if virtual(path) || path.starts_with("/") {
+        return lexical(path)
+    }
+    lexical(join(env.var("PWD") ?? ".", path))
+}
+
+pub fn same(first: String, second: String) -> Bool uses env {
+    lexical(first) == lexical(second) || absolute(first) == absolute(second)
+}
+
+pub fn source_name(name: String) -> String? {
+    if name != ".wzi" && name.ends_with(".wzi") {
+        Some(name.slice(0..name.len() - 4))
+    } else {
+        None
+    }
+}

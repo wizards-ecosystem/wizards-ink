@@ -17,12 +17,11 @@ use wizexec::interp::builtins::{CapabilityState, Host};
 use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
 use wizexec::interp::value::{Value, load_literal};
 use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
-use wizexec::native::hosted::release_resources;
-use wizexec::native::{CompiledProgram, NativeChunk, NativeHost, NativeSlot, NativeState, facts};
+use wizexec::native::cleanup::{NativeExecution, NativeExecutionStep};
+use wizexec::native::{CompiledProgram, NativeChunk, NativeHost, NativeState, facts};
 use wizexec::runtime::host::{HostSignal, signals};
 use wizexec::runtime::{ProductionDriver, RuntimeDriver, fresh_seed};
-use wizir::code::resume_plan;
-use wizir::code::{BodyId, Op, Program, Reg};
+use wizir::code::{BodyId, Program, Reg};
 use wizir::ids::{MainEntry, ModuleId};
 use wizir::run_world::RunWorld;
 use wizir::span::Span;
@@ -205,19 +204,22 @@ fn run_main(
     };
     let body = program.body(body);
     state.box_parameters(&body.cells, body.param_count());
+    let mut execution = NativeExecution::new(state, root.stack.clone());
     loop {
-        let (chunk, _) = native.run_chunk(&mut state, &mut root, TaskKey::ROOT, FUEL)?;
-        match chunk {
-            NativeChunk::Returned(register) => {
-                let value = state
-                    .take_value(register)
-                    .ok_or("native return has no value")?;
+        match execution.step(native, &mut root, TaskKey::ROOT, FUEL)? {
+            NativeExecutionStep::Returned(value) => {
                 admission.retire(&mut root.depth);
                 return Ok(Ok(value));
             }
-            NativeChunk::Yielded => {
-                if let Some(signal) = root.driver.signal() {
-                    let (module, span) = root.current(&state);
+            NativeExecutionStep::Failed(failure) => {
+                admission.retire(&mut root.depth);
+                return Ok(Err(failure));
+            }
+            NativeExecutionStep::Suspended(NativeChunk::Yielded, _) => {
+                if !execution.closing()
+                    && let Some(signal) = root.driver.signal()
+                {
+                    let (module, span) = root.current(execution.state());
                     let failure = match signal {
                         HostSignal::Interrupt => {
                             root.driver.request_exit(signals::INTERRUPT_EXIT);
@@ -232,30 +234,13 @@ fn run_main(
                             failure
                         }
                     };
-                    return Ok(Err(root.finish_panic(state, failure)));
+                    execution.fail(&mut root, failure);
                 }
             }
-            NativeChunk::Trapped(trap) => {
-                let info = program.body(trap.body);
-                let span = *info
-                    .spans
-                    .get(trap.pc as usize)
-                    .ok_or("a trap at an instruction its body lacks")?;
-                let panic = root.panic(info.module, span, trap.kind.message().to_string());
-                return Ok(Err(root.finish_panic(state, panic)));
-            }
-            NativeChunk::Raised(panic) => {
-                return Ok(Err(root.finish_panic(state, panic)));
-            }
-            NativeChunk::ResourceLimit(cause) => {
-                let (body, _) = state.current();
-                root.unwound(state, None);
-                return Ok(Err(root.resource_limit(body, cause)));
-            }
-            NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. } => {
-                let (module, span) = root.current(&state);
-                root.unwound(state, None);
-                return Ok(Err(root.panic(module, span, NEEDS_VM.to_string())));
+            NativeExecutionStep::Suspended(_, _) => {
+                let (module, span) = root.current(execution.state());
+                let failure = root.panic(module, span, NEEDS_VM.to_string());
+                execution.fail(&mut root, failure);
             }
         }
     }
@@ -346,65 +331,6 @@ impl Machine<'_> {
             info.module,
             info.spans.get(pc as usize).copied().unwrap_or(info.span),
         )
-    }
-
-    fn finish_panic(&mut self, state: NativeState, mut panic: Box<Panic>) -> Box<Panic> {
-        self.unwound(state, Some(&panic));
-        panic.stack.clone_from(&self.stack);
-        panic
-    }
-
-    /// Adds a frame for each call compiled code had entered when it stopped, named by its callee at its call site.
-    fn unwound(&mut self, state: NativeState, panic: Option<&Panic>) {
-        let continuation = state.into_continuation();
-        let mut frames = continuation.frames;
-        for frame in &frames {
-            if let Some(caller) = frame.caller {
-                let site = self.program.body(caller.body);
-                match site.code.get(caller.call_pc as usize) {
-                    Some(Op::CallDefault(..)) => continue,
-                    Some(Op::ConstRef(_, id)) => {
-                        if let Some(panic) = panic {
-                            self.constants.remember_panic(*id, panic);
-                        }
-                        continue;
-                    }
-                    _ => {}
-                }
-                self.stack.push(StackEntry {
-                    name: self.program.body(frame.body).name.as_str().into(),
-                    module: site.module,
-                    span: site
-                        .spans
-                        .get(caller.call_pc as usize)
-                        .copied()
-                        .unwrap_or(site.span),
-                });
-            }
-        }
-        let mut caller = None;
-        let mut return_unwind = continuation.return_unwind;
-        let program = self.program;
-        while let Some(mut frame) = frames.pop() {
-            let body = program.body(frame.body);
-            let suspended = caller.take();
-            let pc = suspended.unwrap_or(frame.pc) as usize;
-            let mut plan = body.unwind.get(pc).copied().unwrap_or(0);
-            if suspended.is_some() {
-                plan = resume_plan(&program.cleanups, plan);
-            }
-            let plan = &program.cleanups[return_unwind.take().unwrap_or(plan) as usize];
-            let span = body.spans.get(pc).copied().unwrap_or(body.span);
-            for entry in &plan.entries {
-                if entry.holds_resource
-                    && let NativeSlot::Owned(value) =
-                        std::mem::replace(&mut frame.slots[entry.slot as usize], NativeSlot::Uninit)
-                {
-                    release_resources(self, value.into_value(), &entry.moved, body.module, span);
-                }
-            }
-            caller = frame.caller.map(|site| site.call_pc);
-        }
     }
 
     fn panic(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {

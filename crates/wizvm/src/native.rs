@@ -34,6 +34,7 @@ impl Vm<'_> {
         self.observe_native_transition(&state, &chunk);
         match chunk {
             NativeChunk::Spawn { dst, src } => self.spawn_from_native(index, state, dst, src),
+            NativeChunk::Cleanup { .. } => unreachable!("only standalones lower resource cleanup"),
             NativeChunk::Yielded if self.failure_pending() => {
                 self.export_state(index, state);
                 Ok(None)
@@ -306,10 +307,7 @@ impl Vm<'_> {
                     }
                     _ => unreachable!("handoff retains the original call"),
                 };
-                parent.plan = resume_plan(
-                    &self.program.cleanups,
-                    caller_info.unwind[caller.call_pc as usize],
-                );
+                parent.plan = self.program.suspended_plan(caller.body, caller.call_pc);
                 parent.taken.clear();
                 let site = Site {
                     module: caller_info.module,
@@ -480,6 +478,7 @@ impl Vm<'_> {
     ) {
         let transition = match chunk {
             NativeChunk::Spawn { .. } => NativeTransition::Spawn,
+            NativeChunk::Cleanup { .. } => unreachable!("only standalones lower resource cleanup"),
             NativeChunk::Yielded => NativeTransition::Yielded,
             NativeChunk::VmFallback => NativeTransition::Fallback,
             NativeChunk::GuardFailed => NativeTransition::GuardFailed,

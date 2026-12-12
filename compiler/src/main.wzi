@@ -2,23 +2,20 @@ import std.env
 import std.fs
 import std.io
 import std.json
-import bodies
 import constants
-import declare
-import declare.Unit
+import driver
+import driver.Declaration
+import driver.Project
 import diagnostics
 import dump
 import effects
 import entry
-import format
 import format_check
-import format_check.Reading
 import frames
 import holds
 import image
 import language
 import lexer
-import linear
 import loader
 import loader.Module
 import lower
@@ -26,12 +23,12 @@ import lower_world
 import lower_world.Unlowered
 import manifest
 import report
+import syntax
 import resolve
 import resolve.ModuleKey
 import resolve.Program
-import syntax
-import task_escape
 import tree
+import tool_cli
 import typed
 import wirm
 import world
@@ -66,6 +63,8 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
             io.write("{usage}\n")
             io.flush()
         }
+        ("query", _) | ("serve", _) | ("doc", _) | ("mcp", _) | ("lsp", _) =>
+            tool_cli.launch(caps, mode, args[1..args.len()])
         ("fmt", 1) => format_source(read_source(), false)
         ("fmt", 2) if args[1] == "--check" => format_source(read_source(), true)
         ("check", _) => {
@@ -146,7 +145,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {
@@ -176,8 +175,8 @@ fn dump_source(text: String) uses io {
         io.write("{line}\n")
     }
     var written: String? = None
-    if let Ok((once, output)) = canonical(text, input) {
-        match canonical(once, output) {
+    if let Ok((once, output)) = driver.canonical(text, input) {
+        match driver.canonical(once, output) {
             Ok((twice, _)) if twice == once => {}
             _ => panic("formatting the formatter's output changes it")
         }
@@ -189,7 +188,7 @@ fn dump_source(text: String) uses io {
 
 fn format_source(text: String, check: Bool) uses io, proc {
     let input = format_check.read(text)
-    match canonical(text, input) {
+    match driver.canonical(text, input) {
         Ok((output, _)) => {
             if check {
                 if output != text {
@@ -283,7 +282,7 @@ fn write_diagnostics(bytes: Bytes, found: List<report.Diagnostic>) uses io {
 fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
     uses fs.read, io, proc
 {
-    let opened = match open_project(caps, wanted, true) {
+    let opened = match driver.open_project(caps, wanted, true) {
         Ok(Ok(opened)) => opened
         Ok(Err(why)) => {
             fail(why)
@@ -294,8 +293,8 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
             return
         }
     }
-    let d = declared_units(opened.modules, opened.program, opened.language)
-    let analysis = match analyze_partial(d, opened.count, opened.language, 0) {
+    let d = driver.declared_units(opened.modules, opened.program, opened.language)
+    let analysis = match driver.analyze_partial(d, opened.count, opened.language, 0) {
         Ok(analysis) => analysis
         Err(Broken(why)) => {
             fail(why)
@@ -360,53 +359,6 @@ fn write_lines(found: Result<List<String>, fs.Error>, read: String) uses io, pro
     }
 }
 
-/// The canonical text of a source and its reading, or the diagnostics that prevented formatting.
-fn canonical(
-    text: String,
-    input: Reading,
-) -> Result<(String, Reading), List<report.Diagnostic>> {
-    if text.trim() == "" {
-        return Ok((text, input))
-    }
-    let found = syntax.diagnostics(input.lexed, input.parsed)
-    if found.len() > 0 {
-        return Err(found)
-    }
-    let output = format.format(input.bytes, input.lexed.tokens, input.parsed.tree)
-    let reread = format_check.read(output)
-    if format_check.same_program(input, reread) {
-        return Ok((output, reread))
-    }
-    let reason = if reread.lexed.diagnostics.len() > 0
-        || reread.parsed.diagnostics.len() > 0 {
-        "the result does not parse"
-    } else if input.shape != reread.shape {
-        "the result is a different program"
-    } else {
-        "a comment was moved or lost"
-    }
-    Err(
-        [
-            report.error(
-                "fmt-unstable",
-                0,
-                0,
-                "`wzi fmt` refused to rewrite this file: {reason}. This is a formatter bug: please report it with the file.",
-            ),
-        ],
-    )
-}
-
-/// The language source among the standard sources, or the dump line of why it does not read.
-fn language_of(sources: fs.Dir) -> Result<Result<language.Language, String>, fs.Error>
-    uses fs.read
-{
-    match language.source(try fs.read_text(sources, "language.toml")) {
-        Ok(found) => Ok(Ok(found))
-        Err(why) => Ok(Err("language.toml:{why}"))
-    }
-}
-
 /// The outline of one source read as module `main` of a program of its own, with the standard
 /// sources it imports read from `standard`.
 fn outline_source(
@@ -417,14 +369,14 @@ fn outline_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let found = match try language_of(sources) {
+    let found = match try driver.language_of(sources) {
         Ok(found) => found
         Err(line) => return Ok([line])
     }
     let (modules, program) = try source_program(sources, text, found.names, false)
     let main = modules[0]
     let resolution = resolve.resolve(program, main.key)
-    let diagnostics = shown_diagnostics(main.outlined, resolution, [])
+    let diagnostics = driver.shown_diagnostics(main.outlined, resolution, [])
     Ok(
         dump.outline(
             "main",
@@ -435,27 +387,6 @@ fn outline_source(
             program,
         ),
     )
-}
-
-/// Every diagnostic of a module up to `declared`, where a check shows it.
-fn shown_diagnostics(
-    found: loader.Outlined,
-    resolution: resolve.Resolution,
-    declared: List<report.Diagnostic>,
-) -> List<report.Diagnostic> {
-    var all = found.shown
-    all.extend(found.outline.diagnostics)
-    all.extend(resolution.diagnostics)
-    all.extend(declared)
-    all
-}
-
-/// A project mode's arguments: the project's root, the standard sources, and the release and the
-/// comma-separated levels of the toolchain that launched this compiler.
-struct Project {
-    root: String
-    standard: String
-    toolchain: manifest.Toolchain
 }
 
 fn project(args: List<String>) -> Project uses io, proc {
@@ -472,57 +403,12 @@ fn project(args: List<String>) -> Project uses io, proc {
     }
 }
 
-/// A project's modules with the standard modules after its own, and the prelude between them
-/// where it was asked for, how many are its own, and the language source; or the dump line of
-/// why it did not load.
-struct Opened {
-    modules: List<Module>
-    program: Program
-    count: Int
-    language: language.Language
-}
-
-fn open_project(
-    caps: Caps,
-    wanted: Project,
-    prelude: Bool,
-) -> Result<Result<Opened, String>, fs.Error>
-    uses fs.read
-{
-    let workspace = try fs.read_only(caps, ".")
-    let sources = try fs.read_only(caps, wanted.standard)
-    let found = match try language_of(sources) {
-        Ok(found) => found
-        Err(line) => return Ok(Err(line))
-    }
-    let loaded = match loader.load_project(
-        workspace,
-        wanted.root,
-        sources,
-        wanted.toolchain,
-        found.names,
-    ) {
-        Ok(loaded) => loaded
-        Err(loader.Unloaded.Refused(error)) =>
-            return Ok(Err(dump.load_error(error.code, error.path, error.message)))
-        Err(loader.Unloaded.NotYet(what)) => return Ok(Err("not-yet {what}"))
-    }
-    var program = loaded.program
-    var modules = loaded.modules
-    let count = modules.len()
-    if prelude {
-        modules.push(try loader.add_prelude(sources, &program))
-    }
-    modules.extend(loaded.standard)
-    Ok(Ok(Opened(modules, program, count, language: found)))
-}
-
 /// The outline of every program module of a project, read from the simulated host's root with
 /// the standard sources, or the reason it did not load.
 fn outline_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    let opened = match try open_project(caps, wanted, false) {
+    let opened = match try driver.open_project(caps, wanted, false) {
         Ok(opened) => opened
         Err(line) => return Ok([line])
     }
@@ -537,7 +423,7 @@ fn outline_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error
                 module.path,
                 found.outline,
                 resolution,
-                shown_diagnostics(found, resolution, []),
+                driver.shown_diagnostics(found, resolution, []),
                 opened.program,
             ),
         )
@@ -581,59 +467,29 @@ fn signatures_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let found = match try language_of(sources) {
+    let found = match try driver.language_of(sources) {
         Ok(found) => found
         Err(line) => return Ok([line])
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
-    Ok(signature_lines(declared_units(modules, program, found), 1))
+    Ok(signature_lines(driver.declared_units(modules, program, found), 1))
 }
 
 /// The resolved signatures of every program module of a project.
 fn signatures_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    match try open_project(caps, wanted, true) {
+    match try driver.open_project(caps, wanted, true) {
         Ok(o) => {
-            Ok(signature_lines(declared_units(o.modules, o.program, o.language), o.count))
+            Ok(
+                signature_lines(
+                    driver.declared_units(o.modules, o.program, o.language),
+                    o.count,
+                ),
+            )
         }
         Err(line) => Ok([line])
     }
-}
-
-/// Modules declared together: each one's unit, resolution and declaration diagnostics.
-struct Declaration {
-    modules: List<Module>
-    units: List<Unit>
-    resolutions: List<resolve.Resolution>
-    declared: declare.Declared
-}
-
-fn declared_units(
-    modules: List<Module>,
-    program: Program,
-    source: language.Language,
-) -> Declaration {
-    var units = List<Unit>()
-    var resolutions = List<resolve.Resolution>()
-    for module in modules {
-        let resolution = resolve.resolve(program, module.key)
-        resolutions.push(resolution)
-        units.push(
-            Unit(
-                key: module.key,
-                name: resolve.qualified(module.key),
-                outline: module.outlined.outline,
-                bound: resolution.bound,
-                syntax: module.outlined.syntax,
-                codec_items: [],
-                generated_values: Map<String, tree.NodeId>(),
-                generated_functions: [],
-            ),
-        )
-    }
-    let (declared, checked_units) = declare.declare(units, source.world, source.prelude)
-    Declaration(modules, units: checked_units, resolutions, declared)
 }
 
 /// The signature dump of the first `shown` modules.
@@ -647,19 +503,11 @@ fn signature_lines(d: Declaration, shown: Int) -> List<String> {
                 d.declared.world.hosts + index,
                 d.declared.world,
                 held,
-                declaration_diagnostics(d, index),
+                driver.declaration_diagnostics(d, index),
             ),
         )
     }
     lines
-}
-
-fn declaration_diagnostics(d: Declaration, index: Int) -> List<report.Diagnostic> {
-    shown_diagnostics(
-        d.modules[index].outlined,
-        d.resolutions[index],
-        d.declared.diagnostics[index],
-    )
 }
 
 fn source_issues(
@@ -670,7 +518,7 @@ fn source_issues(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let found = match try language_of(sources) {
+    let found = match try driver.language_of(sources) {
         Ok(found) => found
         Err(why) => return Ok(Err(why))
     }
@@ -679,9 +527,9 @@ fn source_issues(
     if syntax.any(fn(issue) { !issue.warning }) {
         return Ok(Ok(syntax))
     }
-    let d = declared_units(modules, program, found)
+    let d = driver.declared_units(modules, program, found)
     for index in 1..modules.len() {
-        for issue in declaration_diagnostics(d, index) {
+        for issue in driver.declaration_diagnostics(d, index) {
             if !issue.warning {
                 let path = modules[index].path
                 return Ok(Err("{path}: error[{issue.code}]: {issue.message}"))
@@ -689,7 +537,7 @@ fn source_issues(
         }
     }
     Ok(
-        match analyze(d, 1, found, 0) {
+        match driver.analyze(d, 1, found, 0) {
             Ok(analysis) => Ok(analysis.issues[0])
             Err(Broken(why)) => Err(why)
             Err(NotYet(what)) => Err("not-yet {what}")
@@ -706,23 +554,23 @@ fn bodies_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let found = match try language_of(sources) {
+    let found = match try driver.language_of(sources) {
         Ok(found) => found
         Err(line) => return Ok([line])
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
-    Ok(body_lines(declared_units(modules, program, found), 1, found))
+    Ok(body_lines(driver.declared_units(modules, program, found), 1, found))
 }
 
 /// The typed bodies of every program module of a project.
 fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     uses fs.read
 {
-    match try open_project(caps, wanted, true) {
+    match try driver.open_project(caps, wanted, true) {
         Ok(o) =>
             Ok(
                 body_lines(
-                    declared_units(o.modules, o.program, o.language),
+                    driver.declared_units(o.modules, o.program, o.language),
                     o.count,
                     o.language,
                 ),
@@ -731,163 +579,10 @@ fn bodies_project(caps: Caps, wanted: Project) -> Result<List<String>, fs.Error>
     }
 }
 
-struct Analysis {
-    program: bodies.Program
-    order: constants.Order
-    entry_unit: Int
-    held: holds.Holds
-    effects: effects.Analysis
-    issues: List<List<report.Diagnostic>>
-    pending: String?
-}
-
-/// Dumps and images accept the same program. Only a dump needs the rendered types.
-fn analyze(
-    d: Declaration,
-    shown: Int,
-    source: language.Language,
-    dump_count: Int,
-) -> Result<Analysis, Unlowered> {
-    let result = try analyze_partial(d, shown, source, dump_count)
-    if let Some(what) = result.pending {
-        return Err(NotYet(what))
-    }
-    Ok(result)
-}
-
-/// Collects every established diagnostic even when a pass cannot finish a module.
-fn analyze_partial(
-    d: Declaration,
-    shown: Int,
-    source: language.Language,
-    dump_count: Int,
-) -> Result<Analysis, Unlowered> {
-    var found = d.declared.world
-    if let Err(why) = language.read(source, &found) {
-        return Err(Broken("language.toml:{why}"))
-    }
-    holds.builtin_closes(&found)
-    let owned = match bodies.owned(found) {
-        Ok(owned) => owned
-        Err(why) => return Err(Broken("defect {why}"))
-    }
-    let ordered = constants.order(found, d.units)
-    let solved = d.declared.solved
-    let hosts = found.hosts
-    var program = bodies.check_program(
-        found,
-        owned,
-        d.units,
-        dump_count,
-        solved,
-        ordered.order.order,
-    )
-    let entry_unit = entry.module_of(d.units, shown)
-    let refused = entry.validate(&program.world, owned, solved, hosts + entry_unit)
-    var settled = refused
-    for found_in in ordered.diagnostics {
-        settled.extend(found_in)
-    }
-    // As stage 0 does: linearity and task handles are checked only in a program no earlier pass
-    // refused.
-    var escaped = List<List<report.Diagnostic>>()
-    var cleanup = List<Map<Int, List<linear.Frame>>>()
-    var pending: String? = None
-    let checking = sound(d, program) && settled.all(fn(diagnostic) { diagnostic.warning })
-    for index in 0..d.units.len() {
-        let module = program.modules[index]
-        if !checking || module.not_yet.is_some() {
-            cleanup.push(Map<Int, List<linear.Frame>>())
-            escaped.push([])
-            continue
-        }
-        let syntax = d.units[index].syntax
-        let walked = linear.check(
-            &program.world,
-            solved,
-            syntax,
-            hosts + index,
-            module.bodies,
-        )
-        if let Some(what) = walked.not_yet {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-            cleanup.push(Map<Int, List<linear.Frame>>())
-            escaped.push(walked.diagnostics)
-            continue
-        }
-        cleanup.push(walked.cleanup)
-        var refusals = walked.diagnostics
-        refusals.extend(
-            task_escape.check(
-                program.world,
-                solved,
-                syntax,
-                hosts + index,
-                module.bodies,
-            ),
-        )
-        escaped.push(refusals)
-    }
-    let reporting =
-        checking && pending.is_none()
-            && program.modules.all(fn(module) { module.not_yet.is_none() })
-            && escaped.all(fn(found_in) { found_in.len() == 0 })
-    let held = holds.solve(program.world)
-    let effected = effects.check(
-        program.world,
-        d.units,
-        program.modules,
-        cleanup,
-        held,
-        reporting,
-    )
-    var issues = List<List<report.Diagnostic>>()
-    for index in 0..d.units.len() {
-        let checked = program.modules[index]
-        if let Some(what) = checked.not_yet {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-        }
-        let unit = d.units[index]
-        let module = hosts + index
-        if let Some(what) = effects.pending_in(program.world, effected.analysis, module) {
-            if pending.is_none() {
-                pending = Some("{d.units[index].name}: {what}")
-            }
-        }
-        var diagnostics = declaration_diagnostics(d, index)
-        diagnostics.extend(ordered.diagnostics[index])
-        diagnostics.extend(
-            constants.linear(program.world, solved, unit.syntax, checked.bodies),
-        )
-        diagnostics.extend(checked.diagnostics)
-        diagnostics.extend(escaped[index])
-        diagnostics.extend(effected.diagnostics[index])
-        if index == entry_unit {
-            diagnostics.extend(refused)
-        }
-        issues.push(diagnostics)
-    }
-    Ok(
-        Analysis(
-            program,
-            order: ordered.order,
-            entry_unit,
-            held,
-            effects: effected.analysis,
-            issues,
-            pending,
-        ),
-    )
-}
-
 /// The body dump of the first `shown` modules, with the built-ins read from the language source;
 /// a construct the body pass does not type yet is named alone.
 fn body_lines(d: Declaration, shown: Int, source: language.Language) -> List<String> {
-    let analysis = match analyze(d, shown, source, shown) {
+    let analysis = match driver.analyze(d, shown, source, shown) {
         Ok(analysis) => analysis
         Err(Broken(why)) => return [why]
         Err(NotYet(what)) => return ["not-yet {what}"]
@@ -950,7 +645,7 @@ fn image_source(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let found = match try language_of(sources) {
+    let found = match try driver.language_of(sources) {
         Ok(found) => found
         Err(line) => return Ok(Refused(line))
     }
@@ -961,7 +656,7 @@ fn image_source(
     let (read, program) = try source_program(sources, text, found.names, true)
     var modules = read
     modules[0] = Module(..modules[0], path: file)
-    Ok(image_of(declared_units(modules, program, found), 1, found, table, None))
+    Ok(image_of(driver.declared_units(modules, program, found), 1, found, table, None))
 }
 
 /// The image of a project, its module paths shown from its root.
@@ -970,9 +665,9 @@ fn image_project(caps: Caps, wanted: Project) -> Result<Imaged, fs.Error> uses f
         Ok(table) => table
         Err(line) => return Ok(Refused(line))
     }
-    match try open_project(caps, wanted, true) {
+    match try driver.open_project(caps, wanted, true) {
         Ok(o) => {
-            let d = declared_units(o.modules, o.program, o.language)
+            let d = driver.declared_units(o.modules, o.program, o.language)
             Ok(image_of(d, o.count, o.language, table, Some(wanted.root)))
         }
         Err(line) => Ok(Refused(line))
@@ -999,7 +694,7 @@ fn image_of(
     table: wirm.Instructions,
     root: String?,
 ) -> Imaged {
-    let analysis = match analyze(d, shown, source, 0) {
+    let analysis = match driver.analyze(d, shown, source, 0) {
         Ok(analysis) => analysis
         Err(Broken(why)) => return Refused(why)
         Err(NotYet(what)) => return Pending(what)
@@ -1048,22 +743,6 @@ fn image_of(
     Encoded(image.encode(lowered))
 }
 
-/// Whether no module has a known error, so later passes may report their diagnostics.
-fn sound(d: Declaration, program: bodies.Program) -> Bool {
-    for index in 0..d.units.len() {
-        let checked = program.modules[index]
-        var found = d.modules[index].outlined.shown
-        found.extend(d.modules[index].outlined.outline.diagnostics)
-        found.extend(d.resolutions[index].diagnostics)
-        found.extend(d.declared.diagnostics[index])
-        found.extend(checked.diagnostics)
-        if found.any(fn(diagnostic) { !diagnostic.warning }) {
-            return false
-        }
-    }
-    true
-}
-
 fn try_sample(caps: Caps, standard: String, text: String) -> Result<wirm.Program, String>
     uses fs.read
 {
@@ -1083,7 +762,7 @@ fn sample(
     uses fs.read
 {
     let sources = try fs.read_only(caps, standard)
-    let found = match try language_of(sources) {
+    let found = match try driver.language_of(sources) {
         Ok(found) => found
         Err(line) => return Ok(Err(line))
     }
@@ -1092,7 +771,7 @@ fn sample(
         Err(line) => return Ok(Err(line))
     }
     let (modules, program) = try source_program(sources, text, found.names, true)
-    let d = declared_units(modules, program, found)
+    let d = driver.declared_units(modules, program, found)
     var checked = d.declared.world
     if let Err(why) = language.read(found, &checked) {
         return Ok(Err("language.toml:{why}"))

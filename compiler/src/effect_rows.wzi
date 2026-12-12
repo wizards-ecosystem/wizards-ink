@@ -1,0 +1,90 @@
+import world
+import world.World
+
+/// The effect forest: each effect's parent namespace, -1 for a root, and its children.
+pub struct Forest {
+    parents: List<Int>
+    children: List<List<Int>>
+}
+
+pub fn forest(found: World) -> Forest {
+    var parents = List<Int>()
+    var children = found.effects.map(fn(_) { List<Int>() })
+    for id in 0..found.effects.len() {
+        let known = found.effects[id]
+        let segments = known.path.split(".")
+        var above = List<String>()
+        for at in 0..segments.len() - 1 {
+            above.push(segments[at])
+        }
+        var parent = -1
+        if above.len() > 0 {
+            parent = world.effect_named(found, above.join("."), known.owner) ?? -1
+        }
+        parents.push(parent)
+        if parent >= 0 {
+            children[parent].push(id)
+        }
+    }
+    Forest(parents, children)
+}
+
+/// A set as a clause names it: a namespace stands for its children once every one is present, and
+/// an effect under one present is left out.
+pub fn canonical(found: World, forest: Forest, set: List<Int>) -> List<Int> {
+    var covered = found.effects.map(fn(_) { false })
+    for id in set {
+        covered[id] = true
+    }
+    var id = found.effects.len() - 1
+    while id >= 0 {
+        let below = forest.children[id]
+        if !found.effects[id].declared && below.len() > 0
+            && below.all(fn(child) { covered[child] }) {
+            covered[id] = true
+        }
+        id -= 1
+    }
+    var kept = List<Int>()
+    for at in 0..found.effects.len() {
+        let parent = forest.parents[at]
+        if parent >= 0 && covered[parent] {
+            covered[at] = true
+        } else if covered[at] {
+            kept.push(at)
+        }
+    }
+    kept
+}
+
+/// A set's canonical members by path, sorted, as a clause lists them.
+pub fn render(found: World, forest: Forest, set: List<Int>) -> String {
+    canonical(found, forest, set)
+        .map(fn(id) { found.effects[id].path })
+        .sorted()
+        .join(", ")
+}
+
+/// The clause a set is written as: none for the empty set.
+pub fn clause(found: World, forest: Forest, set: List<Int>) -> String {
+    if set.len() == 0 { "" } else { "uses {render(found, forest, set)}" }
+}
+
+/// Whether `outer` is `inner` or a namespace above it.
+fn covers(forest: Forest, outer: Int, inner: Int) -> Bool {
+    var at = inner
+    while at >= 0 {
+        if at == outer {
+            return true
+        }
+        at = forest.parents[at]
+    }
+    false
+}
+
+/// The effects of `ground` no effect of `ceiling` covers.
+pub fn outside(forest: Forest, ceiling: List<Int>, ground: List<Int>) -> List<Int> {
+    ground.filter(
+        fn(reached) { !ceiling.any(fn(held) { covers(forest, held, reached) }) },
+    )
+}

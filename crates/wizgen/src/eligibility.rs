@@ -221,15 +221,13 @@ pub(super) fn value_refusal(
 
 pub(super) fn resource_plans_are_native(body: &Body, program: &Program) -> bool {
     fn supported(program: &Program, plan: u32) -> bool {
-        let plan = &program.cleanups[plan as usize];
-        plan.retiring.is_none() && plan.vacancies.is_empty()
+        program.cleanups[plan as usize].vacancies.is_empty()
     }
 
-    wizexec::native::has_native_resource_releases(program)
-        && body.unwind.iter().all(|&plan| {
-            supported(program, plan)
-                && supported(program, wizir::code::resume_plan(&program.cleanups, plan))
-        })
+    body.unwind.iter().all(|&plan| {
+        supported(program, plan)
+            && supported(program, wizir::code::resume_plan(&program.cleanups, plan))
+    })
 }
 
 fn resource_op_is_native(
@@ -239,33 +237,37 @@ fn resource_op_is_native(
     classes: &[OwnershipClass],
 ) -> bool {
     let op = body.code[pc];
-    if body.holds_channels
-        || std::iter::once(body.result_ownership[pc])
-            .chain(
-                native_regs(op, program)
-                    .into_iter()
-                    .map(|reg| classes[reg as usize]),
-            )
-            .any(|class| class == OwnershipClass::Linear)
-    {
+    if body.holds_channels {
         return false;
     }
     match op {
-        Op::Call(_, Callee::Builtin(id), _, _, 0) => {
-            is_builtin(program, id, Builtin::Cap(CapOp::OpenRead))
-        }
-        Op::Call(_, Callee::Builtin(id), _, _, _) => {
-            is_builtin(program, id, Builtin::Cap(CapOp::FileRead))
-                && builtin_writeback(program, op)
-                    .is_some_and(|entry| entry.ownership == OwnershipClass::Resource)
+        Op::Call(_, Callee::Builtin(id), start, count, _) => {
+            let kind = program.world.builtins[id.0 as usize].row.kind;
+            let writeback = builtin_writeback(program, op);
+            (kind == Builtin::Cap(CapOp::FileRead)
+                && writeback.is_some_and(|entry| entry.ownership == OwnershipClass::Resource))
+                || (runs_on_host(kind)
+                    && writeback.is_none_or(|entry| !entry.ownership.is_linear())
+                    && (start..start + count).all(|reg| !classes[reg as usize].is_linear()))
         }
         Op::Load(_, local_operand!(_, path, OperandMode::Copy | OperandMode::Move)) => {
             (path == 0 || field_path(program, path).is_some())
                 && (body.result_ownership[pc] != OwnershipClass::Resource
                     || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
         }
-        Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
+        Op::Assign(_, local_operand!(_, OperandMode::Move))
+        | Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
+        | Op::Call(
+            _,
+            Callee::Fn(_) | Callee::Dictionary(_) | Callee::Struct(_) | Callee::Variant(_, _),
+            _,
+            _,
+            _,
+        )
         | Op::Decompose(..)
+        | Op::List(..)
+        | Op::Tuple(..)
+        | Op::Release(..)
         | Op::IsVariant(..)
         | Op::Cleanup(..)
         | Op::Return(..) => true,
@@ -333,9 +335,11 @@ pub(super) fn op_is_native(
             local(scratch) && {
                 let plan = &program.cleanups[plan as usize];
                 plan.vacancies.is_empty()
-                    && plan.entries.iter().all(|drop| local(drop.slot))
-                    && (!plan.entries.iter().any(|drop| drop.holds_resource)
-                        || resource_plans && plan.retiring.is_none())
+                    && (plan
+                        .entries
+                        .iter()
+                        .all(|drop| local(drop.slot) && !drop.holds_resource)
+                        || resource_plans && plan.entries.iter().any(|drop| drop.holds_resource))
             }
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),

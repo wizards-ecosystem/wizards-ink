@@ -1430,11 +1430,16 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
         }
     }
     if let Updates(_) = found.callee {
-        for arg in args {
-            if let Some(ty) = w.body.types[row(w, arg.value)] {
-                if is_linear(&w, ty) {
-                    return not_yet(&w, "updating a linear struct")
-                }
+        for at in 1..args.len() {
+            let value = args[at].value
+            if is_linear_node(&w, value) {
+                refuse_at(
+                    &w,
+                    "resource-overwritten",
+                    value,
+                    "this update would replace a linear field of its base, which is still live",
+                    "construct the value with every field, or update only fields that are not linear",
+                )
             }
         }
     }

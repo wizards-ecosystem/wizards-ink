@@ -1,4 +1,5 @@
 pub mod aggregates;
+pub mod cleanup;
 pub mod continuation;
 pub mod facts;
 pub mod helpers;
@@ -27,7 +28,6 @@ use wizir::builtin::{Builtin, CapOp};
 use wizir::code::{
     Body, BodyId, Callee, Mode, Op, OwnershipClass, Program, Reg, Root, ScalarType, Writeback,
 };
-use wizir::ids::Close;
 use wizir::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 
 use crate::execution::{CallDepth, CallableIdentity, ResourceLimit};
@@ -147,6 +147,7 @@ pub const STATUS_GUARD_FAILED: u32 = 7;
 pub const STATUS_UNREACHABLE: u32 = 8;
 pub const STATUS_SYNTHETIC: u32 = 9;
 pub const STATUS_VALUE_CALL: u32 = 10;
+pub const STATUS_CLEANUP: u32 = 11;
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
@@ -322,6 +323,10 @@ pub enum NativeChunk {
     VmFallback,
     /// The VM runs the failed guard's loop region for the rest of the activation.
     GuardFailed,
+    Cleanup {
+        dst: Reg,
+        plan: u32,
+    },
     Spawn {
         dst: Reg,
         src: Reg,
@@ -430,24 +435,6 @@ pub fn local_call_writebacks(
     Some(locals)
 }
 
-pub fn has_native_resource_releases(program: &Program) -> bool {
-    program.world.structs.iter().all(|info| match info.close {
-        None => true,
-        Some(Close::Builtin(id)) => matches!(
-            program.world.builtins[id.0 as usize].row.kind,
-            Builtin::Cap(
-                CapOp::FileRelease
-                    | CapOp::Revoke
-                    | CapOp::PipeRelease
-                    | CapOp::ChildRelease
-                    | CapOp::ListenerRelease
-                    | CapOp::SocketRelease
-            )
-        ),
-        Some(Close::Fn(_)) => false,
-    })
-}
-
 pub fn builtin_writeback(program: &Program, op: Op) -> Option<Writeback> {
     let Op::Call(_, Callee::Builtin(id), start, count @ 1.., writebacks) = op else {
         return None;
@@ -494,7 +481,10 @@ fn local_writeback(
         _ => return None,
     };
     if entry.param >= window.end - window.start
-        || entry.ownership.is_linear()
+        || (entry.ownership.is_linear()
+            && (!matches!(root, Root::Local(_))
+                || entry.source.place.path != 0
+                || entry.source.mode != Mode::Move))
         || !matches!(entry.source.mode, Mode::Copy | Mode::Move)
     {
         return None;

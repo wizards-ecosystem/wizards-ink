@@ -371,9 +371,11 @@ fn component_wrappers(
                 let params = foreign.params(s, member.node)
                 let result = foreign.result_type(s, member.node)
                 if params.all(
-                    fn(param) { scalar(s, foreign.param_type(s, param), types) },
+                    fn(param) {
+                        canonical(s, foreign.param_type(s, param), [], true, types)
+                    },
                 )
-                    && (unit_result(s, result) || scalar(s, result, types)) {
+                    && (unit_result(s, result) || canonical(s, result, [], true, types)) {
                     out.items[out.items.len() - 1].wrapper = Some(
                         ComponentFunction(item, index, unit_result(s, result)),
                     )
@@ -553,8 +555,15 @@ fn binding_wrappers(
             && first_word(member, "returns") == Some("value")
             && params.all(
                 fn(param) {
-                    scalar(s, foreign.param_type(s, param), types)
-                        && !foreign.is_inout(s, param)
+                    let ty = foreign.param_type(s, param)
+                    !foreign.is_inout(s, param)
+                        && (
+                            scalar(s, ty, types)
+                                || view.reads(s, param)
+                                    && ["Bytes", "String"].contains(
+                                        bare_name(s, ty) ?? "",
+                                    )
+                        )
                 },
             )
             && (result.is_none() || scalar(s, result, types)) {

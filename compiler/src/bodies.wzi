@@ -3,6 +3,7 @@
 
 import declare
 import declare.Unit
+import effect_rows
 import entail
 import escape
 import exclusivity
@@ -120,6 +121,7 @@ pub fn owned(found: World) -> Result<Owned, String> {
 /// is in.
 struct Checker {
     world: World
+    effect_forest: effect_rows.Forest
     owned: Owned
     catalog: Catalog
     module: Int
@@ -283,6 +285,7 @@ pub fn check_program(
     let returns = world.types.unit()
     var c = Checker(
         world,
+        effect_forest: effect_rows.forest(found),
         owned,
         catalog,
         module: hosts,
@@ -548,10 +551,40 @@ fn begin(
     c.returns = returns
 }
 
+/// A callable's parameter row is contravariant and its result row covariant.
+fn check_nested_rows(c: inout Checker) {
+    for nested in c.infer.nested {
+        let own = infer.row(c.infer, nested.own)
+        let copied = infer.row(c.infer, nested.copied)
+        if let (Row.Uses(written), Row.Uses(expected)) = (own, copied) {
+            if written == expected {
+                continue
+            }
+            let (smaller, larger) = if nested.widens {
+                (written, expected)
+            } else {
+                (expected, written)
+            }
+            let extra = effect_rows.outside(c.effect_forest, larger, smaller)
+            if extra.len() == 0 {
+                continue
+            }
+            let names = effect_rows.render(c.world, c.effect_forest, extra)
+            let message = if nested.widens {
+                "a function this value returns may exercise {names}, which the expected type's result does not allow: a result's row may only be smaller than the one expected"
+            } else {
+                "the expected type passes this value functions that may exercise {names}, which its parameter does not accept: a parameter's row may only be larger than the one expected"
+            }
+            error_at(&c, "row-exceeded", nested.node, message)
+        }
+    }
+}
+
 /// Ends a body: every typed node written with what its type came to.
 fn finish(c: inout Checker) {
     infer.settle_rows(&c.infer)
     settle_conversions(&c)
+    check_nested_rows(&c)
     let names = types.Names(..c.world.labels, params: c.generics)
     var holes = Map<Int, typed.Hole>()
     var open = Set<Int>()
@@ -2227,8 +2260,7 @@ fn if_expr(
     }
 }
 
-/// Two branches as one type: they must agree, and a branch that never completes takes the
-/// other's type.
+/// Branches agree on their types, joining only a callable's own row.
 fn meet(
     c: inout Checker,
     node: NodeId,
@@ -2236,6 +2268,28 @@ fn meet(
     arm: TypeId,
     joined: TypeId,
 ) -> TypeId {
+    let left = c.world.types.kind(shallow(&c, arm))
+    let right = c.world.types.kind(shallow(&c, joined))
+    if let (Callable(params, result, actual), Callable(parts, returned, expected)) = (
+        left,
+        right,
+    ) {
+        let actual = infer.row(c.infer, actual)
+        let expected = infer.row(c.infer, expected)
+        if let (Row.Uses(here), Row.Uses(earlier)) = (actual, expected) {
+            if here != earlier {
+                var effects = here
+                effects.extend(earlier)
+                let row = Row.Uses(
+                    effect_rows.canonical(c.world, c.effect_forest, effects),
+                )
+                let branch = c.world.types.intern(Callable(params, result, row))
+                let common = c.world.types.intern(Callable(parts, returned, row))
+                expect(&c, node, branch, common, what)
+                return common
+            }
+        }
+    }
     expect(&c, node, arm, joined, what)
     if is_never(&c, joined) { arm } else { joined }
 }

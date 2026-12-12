@@ -218,7 +218,7 @@ pub unsafe extern "C" fn wizzy_native_builtin(
     }
 }
 
-pub fn release_resources(
+fn release_resources(
     host: &mut dyn NativeHost,
     value: GuestValue,
     moved: &[Vec<u32>],
@@ -244,42 +244,6 @@ fn release_leaves(
             .builtin(kind, vec![value], &[], module, span)
             .expect("a native resource release is infallible");
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn wizzy_native_cleanup(state: *mut NativeState, pc: u32) -> i32 {
-    // SAFETY: the native entry suspends its exclusive borrow of state during this helper.
-    let Some((state, host)) = (unsafe { entered(state, []) }) else {
-        return HELPER_FALLBACK;
-    };
-    let program = host.program();
-    let Some((module, span)) = site(program, state.body, pc) else {
-        return HELPER_FALLBACK;
-    };
-    let Op::Cleanup(dst, plan) = program.body(state.body).code[pc as usize] else {
-        return HELPER_FALLBACK;
-    };
-    let entries = &program.cleanups[plan as usize].entries;
-    if entries
-        .iter()
-        .any(|drop| state.registers[drop.slot as usize * 2 + 1] == SLOT_OPAQUE)
-    {
-        return HELPER_FALLBACK;
-    }
-    let mut leaves = VecDeque::new();
-    for drop in entries {
-        if let Some(value) = state.take_value(drop.slot) {
-            leaves.extend(owned_plan(
-                value,
-                &program.world,
-                &drop.moved,
-                drop.holds_resource,
-            ));
-        }
-    }
-    release_leaves(host, leaves, module, span);
-    state.write_value(dst, GuestValue::unit());
-    HELPER_SUCCESS
 }
 
 fn seat_builtin_writeback(

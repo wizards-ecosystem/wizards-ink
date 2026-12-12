@@ -512,7 +512,7 @@ impl Vm<'_> {
                 Err(failure) => {
                     self.suppress_on_primary(*failure);
                     self.scope_mut(scope).frame = None;
-                    let results = self.scope_mut(scope).finished_results();
+                    let results = self.scope_mut(scope).results.finished_results();
                     self.close_unwound_results(results);
                     return true;
                 }
@@ -613,7 +613,7 @@ impl Vm<'_> {
             return Some(false);
         }
         if self.scope(scope).live > 0 && self.task(current).scope.is_none() {
-            let results = self.scope_mut(scope).finished_results();
+            let results = self.scope_mut(scope).results.finished_results();
             if !results.is_empty() {
                 self.close_unwound_results(results);
                 return Some(true);
@@ -928,7 +928,7 @@ impl Vm<'_> {
 
     /// Frees a left scope, closing the results no join took before the frame's next owner.
     fn free_left_scope(&mut self, scope: usize) {
-        let results = self.scope_mut(scope).exit_results();
+        let results = self.scope_mut(scope).results.exit_results();
         self.free_scope(scope);
         self.close_unwound_results(results);
     }
@@ -957,8 +957,8 @@ impl Vm<'_> {
         let source = self.scope_mut(from);
         source.children.clear();
         source.live = 0;
-        for result in std::mem::take(&mut source.results) {
-            self.scope_mut(to).keep_result(result);
+        for result in source.results.take() {
+            self.scope_mut(to).results.keep_result(result);
         }
     }
 
@@ -1024,15 +1024,8 @@ impl Vm<'_> {
 }
 
 /// Suppresses `failure` on `primary`; a failure chain reports the deadlock once.
-pub(super) fn attach_failure(primary: &mut Panic, mut failure: Panic) {
-    if carries_deadlock(primary) {
-        drop_deadlock(&mut failure);
-        if failure.cause.is_deadlock() {
-            primary.suppressed.append(&mut failure.suppressed);
-            return;
-        }
-    }
-    primary.suppressed.push(failure);
+pub(super) fn attach_failure(primary: &mut Panic, failure: Panic) {
+    primary.suppress(failure);
 }
 
 fn close_call(close: FnId, arg: Reg) -> Invocation {
@@ -1042,20 +1035,5 @@ fn close_call(close: FnId, arg: Reg) -> Invocation {
         start: arg,
         count: 1,
         writebacks: 0,
-    }
-}
-
-fn carries_deadlock(failure: &Panic) -> bool {
-    failure.cause.is_deadlock() || failure.suppressed.iter().any(carries_deadlock)
-}
-
-fn drop_deadlock(failure: &mut Panic) {
-    for mut cause in std::mem::take(&mut failure.suppressed) {
-        drop_deadlock(&mut cause);
-        if cause.cause.is_deadlock() {
-            failure.suppressed.append(&mut cause.suppressed);
-        } else {
-            failure.suppressed.push(cause);
-        }
     }
 }

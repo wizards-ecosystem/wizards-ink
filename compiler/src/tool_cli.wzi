@@ -1,0 +1,244 @@
+import std.env
+import std.fs
+import std.io
+import std.json
+import manifest
+import query_catalogue
+import query_catalogue.Question
+import query_inputs
+import query_inputs.Input
+import query_inputs.Target
+import query_service
+import query_stdio
+import tool_docs
+import tool_mcp
+import tool_lsp
+import tool_paths
+import tool_json
+
+pub fn launch(caps: Caps, command: String, words: List<String>)
+    uses env, fs.read, io, proc
+{
+    match run(caps, command, words) {
+        Ok(()) => {}
+        Err(why) => {
+            if command == "query" {
+                let detail = tool_json.object(
+                    [
+                        tool_json.member("code", json.Value.Text("query-failed")),
+                        tool_json.member("message", json.Value.Text(why)),
+                    ],
+                )
+                let report = tool_json.object([tool_json.member("error", detail)])
+                io.write("{json.write(report)}\n")
+                io.flush()
+            } else {
+                io.eprint("error: {why}\n")
+            }
+            exit(1)
+        }
+    }
+}
+
+fn run(caps: Caps, command: String, words: List<String>) -> Result<(), String>
+    uses env, fs.read, io
+{
+    if command == "query" && ["-h", "--help"].contains(words.get(0) ?? "") {
+        query_help()
+        return Ok(())
+    }
+    var args = words
+    let standard = if args.get(0) == Some("--standard-sources") {
+        let standard = args.get(1) ?? return Err("--standard-sources needs a directory")
+        args = args[2..args.len()]
+        standard
+    } else {
+        env.var("WZI_STANDARD_SOURCES")
+            ?? return Err(
+                "the standard sources path is required; set WZI_STANDARD_SOURCES or use --standard-sources DIR",
+            )
+    }
+    if command == "query" && ["-h", "--help"].contains(args.get(0) ?? "") {
+        query_help()
+        return Ok(())
+    }
+    let release = env.var("WZI_RELEASE") ?? "0.3.0"
+    let levels = env.var("WZI_LEVELS") ?? "2026"
+    let toolchain =
+        manifest.toolchain(release, levels)
+            ?? return Err("invalid toolchain release or levels")
+    let input = Input(standard, root: None, toolchain)
+    match command {
+        "serve" if args.len() == 0 => query_stdio.serve(caps, input, release)
+        "lsp" if args.len() == 0 => try tool_lsp.serve(caps, input, release)
+        "query" => try ask(caps, input, args)
+        "doc" => try doc(caps, input, args)
+        "mcp" => try mcp(caps, input, args, release)
+        _ => return Err("unexpected arguments for `{command}`")
+    }
+    Ok(())
+}
+
+fn query_help() uses io {
+    io.write(
+        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN]\n\n",
+    )
+    for entry in query_catalogue.catalogue() {
+        if entry.question != Question.Open && entry.question != Question.Edit {
+            io.write("  {entry.name}  {entry.summary}\n")
+        }
+    }
+    io.flush()
+}
+
+fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
+    uses env, fs.read, io
+{
+    let question = args.get(0) ?? return Err("query needs a question")
+    let entry =
+        query_catalogue.lookup(question) ?? return Err("unknown query `{question}`")
+    if entry.question == Question.Open || entry.question == Question.Edit {
+        return Err("`{question}` is a session operation")
+    }
+    var options = Map<String, String>()
+    var index = 1
+    while index < args.len() {
+        let option = args[index]
+        index += 1
+        if option == "--offline" {
+            continue
+        }
+        if !["--file", "--root", "--line", "--column"].contains(option) {
+            return Err("unknown query option `{option}`")
+        }
+        if options.contains_key(option) {
+            return Err("duplicate query option `{option}`")
+        }
+        options[option] = args.get(index) ?? return Err("`{option}` needs a value")
+        index += 1
+    }
+    let file = options["--file"]
+    let root = options["--root"]
+    let position = entry.params.any(fn(param) { param.name == "line" })
+    let params = if position {
+        let file = file ?? return Err("`{question}` needs --file, --line, and --column")
+        let line = try coordinate(options["--line"], "--line")
+        let column = try coordinate(options["--column"], "--column")
+        [
+            tool_json.member("file", json.Value.Text(file)),
+            tool_json.member("line", tool_json.number(line)),
+            tool_json.member("column", tool_json.number(column)),
+        ]
+    } else {
+        if options.contains_key("--line") || options.contains_key("--column")
+            || (file.is_some() && root.is_some()) {
+            return Err("`{question}` takes one target (--root or --file) and no position")
+        }
+        if entry.question == Question.Format {
+            [
+                tool_json.member(
+                    "file",
+                    json.Value.Text(file ?? return Err("format needs --file")),
+                ),
+            ]
+        } else {
+            []
+        }
+    }
+    let target = match (root, file) {
+        (Some(root), _) => tool_json.member("root", json.Value.Text(root))
+        (_, Some(file)) => tool_json.member("file", json.Value.Text(file))
+        _ => tool_json.member("root", json.Value.Text("."))
+    }
+    var service = query_service.new(input)
+    let _ = try query_service.call(caps, &service, "open", tool_json.object([target]))
+    let answer = try query_service.call(
+        caps,
+        &service,
+        question,
+        tool_json.object(params),
+    )
+    io.write("{json.write(answer)}\n")
+    io.flush()
+    Ok(())
+}
+
+fn coordinate(text: String?, option: String) -> Result<Int, String> {
+    let text = text ?? return Err("`{option}` is required")
+    let value =
+        tool_json.decimal(text) ?? return Err("`{option}` needs a positive integer")
+    if value == 0 {
+        return Err("`{option}` needs a positive integer")
+    }
+    Ok(value - 1)
+}
+
+fn doc(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
+    uses env, fs.read, io
+{
+    var target: Target? = None
+    var private = false
+    var machine = false
+    var index = 0
+    while index < args.len() {
+        let option = args[index]
+        index += 1
+        match option {
+            "--private" => {
+                private = true
+            }
+            "--json" => {
+                machine = true
+            }
+            "--offline" => {}
+            "--root" => {
+                if target.is_some() {
+                    return Err("doc takes one source path or project root")
+                }
+                let root = args.get(index) ?? return Err("--root needs a directory")
+                index += 1
+                target = Some(Target.Project(root))
+            }
+            _ if option.starts_with("-") => return Err("unknown doc option `{option}`")
+            _ => {
+                if target.is_some() {
+                    return Err("doc takes one source path or project root")
+                }
+                target = Some(Target.File(option))
+            }
+        }
+    }
+    let snapshot = try query_inputs.opened(
+        caps,
+        input,
+        target ?? Target.Project("."),
+        Map<String, String>(),
+    )
+    let page = try tool_docs.render(snapshot, private, machine)
+    io.write(page)
+    io.flush()
+    Ok(())
+}
+
+fn mcp(
+    caps: Caps,
+    input: Input,
+    args: List<String>,
+    release: String,
+) -> Result<(), String>
+    uses env, fs.read, io
+{
+    let named = match args.len() {
+        0 => "."
+        2 if args[0] == "--root" => args[1]
+        _ => return Err("usage: wzi mcp [--root DIR]")
+    }
+    let path = tool_paths.absolute(named)
+    let folder = match fs.read_only(caps, path) {
+        Ok(folder) => folder
+        Err(error) => return Err("cannot confine to `{path}`: {error}")
+    }
+    let root = query_inputs.SourceRoot(path, folder)
+    tool_mcp.serve(caps, Input(..input, root: Some(root)), release)
+    Ok(())
+}

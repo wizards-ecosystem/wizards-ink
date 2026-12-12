@@ -526,6 +526,11 @@ fn main() uses io {
     for (source, code, occurrences) in [
         (source.to_string(), "unused-result", 2),
         (
+            read_case("a_live_resource_is_not_overwritten.wzi"),
+            "resource-overwritten",
+            2,
+        ),
+        (
             read_case("optional_access_does_not_copy_a_resource.wzi"),
             "linear-element-copy",
             1,
@@ -1153,6 +1158,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     INDEX_IMAGE,
     COMPOUND_IMAGE,
     mutated_self_images::CASE,
+    "crates/wizc/tests/programs/core/a_failed_default_leaves_pending_arguments_with_its_caller.wzi",
     "crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi",
     "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
     "crates/wizc/tests/programs/core/an_inout_function_slot_keeps_its_row.wzi",

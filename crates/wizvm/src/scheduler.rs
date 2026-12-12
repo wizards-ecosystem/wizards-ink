@@ -127,17 +127,11 @@ impl Vm<'_> {
     }
 
     pub(super) fn task_by_key(&self, key: TaskKey) -> Option<&Task> {
-        self.tasks
-            .get(key.slot as usize)
-            .and_then(Option::as_ref)
-            .filter(|task| task.key == key)
+        self.tasks.get_task(key)
     }
 
     pub(super) fn task_by_key_mut(&mut self, key: TaskKey) -> Option<&mut Task> {
-        self.tasks
-            .get_mut(key.slot as usize)
-            .and_then(Option::as_mut)
-            .filter(|task| task.key == key)
+        self.tasks.get_task_mut(key)
     }
 
     pub(super) fn scope(&self, id: usize) -> &Scope {
@@ -163,10 +157,9 @@ impl Vm<'_> {
     }
 
     pub(super) fn enqueue_ready(&mut self, id: usize) {
-        if std::mem::replace(&mut self.ready_queued[id], true) {
+        if !self.ready.enqueue(id) {
             return;
         }
-        self.ready.push_back(id);
         let key = self.task(id).key;
         self.observe_transition(key, wizexec::runtime::observations::Kind::Queued, None);
     }
@@ -232,15 +225,9 @@ impl Vm<'_> {
     }
 
     pub(super) fn remove_ready(&mut self, id: usize) {
-        if !std::mem::replace(&mut self.ready_queued[id], false) {
+        if !self.ready.remove(id) {
             return;
         }
-        let at = self
-            .ready
-            .iter()
-            .position(|candidate| *candidate == id)
-            .expect("a queued task is present");
-        self.ready.remove(at);
         self.observe_transition(
             self.task(id).key,
             wizexec::runtime::observations::Kind::QueueAbandoned,
@@ -380,13 +367,10 @@ impl Vm<'_> {
             } else if self.ready.is_empty() {
                 continue;
             }
-            let choice = self
-                .driver
-                .choose_queued_task(&self.ready, self.schedule_event);
-            self.schedule_event += 1;
-            let at = choice.min(self.ready.len() - 1);
-            let id = self.ready.remove(at).expect("the ready queue is nonempty");
-            self.ready_queued[id] = false;
+            let id = self
+                .ready
+                .next(&mut self.driver)
+                .expect("the ready queue is nonempty");
             let Some(task) = self.tasks[id].as_mut() else {
                 unreachable!("the ready queue contains only live tasks")
             };

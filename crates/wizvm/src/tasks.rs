@@ -11,13 +11,13 @@ use wizexec::interp::value::{
 use wizexec::interp::{Panic, StackEntry, heap};
 use wizexec::runtime::host::{Completion, OpId};
 use wizexec::runtime::observations::CrossingSite;
+use wizexec::scheduler::{ScopeResult, ScopeResults};
+
+pub(super) use wizexec::scheduler::TaskHandle as SchedulerTaskHandle;
 use wizir::code::{BodyId, Reg};
 
 use super::unwind::{Unwind, attach_failure};
 use super::{DEFERRED_DROP_BUDGET, Frame, Ret, Site, Slot, Trap, Vm};
-
-/// The result count below which a scope does not look for settled results.
-const SETTLE_FLOOR: usize = 16;
 
 /// What a parked green task remembers.
 pub(super) struct Saved {
@@ -167,90 +167,6 @@ pub(super) struct PreparedTask {
     pub(super) ownership: CallOwnership,
 }
 
-#[derive(Clone)]
-pub(super) enum SchedulerTaskHandle {
-    Heap(Heap<RefCell<TaskResult>>),
-    #[cfg(not(target_family = "wasm"))]
-    Compact(wizexec::native::NativeScalarTask),
-}
-
-impl SchedulerTaskHandle {
-    pub(super) fn is_unique(&self) -> bool {
-        match self {
-            Self::Heap(handle) => handle.is_unique(),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.is_unique(),
-        }
-    }
-
-    fn set_running(&self, key: TaskKey) {
-        match self {
-            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Running(key),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_running(key),
-        }
-    }
-
-    fn set_done(&self, value: Value) {
-        match self {
-            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_done(
-                wizexec::native::NativeValue::of_guest(&value)
-                    .unwrap_or_else(|| unreachable!("a compact scalar task returned {value:?}")),
-            ),
-        }
-    }
-
-    fn set_cancelled(&self) {
-        match self {
-            Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Cancelled,
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => handle.set_cancelled(),
-        }
-    }
-
-    /// Marks the result as its exited scope's, and takes what no join took.
-    fn exit(&self) -> Option<Value> {
-        match self {
-            Self::Heap(handle) => {
-                match std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Exited) {
-                    TaskResult::Done(value) => Some(value),
-                    _ => None,
-                }
-            }
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => {
-                handle.set_exited();
-                None
-            }
-        }
-    }
-
-    fn is_done(&self) -> bool {
-        match self {
-            Self::Heap(handle) => matches!(&*handle.borrow(), TaskResult::Done(_)),
-            #[cfg(not(target_family = "wasm"))]
-            Self::Compact(handle) => {
-                matches!(handle.status(), wizexec::native::NativeTaskStatus::Done(_))
-            }
-        }
-    }
-}
-
-/// A child's result, which its scope closes at exit unless a join took it.
-pub(super) struct ScopeResult {
-    handle: SchedulerTaskHandle,
-    linear: bool,
-}
-
-impl ScopeResult {
-    /// Nothing is left to close and no handle can reach it.
-    pub(super) fn settled(&self) -> bool {
-        self.handle.is_unique() && !(self.linear && self.handle.is_done())
-    }
-}
-
 /// The fault domain a `supervise` drew around its one child.
 pub(super) struct Domain {
     /// The frame and resume point of the `supervise` instruction that drew it.
@@ -280,8 +196,7 @@ pub(super) struct Scope {
     pub(super) live: usize,
     pub(super) failure: Option<Box<Panic>>,
     /// Every child's result in spawn order, less those already settled.
-    pub(super) results: Vec<ScopeResult>,
-    pub(super) settled_at: usize,
+    pub(super) results: ScopeResults,
     /// Set for a scope a `supervise` drew: its child's failure is a value for the supervisor, not a raise.
     pub(super) domain: Option<Domain>,
 }
@@ -294,36 +209,6 @@ impl Scope {
 
     pub(super) fn living_children(&self) -> Vec<TaskKey> {
         self.children.iter().flatten().copied().collect()
-    }
-
-    pub(super) fn keep_result(&mut self, result: ScopeResult) {
-        self.results.push(result);
-        if self.results.len() > (2 * self.settled_at).max(SETTLE_FLOOR) {
-            self.results.retain(|result| !result.settled());
-            self.settled_at = self.results.len();
-        }
-    }
-
-    /// The delivered results no join took, in spawn order.
-    pub(super) fn finished_results(&mut self) -> Vec<Value> {
-        let mut finished = Vec::new();
-        self.results.retain(|result| {
-            if result.handle.is_done() {
-                finished.extend(result.handle.exit());
-                false
-            } else {
-                true
-            }
-        });
-        finished
-    }
-
-    /// Every result no join took, in spawn order; a join after this fails.
-    pub(super) fn exit_results(&mut self) -> Vec<Value> {
-        std::mem::take(&mut self.results)
-            .iter()
-            .filter_map(|result| result.handle.exit())
-            .collect()
     }
 }
 
@@ -386,7 +271,7 @@ impl Vm<'_> {
                 ownership: CallOwnership::Guest(permit),
             }),
             Err(refusal) => {
-                self.free_tasks.insert(key.slot as usize);
+                self.tasks.retire(key.slot as usize);
                 let mut failure = self.depth_failure(refusal, key, body, site.into());
                 failure.unwind_module = site.module;
                 failure.unwind_span = site.span;
@@ -396,22 +281,7 @@ impl Vm<'_> {
     }
 
     pub(super) fn task_slot(&mut self) -> TaskKey {
-        let (id, generation) = if let Some(id) = self.free_tasks.pop_first() {
-            let generation = self.task_generations[id]
-                .checked_add(1)
-                .expect("a scheduler task generation is exhausted");
-            self.task_generations[id] = generation;
-            (id, generation)
-        } else {
-            self.tasks.push(None);
-            self.ready_queued.push(false);
-            self.task_generations.push(0);
-            (self.tasks.len() - 1, 0)
-        };
-        TaskKey {
-            slot: u32::try_from(id).expect("the scheduler supports at most u32::MAX task slots"),
-            generation,
-        }
+        self.tasks.allocate()
     }
 
     /// A native closure task gets its heap context only if it comes to need a frame.
@@ -456,7 +326,7 @@ impl Vm<'_> {
             stalled: false,
         });
         let entry = self.scope_mut(scope);
-        entry.keep_result(ScopeResult { handle, linear });
+        entry.results.keep_result(ScopeResult { handle, linear });
         entry.children.push(Some(key));
         let slot = entry.children.len() - 1;
         entry.live += 1;
@@ -496,8 +366,7 @@ impl Vm<'_> {
             retired: 0,
             live: 0,
             failure: None,
-            results: Vec::new(),
-            settled_at: 0,
+            results: ScopeResults::default(),
             domain: None,
         };
         let id = if let Some(id) = self.free_scopes.pop_first() {
@@ -535,7 +404,7 @@ impl Vm<'_> {
     /// Leaves the quiescent innermost scope, closing the results no join took.
     pub(super) fn leave_scope(&mut self, scope: usize) {
         self.task_mut(self.current).open.pop();
-        let results = self.scope_mut(scope).exit_results();
+        let results = self.scope_mut(scope).results.exit_results();
         retire_results(results);
         self.free_scope(scope);
     }
@@ -910,7 +779,7 @@ impl Vm<'_> {
     }
 
     fn free_task(&mut self, id: usize) {
-        debug_assert!(!self.ready_queued[id]);
+        debug_assert!(!self.ready.contains(id));
         self.observe_transition(
             self.task(id).key,
             wizexec::runtime::observations::Kind::Retired,
@@ -927,7 +796,7 @@ impl Vm<'_> {
         }
         // Pay a budget here too, so the queue drains at the rate tasks retire.
         drain_deferred(DEFERRED_DROP_BUDGET);
-        self.free_tasks.insert(id);
+        self.tasks.retire(id);
     }
 
     fn append_failure(primary: &mut Option<Box<Panic>>, failure: Box<Panic>) {

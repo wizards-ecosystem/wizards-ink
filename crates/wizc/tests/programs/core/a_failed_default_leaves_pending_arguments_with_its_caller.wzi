@@ -1,0 +1,20 @@
+// run
+// rules: R-UNWIND
+resource Ticket {
+    name: String
+}
+
+fn close(ticket: Ticket) uses io {
+    let Ticket(name: name) = ticket
+    print("closed {name}")
+}
+
+fn consume(ticket: read Ticket, number: Int = 1 / 0) uses io {
+    print("{ticket.name} {number}")
+}
+
+fn main() uses io {
+    let outer = Ticket(name: "outer")
+    print(outer.name)
+    consume(Ticket(name: "pending"))
+}

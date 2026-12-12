@@ -1,0 +1,175 @@
+import std.io
+import std.json
+import tool_json
+import tool_wire
+
+pub enum Frame {
+    End
+    Received(json.Value)
+    Refused(String)
+    Unrecoverable(String)
+}
+
+pub fn read() -> Frame uses io {
+    var declared_length: Int? = None
+    var saw_length = false
+    var saw_type = false
+    var size = 0
+    var refused: String? = None
+    loop {
+        let line = match tool_wire.line(tool_wire.header_limit, false) {
+            tool_wire.Read.End =>
+                return if size == 0 {
+                    End
+                } else {
+                    Unrecoverable("the message ends inside its header block")
+                }
+            tool_wire.Read.TooLong =>
+                return Unrecoverable("an LSP header line exceeds the byte limit")
+            tool_wire.Read.LineRead(line) => line
+        }
+        if line.ending == tool_wire.Ending.Eof {
+            return Unrecoverable("the message ends inside its header block")
+        }
+        let crlf = line.ending == tool_wire.Ending.Crlf
+        size += line.bytes.len() + (if crlf { 2 } else { 1 })
+        if size > tool_wire.header_block_limit {
+            return Unrecoverable("the LSP header block exceeds the byte limit")
+        }
+        if !crlf && refused.is_none() {
+            refused = Some("an LSP header line must end with CRLF")
+        }
+        if line.bytes.len() == 0 {
+            break
+        }
+        let bytes = line.bytes
+        var ascii = true
+        for byte in bytes {
+            if byte >= 128 || (byte < 32 && byte != 9) || byte == 127 {
+                ascii = false
+                break
+            }
+        }
+        if !ascii {
+            refused = Some(refused ?? "LSP headers must be ASCII")
+            continue
+        }
+        let text = match bytes.decode_utf8() {
+            Ok(text) => text
+            Err(_) => return Unrecoverable("LSP headers must be ASCII")
+        }
+        let parts = text.split(":")
+        if parts.len() < 2 || parts[0] == "" || parts[0].contains(" ")
+            || parts[0].contains("\t") {
+            refused = Some(refused ?? "malformed LSP header")
+            continue
+        }
+        let value = parts[1..parts.len()].join(":").trim()
+        match parts[0].to_lower() {
+            "content-length" => {
+                let next = tool_json.decimal(value)
+                if saw_length {
+                    if declared_length.is_none() || next != declared_length {
+                        return Unrecoverable(
+                            "conflicting Content-Length headers make the frame boundary ambiguous",
+                        )
+                    }
+                    refused = Some(refused ?? "duplicate Content-Length header")
+                }
+                declared_length = next
+                saw_length = true
+            }
+            "content-type" => {
+                if saw_type {
+                    refused = Some(refused ?? "duplicate Content-Type header")
+                }
+                if let Err(why) = content_type(value) {
+                    refused = Some(refused ?? why)
+                }
+                saw_type = true
+            }
+            _ => {}
+        }
+    }
+    let length =
+        declared_length
+            ?? return Unrecoverable(
+                refused ?? "a message needs a valid Content-Length header",
+            )
+    if length > tool_wire.message_limit {
+        return Unrecoverable(
+            "the LSP message exceeds the {tool_wire.message_limit}-byte transport limit",
+        )
+    }
+    if let Some(why) = refused {
+        if drain(length) {
+            return Refused(why)
+        }
+        return Unrecoverable("the message is shorter than its Content-Length")
+    }
+    let payload =
+        io.read_bytes(length)
+            ?? return Unrecoverable("the message is shorter than its Content-Length")
+    if payload.len() != length {
+        return Unrecoverable("the message is shorter than its Content-Length")
+    }
+    let text = match payload.decode_utf8() {
+        Ok(text) => text
+        Err(_) => return Refused("the message body is not UTF-8")
+    }
+    match json.parse(text) {
+        Ok(value) => Received(value)
+        Err(_) => Refused("the message body is not JSON")
+    }
+}
+
+fn drain(length: Int) -> Bool uses io {
+    var remaining = length
+    while remaining > 0 {
+        let next = min(remaining, 65536)
+        let bytes = io.read_bytes(next) ?? return false
+        if bytes.len() < next {
+            return false
+        }
+        remaining -= next
+    }
+    true
+}
+
+fn content_type(value: String) -> Result<(), String> {
+    let parts = value.split(";")
+    if (parts.get(0) ?? "").trim().to_lower() != "application/vscode-jsonrpc" {
+        return Err("the LSP Content-Type must be application/vscode-jsonrpc")
+    }
+    var seen = false
+    for at in 1..parts.len() {
+        let pair = parts[at].split("=")
+        if pair.len() != 2 {
+            return Err("the LSP Content-Type has an invalid parameter")
+        }
+        if pair[0].trim().to_lower() != "charset" {
+            continue
+        }
+        if seen {
+            return Err("the LSP Content-Type has more than one charset")
+        }
+        seen = true
+        var charset = pair[1].trim().to_lower()
+        if charset.starts_with("\"") && charset.ends_with("\"") && charset.len() >= 2 {
+            charset = charset.slice(1..charset.len() - 1)
+        }
+        if charset.contains("\"") {
+            return Err("the LSP Content-Type charset has invalid quoting")
+        }
+        if charset != "utf-8" && charset != "utf8" {
+            return Err("the LSP Content-Type charset must be UTF-8")
+        }
+    }
+    Ok(())
+}
+
+pub fn write(value: json.Value) uses io {
+    let text = json.write(value)
+    io.write("Content-Length: {text.byte_count()}\r\n\r\n{text}")
+    io.flush()
+}

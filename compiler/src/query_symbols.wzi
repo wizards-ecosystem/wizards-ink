@@ -1,0 +1,437 @@
+import std.json
+import query_facts
+import query_facts.Cursor
+import query_inputs.Snapshot
+import token.TokenKind
+import tool_json
+import tool_locations
+import tool_locations.Location
+import tree.NodeId
+import tree.NodeKind
+import typed
+import types.TypeId
+import view
+import world
+import world.World
+
+pub enum Meaning {
+    Named
+    Value(TypeId, List<String>)
+    Function(Int)
+    Builtin(Int)
+    Variant(Int, Int)
+}
+
+pub struct Symbol {
+    name: String
+    kind: String
+    meaning: Meaning
+    assignable: Bool
+    required: List<String>
+    location: Location?
+}
+
+struct Scope {
+    start: Int
+    end: Int
+    visible: Int
+    assignable: Bool
+    parameter: Bool
+}
+
+pub fn at(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
+    let found = snapshot.analysis.program.world
+    let module = found.hosts + cursor.index
+    var symbols = bindings(snapshot, cursor)
+    symbols.extend(module_values(snapshot, module, false))
+    symbols.extend(variants(snapshot, module))
+    symbols.extend(
+        module_values(snapshot, found.prelude, true).filter(
+            fn(item) { item.kind != "constant" },
+        ),
+    )
+    symbols.extend(module_types(snapshot, module, false))
+    let built = snapshot.language.names.built_in_types
+    for (name, _) in built.scalars {
+        symbols.push(named(name, "struct"))
+    }
+    for (name, _) in built.containers {
+        symbols.push(named(name, "struct"))
+    }
+    for (name, id) in found.owned {
+        symbols.push(
+            named(
+                name,
+                if found.defs[id].kind == world.DefKind.EnumDef {
+                    "enum"
+                } else {
+                    "struct"
+                },
+            ),
+        )
+    }
+    for (name, _) in found.modules[module].imports {
+        symbols.push(named(name, "module"))
+    }
+    ordered(symbols)
+}
+
+pub fn module_types(snapshot: Snapshot, module: Int, public: Bool) -> List<Symbol> {
+    let found = snapshot.analysis.program.world
+    var symbols = List<Symbol>()
+    for (name, id) in found.modules[module].types {
+        let def = found.defs[id]
+        if visible(name) && (!public || (def.module == module && def.public)) {
+            let kind = if def.kind == world.DefKind.EnumDef { "enum" } else { "struct" }
+            let location = locate(snapshot, def.module, def.name_start, def.name_end)
+            symbols.push(
+                Symbol(
+                    name,
+                    kind,
+                    meaning: Meaning.Named,
+                    assignable: false,
+                    required: [],
+                    location,
+                ),
+            )
+        }
+    }
+    symbols
+}
+
+pub fn module_values(snapshot: Snapshot, module: Int, public: Bool) -> List<Symbol> {
+    let found = snapshot.analysis.program.world
+    var symbols = List<Symbol>()
+    for id in 0..found.consts.len() {
+        let definition = found.consts[id]
+        if definition.module == module && visible(definition.name)
+            && (!public || definition.public) {
+            let ty = constant_type(snapshot, id)
+            symbols.push(
+                Symbol(
+                    name: definition.name,
+                    kind: "constant",
+                    meaning: ty.map(fn(ty) { Meaning.Value(ty, []) }) ?? Meaning.Named,
+                    assignable: false,
+                    required: [],
+                    location: None,
+                ),
+            )
+        }
+    }
+    for id in 0..found.fns.len() {
+        let definition = found.fns[id]
+        if definition.module == module && definition.conformance.is_none()
+            && visible(definition.name)
+            && (!public || definition.public) {
+            symbols.push(function(snapshot, id, false))
+        }
+    }
+    for id in 0..found.builtins.len() {
+        let definition = found.builtins[id]
+        if definition.module == module && visible(definition.name) {
+            symbols.push(builtin(found, id))
+        }
+    }
+    symbols
+}
+
+fn constant_type(snapshot: Snapshot, id: Int) -> TypeId? {
+    let found = snapshot.analysis.program.world
+    let definition = found.consts[id]
+    if definition.annotation.is_some() {
+        return definition.annotation
+    }
+    let index = definition.module - found.hosts
+    let module = snapshot.analysis.program.modules.get(index) ?? return None
+    let syntax = snapshot.modules[index].outlined.syntax
+    for body in module.bodies {
+        if body.owner == typed.Owner.OfConstant(id) {
+            let value = view.constant_value(syntax, body.root) ?? return None
+            let row = typed.row(body, value) ?? return None
+            return body.types[row]
+        }
+    }
+    None
+}
+
+pub fn function(snapshot: Snapshot, id: Int, include_location: Bool) -> Symbol {
+    let found = snapshot.analysis.program.world
+    let definition = found.fns[id]
+    let location = if include_location {
+        locate(snapshot, definition.module, definition.name_start, definition.name_end)
+    } else {
+        None
+    }
+    Symbol(
+        name: definition.name,
+        kind: "function",
+        meaning: Meaning.Function(id),
+        assignable: false,
+        required: query_facts.effect_names(found, definition.signature.effects),
+        location,
+    )
+}
+
+pub fn builtin(found: World, id: Int) -> Symbol {
+    let definition = found.builtins[id]
+    Symbol(
+        name: definition.name,
+        kind: "builtin",
+        meaning: Meaning.Builtin(id),
+        assignable: false,
+        required: query_facts.effect_names(found, definition.signature.effects),
+        location: None,
+    )
+}
+
+pub fn variant(snapshot: Snapshot, id: Int, index: Int) -> Symbol {
+    let found = snapshot.analysis.program.world
+    let def = found.defs[id]
+    Symbol(
+        name: def.variants[index].name,
+        kind: "variant",
+        meaning: Meaning.Variant(id, index),
+        assignable: false,
+        required: [],
+        location: locate(snapshot, def.module, def.name_start, def.name_end),
+    )
+}
+
+fn variants(snapshot: Snapshot, module: Int) -> List<Symbol> {
+    let found = snapshot.analysis.program.world
+    var names = Map<String, Symbol>()
+    for id in 0..found.defs.len() {
+        let def = found.defs[id]
+        if def.kind != world.DefKind.EnumDef
+            || (def.module != module && !world.variant_enums(found).contains(id)) {
+            continue
+        }
+        for index in 0..def.variants.len() {
+            let symbol = variant(snapshot, id, index)
+            names[symbol.name] = if names.contains_key(symbol.name) {
+                named(symbol.name, "variant")
+            } else {
+                symbol
+            }
+        }
+    }
+    var result = List<Symbol>()
+    for (_, symbol) in names {
+        result.push(symbol)
+    }
+    result
+}
+
+fn bindings(snapshot: Snapshot, cursor: Cursor) -> List<Symbol> {
+    let syntax = snapshot.modules[cursor.index].outlined.syntax
+    let tree = parents(syntax)
+    let found = snapshot.analysis.program
+    let source = snapshot.units[cursor.index]
+    var live = List<(Int, Symbol)>()
+    for body in found.modules[cursor.index].bodies {
+        if view.generated(syntax, body.root)
+            || !contains(syntax, body.root, cursor.offset) {
+            continue
+        }
+        let generics = query_facts.generics(found.world, body)
+        for row in 0..body.matched.len() {
+            if let Some(typed.Matched.BindsSlot(_)) = body.matched[row] {
+                let node = NodeId(index: body.first + row)
+                let region = binding_scope(syntax, tree, node) ?? continue
+                if cursor.offset < region.visible
+                    || !(region.start <= cursor.offset <= region.end) {
+                    continue
+                }
+                let word = view.first_word(syntax, node) ?? continue
+                let ty = body.types[row] ?? continue
+                if !visible(word.text) || word.text == "_" {
+                    continue
+                }
+                let kind = if region.parameter { "parameter" } else { "binding" }
+                let at = Location(source, start: word.start, end: word.end)
+                let symbol = Symbol(
+                    name: word.text,
+                    kind,
+                    meaning: Meaning.Value(ty, generics),
+                    assignable: region.assignable,
+                    required: [],
+                    location: Some(at),
+                )
+                live.push((region.end - region.start, symbol))
+            }
+        }
+    }
+    live.sort_by_key(fn((width, _)) { width })
+    live.map(fn((_, symbol)) { symbol })
+}
+
+pub fn parents(syntax: view.Syntax) -> List<NodeId?> {
+    var tree = List<NodeId?>()
+    for _ in 0..syntax.written_nodes {
+        tree.push(None)
+    }
+    for index in 0..syntax.written_nodes {
+        let node = NodeId(index)
+        for child in view.children(syntax, node) {
+            tree[child.index] = Some(node)
+        }
+    }
+    tree
+}
+
+fn binding_scope(syntax: view.Syntax, parents: List<NodeId?>, binder: NodeId) -> Scope? {
+    var parent = parents[binder.index]
+    while let Some(node) = parent {
+        let kind = view.kind(syntax, node)
+        match kind {
+            NodeKind.LetStmt => {
+                let block = parents[node.index] ?? return None
+                let assignable = view.has_token(syntax, node, TokenKind.Var)
+                return Some(
+                    scope_of(syntax, block, view.end(syntax, node), assignable, false),
+                )
+            }
+            NodeKind.Param => {
+                let list = parents[node.index] ?? return None
+                let function = parents[list.index] ?? return None
+                let assignable = view.has_token(syntax, node, TokenKind.Inout)
+                return Some(
+                    scope_of(syntax, function, view.end(syntax, node), assignable, true),
+                )
+            }
+            NodeKind.ForStmt => {
+                let body = view.children(syntax, node).get(2) ?? return None
+                return Some(
+                    scope_of(syntax, body, view.start(syntax, body), false, false),
+                )
+            }
+            NodeKind.MatchArm =>
+                return Some(
+                    scope_of(syntax, node, view.end(syntax, binder), false, false),
+                )
+            NodeKind.LetCondition => {
+                let statement = parents[node.index] ?? return None
+                let body = view.child(syntax, statement, NodeKind.Block) ?? return None
+                return Some(
+                    scope_of(syntax, body, view.start(syntax, body), false, false),
+                )
+            }
+            _ => {}
+        }
+        parent = parents[node.index]
+    }
+    None
+}
+
+fn scope_of(
+    syntax: view.Syntax,
+    node: NodeId,
+    visible: Int,
+    assignable: Bool,
+    parameter: Bool,
+) -> Scope {
+    Scope(
+        start: view.start(syntax, node),
+        end: view.end(syntax, node),
+        visible,
+        assignable,
+        parameter,
+    )
+}
+
+fn contains(syntax: view.Syntax, node: NodeId, offset: Int) -> Bool {
+    view.start(syntax, node) <= offset <= view.end(syntax, node)
+}
+
+pub fn locate(snapshot: Snapshot, module: Int, start: Int, end: Int) -> Location? {
+    let found = snapshot.analysis.program.world
+    let index = module - found.hosts
+    if index < 0 || index >= snapshot.count {
+        return None
+    }
+    let source = snapshot.units[index]
+    Some(Location(source, start, end))
+}
+
+fn visible(name: String) -> Bool {
+    name != "" && !name.starts_with("#")
+}
+
+pub fn named(name: String, kind: String) -> Symbol {
+    Symbol(
+        name,
+        kind,
+        meaning: Meaning.Named,
+        assignable: false,
+        required: [],
+        location: None,
+    )
+}
+
+pub fn ordered(symbols: List<Symbol>) -> List<Symbol> {
+    var seen = Set<(String, String)>()
+    var output = List<Symbol>()
+    for symbol in symbols {
+        let key = (symbol.name, symbol.kind)
+        if !seen.contains(key) {
+            seen.add(key)
+            output.push(symbol)
+        }
+    }
+    output.sort_by_key(fn(symbol) { symbol.name })
+    output
+}
+
+pub fn type_text(found: World, meaning: Meaning) -> String? {
+    match meaning {
+        Meaning.Named => None
+        Meaning.Value(ty, generics) => Some(found.display(generics, ty))
+        Meaning.Function(id) => {
+            let row = found.fns[id]
+            Some(query_facts.signature_type(found, row.generics.names, row.signature))
+        }
+        Meaning.Builtin(id) => {
+            let row = found.builtins[id]
+            Some(query_facts.signature_type(found, row.generics.names, row.signature))
+        }
+        Meaning.Variant(id, index) => {
+            let def = found.defs[id]
+            let variant = def.variants[index]
+            let result = if def.generics.names.len() == 0 {
+                def.name
+            } else {
+                "{def.name}<{def.generics.names.join(", ")}>"
+            }
+            if variant.payload.len() == 0 {
+                return Some(result)
+            }
+            let args = variant
+                .payload
+                .map(fn(ty) { found.display(def.generics.names, ty) })
+            Some("fn({args.join(", ")}) -> {result}")
+        }
+    }
+}
+
+pub fn structured(found: World, symbol: Symbol) -> json.Value {
+    let ty = type_text(found, symbol.meaning)
+    tool_json.object(
+        [
+            tool_json.member("name", json.Value.Text(symbol.name)),
+            tool_json.member("kind", json.Value.Text(symbol.kind)),
+            tool_json.member("ty", ty.map(json.Value.Text) ?? json.Value.Null),
+            tool_json.member("assignable", json.Value.Bool(symbol.assignable)),
+            tool_json.member("required", tool_json.strings(symbol.required)),
+            tool_json.member("callable", json.Value.Null),
+            tool_json.member(
+                "declared_at",
+                symbol.location.map(tool_locations.structured) ?? json.Value.Null,
+            ),
+        ],
+    )
+}
+
+pub fn json_symbols(found: World, list: List<Symbol>) -> json.Value {
+    json.Value.Array(list.map(fn(symbol) { structured(found, symbol) }))
+}

@@ -1,0 +1,4 @@
+panic: division by zero
+  --> a_failed_default_leaves_pending_arguments_with_its_caller.wzi:12:47
+  in main at a_failed_default_leaves_pending_arguments_with_its_caller.wzi:16:1
+

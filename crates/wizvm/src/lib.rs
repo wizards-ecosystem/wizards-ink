@@ -216,9 +216,7 @@ pub struct Vm<'program> {
     frames: Vec<Frame>,
     regs: Vec<Slot>,
     /// Scheduler slots; a retired task's slot is emptied and reused.
-    tasks: Vec<Option<Task>>,
-    task_generations: Vec<u64>,
-    free_tasks: BTreeSet<usize>,
+    tasks: wizexec::scheduler::TaskSlots<Task>,
     scopes: Vec<Option<Scope>>,
     free_scopes: BTreeSet<usize>,
     next_channel: u64,
@@ -227,9 +225,7 @@ pub struct Vm<'program> {
     /// The host operations parked tasks wait on, by the task that submitted each.
     host_ops: BTreeMap<wizexec::runtime::host::OpId, TaskKey>,
     current: usize,
-    ready: VecDeque<usize>,
-    ready_queued: Vec<bool>,
-    schedule_event: u64,
+    ready: wizexec::scheduler::Ready,
     next_observation_wait: u64,
     fuel: u32,
     /// Constant evaluation stays atomic even though its frames are data.
