@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
+use std::rc::Rc;
 
 use crate::RootDatabase;
 use crate::ast;
@@ -110,7 +111,7 @@ pub(super) struct Declared {
     pub ground: Vec<NominalAuthority>,
     pub unknown: bool,
     pub forwards: bool,
-    pub resolved: Vec<Nominal>,
+    pub resolved: Targets,
     pub hash: DefHash,
 }
 
@@ -306,12 +307,15 @@ struct Shaped {
     defaults: Vec<Option<String>>,
 }
 
+type Targets = Vec<Rc<Nominal>>;
+
 struct Reader<'session> {
     session: &'session Session,
     request: &'session CompilerRequest,
     world: &'session World,
     view: ProgramView<'session>,
     database: RootDatabase,
+    function_targets: HashMap<u32, Rc<Nominal>>,
 }
 
 pub(super) fn read(
@@ -340,12 +344,13 @@ pub(super) fn read(
             + 1,
     )?;
     request.poll()?;
-    let reader = Reader {
+    let mut reader = Reader {
         session,
         request,
         world,
         view: ProgramView::new(&session.modules, &session.checked),
         database: RootDatabase::default(),
+        function_targets: HashMap::new(),
     };
     let mut documented: HashMap<String, Vec<Entry>> =
         docgen::collect(session, Visibility::IncludingPrivate)
@@ -378,10 +383,10 @@ pub(super) fn read(
             continue;
         }
         let module_functions = functions.get(&id).map_or(&[][..], Vec::as_slice);
-        let resolved = reader.resolved_by_function(id, module_functions)?;
+        let mut resolved = reader.resolved_by_function(id, module_functions)?;
         for entry in documented.remove(&data.name).unwrap_or_default() {
             let resolved = match entry.origin {
-                Origin::Fn(function) => resolved.get(&function.0).cloned().unwrap_or_default(),
+                Origin::Fn(function) => resolved.remove(&function.0).unwrap_or_default(),
                 _ => Vec::new(),
             };
             declared.push(reader.entry(data, entry, resolved)?);
@@ -651,7 +656,7 @@ impl Reader<'_> {
         &self,
         data: &ModuleData,
         entry: Entry,
-        resolved: Vec<Nominal>,
+        resolved: Targets,
     ) -> Result<Declared, InterfaceError> {
         let Shaped {
             public,
@@ -801,10 +806,10 @@ impl Reader<'_> {
 
     /// What each of `functions`, the functions of `module`, resolves to in its parameter defaults and body.
     fn resolved_by_function(
-        &self,
+        &mut self,
         module: ModuleId,
         functions: &[u32],
-    ) -> Result<HashMap<u32, Vec<Nominal>>, CompilerError> {
+    ) -> Result<HashMap<u32, Targets>, CompilerError> {
         let ast = self.session.modules[module.0 as usize - std_modules()].ast();
         let tables = self.session.checked.tables(module);
         let meter = self.request.control();
@@ -825,17 +830,17 @@ impl Reader<'_> {
         }
         meter.work((tables.call_resolutions.len() + tables.name_resolutions.len()) as u64 + 1)?;
         let owner = |expr: wizir::ids::ExprId| owners.get(&expr).copied();
-        let mut found: HashMap<u32, BTreeSet<Nominal>> = HashMap::new();
-        let mut note = |expr: wizir::ids::ExprId, target: Option<Nominal>| {
+        let mut found: HashMap<u32, BTreeSet<Rc<Nominal>>> = HashMap::new();
+        let mut note = |expr: wizir::ids::ExprId, target: Option<Rc<Nominal>>| {
             if let (Some(position), Some(target)) = (owner(expr), target) {
                 found.entry(position).or_default().insert(target);
             }
         };
         for (&expr, resolution) in &tables.call_resolutions {
-            note(expr, self.call_target(resolution.target));
+            note(expr, self.call_target(resolution.target)?);
         }
         for (&expr, resolution) in &tables.name_resolutions {
-            note(expr, self.name_target(*resolution));
+            note(expr, self.name_target(*resolution)?);
         }
         Ok(found
             .into_iter()
@@ -843,30 +848,44 @@ impl Reader<'_> {
             .collect())
     }
 
-    fn call_target(&self, target: crate::check::CallTarget) -> Option<Nominal> {
+    fn call_target(
+        &mut self,
+        target: crate::check::CallTarget,
+    ) -> Result<Option<Rc<Nominal>>, CompilerError> {
         use crate::check::CallTarget as T;
         let world = self.world;
-        match target {
+        let identity = match target {
             T::Fn(id) => {
+                // A receiver can be much larger than the call. Build and charge its
+                // stable identity once per function, shared by all callers in this snapshot.
+                if let Some(identity) = self.function_targets.get(&id.0) {
+                    return Ok(Some(Rc::clone(identity)));
+                }
+                let meter = self.request.control();
+                meter.nodes(1)?;
                 let info = world.fn_info(id);
                 let mut target = self.nominal(info.module, &info.name);
                 target.name.push('(');
                 if let Some(receiver) = info.params.first() {
+                    meter.nodes(receiver.ty.retirement_work_in(meter)?)?;
                     self.shape(&receiver.ty).encode(&[], &mut target.name);
                 }
                 target.name.push(')');
-                Some(target)
+                meter.storage(target.name.len() as u64 + target.module.len() as u64)?;
+                let identity = Rc::new(target);
+                self.function_targets.insert(id.0, Rc::clone(&identity));
+                return Ok(Some(identity));
             }
             T::StructCtor(id) | T::StructUpdate(id) => {
                 let info = world.struct_info(id);
-                Some(self.nominal(info.module, &info.name))
+                self.nominal(info.module, &info.name)
             }
             T::Variant(id, variant) => {
                 let info = world.enum_info(id);
-                Some(self.nominal(
+                self.nominal(
                     info.module,
                     &format!("{}.{}", info.name, info.variants[variant as usize].0),
-                ))
+                )
             }
             T::Requirement {
                 interface,
@@ -874,32 +893,36 @@ impl Reader<'_> {
                 ..
             } => {
                 let info = world.interface_info(interface);
-                Some(self.nominal(
+                self.nominal(
                     info.module,
                     &format!(
                         "{}.{}",
                         info.name, info.requirements[requirement as usize].name
                     ),
-                ))
+                )
             }
-            T::Builtin(_) | T::Value => None,
-        }
+            T::Builtin(_) | T::Value => return Ok(None),
+        };
+        Ok(Some(Rc::new(identity)))
     }
 
-    fn name_target(&self, resolution: crate::check::NameRes) -> Option<Nominal> {
+    fn name_target(
+        &mut self,
+        resolution: crate::check::NameRes,
+    ) -> Result<Option<Rc<Nominal>>, CompilerError> {
         use crate::check::NameRes as N;
         let world = self.world;
         match resolution {
             N::Fn(id) => self.call_target(crate::check::CallTarget::Fn(id)),
             N::Const(id) => {
                 let info = world.const_info(id);
-                Some(self.nominal(info.module, &info.name))
+                Ok(Some(Rc::new(self.nominal(info.module, &info.name))))
             }
             N::StructCtor(id) => self.call_target(crate::check::CallTarget::StructCtor(id)),
             N::Variant(id, variant) => {
                 self.call_target(crate::check::CallTarget::Variant(id, variant))
             }
-            N::Local(_) | N::Capture(_) | N::Builtin(_) => None,
+            N::Local(_) | N::Capture(_) | N::Builtin(_) => Ok(None),
         }
     }
 }

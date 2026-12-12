@@ -508,17 +508,17 @@ fn judge(
     })))
 }
 
-struct Family<'a> {
-    first: &'a Declared,
-    others: Vec<&'a Declared>,
+struct Family<'declared> {
+    first: &'declared Declared,
+    others: Vec<&'declared Declared>,
 }
 
-impl<'a> Family<'a> {
+impl<'declared> Family<'declared> {
     fn overload(
         &self,
         request: &CompilerRequest,
         item: &Declared,
-    ) -> Result<Option<&'a Declared>, CompilerError> {
+    ) -> Result<Option<&'declared Declared>, CompilerError> {
         let receiver = item.receiver();
         for candidate in std::iter::once(self.first).chain(self.others.iter().copied()) {
             request.control().work(1)?;
@@ -530,13 +530,13 @@ impl<'a> Family<'a> {
     }
 }
 
-type Index<'a> = HashMap<declared::Key<'a>, Family<'a>>;
+type Index<'declared> = HashMap<declared::Key<'declared>, Family<'declared>>;
 
-fn index<'a>(
+fn index<'declared>(
     request: &CompilerRequest,
-    declared: &'a [Declared],
+    declared: &'declared [Declared],
     include: impl Fn(&Declared) -> bool,
-) -> Result<Index<'a>, CompilerError> {
+) -> Result<Index<'declared>, CompilerError> {
     let mut found = Index::with_capacity(declared.len());
     for declaration in declared {
         request.control().work(1)?;
@@ -556,12 +556,12 @@ fn index<'a>(
 
 /// A sole declaration can change its first parameter. Within an overload set that
 /// parameter identifies the declaration across both revisions.
-fn counterpart<'a>(
+fn counterpart<'declared>(
     request: &CompilerRequest,
     item: &Declared,
     from: &Index<'_>,
-    to: &Index<'a>,
-) -> Result<Option<&'a Declared>, CompilerError> {
+    to: &Index<'declared>,
+) -> Result<Option<&'declared Declared>, CompilerError> {
     let Some(family) = to.get(&item.key()) else {
         return Ok(None);
     };
