@@ -217,11 +217,11 @@ fn bodies(out: inout Bytes, program: Program, builtins: List<Int>) {
         if !program.built[at] {
             panic("body {at} is requested and never built")
         }
-        body(&out, program.bodies[at], builtins)
+        body(&out, program, program.bodies[at], builtins)
     }
 }
 
-fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
+fn body(out: inout Bytes, program: Program, b: Body, builtins: List<Int>) {
     match b.failures {
         None => u8(&out, 0)
         Some(failures) => {
@@ -245,16 +245,16 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
     params(&out, b.params)
     u32(&out, b.captures.len())
     for capture in b.captures {
-        capture_decl(&out, capture)
+        capture_decl(&out, program, capture)
     }
     u32(&out, b.registers)
     // Persistent locals belong to a session `main`, which a compiled program has none of.
     u32(&out, 0)
     u32(&out, b.entry.len())
     for entry_type in b.entry {
-        ty(&out, entry_type)
+        ty(&out, program, entry_type)
     }
-    rep(&out, b.result)
+    rep(&out, wirm.rep_of(program, b.result))
     u32(&out, b.classes.len())
     for class in b.classes {
         u8(&out, class)
@@ -275,9 +275,9 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
     u32(&out, b.narrow_pcs.len())
     for at in 0..b.narrow_pcs.len() {
         u32(&out, b.narrow_pcs[at])
-        rep(&out, b.narrow_reps[at])
+        rep(&out, wirm.rep_of(program, b.narrow_types[at]))
     }
-    frames(&out, b)
+    frames(&out, program, b)
     flag(&out, b.retires_argument)
     u32(&out, b.shadows.len())
     for shadow in b.shadows {
@@ -290,7 +290,7 @@ fn body(out: inout Bytes, b: Body, builtins: List<Int>) {
     flag(&out, b.holds_channels)
 }
 
-fn frames(out: inout Bytes, b: Body) {
+fn frames(out: inout Bytes, program: Program, b: Body) {
     let count = b.frame_pcs.len()
     u32(&out, count)
     for f in 0..count {
@@ -304,7 +304,7 @@ fn frames(out: inout Bytes, b: Body) {
         u32(&out, end - start)
         for at in start..end {
             u32(&out, b.frame_registers[at])
-            ty(&out, b.frame_types[at])
+            ty(&out, program, b.frame_types[at])
         }
     }
 }
@@ -442,7 +442,7 @@ fn params(out: inout Bytes, list: List<Param>) {
     }
 }
 
-fn capture_decl(out: inout Bytes, capture: CaptureDecl) {
+fn capture_decl(out: inout Bytes, program: Program, capture: CaptureDecl) {
     u8(
         &out,
         match capture.storage {
@@ -451,7 +451,7 @@ fn capture_decl(out: inout Bytes, capture: CaptureDecl) {
         },
     )
     u8(&out, wirm.class_code(capture.class))
-    rep(&out, capture.rep)
+    rep(&out, wirm.rep_of(program, capture.ty))
 }
 
 fn float_kind(kind: FloatKind) -> Int {
@@ -505,16 +505,16 @@ fn rep(out: inout Bytes, value: Rep) {
     }
 }
 
-fn ty(out: inout Bytes, value: Type) {
+fn ty(out: inout Bytes, program: Program, value: Type) {
     match value {
         Void => u8(&out, 0)
         Owned(held) => {
             u8(&out, 1)
-            rep(&out, held)
+            rep(&out, wirm.rep_of(program, held))
         }
         Lent(held) => {
             u8(&out, 2)
-            rep(&out, held)
+            rep(&out, wirm.rep_of(program, held))
         }
     }
 }

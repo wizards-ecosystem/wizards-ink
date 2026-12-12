@@ -308,10 +308,33 @@ pub enum Rep {
     AnyRep
 }
 
+pub struct ShapeId {
+    index: Int
+}
+
+/// A concrete type: an entry of the program's type table, each part by its entry (ADR-0236 item
+/// 2). A kind with no parts is its representation; a type variable of an erased instance is `Any`.
+pub enum Shape {
+    KindShape(Rep)
+    ListShape(ShapeId)
+    SetShape(ShapeId)
+    DequeShape(ShapeId)
+    HeapShape(ShapeId)
+    MapShape(ShapeId, ShapeId)
+    TupleShape(List<ShapeId>)
+    StructShape(StructId, List<ShapeId>)
+    /// Each variant's payload.
+    EnumShape(EnumId, List<List<ShapeId>>)
+    /// Whether it is a closure `Spawn` and `Supervise` take, the parameters and the result.
+    FunctionShape(Bool, List<ShapeId>, ShapeId)
+    TaskShape(ShapeId)
+    ChanShape(ShapeId)
+}
+
 pub enum Type {
     Void
-    Owned(Rep)
-    Lent(Rep)
+    Owned(ShapeId)
+    Lent(ShapeId)
 }
 
 pub enum Storage {
@@ -322,7 +345,7 @@ pub enum Storage {
 pub struct CaptureDecl {
     storage: Storage
     class: Ownership
-    rep: Rep
+    ty: ShapeId
 }
 
 /// A closure body's source-stable site: its module, the item that owns it, its ordinal there,
@@ -390,7 +413,7 @@ pub struct Body {
     /// The high-water mark of the temporary stack.
     registers: Int
     entry: List<Type>
-    result: Rep
+    result: ShapeId
     ops: List<Int>
     starts: List<Int>
     words: List<Int>
@@ -400,10 +423,10 @@ pub struct Body {
     unwind: List<Int>
     /// The ownership class of each instruction's result, as `class_code` numbers it.
     classes: List<Int>
-    /// Ascending: the instructions whose result a narrower representation is known for. The
-    /// frame pass keeps those whose derived result is `AnyRep`.
+    /// Ascending: the instructions whose result's type the lowering knows. The frame pass keeps
+    /// those that narrow an `Any`.
     narrow_pcs: List<Int>
-    narrow_reps: List<Rep>
+    narrow_types: List<ShapeId>
     /// Ascending frame points; frame `f` is its entries from `frame_starts[f]` to the next
     /// frame's start or the end.
     frame_pcs: List<Int>
@@ -669,6 +692,9 @@ pub struct Program {
     tests: List<BodyId>
     main: Main?
     entry_effects: List<String>
+    /// The type table, and each closed type of the world by its entry.
+    shapes: Pool<Shape>
+    shape_ids: Map<TypeId, ShapeId>
     /// Builtin signatures, as the language table writes them.
     builtins: Pool<String>
     /// The result representation of each builtin, in signature pool order.
@@ -736,8 +762,16 @@ pub fn intern<T: Hash>(pool: inout Pool<T>, item: T) -> Int {
     index
 }
 
-/// An empty program: path, writeback list and plan zero are the shared empty entries.
+pub let any_shape = ShapeId(index: 0)
+
+pub let unit_shape = ShapeId(index: 1)
+
+/// An empty program: path, writeback list and plan zero are the shared empty entries, and the
+/// type table starts with `Any` and `()`.
 pub fn new(table: Instructions) -> Program {
+    var shapes = pool<Shape>()
+    let _ = intern(&shapes, KindShape(AnyRep))
+    let _ = intern(&shapes, KindShape(UnitRep))
     var paths = pool<List<Proj>>()
     let _ = intern(&paths, List<Proj>())
     var writebacks = pool<List<Writeback>>()
@@ -764,6 +798,8 @@ pub fn new(table: Instructions) -> Program {
         tests: [],
         main: None,
         entry_effects: [],
+        shapes,
+        shape_ids: Map<TypeId, ShapeId>(),
         builtins: pool<String>(),
         builtin_results: [],
         strings: pool<String>(),
@@ -907,6 +943,48 @@ pub fn bound_call(program: inout Program, value: BoundCall) -> BoundCallId {
     BoundCallId(index: intern(&program.bound_calls, value))
 }
 
+pub fn shape(program: inout Program, value: Shape) -> ShapeId {
+    ShapeId(index: intern(&program.shapes, value))
+}
+
+pub fn kind(program: inout Program, rep: Rep) -> ShapeId {
+    shape(&program, KindShape(rep))
+}
+
+/// An entry for the closed type `ty` before its parts are known, which a part may name: a
+/// nominal type reaches itself through its fields.
+pub fn reserve(program: inout Program, ty: TypeId) -> ShapeId {
+    let id = ShapeId(index: program.shapes.items.len())
+    program.shapes.items.push(KindShape(AnyRep))
+    program.shape_ids[ty] = id
+    id
+}
+
+pub fn fill(program: inout Program, id: ShapeId, value: Shape) {
+    program.shapes.items[id.index] = value
+    if program.shapes.index[value].is_none() {
+        program.shapes.index[value] = id.index
+    }
+}
+
+/// The representation the engines distinguish a value of the type by (ADR-0228).
+pub fn rep_of(program: Program, id: ShapeId) -> Rep {
+    match program.shapes.items[id.index] {
+        KindShape(rep) => rep
+        ListShape(_) => ListRep
+        SetShape(_) => SetRep
+        DequeShape(_) => DequeRep
+        HeapShape(_) => HeapRep
+        MapShape(_, _) => MapRep
+        TupleShape(parts) => TupleRep(parts.len())
+        StructShape(id, _) => StructRep(id)
+        EnumShape(id, _) => EnumRep(id)
+        FunctionShape(closure, _, _) => if closure { ClosureRep } else { CallableRep }
+        TaskShape(_) => TaskRep
+        ChanShape(_) => ChanRep
+    }
+}
+
 /// A body to emit into, with `slots` frame slots before its temporaries.
 pub fn body(
     table: Instructions,
@@ -927,7 +1005,7 @@ pub fn body(
         slots,
         registers: slots,
         entry: [],
-        result: UnitRep,
+        result: unit_shape,
         ops: [],
         starts: [],
         words: [],
@@ -936,7 +1014,7 @@ pub fn body(
         unwind: [],
         classes: [],
         narrow_pcs: [],
-        narrow_reps: [],
+        narrow_types: [],
         frame_pcs: [],
         frame_starts: [],
         frame_registers: [],
@@ -1068,16 +1146,15 @@ pub fn set_class(b: inout Body, pc: Int, class: Ownership) {
     b.classes[pc] = class_code(class)
 }
 
-/// A narrower representation of what instruction `pc` writes, for the frame pass to keep where
-/// it derives `AnyRep`.
-pub fn narrow(b: inout Body, pc: Int, rep: Rep) {
+/// The type of what instruction `pc` writes, for the frame pass to keep where it derives `Any`.
+pub fn narrow(b: inout Body, pc: Int, ty: ShapeId) {
     if b.narrow_pcs.len() > 0 && b.narrow_pcs[b.narrow_pcs.len() - 1] >= pc {
         panic(
             "narrowings of `{b.name}` must ascend: {pc} after {b.narrow_pcs[b.narrow_pcs.len() - 1]}",
         )
     }
     b.narrow_pcs.push(pc)
-    b.narrow_reps.push(rep)
+    b.narrow_types.push(ty)
 }
 
 /// The register types at frame point `pc`: each register not `Void`, ascending.
@@ -1986,6 +2063,7 @@ pub fn dump(program: Program) -> List<String> {
     for granted in program.entry_effects {
         lines.push("entry effect {granted}")
     }
+    pool_lines(&lines, "type", program.shapes)
     pool_lines(&lines, "builtin", program.builtins)
     pool_lines(&lines, "string", program.strings)
     pool_lines(&lines, "number", program.numbers)
@@ -2029,7 +2107,7 @@ fn body_lines(lines: inout List<String>, b: Body) {
         lines.push("  {instruction_text(b, pc)}")
     }
     for at in 0..b.narrow_pcs.len() {
-        lines.push("  narrow {b.narrow_pcs[at]} {b.narrow_reps[at]}")
+        lines.push("  narrow {b.narrow_pcs[at]} {b.narrow_types[at].index}")
     }
     for f in 0..b.frame_pcs.len() {
         let end = if f + 1 < b.frame_pcs.len() {

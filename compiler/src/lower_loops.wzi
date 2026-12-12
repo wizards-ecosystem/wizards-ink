@@ -594,7 +594,7 @@ fn descend(l: inout Lowering, base: Int, inclusive: Bool, exit: Label, at: wirm.
     }
 }
 
-/// A field of a range or stride value, copied out with the representation it is known to have.
+/// A field of a range or stride value, copied out with the scalar type it is known to have.
 fn field(
     l: inout Lowering,
     dst: Register,
@@ -606,7 +606,8 @@ fn field(
     let path = wirm.path(&l.program, steps)
     let operand = wirm.Operand(place: wirm.Place(root: Local(source), path), mode: Copied)
     let pc = l.b.read_path(dst, operand, at)
-    l.b.narrow(pc, rep)
+    let ty = wirm.kind(&l.program, rep)
+    l.b.narrow(pc, ty)
 }
 
 fn whole(reg: Register) -> wirm.Place {
