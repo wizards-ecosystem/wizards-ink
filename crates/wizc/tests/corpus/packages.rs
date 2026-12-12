@@ -53,7 +53,11 @@ outputs = ["output.txt"]
         "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n",
     );
     let mut cached = String::new();
-    for (name, version) in [("builder", "1.1.0"), ("builder", "2.0.0"), ("helper", "1.1.0")] {
+    for (name, version) in [
+        ("builder", "1.1.0"),
+        ("builder", "2.0.0"),
+        ("helper", "1.1.0"),
+    ] {
         if version == "2.0.0" && plugin_version.is_none() {
             continue;
         }

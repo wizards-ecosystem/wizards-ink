@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use wizir::verify::{InvalidBytecode, verify};
 
 use wizir::code::{
@@ -247,7 +249,13 @@ fn a_call_window_past_the_register_range_is_refused() {
 /// verifier cannot see a register's type.
 #[test]
 fn a_malformed_image_is_refused_or_traps() {
+    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/wirm_image");
     for (name, image, trap) in crate::vm::malformed_image_seeds() {
+        let saved = std::fs::read(seeds.join(format!("{name}.wzm"))).expect("the malformed seed");
+        assert!(
+            saved == image,
+            "stale {name}.wzm, run cargo run -p wizc --example image_seeds"
+        );
         let decoded = wizir::image::decode(&image);
         let Some(trap) = trap else {
             assert!(decoded.is_err(), "{name} verifies");

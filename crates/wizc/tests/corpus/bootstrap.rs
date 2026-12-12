@@ -90,7 +90,10 @@ fn main() {
     assert!(qualified_project_diagnostics(&imported, helper).is_empty());
 }
 
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 #[test]
 fn both_nullable_native_handle_spellings_run_from_verified_images() {
     use wizexec::foreign::native::libraries::host_triple;
@@ -176,8 +179,12 @@ fn main() {
     let checked = project::check_modules(&modules, 0).unwrap();
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let seed = vm::compile_mono(&checked, &units).expect("the seed compiles both spellings");
-    let image = frontend_output(&["image", "/std", file], &standard_files(), source.as_bytes())
-        .expect("Wizzy writes an image with both wrappers");
+    let image = frontend_output(
+        &["image", "/std", file],
+        &standard_files(),
+        source.as_bytes(),
+    )
+    .expect("Wizzy writes an image with both wrappers");
     let wizzy = vm::decode_for(&image, &checked, &units).expect("the Wizzy image verifies");
 
     let root = std::env::temp_dir().join(format!("wizzy-nullable-handles-{}", std::process::id()));
