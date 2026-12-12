@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-21
+- Amended by: [ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) (native code has its own typed layout; the agreement law no longer binds it)
 - Amends: [ADR-0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md) (the
   native tree arena, its field pool and its invisible reuse are gone: native code builds, reads and
   releases the same counted blocks as the VM), [ADR-0086](0086-native-execution-holds-the-performance-gate.md)

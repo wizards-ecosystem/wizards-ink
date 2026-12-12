@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-05
+- Amended by: [ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) in items 4, 6, 9 and 10
 - Amends: [ADR-0012](0012-generics-in-v01.md) (polymorphic recursion keeps one erased instance),
   [ADR-0107](0107-native-optimization-follows-pointwise-proofs-and-ownership.md) (its rules at the VM
   boundary end with the hosted tier), [ADR-0114](0114-portable-bytecode-is-a-closed-runtime-contract.md)

@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-29
+- Amended by: [ADR-0236](0236-native-code-holds-machine-values-and-runs-each-task-on-its-own-stack.md) in item 1 (the image's types are concrete)
 - Amends: [ADR-0214](0214-wir-m-has-one-image-and-the-substrate-reads-it-through-the-verifier.md)
   (format version 9: register types replace the scalar annotations, and the image is no longer
   trusted as far as types go), [ADR-0137](0137-call-depth-is-a-declared-execution-budget.md) (a

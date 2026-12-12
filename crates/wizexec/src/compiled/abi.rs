@@ -1,6 +1,6 @@
 //! The contract between compiled code and the runtime it calls ([ADR-0236]): the object header, the
 //! value forms compiled code holds, the task context it reads, the status every call returns, and the
-//! signatures of the runtime entries every unit shares.
+//! signatures of the shared runtime entries, each exported as `wizzy_` and its name in snake case.
 
 use std::cell::Cell;
 use std::mem::{offset_of, size_of};
