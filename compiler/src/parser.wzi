@@ -451,10 +451,10 @@ pub fn pass_string(p: inout Parser) {
 
 pub fn too_deep(p: inout Parser) {
     p.depth_refusals += 1
-    if p.reported_too_deep {
+    p.reported_too_deep = true
+    if p.depth_refusals > 1 {
         return
     }
-    p.reported_too_deep = true
     let (start, end) = current_span(p)
     let diagnostic = report.error(
         "nesting-limit",
