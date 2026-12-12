@@ -133,6 +133,9 @@ impl Crossing<'_> {
                         push_scalar(self.budget, &mut refused, &mut refused_capacity, || {
                             (expr, refusal)
                         })?;
+                        if stored {
+                            break;
+                        }
                     }
                 }
                 _ => {}
@@ -151,9 +154,6 @@ impl Crossing<'_> {
             refused.retain(|(name, refusal)| {
                 *refusal == Refusal::Function || !delegated.contains(name)
             });
-        }
-        if stored {
-            refused.truncate(1);
         }
         retire::finish(self.budget, pending, Ok(()))?;
         retire::finish(self.budget, parents, Ok(()))?;
