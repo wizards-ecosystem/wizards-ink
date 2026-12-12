@@ -231,25 +231,21 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert!(mismatch.stderr.contains("<stdin>:2:18"));
 
     // The multibyte character distinguishes byte offsets from source columns.
-    let text = "fn main() { let _: (String, Int) = (\"é\", ???) }\n";
     let mut json = frontend_driver(
         &["check", "/std", "--deny-warnings", "--format", "json"],
         &standard,
-        text.as_bytes(),
+        UNICODE_HOLE.as_bytes(),
     );
     let result = run_frontend(&mut json);
     assert_eq!(result.code, 1);
     assert!(result.failure.is_none() && result.entry_error.is_none());
     assert!(json.stderr.is_empty(), "{}", json.stderr);
-    let module = analyzed_at("main", "<stdin>", text.to_owned(), Level::CURRENT);
-    let modules = project::with_prelude(vec![module]).unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
-    assert_eq!(expected.len(), 1);
-    assert_eq!(
-        serde_json::from_slice::<Value>(&json.stdout).unwrap(),
-        serde_json::to_value(expected).unwrap()
-    );
+    let messages: Vec<Value> = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["file"], "<stdin>");
+    assert_eq!(messages[0]["start"]["column"], 41);
+    assert_eq!(messages[0]["span"]["start"], 42);
+    assert_eq!(messages[0]["severity"], "warning");
 
     let mut hole = frontend_driver(&args, &standard, b"fn answer() -> Int uses io { ??? }");
     assert_eq!(run_frontend(&mut hole).code, 0, "{}", hole.stderr);
@@ -364,6 +360,7 @@ fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver 
     frontend_driver(&args, &seeded, b"")
 }
 
+const UNICODE_HOLE: &str = "fn main() { let _: (String, Int) = (\"é\", ???) }\n";
 const HELPER: &str = "/project/src/helper.wzi";
 const HOLE_HELPER: &[u8] = b"pub fn number() -> Int { ??? }\n";
 
@@ -434,6 +431,28 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
+
+    // Stage 0 checks names on disk. Compare the same real path on both sides,
+    // rather than giving its file loader the stdin display name as a filename.
+    let mut file = host.clone();
+    let path = "project/src/main.wzi";
+    file.files.remove(HELPER);
+    file.files
+        .insert(format!("/{path}"), UNICODE_HOLE.as_bytes().to_vec());
+    let mut formatted = denied.clone();
+    formatted.extend(["--format", "json"]);
+    let (code, stdout, stderr) = run(&file, &formatted);
+    assert_eq!(code, 1);
+    assert!(stderr.is_empty(), "{stderr}");
+    let module = analyzed_at("main", path, UNICODE_HOLE.to_owned(), Level::CURRENT);
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+    assert_eq!(expected.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
 
     let mut unsupported = host.clone();
     unsupported.files.insert(
