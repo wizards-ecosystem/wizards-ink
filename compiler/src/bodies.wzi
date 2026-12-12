@@ -567,6 +567,11 @@ fn check_module(c: inout Checker, unit: Unit, declared: Definitions) -> Checked 
 fn catalog(found: World) -> Catalog {
     var fns = Map<(Int, String), List<Int>>()
     for at in 0..found.fns.len() {
+        if let Some(id) = found.fns[at].conformance {
+            if found.conformances[id].derived {
+                continue
+            }
+        }
         let key = (found.fns[at].module, found.fns[at].name)
         var known = fns[key] ?? []
         known.push(at)
