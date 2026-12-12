@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::ast::ExprKind;
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{self, Retirement, add, finish};
+use crate::check::types::materialize::Controlled;
 use crate::check::types::{PrepaidText, Ty, display_prepaid_in};
 use crate::check::{
     Binding, BodyInfo, CaptureSource, ClosureInfo, MarkedName, NameRes, StorageRoot,
@@ -13,10 +14,9 @@ use crate::compiler_control::materialize::{
     Prepaid, RetirementPermit, copy_text, format_text, reserve_vec, text_eq,
 };
 use crate::diagnostics::Severity;
-use crate::check::types::materialize::Controlled;
 use wizir::ids::StructId;
+use wizir::ids::{EnumId, ExprId, PatId};
 use wizir::prelude::{OPTION, RESULT};
-use wizir::ids::{ExprId, PatId};
 use wizir::span::Span;
 
 use super::resources::{self, ScopeBindings};
@@ -1100,10 +1100,6 @@ fn mismatch_help(
     expected: &Ty,
 ) -> CheckResult<Option<MismatchHelp>> {
     let meter = Controlled(budget);
-    let inner = |ty: &Ty, id| match ty {
-        Ty::Enum(enumeration, args) if *enumeration == id => args.first(),
-        _ => None,
-    };
     if let Some(wanted) = inner(expected, OPTION)
         && found.equal_with(wanted, &meter)?
     {
@@ -1121,6 +1117,13 @@ fn mismatch_help(
     }
     let numeric = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_));
     Ok((numeric(found) && numeric(expected)).then_some(MismatchHelp::Convert))
+}
+
+fn inner(ty: &Ty, id: EnumId) -> Option<&Ty> {
+    match ty {
+        Ty::Enum(enumeration, args) if *enumeration == id => args.first(),
+        _ => None,
+    }
 }
 
 fn reject_body_shell(
