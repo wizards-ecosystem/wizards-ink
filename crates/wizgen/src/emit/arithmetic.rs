@@ -7,8 +7,8 @@ use wizir::code::{Op, Reg, ScalarType};
 use wizir::numeric::{FloatKind, IntKind, NumKind, NumOp};
 
 use super::{
-    EmitContext, emit_state_helper_call, fallback_if, load_float, lost_scalar_eligibility,
-    store_condition, store_float, store_scalar_result, trap_if,
+    EmitContext, emit_raising_helper_call, emit_state_helper_call, load_float,
+    lost_scalar_eligibility, store_condition, store_float, store_scalar_result, trap_if,
 };
 
 #[derive(Clone, Copy)]
@@ -359,13 +359,22 @@ fn emit_numeric(
     (a, b): (Reg, Option<Reg>),
     numeric: wizir::code::Numeric,
 ) {
-    let EmitContext { regs, exit, .. } = context;
+    let regs = context.regs;
     let kind = match numeric.kind {
         NumKind::Raw(kind) => {
             emit_raw(builder, context, pc, dst, (a, b), numeric.op, kind);
             return;
         }
         NumKind::Int(kind) => kind,
+    };
+    // The shared helper raises the VM's panic for each failure the inline code detects.
+    let raise = builder.create_block();
+    let mut raises = false;
+    let mut raise_if = |builder: &mut FunctionBuilder<'_>, failed: Value| {
+        raises = true;
+        let continued = builder.create_block();
+        builder.ins().brif(failed, raise, &[], continued, &[]);
+        builder.switch_to_block(continued);
     };
     let lhs = regs.value(builder, a);
     let rhs = b.map(|operand| regs.value(builder, operand));
@@ -392,7 +401,7 @@ fn emit_numeric(
         }
         NumOp::Div | NumOp::Rem => {
             let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs(), 0);
-            fallback_if(builder, regs, zero, exit, pc);
+            raise_if(builder, zero);
             let (value, range_check) = emit_division(builder, numeric.op, kind, lhs, rhs());
             outside = range_check;
             value
@@ -411,7 +420,7 @@ fn emit_numeric(
                 count,
                 i64::from(kind.bits()),
             );
-            fallback_if(builder, regs, invalid, exit, pc);
+            raise_if(builder, invalid);
             match (numeric.op, kind.is_signed()) {
                 (NumOp::Shl, _) => {
                     let value = builder.ins().ishl(lhs, count);
@@ -423,13 +432,32 @@ fn emit_numeric(
         }
     };
     if let Some(outside) = outside {
-        fallback_if(builder, regs, outside, exit, pc);
+        raise_if(builder, outside);
     }
     let stored = match kind {
         IntKind::I64 => ScalarType::Int,
         kind => ScalarType::Fixed(kind),
     };
     store_scalar_result(builder, context, pc, dst, value, stored);
+    if !raises {
+        return;
+    }
+    let joined = builder.create_block();
+    builder.ins().jump(joined, &[]);
+
+    builder.set_cold_block(raise);
+    builder.switch_to_block(raise);
+    let affected: Vec<_> = [dst, a].into_iter().chain(b).collect();
+    emit_raising_helper_call(
+        builder,
+        context,
+        pc,
+        &affected,
+        context.helpers.numeric,
+        &[pc as i64],
+    );
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
 }
 
 fn emit_equality(
