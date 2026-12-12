@@ -177,7 +177,7 @@ pub fn pop(data: inout Bytes) -> Uint8? {
 pub fn trim_start(text: String) -> String {
     let characters = text.chars()
     var first = 0
-    while first < characters.len() && characters[first].trim() == "" {
+    while first < characters.len() && characters[first].is_space() {
         first += 1
     }
     text.slice(first..characters.len())
@@ -186,7 +186,7 @@ pub fn trim_start(text: String) -> String {
 pub fn trim_end(text: String) -> String {
     let characters = text.chars()
     var end = characters.len()
-    while end > 0 && characters[end - 1].trim() == "" {
+    while end > 0 && characters[end - 1].is_space() {
         end -= 1
     }
     text.slice(0..end)
