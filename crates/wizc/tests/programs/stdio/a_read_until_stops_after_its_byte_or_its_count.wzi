@@ -1,0 +1,22 @@
+// run
+// stdin: ab\ncdefg\r\nh
+// rules: P-DRIVER, P-HOST, P-CAP
+import std.io
+
+fn show(read: Bytes?) -> String {
+    match read {
+        Some(bytes) => "{bytes.len()}"
+        None => "ended"
+    }
+}
+
+fn main(caps: Caps) uses io {
+    let console = io.console(caps)
+    let line = show(io.read_until(0x0a, 10))
+    let counted = show(io.read_until(console, 0x0a, 3))
+    let none = show(io.read_until(0x0a, 0))
+    let rest = show(io.read_until(0x0a, 10))
+    let last = show(io.read_until(0x0a, 10))
+    let after = show(io.read_until(0x0a, 10))
+    print("{line} {counted} {none} {rest} {last} {after}")
+}

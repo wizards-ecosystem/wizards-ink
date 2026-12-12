@@ -138,3 +138,10 @@ line; a program that wants those bytes reads with `io.read_bytes`. End of input 
 error, as Rust's `BufRead::read_line` answers `Ok(0)` and its `lines()` an `InvalidData` error per bad
 line, and `while let Some(line) = try io.read_line()` reads every line with one `try`. A host that cannot
 read standard input still panics.
+
+**Amended 2026-12-12.** `io.read_until(byte: Byte, n: Int) -> Bytes?`, with its `Console` form, is
+`io.read_bytes(n)` that stops after the first `byte` it reads: a line of bytes of bounded length in one
+call, where a reader of protocol lines had made one host request per byte. It is exact in the same
+sense: what it returns depends only on the bytes of input, never on how the host's pipe delivers them.
+The bound keeps untrusted input from growing a line without limit; Rust's `BufRead::read_until` and Go's
+`bufio.Reader.ReadSlice` are the unbounded and buffer-bounded forms of the same call.

@@ -694,11 +694,16 @@ impl wizexec::runtime::RuntimeDriver for Driver<'_> {
         );
         result
     }
-    fn read_bytes(&mut self, count: usize) -> std::io::Result<Option<Vec<u8>>> {
-        let result = self.inner.read_bytes(count);
+    fn read_bytes(
+        &mut self,
+        count: usize,
+        until: Option<u8>,
+    ) -> std::io::Result<Option<Vec<u8>>> {
+        let result = self.inner.read_bytes(count, until);
         self.observed(
             || wizexec::runtime::HostRequest::ReadStdin {
                 count: count as u64,
+                until,
             },
             &result,
             |value| HostResult::Bytes {

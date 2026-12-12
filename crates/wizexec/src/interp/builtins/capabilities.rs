@@ -476,7 +476,11 @@ impl dyn Host + '_ {
             }
             C::IoReadBytes => {
                 self.driver().through("io.Console");
-                self.read_in(args.int(1), module, span)
+                self.read_in(args.int(1), None, module, span)
+            }
+            C::IoReadUntil => {
+                self.driver().through("io.Console");
+                self.read_in(args.int(2), Some(args[1].as_byte()), module, span)
             }
             C::ProcRunner
             | C::ProcSpawn

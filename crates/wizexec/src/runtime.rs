@@ -117,6 +117,7 @@ pub enum HostRequest {
     ReadLine,
     ReadStdin {
         count: u64,
+        until: Option<u8>,
     },
     ReadText {
         path: String,
@@ -152,7 +153,11 @@ impl HostRequest {
             Self::StdoutFlush => "stdout.flush".to_string(),
             Self::Stderr { text } => format!("stderr:{text:?}"),
             Self::ReadLine => "stdin.read_line".to_string(),
-            Self::ReadStdin { count } => format!("stdin.read_bytes:{count}"),
+            Self::ReadStdin { count, until: None } => format!("stdin.read_bytes:{count}"),
+            Self::ReadStdin {
+                count,
+                until: Some(byte),
+            } => format!("stdin.read_until:{byte:#04x}:{count}"),
             Self::ReadText { path } => format!("fs.read:{path:?}"),
             Self::WriteText { path, text } => format!("fs.write:{path:?}:{} bytes", text.len()),
             Self::ReadBytes { path } => format!("fs.read_bytes:{path:?}"),
@@ -313,8 +318,8 @@ pub trait RuntimeDriver {
     fn flush(&mut self) -> io::Result<()>;
     /// The octets of standard input through its next `\n`, or to its end; `None` once it has ended.
     fn read_line(&mut self) -> io::Result<Option<Vec<u8>>>;
-    /// `count` bytes of standard input, fewer only where it ends; `None` once it has ended.
-    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>>;
+    /// `count` bytes of standard input, or through the first `until` among them, fewer only where it ends; `None` once it has ended.
+    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>>;
     fn args(&mut self) -> &[String];
     fn env_var(&mut self, name: &str) -> Option<String>;
     /// The names `allowed` admits, leaving out any that is not valid Unicode; the trace holds only those.
@@ -503,17 +508,26 @@ impl RuntimeDriver for ProductionDriver<'_> {
         result
     }
 
-    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
-        use std::io::Read as _;
+    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
+        use std::io::{BufRead as _, Read as _};
         let mut bytes = Vec::new();
-        let result = std::io::stdin()
-            .lock()
-            .take(count as u64)
-            .read_to_end(&mut bytes)
-            .map(|read| (read > 0 || count == 0).then_some(bytes));
+        let mut input = std::io::stdin().lock().take(count as u64);
+        let read = match until {
+            Some(byte) => input.read_until(byte, &mut bytes),
+            None => input.read_to_end(&mut bytes),
+        };
+        let result = read.map(|read| (read > 0 || count == 0).then_some(bytes));
         trace!(
             self,
-            format!("stdin.read_bytes:{count}=>{}", io_result(&result))
+            format!(
+                "{}=>{}",
+                HostRequest::ReadStdin {
+                    count: count as u64,
+                    until
+                }
+                .operation(),
+                io_result(&result)
+            )
         );
         result
     }
@@ -1251,16 +1265,20 @@ impl RuntimeDriver for SimulationDriver {
         self.finish_host(&operation, result)
     }
 
-    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
+    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
         let request = HostRequest::ReadStdin {
             count: count as u64,
+            until,
         };
         let operation = request.operation();
         let result = match self.record_host_request(&operation, request) {
             Some(error) => Err(error),
             None if count > 0 && self.stdin.is_empty() => Ok(None),
             None => {
-                let taken = count.min(self.stdin.len());
+                let window = count.min(self.stdin.len());
+                let taken = until
+                    .and_then(|byte| self.stdin.iter().take(window).position(|&b| b == byte))
+                    .map_or(window, |at| at + 1);
                 Ok(Some(self.stdin.drain(..taken).collect()))
             }
         };

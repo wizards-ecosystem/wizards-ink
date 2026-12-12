@@ -897,7 +897,8 @@ impl dyn Host + '_ {
             B::IoWrite => self.write_out(args.text(0).as_bytes(), module, span),
             B::IoWriteBytes => self.write_out(args.bytes(0).as_slice(), module, span),
             B::IoFlush => self.flush_out(module, span),
-            B::IoReadBytes => self.read_in(args.int(0), module, span),
+            B::IoReadBytes => self.read_in(args.int(0), None, module, span),
+            B::IoReadUntil => self.read_in(args.int(1), Some(args[0].as_byte()), module, span),
             B::Exit => self.exit(args, module, span),
             B::FaultKind => {
                 let kind = args.fault(0).kind;
@@ -944,16 +945,23 @@ impl dyn Host + '_ {
         Ok((Value::unit(), None))
     }
 
-    /// Exactly `count` bytes of standard input, fewer only where it ends, `None` once it has ended.
-    fn read_in(&mut self, count: i64, module: ModuleId, span: Span) -> RawOutcome {
+    /// Exactly `count` bytes of standard input, or through the first `until` among them, fewer only where it ends, `None` once it has ended.
+    fn read_in(
+        &mut self,
+        count: i64,
+        until: Option<u8>,
+        module: ModuleId,
+        span: Span,
+    ) -> RawOutcome {
         let Ok(count) = usize::try_from(count) else {
+            let call = if until.is_some() { "read_until" } else { "read_bytes" };
             return Err(self.panic_at(
                 module,
                 span,
-                format!("read_bytes count {count} is negative"),
+                format!("{call} count {count} is negative"),
             ));
         };
-        match self.driver().read_bytes(count) {
+        match self.driver().read_bytes(count, until) {
             Ok(None) => Ok((self.none_value(), None)),
             Ok(Some(bytes)) => Ok((self.some_value(Value::Bytes(WzBytes::new(bytes))), None)),
             Err(_) => Err(self.panic_at(module, span, STDIN_FAILED)),

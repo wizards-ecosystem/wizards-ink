@@ -455,9 +455,10 @@ impl RuntimeDriver for AuditDriver<'_> {
         self.exercised("io", "stdout.flush", None);
         self.inner.flush()
     }
-    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
-        self.exercised("io", "stdin.read_bytes", None);
-        self.inner.read_bytes(count)
+    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
+        let operation = if until.is_some() { "stdin.read_until" } else { "stdin.read_bytes" };
+        self.exercised("io", operation, None);
+        self.inner.read_bytes(count, until)
     }
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         self.exercised("io", "stderr", None);

@@ -1197,7 +1197,10 @@ fn copy_target(
             bytes: bounds::bytes(bytes)?,
         },
         HostRequest::StdoutFlush => HostRequest::StdoutFlush,
-        HostRequest::ReadStdin { count } => HostRequest::ReadStdin { count: *count },
+        HostRequest::ReadStdin { count, until } => HostRequest::ReadStdin {
+            count: *count,
+            until: *until,
+        },
         HostRequest::ReadText { path } => HostRequest::ReadText {
             path: bounds::text(path)?,
         },

@@ -229,7 +229,8 @@ host's line buffering acts on, or the end of the run, so a program that answers 
 waiting on its output flushes. `io.read_bytes(n)` returns exactly `n` bytes of standard
 input as `Some(Bytes)`, fewer only when input ends first, and `None` when input has
 already ended; `io.read_bytes(0)` is an empty `Some`, and a negative `n` traps.
-`io.read_line` and `io.read_bytes` read one stream, so a header line followed by a body of
+`io.read_until(byte, n)` is `io.read_bytes(n)` that stops after the first `byte` it reads, so
+a line of bytes of at most `n` is one call. `io.read_line`, `io.read_bytes` and `io.read_until` read one stream, so a header line followed by a body of
 a stated length is two calls. `io.read_line()` is a `Result<String?, Utf8Error>`: `Ok(None)`
 once input has ended, and `Err` for a line that is not UTF-8, whose bytes are consumed and whose
 `at` is the offset in the line of the first byte that is not; the next call reads the next line. Each has a `Console` form that takes the capability first,

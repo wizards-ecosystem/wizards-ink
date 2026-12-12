@@ -716,6 +716,8 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.io` | `read_bytes` | `fn read_bytes(Int) -> Option<Bytes>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line() -> Result<Option<String>, Utf8Error>` | primitive | io | state, suspend |
 | `std.io` | `read_line` | `fn read_line(Console) -> Result<Option<String>, Utf8Error>` | primitive | io | state, suspend |
+| `std.io` | `read_until` | `fn read_until(Console, Uint8, Int) -> Option<Bytes>` | primitive | io | state, suspend |
+| `std.io` | `read_until` | `fn read_until(Uint8, Int) -> Option<Bytes>` | primitive | io | state, suspend |
 | `std.io` | `write` | `fn write(Console, String) -> ()` | primitive | io | state |
 | `std.io` | `write` | `fn write(String) -> ()` | primitive | io | state |
 | `std.io` | `write_bytes` | `fn write_bytes(Bytes) -> ()` | primitive | io | state |

@@ -57,7 +57,7 @@ impl wizcore::Driver for World {
     }
 
     fn stdin_read(&mut self, count: usize) -> Result<Option<Vec<u8>>, wizcore::HostError> {
-        self.0.read_bytes(count).map_err(|error| failed(&error))
+        self.0.read_bytes(count, None).map_err(|error| failed(&error))
     }
 
     fn env_var(&mut self, name: &str) -> Option<String> {

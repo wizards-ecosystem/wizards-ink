@@ -1041,8 +1041,8 @@ impl RuntimeDriver for ObservedDriver<'_> {
     fn flush(&mut self) -> io::Result<()> {
         host!(self, Flush, self.inner.flush(), io_outcome)
     }
-    fn read_bytes(&mut self, count: usize) -> io::Result<Option<Vec<u8>>> {
-        host!(self, ReadStdin, self.inner.read_bytes(count), io_outcome)
+    fn read_bytes(&mut self, count: usize, until: Option<u8>) -> io::Result<Option<Vec<u8>>> {
+        host!(self, ReadStdin, self.inner.read_bytes(count, until), io_outcome)
     }
     fn stderr(&mut self, text: &str) -> io::Result<()> {
         host!(self, Stderr, self.inner.stderr(text), io_outcome)

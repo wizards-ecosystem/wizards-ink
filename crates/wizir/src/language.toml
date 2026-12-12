@@ -4535,6 +4535,16 @@ allocates = true
 implementation = "io-read-bytes"
 
 [[function]]
+name = "read_until"
+module = "io"
+params = ["Uint8", "Int"]
+result = "Bytes?"
+uses = ["io"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "io-read-until"
+
+[[function]]
 name = "join"
 generics = ["resource T"]
 params = ["Task<T>"]
@@ -5212,6 +5222,16 @@ uses = ["io"]
 behavior = ["state", "suspend"]
 allocates = true
 implementation = "cap io-read-bytes"
+
+[[function]]
+name = "read_until"
+module = "io"
+params = ["io.Console", "Uint8", "Int"]
+result = "Bytes?"
+uses = ["io"]
+behavior = ["state", "suspend"]
+allocates = true
+implementation = "cap io-read-until"
 
 [[function]]
 name = "%test_root"
