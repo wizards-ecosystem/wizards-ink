@@ -6,7 +6,7 @@ use crate::check::PatRes;
 use crate::check::types::Ty;
 use wizir::code::{
     CleanupDrop, Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Proj, Reg,
-    Root, local_place,
+    Root,
 };
 use wizir::ids::{EnumId, StructId};
 use wizir::ids::{PatId, Site};
@@ -138,26 +138,7 @@ impl<'checked> Compiler<'checked> {
     pub(super) fn bind(&mut self, pat: PatId, value: Reg, at: At) {
         let mark = self.mark();
         let discarded = self.wildcard_layout(pat);
-        let start = self.here() as usize;
         let discarded = self.walk_pattern(pat, value, &mut Vec::new(), at, Mode::Bind, discarded);
-        let end = self.here() as usize;
-        for pc in start..end {
-            if let Op::Store(local_place!(reg), source) = self.frame().code[pc]
-                && source.place
-                    != (Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    })
-            {
-                self.frame_mut()
-                    .acquisitions
-                    .push(wizir::memory::Acquisition {
-                        pc,
-                        reg,
-                        binding: true,
-                    });
-            }
-        }
         if let Some(discarded) = discarded {
             let entries = discarded
                 .positions
@@ -609,16 +590,19 @@ impl<'checked> Compiler<'checked> {
                 self.load_pattern_part(pat, view, value.operand(OperandMode::Borrow), at);
             } else {
                 let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
-                self.emit(
-                    Op::Store(
-                        Place {
-                            root: Root::Local(slot),
-                            path: 0,
-                        },
-                        value.operand(operand_mode),
-                    ),
-                    at,
-                );
+                let target = Place {
+                    root: Root::Local(slot),
+                    path: 0,
+                };
+                let source = value.operand(operand_mode);
+                let pc = self.emit(Op::Store(target, source), at);
+                if source.place != target {
+                    self.frame_mut().acquire(wizir::memory::Acquisition {
+                        pc,
+                        reg: slot,
+                        binding: true,
+                    });
+                }
             }
         }
     }

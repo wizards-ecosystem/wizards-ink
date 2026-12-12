@@ -37,8 +37,23 @@ use wizir::span::Span;
 struct LoopContext {
     /// Open scopes when the loop started, which `break` closes down to.
     scopes: u32,
+    /// The first temporary register of the loop's body, whose held temporaries `break` releases.
+    temps: Reg,
     breaks: Vec<usize>,
     continues: Vec<usize>,
+}
+
+/// An evaluated temporary that may reach a channel, from the end of its expression until the
+/// temporary stack frees it: an exit in between releases it in lexical order ([ADR-0209]).
+#[derive(Clone, Copy)]
+struct HeldTemp {
+    reg: Reg,
+    /// Where its expression ended: an owner acquired at or after it is newer.
+    stamp: usize,
+    /// Open scopes when its expression ended.
+    scopes: u32,
+    /// Whether its type holds a channel, not only a type parameter tested at run time.
+    lexical: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -85,12 +100,16 @@ struct FrameBuilder {
     unwind: Vec<u32>,
     site_plans: HashMap<Site, u32>,
     acquisitions: Vec<wizir::memory::Acquisition>,
+    /// Per register, its latest acquisition, a binding's taking precedence over a later write.
+    acquired: HashMap<Reg, wizir::memory::Acquisition>,
     result_contexts: HashMap<Reg, u32>,
     /// Temporaries being evaluated whose value may reach a channel, so an unwind releases them
     /// in its sequence ([ADR-0209]).
     held_results: HashMap<Reg, u32>,
     /// Where each such temporary is written: an owner from that instruction on.
     held_temps: Vec<(usize, Reg)>,
+    /// Held temporaries evaluated and not yet freed by their consumer, oldest first.
+    evaluated: Vec<HeldTemp>,
     /// `inout` places inside a resource, whose `close` sees them as they were if the call fails.
     closed_places: Vec<Place>,
     /// `inout` places whose value may reach a channel, so a held owner releases them in order.
@@ -110,6 +129,14 @@ struct FrameBuilder {
 }
 
 impl FrameBuilder {
+    fn acquire(&mut self, event: wizir::memory::Acquisition) {
+        self.acquisitions.push(event);
+        let latest = self.acquired.entry(event.reg).or_insert(event);
+        if event.binding || !latest.binding {
+            *latest = event;
+        }
+    }
+
     /// The first register past the checker's slots and their shadows.
     fn temps_start(&self) -> Reg {
         (self.shadows.len() + self.shadows.iter().flatten().count()) as Reg
@@ -439,21 +466,36 @@ impl<'checked> Compiler<'checked> {
     /// Closes the resources a path leaves behind, newest first ([`crate::check::linear`]).
     fn abandon(&mut self, site: Site) {
         let open = self.frame_mut().scopes.len() as u32;
-        self.leave_scopes(site, open);
+        self.leave_scopes(site, open, Vec::new());
     }
 
-    /// Each scope above `depth` closes after what it acquired and before what it found live.
-    fn leave_scopes(&mut self, site: Site, depth: u32) {
+    /// The held temporaries an exit leaves behind, those from register `first` on, newest first.
+    fn left_temps(&self, first: Reg) -> Vec<HeldTemp> {
+        self.frame()
+            .evaluated
+            .iter()
+            .rev()
+            .filter(|temp| temp.reg >= first)
+            .copied()
+            .collect()
+    }
+
+    /// Each scope above `depth` closes after what it acquired and before what it found live; the
+    /// `left` temporaries close with the scope that evaluated them, among its owners by age.
+    fn leave_scopes(&mut self, site: Site, depth: u32, mut left: Vec<HeldTemp>) {
         let at = self.at(site);
         let open = self.frame_mut().scopes.len();
-        let Some(drops) = self.frame_tables().drops(self.frame().body, site) else {
+        let drops = self.frame_tables().drops(self.frame().body, site);
+        if drops.is_none() && left.is_empty() {
             for _ in depth as usize..open {
                 self.emit(Op::ScopeExit, at);
             }
             return;
-        };
+        }
+        let planned = drops.is_some();
         let mut entries: Vec<CleanupDrop> = drops
-            .iter()
+            .into_iter()
+            .flatten()
             .filter_map(|drop| self.owner_drop(drop))
             .collect();
         for scope in (depth as usize..open).rev() {
@@ -461,13 +503,71 @@ impl<'checked> Compiler<'checked> {
             let (inner, outer): (Vec<_>, Vec<_>) = entries
                 .into_iter()
                 .partition(|drop| !found.contains(&drop.slot));
+            let (held, rest): (Vec<_>, Vec<_>) = left
+                .into_iter()
+                .partition(|temp| temp.scopes as usize > scope);
+            let inner = self.with_temps(inner, held);
             if !inner.is_empty() {
                 self.emit_cleanup(inner, at);
             }
             self.emit(Op::ScopeExit, at);
             entries = outer;
+            left = rest;
         }
-        self.emit_cleanup(entries, at);
+        let entries = self.with_temps(entries, left);
+        if planned || !entries.is_empty() {
+            self.emit_cleanup(entries, at);
+        }
+    }
+
+    /// The owners `drops`, newest first, with each held temporary placed before the owners
+    /// acquired before its expression ended.
+    fn with_temps(&mut self, drops: Vec<CleanupDrop>, temps: Vec<HeldTemp>) -> Vec<CleanupDrop> {
+        if temps.is_empty() {
+            return drops;
+        }
+        let frame = self.frame_mut();
+        frame.holds_copies = true;
+        frame.holds_channels |= temps.iter().any(|temp| temp.lexical);
+        let temps = temps
+            .into_iter()
+            .map(|temp| (CleanupDrop::intact(temp.reg, false), temp.stamp))
+            .collect();
+        self.by_age(drops, temps)
+    }
+
+    /// The owners `drops`, newest first, with each of `newer`, newest first with where it was
+    /// acquired, placed before the first owner acquired before it.
+    fn by_age(&self, drops: Vec<CleanupDrop>, newer: Vec<(CleanupDrop, usize)>) -> Vec<CleanupDrop> {
+        let mut newer = newer.into_iter().peekable();
+        let mut entries = Vec::with_capacity(drops.len() + newer.len());
+        for drop in drops {
+            let acquired = self.acquired(drop.slot);
+            while let Some((placed, _)) =
+                newer.next_if(|(_, stamp)| acquired.is_none_or(|pc| pc < *stamp))
+            {
+                entries.push(placed);
+            }
+            entries.push(drop);
+        }
+        entries.extend(newer.map(|(placed, _)| placed));
+        entries
+    }
+
+    /// Where the owner in `reg` was acquired: a binding where it was bound, a shadow where its
+    /// binding was, a temporary where it was last written; none for one held since the body began.
+    fn acquired(&self, reg: Reg) -> Option<usize> {
+        let frame = self.frame();
+        let reg = if reg < frame.temps_start() && reg as usize >= frame.shadows.len() {
+            frame
+                .shadows
+                .iter()
+                .position(|shadow| *shadow == Some(reg))
+                .map_or(reg, |slot| slot as Reg)
+        } else {
+            reg
+        };
+        frame.acquired.get(&reg).map(|event| event.pc)
     }
 
     fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: At) {
