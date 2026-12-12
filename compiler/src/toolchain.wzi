@@ -113,8 +113,12 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
     }
     var levels = [current]
     levels.extend(supported.filter(fn(level) { level != current }))
-    var running =
-        manifest.toolchain(release, levels.join(","))
+    if !manifest.valid_target(target) {
+        let why = "`target` is windows, linux, macos or unknown"
+        return Err(manifest.invalid(fields, target_at, why))
+    }
+    let running =
+        manifest.toolchain(release, levels.join(","), target)
             ?? return Err(
                 manifest.invalid(
                     fields,
@@ -122,10 +126,5 @@ fn read(path: String, text: String) -> Result<Stated, manifest.LoadError> {
                     "`release` is not a `major.minor.patch` version",
                 ),
             )
-    if !manifest.valid_target(target) {
-        let why = "`target` is windows, linux, macos or unknown"
-        return Err(manifest.invalid(fields, target_at, why))
-    }
-    running.target = Some(target)
     Ok(Stated(running, supported, previous))
 }

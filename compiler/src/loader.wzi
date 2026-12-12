@@ -618,7 +618,7 @@ fn package_graph(
     }
     try check_plugins(package, resolved.members, direct)
     try check_trust(root.folder, package, resolved.members, direct, held)
-    let (members, imports) = try activate(package, resolved, toolchain.target)
+    let (members, imports) = activate(package, resolved, toolchain.target)
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
     let locked_members = members.map(
@@ -697,20 +697,16 @@ fn locked(
 fn activate(
     package: PackageFile,
     resolved: Resolution,
-    target: String?,
-) -> Result<(List<Member>, Map<String, String>), Unloaded> {
-    let roots = try active_dependencies(package, resolved.roots, target)
+    target: String,
+) -> (List<Member>, Map<String, String>) {
+    let roots = active_dependencies(package, resolved.roots, target)
     var pending = roots
     var active = Map<Int, List<Int>>()
     var counts = Map<String, Int>()
     while let Some(at) = pending.pop() {
         if active[at].is_none() {
             let member = resolved.members[at]
-            let children = try active_dependencies(
-                member.file,
-                resolved.edges[at],
-                target,
-            )
+            let children = active_dependencies(member.file, resolved.edges[at], target)
             active[at] = children
             pending.extend(children)
             counts[member.name] = (counts[member.name] ?? 0) + 1
@@ -748,28 +744,19 @@ fn activate(
             members.push(member)
         }
     }
-    Ok((members, imports_for(roots)))
+    (members, imports_for(roots))
 }
 
-fn active_dependencies(
-    file: PackageFile,
-    all: List<Int>,
-    target: String?,
-) -> Result<List<Int>, Unloaded> {
+fn active_dependencies(file: PackageFile, all: List<Int>, target: String) -> List<Int> {
     var active = List<Int>()
     for at in 0..file.dependencies.len() {
         match file.dependencies[at].requirement {
-            manifest.Requirement.Registry(_, _, targets) if targets.len() > 0 => {
-                let host =
-                    target ?? return Err(Unloaded.NotYet("host target was not supplied"))
-                if targets.contains(host) {
-                    active.push(all[at])
-                }
-            }
+            manifest.Requirement.Registry(_, _, targets) if targets.len() > 0
+                && !targets.contains(target) => {}
             _ => active.push(all[at])
         }
     }
-    Ok(active)
+    active
 }
 
 /// Read the tree once. The manifest, foreign facts and modules all come from

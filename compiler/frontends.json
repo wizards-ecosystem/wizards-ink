@@ -413,6 +413,8 @@
 {"name": "fmt rewrites two files", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n", "proj/src/main.wzi": "fn main(){print(1)}\n", "proj/src/other.wzi": "fn other( ) {}\n", "proj/src/tidy.wzi": "fn tidy() {}\n"}, "cwd": "{dir}/proj", "tree": true, "args": ["fmt"]},
 {"name": "fmt check", "files": {"ugly.wzi": "fn main(){print(1)}\n"}, "tree": true, "args": ["fmt", "--check", "{dir}/ugly.wzi"]},
 {"name": "fmt check json", "files": {"ugly.wzi": "fn main(){print(1)}\n", "broken.wzi": "fn main() { let x = ; }\n"}, "tree": true, "args": ["fmt", "--check", "--json", "{dir}/ugly.wzi", "{dir}/broken.wzi"]},
+{"name": "fmt at the package's level", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\nversion = \"0.1.0\"\nlevel = \"rehearsal\"\n", "proj/src/main.wzi": "fn main() uses io {\ncell total = 0\nprint(\"{total}\")\n}\n"}, "cwd": "{dir}/proj", "tree": true, "args": ["fmt", "--check"]},
+{"name": "fmt under a malformed package file", "files": {"proj/wzi.toml": "[package]\nname = \"proj\"\n", "proj/src/main.wzi": "fn main(){}\n"}, "cwd": "{dir}/proj", "tree": true, "args": ["fmt", "--json"]},
 {"name": "levels", "args": ["levels"]},
 {"name": "levels json", "args": ["levels", "--json"]}
 ]
