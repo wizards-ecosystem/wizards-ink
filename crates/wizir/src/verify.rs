@@ -1016,7 +1016,10 @@ pub(super) fn block_starts(body: &Body) -> Vec<usize> {
 }
 
 pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
-    [falls_through(op).then_some(next), branch_target(op).map(|target| target as usize)]
+    [
+        falls_through(op).then_some(next),
+        branch_target(op).map(|target| target as usize),
+    ]
 }
 
 fn instructions(program: &Program) -> Result<(), InvalidBytecode> {

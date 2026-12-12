@@ -323,8 +323,7 @@ impl Program {
             .expect("a closure value's site has a body")
     }
 
-    /// The body the call at `pc` of `caller` enters, for a named or dictionary callee.
-    #[cfg(not(target_family = "wasm"))]
+    /// The body a named or dictionary call enters.
     pub fn callee_body(&self, callee: Callee) -> Option<BodyId> {
         self.fns.get(self.function(callee)?.0 as usize).copied()
     }
