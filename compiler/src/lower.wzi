@@ -682,7 +682,7 @@ fn run(l: inout Lowering, depth: Int) {
                 answered(&l, lower_loops.control(&l, next.node, next.want))
             ScopeExpr | SpawnExpr | SuperviseExpr =>
                 answered(&l, lower_tasks.task(&l, next.node, next.want))
-            _ => lower_exprs.expression(&l, next)
+            _ => answered(&l, lower_exprs.expression(&l, next.node, next.want))
         }
     }
 }

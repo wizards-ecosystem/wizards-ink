@@ -58,7 +58,11 @@ pub fn place(l: inout Lowering, step: Step) {
                 return match step.want {
                     Located | Destination =>
                         lower.not_yet(&l, "a qualified name used as a place")
-                    _ => lower_exprs.name(&l, step)
+                    _ => {
+                        if let Some(found) = lower_exprs.name(&l, step.node, step.want) {
+                            lower.answer(&l, found)
+                        }
+                    }
                 }
             }
         }

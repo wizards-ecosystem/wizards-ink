@@ -3,7 +3,6 @@
 
 import lower
 import lower.Lowering
-import lower.Step
 import lower.Value
 import lower.Want
 import lower_cleanup
@@ -36,49 +35,31 @@ import wirm.Register
 import wirm.Rep
 import wirm.Root
 
-/// A block once its tail has answered; past its last statement with no tail it resumes at
-/// `lower.at_child(None)` and answers `()`.
-let after_tail = -2
-
 /// Lowers an expression or a statement of a kind no other piece owns.
-pub fn expression(l: inout Lowering, step: Step) {
-    match view.kind(l.s, step.node) {
-        LiteralExpr => literal(&l, step)
-        StringExpr => string(&l, step)
-        StringHole => hole(&l, step)
-        HoleExpr => typed_hole(&l, step)
-        NameExpr => name(&l, step)
-        ParenExpr => paren(&l, step)
-        UnaryExpr => unary(&l, step)
-        BinaryExpr => binary(&l, step)
-        TupleExpr | ListExpr | MapExpr => gather(&l, step)
-        RangeExpr => range(&l, step)
-        ClosureExpr => closure(&l, step)
-        Block => block(&l, step)
-        ExprStmt => expression_statement(&l, step)
-        ReturnStmt => return_expression(&l, step)
-        AssertStmt => assertion(&l, step)
-        kind => lower.not_yet(&l, "{kind}")
+pub fn expression(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    match view.kind(l.s, node) {
+        LiteralExpr => literal(&l, node, want)
+        StringExpr => string(&l, node, want)
+        StringHole => hole(&l, node, want)
+        HoleExpr => typed_hole(&l, node, want)
+        NameExpr => name(&l, node, want)
+        ParenExpr => paren(&l, node, want)
+        UnaryExpr => unary(&l, node, want)
+        BinaryExpr => binary(&l, node, want)
+        TupleExpr | ListExpr | MapExpr => gather(&l, node, want)
+        RangeExpr => range(&l, node, want)
+        ClosureExpr => closure(&l, node, want)
+        Block => block(&l, node, want)
+        ExprStmt => expression_statement(&l, node)
+        ReturnStmt => return_expression(&l, node, want)
+        AssertStmt => assertion(&l, node)
+        kind => lower.stop(&l, "{kind}")
     }
 }
 
-/// Takes the register an operator writes before its operands' temporaries, so freeing them keeps it.
-fn open(l: inout Lowering, want: Want) {
-    let dst = lower.target(&l, want)
-    lower.save(&l, dst.index)
-    lower.save(&l, l.b.mark())
-}
-
-/// The register `open` took and the height its temporaries free back to.
-fn opened(l: inout Lowering) -> (Register, Int) {
-    let mark = lower.restore(&l)
-    (Register(index: lower.restore(&l)), mark)
-}
-
-fn typed_hole(l: inout Lowering, step: Step) {
-    let hole =
-        l.typed.holes[step.node.index] ?? return lower.not_yet(&l, "an untyped hole")
-    let at = lower.span(l, step.node)
+fn typed_hole(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let hole = l.typed.holes[node.index] ?? return lower.stop(&l, "an untyped hole")
+    let at = lower.span(l, node)
     let wording = match hole.expected {
         Some(expected) => "reached a hole: `???` here has to be {expected}"
         None => "reached a hole"
@@ -87,20 +68,19 @@ fn typed_hole(l: inout Lowering, step: Step) {
     let message = l.b.temp()
     let _ = l.b.str(message, text, at)
     let _ = l.b.panic(message, at)
-    let dst = lower.target(&l, step.want)
-    lower.deliver(&l, step.want, dst)
+    let dst = lower.target(&l, want)
+    lower.delivered(want, dst)
 }
 
-fn literal(l: inout Lowering, step: Step) {
-    if let ForEffect = step.want {
-        return lower.answer(&l, Unwanted)
+fn literal(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    if let ForEffect = want {
+        return Some(Unwanted)
     }
-    let token =
-        view.tokens_of(l.s, step.node).get(0) ?? return lower.not_yet(&l, "a literal")
-    let at = lower.span(l, step.node)
-    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped literal")
+    let token = view.tokens_of(l.s, node).get(0) ?? return lower.stop(&l, "a literal")
+    let at = lower.span(l, node)
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped literal")
     let rep = lower.rep(&l, ty)
-    let dst = lower.target(&l, step.want)
+    let dst = lower.target(&l, want)
     match l.s.tokens.kinds[token] {
         True => {
             let _ = l.b.bool(dst, true, at)
@@ -110,7 +90,7 @@ fn literal(l: inout Lowering, step: Step) {
         }
         IntLiteral => {
             if let Some(problem) = integer(&l, dst, token, false, rep, at) {
-                return lower.not_yet(&l, problem)
+                return lower.stop(&l, problem)
             }
         }
         FloatLiteral => {
@@ -120,7 +100,7 @@ fn literal(l: inout Lowering, step: Step) {
                     let found = match text.parse_float32() {
                         Ok(found) => found
                         Err(_) =>
-                            return lower.not_yet(&l, "a float literal that does not read")
+                            return lower.stop(&l, "a float literal that does not read")
                     }
                     let bits = Uint128(num.to_bits(found))
                     let id = wirm.number(
@@ -133,7 +113,7 @@ fn literal(l: inout Lowering, step: Step) {
                     let found = match text.parse_float() {
                         Ok(found) => found
                         Err(_) =>
-                            return lower.not_yet(&l, "a float literal that does not read")
+                            return lower.stop(&l, "a float literal that does not read")
                     }
                     if rep == FloatRep {
                         let _ = l.b.float(dst, found, at)
@@ -146,12 +126,12 @@ fn literal(l: inout Lowering, step: Step) {
                         let _ = l.b.number_value(dst, id, at)
                     }
                 }
-                _ => return lower.not_yet(&l, "a float literal of a type no float is")
+                _ => return lower.stop(&l, "a float literal of a type no float is")
             }
         }
-        _ => return lower.not_yet(&l, "a literal")
+        _ => return lower.stop(&l, "a literal")
     }
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
 /// Writes an integer literal, negated or not, as its type holds it; answers why it cannot.
@@ -229,39 +209,26 @@ enum Part {
 
 /// A string: one `Str` when it has no holes, else its parts in a run, each hole
 /// evaluated in written order straight into its register, then one `Concat`.
-fn string(l: inout Lowering, step: Step) {
-    if step.phase == 1 {
-        let count = lower.restore(&l)
-        let start = Register(index: lower.restore(&l))
-        for _ in 0..view.children(l.s, step.node).len() {
-            let _ = lower.value(&l)
-        }
-        let (dst, mark) = opened(&l)
-        let pc = l.b.gather("Concat", dst, start, count, lower.span(l, step.node))
-        typed_result(&l, step, pc)
-        l.b.free_to(mark)
-        return lower.deliver(&l, step.want, dst)
-    }
-    let parts = match parts_of(l, step.node) {
-        Some(found) => found
-        None => return lower.not_yet(&l, "a string whose text is not UTF-8")
-    }
-    let at = lower.span(l, step.node)
+fn string(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let parts =
+        parts_of(l, node) ?? return lower.stop(&l, "a string whose text is not UTF-8")
+    let at = lower.span(l, node)
     let text = match parts.get(0) {
         None => Some("")
         Some(TextPart(text)) if parts.len() == 1 => Some(text)
         _ => None
     }
     if let Some(text) = text {
-        if let ForEffect = step.want {
-            return lower.answer(&l, Unwanted)
+        if let ForEffect = want {
+            return Some(Unwanted)
         }
-        let dst = lower.target(&l, step.want)
+        let dst = lower.target(&l, want)
         let pc = l.b.str(dst, wirm.string(&l.program, text), at)
-        typed_result(&l, step, pc)
-        return lower.deliver(&l, step.want, dst)
+        typed_result(&l, node, pc)
+        return lower.delivered(want, dst)
     }
-    open(&l, step.want)
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
     let start = l.b.window(parts.len())
     for index in 0..parts.len() {
         if let TextPart(text) = parts[index] {
@@ -270,16 +237,16 @@ fn string(l: inout Lowering, step: Step) {
             l.b.set_class(pc, Counted)
         }
     }
-    lower.save(&l, start.index)
-    lower.save(&l, parts.len())
-    lower.resume(&l, step, 1)
-    var index = parts.len() - 1
-    while index >= 0 {
-        if let HolePart(node) = parts[index] {
-            lower.schedule(&l, node, Into(Register(index: start.index + index)))
+    for index in 0..parts.len() {
+        if let HolePart(hole) = parts[index] {
+            let reg = Register(index: start.index + index)
+            let _ = lower.expr(&l, hole, Into(reg)) ?? return None
         }
-        index -= 1
     }
+    let pc = l.b.gather("Concat", dst, start, parts.len(), at)
+    typed_result(&l, node, pc)
+    l.b.free_to(mark)
+    lower.delivered(want, dst)
 }
 
 /// A string's text and interpolation holes in source order.
@@ -319,53 +286,47 @@ fn flush(text: inout Bytes, found: inout List<Part>) -> Bool {
 }
 
 /// A hole: its expression into the part's register, rendered there by its format spec if it has one.
-fn hole(l: inout Lowering, step: Step) {
-    let reg = match step.want {
+fn hole(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let reg = match want {
         Into(reg) => reg
-        _ => return lower.not_yet(&l, "a hole outside its string")
+        _ => return lower.stop(&l, "a hole outside its string")
     }
-    if step.phase == 0 {
-        let inner =
-            view
-                .children(l.s, step.node)
-                .filter(fn(part) { view.is_expression(view.kind(l.s, part)) })
-                .get(0)
-                ?? return lower.not_yet(&l, "a hole with no expression")
-        let ty = lower.type_of(l, inner) ?? return lower.not_yet(&l, "an untyped hole")
-        if !copied(&l, ty) {
-            return lower.not_yet(&l, "a hole that moves its value")
-        }
-        lower.resume(&l, step, 1)
-        return lower.schedule(&l, inner, Into(reg))
+    let inner =
+        view
+            .children(l.s, node)
+            .filter(fn(part) { view.is_expression(view.kind(l.s, part)) })
+            .get(0)
+            ?? return lower.stop(&l, "a hole with no expression")
+    let ty = lower.type_of(l, inner) ?? return lower.stop(&l, "an untyped hole")
+    if !copied(&l, ty) {
+        return lower.stop(&l, "a hole that moves its value")
     }
-    let _ = lower.value(&l)
-    if let Some(token) = view.token_of(l.s, step.node, FormatSpec) {
+    let _ = lower.expr(&l, inner, Into(reg)) ?? return None
+    if let Some(token) = view.token_of(l.s, node, FormatSpec) {
         let written = view.word_at(l.s, token).text
         let wanted = match lowering.read_spec(written.slice(1..written.len())) {
             Ok(read) => read
-            Err(why) => return lower.not_yet(&l, "a format spec the check refused: {why}")
+            Err(why) => return lower.stop(&l, "a format spec the check refused: {why}")
         }
         let id = wirm.format_spec(&l.program, wanted)
-        let pc = l.b.format(reg, reg, id, lower.span(l, step.node))
+        let pc = l.b.format(reg, reg, id, lower.span(l, node))
         l.b.set_class(pc, Counted)
     }
-    lower.answer(&l, Written(reg))
+    Some(Written(reg))
 }
 
-pub fn name(l: inout Lowering, step: Step) {
-    let at =
-        typed.row(l.typed, step.node)
-            ?? return lower.not_yet(&l, "a name outside its body")
+pub fn name(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = typed.row(l.typed, node) ?? return lower.stop(&l, "a name outside its body")
     let found =
-        l.typed.names[at] ?? return lower.not_yet(&l, "a name the check left unresolved")
+        l.typed.names[at] ?? return lower.stop(&l, "a name the check left unresolved")
     if let LocalSlot(slot) = found {
-        return local(&l, step, slot)
+        return local(&l, node, want, slot)
     }
-    if let ForEffect = step.want {
-        return lower.answer(&l, Unwanted)
+    if let ForEffect = want {
+        return Some(Unwanted)
     }
-    let span = lower.span(l, step.node)
-    let dst = lower.target(&l, step.want)
+    let span = lower.span(l, node)
+    let dst = lower.target(&l, want)
     let pc = match found {
         BuiltinRef(index) => {
             let id = lower.builtin_id(&l, index)
@@ -373,7 +334,7 @@ pub fn name(l: inout Lowering, step: Step) {
         }
         FunctionRef(index) => {
             if l.world.fns[index].generics.names.len() > 0 {
-                return lower.not_yet(&l, "a generic function as a value")
+                return lower.stop(&l, "a generic function as a value")
             }
             let id = lower.function_id(&l, index, [])
             l.b.fn_ref(dst, id, span)
@@ -384,51 +345,51 @@ pub fn name(l: inout Lowering, step: Step) {
         }
         VariantRef(def, variant) => match l.program.nominals.get(def) {
             Some(InEnums(id)) => l.b.variant_ref(dst, id, variant, span)
-            _ => return lower.not_yet(&l, "a variant before the image's type tables")
+            _ => return lower.stop(&l, "a variant before the image's type tables")
         }
         ConstructorRef(def) => match l.program.nominals.get(def) {
             Some(InStructs(id)) => l.b.struct_ctor_ref(dst, id, span)
-            _ => return lower.not_yet(&l, "a constructor before the image's type tables")
+            _ => return lower.stop(&l, "a constructor before the image's type tables")
         }
-        CaptureIndex(index) => return captured(&l, step, index)
-        LocalSlot(_) => return
+        CaptureIndex(index) => return captured(&l, node, want, index)
+        LocalSlot(slot) => return local(&l, node, want, slot)
     }
-    typed_result(&l, step, pc)
-    lower.deliver(&l, step.want, dst)
+    typed_result(&l, node, pc)
+    lower.delivered(want, dst)
 }
 
 /// A binding read: named in place when nothing can change it before its consumer reads it, else
 /// loaded, a copyable value copied and any other moved.
-fn local(l: inout Lowering, step: Step, slot: Int) {
+fn local(l: inout Lowering, node: NodeId, want: Want, slot: Int) -> Value? {
     let reg = lower.guard_view(l, slot) ?? Register(index: slot)
     let ty = l.typed.slots[slot]
     let copied = copied(&l, ty)
-    match step.want {
-        Anywhere if copied && lower.is_steady(l, slot) => lower.answer(&l, Named(reg))
-        ForEffect if copied => lower.answer(&l, Unwanted)
-        ForEffect => lower.not_yet(&l, "a moved value left unused")
+    match want {
+        Anywhere if copied && lower.is_steady(l, slot) => Some(Named(reg))
+        ForEffect if copied => Some(Unwanted)
+        ForEffect => lower.stop(&l, "a moved value left unused")
         _ => {
             let mode = if copied { Copied } else { Moved }
             let source = wirm.Operand(
                 place: wirm.Place(root: Local(reg), path: wirm.PathId(index: 0)),
                 mode,
             )
-            let dst = lower.target(&l, step.want)
-            let pc = l.b.load(dst, source, lower.span(l, step.node))
+            let dst = lower.target(&l, want)
+            let pc = l.b.load(dst, source, lower.span(l, node))
             lower.writes(&l, pc, ty)
-            lower.deliver(&l, step.want, dst)
+            lower.delivered(want, dst)
         }
     }
 }
 
 /// A capture read: loaded from where the body keeps it, a copyable value copied and any other
 /// moved.
-fn captured(l: inout Lowering, step: Step, index: Int) {
+fn captured(l: inout Lowering, node: NodeId, want: Want, index: Int) -> Value? {
     let ty = l.captured[index].ty
     let copied = copied(&l, ty)
-    match step.want {
-        ForEffect if copied => lower.answer(&l, Unwanted)
-        ForEffect => lower.not_yet(&l, "a moved value left unused")
+    match want {
+        ForEffect if copied => Some(Unwanted)
+        ForEffect => lower.stop(&l, "a moved value left unused")
         _ => {
             let mode = if copied { Copied } else { Moved }
             let source = wirm.Operand(
@@ -438,10 +399,10 @@ fn captured(l: inout Lowering, step: Step, index: Int) {
                 ),
                 mode,
             )
-            let dst = lower.target(&l, step.want)
-            let pc = l.b.load(dst, source, lower.span(l, step.node))
+            let dst = lower.target(&l, want)
+            let pc = l.b.load(dst, source, lower.span(l, node))
             lower.writes(&l, pc, ty)
-            lower.deliver(&l, step.want, dst)
+            lower.delivered(want, dst)
         }
     }
 }
@@ -454,19 +415,17 @@ fn copied(l: inout Lowering, ty: TypeId) -> Bool {
     }
 }
 
-/// Records the class of the value instruction `pc` writes for the node `step` lowers.
-fn typed_result(l: inout Lowering, step: Step, pc: Int) {
-    match lower.type_of(l, step.node) {
+/// Records the class of the value instruction `pc` writes for `node`.
+fn typed_result(l: inout Lowering, node: NodeId, pc: Int) {
+    match lower.type_of(l, node) {
         Some(ty) => lower.writes(&l, pc, ty)
         None => lower.not_yet(&l, "an untyped expression")
     }
 }
 
-fn paren(l: inout Lowering, step: Step) {
-    match lower.first_child(l, step.node) {
-        Some(inner) => lower.schedule(&l, inner, step.want)
-        None => lower.not_yet(&l, "empty parentheses")
-    }
+fn paren(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let inner = lower.first_child(l, node) ?? return lower.stop(&l, "empty parentheses")
+    lower.expr(&l, inner, want)
 }
 
 /// A node's own operator: its first own token past any line break.
@@ -509,33 +468,28 @@ fn domain(rep: Rep) -> NumKind? {
 }
 
 /// `-`, `!` and `~`; `-` before an integer literal is that negative literal.
-fn unary(l: inout Lowering, step: Step) {
-    let at = lower.span(l, step.node)
-    if let Some(token) = negated_literal(l, step.node) {
-        if let ForEffect = step.want {
-            return lower.answer(&l, Unwanted)
+fn unary(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = lower.span(l, node)
+    if let Some(token) = negated_literal(l, node) {
+        if let ForEffect = want {
+            return Some(Unwanted)
         }
-        let ty =
-            lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped literal")
+        let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped literal")
         let rep = lower.rep(&l, ty)
-        let dst = lower.target(&l, step.want)
+        let dst = lower.target(&l, want)
         if let Some(problem) = integer(&l, dst, token, true, rep, at) {
-            return lower.not_yet(&l, problem)
+            return lower.stop(&l, problem)
         }
-        return lower.deliver(&l, step.want, dst)
+        return lower.delivered(want, dst)
     }
-    let operand =
-        lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a unary operator")
-    if step.phase == 0 {
-        open(&l, step.want)
-        lower.resume(&l, step, 1)
-        return lower.schedule(&l, operand, Anywhere)
-    }
-    let source = lower.read(l, lower.value(&l))
-    let (dst, mark) = opened(&l)
-    let ty = lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped operand")
+    let operand = lower.first_child(l, node) ?? return lower.stop(&l, "a unary operator")
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let found = lower.expr(&l, operand, Anywhere) ?? return None
+    let source = lower.read(l, found)
+    let ty = lower.type_of(l, operand) ?? return lower.stop(&l, "an untyped operand")
     let rep = lower.rep(&l, ty)
-    match (operator(l, step.node), rep) {
+    match (operator(l, node), rep) {
         (Bang, _) => {
             let _ = l.b.unary("Not", dst, source, at)
         }
@@ -547,24 +501,24 @@ fn unary(l: inout Lowering, step: Step) {
         }
         (op, _) => {
             let kind =
-                domain(rep) ?? return lower.not_yet(&l, "`{op}` on a type no number is")
+                domain(rep) ?? return lower.stop(&l, "`{op}` on a type no number is")
             let numeric = if op == Minus { Neg } else { BitNot }
             let _ = l.b.numeric_unary(dst, source, wirm.Numeric(op: numeric, kind), at)
         }
     }
     l.b.free_to(mark)
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
-fn binary(l: inout Lowering, step: Step) {
-    let op = operator(l, step.node)
-    if is_comparison(l, step.node) {
-        return chain(&l, step)
+fn binary(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let op = operator(l, node)
+    if is_comparison(l, node) {
+        return chain(&l, node, want)
     }
     match op {
-        AmpAmp | PipePipe => logical(&l, step, op)
-        QuestionQuestion => or_else(&l, step)
-        _ => arithmetic(&l, step, op)
+        AmpAmp | PipePipe => logical(&l, node, want, op)
+        QuestionQuestion => or_else(&l, node, want)
+        _ => arithmetic(&l, node, want, op)
     }
 }
 
@@ -654,14 +608,14 @@ fn immediate_of(l: Lowering, rhs: NodeId) -> Int? {
 }
 
 /// Arithmetic, bitwise and shift operators: both operands in written order, then one instruction.
-fn arithmetic(l: inout Lowering, step: Step, op: TokenKind) {
-    let children = view.children(l.s, step.node)
+fn arithmetic(l: inout Lowering, node: NodeId, want: Want, op: TokenKind) -> Value? {
+    let children = view.children(l.s, node)
     if children.len() != 2 {
-        return lower.not_yet(&l, "a binary operator")
+        return lower.stop(&l, "a binary operator")
     }
     let (lhs, rhs) = (children[0], children[1])
-    let numeric = num_op(l, step.node, op) ?? return lower.not_yet(&l, "`{op}`")
-    let ty = lower.type_of(l, lhs) ?? return lower.not_yet(&l, "an untyped operand")
+    let numeric = num_op(l, node, op) ?? return lower.stop(&l, "`{op}`")
+    let ty = lower.type_of(l, lhs) ?? return lower.stop(&l, "an untyped operand")
     let rep = lower.rep(&l, ty)
     let dedicated = arithmetic_op(numeric, rep)
     let immediate = if rep == IntRep && dedicated.is_some() {
@@ -669,31 +623,21 @@ fn arithmetic(l: inout Lowering, step: Step, op: TokenKind) {
     } else {
         None
     }
-    if step.phase == 0 {
-        open(&l, step.want)
-        if immediate.is_some() {
-            lower.resume(&l, step, 1)
-        } else {
-            lower.resume(&l, step, 2)
-            lower.schedule(&l, rhs, Anywhere)
-        }
-        return lower.schedule(&l, lhs, Anywhere)
-    }
-    let right = if step.phase == 2 { Some(lower.read(l, lower.value(&l))) } else { None }
-    let left = lower.read(l, lower.value(&l))
-    let (dst, mark) = opened(&l)
-    let at = lower.span(l, step.node)
-    match (dedicated, immediate, right) {
-        (Some(name), Some(value), _) => {
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let left = lower.read(l, lower.expr(&l, lhs, Anywhere) ?? return None)
+    let at = lower.span(l, node)
+    match (dedicated, immediate) {
+        (Some(name), Some(value)) => {
             let _ = l.b.immediate("{name}Imm", dst, left, value, at)
         }
-        (_, _, Some(right)) => {
-            let _ = operate(&l, numeric, rep, dst, left, right, at) ?? return
+        _ => {
+            let right = lower.read(l, lower.expr(&l, rhs, Anywhere) ?? return None)
+            let _ = operate(&l, numeric, rep, dst, left, right, at) ?? return None
         }
-        _ => return lower.not_yet(&l, "a binary operator")
     }
     l.b.free_to(mark)
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
 /// One arithmetic, bitwise or shift instruction of `op` on operands of `rep`: `Int` and `Float`
@@ -721,174 +665,104 @@ pub fn operate(
 
 /// `a < b <= c`: each operand once, in written order, each comparison writing the destination and
 /// all but the last leaving to the end when it fails. One comparison is a chain of one.
-fn chain(l: inout Lowering, step: Step) {
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        var links = List<NodeId>()
-        var link = step.node
-        while is_comparison(l, link) {
-            links.push(link)
-            link = lower.first_child(l, link) ?? return lower.not_yet(&l, "a comparison")
-        }
-        let ty = lower.type_of(l, link) ?? return lower.not_yet(&l, "an untyped operand")
-        if !copied(&l, ty) {
-            return lower.not_yet(&l, "a comparison of values that are not copied")
-        }
-        let innermost = links[links.len() - 1]
-        let second =
-            view.children(l.s, innermost).get(1)
-                ?? return lower.not_yet(&l, "a comparison")
-        open(&l, step.want)
-        let (dst, mark) = opened(&l)
-        for index in 0..links.len() - 1 {
-            lower.save(&l, links[index].index)
-        }
-        lower.save(&l, links.len() - 1)
-        lower.save(&l, innermost.index)
-        lower.save(&l, l.b.label().index)
-        lower.save(&l, dst.index)
-        lower.save(&l, mark)
-        lower.resume(&l, step, 1)
-        lower.schedule(&l, second, Anywhere)
-        return lower.schedule(&l, link, Anywhere)
+fn chain(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = lower.span(l, node)
+    var links = List<NodeId>()
+    var link = node
+    while is_comparison(l, link) {
+        links.push(link)
+        link = lower.first_child(l, link) ?? return lower.stop(&l, "a comparison")
     }
-    let mark = lower.restore(&l)
-    let dst = Register(index: lower.restore(&l))
-    let exit = Label(index: lower.restore(&l))
-    let current = NodeId(index: lower.restore(&l))
-    let remaining = lower.restore(&l)
-    let right = lower.value(&l)
-    let left = lower.value(&l)
-    let (name, _) = comparison(operator(l, current))
-    let _ = l.b.binary(name, dst, lower.read(l, left), lower.read(l, right), at)
-    if remaining == 0 {
-        l.b.bind(exit)
-        l.b.free_to(mark)
-        return lower.deliver(&l, step.want, dst)
+    let ty = lower.type_of(l, link) ?? return lower.stop(&l, "an untyped operand")
+    if !copied(&l, ty) {
+        return lower.stop(&l, "a comparison of values that are not copied")
     }
-    let _ = l.b.branch("JumpIfFalse", dst, exit, at)
-    lower.answer(&l, right)
-    let next = NodeId(index: lower.restore(&l))
-    lower.save(&l, remaining - 1)
-    lower.save(&l, next.index)
-    lower.save(&l, exit.index)
-    lower.save(&l, dst.index)
-    lower.save(&l, mark)
-    lower.resume(&l, step, 1)
-    match view.children(l.s, next).get(1) {
-        Some(operand) => lower.schedule(&l, operand, Anywhere)
-        None => lower.not_yet(&l, "a comparison")
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let exit = l.b.label()
+    var left = lower.expr(&l, link, Anywhere) ?? return None
+    var index = links.len() - 1
+    loop {
+        let current = links[index]
+        let operand =
+            view.children(l.s, current).get(1) ?? return lower.stop(&l, "a comparison")
+        let right = lower.expr(&l, operand, Anywhere) ?? return None
+        let (name, _) = comparison(operator(l, current))
+        let _ = l.b.binary(name, dst, lower.read(l, left), lower.read(l, right), at)
+        if index == 0 {
+            l.b.bind(exit)
+            l.b.free_to(mark)
+            return lower.delivered(want, dst)
+        }
+        let _ = l.b.branch("JumpIfFalse", dst, exit, at)
+        left = right
+        index -= 1
     }
 }
 
 /// `&&` and `||`: the left side into the destination, a branch past the right side when it
 /// decides, and the right side into the same destination.
-fn logical(l: inout Lowering, step: Step, op: TokenKind) {
-    let children = view.children(l.s, step.node)
+fn logical(l: inout Lowering, node: NodeId, want: Want, op: TokenKind) -> Value? {
+    let children = view.children(l.s, node)
     if children.len() != 2 {
-        return lower.not_yet(&l, "`{op}`")
+        return lower.stop(&l, "`{op}`")
     }
-    match step.phase {
-        0 => {
-            let dst = lower.target(&l, step.want)
-            lower.save(&l, dst.index)
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, children[0], Into(dst))
-        }
-        1 => {
-            let _ = lower.value(&l)
-            let dst = Register(index: lower.restore(&l))
-            let end = l.b.label()
-            let name = if op == AmpAmp { "JumpIfFalse" } else { "JumpIfTrue" }
-            let _ = l.b.branch(name, dst, end, lower.span(l, step.node))
-            lower.save(&l, dst.index)
-            lower.save(&l, end.index)
-            lower.resume(&l, step, 2)
-            lower.schedule(&l, children[1], Into(dst))
-        }
-        _ => {
-            let _ = lower.value(&l)
-            let end = Label(index: lower.restore(&l))
-            let dst = Register(index: lower.restore(&l))
-            l.b.bind(end)
-            lower.deliver(&l, step.want, dst)
-        }
-    }
+    let dst = lower.target(&l, want)
+    let _ = lower.expr(&l, children[0], Into(dst)) ?? return None
+    let end = l.b.label()
+    let name = if op == AmpAmp { "JumpIfFalse" } else { "JumpIfTrue" }
+    let _ = l.b.branch(name, dst, end, lower.span(l, node))
+    let _ = lower.expr(&l, children[1], Into(dst)) ?? return None
+    l.b.bind(end)
+    lower.delivered(want, dst)
 }
 
 /// `a ?? b`: the payload of `a` when it is `Some`, else `b`, each into the destination.
-fn or_else(l: inout Lowering, step: Step) {
-    let children = view.children(l.s, step.node)
+fn or_else(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let children = view.children(l.s, node)
     if children.len() != 2 {
-        return lower.not_yet(&l, "`??`")
+        return lower.stop(&l, "`??`")
     }
-    let at = lower.span(l, step.node)
-    match step.phase {
-        0 => {
-            let ty =
-                lower.type_of(l, children[0])
-                    ?? return lower.not_yet(&l, "an untyped operand")
-            if !copied(&l, ty) {
-                return lower.not_yet(&l, "`??` on a value that is not copied")
-            }
-            if l.program.prelude.is_none() {
-                return lower.not_yet(&l, "`??` before the image's prelude types")
-            }
-            open(&l, step.want)
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, children[0], Anywhere)
-        }
-        1 => {
-            let preceding = lower.value(&l)
-            let left = lower.read(l, preceding)
-            let temporary = match preceding {
-                Written(_) => lower.type_of(l, children[0])
-                _ => None
-            }
-            let (dst, mark) = opened(&l)
-            let option = match l.program.prelude {
-                Some(found) => found.option
-                None => return lower.not_yet(&l, "`??` before the image's prelude types")
-            }
-            let is_some = l.b.temp()
-            let _ = l.b.is_variant(is_some, left, option, 0, at)
-            let otherwise = l.b.label()
-            let _ = l.b.branch("JumpIfFalse", is_some, otherwise, at)
-            let payload = wirm.Operand(
-                place: wirm.Place(
-                    root: Local(left),
-                    path: wirm.path(&l.program, [ToField(0)]),
-                ),
-                mode: Copied,
-            )
-            let pc = l.b.load(dst, payload, at)
-            let ty =
-                lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `??`")
-            lower.writes(&l, pc, ty)
-            if let Some(ty) = temporary {
-                lower_cleanup.discard(&l, left, ty, children[0])
-            }
-            let end = l.b.label()
-            let _ = l.b.jump(end, at)
-            l.b.bind(otherwise)
-            if let Some(ty) = temporary {
-                lower_cleanup.discard(&l, left, ty, children[0])
-            }
-            lower.save(&l, dst.index)
-            lower.save(&l, mark)
-            lower.save(&l, end.index)
-            lower.resume(&l, step, 2)
-            lower.schedule(&l, children[1], Into(dst))
-        }
-        _ => {
-            let _ = lower.value(&l)
-            let end = Label(index: lower.restore(&l))
-            let (dst, mark) = opened(&l)
-            l.b.bind(end)
-            l.b.free_to(mark)
-            lower.deliver(&l, step.want, dst)
-        }
+    let at = lower.span(l, node)
+    let ty = lower.type_of(l, children[0]) ?? return lower.stop(&l, "an untyped operand")
+    if !copied(&l, ty) {
+        return lower.stop(&l, "`??` on a value that is not copied")
     }
+    let option =
+        l.program.prelude.map(fn(found) { found.option })
+            ?? return lower.stop(&l, "`??` before the image's prelude types")
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let preceding = lower.expr(&l, children[0], Anywhere) ?? return None
+    let left = lower.read(l, preceding)
+    let temporary = match preceding {
+        Written(_) => Some(ty)
+        _ => None
+    }
+    let is_some = l.b.temp()
+    let _ = l.b.is_variant(is_some, left, option, 0, at)
+    let otherwise = l.b.label()
+    let _ = l.b.branch("JumpIfFalse", is_some, otherwise, at)
+    let payload = wirm.Operand(
+        place: wirm.Place(root: Local(left), path: wirm.path(&l.program, [ToField(0)])),
+        mode: Copied,
+    )
+    let pc = l.b.load(dst, payload, at)
+    let result = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped `??`")
+    lower.writes(&l, pc, result)
+    if let Some(ty) = temporary {
+        lower_cleanup.discard(&l, left, ty, children[0])
+    }
+    let end = l.b.label()
+    let _ = l.b.jump(end, at)
+    l.b.bind(otherwise)
+    if let Some(ty) = temporary {
+        lower_cleanup.discard(&l, left, ty, children[0])
+    }
+    let _ = lower.expr(&l, children[1], Into(dst)) ?? return None
+    l.b.bind(end)
+    l.b.free_to(mark)
+    lower.delivered(want, dst)
 }
 
 /// The expressions a tuple, list or map literal evaluates, in written order: a map's key before
@@ -908,112 +782,93 @@ fn elements(l: Lowering, node: NodeId) -> List<NodeId> {
 
 /// A tuple, list or map literal: its elements in written order straight into a run, then one
 /// instruction that takes the run; `()` is `Unit`.
-fn gather(l: inout Lowering, step: Step) {
-    let kind = view.kind(l.s, step.node)
-    let at = lower.span(l, step.node)
-    if step.phase == 1 {
-        let count = lower.restore(&l)
-        let start = Register(index: lower.restore(&l))
-        for _ in 0..count {
-            let _ = lower.value(&l)
-        }
-        for _ in 0..lower.restore(&l) {
-            let reg = Register(index: lower.restore(&l))
-            lower_cleanup.let_go(&l, reg)
-        }
-        let (dst, mark) = opened(&l)
-        let pc = match kind {
-            TupleExpr => l.b.gather("Tuple", dst, start, count, at)
-            ListExpr => l.b.gather("List", dst, start, count, at)
-            _ => {
-                let ty =
-                    lower.type_of(l, step.node)
-                        ?? return lower.not_yet(&l, "an untyped map")
-                l.b.map_lit(dst, start, count / 2, !copied(&l, ty), at)
-            }
-        }
-        typed_result(&l, step, pc)
-        l.b.free_to(mark)
-        return lower.deliver(&l, step.want, dst)
-    }
-    let found = elements(l, step.node)
+fn gather(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let kind = view.kind(l.s, node)
+    let at = lower.span(l, node)
+    let found = elements(l, node)
     if found.len() == 0 {
-        return empty(&l, step, kind, at)
+        return empty(&l, node, want, kind, at)
     }
-    open(&l, step.want)
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
     let start = l.b.window(found.len())
-    var held = 0
+    var held = List<Register>()
     for index in 0..found.len() {
         if lower_cleanup.pending(&l, found[index]) {
             let reg = Register(index: start.index + index)
             lower_cleanup.hold(&l, reg)
-            lower.save(&l, reg.index)
-            held += 1
+            held.push(reg)
         }
     }
-    lower.save(&l, held)
-    lower.save(&l, start.index)
-    lower.save(&l, found.len())
-    lower.resume(&l, step, 1)
-    var index = found.len() - 1
-    while index >= 0 {
-        lower.schedule(&l, found[index], Into(Register(index: start.index + index)))
-        index -= 1
+    for index in 0..found.len() {
+        let reg = Register(index: start.index + index)
+        let _ = lower.expr(&l, found[index], Into(reg)) ?? return None
     }
+    for reg in held.reversed() {
+        lower_cleanup.let_go(&l, reg)
+    }
+    let pc = match kind {
+        TupleExpr => l.b.gather("Tuple", dst, start, found.len(), at)
+        ListExpr => l.b.gather("List", dst, start, found.len(), at)
+        _ => {
+            let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped map")
+            l.b.map_lit(dst, start, found.len() / 2, !copied(&l, ty), at)
+        }
+    }
+    typed_result(&l, node, pc)
+    l.b.free_to(mark)
+    lower.delivered(want, dst)
 }
 
 /// `()`, `[]` and an empty map: an empty run names the destination as its start, which it never reads.
-fn empty(l: inout Lowering, step: Step, kind: NodeKind, at: wirm.Span) {
-    let dst = lower.target(&l, step.want)
+fn empty(
+    l: inout Lowering,
+    node: NodeId,
+    want: Want,
+    kind: NodeKind,
+    at: wirm.Span,
+) -> Value? {
+    let dst = lower.target(&l, want)
     let pc = match kind {
         TupleExpr => l.b.nullary("Unit", dst, at)
         ListExpr => l.b.gather("List", dst, dst, 0, at)
         _ => l.b.map_lit(dst, dst, 0, false, at)
     }
-    typed_result(&l, step, pc)
-    lower.deliver(&l, step.want, dst)
+    typed_result(&l, node, pc)
+    lower.delivered(want, dst)
 }
 
 /// `a..b` and `a..=b`: the prelude's `Range` built from both bounds and whether it includes the end.
-fn range(l: inout Lowering, step: Step) {
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        let bounds = view.children(l.s, step.node)
-        if bounds.len() != 2 {
-            return lower.not_yet(&l, "a range without both bounds")
-        }
-        if l.program.prelude.is_none() {
-            return lower.not_yet(&l, "a range before the image's prelude types")
-        }
-        open(&l, step.want)
-        let start = l.b.window(3)
-        lower.save(&l, start.index)
-        lower.resume(&l, step, 1)
-        lower.schedule(&l, bounds[1], Into(Register(index: start.index + 1)))
-        return lower.schedule(&l, bounds[0], Into(start))
+fn range(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = lower.span(l, node)
+    let bounds = view.children(l.s, node)
+    if bounds.len() != 2 {
+        return lower.stop(&l, "a range without both bounds")
     }
-    let _ = lower.value(&l)
-    let _ = lower.value(&l)
-    let start = Register(index: lower.restore(&l))
-    let (dst, mark) = opened(&l)
-    let inclusive = view.has_token(l.s, step.node, DotDotEq)
+    let range_struct =
+        l.program.prelude.map(fn(found) { found.range })
+            ?? return lower.stop(&l, "a range before the image's prelude types")
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let start = l.b.window(3)
+    let _ = lower.expr(&l, bounds[0], Into(start)) ?? return None
+    let _ =
+        lower.expr(&l, bounds[1], Into(Register(index: start.index + 1))) ?? return None
+    let inclusive = view.has_token(l.s, node, DotDotEq)
     let _ = l.b.bool(Register(index: start.index + 2), inclusive, at)
-    let range_struct = match l.program.prelude {
-        Some(found) => found.range
-        None => return lower.not_yet(&l, "a range before the image's prelude types")
-    }
     let writebacks = wirm.WritebacksId(index: 0)
     let pc = l.b.call(dst, wirm.Callee.ToStruct(range_struct), start, 3, writebacks, at)
-    typed_result(&l, step, pc)
+    typed_result(&l, node, pc)
     l.b.free_to(mark)
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
-fn closure(l: inout Lowering, step: Step) {
-    let dst = lower.target(&l, step.want)
-    if closure_value(&l, step.node, dst) {
-        lower.deliver(&l, step.want, dst)
+fn closure(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let dst = lower.target(&l, want)
+    if !closure_value(&l, node, dst) {
+        return None
     }
+    lower.delivered(want, dst)
 }
 
 /// The value of the closure at `node`, `spawn`'s and `supervise`'s thunks included, into `dst`:
@@ -1094,51 +949,28 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
 
 /// Statements in order, each one's temporaries freed before the next, then the tail into the
 /// block's destination, or `()` without one.
-fn block(l: inout Lowering, step: Step) {
-    if step.phase == after_tail {
-        lower_cleanup.close(&l, step.node)
-        let _ = lower.restore(&l)
-        return
-    }
-    let statement = if step.phase == 0 {
-        lower_cleanup.open(&l, step.node)
-        lower.save(&l, l.b.mark())
-        lower.first_child(l, step.node)
-    } else {
-        let _ = lower.value(&l)
-        let mark = lower.restore(&l)
+fn block(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    lower_cleanup.open(&l, node)
+    let mark = l.b.mark()
+    var statement = lower.first_child(l, node)
+    while let Some(current) = statement {
+        let next = lower.next_sibling(l, current)
+        if let (None, Some(tail)) = (next, tail_of(l, current)) {
+            let found = lower.expr(&l, tail, want) ?? return None
+            lower_cleanup.close(&l, node)
+            return Some(found)
+        }
+        let _ = lower.expr(&l, current, ForEffect) ?? return None
         l.b.free_to(mark)
-        lower.save(&l, mark)
-        lower.child_at(step.phase)
+        statement = next
     }
-    match statement {
-        Some(current) => enter_statement(&l, step, current)
-        None => {
-            lower_cleanup.close(&l, step.node)
-            let _ = lower.restore(&l)
-            if let ForEffect = step.want {
-                return lower.answer(&l, Unwanted)
-            }
-            let dst = lower.target(&l, step.want)
-            let _ = l.b.nullary("Unit", dst, lower.span(l, step.node))
-            lower.deliver(&l, step.want, dst)
-        }
+    lower_cleanup.close(&l, node)
+    if let ForEffect = want {
+        return Some(Unwanted)
     }
-}
-
-/// Schedules a block's statement, or its tail when it is the last one and has a value.
-fn enter_statement(l: inout Lowering, step: Step, current: NodeId) {
-    let next = lower.next_sibling(l, current)
-    match (next, tail_of(l, current)) {
-        (None, Some(tail)) => {
-            lower.resume(&l, step, after_tail)
-            lower.schedule(&l, tail, step.want)
-        }
-        _ => {
-            lower.resume(&l, step, lower.at_child(next))
-            lower.schedule(&l, current, ForEffect)
-        }
-    }
+    let dst = lower.target(&l, want)
+    let _ = l.b.nullary("Unit", dst, lower.span(l, node))
+    lower.delivered(want, dst)
 }
 
 /// The expression a statement is when it ends a block.
@@ -1150,116 +982,59 @@ fn tail_of(l: Lowering, statement: NodeId) -> NodeId? {
     }
 }
 
-fn expression_statement(l: inout Lowering, step: Step) {
-    match lower.first_child(l, step.node) {
-        Some(inner) => lower.schedule(&l, inner, ForEffect)
-        None => lower.answer(&l, Unwanted)
+fn expression_statement(l: inout Lowering, node: NodeId) -> Value? {
+    match lower.first_child(l, node) {
+        Some(inner) => lower.expr(&l, inner, ForEffect)
+        None => Some(Unwanted)
     }
 }
 
 /// `assert`: the condition, a `JumpIfTrue` past the failure, and a `Panic` with the message, the
 /// written one evaluated only on failure. A lone comparison with no message keeps both operands
 /// in a run between the texts that render them, so the failure names the values compared.
-fn assertion(l: inout Lowering, step: Step) {
-    let parts = view.children(l.s, step.node)
+fn assertion(l: inout Lowering, node: NodeId) -> Value? {
+    let parts = view.children(l.s, node)
     let condition =
-        parts.get(0) ?? return lower.not_yet(&l, "an `assert` without a condition")
-    let at = lower.span(l, step.node)
-    match step.phase {
-        0 => {
-            lower.save(&l, l.b.mark())
-            let compared = if parts.len() == 1 {
-                comparison_in(l, condition)
-            } else {
-                None
-            }
-            match compared {
-                Some(node) => {
-                    let operands = view.children(l.s, node)
-                    let lhs = operands.get(0) ?? return lower.not_yet(&l, "a comparison")
-                    let ty =
-                        lower.type_of(l, lhs)
-                            ?? return lower.not_yet(&l, "an untyped operand")
-                    if !copied(&l, ty) {
-                        return lower.not_yet(
-                            &l,
-                            "an `assert` comparing values that are not copied",
-                        )
-                    }
-                    let start = l.b.window(4)
-                    text(&l, start, "assertion failed: ", at)
-                    lower.save(&l, node.index)
-                    lower.save(&l, start.index)
-                    lower.resume(&l, step, 1)
-                    lower.schedule(&l, lhs, Into(Register(index: start.index + 1)))
-                }
-                None => {
-                    lower.resume(&l, step, 3)
-                    lower.schedule(&l, condition, Anywhere)
-                }
-            }
+        parts.get(0) ?? return lower.stop(&l, "an `assert` without a condition")
+    let at = lower.span(l, node)
+    let mark = l.b.mark()
+    let compared = if parts.len() == 1 { comparison_in(l, condition) } else { None }
+    if let Some(compare) = compared {
+        let operands = view.children(l.s, compare)
+        let lhs = operands.get(0) ?? return lower.stop(&l, "a comparison")
+        let ty = lower.type_of(l, lhs) ?? return lower.stop(&l, "an untyped operand")
+        if !copied(&l, ty) {
+            return lower.stop(&l, "an `assert` comparing values that are not copied")
         }
-        1 => {
-            let _ = lower.value(&l)
-            let start = Register(index: lower.restore(&l))
-            let node = NodeId(index: lower.restore(&l))
-            let rhs =
-                view.children(l.s, node).get(1)
-                    ?? return lower.not_yet(&l, "a comparison")
-            let (_, spelling) = comparison(operator(l, node))
-            text(&l, Register(index: start.index + 2), " {spelling} ", at)
-            lower.save(&l, node.index)
-            lower.save(&l, start.index)
-            lower.resume(&l, step, 2)
-            lower.schedule(&l, rhs, Into(Register(index: start.index + 3)))
-        }
-        2 => {
-            let _ = lower.value(&l)
-            let start = Register(index: lower.restore(&l))
-            let node = NodeId(index: lower.restore(&l))
-            let (name, _) = comparison(operator(l, node))
-            let held = l.b.temp()
-            let _ = l
-                .b
-                .binary(
-                    name,
-                    held,
-                    Register(index: start.index + 1),
-                    Register(index: start.index + 3),
-                    at,
-                )
-            let pass = l.b.label()
-            let _ = l.b.branch("JumpIfTrue", held, pass, at)
-            let message = l.b.temp()
-            let pc = l.b.gather("Concat", message, start, 4, at)
-            l.b.set_class(pc, Counted)
-            fail(&l, message, pass, at)
-        }
-        3 => {
-            let held = lower.read(l, lower.value(&l))
-            let pass = l.b.label()
-            let _ = l.b.branch("JumpIfTrue", held, pass, at)
-            let message = l.b.temp()
-            match parts.get(1) {
-                Some(written) => {
-                    lower.save(&l, message.index)
-                    lower.save(&l, pass.index)
-                    lower.resume(&l, step, 4)
-                    lower.schedule(&l, written, Into(message))
-                }
-                None => {
-                    text(&l, message, "assertion failed", at)
-                    fail(&l, message, pass, at)
-                }
-            }
-        }
-        _ => {
-            let _ = lower.value(&l)
-            let pass = Label(index: lower.restore(&l))
-            let message = Register(index: lower.restore(&l))
-            fail(&l, message, pass, at)
-        }
+        let start = l.b.window(4)
+        let left = Register(index: start.index + 1)
+        let right = Register(index: start.index + 3)
+        text(&l, start, "assertion failed: ", at)
+        let _ = lower.expr(&l, lhs, Into(left)) ?? return None
+        let rhs = operands.get(1) ?? return lower.stop(&l, "a comparison")
+        let (name, spelling) = comparison(operator(l, compare))
+        text(&l, Register(index: start.index + 2), " {spelling} ", at)
+        let _ = lower.expr(&l, rhs, Into(right)) ?? return None
+        let held = l.b.temp()
+        let _ = l.b.binary(name, held, left, right, at)
+        let pass = l.b.label()
+        let _ = l.b.branch("JumpIfTrue", held, pass, at)
+        let message = l.b.temp()
+        let pc = l.b.gather("Concat", message, start, 4, at)
+        l.b.set_class(pc, Counted)
+        return fail(&l, message, pass, mark, at)
     }
+    let found = lower.expr(&l, condition, Anywhere) ?? return None
+    let pass = l.b.label()
+    let _ = l.b.branch("JumpIfTrue", lower.read(l, found), pass, at)
+    let message = l.b.temp()
+    match parts.get(1) {
+        Some(written) => {
+            let _ = lower.expr(&l, written, Into(message)) ?? return None
+        }
+        None => text(&l, message, "assertion failed", at)
+    }
+    fail(&l, message, pass, mark, at)
 }
 
 /// The comparison an `assert` condition is, through parentheses, unless it chains.
@@ -1281,41 +1056,35 @@ fn text(l: inout Lowering, dst: Register, written: String, at: wirm.Span) {
 }
 
 /// The failure's `Panic` with `message`, the passing branch's landing after it, and the
-/// statement's temporaries freed.
-fn fail(l: inout Lowering, message: Register, pass: Label, at: wirm.Span) {
+/// statement's temporaries freed to `mark`.
+fn fail(
+    l: inout Lowering,
+    message: Register,
+    pass: Label,
+    mark: Int,
+    at: wirm.Span,
+) -> Value? {
     let _ = l.b.panic(message, at)
     l.b.bind(pass)
-    let mark = lower.restore(&l)
     l.b.free_to(mark)
-    lower.answer(&l, Unwanted)
+    Some(Unwanted)
 }
 
 /// `return`: its value into a temporary, the scopes it leaves cleaned, then `Return`; it never
 /// yields, so its own destination is left unwritten.
-fn return_expression(l: inout Lowering, step: Step) {
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        let reg = l.b.temp()
-        match lower.first_child(l, step.node) {
-            Some(operand) => {
-                lower.save(&l, reg.index)
-                lower.resume(&l, step, 1)
-                return lower.schedule(&l, operand, Into(reg))
-            }
-            None => {
-                let _ = l.b.nullary("Unit", reg, at)
-                return leave(&l, step, reg)
-            }
+fn return_expression(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = lower.span(l, node)
+    let reg = l.b.temp()
+    match lower.first_child(l, node) {
+        Some(operand) => {
+            let _ = lower.expr(&l, operand, Into(reg)) ?? return None
+        }
+        None => {
+            let _ = l.b.nullary("Unit", reg, at)
         }
     }
-    let _ = lower.value(&l)
-    let reg = Register(index: lower.restore(&l))
-    leave(&l, step, reg)
-}
-
-fn leave(l: inout Lowering, step: Step, reg: Register) {
-    lower_cleanup.unwind_to(&l, 0, step.node)
-    let _ = l.b.ret(reg, lower.span(l, step.node))
-    let dst = lower.target(&l, step.want)
-    lower.deliver(&l, step.want, dst)
+    lower_cleanup.unwind_to(&l, 0, node)
+    let _ = l.b.ret(reg, at)
+    let dst = lower.target(&l, want)
+    lower.delivered(want, dst)
 }
