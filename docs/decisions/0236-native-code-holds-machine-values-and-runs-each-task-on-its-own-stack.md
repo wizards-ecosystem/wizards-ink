@@ -205,6 +205,16 @@ executable reads no image at start.** The contract is `crates/wizexec/src/compil
     Once executables come from this design, the tests that run the Wizzy compiler on the VM run its
     executable.
 
+**Amended 2026-12-12 (item 2, as built).** A struct or enum entry names its declaration and type
+arguments, and the image's world gives each declaration's field and payload types over its type
+parameters, so the table has no cycles, an instance cannot state fields its declaration lacks, and the
+verifier instantiates a builtin's `Option<T>` or `Result<T, E>` by its arguments; a function type has
+no parameter modes, as source function types have none. The type order is erasure's: a type is within
+Any, a closure within a function value of the same signature, and one constructor within another when
+each part is. A frame may say no path reaches it; the verifier checks every other instruction, so
+"unreachable" means one thing to it and to every consumer. The format version is 12, since version 11
+had already shipped component wrappers; it precedes the compiler-of-record freeze and needs no hop.
+
 ## Rejected
 
 - **Reshaping the existing tier in place, the object model first behind the existing call machinery.**

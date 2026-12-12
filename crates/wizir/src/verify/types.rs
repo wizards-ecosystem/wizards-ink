@@ -244,8 +244,11 @@ fn operands(
         }
     }
     match op {
-        Op::Load(_, source) | Op::ReadPath(_, source) => {
-            place_type(context, body, state, source.place, site).map(drop)
+        Op::Load(_, source) => place_type(context, body, state, source.place, site).map(drop),
+        // A copying path read takes a map key as a value: an option of what the key holds.
+        Op::ReadPath(_, source) => {
+            projected(context, body, state, source.place, source.mode != Mode::Copy, site)
+                .map(drop)
         }
         Op::WritePath(place, _) => place_type(context, body, state, place, site).map(drop),
         Op::CheckPlace(root, path) => {
@@ -342,6 +345,17 @@ fn place_type(
     place: Place,
     site: CodeLocation,
 ) -> Result<TypeId, InvalidBytecode> {
+    projected(context, body, state, place, true, site)
+}
+
+fn projected(
+    context: &Context<'_>,
+    body: &Body,
+    state: &[Type],
+    place: Place,
+    as_place: bool,
+    site: CodeLocation,
+) -> Result<TypeId, InvalidBytecode> {
     let mut types = context.types.borrow_mut();
     let any = types.any();
     let mut ty = match place.root {
@@ -357,7 +371,7 @@ fn place_type(
             )?;
         }
         ty = site.present(
-            project(&mut types, context.world, ty, projection, true),
+            project(&mut types, context.world, ty, projection, as_place),
             "a projection matches its input type and fields",
         )?;
     }
