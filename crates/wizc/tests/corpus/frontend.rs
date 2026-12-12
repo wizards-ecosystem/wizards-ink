@@ -253,6 +253,14 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert!(unsupported.stdout.is_empty());
     assert!(unsupported.stderr.contains("not-yet"));
 
+    let config = std::fs::read(repo().join("examples/v0.3/config_loader.wzi"))
+        .expect("the JSON config example");
+    let mut json = frontend_driver(&args, &standard, &config);
+    let outcome = run_frontend(&mut json);
+    assert_eq!(outcome.code, 0, "{}", json.stderr);
+    assert!(outcome.failure.is_none());
+    assert!(json.stdout.is_empty() && json.stderr.is_empty());
+
     let mut unavailable = frontend_driver(&args, &Host::default(), b"fn main() {}\n");
     let outcome = run_frontend(&mut unavailable);
     assert_eq!(outcome.code, 1);

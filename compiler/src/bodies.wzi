@@ -3153,6 +3153,24 @@ fn call_at(
                 let ty = infer_expr(&c, callee, None)
                 return finish_call(&c, Value(ty), args, None, expected)
             }
+            let required = receiverless_requirements(&c, word.text)
+            if required.len() == 1 {
+                return finish_call(&c, required[0], args, None, expected)
+            }
+            if required.len() > 1 {
+                c
+                    .diagnostics
+                    .push(
+                        report.error(
+                            "ambiguous-call",
+                            view.start(c.s, node),
+                            view.end(c.s, node),
+                            "`{word.text}` is a requirement of more than one bound here, and nothing it is passed chooses between them",
+                        ),
+                    )
+                ignored(&c, args)
+                return c.world.types.failed()
+            }
             let tiers = named_tiers(c, word.text, args)
             let reaches_nothing =
                 c.world.modules[c.module].failed.contains(word.text)
@@ -4289,6 +4307,32 @@ fn finish_with_fallback(
     }
     undo(&c, before)
     finish_call(&c, possible[0], args, Some(first), expected)
+}
+
+/// Requirements a bound supplies that do not take the conforming value first.
+fn receiverless_requirements(c: inout Checker, name: String) -> List<Target> {
+    var found = List<Target>()
+    for bound in 0..c.witnesses.len() {
+        let witness = c.witnesses[bound]
+        let contract = c.world.interfaces[witness.wanted]
+        if Some(witness.wanted) == c.world.lang.json && contract.module != c.module {
+            continue
+        }
+        for at in 0..contract.requirements.len() {
+            let requirement = contract.requirements[at]
+            let receives = match requirement.signature.params.get(0) {
+                Some(first) =>
+                    c.world.types.kind(first.ty) == Generic(contract.generics.names.len())
+                None => false
+            }
+            if requirement.name == name && !receives {
+                var args = witness.args
+                args.push(c.world.types.intern(Generic(witness.param)))
+                found.push(Required(witness.wanted, at, args, bound))
+            }
+        }
+    }
+    found
 }
 
 /// The requirements named `member` that the bounds on type parameter `param` supply.
