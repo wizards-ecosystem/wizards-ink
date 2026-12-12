@@ -368,12 +368,7 @@ pub fn answer(
             )
         }
         Question.Symbols =>
-            Ok(
-                query_symbols.json_symbols(
-                    snapshot.analysis.program.world,
-                    query_symbols.at(snapshot, cursor),
-                ),
-            )
+            Ok(query_symbols.json_symbols(snapshot, query_symbols.at(snapshot, cursor)))
         Question.Members =>
             Ok(try query_members.at(snapshot, cursor) ?? json.Value.Array([]))
         Question.Fits => query_holes.at(snapshot, cursor, false)

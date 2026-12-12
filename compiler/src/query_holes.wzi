@@ -31,11 +31,12 @@ pub struct Answer {
 }
 
 pub fn all(snapshot: Snapshot) -> List<json.Value> {
-    let found = snapshot.analysis.program.world
     var holes = List<json.Value>()
     for index in 0..snapshot.count {
         for hole in query_facts.holes_in(snapshot, index) {
-            holes.push(tool_json.object(fields(found, describe(snapshot, index, hole))))
+            holes.push(
+                tool_json.object(fields(snapshot, describe(snapshot, index, hole))),
+            )
         }
     }
     holes
@@ -52,8 +53,7 @@ pub fn at(
         return Ok(json.Value.Null)
     }
     let result = describe(probed.snapshot, cursor.index, probed.hole)
-    let found = probed.snapshot.analysis.program.world
-    var members = fields(found, result)
+    var members = fields(probed.snapshot, result)
     if context {
         let revision = snapshot.revisions[cursor.index]
         members.extend(contextual(probed.snapshot, cursor.index, result, revision))
@@ -177,28 +177,34 @@ fn shape(pool: Types, first: TypeId, other: TypeId) -> Bool {
     true
 }
 
-fn fields(found: World, result: Answer) -> List<json.Member> {
+fn fields(snapshot: Snapshot, result: Answer) -> List<json.Member> {
     [
         tool_json.member("at", tool_locations.structured(result.hole.at)),
         tool_json.member("expected", json.Value.Text(result.hole.expected ?? "_")),
         tool_json.member("allowed_effects", tool_json.strings(result.allowed)),
-        tool_json.member("in_scope", query_symbols.json_symbols(found, result.names)),
+        tool_json.member("in_scope", query_symbols.json_symbols(snapshot, result.names)),
         tool_json.member(
             "fits",
-            json.Value.Array(result.fits.map(fn(fit) { fit_json(found, fit) })),
+            json.Value.Array(result.fits.map(fn(fit) { fit_json(snapshot, fit) })),
         ),
     ]
 }
 
-fn fit_json(found: World, fit: Fit) -> json.Value {
-    let shown = query_symbols.type_text(found, fit.symbol.meaning)
+fn fit_json(snapshot: Snapshot, fit: Fit) -> json.Value {
+    let shown = query_symbols.type_text(
+        snapshot.analysis.program.world,
+        fit.symbol.meaning,
+    )
     tool_json.object(
         [
             tool_json.member("text", json.Value.Text(fit.text)),
             tool_json.member("kind", json.Value.Text(fit.kind)),
             tool_json.member("ty", json.Value.Text(shown ?? "_")),
             tool_json.member("required", tool_json.strings(fit.symbol.required)),
-            tool_json.member("callable", json.Value.Null),
+            tool_json.member(
+                "callable",
+                query_symbols.callable(snapshot, fit.symbol.meaning),
+            ),
         ],
     )
 }

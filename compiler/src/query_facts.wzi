@@ -1,6 +1,8 @@
 import std.json
 import tool_json
 import diagnostics
+import query_authority
+import query_authority.Callable
 import query_inputs
 import query_inputs.Snapshot
 import token.TokenKind
@@ -408,6 +410,7 @@ pub fn doc_comment(syntax: view.Syntax, start: Int) -> String {
 pub struct Hover {
     what: String
     ty: String?
+    callable: Callable?
     docs: String
     at: Location?
 }
@@ -428,6 +431,7 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
                 Hover(
                     what: "fn {def.name}",
                     ty: Some(function_type(found, def)),
+                    callable: Some(query_authority.function_facts(snapshot, id)),
                     docs,
                     at: call_location(snapshot, call),
                 ),
@@ -449,6 +453,7 @@ pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
         Hover(
             what,
             ty: Some(found.display(generics(found, hit.body), hit.ty)),
+            callable: query_authority.type_facts(found, hit.ty),
             docs: "",
             at: Some(at),
         ),
@@ -460,7 +465,17 @@ pub fn hover_json(hover: Hover) -> json.Value {
         [
             tool_json.member("what", json.Value.Text(hover.what)),
             tool_json.member("ty", hover.ty.map(json.Value.Text) ?? json.Value.Null),
-            tool_json.member("callable", json.Value.Null),
+            tool_json.member(
+                "callable",
+                hover
+                    .callable
+                    .map(
+                        fn(facts) {
+                            tool_json.object(query_authority.callable_json(facts))
+                        },
+                    )
+                    ?? json.Value.Null,
+            ),
             tool_json.member("docs", json.Value.Text(hover.docs)),
             tool_json.member(
                 "span",

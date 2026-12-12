@@ -1,4 +1,5 @@
 import std.json
+import query_authority
 import query_facts
 import query_facts.Cursor
 import query_inputs.Snapshot
@@ -21,6 +22,8 @@ pub enum Meaning {
     Builtin(Int)
     Variant(Int, Int)
     Requirement(Int, Int)
+    /// One name over several functions or builtins, shown by the first.
+    Overloads(Int, Bool)
 }
 
 pub struct Symbol {
@@ -375,13 +378,32 @@ pub fn named(name: String, kind: String) -> Symbol {
 }
 
 pub fn ordered(symbols: List<Symbol>) -> List<Symbol> {
-    var seen = Set<(String, String)>()
+    var seen = Map<(String, String), Int>()
     var output = List<Symbol>()
     for symbol in symbols {
         let key = (symbol.name, symbol.kind)
-        if !seen.contains(key) {
-            seen.add(key)
+        let at = seen[key] ?? output.len()
+        if at == output.len() {
+            seen[key] = at
             output.push(symbol)
+            continue
+        }
+        let kept = output[at]
+        match (kept.meaning, symbol.meaning) {
+            (
+                Meaning.Function(id) | Meaning.Overloads(id, false),
+                Meaning.Function(_),
+            ) => {
+                output[at] = Symbol(..kept, meaning: Meaning.Overloads(id, false))
+            }
+            (Meaning.Builtin(id) | Meaning.Overloads(id, true), Meaning.Builtin(_)) => {
+                output[at] = Symbol(
+                    ..kept,
+                    meaning: Meaning.Overloads(id, true),
+                    required: [],
+                )
+            }
+            _ => {}
         }
     }
     output.sort_by_key(fn(symbol) { symbol.name })
@@ -392,11 +414,11 @@ pub fn type_text(found: World, meaning: Meaning) -> String? {
     match meaning {
         Meaning.Named => None
         Meaning.Value(ty, generics) => Some(found.display(generics, ty))
-        Meaning.Function(id) => {
+        Meaning.Function(id) | Meaning.Overloads(id, false) => {
             let row = found.fns[id]
             Some(query_facts.signature_type(found, row.generics.names, row.signature))
         }
-        Meaning.Builtin(id) => {
+        Meaning.Builtin(id) | Meaning.Overloads(id, true) => {
             let row = found.builtins[id]
             Some(query_facts.signature_type(found, row.generics.names, row.signature))
         }
@@ -426,7 +448,25 @@ pub fn type_text(found: World, meaning: Meaning) -> String? {
     }
 }
 
-pub fn structured(found: World, symbol: Symbol) -> json.Value {
+pub fn callable(snapshot: Snapshot, meaning: Meaning) -> json.Value {
+    let found = snapshot.analysis.program.world
+    let facts = match meaning {
+        Meaning.Named => None
+        Meaning.Value(ty, _) => query_authority.type_facts(found, ty)
+        Meaning.Function(id) => Some(query_authority.function_facts(snapshot, id))
+        Meaning.Builtin(id) => Some(query_authority.builtin_facts(found, id))
+        Meaning.Variant(id, index) if found.defs[id].variants[index].payload.len() > 0 =>
+            Some(query_authority.unknown_facts(false, None))
+        Meaning.Variant(_, _) => None
+        Meaning.Requirement(_, _) | Meaning.Overloads(_, _) =>
+            Some(query_authority.unknown_facts(true, None))
+    }
+    facts.map(fn(known) { tool_json.object(query_authority.callable_json(known)) })
+        ?? json.Value.Null
+}
+
+pub fn structured(snapshot: Snapshot, symbol: Symbol) -> json.Value {
+    let found = snapshot.analysis.program.world
     let ty = type_text(found, symbol.meaning)
     tool_json.object(
         [
@@ -435,7 +475,7 @@ pub fn structured(found: World, symbol: Symbol) -> json.Value {
             tool_json.member("ty", ty.map(json.Value.Text) ?? json.Value.Null),
             tool_json.member("assignable", json.Value.Bool(symbol.assignable)),
             tool_json.member("required", tool_json.strings(symbol.required)),
-            tool_json.member("callable", json.Value.Null),
+            tool_json.member("callable", callable(snapshot, symbol.meaning)),
             tool_json.member(
                 "declared_at",
                 symbol.location.map(tool_locations.structured) ?? json.Value.Null,
@@ -444,6 +484,6 @@ pub fn structured(found: World, symbol: Symbol) -> json.Value {
     )
 }
 
-pub fn json_symbols(found: World, list: List<Symbol>) -> json.Value {
-    json.Value.Array(list.map(fn(symbol) { structured(found, symbol) }))
+pub fn json_symbols(snapshot: Snapshot, list: List<Symbol>) -> json.Value {
+    json.Value.Array(list.map(fn(symbol) { structured(snapshot, symbol) }))
 }

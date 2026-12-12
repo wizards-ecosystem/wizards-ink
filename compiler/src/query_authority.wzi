@@ -10,6 +10,9 @@ import tool_locations
 import tool_locations.Location
 import tree.NodeKind
 import view
+import types.Row
+import types.Type
+import types.TypeId
 import world.World
 
 /// A declaration and the checked callable facts shared by the authority surfaces.
@@ -18,9 +21,7 @@ struct Declaration {
     name: String
     location: Location
     public: Bool
-    declared: List<String>?
-    forwards: List<String>
-    cleanup: List<String>
+    callable: Callable
     summary: Summary
 }
 
@@ -35,6 +36,8 @@ pub struct Callable {
     cleanup: List<String>
     evidence: List<(String, String)>
     allocation_free: Bool
+    /// What a function-typed value's row lets a call exercise; absent for a declared function.
+    row: String?
 }
 
 pub struct EffectRow {
@@ -92,7 +95,7 @@ pub fn effects(snapshot: Snapshot) -> List<EffectRow> {
                 module: def.module,
                 name: def.name,
                 public: def.public,
-                callable: callable(found, def),
+                callable: def.callable,
             )
         },
     )
@@ -215,20 +218,43 @@ fn program_function(snapshot: Snapshot, index: Int) -> Bool {
 }
 
 pub fn function_facts(snapshot: Snapshot, index: Int) -> Callable {
-    callable(snapshot.analysis.program.world, function(snapshot, index))
+    let found = snapshot.analysis.program.world
+    let def = found.fns[index]
+    let unit = def.module - found.hosts
+    let item = if unit < 0 {
+        None
+    } else {
+        snapshot.modules.get(unit).map(fn(module) { module.outlined })
+    }
+    let written = match item {
+        Some(outlined) if def.item < outlined.outline.items.nodes.len() =>
+            view
+                .child(
+                    outlined.syntax,
+                    outlined.outline.items.nodes[def.item],
+                    NodeKind.UsesClause,
+                )
+                .is_some()
+        _ => def.signature.effects.len() > 0
+    }
+    let summary = snapshot.analysis.effects.functions[index]
+    callable(
+        found,
+        summary,
+        if written { Some(names(found, def.signature.effects)) } else { None },
+        summary
+            .forwarded
+            .map(fn(param) { def.signature.params[param].label })
+            .filter(fn(label) { label.is_some() })
+            .map(fn(label) { label ?? "" }),
+        summary.cleanup.map(fn(param) { def.generics.names[param] }),
+    )
 }
 
 fn function(snapshot: Snapshot, index: Int) -> Declaration {
     let found = snapshot.analysis.program.world
     let def = found.fns[index]
     let unit = def.module - found.hosts
-    let outlined = snapshot.modules[unit].outlined
-    let summary = snapshot.analysis.effects.functions[index]
-    let written = if let Some(item) = outlined.outline.items.nodes.get(def.item) {
-        view.child(outlined.syntax, item, NodeKind.UsesClause).is_some()
-    } else {
-        def.signature.effects.len() > 0
-    }
     Declaration(
         module: found.modules[def.module].name,
         name: def.name,
@@ -238,15 +264,86 @@ fn function(snapshot: Snapshot, index: Int) -> Declaration {
             end: def.name_end,
         ),
         public: def.public,
-        declared: if written { Some(names(found, def.signature.effects)) } else { None },
-        forwards: summary
-            .forwarded
-            .map(fn(param) { def.signature.params[param].label })
-            .filter(fn(label) { label.is_some() })
-            .map(fn(label) { label ?? "" }),
-        cleanup: summary.cleanup.map(fn(param) { def.generics.names[param] }),
-        summary,
+        callable: function_facts(snapshot, index),
+        summary: snapshot.analysis.effects.functions[index],
     )
+}
+
+pub fn unknown_facts(unknown: Bool, declared: List<String>?) -> Callable {
+    Callable(
+        inferred: [],
+        declared,
+        behavior: [],
+        unknown,
+        origins: [],
+        reserved: [],
+        forwards: [],
+        cleanup: [],
+        evidence: [],
+        allocation_free: false,
+        row: None,
+    )
+}
+
+pub fn builtin_facts(found: World, id: Int) -> Callable {
+    let row = found.builtins[id]
+    var effects = row.signature.effects
+    effects.sort_by_key(fn(id) { found.effects[id].path })
+    Callable(
+        ..unknown_facts(false, None),
+        inferred: effects.map(fn(id) { found.effects[id].path }),
+        behavior: behavior_names(row.behavior),
+        origins: effects.map(
+            fn(id) {
+                let row = found.effects[id]
+                let module = if row.owner < 0 {
+                    "std"
+                } else {
+                    found.modules[row.owner].name
+                }
+                (module, row.path, "ambient")
+            },
+        ),
+        cleanup: row.cleanup.map(fn(param) { "T{param}" }),
+    )
+}
+
+/// A function value's row bounds a call; what it holds and captured is unknown.
+pub fn type_facts(found: World, ty: TypeId) -> Callable? {
+    let row = match found.types.kinds[ty.index] {
+        Type.Callable(_, _, row) => row
+        _ => return None
+    }
+    let (declared, rule) = match row {
+        Row.Forwarded =>
+            (
+                None,
+                "a bare parameter: a call does whatever the function it is passed does",
+            )
+        Row.Open(_) =>
+            (None, "inferred: a call does whatever the function values that reach it do")
+        Row.Uses(effects) if effects.len() == 0 =>
+            (
+                Some([]),
+                "authority-free: a bare function type outside a parameter has the empty row",
+            )
+        Row.Uses(effects) =>
+            (
+                Some(names(found, effects)),
+                "written: a call exercises at most the row's authority",
+            )
+    }
+    Some(Callable(..unknown_facts(true, declared), row: Some(rule)))
+}
+
+fn behavior_names(bits: Int) -> List<String> {
+    var named = List<String>()
+    for bit in 0..effect_rows.behavior.len() {
+        if bits & (1 << bit) != 0 {
+            named.push(effect_rows.behavior[bit])
+        }
+    }
+    named
 }
 
 fn test_declaration(snapshot: Snapshot, index: Int) -> Declaration {
@@ -263,9 +360,7 @@ fn test_declaration(snapshot: Snapshot, index: Int) -> Declaration {
             end: view.end(s, def.node),
         ),
         public: false,
-        declared: None,
-        forwards: [],
-        cleanup: [],
+        callable: callable(found, snapshot.analysis.effects.tests[index], None, [], []),
         summary: snapshot.analysis.effects.tests[index],
     )
 }
@@ -282,16 +377,16 @@ pub fn is_fip(summary: Summary) -> Bool {
     !incomplete(summary) && summary.behavior & effect_rows.allocates == 0
 }
 
-fn callable(found: World, def: Declaration) -> Callable {
-    let summary = def.summary
+fn callable(
+    found: World,
+    summary: Summary,
+    declared: List<String>?,
+    forwards: List<String>,
+    cleanup: List<String>,
+) -> Callable {
     let inferred = names(found, effect_rows.canonical(found, summary.ground))
-    let reserved = (def.declared ?? []).filter(fn(name) { !inferred.contains(name) })
-    var behavior = List<String>()
-    for bit in 0..effect_rows.behavior.len() {
-        if summary.behavior & (1 << bit) != 0 {
-            behavior.push(effect_rows.behavior[bit])
-        }
-    }
+    let reserved = (declared ?? []).filter(fn(name) { !inferred.contains(name) })
+    let behavior = behavior_names(summary.behavior)
     let provenance = summary
         .origins
         .map(
@@ -307,17 +402,18 @@ fn callable(found: World, def: Declaration) -> Callable {
         )
     Callable(
         inferred,
-        declared: def.declared,
+        declared,
         behavior,
         unknown: incomplete(summary),
         origins: provenance.sorted(),
         reserved,
-        forwards: def.forwards,
-        cleanup: def.cleanup,
+        forwards,
+        cleanup,
         evidence: summary
             .evidence
             .map(fn((class, _, _, _, via)) { (manifest.evidence_classes[class], via) }),
         allocation_free: is_fip(summary),
+        row: None,
     )
 }
 
@@ -358,7 +454,9 @@ pub fn callable_json(facts: Callable) -> List<json.Member> {
         tool_json.member("forwards", tool_json.strings(facts.forwards)),
         tool_json.member("cleanup_forwards", tool_json.strings(facts.cleanup)),
         tool_json.member("evidence", json.Value.Array(evidence)),
-    ]
+    ].concat(
+        facts.row.map(fn(row) { [tool_json.member("row", json.Value.Text(row))] }) ?? [],
+    )
 }
 
 fn category(
@@ -389,7 +487,7 @@ fn category(
                 module: def.module,
                 name: def.name,
                 location: def.location,
-                callable: callable(found, def),
+                callable: def.callable,
             )
         },
     )

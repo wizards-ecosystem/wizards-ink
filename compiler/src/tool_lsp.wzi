@@ -6,6 +6,7 @@ import lsp_wire
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
+import query_authority
 import query_facts
 import query_holes
 import query_members
@@ -14,6 +15,7 @@ import query_rename.Change
 import query_symbols
 import query_service
 import query_service.Service
+import tool_authority
 import tool_json
 import tool_locations
 import tool_locations.Location
@@ -669,7 +671,7 @@ fn feature(
                     Some(names) => names
                     None =>
                         query_symbols.json_symbols(
-                            snapshot.analysis.program.world,
+                            snapshot,
                             query_symbols.at(snapshot, cursor),
                         )
                 }
@@ -701,6 +703,10 @@ fn feature(
             if kind != "" {
                 text = "{text}: {kind}"
             }
+        }
+        if let Some(facts) = hover.callable {
+            let described = tool_json.object(query_authority.callable_json(facts))
+            text = "{text}\n\n{callable_text(described, None)}"
         }
         if hover.docs != "" {
             text = "{text}\n\n---\n\n{hover.docs}"
@@ -922,6 +928,26 @@ fn completion_item(
     if let Some(ty) = tool_json.text(symbol, "ty") {
         fields.push(tool_json.member("detail", json.Value.Text(ty)))
     }
+    if let Some(facts) = tool_json.get(symbol, "callable") {
+        if facts != json.Value.Null {
+            let required = tool_json.texts(
+                match tool_json.get(symbol, "required") {
+                    Some(json.Value.Array(values)) => values
+                    _ => []
+                },
+            )
+            let documentation = tool_json.object(
+                [
+                    tool_json.member("kind", json.Value.Text("markdown")),
+                    tool_json.member(
+                        "value",
+                        json.Value.Text(callable_text(facts, Some(required ?? []))),
+                    ),
+                ],
+            )
+            fields.push(tool_json.member("documentation", documentation))
+        }
+    }
     if rank == 0 && completion.preselect {
         fields.push(tool_json.member("preselect", json.Value.Bool(true)))
     }
@@ -1029,4 +1055,75 @@ fn show(why: String) uses io {
 
 fn error(id: json.Value, code: Int, why: String) uses io {
     lsp_wire.write(tool_rpc.error(Some(id), code, why, None))
+}
+
+fn listed(facts: json.Value, key: String) -> List<String> {
+    match tool_json.get(facts, key) {
+        Some(json.Value.Array(values)) => tool_json.texts(values) ?? []
+        _ => []
+    }
+}
+
+fn row(label: String, values: List<String>) -> String {
+    "{label}: {if values.len() == 0 { "none" } else { values.join(", ") }}"
+}
+
+/// A callable's facts as stage 0's hover and completion markdown writes them.
+fn callable_text(facts: json.Value, required: List<String>?) -> String {
+    var parts = List<String>()
+    if let Some(rule) = tool_json.text(facts, "row") {
+        parts.push("Function type: {rule}.")
+    }
+    let unknown = tool_json.get(facts, "unknown") == Some(json.Value.Bool(true))
+    if unknown {
+        parts.push(
+            "Callable facts incomplete; inferred authority and behavior are known lower bounds.",
+        )
+    }
+    if let Some(required) = required {
+        parts.push(row("Required for admission", required))
+    }
+    parts.push(row("Inferred authority", listed(facts, "inferred")))
+    let declared = match tool_json.get(facts, "declared") {
+        Some(json.Value.Array(_)) => row("uses", listed(facts, "declared"))
+        _ => if unknown { "unknown" } else { "not declared" }
+    }
+    parts.push("Declared ceiling: {declared}")
+    parts.push(row("Reserved headroom", listed(facts, "reserved")))
+    parts.push(row("Behavior", listed(facts, "behavior")))
+    if let Some(json.Value.Array(origins)) = tool_json.get(facts, "origins") {
+        if origins.len() > 0 {
+            let lines = origins.map(
+                fn(origin) {
+                    let module = tool_json.text(origin, "module") ?? ""
+                    let path = tool_json.text(origin, "effect") ?? ""
+                    let provenance = tool_json.text(origin, "provenance") ?? ""
+                    "\n{module}: {path} ({provenance})"
+                },
+            )
+            parts.push("Capture origins:{lines.join("")}")
+        }
+    }
+    let forwards = listed(facts, "forwards")
+    if forwards.len() > 0 {
+        parts.push(row("Forwards", forwards))
+    }
+    let cleanup = listed(facts, "cleanup_forwards")
+    if cleanup.len() > 0 {
+        parts.push(row("Cleanup forwards", cleanup))
+    }
+    if let Some(json.Value.Array(evidence)) = tool_json.get(facts, "evidence") {
+        if evidence.len() > 0 {
+            let lines = evidence.map(
+                fn(fact) {
+                    let class = tool_json.text(fact, "class") ?? ""
+                    let via = tool_json.text(fact, "via") ?? ""
+                    "\n{class} ({via})"
+                },
+            )
+            parts.push("Evidence:{lines.join("")}")
+        }
+    }
+    parts.push(tool_authority.suspension_note)
+    parts.join("\n\n")
 }

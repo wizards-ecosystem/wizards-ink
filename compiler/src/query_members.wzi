@@ -159,7 +159,9 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
             if !type_position(syntax, syntax.tokens.starts[access.operator]) {
                 entries.extend(query_symbols.module_values(snapshot, target, true))
             }
-            return Some(query_symbols.json_symbols(found, query_symbols.ordered(entries)))
+            return Some(
+                query_symbols.json_symbols(snapshot, query_symbols.ordered(entries)),
+            )
         }
         named = match local.types[word.text] {
             Some(def) => Some(def)
@@ -177,7 +179,7 @@ fn qualified_members(snapshot: Snapshot, cursor: Cursor, access: Access) -> json
     let variants = (0..def.variants.len()).map(
         fn(index) { query_symbols.variant(snapshot, id, index) },
     )
-    Some(query_symbols.json_symbols(found, query_symbols.ordered(variants)))
+    Some(query_symbols.json_symbols(snapshot, query_symbols.ordered(variants)))
 }
 
 fn bound_value(snapshot: Snapshot, index: Int, offset: Int, name: String) -> Bool {
@@ -345,7 +347,7 @@ fn receiver_members(
         }
     }
     entries.sort_by_key(fn(item) { item.name })
-    query_symbols.json_symbols(found, entries)
+    query_symbols.json_symbols(snapshot, entries)
 }
 
 fn mutable_root(
