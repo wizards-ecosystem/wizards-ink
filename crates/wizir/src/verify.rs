@@ -17,6 +17,7 @@ use crate::code::{
     is_panic_boundary, local_operand, operand, unary,
 };
 use crate::ids::{Close, FnId, MainAbi, ModuleId};
+use crate::types::{branch_target, falls_through};
 
 /// A program the verifier refuses: the invariant it breaks, and the body and instruction where.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1004,18 +1005,7 @@ pub(super) fn cleanup_owners(cleanups: &[CleanupPlan], body: &Body) -> Vec<bool>
 pub(super) fn block_starts(body: &Body) -> Vec<usize> {
     let mut starts = vec![0, body.code.len()];
     for (pc, &op) in body.code.iter().enumerate() {
-        if matches!(
-            op,
-            Op::Jump(_)
-                | Op::BackEdge(_)
-                | Op::IncrementInt(..)
-                | Op::JumpIfFalse(..)
-                | Op::JumpIfTrue(..)
-                | Op::JumpIfIntGe(..)
-                | Op::Return(_)
-                | Op::Panic(_)
-                | Op::Unreachable
-        ) {
+        if branch_target(op).is_some() || !falls_through(op) {
             starts.push(pc + 1);
             starts.extend(successors(op, pc + 1).into_iter().flatten());
         }
@@ -1026,16 +1016,10 @@ pub(super) fn block_starts(body: &Body) -> Vec<usize> {
 }
 
 pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
-    match op {
-        Op::Jump(target) | Op::BackEdge(target) | Op::IncrementInt(_, target) => {
-            [Some(target as usize), None]
-        }
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            [Some(next), Some(target as usize)]
-        }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
-        _ => [Some(next), None],
-    }
+    [
+        falls_through(op).then_some(next),
+        branch_target(op).map(|target| target as usize),
+    ]
 }
 
 fn instructions(program: &Program) -> Result<(), InvalidBytecode> {
