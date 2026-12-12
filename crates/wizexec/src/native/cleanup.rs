@@ -456,7 +456,7 @@ impl NativeExecution {
                 Close::Builtin(id) => {
                     let kind = host.program().world.builtins[id.0 as usize].row.kind;
                     if let Err(failure) =
-                        (host as &mut dyn Host).builtin(kind, vec![value], &[], module, span)
+                        (host as &mut dyn Host).builtin(kind, &mut vec![value], &[], module, span)
                     {
                         let mut failure = failure.panic;
                         failure.stack.clone_from(&cleanup.stack);

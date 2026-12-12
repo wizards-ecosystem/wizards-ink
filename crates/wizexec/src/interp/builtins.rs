@@ -116,6 +116,11 @@ impl RetainMask {
     pub fn as_slice(&self) -> &[bool] {
         &self.values
     }
+
+    pub fn clear(&mut self) {
+        self.leading_false = 0;
+        self.values.clear();
+    }
 }
 
 struct BuiltinArgs {
@@ -299,13 +304,14 @@ impl BuiltinArgs {
         bytes
     }
 
-    fn retained(self, retain: &[bool]) -> Vec<OwnedValue> {
-        let Some(params) = self.params else {
+    /// The arguments a retaining builtin hands back, taken out of `self`.
+    fn retained(&mut self, retain: &[bool]) -> Vec<OwnedValue> {
+        let Some(params) = &mut self.params else {
             return Vec::new();
         };
         let mut owned: Vec<_> = params
-            .into_iter()
-            .zip(self.values)
+            .drain(..)
+            .zip(self.values.drain(..))
             .filter_map(|(param, value)| {
                 retain
                     .get(param)
@@ -334,11 +340,12 @@ impl std::ops::IndexMut<usize> for BuiltinArgs {
 }
 
 impl dyn Host + '_ {
-    /// One builtin's result plus, for inout builtins, the first argument's new value.
+    /// One builtin's result plus, for inout builtins, the first argument's new value. It takes
+    /// `args` and leaves the emptied storage there for the caller's next call.
     pub fn builtin(
         &mut self,
         kind: Builtin,
-        args: Vec<Value>,
+        args: &mut Vec<Value>,
         retain: &[bool],
         module: ModuleId,
         span: Span,
@@ -350,7 +357,7 @@ impl dyn Host + '_ {
                 body: None,
                 pc: None,
             }));
-        let mut owned = BuiltinArgs::new(args, retain);
+        let mut owned = BuiltinArgs::new(std::mem::take(args), retain);
         let outcome = match self.evaluate_builtin(kind, &mut owned, module, span) {
             Ok((value, writeback)) => Ok(BuiltinSuccess {
                 value,
@@ -363,6 +370,8 @@ impl dyn Host + '_ {
             }),
         };
         self.driver().observation_site(None);
+        owned.values.clear();
+        *args = owned.values;
         outcome
     }
 

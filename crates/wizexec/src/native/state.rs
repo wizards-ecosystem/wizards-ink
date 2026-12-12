@@ -15,6 +15,7 @@ use wizir::code::{BodyId, Reg, Root};
 use wizir::ids::EnumId;
 
 use super::cleanup::NativeDelivery;
+use super::hosted::BuiltinBuffers;
 use super::objects::{NativeCallFrame, NativeObject, NativeOwned, NativeSlot, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
@@ -175,6 +176,7 @@ pub struct NativeState {
     pub(super) delivery: Option<NativeDelivery>,
     pub(super) reuse_frames: bool,
     pub(super) heap_frame: Option<FrameContext>,
+    pub(super) builtin_buffers: BuiltinBuffers,
     place_loans: Vec<Option<Rc<PlaceLoan>>>,
     free_place_loans: Vec<usize>,
     collect_place_loans_at: usize,
@@ -226,6 +228,7 @@ impl NativeState {
             delivery: None,
             reuse_frames: false,
             heap_frame: None,
+            builtin_buffers: BuiltinBuffers::default(),
             place_loans: Vec::new(),
             free_place_loans: Vec::new(),
             collect_place_loans_at: 32,

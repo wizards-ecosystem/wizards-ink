@@ -197,6 +197,14 @@ pub(super) fn wait_arguments(
     Ok(args)
 }
 
+/// What one builtin call fills and empties, kept by the state so the next call allocates none of it.
+#[derive(Debug, Default)]
+pub(super) struct BuiltinBuffers {
+    args: Vec<GuestValue>,
+    retain: RetainMask,
+    steps: Vec<PlaceStep>,
+}
+
 pub(super) enum BuiltinStep {
     Immediate(wizir::builtin::Builtin),
     Completed(WaitKind, std::io::Result<crate::runtime::host::Reply>),
@@ -231,9 +239,13 @@ pub(super) fn finish_builtin(
     {
         return HELPER_FALLBACK;
     }
-    let writeback = if let Some(entry) = entry {
-        match seat_builtin_writeback(state, program, start, entry) {
-            Ok(writeback) => Some(writeback),
+    let mut buffers = std::mem::take(&mut state.builtin_buffers);
+    let root = if let Some(entry) = entry {
+        match seat_builtin_writeback(state, program, start, entry, &mut buffers.steps) {
+            Ok((root, value)) => {
+                buffers.args.push(value);
+                Some(root)
+            }
             Err(PlaceError::Invalid) => return HELPER_FALLBACK,
             Err(error) => {
                 state.raised = Some(host.raise(module, entry.span, error.to_string()));
@@ -246,10 +258,10 @@ pub(super) fn finish_builtin(
     let plan = program.body(state.body).unwind[pc as usize];
     let scope_plan = resume_plan(&program.cleanups, plan);
     let drops = &program.cleanups[plan as usize].entries;
-    let mut retain = RetainMask::default();
+    buffers.retain.clear();
     for reg in arguments.clone() {
         let param = reg - start;
-        retain.push(
+        buffers.retain.push(
             entry.is_some_and(|entry| entry.param == param)
                 || drops
                     .iter()
@@ -257,28 +269,38 @@ pub(super) fn finish_builtin(
                     && !program.reads_param(callee, param as usize),
         );
     }
-    let args: Vec<_> = arguments
-        .map(|reg| state.take_value(reg).expect("a held argument"))
-        .collect();
+    buffers.args.extend(
+        arguments
+            .skip(usize::from(root.is_some()))
+            .map(|reg| state.take_value(reg).expect("a held argument")),
+    );
+    let retain = buffers.retain.as_slice();
     let outcome = match step {
         BuiltinStep::Immediate(kind) if foreign_operation(kind) => {
-            host.foreign(kind, &args, module, span)
+            host.foreign(kind, &buffers.args, module, span)
         }
         BuiltinStep::Immediate(kind) => {
-            (host as &mut dyn Host).builtin(kind, args, retain.as_slice(), module, span)
+            (host as &mut dyn Host).builtin(kind, &mut buffers.args, retain, module, span)
         }
-        BuiltinStep::Completed(kind, result) => {
-            (host as &mut dyn Host).end_wait(kind, args, retain.as_slice(), result, module, span)
-        }
+        BuiltinStep::Completed(kind, result) => (host as &mut dyn Host).end_wait(
+            kind,
+            std::mem::take(&mut buffers.args),
+            retain,
+            result,
+            module,
+            span,
+        ),
     };
+    buffers.args.clear();
     let (mut value, mut owned, failure) = match outcome {
         Ok(mut success) => {
             let mut failure = None;
             if let Some(value) = success.writeback {
-                let (root, steps) = writeback.expect("a checked inout builtin has a place");
+                let root = root.expect("a checked inout builtin has a place");
+                let steps = &buffers.steps;
                 let mut value = Some(value);
                 let result =
-                    with_mut_place_root(state, root, |root| root.write_place(&steps, &mut value))
+                    with_mut_place_root(state, root, |root| root.write_place(steps, &mut value))
                         .unwrap_or(Err(PlaceError::Invalid));
                 if let Err(error) = result {
                     let entry = entry.expect("a checked inout builtin has a writeback");
@@ -294,6 +316,8 @@ pub(super) fn finish_builtin(
         }
         Err(failure) => (None, failure.owned, Some(failure.panic)),
     };
+    buffers.steps.clear();
+    state.builtin_buffers = buffers;
     if failure.is_some() {
         state.return_unwind.get_or_insert(scope_plan);
     }
@@ -329,27 +353,31 @@ fn seat_builtin_writeback(
     program: &Program,
     start: Reg,
     entry: Writeback,
-) -> Result<(Root, Vec<PlaceStep>), PlaceError> {
+    steps: &mut Vec<PlaceStep>,
+) -> Result<(Root, GuestValue), PlaceError> {
     if state.registers[start as usize * 2 + 1] == SLOT_OPAQUE {
         return Err(PlaceError::Invalid);
     }
     let Place { root, path } = entry.source.place;
-    let steps = place_steps(state, program, path).ok_or(PlaceError::Invalid)?;
+    steps.clear();
+    for projection in &program.paths[path as usize] {
+        steps.push(place_step(state, program, *projection).ok_or(PlaceError::Invalid)?);
+    }
     let value = match entry.source.mode {
         Mode::Copy => with_place_root(state, root, |value| {
-            value.visit_place(&steps, GuestValue::clone)
+            value.visit_place(steps, GuestValue::clone)
         })
         .ok_or(PlaceError::Invalid)??,
         Mode::Move => {
-            with_place_root(state, root, |value| value.visit_place(&steps, |_| ()))
+            with_place_root(state, root, |value| value.visit_place(steps, |_| ()))
                 .ok_or(PlaceError::Invalid)??;
-            with_mut_place_root(state, root, |value| value.take_place(&steps))
+            with_mut_place_root(state, root, |value| value.take_place(steps))
                 .ok_or(PlaceError::Invalid)??
         }
         Mode::Borrow => unreachable!("a checked writeback copies or moves"),
     };
-    state.write_value(start, value);
-    Ok((root, steps))
+    state.clear_register(start);
+    Ok((root, value))
 }
 
 #[unsafe(no_mangle)]
@@ -417,24 +445,28 @@ pub(super) fn place_steps(
 ) -> Option<Vec<PlaceStep>> {
     program.paths[path as usize]
         .iter()
-        .map(|projection| match *projection {
-            Proj::Field(field) => Some(PlaceStep::Field(field)),
-            Proj::Index(reg) => match state.read(reg)? {
-                super::NativeValue::Int(index) => Some(PlaceStep::Index(index)),
-                _ => None,
-            },
-            Proj::Key(reg) => state
-                .with_value(reg, MapKey::of)
-                .flatten()
-                .map(PlaceStep::Key),
-            Proj::Slice(reg) => state
-                .with_value(reg, |value| {
-                    SliceRequest::from_value(value, program.world.range)
-                })
-                .flatten()
-                .map(PlaceStep::Slice),
-        })
+        .map(|projection| place_step(state, program, *projection))
         .collect()
+}
+
+fn place_step(state: &mut NativeState, program: &Program, projection: Proj) -> Option<PlaceStep> {
+    match projection {
+        Proj::Field(field) => Some(PlaceStep::Field(field)),
+        Proj::Index(reg) => match state.read(reg)? {
+            super::NativeValue::Int(index) => Some(PlaceStep::Index(index)),
+            _ => None,
+        },
+        Proj::Key(reg) => state
+            .with_value(reg, MapKey::of)
+            .flatten()
+            .map(PlaceStep::Key),
+        Proj::Slice(reg) => state
+            .with_value(reg, |value| {
+                SliceRequest::from_value(value, program.world.range)
+            })
+            .flatten()
+            .map(PlaceStep::Slice),
+    }
 }
 
 #[unsafe(no_mangle)]

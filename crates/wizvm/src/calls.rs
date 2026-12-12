@@ -374,7 +374,7 @@ impl Vm<'_> {
     fn run_builtin(
         &mut self,
         kind: Builtin,
-        args: Vec<Value>,
+        mut args: Vec<Value>,
         retain: &[bool],
         site: Site,
     ) -> wizexec::interp::builtins::Outcome {
@@ -390,7 +390,7 @@ impl Vm<'_> {
             return self.native(kind, &args, site);
         }
         let host: &mut dyn Host = self;
-        host.builtin(kind, args, retain, site.module, site.span)
+        host.builtin(kind, &mut args, retain, site.module, site.span)
     }
 
     /// Runs a built-in resource's release outside any frame: it neither parks nor starts a call.

@@ -527,13 +527,13 @@ impl<'checked> Interp<'checked> {
     fn run_builtin(
         &mut self,
         kind: wizir::builtin::Builtin,
-        args: Vec<Value>,
+        mut args: Vec<Value>,
         retain: &[bool],
         module: ModuleId,
         span: Span,
     ) -> wizexec::interp::builtins::Outcome {
         let host: &mut dyn wizexec::interp::builtins::Host = self;
-        host.builtin(kind, args, retain, module, span)
+        host.builtin(kind, &mut args, retain, module, span)
     }
 
     fn const_value(&mut self, id: ConstId) -> Flow<Value> {
