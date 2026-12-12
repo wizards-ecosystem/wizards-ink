@@ -5,7 +5,18 @@ fn read(xs: List<Int>, index: Int) -> Int {
     xs[index]
 }
 
+fn count(xs: List<Bool>, n: Int) -> Int {
+    var total = 0
+    for i in 0..n {
+        if xs[0] {
+            total += i
+        }
+    }
+    total
+}
+
 fn main() uses io {
+    print("{count([true], 8)}")
     let xs = [4, 7]
     print("{read(xs, 1)}")
     print("{read(xs, 2)}")

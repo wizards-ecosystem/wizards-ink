@@ -344,7 +344,13 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     } = *plan;
     let sign = SignFacts::analyze(body, program);
     let guards = RangeGuards::analyze(body, program);
-    let list_guards = native_list_guards(body, program, native, &sign);
+    // A speculative guard can fail even when no indexed access runs. Only
+    // the tier that can resume the region on the VM may use that strategy.
+    let list_guards = if plan.standalone {
+        ListGuards::checked(body)
+    } else {
+        native_list_guards(body, program, native, &sign)
+    };
     let aliasable = aliasable_registers(body);
     let mut resumable = native_resume_points(body, native, entries);
     for &pc in plan.handoffs {

@@ -26,6 +26,19 @@ pub(super) struct ListGuards {
     pub(super) borrows: Vec<bool>,
 }
 
+impl ListGuards {
+    /// Keep the checked fast and slow paths at each access.
+    pub(super) fn checked(body: &Body) -> Self {
+        let len = body.code.len();
+        Self {
+            regions: loop_regions(body),
+            guards: vec![Vec::new(); len],
+            lists: vec![None; len],
+            borrows: vec![false; len],
+        }
+    }
+}
+
 /// An access skips its checks only inside a loop region where no native instruction invalidates its owner;
 /// instructions the VM runs leave native code, which comes back only through a guarded entry.
 pub(super) fn native_list_guards(
@@ -35,14 +48,17 @@ pub(super) fn native_list_guards(
     sign: &SignFacts,
 ) -> ListGuards {
     let len = body.code.len();
-    let regions = loop_regions(body);
+    let mut result = ListGuards::checked(body);
+    let ListGuards {
+        regions,
+        guards,
+        lists,
+        borrows,
+    } = &mut result;
     let mut members = vec![0_usize; len];
-    for &region in &regions {
+    for &region in regions.iter() {
         members[region] += 1;
     }
-    let mut guards = vec![Vec::<ListGuard>::new(); len];
-    let mut lists = vec![None; len];
-    let mut borrows = vec![false; len];
     for (pc, op) in body.code.iter().copied().enumerate() {
         if !native[pc] {
             continue;
@@ -90,12 +106,7 @@ pub(super) fn native_list_guards(
             borrows[borrow_pc] = true;
         }
     }
-    ListGuards {
-        regions,
-        guards,
-        lists,
-        borrows,
-    }
+    result
 }
 
 /// Whether `op` may leave `owner` other than the unique integer list its guard checked.
