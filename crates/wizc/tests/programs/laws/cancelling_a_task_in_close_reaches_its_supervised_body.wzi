@@ -1,0 +1,54 @@
+// run
+// rules: R-CANCEL, R-CHILD-FAIL, R-SUPERVISE
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+resource Supervisor {
+    ready: Channel<Int>
+    never: Channel<Int>
+}
+
+fn close(supervisor: Supervisor) uses io {
+    match supervisor {
+        Supervisor(ready: ready, never: never) => {
+            let outcome = supervise {
+                let held = Ledger(name: "supervised body resource")
+                ready.send(1)
+                let _: Int? = never.receive()
+                let _ = held
+            }
+            match outcome {
+                Ok(_) => print("supervised cleanup resumed")
+                Err(fault) => print("unexpected fault: {fault.message()}")
+            }
+        }
+    }
+}
+
+fn fail_scope(ready: Channel<Int>) -> Int {
+    let _: Int? = ready.receive()
+    panic("stop the scope")
+}
+
+fn main() uses io {
+    let ready: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    let result = supervise {
+        scope {
+            let _ = spawn {
+                let _ = Supervisor(ready: ready, never: never)
+            }
+            let _ = spawn fail_scope(ready)
+        }
+    }
+    if let Err(fault) = result {
+        print("scope failed: {fault.message()}")
+    }
+}

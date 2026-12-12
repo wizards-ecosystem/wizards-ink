@@ -1,11 +1,12 @@
 // linux: defined
 // windows: defined
 // macos: defined
-// world: {"signals":[[100,"interrupt"]]}
+// world: {"directories":["/work"],"roots":["/work"],"signals":[[100,"interrupt"]]}
 // signal: interrupt
 // exit: 130
 // fails: suppressed exit(9)
 
+import std.fs
 import std.time
 
 resource Ledger {
@@ -21,7 +22,10 @@ fn close(ledger: Ledger) uses io, proc, time {
     exit(9)
 }
 
-fn main() uses io, proc, time {
+fn main(caps: Caps) uses fs, io, proc, time {
+    let dir = fs.read_write(caps, "ROOT").unwrap()
+    let held = fs.create_new(dir, "held").unwrap()
     let _ = Ledger(name: "waiting")
     print("after close")
+    close(held)
 }

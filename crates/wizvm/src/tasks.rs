@@ -582,9 +582,7 @@ impl Vm<'_> {
             let Some(task) = self.task_by_key(key) else {
                 continue;
             };
-            // Local cancellation leaves a cleanup's supervised evaluation alone.
-            // Process termination reaches every task, including that domain's child.
-            if task.cancelling || (!self.terminating && self.is_shielded_body(key)) {
+            if task.cancelling {
                 continue;
             }
             let scopes = task.open.clone();
@@ -731,37 +729,6 @@ impl Vm<'_> {
 
     fn cleanup_floor(&self) -> usize {
         shield_floor(self.unwind.as_ref(), &self.frames).unwrap_or(0)
-    }
-
-    /// Whether `key` is the body of a `supervise` that the owner's running cleanup drew; the
-    /// cleanup's shield keeps its work from cancellation.
-    fn is_shielded_body(&self, key: TaskKey) -> bool {
-        let Some(scope) = self.task_by_key(key).and_then(|task| task.scope) else {
-            return false;
-        };
-        let entry = self.scope(scope);
-        if entry.domain.is_none() {
-            return false;
-        }
-        let Some(owner) = self.task_by_key(entry.owner) else {
-            return false;
-        };
-        let floor = match &owner.state {
-            _ if entry.owner == self.current_key() => {
-                shield_floor(self.unwind.as_ref(), &self.frames)
-            }
-            TaskState::Ready(saved)
-            | TaskState::Blocked(saved, _)
-            | TaskState::Waiting(saved, _) => shield_floor(saved.unwind.as_ref(), &saved.frames),
-            _ => None,
-        };
-        floor.is_some_and(|floor| {
-            owner
-                .open
-                .iter()
-                .position(|open| *open == scope)
-                .is_some_and(|at| at >= floor)
-        })
     }
 
     fn retire_from_scope(&mut self, key: TaskKey) {

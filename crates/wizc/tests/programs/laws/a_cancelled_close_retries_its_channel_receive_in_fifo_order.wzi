@@ -1,0 +1,53 @@
+// run
+// rules: R-CANCEL, R-TERMINATE, R-CHANNEL
+resource Receiver {
+    ready: Channel<Int>
+    messages: Channel<Int>
+}
+
+fn close(receiver: Receiver) uses io {
+    match receiver {
+        Receiver(ready: ready, messages: messages) => {
+            ready.send(1)
+            if let Some(value) = messages.receive() {
+                print("close received {value}")
+            }
+        }
+    }
+}
+
+resource Sender {
+    go: Channel<Int>
+    messages: Channel<Int>
+}
+
+fn close(sender: Sender) uses io {
+    match sender {
+        Sender(go: go, messages: messages) => {
+            let _: Int? = go.receive()
+            messages.send(42)
+            print("send resumed")
+        }
+    }
+}
+
+fn terminate(ready: Channel<Int>, go: Channel<Int>) -> Int uses proc {
+    let _: Int? = ready.receive()
+    go.send(1)
+    exit(2)
+}
+
+fn main() uses io, proc {
+    let ready: Channel<Int> = channel(1)
+    let go: Channel<Int> = channel(0)
+    let messages: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn {
+            let _ = Receiver(ready: ready, messages: messages)
+        }
+        let _ = spawn {
+            let _ = Sender(go: go, messages: messages)
+        }
+        let _ = spawn terminate(ready, go)
+    }
+}

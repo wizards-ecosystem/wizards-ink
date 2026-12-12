@@ -61,7 +61,6 @@ struct Scope {
     results: ScopeResults,
     failure: Option<Box<Panic>>,
     domain: Option<Domain>,
-    shielded: bool,
     cleanup_failed: bool,
 }
 
@@ -96,10 +95,14 @@ struct Task {
 
 impl Task {
     fn clear_wait(&mut self) {
-        let wait = self.wait.take();
+        self.unlink_channel_wait();
+        self.wait = None;
+    }
+
+    fn unlink_channel_wait(&mut self) {
         if let Some(channel) = self.channel.take() {
             let mut state = channel.borrow_mut();
-            match wait {
+            match self.wait {
                 Some(Wait::Send(..)) => state.senders.retain(|sender| sender.task != self.key),
                 Some(Wait::Receive(_)) => state.receivers.retain(|&receiver| receiver != self.key),
                 _ => unreachable!("a parked channel belongs to its waiting operation"),
@@ -474,7 +477,6 @@ impl Scheduler<'_> {
         task.execution.open_scope(scope, self.host.program());
         task.scopes.push(Scope {
             key: scope,
-            shielded: task.execution.closing(),
             ..Scope::default()
         });
         scope
@@ -1087,12 +1089,12 @@ impl Scheduler<'_> {
             if std::mem::replace(&mut task.cancelling, true) {
                 continue;
             }
+            task.unlink_channel_wait();
             pending.extend(
                 task.scopes
                     .iter()
                     .rev()
                     .chain(task.detached.values().rev().map(|(scope, _)| scope))
-                    .filter(|scope| self.global_exit.is_some() || !scope.shields_body())
                     .flat_map(|scope| scope.children.values().rev().copied()),
             );
             if !(matches!(task.wait, Some(Wait::Host(_))) && task.execution.closing()) {
@@ -1209,10 +1211,6 @@ impl Scheduler<'_> {
 }
 
 impl Scope {
-    fn shields_body(&self) -> bool {
-        self.shielded && self.domain.is_some()
-    }
-
     fn record_failure(&mut self, failure: Box<Panic>) {
         match &mut self.failure {
             Some(primary) => primary.suppress(*failure),
