@@ -366,8 +366,19 @@ pub(super) fn read_bounded(
     label: &str,
 ) -> Result<Vec<u8>, CompilerError> {
     let room = MAX_TREE_BYTES - held_bytes;
-    let mut file = directory.open(name).map_err(|error| io_at(label, &error))?;
-    let length = file.metadata().map_err(|error| io_at(label, &error))?.len();
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.read(true);
+    // A link or a pipe swapped in after the listing is refused here instead of followed or waited on.
+    #[cfg(unix)]
+    cap_std::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    let mut file = directory
+        .open_with(name, &options)
+        .map_err(|error| io_at(label, &error))?;
+    let metadata = file.metadata().map_err(|error| io_at(label, &error))?;
+    if !metadata.is_file() {
+        return Err(io_at(label, &io::Error::from(io::ErrorKind::Other)));
+    }
+    let length = metadata.len();
     if held_files >= MAX_TREE_FILES || length > room as u64 {
         return Err(too_large(label));
     }
