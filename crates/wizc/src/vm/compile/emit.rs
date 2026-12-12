@@ -79,6 +79,9 @@ impl Compiler<'_> {
         frame.unwind.push(plan);
         frame.narrowings.push(narrowing);
         frame.result_ownership.push(ownership);
+        if let Some(reg) = assigned {
+            frame.first_writes.entry(reg).or_insert(frame.code.len() - 1);
+        }
         if !ownership.is_linear()
             && let Some(reg) = assigned
             && frame.held_results.contains_key(&reg)

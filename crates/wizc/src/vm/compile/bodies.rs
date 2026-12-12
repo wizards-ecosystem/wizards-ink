@@ -538,6 +538,7 @@ impl Compiler<'_> {
             site_plans: HashMap::new(),
             acquisitions: Vec::new(),
             acquired: HashMap::new(),
+            first_writes: HashMap::new(),
             result_contexts: HashMap::new(),
             held_results: HashMap::new(),
             held_temps: Vec::new(),

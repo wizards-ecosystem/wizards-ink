@@ -102,6 +102,8 @@ struct FrameBuilder {
     acquisitions: Vec<wizir::memory::Acquisition>,
     /// Per register, its latest acquisition, a binding's taking precedence over a later write.
     acquired: HashMap<Reg, wizir::memory::Acquisition>,
+    /// Per register, the instruction that first writes it.
+    first_writes: HashMap<Reg, usize>,
     result_contexts: HashMap<Reg, u32>,
     /// Temporaries being evaluated whose value may reach a channel, so an unwind releases them
     /// in its sequence ([ADR-0209]).
@@ -558,20 +560,28 @@ impl<'checked> Compiler<'checked> {
         entries
     }
 
-    /// Where the owner in `reg` was acquired: a binding where it was bound, a shadow where its
-    /// binding was, a temporary where it was last written; none for one held since the body began.
+    /// Where the owner in `reg` was acquired, as the frame's plans order it: a binding where it was
+    /// bound, a copy held to its block's end where its register was first written, a temporary
+    /// where it was last written; none for one held since the body began.
     fn acquired(&self, reg: Reg) -> Option<usize> {
         let frame = self.frame();
-        let reg = if reg < frame.temps_start() && reg as usize >= frame.shadows.len() {
-            frame
-                .shadows
-                .iter()
-                .position(|shadow| *shadow == Some(reg))
-                .map_or(reg, |slot| slot as Reg)
-        } else {
-            reg
-        };
-        frame.acquired.get(&reg).map(|event| event.pc)
+        let slots = frame.shadows.len();
+        let shadowed = (reg as usize >= slots && reg < frame.temps_start())
+            .then(|| frame.shadows.iter().position(|shadow| *shadow == Some(reg)))
+            .flatten();
+        if let Some(slot) = shadowed {
+            return frame.first_writes.get(&(slot as Reg)).copied();
+        }
+        match frame.acquired.get(&reg) {
+            Some(event) if event.binding => Some(event.pc),
+            _ if (reg as usize) < slots
+                && frame.slot_ownership.get(reg as usize) == Some(&OwnershipClass::Counted) =>
+            {
+                frame.first_writes.get(&reg).copied()
+            }
+            Some(event) => Some(event.pc),
+            None => frame.first_writes.get(&reg).copied(),
+        }
     }
 
     fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: At) {

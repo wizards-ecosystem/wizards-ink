@@ -47,7 +47,7 @@ fn guarded_then_taken() uses io {
 fn guarded_in_variant() -> Result<Int, String> uses io {
     match Wrap.Two(make("variant: payload"), 3) {
         Two(Res(name: name), n) if n > 5 => print("not reached {name}")
-        Two(r, n) => take1(r, try refused())
+        Two(r, n) => take1(r, n + (try refused()))
         One(r) => take1(r, 0)
     }
     Ok(0)
