@@ -2897,6 +2897,15 @@ fn element_of(c: inout Checker, iterable: NodeId, ty: TypeId) -> TypeId {
             c.hole_roots.push(element)
             element
         }
+        Unsolved(_) => {
+            error_at(
+                &c,
+                "cannot-infer",
+                iterable,
+                "what this loop iterates isn't known yet: annotate it",
+            )
+            c.world.types.failed()
+        }
         _ => {
             let shown = shown_resolved(&c, found)
             error_at(
