@@ -335,6 +335,7 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("compiler/src/tool_*.wzi", ("frontends",)),
     ("compiler/src/lsp_*.wzi", ("frontends",)),
     ("compiler/test_tool_frontends.py", ("frontends",)),
+    ("compiler/frontends.json", ("frontends",)),
     ("compiler/src/dump.wzi", STAGES),
     ("compiler/src/language.wzi", STAGES),
     ("compiler/src/utf8.wzi", ("syntax-stage",)),
