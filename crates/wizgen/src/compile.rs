@@ -18,9 +18,8 @@ use wizir::code::{
     local_place, operand, unary,
 };
 
-use super::dataflow::{op_successors, unique_reaching_assignment};
-use super::registers::native_regs;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
+use super::dataflow::{op_successors, unique_reaching_assignment};
 use super::eligibility::{
     DirectParameterKind, cleanup_needs_runtime, fallthrough_only, field_path, list_index,
 };
@@ -31,7 +30,7 @@ use super::emit::{
 use super::fusion::{FusedStruct, FusionRun, fused_struct_projects};
 use super::guarded_returns::DirectGuardedReturn;
 use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
-use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters};
+use super::registers::{DirectEntry, NativeRegisterInit, NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{EXIT_PC, EXIT_STATUS, NATIVE_FRAME_SETUP, STATUS_INVALID_PC, ScalarType};
 use super::{continuation, helpers, hosted};
@@ -596,6 +595,10 @@ fn simplify_block_graph(function: &mut Function) {
 /// Where compiled code must first run the channel closes queued so far: at each place it resumes,
 /// and after any instruction that can release a value. A run of scalar arithmetic and jumps
 /// releases nothing, so the queue the previous check left empty is still empty after it.
+#[expect(
+    clippy::unnested_or_patterns,
+    reason = "the vm::code pattern macros expand to or-patterns; expanding them here would repeat their lists"
+)]
 fn retirement_checks(plan: &BodyCompile<'_>, resumable: &[bool]) -> Vec<bool> {
     let BodyCompile {
         body,

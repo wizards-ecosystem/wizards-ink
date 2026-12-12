@@ -28,9 +28,8 @@ use super::guarded_returns::DirectGuardedReturn;
 use super::registers::{ExitKind, NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_COUNT, EXIT_DST, EXIT_START, EXIT_TARGET, HELPER_DELIVERY, HELPER_RAISED,
-    HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP, STATUS_SYNTHETIC, STATUS_VM_FALLBACK,
-    ScalarType, TRAP_RAISED,
+    EXIT_COUNT, EXIT_DST, EXIT_START, EXIT_TARGET, HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS,
+    NativeTrapKind, STATUS_CLEANUP, STATUS_SYNTHETIC, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::{emit_block_construct, emit_is_variant, emit_release_held};
