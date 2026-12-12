@@ -235,17 +235,17 @@ impl Projection<'_, '_> {
         }
 
         self.push_variant_symbols(module, &mut output, &mut output_capacity)?;
+        for (name, functions) in &self.view.checked.world.prelude_fns {
+            meter.work(1)?;
+            let symbol = self.function_value_symbol(name, functions)?;
+            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
+        }
         for (name, definition) in &self.view.checked.world.prelude_values {
             meter.work(1)?;
             if matches!(definition, ValueDef::Variant(_, _)) {
                 continue;
             }
             let symbol = self.value_symbol(name, definition)?;
-            push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
-        }
-        for (name, functions) in &self.view.checked.world.prelude_fns {
-            meter.work(1)?;
-            let symbol = self.function_value_symbol(name, functions)?;
             push_admitting_shell(meter, &mut output, &mut output_capacity, symbol)?;
         }
         for (name, definition) in &info.types {
