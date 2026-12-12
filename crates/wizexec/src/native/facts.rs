@@ -8,7 +8,6 @@ use super::tasks::{ScalarCapture, ScalarClosurePlan};
 use super::{BodyFacts, CompiledParts, SlotTag};
 
 const NO_SCALAR: u8 = 0;
-const NO_REGION: u32 = u32::MAX;
 const PRESENT: u8 = 1;
 const HOT_LOOP_COMPLETE: u8 = 2;
 const DIRECT: u8 = 4;
@@ -63,12 +62,26 @@ pub fn encode(parts: &CompiledParts) -> Result<Vec<u8>, String> {
             out.u32(reg);
             out.len(capture)?;
         }
+        if body.guard_regions.len() != body.entries.len() {
+            return Err("a body's guard regions and entries cover different code".to_string());
+        }
         out.len(body.entries.len())?;
-        out.0
-            .extend(body.entries.iter().map(|&entry| u8::from(entry)));
-        out.len(body.guard_regions.len())?;
-        for region in &body.guard_regions {
-            out.u32(region.unwrap_or(NO_REGION));
+        for chunk in body.entries.chunks(8) {
+            out.u8(chunk
+                .iter()
+                .enumerate()
+                .fold(0, |bits, (at, &entry)| bits | (u8::from(entry) << at)));
+        }
+        let guarded: Vec<_> = body
+            .guard_regions
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, region)| region.map(|region| (pc, region)))
+            .collect();
+        out.len(guarded.len())?;
+        for (pc, region) in guarded {
+            out.len(pc)?;
+            out.u32(region);
         }
     }
     let mut plans: Vec<_> = parts.closure_plans.iter().collect();
@@ -132,20 +145,26 @@ pub fn decode(bytes: &[u8]) -> Result<CompiledParts, String> {
         let capture_preloads = (0..input.count(8)?)
             .map(|_| Ok((input.u32()?, input.u32()? as usize)))
             .collect::<Result<_, String>>()?;
-        let entries = (0..input.count(1)?)
-            .map(|_| match input.u8()? {
-                0 => Ok(false),
-                1 => Ok(true),
-                other => Err(format!("entry flag {other}")),
-            })
-            .collect::<Result<_, _>>()?;
-        let guard_regions = (0..input.count(4)?)
-            .map(|_| {
-                input
-                    .u32()
-                    .map(|region| (region != NO_REGION).then_some(region))
-            })
-            .collect::<Result<_, _>>()?;
+        let code = input.u32()? as usize;
+        let mut entries = Vec::with_capacity(code.min(input.0.len().saturating_mul(8)));
+        for chunk in 0..code.div_ceil(8) {
+            let bits = input.u8()?;
+            let used = (code - chunk * 8).min(8);
+            if used < 8 && bits >> used != 0 {
+                return Err("entry bits past the code".to_string());
+            }
+            entries.extend((0..used).map(|at| (bits >> at) & 1 != 0));
+        }
+        let mut guard_regions = vec![None; code];
+        let mut last = None;
+        for _ in 0..input.count(8)? {
+            let pc = input.u32()? as usize;
+            if pc >= code || last.is_some_and(|last| last >= pc) {
+                return Err("guard regions are not ascending instructions of the body".to_string());
+            }
+            last = Some(pc);
+            guard_regions[pc] = Some(input.u32()?);
+        }
         bodies.push(Some(BodyFacts {
             result,
             complete: flags & COMPLETE != 0,
