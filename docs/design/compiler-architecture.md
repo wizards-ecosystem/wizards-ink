@@ -1116,13 +1116,40 @@ hole. The nested lookup case must also link and run alone. The full corpus, alte
 schedules and offline replay from a frozen seed remain separate
 requirements of [G-113](../../ROADMAP.md#v04-self-hosting-m4).
 
+For a size comparison, start with the instruction counts the runner prints for the
+two lowerings of the same compiler. A and B share the native backend. Differences in
+temporary registers, assignments and releases can change machine code size even when
+the number of calls is identical. To time both executables on the same inputs, choose
+an available logical CPU and use the build's release and language levels.
+
+```sh
+python3 scripts/measure_bootstrap.py --out ../wizzy-bootstrap --release 0.3.0 --levels 2026 --cpu 2
+```
+
+The script runs A, B, B, A for each workload, includes process startup, and reports
+timings and peak memory in JSON. It checks output digests outside the timed interval.
+The compiler image must also match the retained `B.wzm`.
+
 ### The compiler in Wizzy
 
 The [Wizzy compiler](../../compiler) reads a single source on stdin for `fmt`,
 `fmt --check`, `check <standard-sources>` and `image <standard-sources> <source-path>`.
-Use the adjacent `std` directory in a bootstrap build for the standard sources.
+For a project, use the adjacent `std` directory and run from `builds/first` in a
+bootstrap build. The root is relative to that directory.
+
+```sh
+./B project-check compiler std 0.3.0 2026 --deny-warnings
+./B project-image compiler std 0.3.0 2026 > rebuilt.wzm
+```
+
 Checks, body dumps and image emission share one analysis of declarations, types,
 linearity, task escape and effects. Only a body dump requests rendered types.
+The ownership walk records the values that need cleanup on each exit, including
+temporaries held across arguments. Effect inference reads those frames and follows
+the generic arguments actually cleaned by each closer. A type argument used only as
+a tag contributes no cleanup authority. After lowering, disposition reconstructs the
+live owners at each instruction so the verifier can check failure paths against the
+emitted code.
 The [corpus runner](../../crates/wizc/tests/corpus/frontend.rs) compares each implemented
 stage with stage 0
 ([ADR-0220](../decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md)).

@@ -9,6 +9,10 @@ sidebar:
 version `0.3.0`. The table lists the commands in `wzi --help` order; run
 `wzi <command> --help` for the complete options at your revision.
 
+Use `wzi check --deny-warnings` to check a project. The [self-hosting compiler](../../project/status/)
+has a separate test driver for comparing compiler generations. The commands on this page
+belong to the Rust-built `wzi`.
+
 Inside a project created by `wzi new`, commands with an optional file argument use project defaults:
 `run` runs `src/main.wzi`, `test` runs every test block under `src/` and `tests/`, and the
 rest take the whole project.

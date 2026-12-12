@@ -194,8 +194,8 @@ Tagged strings are deferred from active scope. The theory track's evidence class
 
 **Self-hosting.** The [corpus runner](crates/wizc/tests/corpus/frontend.rs) checks the compiler
 with warnings denied and compares its syntax, formatting, declarations and typed bodies with
-stage 0. It runs supported images on the VM and native tier. Named cases must run even when
-the sample changes. The [bootstrap check](docs/design/compiler-architecture.md#reproducing-the-compiler)
+stage 0. The compiler in Wizzy checks projects and emits images. The VM and native tier
+run a sample plus required cases covering cleanup, typed holes and generated JSON codecs. The [bootstrap check](docs/design/compiler-architecture.md#reproducing-the-compiler)
 compares builds from two directories. It still uses Rust for source verification, launch
 authorization, code generation and linking. [Gate 1](docs/launch/readiness.md#gate-1-foundation-and-bootstrap-baseline)
 and the [M4 checks](ROADMAP.md#v04-self-hosting-m4) remain open.
