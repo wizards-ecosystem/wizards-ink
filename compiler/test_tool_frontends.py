@@ -83,6 +83,8 @@ def public_interface(launched, bootstrap, workspace):
         "        let _ = value\n        1\n    }\n}\n\n"
         "pub effect cache.rebuild\n\n"
         "pub fn answer(number: Int = 5) -> Int uses io { number }\n\n"
+        "pub fn choose(value: Int) -> Int { value }\n\n"
+        "pub fn choose(value: Bool) -> Bool { value }\n\n"
         "fn helper() {}\n",
         encoding="utf-8",
     )
@@ -100,6 +102,48 @@ def public_interface(launched, bootstrap, workspace):
             [bootstrap, "interface", source, "--json"], stdout=subprocess.PIPE, check=True, timeout=30,
         )
         assert projected == json.loads(result.stdout)
+
+    patch = workspace / "later" / source.name
+    patch.parent.mkdir()
+    patch.write_text(
+        source.read_text(encoding="utf-8")
+        .replace("uses io", "uses fs.read, io")
+        .replace("fn helper() {}", 'fn helper() uses io { print("changed") }'),
+        encoding="utf-8",
+    )
+    pair = {"base": str(source), "file": str(patch)}
+    versions = {**pair, "previous": "1.2.3"}
+    requests = [
+        request("open", {"file": pair["base"]}, "base"),
+        request("open", {"file": pair["file"]}, "patch"),
+        request("interfaceDiff", pair, "diff"),
+        request("diffCertificate", pair, "certificate"),
+        request("versionCheck", {**versions, "proposed": "1.2.4"}, "refused"),
+        request("versionCheck", {**versions, "proposed": "2.0.0"}, "accepted"),
+    ]
+    data = b"".join(encoded(row) + b"\n" for row in requests)
+
+    def responses(raw):
+        return {row["id"]: row for row in map(json.loads, raw.splitlines()[1:])}
+
+    replies = responses(launched("serve", stdin=data))
+    if bootstrap is not None:
+        seed = subprocess.run(
+            [bootstrap, "serve"], input=data, stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        assert replies == responses(seed.stdout)
+    compared = replies["diff"]["result"]
+    assert compared["verdict"] == "clause-breaking{effect}"
+    assert [(change["name"], change["clause"], change["direction"]) for change in compared["changes"]] == [
+        ("answer", "uses", "widened"),
+    ]
+    certificate = replies["certificate"]["result"]
+    assert certificate["bounded"] and certificate["effects"] == ["io"]
+    assert certificate["signatures_changed"] == 1
+    assert replies["accepted"]["result"] == compared
+    assert not replies["refused"]["ok"] and replies["refused"]["error"].startswith("error[mislabelled-version]")
+    assert "a new major version (2.0.0)" in replies["refused"]["error"]
+    assert certificate["sentence"] in replies["refused"]["error"]
 
 
 def explanation_frontends(command, launched, standard, bootstrap):
@@ -142,6 +186,81 @@ def explanation_frontends(command, launched, standard, bootstrap):
             )
             assert (seed.returncode, seed.stdout, seed.stderr) == (status, stdout, b"")
     return replies["missing-effect"], replies["list"]
+
+
+def sarif_frontends(launcher, launched, standard, workspace, bootstrap):
+    project = workspace / "SARIF café #"
+    (project / "src").mkdir(parents=True)
+    main = project / "src" / "main.wzi"
+    first = 'fn main() { print("proof") }'
+    last = 'fn sample() -> (String, Int) { ("🌿", ???) }'
+    source = f"{first}\r\n\r\n{last}\r\n".encode()
+    main.write_bytes(source)
+    requests = [
+        request("sarif", identity="absent"),
+        request("open", {"file": str(main)}, "open"),
+        request("sarif", identity="report"),
+    ]
+    replies = {
+        row["id"]: row
+        for row in map(
+            json.loads,
+            launched("serve", stdin=b"".join(encoded(item) + b"\n" for item in requests)).splitlines()[1:],
+        )
+    }
+    assert not replies["absent"]["ok"]
+    report = replies["report"]["result"]
+    assert report == json.loads(launched("query", "sarif", "--file", main))
+    run = report["runs"][0]
+    assert "invocations" not in run
+    assert [rule["id"] for rule in run["tool"]["driver"]["rules"]] == ["missing-effect", "hole"]
+    effect, hole = run["results"]
+    location = hole["locations"][0]["physicalLocation"]
+    assert location["artifactLocation"]["uri"] == main.as_uri()
+    assert location["region"] == {
+        "startLine": 3, "endLine": 3,
+        "startColumn": last.index("???") + 1, "endColumn": last.index("???") + 4,
+    }
+    replacement = effect["fixes"][0]["artifactChanges"][0]["replacements"][0]
+    assert replacement["insertedContent"]["text"] == " uses io"
+    assert replacement["deletedRegion"] == {
+        "startLine": 1, "endLine": 1, "startColumn": 10, "endColumn": 10,
+    }
+    assert hole["level"] == "warning" and hole["fixes"] == []
+
+    checked = subprocess.run(
+        [*launcher, "project-check", project, standard, "0.3.0", "2026", "--format=sarif"],
+        cwd=COMPILER, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
+    )
+    assert (checked.returncode, checked.stderr, json.loads(checked.stdout)) == (1, b"", report)
+    if bootstrap is not None:
+        seed = subprocess.run(
+            [bootstrap, "check", main, "--format", "sarif"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30,
+        )
+        assert (seed.returncode, seed.stdout, seed.stderr) == (1, checked.stdout, b"")
+
+    unreadable = subprocess.run(
+        [*launcher, "check", standard, "--format", "sarif"], cwd=COMPILER, input=b"\xff",
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
+    )
+    assert unreadable.returncode == 1 and not unreadable.stderr
+    failure = json.loads(unreadable.stdout)["runs"][0]
+    assert failure["results"] == []
+    invocation = failure["invocations"][0]
+    assert invocation["executionSuccessful"] is False
+    assert invocation["toolExecutionNotifications"][0]["descriptor"]["id"] == "cannot-read"
+
+    empty = workspace / "empty SARIF project"
+    empty.mkdir()
+    no_sources = subprocess.run(
+        [*launcher, "project-check", empty, standard, "0.3.0", "2026", "--format", "sarif"],
+        cwd=COMPILER, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
+    )
+    assert no_sources.returncode == 1 and not no_sources.stderr
+    invocation = json.loads(no_sources.stdout)["runs"][0]["invocations"][0]
+    assert invocation["executionSuccessful"] is False
+    assert invocation["toolExecutionNotifications"][0]["descriptor"]["id"] == "no-sources"
 
 
 def run(directory, bootstrap, compiler):
@@ -408,6 +527,7 @@ fn main() {
     )
 
     public_interface(launched, bootstrap, work)
+    sarif_frontends(launcher, launched, standard, work, bootstrap)
 
     html = launched("doc", terms).decode()
     assert "The &lt;strong&gt;answer&lt;/strong&gt;." in html
@@ -530,6 +650,8 @@ fn main() {
             assert re.fullmatch(r"ws_[0-9a-f]{32}", handle)
             arguments = {"workspace": handle, **position}
             assert call("typeAt", arguments)["structuredContent"] == shared_answer
+            empty_report = call("sarif", {"workspace": handle})["structuredContent"]
+            assert empty_report["runs"][0]["results"] == []
             report = call("capabilities", {"workspace": handle, "file": "src/main.wzi"})["structuredContent"]
             assert report["program"]["inferred"] == [] and report["unsound"] is None
             assert call("closeWorkspace", {"workspace": handle})["structuredContent"] == {"closed": True}

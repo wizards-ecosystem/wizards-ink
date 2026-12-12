@@ -19,10 +19,14 @@ pub enum Question {
     Format
     DefHash
     PublicInterface
+    InterfaceDiff
+    DiffCertificate
+    VersionCheck
     Effects
     Capabilities
     Explain
     Explained
+    Sarif
 }
 
 pub enum Kind {
@@ -76,6 +80,22 @@ pub fn needs_program(question: Question) -> Bool {
         Question.Open | Question.Explain | Question.Explained => false
         _ => true
     }
+}
+
+fn interface_sides() -> List<Param> {
+    [
+        text("base", "path of a file in the earlier program"),
+        text("file", "path of a file in the later program"),
+    ]
+}
+
+fn versions() -> List<Param> {
+    [
+        text("base", "path of a file in the previous release"),
+        text("file", "path of a file in the proposed release"),
+        text("previous", "the previous release's MAJOR.MINOR.PATCH version"),
+        text("proposed", "the proposed MAJOR.MINOR.PATCH version"),
+    ]
 }
 
 pub fn catalogue() -> List<Entry> {
@@ -208,6 +228,24 @@ pub fn catalogue() -> List<Entry> {
             params: [text("file", "path of a file in the program")],
         ),
         Entry(
+            question: Question.InterfaceDiff,
+            name: "interfaceDiff",
+            summary: "How the public interface of one open program differs from another's, with a verdict and the direction of each changed public clause.",
+            params: interface_sides(),
+        ),
+        Entry(
+            question: Question.DiffCertificate,
+            name: "diffCertificate",
+            summary: "The effects changed functions can perform and how many public signatures changed between two open programs.",
+            params: interface_sides(),
+        ),
+        Entry(
+            question: Question.VersionCheck,
+            name: "versionCheck",
+            summary: "The interface diff when the proposed version bump is sufficient, or a mislabelled-version refusal with the required bump and diff certificate.",
+            params: versions(),
+        ),
+        Entry(
             question: Question.DefHash,
             name: "defHash",
             summary: "The content hash of every declaration in the program containing a file: the sha256 of its canonical formatted text, tagged with the scheme that formats it.",
@@ -223,6 +261,12 @@ pub fn catalogue() -> List<Entry> {
             question: Question.Explained,
             name: "explained",
             summary: "Every diagnostic code that has a long-form explanation.",
+            params: [],
+        ),
+        Entry(
+            question: Question.Sarif,
+            name: "sarif",
+            summary: "The diagnostics as SARIF 2.1.0, for code scanning and CI interop.",
             params: [],
         ),
         Entry(

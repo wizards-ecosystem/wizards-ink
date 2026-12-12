@@ -1,0 +1,197 @@
+import std.json
+import def_hash.Declaration
+import effect_rows
+import interface_model
+import query_inputs.Snapshot
+import query_interface.Surface
+import tool_json
+import typed
+import typed.Body
+import world.World
+
+struct Callable {
+    sha256: String
+    resolved: List<(String, String, String, String)>
+    ground: List<(String, String)>
+    inferred: List<String>
+    unknown: Bool
+    forwards: Bool
+}
+
+pub struct Certificate {
+    bounded: Bool
+    effects: List<String>
+    signatures_changed: Int
+    sentence: String
+}
+
+pub fn collect(
+    base: Snapshot,
+    before: Surface,
+    patch: Snapshot,
+    after: Surface,
+    signatures_changed: Int,
+) -> Result<Certificate, String> {
+    let old = try callables(base, before)
+    let new = try callables(patch, after)
+    var unknown = false
+    var forwards = false
+    var ground = Set<String>()
+    for (key, now) in new {
+        if let Some(was) = old[key] {
+            if was.sha256 == now.sha256 && was.resolved == now.resolved
+                && was.unknown == now.unknown
+                && was.forwards == now.forwards
+                && was.ground == now.ground {
+                continue
+            }
+        }
+        unknown = unknown || now.unknown
+        forwards = forwards || now.forwards
+        for authority in now.inferred {
+            ground.add(authority)
+        }
+    }
+    let effects = ground.to_list().sorted()
+    let signatures = match signatures_changed {
+        0 => "no public signature changed"
+        1 => "one public signature changed"
+        _ => "{signatures_changed} public signatures changed"
+    }
+    let sentence = if unknown {
+        "this diff has no effect bound: a changed function has a hole or an unresolved call, and {signatures}"
+    } else if forwards {
+        "this diff has no effect bound: a changed function forwards the authority of a function it is passed, and {signatures}"
+    } else {
+        "this diff cannot perform effects outside {{{effects.join(", ")}}}, and {signatures}"
+    }
+    Ok(Certificate(bounded: !unknown && !forwards, effects, signatures_changed, sentence))
+}
+
+pub fn structured(certificate: Certificate) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("bounded", json.Value.Bool(certificate.bounded)),
+            tool_json.member("effects", tool_json.strings(certificate.effects)),
+            tool_json.member(
+                "signatures_changed",
+                tool_json.number(certificate.signatures_changed),
+            ),
+            tool_json.member("sentence", json.Value.Text(certificate.sentence)),
+        ],
+    )
+}
+
+fn callables(
+    snapshot: Snapshot,
+    surface: Surface,
+) -> Result<Map<(String, String, String), Callable>, String> {
+    let checked = snapshot.analysis.program
+    let found = checked.world
+    var targets = Map<Int, List<(String, String, String, String)>>()
+    for index in 0..snapshot.count {
+        for body in checked.modules[index].bodies {
+            if let typed.Owner.OfFunction(id) = body.owner {
+                targets[id] = resolutions(found, body)
+            }
+        }
+    }
+    var rows = Map<(String, String, String), Callable>()
+    for hash in surface.hashes {
+        if hash.kind != "fn" {
+            continue
+        }
+        if let Declaration.Item(index, row) = hash.declaration {
+            let id =
+                surface.functions[(found.hosts + index, row)]
+                    ?? return Err(
+                        "checked callable facts are missing for `{hash.module}.{hash.name}`",
+                    )
+            let receiver = interface_model.dispatch(found, found.fns[id].signature)
+            let summary = snapshot.analysis.effects.functions[id]
+            let canonical = effect_rows.canonical(found, surface.forest, summary.ground)
+            rows[(hash.module, hash.name, receiver)] = Callable(
+                sha256: hash.sha256,
+                resolved: targets[id] ?? [],
+                ground: interface_model.authority(found, surface.forest, summary.ground),
+                inferred: canonical.map(fn(authority) { found.effects[authority].path }),
+                unknown: summary.incomplete || summary.pending.is_some(),
+                forwards: summary.forwarded.len() > 0,
+            )
+        }
+    }
+    Ok(rows)
+}
+
+fn resolutions(found: World, body: Body) -> List<(String, String, String, String)> {
+    var targets = Set<(String, String, String, String)>()
+    for call in body.calls {
+        let call = call ?? continue
+        if let Some(target) = call_target(found, call.callee) {
+            targets.add(target)
+        }
+    }
+    for name in body.names {
+        let name = name ?? continue
+        if let Some(target) = name_target(found, name) {
+            targets.add(target)
+        }
+    }
+    targets.to_list().sorted()
+}
+
+fn module_name(found: World, module: Int) -> String {
+    found.modules.get(module).map(fn(home) { home.name }) ?? "std"
+}
+
+fn call_target(found: World, target: typed.Callee) -> (String, String, String, String)? {
+    match target {
+        typed.Callee.CallsFunction(id) => {
+            let def = found.fns[id]
+            let receiver = interface_model.dispatch(found, def.signature)
+            Some((module_name(found, def.module), "fn", def.name, receiver))
+        }
+        typed.Callee.Constructs(id) | typed.Callee.Updates(id) => {
+            let def = found.defs[id]
+            Some((module_name(found, def.module), "type", def.name, ""))
+        }
+        typed.Callee.CallsVariant(id, variant) => {
+            let def = found.defs[id]
+            Some(
+                (
+                    module_name(found, def.module),
+                    "variant",
+                    def.name,
+                    def.variants[variant].name,
+                ),
+            )
+        }
+        typed.Callee.CallsRequirement(id, requirement, _) => {
+            let def = found.interfaces[id]
+            let member = def.requirements[requirement].name
+            Some((module_name(found, def.module), "requirement", def.name, member))
+        }
+        typed.Callee.CallsBuiltin(_) | typed.Callee.CallsValue(_) => None
+    }
+}
+
+fn name_target(
+    found: World,
+    target: typed.Resolution,
+) -> (String, String, String, String)? {
+    match target {
+        typed.Resolution.FunctionRef(id) =>
+            call_target(found, typed.Callee.CallsFunction(id))
+        typed.Resolution.ConstructorRef(id) =>
+            call_target(found, typed.Callee.Constructs(id))
+        typed.Resolution.VariantRef(id, variant) =>
+            call_target(found, typed.Callee.CallsVariant(id, variant))
+        typed.Resolution.ConstantRef(id) => {
+            let def = found.consts[id]
+            Some((module_name(found, def.module), "let", def.name, ""))
+        }
+        typed.Resolution.LocalSlot(_) |
+            typed.Resolution.CaptureIndex(_) |
+            typed.Resolution.BuiltinRef(_) => None
+    }
+}

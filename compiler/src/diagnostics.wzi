@@ -11,6 +11,26 @@ pub struct Source {
     starts: List<Int>
 }
 
+pub struct Located {
+    source: Source
+    issue: Diagnostic
+}
+
+pub fn located(
+    sources: List<Source>,
+    found: List<List<Diagnostic>>,
+    count: Int,
+) -> List<Located> {
+    var rows = List<Located>()
+    for index in 0..count {
+        let source = sources[index]
+        for issue in ordered(found[index]) {
+            rows.push(Located(source, issue))
+        }
+    }
+    rows
+}
+
 pub fn source(name: String, bytes: Bytes) -> Source {
     var starts = [0]
     for at in 0..bytes.len() {
@@ -94,10 +114,20 @@ pub fn structured(source: Source, diagnostic: Diagnostic) -> json.Value {
 }
 
 fn position(source: Source, offset: Int) -> json.Value {
+    let (line, column) = scalar_position(source, offset)
+    object([member("line", number(line)), member("column", number(column))])
+}
+
+pub fn scalar_position(source: Source, offset: Int) -> (Int, Int) {
     let at = boundary(source.bytes, offset)
     let line = line_of(source.starts, at)
-    let column = text(source.bytes[source.starts[line]..at]).len()
-    object([member("line", number(line)), member("column", number(column))])
+    var column = 0
+    for index in source.starts[line]..at {
+        if Int(source.bytes[index]) & 0xc0 != 0x80 {
+            column += 1
+        }
+    }
+    (line, column)
 }
 
 fn span(start: Int, end: Int) -> json.Value {

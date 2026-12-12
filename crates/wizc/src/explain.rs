@@ -29,9 +29,9 @@ fn explanations() -> &'static [Explanation] {
                     code.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                         && code.split('-').all(|part| {
                             !part.is_empty()
-                                && part.bytes().all(|byte| {
-                                    byte.is_ascii_lowercase() || byte.is_ascii_digit()
-                                })
+                                && part
+                                    .bytes()
+                                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
                         }),
                     "invalid explanation code: {code:?}"
                 );

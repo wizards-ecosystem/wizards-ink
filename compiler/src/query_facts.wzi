@@ -28,13 +28,9 @@ struct Fact {
 }
 
 pub fn issues(snapshot: Snapshot) -> List<json.Value> {
-    var found = List<json.Value>()
-    for index in 0..snapshot.count {
-        for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
-            found.push(diagnostics.structured(snapshot.units[index], issue))
-        }
-    }
-    found
+    diagnostics
+        .located(snapshot.units, snapshot.analysis.issues, snapshot.count)
+        .map(fn(row) { diagnostics.structured(row.source, row.issue) })
 }
 
 fn fact(snapshot: Snapshot, cursor: Cursor) -> Fact? {

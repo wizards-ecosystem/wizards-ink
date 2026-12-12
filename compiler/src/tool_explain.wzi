@@ -1,5 +1,4 @@
 import std.io
-import std.json
 import query_explanations
 import tool_json
 
@@ -62,7 +61,7 @@ pub fn show(caps: Caps, standard: String, request: Request) -> Result<Bool, Stri
         Request.Codes(machine) => {
             let codes = query_explanations.codes(found)
             let text = if machine {
-                pretty(tool_json.strings(codes))
+                tool_json.pretty(tool_json.strings(codes))
             } else {
                 codes.join("\n")
             }
@@ -71,7 +70,9 @@ pub fn show(caps: Caps, standard: String, request: Request) -> Result<Bool, Stri
         Request.Code(code, machine) => {
             let text = found[code]
             if machine {
-                let response = pretty(query_explanations.explanation(code, text))
+                let response = tool_json.pretty(
+                    query_explanations.explanation(code, text),
+                )
                 io.write("{response}\n")
             } else if let Some(prose) = text {
                 io.write("{code}\n\n{prose}\n")
@@ -86,23 +87,4 @@ pub fn show(caps: Caps, standard: String, request: Request) -> Result<Bool, Stri
     }
     io.flush()
     Ok(true)
-}
-
-fn pretty(value: json.Value) -> String {
-    match value {
-        json.Value.Array(items) => {
-            let lines = items.map(fn(item) { "  {json.write(item)}" })
-            if lines.len() == 0 { "[]" } else { "[\n{lines.join(",\n")}\n]" }
-        }
-        json.Value.Object(fields) => {
-            let lines = fields.map(
-                fn(field) {
-                    let key = json.write(json.Value.Text(field.key))
-                    "  {key}: {json.write(field.value)}"
-                },
-            )
-            "{{\n{lines.join(",\n")}\n}}"
-        }
-        _ => json.write(value)
-    }
 }

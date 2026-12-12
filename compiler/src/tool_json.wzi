@@ -72,3 +72,41 @@ pub fn texts(values: List<json.Value>) -> List<String>? {
     }
     Some(found)
 }
+
+/// The CLI data emitter's two-space indentation, with compact empty collections.
+pub fn pretty(value: json.Value) -> String {
+    var chunks = List<String>()
+    emit(value, "", &chunks)
+    chunks.join("")
+}
+
+fn emit(value: json.Value, indent: String, chunks: inout List<String>) {
+    let inner = "{indent}  "
+    match value {
+        json.Value.Array(items) if items.len() > 0 => {
+            chunks.push("[\n")
+            for index in 0..items.len() {
+                if index > 0 {
+                    chunks.push(",\n")
+                }
+                chunks.push(inner)
+                emit(items[index], inner, &chunks)
+            }
+            chunks.push("\n{indent}]")
+        }
+        json.Value.Object(fields) if fields.len() > 0 => {
+            chunks.push("{{\n")
+            for index in 0..fields.len() {
+                if index > 0 {
+                    chunks.push(",\n")
+                }
+                let field = fields[index]
+                let key = json.write(json.Value.Text(field.key))
+                chunks.push("{inner}{key}: ")
+                emit(field.value, inner, &chunks)
+            }
+            chunks.push("\n{indent}}}")
+        }
+        _ => chunks.push(json.write(value))
+    }
+}

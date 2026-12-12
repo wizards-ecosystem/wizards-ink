@@ -1,0 +1,341 @@
+import std.io
+import std.json
+import diagnostics
+import diagnostics.Located
+import diagnostics.Source
+import manifest
+import query_explanations
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import query_inputs.Target
+import report.FixIt
+import tool_json
+import utf8
+
+pub fn checked_rows(snapshot: Snapshot) -> Result<List<Located>, String> {
+    if let Some(what) = snapshot.analysis.pending {
+        return Err("not-yet {what}")
+    }
+    Ok(
+        diagnostics.located(
+            snapshot.units,
+            snapshot.analysis.issues,
+            snapshot.units.len(),
+        ),
+    )
+}
+
+pub fn check(
+    caps: Caps,
+    input: Input,
+    target: Target,
+    buffers: Map<String, String>,
+    deny: Bool,
+) -> Bool
+    uses env, fs.read, io
+{
+    let release = manifest.shown(input.toolchain.release)
+    let snapshot = match query_inputs.open_checked(caps, input, target, buffers) {
+        Ok(found) => found
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            write(failure(code, message, release))
+            return false
+        }
+    }
+    let rows = match checked_rows(snapshot) {
+        Ok(rows) => rows
+        Err(why) => {
+            write(failure("not-yet", why, release))
+            return false
+        }
+    }
+    var explanations = Map<String, String>()
+    if rows.len() > 0 {
+        match query_explanations.load(caps, input.standard) {
+            Ok(found) => {
+                explanations = found
+            }
+            Err(why) => {
+                write(failure("cannot-read", why, release))
+                return false
+            }
+        }
+    }
+    match report(rows, explanations, release) {
+        Ok(found) => {
+            write(found)
+            !rows.any(fn(row) { !row.issue.warning || deny })
+        }
+        Err(why) => {
+            write(failure("compiler-invalidated", why, release))
+            false
+        }
+    }
+}
+
+pub fn write(found: json.Value) uses io {
+    io.write("{tool_json.pretty(found)}\n")
+    io.flush()
+}
+
+pub fn report(
+    found: List<Located>,
+    explanations: Map<String, String>,
+    release: String,
+) -> Result<json.Value, String> {
+    var rules = List<json.Value>()
+    var results = List<json.Value>()
+    var seen = Set<String>()
+    var uris = Map<String, String>()
+    for row in found {
+        let code = row.issue.code
+        if !seen.contains(code) {
+            seen.add(code)
+            rules.push(rule(code, explanations[code]))
+        }
+        let file = row.source.name
+        let uri = if let Some(known) = uris[file] {
+            known
+        } else {
+            let encoded = file_uri(file)
+            uris[file] = encoded
+            encoded
+        }
+        results.push(try result(row, uri))
+    }
+    Ok(
+        log(
+            [
+                tool_json.member("results", json.Value.Array(results)),
+                tool_json.member("tool", driver(release, rules)),
+            ],
+        ),
+    )
+}
+
+pub fn failure(code: String, message: String, release: String) -> json.Value {
+    let notification = tool_json.object(
+        [
+            tool_json.member(
+                "descriptor",
+                tool_json.object([tool_json.member("id", json.Value.Text(code))]),
+            ),
+            tool_json.member("level", json.Value.Text("error")),
+            tool_json.member("message", text(message)),
+        ],
+    )
+    let invocation = tool_json.object(
+        [
+            tool_json.member("executionSuccessful", json.Value.Bool(false)),
+            tool_json.member(
+                "toolExecutionNotifications",
+                json.Value.Array([notification]),
+            ),
+        ],
+    )
+    log(
+        [
+            tool_json.member("invocations", json.Value.Array([invocation])),
+            tool_json.member("results", json.Value.Array([])),
+            tool_json.member("tool", driver(release, [])),
+        ],
+    )
+}
+
+fn log(run: List<json.Member>) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member(
+                "$schema",
+                json.Value.Text("https://json.schemastore.org/sarif-2.1.0.json"),
+            ),
+            tool_json.member("runs", json.Value.Array([tool_json.object(run)])),
+            tool_json.member("version", json.Value.Text("2.1.0")),
+        ],
+    )
+}
+
+fn driver(release: String, rules: List<json.Value>) -> json.Value {
+    let identity = tool_json.object(
+        [
+            tool_json.member(
+                "informationUri",
+                json.Value.Text("https://github.com/wizards-ecosystem/wizards-ink"),
+            ),
+            tool_json.member("name", json.Value.Text("wzi")),
+            tool_json.member("rules", json.Value.Array(rules)),
+            tool_json.member("version", json.Value.Text(release)),
+        ],
+    )
+    tool_json.object([tool_json.member("driver", identity)])
+}
+
+fn rule(code: String, explanation: String?) -> json.Value {
+    var fields = List<json.Member>()
+    var summary = code
+    if let Some(prose) = explanation {
+        summary = prose.split("\n").get(0) ?? code
+        fields.push(tool_json.member("fullDescription", text(prose)))
+    }
+    fields.push(tool_json.member("id", json.Value.Text(code)))
+    fields.push(tool_json.member("name", json.Value.Text(code)))
+    fields.push(tool_json.member("shortDescription", text(summary)))
+    tool_json.object(fields)
+}
+
+fn result(row: Located, uri: String) -> Result<json.Value, String> {
+    let issue = row.issue
+    let position = try region(row.source, issue.start, issue.end)
+    let location = tool_json.object(
+        [
+            tool_json.member(
+                "physicalLocation",
+                tool_json.object(
+                    [
+                        tool_json.member("artifactLocation", artifact(uri)),
+                        tool_json.member("region", position),
+                    ],
+                ),
+            ),
+        ],
+    )
+    var fixes = List<json.Value>()
+    for fix in issue.fixits {
+        if fix.edits.len() > 0 {
+            fixes.push(try replacement_fix(row.source, uri, fix))
+        }
+    }
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member("fixes", json.Value.Array(fixes)),
+                tool_json.member(
+                    "level",
+                    json.Value.Text(if issue.warning { "warning" } else { "error" }),
+                ),
+                tool_json.member("locations", json.Value.Array([location])),
+                tool_json.member("message", text(issue.message)),
+                tool_json.member("ruleId", json.Value.Text(issue.code)),
+            ],
+        ),
+    )
+}
+
+fn replacement_fix(
+    source: Source,
+    uri: String,
+    fix: FixIt,
+) -> Result<json.Value, String> {
+    var replacements = List<json.Value>()
+    for edit in fix.edits {
+        replacements.push(
+            tool_json.object(
+                [
+                    tool_json.member(
+                        "deletedRegion",
+                        try region(source, edit.start, edit.end),
+                    ),
+                    tool_json.member("insertedContent", text(edit.replacement)),
+                ],
+            ),
+        )
+    }
+    let change = tool_json.object(
+        [
+            tool_json.member("artifactLocation", artifact(uri)),
+            tool_json.member("replacements", json.Value.Array(replacements)),
+        ],
+    )
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member("artifactChanges", json.Value.Array([change])),
+                tool_json.member("description", text(fix.message)),
+            ],
+        ),
+    )
+}
+
+fn artifact(uri: String) -> json.Value {
+    tool_json.object([tool_json.member("uri", json.Value.Text(uri))])
+}
+
+fn text(message: String) -> json.Value {
+    tool_json.object([tool_json.member("text", json.Value.Text(message))])
+}
+
+fn region(source: Source, start: Int, end: Int) -> Result<json.Value, String> {
+    if start < 0 || end < start || end > source.bytes.len()
+        || (utf8.byte_at(source.bytes, start) & 0xc0) == 0x80
+        || (utf8.byte_at(source.bytes, end) & 0xc0) == 0x80 {
+        return Err("compiler operation invalidated")
+    }
+    let (start_line, start_column) = diagnostics.scalar_position(source, start)
+    let (end_line, end_column) = diagnostics.scalar_position(source, end)
+    Ok(
+        tool_json.object(
+            [
+                tool_json.member("endColumn", tool_json.number(end_column + 1)),
+                tool_json.member("endLine", tool_json.number(end_line + 1)),
+                tool_json.member("startColumn", tool_json.number(start_column + 1)),
+                tool_json.member("startLine", tool_json.number(start_line + 1)),
+            ],
+        ),
+    )
+}
+
+fn file_uri(path: String) -> String {
+    if path.starts_with("file://") {
+        return path
+    }
+    let extended = "\\\\?\\"
+    let unc = "{extended}UNC\\"
+    let (source, prefix) = if path.starts_with(unc) {
+        (path.byte_slice(unc.byte_count()..path.byte_count()), "file:////")
+    } else {
+        let source = if path.starts_with(extended) {
+            path.byte_slice(extended.byte_count()..path.byte_count())
+        } else {
+            path
+        }
+        let bytes = source.encode_utf8()
+        let prefix = if separator(bytes.get(0) ?? 0) {
+            "file://"
+        } else if bytes.len() >= 3 && letter(bytes[0]) && bytes[1] == 0x3a
+            && separator(bytes[2]) {
+            "file:///"
+        } else {
+            ""
+        }
+        (source, prefix)
+    }
+    var encoded = prefix.encode_utf8()
+    var relative_head = prefix == ""
+    for byte in source.encode_utf8() {
+        if separator(byte) {
+            relative_head = false
+            encoded.push(0x2f)
+        } else if letter(byte) || 0x30 <= byte <= 0x39 || byte == 0x2d || byte == 0x2e
+            || byte == 0x5f
+            || byte == 0x7e
+            || (byte == 0x3a && !relative_head) {
+            encoded.push(byte)
+        } else {
+            encoded.extend("%{Int(byte):02X}".encode_utf8())
+        }
+    }
+    match encoded.decode_utf8() {
+        Ok(uri) => uri
+        Err(_) => panic("the SARIF artifact URI is ASCII")
+    }
+}
+
+fn separator(byte: Uint8) -> Bool {
+    byte == 0x2f || byte == 0x5c
+}
+
+fn letter(byte: Uint8) -> Bool {
+    0x41 <= byte <= 0x5a || 0x61 <= byte <= 0x7a
+}

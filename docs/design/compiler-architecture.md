@@ -1261,11 +1261,12 @@ the batch check under the original file name and revision. The Wizzy service ret
 a null profile until it accounts for compiler requests, so the verdict alone cannot
 establish parity with the budgeted stage 0 query.
 
-The executable
-still relies on the host for package installation,
-launch grants, verification, native code generation and linking.
+Interface comparison, version checks and diff certificates use the same resolved
+declarations. The SARIF adapter reads the same diagnostic spans, edits and rule
+explanations as the editor. The executable still relies on the host for package
+installation, launch grants, verification, native code generation and linking.
 
-Both check commands accept `--format json` and `--deny-warnings`. Read the exit
+Both check commands accept `--format json`, `--format sarif` and `--deny-warnings`. Read the exit
 status as well as stdout. The JSON array carries byte spans, zero-based source
 locations, related labels and suggested edits. A denied warning keeps its severity.
 A driver failure can leave the diagnostics incomplete and explains why on stderr.

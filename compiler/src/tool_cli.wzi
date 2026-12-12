@@ -112,7 +112,7 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
 
 fn query_help() uses io {
     io.write(
-        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--code CODE] [--brief]\n\n",
+        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--base PATH] [--previous VERSION --proposed VERSION] [--code CODE] [--brief]\n\n",
     )
     for entry in query_catalogue.catalogue() {
         if entry.question != Question.Open && entry.question != Question.Edit {
@@ -145,7 +145,13 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
             brief = true
             continue
         }
-        if !["--file", "--root", "--line", "--column", "--code"].contains(option) {
+        let comparison = ["base", "previous", "proposed"].any(
+            fn(key) {
+                option == "--{key}" && entry.params.any(fn(param) { param.name == key })
+            },
+        )
+        if !comparison
+            && !["--file", "--root", "--line", "--column", "--code"].contains(option) {
             return Err("unknown query option `{option}`")
         }
         if options.contains_key(option) {
@@ -213,7 +219,21 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         (_, Some(file)) => tool_json.member("file", json.Value.Text(file))
         _ => tool_json.member("root", json.Value.Text("."))
     }
+    for key in ["base", "previous", "proposed"] {
+        if let Some(value) = options["--{key}"] {
+            params.push(tool_json.member(key, json.Value.Text(value)))
+        }
+    }
     var service = query_service.new(input)
+    if let Some(base) = options["--base"] {
+        let earlier = tool_json.member("file", json.Value.Text(base))
+        let _ = try query_service.call(
+            caps,
+            &service,
+            "open",
+            tool_json.object([earlier]),
+        )
+    }
     let _ = try query_service.call(caps, &service, "open", tool_json.object([target]))
     let answer = try query_service.call(
         caps,

@@ -172,16 +172,20 @@ fn digest(module: String, name: String, bytes: Bytes) -> Result<String, String> 
         Err(_) =>
             return Err("the declaration `{module}.{name}` has an invalid source span")
     }
-    let canonical = match driver.canonical(text, format_check.read(text)) {
-        Ok((text, _)) => text
-        Err(_) => return Err("cannot format `{module}.{name}` for its definition hash")
-    }
-    let hash = crypto.sha256(canonical.encode_utf8())
+    let formatted = try canonical(module, name, text)
+    let hash = crypto.sha256(formatted.encode_utf8())
     var digits = List<String>()
     for byte in hash {
         digits.push("{Int(byte):02x}")
     }
     Ok(digits.join(""))
+}
+
+pub fn canonical(module: String, name: String, text: String) -> Result<String, String> {
+    match driver.canonical(text, format_check.read(text)) {
+        Ok((formatted, _)) => Ok(formatted)
+        Err(_) => Err("`{module}.{name}` has no canonical formatted form")
+    }
 }
 
 pub fn structured(row: DefinitionHash) -> json.Value {

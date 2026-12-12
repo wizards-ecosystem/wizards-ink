@@ -272,8 +272,12 @@ declaration it is derived from.
 Items are compared as a resolved model, never as the text they print: a type is a module-qualified
 name with its arguments, an effect a declaring module and a path, a generic parameter its position and bounds,
 a parameter its label, mode, type and default. Two types spelled alike in different modules differ, and the
-printed signature is only how a change is shown. An item is identified by module, kind and name, so a
-module renamed between two releases reads as every item removed and added. A conformance is a
+printed signature is only how a change is shown. The module, kind and name identify a declaration
+or a family of overloads. If either revision has multiple public overloads, the checked first
+parameter type pairs them across revisions. A single declaration in each revision can change
+that parameter and still compare as one signature. Each changed overload counts once in a
+certificate, even if several clauses moved. Renaming a module removes and adds every item.
+A conformance is a
 public item when both its type and its interface are `pub`, whether written or derived (`import std.json`
 derives `Json` for each `pub` type of the importing module), and is identified by its conforming type,
 interface and arguments, so removing the import is a removal.

@@ -22,6 +22,8 @@ import lower
 import lower_world
 import lower_world.Unlowered
 import manifest
+import query_inputs.Input
+import query_inputs.Target
 import report
 import syntax
 import resolve
@@ -29,6 +31,7 @@ import resolve.ModuleKey
 import resolve.Program
 import tree
 import tool_cli
+import tool_sarif
 import typed
 import wirm
 import world
@@ -76,13 +79,36 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
         ("fmt", 2) if args[1] == "--check" => format_source(read_source(), true)
         ("check", _) => {
             let options = check_options(args, 1)
-            check_source(caps, options.operands[0], read_source(), options)
+            if options.format == CheckFormat.Sarif {
+                check_sarif_source(caps, options.operands[0], options.deny)
+            } else {
+                check_source(caps, options.operands[0], read_source(), options)
+            }
         }
         ("project-check", _) => {
             let options = check_options(args, 4)
             var project_args = ["project-check"]
             project_args.extend(options.operands)
-            check_project(caps, project(project_args), options)
+            let wanted = project(project_args)
+            if options.format == CheckFormat.Sarif {
+                let input = Input(
+                    standard: wanted.standard,
+                    root: None,
+                    toolchain: wanted.toolchain,
+                )
+                let clean = tool_sarif.check(
+                    caps,
+                    input,
+                    Target.Project(wanted.root),
+                    Map<String, String>(),
+                    options.deny,
+                )
+                if !clean {
+                    exit(1)
+                }
+            } else {
+                check_project(caps, wanted, options)
+            }
         }
         ("lex", 1) => {
             for line in dump.lexed(lexer.lex(read_source())) {
@@ -152,7 +178,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources> [--format human|json] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources> [--format human|json|sarif] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json|sarif] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nThe project root is relative to the working directory; levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {
@@ -213,9 +239,15 @@ fn format_source(text: String, check: Bool) uses io, proc {
     }
 }
 
+enum CheckFormat {
+    Human
+    Json
+    Sarif
+}
+
 struct CheckOptions {
     operands: List<String>
-    json: Bool
+    format: CheckFormat
     deny: Bool
 }
 
@@ -235,23 +267,73 @@ fn check_options(args: List<String>, count: Int) -> CheckOptions uses io, proc {
             format = Some("json")
         } else if arg == "--format=human" && format.is_none() {
             format = Some("human")
+        } else if arg == "--format=sarif" && format.is_none() {
+            format = Some("sarif")
         } else if arg.starts_with("-") {
             io.eprint(
                 "error: invalid check option `{diagnostics.visible(arg)}`\n\n{usage}\n",
             )
             exit(2)
-            return CheckOptions(operands: [], json: false, deny: false)
+            return CheckOptions(operands: [], format: CheckFormat.Human, deny: false)
         } else {
             operands.push(arg)
         }
         at += 1
     }
-    if operands.len() != count
-        || (format.is_some() && format != Some("human") && format != Some("json")) {
+    let output = match format {
+        Some("json") => CheckFormat.Json
+        Some("sarif") => CheckFormat.Sarif
+        None | Some("human") => CheckFormat.Human
+        Some(_) => {
+            io.eprint("error: invalid check arguments\n\n{usage}\n")
+            exit(2)
+        }
+    }
+    if operands.len() != count {
         io.eprint("error: invalid check arguments\n\n{usage}\n")
         exit(2)
     }
-    CheckOptions(operands, json: format == Some("json"), deny)
+    CheckOptions(operands, format: output, deny)
+}
+
+fn check_sarif_source(caps: Caps, standard: String, deny: Bool)
+    uses env, fs.read, io, proc
+{
+    let release = env.var("WZI_RELEASE") ?? "0.3.0"
+    let levels = env.var("WZI_LEVELS") ?? "2026"
+    let toolchain = match manifest.toolchain(release, levels) {
+        Some(found) => found
+        None => {
+            tool_sarif.write(
+                tool_sarif.failure(
+                    "invalid-toolchain",
+                    "invalid toolchain release or levels",
+                    release,
+                ),
+            )
+            exit(1)
+        }
+    }
+    let file = "<stdin>"
+    let text = match read_all().decode_utf8() {
+        Ok(text) => text
+        Err(error) => {
+            let message =
+                "cannot read {file}: the file is not UTF-8 (invalid byte {error.at})"
+            tool_sarif.write(
+                tool_sarif.failure(
+                    "cannot-read",
+                    message,
+                    manifest.shown(toolchain.release),
+                ),
+            )
+            exit(1)
+        }
+    }
+    let input = Input(standard, root: None, toolchain)
+    if !tool_sarif.check(caps, input, Target.Virtual(file), [file: text], deny) {
+        exit(1)
+    }
 }
 
 fn check_source(caps: Caps, standard: String, text: String, options: CheckOptions)
@@ -259,7 +341,7 @@ fn check_source(caps: Caps, standard: String, text: String, options: CheckOption
 {
     match source_issues(caps, standard, text) {
         Ok(Ok(found)) => {
-            if options.json {
+            if options.format == CheckFormat.Json {
                 let source = diagnostics.source("<stdin>", text.encode_utf8())
                 var entries = List<json.Value>()
                 for issue in diagnostics.ordered(found) {
@@ -318,7 +400,7 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
         let module = opened.modules[index]
         let source = diagnostics.source(module.path, module.outlined.text.encode_utf8())
         for issue in diagnostics.ordered(analysis.issues[index]) {
-            if options.json {
+            if options.format == CheckFormat.Json {
                 entries.push(diagnostics.structured(source, issue))
             } else {
                 io.write("{diagnostics.render(source, issue)}\n\n")
@@ -328,7 +410,7 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
             }
         }
     }
-    if options.json {
+    if options.format == CheckFormat.Json {
         io.write("{json.write(json.Value.Array(entries))}\n")
     }
     io.flush()
@@ -345,7 +427,7 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
         fail("not-yet {what}")
         return
     }
-    if clean && !options.json {
+    if clean && options.format == CheckFormat.Human {
         io.write("{wanted.root}: ok\n")
     }
     io.flush()

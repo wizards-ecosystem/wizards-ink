@@ -137,7 +137,7 @@ pub fn module_values(snapshot: Snapshot, module: Int, public: Bool) -> List<Symb
     symbols
 }
 
-fn constant_type(snapshot: Snapshot, id: Int) -> TypeId? {
+pub fn constant_type(snapshot: Snapshot, id: Int) -> TypeId? {
     let found = snapshot.analysis.program.world
     let definition = found.consts[id]
     if definition.annotation.is_some() {

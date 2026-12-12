@@ -1,0 +1,439 @@
+import std.json
+import interface_certificate
+import interface_model
+import manifest
+import manifest.Version
+import query_inputs.Snapshot
+import query_interface
+import query_interface.Item
+import tool_json
+
+enum Verdict {
+    Compatible
+    Additive
+    EffectBreaking
+    Breaking
+}
+
+enum Clause {
+    ItemChanged
+    Signature
+    Bounds
+    Default
+    Uses
+    Fip
+}
+
+enum Direction {
+    Added
+    Removed
+    Changed
+    Widened
+    Narrowed
+    Gained
+    Lost
+}
+
+enum Bump {
+    Patch
+    Minor
+    Major
+}
+
+struct Change {
+    module: String
+    kind: String
+    name: String
+    identity: (String, String)
+    clause: Clause
+    direction: Direction
+    before: String?
+    after: String?
+    verdict: Verdict?
+}
+
+struct Diff {
+    verdict: Verdict
+    changes: List<Change>
+}
+
+pub fn compare(base: Snapshot, patch: Snapshot) -> Result<json.Value, String> {
+    let before = try query_interface.read(base, "base")
+    let after = try query_interface.read(patch, "patch")
+    Ok(structured(diff(before.items, after.items)))
+}
+
+pub fn certificate(base: Snapshot, patch: Snapshot) -> Result<json.Value, String> {
+    let before = try query_interface.read(base, "base")
+    let after = try query_interface.read(patch, "patch")
+    let changes = diff(before.items, after.items)
+    let found = try interface_certificate.collect(
+        base,
+        before,
+        patch,
+        after,
+        changed_count(changes),
+    )
+    Ok(interface_certificate.structured(found))
+}
+
+pub fn version(
+    base: Snapshot,
+    patch: Snapshot,
+    previous: String,
+    proposed: String,
+) -> Result<json.Value, String> {
+    let old = manifest.parse_version(previous) ?? return Err(unreadable(previous))
+    let new = manifest.parse_version(proposed) ?? return Err(unreadable(proposed))
+    if (new.major, new.minor, new.patch) <= (old.major, old.minor, old.patch) {
+        return Err("error[version-not-newer]: {proposed} does not follow {previous}")
+    }
+    let before = try query_interface.read(base, "base")
+    let after = try query_interface.read(patch, "patch")
+    let result = diff(before.items, after.items)
+    let needed = required_bump(result.verdict)
+    let satisfies = match needed {
+        Major => new.major > old.major
+        Minor => new.major > old.major || new.minor > old.minor
+        Patch => true
+    }
+    if satisfies {
+        return Ok(structured(result))
+    }
+    let bound = try interface_certificate.collect(
+        base,
+        before,
+        patch,
+        after,
+        changed_count(result),
+    )
+    Err(refusal(result, old, previous, proposed, bound.sentence))
+}
+
+fn unreadable(version: String) -> String {
+    "error[unreadable-version]: `{version}` is not a MAJOR.MINOR.PATCH version"
+}
+
+fn refusal(
+    result: Diff,
+    old: Version,
+    previous: String,
+    proposed: String,
+    sentence: String,
+) -> String {
+    let reason = match result.verdict {
+        EffectBreaking => "widens a public clause"
+        Breaking => "breaks a public signature"
+        Additive => "adds a public item"
+        Compatible => "changes a public item"
+    }
+    let needed = required_bump(result.verdict)
+    var lines = ["error[mislabelled-version]: {proposed} over {previous} {reason}"]
+    for change in result.changes {
+        let verdict = change.verdict ?? continue
+        if required_bump(verdict) != needed {
+            continue
+        }
+        let from = flat(change.before ?? "")
+        let into = flat(change.after ?? "")
+        lines.push(
+            "  pub {change.kind} {change.name}: {from} -> {into}     {verdict_name(verdict)}",
+        )
+    }
+    lines.push("  required: {next_version(old, needed)}")
+    lines.push("  certificate: {sentence}")
+    lines.join("\n")
+}
+
+fn next_version(old: Version, needed: Bump) -> String {
+    let max_part = 4294967295
+    let (kind, next) = match needed {
+        Major =>
+            (
+                "a new major version",
+                if old.major < max_part {
+                    Some(Version(major: old.major + 1, minor: 0, patch: 0))
+                } else {
+                    None
+                },
+            )
+        Minor =>
+            (
+                "a new minor version",
+                if old.minor < max_part {
+                    Some(Version(..old, minor: old.minor + 1, patch: 0))
+                } else {
+                    None
+                },
+            )
+        Patch =>
+            (
+                "a patch version or more",
+                if old.patch < max_part {
+                    Some(Version(..old, patch: old.patch + 1))
+                } else {
+                    None
+                },
+            )
+    }
+    match next {
+        Some(version) => "{kind} ({manifest.shown(version)})"
+        None => kind
+    }
+}
+
+fn flat(text: String) -> String {
+    text
+        .chars()
+        .map(
+            fn(letter) {
+                if letter.trim() == "" { " " } else { letter }
+            },
+        )
+        .join("")
+        .split(" ")
+        .filter(fn(word) { word != "" })
+        .join(" ")
+}
+
+fn required_bump(verdict: Verdict) -> Bump {
+    match verdict {
+        Compatible => Patch
+        Additive => Minor
+        EffectBreaking | Breaking => Major
+    }
+}
+
+fn rank(verdict: Verdict) -> Int {
+    match verdict {
+        Compatible => 0
+        Additive => 1
+        EffectBreaking => 2
+        Breaking => 3
+    }
+}
+
+fn verdict_name(verdict: Verdict) -> String {
+    match verdict {
+        Compatible => "compatible"
+        Additive => "additive"
+        EffectBreaking => "clause-breaking{{effect}}"
+        Breaking => "breaking"
+    }
+}
+
+fn index(items: List<Item>) -> Map<(String, String, String), List<Item>> {
+    var found = Map<(String, String, String), List<Item>>()
+    for item in items {
+        let key = query_interface.key(item)
+        var group = found[key] ?? []
+        group.push(item)
+        found[key] = group
+    }
+    found
+}
+
+fn counterpart(item: Item, existing: List<Item>, candidates: List<Item>) -> Item? {
+    if existing.len() == 1 && candidates.len() == 1 {
+        return candidates.get(0)
+    }
+    for candidate in candidates {
+        if candidate.receiver == item.receiver {
+            return Some(candidate)
+        }
+    }
+    None
+}
+
+fn diff(before: List<Item>, after: List<Item>) -> Diff {
+    let old = index(before)
+    let new = index(after)
+    var result = Diff(verdict: Compatible, changes: [])
+    for was in before {
+        let key = query_interface.key(was)
+        if let Some(now) = counterpart(was, old[key] ?? [], new[key] ?? []) {
+            moved(&result, was, now)
+        } else {
+            record(
+                &result,
+                was,
+                ItemChanged,
+                Removed,
+                Some(was.signature),
+                None,
+                Some(Breaking),
+            )
+        }
+    }
+    for now in after {
+        let key = query_interface.key(now)
+        if counterpart(now, new[key] ?? [], old[key] ?? []).is_none() {
+            record(
+                &result,
+                now,
+                ItemChanged,
+                Added,
+                None,
+                Some(now.signature),
+                Some(Additive),
+            )
+        }
+    }
+    result
+}
+
+fn moved(found: inout Diff, was: Item, now: Item) {
+    let before = Some(was.signature)
+    let after = Some(now.signature)
+    if was.body.key != now.body.key || was.bounds.len() != now.bounds.len() {
+        let (old_shape, new_shape) = if was.signature == now.signature {
+            (Some(was.body.text), Some(now.body.text))
+        } else {
+            (before, after)
+        }
+        record(&found, now, Signature, Changed, old_shape, new_shape, Some(Breaking))
+    } else if interface_model.tighter(now.bounds, was.bounds) {
+        record(&found, now, Bounds, Added, before, after, Some(Breaking))
+    } else if interface_model.tighter(was.bounds, now.bounds) {
+        record(&found, now, Bounds, Removed, before, after, Some(Compatible))
+    }
+    if let Some((direction, verdict)) = defaults_delta(was.defaults, now.defaults) {
+        record(&found, now, Default, direction, before, after, Some(verdict))
+    }
+    if let (Some(old), Some(new)) = (was.authority, now.authority) {
+        let known = old.to_set()
+        let proposed = new.to_set()
+        let widened = !new.all(fn(authority) { known.contains(authority) })
+        if widened || !old.all(fn(authority) { proposed.contains(authority) }) {
+            let direction = if widened { Widened } else { Narrowed }
+            let verdict = if widened { EffectBreaking } else { Compatible }
+            let from = Some(ceiling_text(was.ceiling ?? []))
+            let into = Some(ceiling_text(now.ceiling ?? []))
+            record(&found, now, Uses, direction, from, into, Some(verdict))
+        }
+    }
+    if let (Some(old), Some(new)) = (was.allocation_free, now.allocation_free) {
+        if old != new {
+            let direction = if new { Gained } else { Lost }
+            record(
+                &found,
+                now,
+                Fip,
+                direction,
+                Some(fip_text(old)),
+                Some(fip_text(new)),
+                None,
+            )
+        }
+    }
+}
+
+fn defaults_delta(before: List<String?>, after: List<String?>) -> (Direction, Verdict)? {
+    if before.len() != after.len() {
+        return None
+    }
+    var added = false
+    for at in 0..before.len() {
+        match (before[at], after[at]) {
+            (Some(_), None) => return Some((Removed, Breaking))
+            (Some(was), Some(now)) if was != now => return Some((Changed, Breaking))
+            (None, Some(_)) => {
+                added = true
+            }
+            _ => {}
+        }
+    }
+    if added { Some((Added, Compatible)) } else { None }
+}
+
+fn ceiling_text(names: List<String>) -> String {
+    if names.len() == 0 { "authority-free" } else { "uses {names.join(", ")}" }
+}
+
+fn fip_text(allocation_free: Bool) -> String {
+    if allocation_free { "fip" } else { "not fip" }
+}
+
+fn record(
+    diff: inout Diff,
+    item: Item,
+    clause: Clause,
+    direction: Direction,
+    before: String?,
+    after: String?,
+    verdict: Verdict?,
+) {
+    if let Some(verdict) = verdict {
+        if rank(verdict) > rank(diff.verdict) {
+            diff.verdict = verdict
+        }
+    }
+    diff
+        .changes
+        .push(
+            Change(
+                module: item.module,
+                kind: item.kind,
+                name: item.name,
+                identity: (item.identity, item.receiver),
+                clause,
+                direction,
+                before,
+                after,
+                verdict,
+            ),
+        )
+}
+
+fn changed_count(found: Diff) -> Int {
+    var names = Set<(String, String, (String, String))>()
+    for change in found.changes {
+        if change.verdict.is_some()
+            && !(change.clause == ItemChanged && change.direction == Added) {
+            names.add((change.module, change.kind, change.identity))
+        }
+    }
+    names.len()
+}
+
+fn structured(found: Diff) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("verdict", json.Value.Text(verdict_name(found.verdict))),
+            tool_json.member("changes", json.Value.Array(found.changes.map(change_json))),
+        ],
+    )
+}
+
+fn change_json(change: Change) -> json.Value {
+    let clause = match change.clause {
+        ItemChanged => "item"
+        Signature => "signature"
+        Bounds => "bounds"
+        Default => "default"
+        Uses => "uses"
+        Fip => "fip"
+    }
+    let direction = match change.direction {
+        Added => "added"
+        Removed => "removed"
+        Changed => "changed"
+        Widened => "widened"
+        Narrowed => "narrowed"
+        Gained => "gained"
+        Lost => "lost"
+    }
+    var fields = [
+        tool_json.member("module", json.Value.Text(change.module)),
+        tool_json.member("kind", json.Value.Text(change.kind)),
+        tool_json.member("name", json.Value.Text(change.name)),
+        tool_json.member("clause", json.Value.Text(clause)),
+        tool_json.member("direction", json.Value.Text(direction)),
+        tool_json.member("before", change.before.map(json.Value.Text) ?? json.Value.Null),
+        tool_json.member("after", change.after.map(json.Value.Text) ?? json.Value.Null),
+    ]
+    if let Some(verdict) = change.verdict {
+        fields.push(tool_json.member("verdict", json.Value.Text(verdict_name(verdict))))
+    }
+    tool_json.object(fields)
+}

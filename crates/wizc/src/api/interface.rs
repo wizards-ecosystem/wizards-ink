@@ -397,7 +397,7 @@ pub fn interface_diff_with_request(
     patch: &Session,
 ) -> Result<InterfaceDiff, InterfaceError> {
     let sides = Sides::read(request, base, patch)?;
-    let diff = diff(request, &sides.before, &sides.after);
+    let diff = diff(request, &sides.before, &sides.after).map(|(report, _)| report);
     sides.retire(request)?;
     diff
 }
@@ -409,8 +409,8 @@ pub fn diff_certificate_with_request(
 ) -> Result<DiffCertificate, InterfaceError> {
     let sides = Sides::read(request, base, patch)?;
     let certificate = (|| {
-        let diff = diff(request, &sides.before, &sides.after)?;
-        let certificate = certificate(request, &sides, &diff);
+        let (diff, signatures_changed) = diff(request, &sides.before, &sides.after)?;
+        let certificate = certificate(request, &sides, signatures_changed);
         diff.retire_with_request(request)?;
         certificate
     })();
@@ -451,7 +451,7 @@ fn judge(
     old: Version,
     new: Version,
 ) -> Result<InterfaceDiff, VersionRefusal> {
-    let diff = diff(request, &sides.before, &sides.after)?;
+    let (diff, signatures_changed) = diff(request, &sides.before, &sides.after)?;
     let required = diff.verdict.required_bump();
     let satisfied = match required {
         Bump::Major => new.major > old.major,
@@ -489,7 +489,7 @@ fn judge(
         Some(next) => format!("{kind} ({next})"),
         None => kind.to_string(),
     };
-    let certificate = certificate(request, sides, &diff)?;
+    let certificate = certificate(request, sides, signatures_changed)?;
     certificate.effects.retire_with_request(request)?;
     let verdict = diff.verdict;
     let (shown, dropped): (Vec<_>, Vec<_>) = diff.changes.into_iter().partition(|change| {
@@ -508,28 +508,78 @@ fn judge(
     })))
 }
 
-fn index<'declared>(
+struct Family<'a> {
+    first: &'a Declared,
+    others: Vec<&'a Declared>,
+}
+
+impl<'a> Family<'a> {
+    fn overload(
+        &self,
+        request: &CompilerRequest,
+        item: &Declared,
+    ) -> Result<Option<&'a Declared>, CompilerError> {
+        let receiver = item.receiver();
+        for candidate in std::iter::once(self.first).chain(self.others.iter().copied()) {
+            request.control().work(1)?;
+            if candidate.receiver() == receiver {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+}
+
+type Index<'a> = HashMap<declared::Key<'a>, Family<'a>>;
+
+fn index<'a>(
     request: &CompilerRequest,
-    declared: &'declared [Declared],
-) -> Result<HashMap<declared::Key<'declared>, &'declared Declared>, CompilerError> {
-    let meter = request.control();
-    let mut found = HashMap::with_capacity(declared.len());
+    declared: &'a [Declared],
+    include: impl Fn(&Declared) -> bool,
+) -> Result<Index<'a>, CompilerError> {
+    let mut found = Index::with_capacity(declared.len());
     for declaration in declared {
-        meter.work(1)?;
-        found.insert(declaration.key(), declaration);
+        request.control().work(1)?;
+        if include(declaration) {
+            found
+                .entry(declaration.key())
+                .and_modify(|family| family.others.push(declaration))
+                .or_insert_with(|| Family {
+                    first: declaration,
+                    others: Vec::new(),
+                });
+        }
     }
     request.poll()?;
     Ok(found)
+}
+
+/// A sole declaration can change its first parameter. Within an overload set that
+/// parameter identifies the declaration across both revisions.
+fn counterpart<'a>(
+    request: &CompilerRequest,
+    item: &Declared,
+    from: &Index<'_>,
+    to: &Index<'a>,
+) -> Result<Option<&'a Declared>, CompilerError> {
+    let Some(family) = to.get(&item.key()) else {
+        return Ok(None);
+    };
+    if family.others.is_empty() && from[&item.key()].others.is_empty() {
+        return Ok(Some(family.first));
+    }
+    family.overload(request, item)
 }
 
 fn diff(
     request: &CompilerRequest,
     before: &[Declared],
     after: &[Declared],
-) -> Result<InterfaceDiff, InterfaceError> {
+) -> Result<(InterfaceDiff, usize), InterfaceError> {
     let meter = request.control();
-    let old = index(request, before)?;
-    let new = index(request, after)?;
+    let old = index(request, before, |item| item.public)?;
+    let new = index(request, after, |item| item.public)?;
+    let mut signatures_changed = 0;
     let mut verdict = Verdict::Compatible;
     let mut changes = Vec::new();
     let mut capacity = 0;
@@ -542,7 +592,8 @@ fn diff(
     };
     for was in before.iter().filter(|was| was.public) {
         meter.work(1)?;
-        let Some(now) = new.get(&was.key()).filter(|now| now.public) else {
+        let Some(now) = counterpart(request, was, &old, &new)? else {
+            signatures_changed += 1;
             push(change(
                 request,
                 was,
@@ -554,11 +605,16 @@ fn diff(
             )?)?;
             continue;
         };
-        moved(request, was, now, &mut push)?;
+        let mut changed = false;
+        moved(request, was, now, &mut |change| {
+            changed |= change.verdict.is_some();
+            push(change)
+        })?;
+        signatures_changed += usize::from(changed);
     }
     for now in after.iter().filter(|now| now.public) {
         meter.work(1)?;
-        if !old.get(&now.key()).is_some_and(|was| was.public) {
+        if counterpart(request, now, &new, &old)?.is_none() {
             push(change(
                 request,
                 now,
@@ -570,7 +626,7 @@ fn diff(
             )?)?;
         }
     }
-    Ok(InterfaceDiff { verdict, changes })
+    Ok((InterfaceDiff { verdict, changes }, signatures_changed))
 }
 
 /// The clauses of one `pub` item that moved between two versions of it.
@@ -679,26 +735,17 @@ fn moved(
 fn certificate(
     request: &CompilerRequest,
     sides: &Sides,
-    diff: &InterfaceDiff,
+    signatures_changed: usize,
 ) -> Result<DiffCertificate, InterfaceError> {
     let meter = request.control();
-    let signatures_changed = diff
-        .changes
-        .iter()
-        .filter(|change| {
-            change.verdict.is_some()
-                && !(change.clause == Moved::Item && change.direction == Direction::Added)
-        })
-        .map(|change| (&change.module, change.kind, &change.name))
-        .collect::<HashSet<_>>()
-        .len();
-    let old = index(request, &sides.before)?;
+    let old = index(request, &sides.before, |item| item.kind == "fn")?;
     let mut unresolved = false;
     let mut forwarding = false;
     let mut effects = BTreeSet::new();
     for now in sides.after.iter().filter(|now| now.kind == "fn") {
         meter.work(1)?;
-        if let Some(was) = old.get(&now.key())
+        if let Some(family) = old.get(&now.key())
+            && let Some(was) = family.overload(request, now)?
             && was.hash == now.hash
             && was.resolved == now.resolved
             && was.unknown == now.unknown

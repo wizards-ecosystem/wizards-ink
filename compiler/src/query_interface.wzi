@@ -3,29 +3,52 @@ import def_hash
 import def_hash.DefinitionHash
 import effect_rows
 import effect_rows.Forest
+import interface_model
+import interface_model.Bound
+import interface_model.Form
 import interface_signatures
 import outline.ItemKind
 import query_authority
 import query_inputs.Snapshot
+import query_symbols
 import tool_json
 import types
+import view
 import world.World
 
 pub struct Item {
     module: String
     kind: String
     name: String
+    identity: String
+    receiver: String
     signature: String
     ceiling: List<String>?
     allocation_free: Bool?
     sha256: String
+    body: Form
+    bounds: List<Bound>
+    defaults: List<String?>
+    authority: List<(String, String)>?
+}
+
+pub struct Surface {
+    items: List<Item>
+    hashes: List<DefinitionHash>
+    functions: Map<(Int, Int), Int>
+    forest: Forest
 }
 
 pub fn collect(snapshot: Snapshot) -> Result<List<Item>, String> {
+    let surface = try read(snapshot, "program")
+    Ok(surface.items)
+}
+
+pub fn read(snapshot: Snapshot, side: String) -> Result<Surface, String> {
     let errors = def_hash.error_count(snapshot)
     if errors > 0 {
         return Err(
-            "the program has {errors} error diagnostics; an interface is read from a program that checks",
+            "the {side} has {errors} error diagnostics; an interface is read from a program that checks",
         )
     }
     if let Some(what) = snapshot.analysis.pending {
@@ -38,14 +61,20 @@ pub fn collect(snapshot: Snapshot) -> Result<List<Item>, String> {
         let def = found.fns[id]
         functions[(def.module, def.item)] = id
     }
+    var constants = Map<(Int, String), Int>()
+    for id in 0..found.consts.len() {
+        let def = found.consts[id]
+        constants[(def.module, def.name)] = id
+    }
     let hashes = try def_hash.collect(snapshot)
+    let surface = Surface(items: [], hashes, functions, forest)
     var rows = List<Item>()
     for hash in hashes {
-        if let Some(item) = exported(snapshot, forest, functions, hash) {
+        if let Some(item) = try exported(snapshot, surface, constants, hash) {
             rows.push(item)
         }
     }
-    Ok(rows)
+    Ok(Surface(..surface, items: rows))
 }
 
 pub fn structured(items: List<Item>) -> json.Value {
@@ -69,33 +98,44 @@ fn item_json(item: Item) -> json.Value {
     tool_json.object(fields)
 }
 
+pub fn key(item: Item) -> (String, String, String) {
+    (item.module, item.kind, item.identity)
+}
+
 fn exported(
     snapshot: Snapshot,
-    forest: Forest,
-    functions: Map<(Int, Int), Int>,
+    surface: Surface,
+    constants: Map<(Int, String), Int>,
     hash: DefinitionHash,
-) -> Item? {
+) -> Result<Item?, String> {
     let found = snapshot.analysis.program.world
     let item = Item(
         module: hash.module,
         kind: hash.kind,
         name: hash.name,
+        identity: hash.name,
+        receiver: "",
         signature: "",
         ceiling: None,
         allocation_free: None,
         sha256: hash.sha256,
+        body: interface_model.empty(),
+        bounds: [],
+        defaults: [],
+        authority: None,
     )
+    let missing = "checked interface facts are missing for `{item.module}.{item.name}`"
     match hash.declaration {
         def_hash.Declaration.Item(index, row) => {
             let module = index + found.hosts
             let source = snapshot.modules[index].outlined
             let items = source.outline.items
             if !items.public[row] {
-                return None
+                return Ok(None)
             }
             match items.kinds[row] {
                 ItemKind.FnDecl | ItemKind.MemberDecl => {
-                    let id = functions[(module, row)] ?? return None
+                    let id = surface.functions[(module, row)] ?? return Err(missing)
                     let def = found.fns[id]
                     let signature = interface_signatures.function_signature(
                         found,
@@ -105,55 +145,126 @@ fn exported(
                     )
                     let ceiling = interface_signatures.ceiling_names(
                         found,
-                        forest,
+                        surface.forest,
                         def.signature.effects,
                     )
                     let summary = snapshot.analysis.effects.functions[id]
-                    Some(
-                        Item(
-                            ..item,
-                            signature,
-                            ceiling: Some(ceiling),
-                            allocation_free: Some(query_authority.is_fip(summary)),
+                    var defaults = List<String?>()
+                    for default in def.defaults {
+                        if let Some(node) = default {
+                            let text = view.text(source.syntax, node)
+                            let name = "{item.name}(default)"
+                            let formatted = try def_hash.canonical(
+                                item.module,
+                                name,
+                                "let default = {text}\n",
+                            )
+                            defaults.push(Some(formatted))
+                        } else {
+                            defaults.push(None)
+                        }
+                    }
+                    Ok(
+                        Some(
+                            Item(
+                                ..item,
+                                signature,
+                                ceiling: Some(ceiling),
+                                allocation_free: Some(query_authority.is_fip(summary)),
+                                body: interface_model.function(found, def.signature),
+                                receiver: interface_model.dispatch(found, def.signature),
+                                bounds: interface_model.bounds(found, def.generics),
+                                defaults,
+                                authority: Some(
+                                    interface_model.authority(
+                                        found,
+                                        surface.forest,
+                                        def.signature.effects,
+                                    ),
+                                ),
+                            ),
                         ),
                     )
                 }
                 ItemKind.StructDecl | ItemKind.ResourceDecl | ItemKind.EnumDecl => {
-                    let id = found.modules[module].types[item.name] ?? return None
-                    let signature = interface_signatures.type_signature(
-                        found,
-                        found.defs[id],
-                        false,
+                    let id = found.modules[module].types[item.name] ?? return Err(missing)
+                    let def = found.defs[id]
+                    let signature = interface_signatures.type_signature(found, def, false)
+                    Ok(
+                        Some(
+                            Item(
+                                ..item,
+                                signature,
+                                body: interface_model.definition(found, def),
+                                bounds: interface_model.bounds(found, def.generics),
+                            ),
+                        ),
                     )
-                    Some(Item(..item, signature))
                 }
                 ItemKind.InterfaceDecl => {
-                    let id = found.modules[module].interfaces[item.name] ?? return None
+                    let id =
+                        found.modules[module].interfaces[item.name] ?? return Err(missing)
+                    let def = found.interfaces[id]
                     let signature = interface_signatures.interface_signature(
                         found,
-                        forest,
+                        surface.forest,
                         source.syntax,
-                        found.interfaces[id],
+                        def,
                     )
-                    Some(Item(..item, signature))
+                    Ok(
+                        Some(
+                            Item(
+                                ..item,
+                                signature,
+                                body: interface_model.contract_form(
+                                    found,
+                                    surface.forest,
+                                    def,
+                                ),
+                                bounds: interface_model.bounds(found, def.generics),
+                            ),
+                        ),
+                    )
                 }
-                ItemKind.ValueDecl | ItemKind.EffectDecl => Some(item)
-                _ => None
+                ItemKind.ValueDecl => {
+                    let id = constants[(module, item.name)] ?? return Err(missing)
+                    let ty =
+                        query_symbols.constant_type(snapshot, id) ?? return Err(missing)
+                    Ok(Some(Item(..item, body: interface_model.constant(found, ty))))
+                }
+                ItemKind.EffectDecl => Ok(Some(item))
+                _ => Ok(None)
             }
         }
         def_hash.Declaration.Conformance(id) => {
             let declaration = found.conformances[id]
-            let target = declaration.target ?? return None
-            let contract = declaration.conformed ?? return None
+            let target = declaration.target ?? return Err(missing)
+            let contract = declaration.conformed ?? return Err(missing)
             if !found.interfaces[contract].public || !exported_type(found, target) {
-                return None
+                return Ok(None)
             }
             let signature = interface_signatures.generics_prefix(
                 found,
                 declaration.generics,
                 false,
             )
-            Some(Item(..item, signature))
+            let identity = interface_model.conformance(
+                found,
+                declaration,
+                target,
+                contract,
+            )
+            Ok(
+                Some(
+                    Item(
+                        ..item,
+                        name: identity.text,
+                        identity: identity.key,
+                        signature,
+                        bounds: interface_model.bounds(found, declaration.generics),
+                    ),
+                ),
+            )
         }
     }
 }

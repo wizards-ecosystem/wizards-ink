@@ -1,0 +1,278 @@
+import effect_rows
+import effect_rows.Forest
+import types
+import types.TypeId
+import world
+import world.Generics
+import world.Passing
+import world.World
+
+pub struct Form {
+    key: String
+    text: String
+}
+
+pub struct Bound {
+    traits: Int
+    witnesses: List<String>
+}
+
+pub fn empty() -> Form {
+    Form(key: "", text: "")
+}
+
+fn encode(tag: String, fields: List<String>) -> String {
+    let payload = fields.map(fn(part) { "{part.byte_count()}:{part}" }).join("")
+    "{tag}({payload})"
+}
+
+fn form(tag: String, text: String, fields: List<String>) -> Form {
+    Form(key: encode(tag, fields), text)
+}
+
+fn effect_name(found: World, id: Int) -> (String, String) {
+    let authority = found.effects[id]
+    let module = if authority.owner < 0 {
+        "std"
+    } else {
+        found.modules[authority.owner].name
+    }
+    (module, authority.path)
+}
+
+/// Namespace ceilings hold their own program's declared effects.
+pub fn authority(found: World, forest: Forest, ids: List<Int>) -> List<(String, String)> {
+    var pending = ids
+    var seen = Set<Int>()
+    var concrete = Set<(String, String)>()
+    while let Some(id) = pending.pop() {
+        if seen.contains(id) {
+            continue
+        }
+        seen.add(id)
+        if found.effects[id].declared {
+            concrete.add(effect_name(found, id))
+        } else {
+            pending.extend(forest.children[id])
+        }
+    }
+    concrete.to_list().sorted()
+}
+
+fn authority_form(effects: List<(String, String)>) -> Form {
+    let text = effects.map(fn((module, name)) { " uses {module}.{name}" }).join("")
+    let fields = effects.map(fn((module, name)) { encode("effect", [module, name]) })
+    form("effects", text, fields)
+}
+
+fn nominal(module: String, name: String, args: List<Form>) -> Form {
+    let qualified = if module == "" { name } else { "{module}.{name}" }
+    let text = if args.len() == 0 { qualified } else { "{qualified}<{shown(args)}>" }
+    var fields = [module, name]
+    fields.extend(keys(args))
+    form("nominal", text, fields)
+}
+
+fn keys(forms: List<Form>) -> List<String> {
+    forms.map(fn(part) { part.key })
+}
+
+fn shown(forms: List<Form>) -> String {
+    forms.map(fn(part) { part.text }).join(", ")
+}
+
+fn arguments(found: World, given: types.Run, names: List<String>) -> List<Form> {
+    found.types.items(given).map(fn(ty) { type_form(found, ty, names) })
+}
+
+fn type_form(found: World, ty: TypeId, names: List<String>) -> Form {
+    match found.types.kind(ty) {
+        types.Type.Scalar(name) => form("scalar", name, [name])
+        types.Type.Never => form("never", "Never", [])
+        types.Type.Failed => form("failed", "{{error}}", [])
+        types.Type.Unsolved(index) => form("unknown", "_", ["{index}"])
+        types.Type.Generic(index) =>
+            form("parameter", names.get(index) ?? "_{index}", ["{index}"])
+        types.Type.Tuple(parts) => {
+            let fields = arguments(found, parts, names)
+            form("tuple", "({shown(fields)})", keys(fields))
+        }
+        types.Type.Container(name, run) => {
+            let args = arguments(found, run, names)
+            var fields = [name]
+            fields.extend(keys(args))
+            form("container", "{name}<{shown(args)}>", fields)
+        }
+        types.Type.Nominal(id, run) => {
+            let def = found.defs[id]
+            let module =
+                found.modules.get(def.module).map(fn(home) { home.name }) ?? "std"
+            nominal(module, def.name, arguments(found, run, names))
+        }
+        types.Type.Callable(params, result, row) => {
+            let args = arguments(found, params, names)
+            let returned = type_form(found, result, names)
+            let effects = match row {
+                types.Row.Forwarded => form("forwarded", " uses *", [])
+                types.Row.Open(_) => form("open", " uses ?", [])
+                types.Row.Uses(ids) =>
+                    authority_form(ids.map(fn(id) { effect_name(found, id) }).sorted())
+            }
+            let fields = [encode("arguments", keys(args)), returned.key, effects.key]
+            form("callable", "fn({shown(args)}) -> {returned.text}{effects.text}", fields)
+        }
+    }
+}
+
+pub fn bounds(found: World, generics: Generics) -> List<Bound> {
+    (0..generics.names.len()).map(
+        fn(index) {
+            let witnesses = generics
+                .witnesses
+                .filter(fn(witness) { witness.param == index })
+                .map(
+                    fn(witness) {
+                        let contract = found.interfaces[witness.wanted]
+                        let args = witness.args.map(fn(ty) { type_form(found, ty, []) })
+                        nominal(
+                            found.modules[contract.module].name,
+                            contract.name,
+                            args,
+                        ).key
+                    },
+                )
+            Bound(traits: generics.bounds[index], witnesses)
+        },
+    )
+}
+
+pub fn tighter(current: List<Bound>, earlier: List<Bound>) -> Bool {
+    for index in 0..current.len() {
+        let newer = current[index]
+        let older = earlier[index]
+        if newer.traits & older.traits != newer.traits
+            || !newer.witnesses.all(fn(witness) { older.witnesses.contains(witness) }) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn dispatch(found: World, signature: world.Signature) -> String {
+    signature.params.get(0).map(fn(param) { type_form(found, param.ty, []).key }) ?? ""
+}
+
+pub fn function(found: World, signature: world.Signature) -> Form {
+    let params = signature
+        .params
+        .map(
+            fn(param) {
+                let ty = type_form(found, param.ty, [])
+                let label = param.label.map(fn(name) { "{name}: " }) ?? ""
+                let passing = match param.passing {
+                    ByValue => ""
+                    Inout => "inout "
+                    Read => "read "
+                }
+                form("parameter", "{label}{passing}{ty.text}", [label, passing, ty.key])
+            },
+        )
+    let returned = type_form(found, signature.result, [])
+    let fields = [encode("parameters", keys(params)), returned.key]
+    form("function", "({shown(params)}) -> {returned.text}", fields)
+}
+
+pub fn definition(found: World, def: world.Def) -> Form {
+    if def.sealed {
+        return empty()
+    }
+    if def.kind == world.DefKind.EnumDef {
+        let variants = def
+            .variants
+            .map(
+                fn(variant) {
+                    let payload = (0..variant.payload.len()).map(
+                        fn(index) {
+                            let ty = type_form(found, variant.payload[index], [])
+                            let label =
+                                variant.labels.get(index).map(fn(name) { "{name}: " })
+                                    ?? ""
+                            form("payload", "{label}{ty.text}, ", [label, ty.key])
+                        },
+                    )
+                    let text = if payload.len() == 0 {
+                        variant.name
+                    } else {
+                        "{variant.name}({payload.map(fn(part) { part.text }).join("")})"
+                    }
+                    var fields = [variant.name]
+                    fields.extend(keys(payload))
+                    form("variant", "{text}; ", fields)
+                },
+            )
+        return form(
+            "variants",
+            variants.map(fn(part) { part.text }).join(""),
+            keys(variants),
+        )
+    }
+    let fields = def
+        .fields
+        .map(
+            fn(field) {
+                let ty = type_form(found, field.ty, [])
+                form("field", "{field.name}: {ty.text}; ", [field.name, ty.key])
+            },
+        )
+    form("fields", fields.map(fn(part) { part.text }).join(""), keys(fields))
+}
+
+pub fn contract_form(found: World, forest: Forest, def: world.Interface) -> Form {
+    let requirements = def
+        .requirements
+        .map(
+            fn(requirement) {
+                let signature = function(found, requirement.signature)
+                let ceiling = effect_rows.canonical(
+                    found,
+                    forest,
+                    requirement.signature.effects,
+                )
+                let effects = authority_form(
+                    ceiling.map(fn(id) { effect_name(found, id) }).sorted(),
+                )
+                form(
+                    "requirement",
+                    "fn {requirement.name}{signature.text}{effects.text}; ",
+                    [requirement.name, signature.key, effects.key],
+                )
+            },
+        )
+    form(
+        "requirements",
+        requirements.map(fn(part) { part.text }).join(""),
+        keys(requirements),
+    )
+}
+
+pub fn constant(found: World, ty: TypeId) -> Form {
+    type_form(found, ty, [])
+}
+
+pub fn conformance(
+    found: World,
+    declaration: world.Conformance,
+    target: TypeId,
+    contract: Int,
+) -> Form {
+    let info = found.interfaces[contract]
+    let names = declaration.generics.names
+    let head = type_form(found, target, names)
+    let args = declaration.args.map(fn(ty) { type_form(found, ty, names) })
+    let tail = nominal(found.modules[info.module].name, info.name, args)
+    form(
+        "conformance",
+        "{head.text} to {tail.text}",
+        ["{names.len()}", head.key, tail.key],
+    )
+}

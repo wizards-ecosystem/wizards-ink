@@ -121,6 +121,13 @@ impl Declared {
         (&self.module, self.kind, &self.identity)
     }
 
+    pub(super) fn receiver(&self) -> Option<&Shape> {
+        match &self.body {
+            Body::Fn { params, .. } => params.first().map(|param| &param.ty),
+            _ => None,
+        }
+    }
+
     pub(super) fn retire(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         self.ceiling.retire_with_request(request)?;
         self.ground.retire_with_request(request)?;
@@ -842,7 +849,13 @@ impl Reader<'_> {
         match target {
             T::Fn(id) => {
                 let info = world.fn_info(id);
-                Some(self.nominal(info.module, &info.name))
+                let mut target = self.nominal(info.module, &info.name);
+                target.name.push('(');
+                if let Some(receiver) = info.params.first() {
+                    self.shape(&receiver.ty).encode(&[], &mut target.name);
+                }
+                target.name.push(')');
+                Some(target)
             }
             T::StructCtor(id) | T::StructUpdate(id) => {
                 let info = world.struct_info(id);
