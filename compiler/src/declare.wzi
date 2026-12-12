@@ -665,7 +665,7 @@ fn lower_generated(
                 d.world.defs[id].fields = lowered
             }
         }
-        generated.Form.Function(params, result, row) => {
+        generated.Form.Function(params: params, result: result, row: row) => {
             if let Some(id) = rows.fns[index] {
                 var lowered = List<Param>()
                 for param in params {

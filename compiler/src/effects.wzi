@@ -1713,7 +1713,7 @@ fn foreign_callbacks(p: Program, body: Body) -> List<(Int, Int)> {
             }
             let unit = p.units[callee.module - p.found.hosts]
             let built = outline.generated_at(unit.outline, callee.item) ?? continue
-            if let generated.Form.Function(_, _, _) = built.form {
+            if let generated.Form.Function(params: _, result: _, row: _) = built.form {
                 callbacks.push((row, id))
             }
         }
