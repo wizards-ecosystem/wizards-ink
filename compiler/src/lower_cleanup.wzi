@@ -6,12 +6,15 @@
 import holds
 import lower
 import lower.Lowering
+import lower.Value
 import tree.NodeId
 import types.TypeId
 import wirm
+import wirm.Mode
 import wirm.Ownership
 import wirm.PlanEntry
 import wirm.Register
+import wirm.Root
 
 /// An open scope: a block, or a `scope` expression whose tasks its end joins, and the registers it
 /// releases: the slots bound in it and the temporaries it holds.
@@ -51,13 +54,23 @@ pub fn own(l: inout Lowering, slot: Int, at: Int) {
     if !owner {
         return
     }
-    l.b.bindings.push(wirm.ScopeBinding(slot, at, held: lower.class(&l, ty) == Counted))
+    l
+        .b
+        .bindings
+        .push(
+            wirm.ScopeBinding(
+                slot,
+                at,
+                held: lower.class(&l, ty) == Counted,
+                temporary: false,
+            ),
+        )
     if !l.scopes[innermost].bound.contains(slot) {
         l.scopes[innermost].bound.push(slot)
     }
 }
 
-/// Makes the innermost scope release what is left of the linear value in temporary `reg` at its
+/// Makes the innermost scope release what is left of the owned value in temporary `reg` at its
 /// end and on every exit through it.
 pub fn hold(l: inout Lowering, reg: Register) {
     let innermost = l.scopes.len() - 1
@@ -65,6 +78,41 @@ pub fn hold(l: inout Lowering, reg: Register) {
         panic("`{l.b.name}` holds r{reg.index} outside every scope")
     }
     l.scopes[innermost].bound.push(reg.index)
+}
+
+/// Give a counted temporary an explicit acquisition so plans hold it through a later operation.
+pub fn retain(
+    l: inout Lowering,
+    value: lower.Value,
+    ty: TypeId,
+    at: wirm.Span,
+) -> Register {
+    let from = lower.read(l, value)
+    if lower.class(&l, ty) != Counted {
+        hold(&l, from)
+        return from
+    }
+    let owner = l.b.temp()
+    let source = wirm.Operand(
+        place: wirm.Place(root: Local(from), path: wirm.PathId(index: 0)),
+        mode: match value {
+            Named(_) => Copied
+            _ => Moved
+        },
+    )
+    let pc = l.b.assign(owner, source, at)
+    lower.writes(&l, pc, ty)
+    l
+        .b
+        .bindings
+        .push(wirm.ScopeBinding(slot: owner.index, at: pc, held: true, temporary: true))
+    l.b.holds_copies = true
+    l.b.holds_channels =
+        l.b.holds_channels
+            || holds.release(l.world, l.held, lower.closed(&l, ty))
+                == holds.Release.Lexical
+    hold(&l, owner)
+    owner
 }
 
 /// Stops holding temporary `reg` in the innermost scope, once an instruction has taken its value.

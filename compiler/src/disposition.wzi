@@ -19,6 +19,7 @@ import wirm.PlanEntry
 import wirm.Proj
 import wirm.Register
 import wirm.Root
+import wirm.ScopeBinding
 
 struct Owner {
     reg: Int
@@ -40,8 +41,8 @@ struct State {
 
 struct Pass {
     held: List<Bool>
-    /// Binding instructions and the slots each binds.
-    bound_at: Map<Int, List<Int>>
+    /// Acquisitions at each instruction.
+    bound_at: Map<Int, List<ScopeBinding>>
     /// Each bound slot's binding instruction, from which a write keeps the binding's place.
     binding_pc: Map<Int, Int>
     stamp_base: Int
@@ -54,17 +55,19 @@ pub fn annotate(program: inout wirm.Program, b: inout Body) {
     for _ in 0..b.registers {
         held.push(false)
     }
-    var bound_at = Map<Int, List<Int>>()
+    var bound_at = Map<Int, List<ScopeBinding>>()
     var binding_pc = Map<Int, Int>()
     for binding in b.bindings {
-        binding_pc[binding.slot] = binding.at
-        if binding.held {
-            held[binding.slot] = true
+        if !binding.temporary {
+            binding_pc[binding.slot] = binding.at
+            if binding.held {
+                held[binding.slot] = true
+            }
         }
         if binding.at >= 0 {
-            var slots = bound_at[binding.at] ?? []
-            slots.push(binding.slot)
-            bound_at[binding.at] = slots
+            var acquisitions = bound_at[binding.at] ?? []
+            acquisitions.push(binding)
+            bound_at[binding.at] = acquisitions
         }
     }
     let pass = Pass(held, bound_at, binding_pc, stamp_base: b.params.len() + 1)
@@ -428,10 +431,21 @@ fn transfer(
             _ => {}
         }
     }
-    if let Some(slots) = pass.bound_at[pc] {
-        for slot in slots {
+    if let Some(acquisitions) = pass.bound_at[pc] {
+        for binding in acquisitions {
+            let slot = binding.slot
             if let Some(owner) = take(&state, slot) {
                 acquire(&state, Owner(..owner, stamp: pass.stamp_base + pc))
+            } else if binding.temporary {
+                acquire(
+                    &state,
+                    Owner(
+                        reg: slot,
+                        stamp: pass.stamp_base + pc,
+                        holds_resource: false,
+                        moved: [],
+                    ),
+                )
             }
         }
     }

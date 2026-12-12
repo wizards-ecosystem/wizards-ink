@@ -109,7 +109,7 @@ pub fn optional_branch(
     node: NodeId,
     result: Optional,
     value: Register,
-    owner: TypeId?,
+    cleanup: Bool,
     dst: Register,
 ) -> Label {
     let at = lower.span(l, node)
@@ -119,8 +119,8 @@ pub fn optional_branch(
     let _ = l.b.is_variant(is_some, value, result.enumeration, 0, at)
     let _ = l.b.branch("JumpIfTrue", is_some, some, at)
     l.b.free_to(mark)
-    if let Some(ty) = owner {
-        lower_cleanup.discard(&l, value, ty, node)
+    if cleanup {
+        lower_cleanup.release(&l, [value.index], at)
     }
     let pc = l.b.none(dst, at)
     lower.writes(&l, pc, result.ty)
@@ -213,16 +213,16 @@ fn optional_field(l: inout Lowering, step: Step) {
     let mark = lower.restore(&l)
     let dst = Register(index: lower.restore(&l))
     optional_value(&l, base, value, ty, borrowed)
-    let owner = if borrowed { None } else { Some(ty) }
-    let end = optional_branch(&l, step.node, result, value, owner, dst)
+    let cleanup = !borrowed && !copyable(&l, ty)
+    let end = optional_branch(&l, step.node, result, value, cleanup, dst)
     let read = if result.payload.is_some() { l.b.temp() } else { dst }
     let path = wirm.path(&l.program, [ToField(0), ToField(field)])
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode: Copied)
     let at = lower.span(l, step.node)
     let pc = l.b.load(read, source, at)
     lower.writes(&l, pc, member)
-    if let Some(ty) = owner {
-        lower_cleanup.discard(&l, value, ty, step.node)
+    if cleanup {
+        lower_cleanup.release(&l, [value.index], at)
     }
     optional_join(&l, step.node, result, dst, read, end)
     l.b.free_to(mark)

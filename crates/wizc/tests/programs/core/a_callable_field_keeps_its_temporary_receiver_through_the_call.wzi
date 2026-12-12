@@ -21,6 +21,25 @@ fn route(name: String) -> Route {
     Route(name: name, handle: double)
 }
 
+resource QueuedTicket {
+    name: String
+}
+
+fn close(QueuedTicket(name): QueuedTicket) uses io {
+    print("closed {name}")
+}
+
+struct QueuedRoute {
+    queue: Channel<QueuedTicket>
+    handle: fn(Int) -> Int uses io
+}
+
+fn queued_route(name: String) -> QueuedRoute uses io {
+    let queue: Channel<QueuedTicket> = channel(1)
+    queue.send(QueuedTicket(name))
+    QueuedRoute(queue, handle: double)
+}
+
 fn fail() -> Int {
     panic("argument failed")
 }
@@ -34,4 +53,14 @@ fn main() uses io {
         route("abnormal").handle(fail())
     }
     assert failed.is_err()
+
+    assert queued_route("queued").handle(7) == 14
+    print("after queued")
+    assert (Some(queued_route("queued optional"))?.handle(4) ?? 0) == 8
+    print("after queued optional")
+    let queued_failed = supervise {
+        queued_route("queued abnormal").handle(fail())
+    }
+    assert queued_failed.is_err()
+    print("after queued abnormal")
 }

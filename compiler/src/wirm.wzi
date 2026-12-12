@@ -433,12 +433,12 @@ pub struct Body {
     waiting: List<Int>
 }
 
-/// A binding a scope releases, by its slot: the instruction after which it is bound, or -1 for a
-/// parameter, and whether it is a copyable value held to its block's end.
+/// An acquisition a scope releases. A temporary holds only the value acquired at `at`.
 pub struct ScopeBinding {
     slot: Int
     at: Int
     held: Bool
+    temporary: Bool
 }
 
 /// What a body is lowered from: a definition at closed type arguments.

@@ -72,7 +72,7 @@ pub fn call(l: inout Lowering, step: Step) {
     } else if step.phase == 0 {
         enter(&l, step, found, callee, items)
     } else {
-        finish(&l, step, found, items, None)
+        finish(&l, step, found, items, false)
     }
 }
 
@@ -131,7 +131,7 @@ fn field_call(
         lower.first_child(l, callee) ?? return lower.not_yet(&l, "a call's receiver")
     let ty = lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped receiver")
     let located = typed.is_place(l.s, l.typed, base)
-    let retained = !located && !lower_places.copyable(&l, ty)
+    let retained = !located && receiver_needs_cleanup(&l, ty)
     match step.phase {
         0 => {
             let dst = lower.target(&l, step.want)
@@ -149,10 +149,18 @@ fn field_call(
             let place = if located {
                 lower.located(&l)
             } else {
-                let reg = lower.read(l, lower.value(&l))
-                if retained {
-                    lower_cleanup.hold(&l, reg)
-                    lower.save(&l, reg.index)
+                let value = lower.value(&l)
+                let reg = if retained {
+                    let owner = lower_cleanup.retain(
+                        &l,
+                        value,
+                        ty,
+                        lower.span(l, step.node),
+                    )
+                    lower.save(&l, owner.index)
+                    owner
+                } else {
+                    lower.read(l, value)
                 }
                 wirm.Place(root: Local(reg), path: wirm.PathId(index: 0))
             }
@@ -173,7 +181,17 @@ fn field_call(
             lower.resume(&l, step, 2)
             schedule_arguments(&l, items, Register(index: window))
         }
-        _ => finish(&l, step, found, items, if retained { Some(ty) } else { None })
+        _ => finish(&l, step, found, items, retained)
+    }
+}
+
+fn receiver_needs_cleanup(l: inout Lowering, ty: TypeId) -> Bool {
+    match lower.class(&l, ty) {
+        Linear | Ownership.Resource => true
+        Counted =>
+            holds.release(l.world, l.held, lower.closed(&l, ty))
+                != holds.Release.Unordered
+        Plain => false
     }
 }
 
@@ -206,8 +224,11 @@ fn optional_call(
         None => return lower.not_yet(&l, "an optional call without a receiver")
     }
     let linear = !lower_places.copyable(&l, ty)
-    let borrowed = reads && linear && typed.is_place(l.s, l.typed, base)
-    let retained = reads && linear && !borrowed
+    let located = typed.is_place(l.s, l.typed, base)
+    let borrowed = reads && linear && located
+    let retained =
+        reads && !located
+            && (linear || (param.is_none() && receiver_needs_cleanup(&l, ty)))
     let at = lower.span(l, step.node)
     match step.phase {
         0 => {
@@ -221,24 +242,26 @@ fn optional_call(
             lower_places.optional_receiver(&l, base, value, borrowed)
         }
         1 => {
-            let value = Register(index: lower.restore(&l))
+            let received = Register(index: lower.restore(&l))
             let mark = lower.restore(&l)
             let dst = Register(index: lower.restore(&l))
-            lower_places.optional_value(&l, base, value, ty, borrowed)
-            let owner = if borrowed { None } else { Some(ty) }
+            lower_places.optional_value(&l, base, received, ty, borrowed)
+            let value = if retained {
+                lower_cleanup.retain(&l, Written(received), ty, at)
+            } else {
+                received
+            }
+            let cleanup = !borrowed && (linear || retained)
             let end = lower_places.optional_branch(
                 &l,
                 step.node,
                 result,
                 value,
-                owner,
+                cleanup,
                 dst,
             )
             let count = found.sources.len()
             let window = if count == 0 { dst } else { l.b.window(count) }
-            if retained {
-                lower_cleanup.hold(&l, value)
-            }
             match param {
                 Some(param) => {
                     let seated = Register(index: window.index + param)
@@ -337,7 +360,7 @@ fn optional_call(
             }
             if retained {
                 lower_cleanup.let_go(&l, value)
-                lower_cleanup.discard(&l, value, ty, step.node)
+                lower_cleanup.release(&l, [value.index], at)
             }
             lower_places.optional_join(&l, step.node, result, dst, payload, end)
             if let ForEffect = step.want {
@@ -491,7 +514,7 @@ fn finish(
     step: Step,
     found: typed.Call,
     items: List<Item>,
-    retained: TypeId?,
+    retained: Bool,
 ) {
     let places = argument_places(&l, items, window_size(found, items))
     let value = if value_type(found).is_some() {
@@ -500,11 +523,7 @@ fn finish(
         None
     }
     let window = Register(index: lower.restore(&l))
-    let receiver = if retained.is_some() {
-        Some(Register(index: lower.restore(&l)))
-    } else {
-        None
-    }
+    let receiver = if retained { Some(Register(index: lower.restore(&l))) } else { None }
     let mark = lower.restore(&l)
     let dst = Register(index: lower.restore(&l))
     let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped call")
@@ -527,9 +546,9 @@ fn finish(
     for reg in held(&l, items, window) {
         lower_cleanup.let_go(&l, reg)
     }
-    if let (Some(reg), Some(ty)) = (receiver, retained) {
+    if let Some(reg) = receiver {
         lower_cleanup.let_go(&l, reg)
-        lower_cleanup.discard(&l, reg, ty, step.node)
+        lower_cleanup.release(&l, [reg.index], at)
     }
     l.b.free_to(mark)
     if types.kind(l.world.types, ty) == Never {
@@ -739,7 +758,12 @@ fn pinned(l: inout Lowering, written: wirm.Place, node: NodeId, ty: TypeId) -> B
                 || l
                     .b
                     .bindings
-                    .any(fn(binding) { binding.slot == reg.index && binding.held })
+                    .any(
+                        fn(binding) {
+                            binding.slot == reg.index && binding.held
+                                && !binding.temporary
+                        },
+                    )
     }
     held
         && holds.release(l.world, l.held, lower.closed(&l, ty)) != holds.Release.Unordered

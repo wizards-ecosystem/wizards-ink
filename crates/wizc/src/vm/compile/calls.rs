@@ -147,7 +147,19 @@ impl<'checked> Compiler<'checked> {
     ) {
         let module = self.module();
         let mark = self.mark();
+        let receiver_hold = if self.binding_place(base) || self.owns_result(base) {
+            CleanupHold::None
+        } else {
+            self.expr_ty(base).map_or(CleanupHold::None, |ty| {
+                self.checked.world.cleanup_hold(&self.close(ty))
+            })
+        };
+        if receiver_hold != CleanupHold::None {
+            self.frame_mut().holds_copies = true;
+            self.frame_mut().holds_channels |= receiver_hold == CleanupHold::Lexical;
+        }
         self.after_read(base, move |this, mut callee| {
+            let receiver = callee;
             let mut none_jump = None;
             if optional {
                 none_jump = Some(this.jump_unless_some(callee, at));
@@ -173,7 +185,15 @@ impl<'checked> Compiler<'checked> {
                             at,
                         );
                     }
-                    this.complete_expr(expr, dst, Site::Expr(expr), false);
+                    let owners = (receiver_hold != CleanupHold::None)
+                        .then(|| CleanupDrop::intact(receiver, false));
+                    this.complete_expr_with_owners(
+                        expr,
+                        dst,
+                        Site::Expr(expr),
+                        false,
+                        owners.into_iter().collect(),
+                    );
                     this.release(mark);
                 }),
             );
