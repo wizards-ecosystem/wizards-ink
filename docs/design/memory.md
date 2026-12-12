@@ -495,8 +495,9 @@ because its type forbids a copy, moves unless something else shares it, or is co
 It also names every list or `Bytes` slice as a window that keeps its source's storage
 alive. The report gives the layout of each declared struct and enum variant, including unused
 ones. Scalar list literals report their packed element width, including the width an empty list
-will use when populated. With `--json`, declaration entries follow the function entries and
-carry `declaration`, `layout`, and `at` fields. `wzi run --observations` reports a `crossed` event
+will use when populated. The JSON object has separate `functions` and `declarations`
+arrays. Each function lists its decisions. Each declaration gives its name in `declaration`,
+the `layout` and the source location in `at`. `wzi run --observations` reports a `crossed` event
 for every committed send, spawned capture and task result, with its site and whether it moved or was copied, beside the
 scheduling and host events of [tooling.md](tooling.md#runtime-observations). It reports
 a `copyOnWrite` event for every copy of shared storage, with the copying instruction's

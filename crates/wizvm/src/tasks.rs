@@ -582,7 +582,9 @@ impl Vm<'_> {
             let Some(task) = self.task_by_key(key) else {
                 continue;
             };
-            if task.cancelling || self.is_shielded_body(key) {
+            // Local cancellation leaves a cleanup's supervised evaluation alone.
+            // Process termination reaches every task, including that domain's child.
+            if task.cancelling || (!self.terminating && self.is_shielded_body(key)) {
                 continue;
             }
             let scopes = task.open.clone();

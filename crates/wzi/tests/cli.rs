@@ -75,12 +75,14 @@ fn main() {
 
     let json = wzi(&root, &["explain-memory", "--json"]);
     assert!(json.status.success(), "{}", text(&json));
-    let rows: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).expect("memory rows");
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).expect("memory report");
+    let declarations = report["declarations"].as_array().unwrap();
+    let functions = report["functions"].as_array().unwrap();
     let plain = wzi(&root, &["explain-memory"]);
     assert!(plain.status.success(), "{}", text(&plain));
     let rendered = text(&plain);
     for name in ["Point", "Marker.Empty", "Marker.At", "Uninhabited"] {
-        let row = rows
+        let row = declarations
             .iter()
             .find(|row| row["declaration"] == name)
             .unwrap_or_else(|| panic!("missing layout for {name}"));
@@ -89,7 +91,10 @@ fn main() {
         assert_eq!(&source[start..end], name.rsplit('.').next().unwrap());
         assert!(rendered.contains(name), "{rendered}");
     }
-    let main = rows.iter().find(|row| row["function"] == "main").unwrap();
+    let main = functions
+        .iter()
+        .find(|row| row["function"] == "main")
+        .unwrap();
     let decisions = main["decisions"].as_array().unwrap();
     for place in ["[]", "[18446744073709551619]"] {
         let layout = decisions

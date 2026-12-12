@@ -375,7 +375,7 @@ impl Scheduler<'_> {
                 NativeExecutionStep::Terminating(failure, remaining) => {
                     task.fuel = remaining;
                     if self.global_exit.is_none() {
-                        self.begin_termination(failure, Some(task));
+                        self.begin_termination(failure, Some(task.key));
                     }
                     continue;
                 }
@@ -1061,30 +1061,11 @@ impl Scheduler<'_> {
         }
     }
 
-    fn begin_termination(&mut self, primary: Box<Panic>, initiator: Option<&Task>) {
-        self.global_exit = Some(Termination {
-            initiator: initiator.map(|task| task.key),
-            primary,
-        });
-        let live: Vec<_> = self
-            .tasks
-            .iter()
-            .flatten()
-            .filter(|task| {
-                let Some(parent) = task.parent else {
-                    return true;
-                };
-                let owner = initiator
-                    .filter(|owner| owner.key == parent.owner)
-                    .or_else(|| self.tasks.get_task(parent.owner))
-                    .expect("a child has a live scope owner");
-                !owner
-                    .scopes
-                    .iter()
-                    .any(|scope| scope.key == parent.scope && scope.shields_body())
-            })
-            .map(|task| task.key)
-            .collect();
+    /// R-TERMINATE marks every other task, even a supervisor's child. The owner's
+    /// cleanup shield protects its own unwind, not a second task's ordinary body.
+    fn begin_termination(&mut self, primary: Box<Panic>, initiator: Option<TaskKey>) {
+        self.global_exit = Some(Termination { initiator, primary });
+        let live: Vec<_> = self.tasks.iter().flatten().map(|task| task.key).collect();
         for key in live {
             self.cancel(key);
         }
@@ -1111,7 +1092,7 @@ impl Scheduler<'_> {
                     .iter()
                     .rev()
                     .chain(task.detached.values().rev().map(|(scope, _)| scope))
-                    .filter(|scope| !scope.shields_body())
+                    .filter(|scope| self.global_exit.is_some() || !scope.shields_body())
                     .flat_map(|scope| scope.children.values().rev().copied()),
             );
             if !(matches!(task.wait, Some(Wait::Host(_))) && task.execution.closing()) {

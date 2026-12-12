@@ -1,0 +1,48 @@
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+resource Waiting {
+    ready: Channel<Int>
+    never: Channel<Int>
+}
+
+fn close(waiting: Waiting) uses io {
+    match waiting {
+        Waiting(ready: ready, never: never) => {
+            let outcome = supervise {
+                let held = Ledger(name: "supervised body resource")
+                ready.send(1)
+                let _: Int? = never.receive()
+                let _ = held
+                print("supervised body continued")
+            }
+            match outcome {
+                Ok(_) => print("supervised cleanup resumed")
+                Err(fault) => print("unexpected fault: {fault.message()}")
+            }
+        }
+    }
+}
+
+fn quit(ready: Channel<Int>) -> Int uses proc {
+    let _: Int? = ready.receive()
+    exit(2)
+}
+
+fn main() uses io, proc {
+    let ready: Channel<Int> = channel(0)
+    let never: Channel<Int> = channel(0)
+    scope {
+        let _ = spawn {
+            let _ = Waiting(ready: ready, never: never)
+        }
+        let _ = spawn quit(ready)
+    }
+}

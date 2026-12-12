@@ -1,7 +1,6 @@
 //! `wzi explain-memory`: what the memory engine decided, and where.
 //! Decisions come from emitted code and checked types.
 
-use serde::ser::SerializeSeq as _;
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::mem::size_of;
@@ -79,30 +78,10 @@ pub struct DeclaredLayout {
     pub at: Location,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct MemoryReport {
     pub functions: Vec<FnMemory>,
     pub declarations: Vec<DeclaredLayout>,
-}
-
-impl MemoryReport {
-    pub fn render(&self) -> String {
-        render_report(&self.functions, &self.declarations)
-    }
-}
-
-impl serde::Serialize for MemoryReport {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut rows =
-            serializer.serialize_seq(Some(self.functions.len() + self.declarations.len()))?;
-        for function in &self.functions {
-            rows.serialize_element(function)?;
-        }
-        for declaration in &self.declarations {
-            rows.serialize_element(declaration)?;
-        }
-        rows.end()
-    }
 }
 
 #[derive(Debug)]
@@ -312,7 +291,7 @@ pub fn stop_runtime_counters() {
 }
 
 /// The engine's decisions, read back out of the compiled program.
-pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
+fn function_reports(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile_every(&session.checked, &units)?;
 
@@ -376,8 +355,8 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
 }
 
 /// The emitted decisions and the layouts of the program's declared aggregates.
-pub fn explain_program(session: &Session) -> Result<MemoryReport, ExplainError> {
-    let functions = explain(session)?;
+pub fn explain(session: &Session) -> Result<MemoryReport, ExplainError> {
+    let functions = function_reports(session)?;
     let mut declarations = Vec::new();
     let world = session.checked.world();
     for structure in &world.structs {
@@ -433,11 +412,9 @@ pub fn explain_program(session: &Session) -> Result<MemoryReport, ExplainError> 
 }
 
 /// The human rendering of [`explain`], which the `--json` twin is the data for.
-pub fn render(report: &[FnMemory]) -> String {
-    render_report(report, &[])
-}
-
-fn render_report(report: &[FnMemory], declarations: &[DeclaredLayout]) -> String {
+pub fn render(memory: &MemoryReport) -> String {
+    let report = &memory.functions;
+    let declarations = &memory.declarations;
     if report.is_empty() && declarations.is_empty() {
         return EMPTY_REPORT.to_string();
     }

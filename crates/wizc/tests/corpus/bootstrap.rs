@@ -93,7 +93,18 @@ fn the_compiler_reproduces_its_image_and_executable() {
     assert_eq!(diagnostics[0]["file"], HELPER.trim_start_matches('/'));
     let cases = cases();
     let hole = typed_hole_example();
-    probe(&repo().join(&hole.label), &["check", "std"], 0);
+    let (out, warning) = compilers.compare_output(hole.source.as_bytes(), &["check", "std"], 0);
+    assert!(out.is_empty());
+    assert_eq!(
+        warning,
+        concat!(
+            "warning[hole]: `???` here is Int\n",
+            " --> <stdin>:6:21\n",
+            "6 |     let port: Int = ???\n",
+            "  |                     ^^^\n",
+            "  = help: ask what fits with `wzi query fits --file PATH --line LINE --column COLUMN`\n\n",
+        )
+    );
     let pinned = RUN_FROM_WIZZY_IMAGES.iter().map(|&label| {
         cases
             .iter()
@@ -331,6 +342,14 @@ struct Generations<'run> {
 
 impl Generations<'_> {
     fn compare(&self, source: &[u8], args: &[&str], code: u8) -> Vec<u8> {
+        let (out, diagnostics) = self.compare_output(source, args, code);
+        if code == 0 {
+            assert!(diagnostics.is_empty(), "{args:?}: {diagnostics}");
+        }
+        out
+    }
+
+    fn compare_output(&self, source: &[u8], args: &[&str], code: u8) -> (Vec<u8>, String) {
         use std::io::Write;
         use std::process::Stdio;
 
@@ -378,10 +397,7 @@ impl Generations<'_> {
                 &output.stderr,
             );
         }
-        if code == 0 {
-            assert!(driver.stderr.is_empty(), "{args:?}: {}", driver.stderr);
-        }
-        driver.stdout
+        (driver.stdout, driver.stderr)
     }
 }
 
