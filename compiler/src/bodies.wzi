@@ -1069,6 +1069,7 @@ fn finish(c: inout Checker) {
             }
         }
     }
+    let lending = lending_closures(c)
     for at in 0..body.types.len() {
         let node = NodeId(index: first + at)
         // A parenthesised expression carries the facts of the one inside, which typing writes once.
@@ -1105,7 +1106,11 @@ fn finish(c: inout Checker) {
         if let Some(found) = body.closures[at] {
             let kind = view.kind(c.s, node)
             if kind == ClosureExpr || kind == SpawnExpr || kind == SuperviseExpr {
-                let text = closure_text(found)
+                let text = closure_text(
+                    found,
+                    c.witnesses.len(),
+                    lending.contains(node.index),
+                )
                 c
                     .lines
                     .push((view.start(c.s, node), view.end(c.s, node), "closure", text))
@@ -1162,12 +1167,43 @@ fn index_text(kind: typed.IndexKind) -> String {
     }
 }
 
+/// The closures with a non-escaping closure directly inside them, by node.
+fn lending_closures(c: Checker) -> Set<Int> {
+    var found = Set<Int>()
+    for (inner, made) in c.closures {
+        if made.escaping {
+            continue
+        }
+        var parent: Int? = None
+        for (outer, _) in c.closures {
+            let inside = outer > inner && outer - c.s.tree.size[outer] < inner
+            if inside && (parent.map(fn(known) { outer < known }) ?? true) {
+                parent = Some(outer)
+            }
+        }
+        if let Some(outer) = parent {
+            found.add(outer)
+        }
+    }
+    found
+}
+
 /// Whether a closure escapes, how many captures it holds and which it shares on in cells, as the
-/// body dump writes it; its own slots are numbered apart in the two compilers.
-fn closure_text(found: typed.Closure) -> String {
-    let cells = found.capture_cells.sorted().map(fn(at) { "{at}" }).join(",")
+/// body dump writes it; its own slots are numbered apart in the two compilers. The enclosing
+/// function's `bounds` dictionaries come first, shared on in cells when a closure inside `lends`.
+fn closure_text(found: typed.Closure, bounds: Int, lends: Bool) -> String {
+    var held = List<Int>()
+    if lends {
+        for at in 0..bounds {
+            held.push(at)
+        }
+    }
+    for at in found.capture_cells.sorted() {
+        held.push(bounds + at)
+    }
+    let cells = held.map(fn(at) { "{at}" }).join(",")
     let kind = if found.escaping { "escaping" } else { "lent" }
-    "{kind} captures={found.captures.len()} cells={cells}"
+    "{kind} captures={bounds + found.captures.len()} cells={cells}"
 }
 
 /// What a call reaches, and where each parameter's value comes from, as the body dump writes it.
