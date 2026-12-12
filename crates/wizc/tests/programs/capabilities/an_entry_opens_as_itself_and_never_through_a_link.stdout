@@ -1,0 +1,5 @@
+notes.txt: File of 5 bytes
+sub: Dir of 0 bytes
+alias: Other("alias: too many levels of symbolic links")
+missing: NotFound("missing")
+open_read follows alias to 5 bytes

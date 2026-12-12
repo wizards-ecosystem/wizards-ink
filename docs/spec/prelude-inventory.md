@@ -683,6 +683,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `lstat` | `fn lstat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `mkdir_all` | `fn mkdir_all(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `open_append` | `fn open_append(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
+| `std.fs` | `open_entry` | `fn open_entry(Dir, String) -> Result<File, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `open_read` | `fn open_read(Dir, String) -> Result<File, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `open_write` | `fn open_write(Dir, String) -> Result<File, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `read` | `fn read(inout File, Int) -> Result<Bytes, Error>` | primitive | fs.read | state, nonportable |
@@ -698,6 +699,7 @@ docs/spec/prelude-inventory.md` when the surface changes, and review the diff.
 | `std.fs` | `remove_file` | `fn remove_file(Dir, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `rename_replace` | `fn rename_replace(Dir, String, String) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `stat` | `fn stat(Dir, String) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
+| `std.fs` | `stat` | `fn stat(read File) -> Result<Metadata, Error>` | primitive | fs.read | state, nonportable |
 | `std.fs` | `sync` | `fn sync(inout File) -> Result<(), Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `try_lock_exclusive` | `fn try_lock_exclusive(inout File) -> Result<Bool, Error>` | primitive | fs.write | state, nonportable |
 | `std.fs` | `write` | `fn write(inout File, Bytes) -> Result<Int, Error>` | primitive | fs.write | state, nonportable |

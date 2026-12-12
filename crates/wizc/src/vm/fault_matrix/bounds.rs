@@ -384,9 +384,11 @@ impl Payload for FsRequest {
                 from.extra(weight)?;
                 to.extra(weight)
             }
-            Self::Read { .. } | Self::Sync { .. } | Self::Lock { .. } | Self::Close { .. } => {
-                Ok(())
-            }
+            Self::Read { .. }
+            | Self::Sync { .. }
+            | Self::FileStat { .. }
+            | Self::Lock { .. }
+            | Self::Close { .. } => Ok(()),
         }
     }
 }
@@ -665,6 +667,7 @@ pub(super) fn fs_request(request: &FsRequest) -> Result<FsRequest, AggregateReas
         },
         FsRequest::Read { .. }
         | FsRequest::Sync { .. }
+        | FsRequest::FileStat { .. }
         | FsRequest::Lock { .. }
         | FsRequest::Close { .. } => request.clone(),
     })

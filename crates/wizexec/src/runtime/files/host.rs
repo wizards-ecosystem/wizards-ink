@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
@@ -95,14 +95,20 @@ impl HostFiles {
                 Ok(FsReply::Names(names))
             }
             FsRequest::Open { dir, path, mode } => {
+                let dir = self.dir(*dir)?;
+                let path = path.to_path()?;
                 let mut options = OpenOptions::new();
                 match mode {
+                    OpenMode::Entry => {
+                        let file = open_entry(dir, path)?;
+                        return Ok(FsReply::Handle(self.adopt_file(file)));
+                    }
                     OpenMode::Read => options.read(true),
                     OpenMode::Truncate => options.write(true).create(true).truncate(true),
                     OpenMode::Append => options.append(true).create(true),
                     OpenMode::CreateNew => options.write(true).create_new(true),
                 };
-                let file = self.dir(*dir)?.open_with(path.to_path()?, &options)?;
+                let file = dir.open_with(path, &options)?;
                 Ok(FsReply::Handle(self.adopt_file(file.into_std())))
             }
             FsRequest::CreatePrivate { dir, path } => {
@@ -121,6 +127,12 @@ impl HostFiles {
             FsRequest::Sync { file } => {
                 self.file(*file)?.sync_all()?;
                 Ok(FsReply::Done)
+            }
+            FsRequest::FileStat { file } => {
+                let file = self.file(*file)?;
+                let found = cap_std::fs::Metadata::from_file(file)?;
+                let identity = file_identity(file, &found)?;
+                Ok(FsReply::Metadata(measure(&found, identity)))
             }
             FsRequest::Stat { dir, path, follow } => {
                 let dir = self.dir(*dir)?;
@@ -239,6 +251,49 @@ fn create_private(_dir: &Dir, _path: &HostPath) -> Result<std::fs::File, FsFailu
     ))
 }
 
+/// The last name is opened by this call, not by cap-std, whose resolution follows a final link it meets.
+#[cfg(unix)]
+fn open_entry(dir: &Dir, path: &Path) -> Result<std::fs::File, FsFailure> {
+    use rustix::fs::{Mode, OFlags, openat};
+    let (parent, leaf) = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(leaf)) => (parent, leaf),
+        _ => (Path::new(""), path.as_os_str()),
+    };
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let opened = if parent.as_os_str().is_empty() {
+        openat(dir, leaf, flags, Mode::empty())
+    } else {
+        openat(&dir.open_dir(parent)?, leaf, flags, Mode::empty())
+    };
+    Ok(std::fs::File::from(opened.map_err(io::Error::from)?))
+}
+
+/// Windows opens a link's own reparse point under `FILE_FLAG_OPEN_REPARSE_POINT`, so a link is refused after
+/// opening, and opening a pipe or device there never waits on a peer.
+#[cfg(windows)]
+fn open_entry(dir: &Dir, path: &Path) -> Result<std::fs::File, FsFailure> {
+    use cap_std::fs::OpenOptionsExt as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    let mut options = OpenOptions::new();
+    options
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let opened = dir.open_with(path, &options)?.into_std();
+    if opened.metadata()?.file_type().is_symlink() {
+        return Err(io::Error::other(format!("{} is a link", path.display())).into());
+    }
+    Ok(opened)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_entry(_dir: &Dir, _path: &Path) -> Result<std::fs::File, FsFailure> {
+    Err(FsFailure::Unsupported(
+        "opening an entry without following it is not available on this host",
+    ))
+}
+
 fn kind(found: &cap_std::fs::Metadata) -> Kind {
     let found = found.file_type();
     if found.is_symlink() {
@@ -276,8 +331,33 @@ fn identity(
     found: &cap_std::fs::Metadata,
     _follow: bool,
 ) -> Result<String, FsFailure> {
+    Ok(inode(found))
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the signature the Windows half shares"
+)]
+fn file_identity(
+    _file: &std::fs::File,
+    found: &cap_std::fs::Metadata,
+) -> Result<String, FsFailure> {
+    Ok(inode(found))
+}
+
+#[cfg(unix)]
+fn inode(found: &cap_std::fs::Metadata) -> String {
     use cap_std::fs::MetadataExt as _;
-    Ok(format!("{}:{}", found.dev(), found.ino()))
+    format!("{}:{}", found.dev(), found.ino())
+}
+
+#[cfg(windows)]
+fn file_identity(
+    file: &std::fs::File,
+    _found: &cap_std::fs::Metadata,
+) -> Result<String, FsFailure> {
+    handle_identity(file)
 }
 
 /// Windows names a file only through an open handle, and opening one there never waits on a peer;

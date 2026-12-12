@@ -19,6 +19,8 @@ pub type Handle = u64;
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum OpenMode {
     Read,
+    /// The entry the name holds, to read: a final link is refused, and opening never waits on a pipe or device.
+    Entry,
     Truncate,
     Append,
     CreateNew,
@@ -28,6 +30,7 @@ impl OpenMode {
     fn name(self) -> &'static str {
         match self {
             Self::Read => "read",
+            Self::Entry => "entry",
             Self::Truncate => "truncate",
             Self::Append => "append",
             Self::CreateNew => "create_new",
@@ -167,6 +170,10 @@ pub enum FsRequest {
     Sync {
         file: Handle,
     },
+    /// What an open file is.
+    FileStat {
+        file: Handle,
+    },
     /// What a name leads to, or with `follow` false the entry itself.
     Stat {
         dir: Handle,
@@ -219,6 +226,7 @@ impl FsRequest {
             Self::Read { file, max } => format!("fs.read:#{file}:{max}"),
             Self::Write { file, bytes } => format!("fs.write:#{file}:{} bytes", bytes.len()),
             Self::Sync { file } => format!("fs.sync:#{file}"),
+            Self::FileStat { file } => format!("fs.fstat:#{file}"),
             Self::Stat { dir, path, follow } => format!(
                 "fs.{}:#{dir}:{path:?}",
                 if *follow { "stat" } else { "lstat" }

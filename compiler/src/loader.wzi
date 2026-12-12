@@ -1496,7 +1496,9 @@ fn too_large(label: String) -> LoadError {
     manifest.refusal("program-limit", label, None, why)
 }
 
-/// The file `name` in `listed`, read to its end or to one byte past `room`, which is refused.
+/// The file `name` in `listed`, read to its end or to one byte past `room`, which is refused. The
+/// opened entry is what is checked, so a link or a pipe swapped in after the listing is refused, not
+/// followed or waited on.
 fn read_bounded(
     listed: fs.Dir,
     name: String,
@@ -1505,8 +1507,13 @@ fn read_bounded(
 ) -> Result<Bytes, LoadError>
     uses fs.read
 {
-    var file = match fs.open_read(listed, name) {
+    var file = match fs.open_entry(listed, name) {
         Ok(file) => file
+        Err(error) => return Err(cannot_read(label, manifest.reason(error)))
+    }
+    match fs.stat(file) {
+        Ok(found) if found.kind == fs.Kind.File => {}
+        Ok(_) => return Err(cannot_read(label, "I/O error"))
         Err(error) => return Err(cannot_read(label, manifest.reason(error)))
     }
     var content = Bytes()

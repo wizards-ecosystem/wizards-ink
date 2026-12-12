@@ -5,7 +5,7 @@ use std::rc::Rc;
 use crate::authority::Enforcer;
 use crate::authority::audit::{CapabilityEvent, EventKind};
 use crate::interp::value::{Lease, Value, WzBytes, WzList, ZeroedBytes};
-use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, OpenMode};
+use crate::runtime::files::{self, FsFailure, FsReply, FsRequest, Metadata, OpenMode};
 use wizir::builtin::CapOp;
 use wizir::ids::{EnumId, ModuleId, StructId};
 use wizir::prelude::{
@@ -331,10 +331,12 @@ impl dyn Host + '_ {
             | C::RemoveDirAll
             | C::RenameReplace
             | C::OpenRead
+            | C::OpenEntry
             | C::OpenWrite
             | C::OpenAppend
             | C::CreateNew
             | C::CreatePrivate => plain(self.directory_operation(op, args)),
+            C::FileStat => plain(self.file_operation(op, args)),
             C::FileRead | C::FileWrite | C::FileSync | C::TryLock => {
                 if matches!(op, C::FileRead) && args.int(1) < 0 {
                     return Err(self.panic_at(module, span, "fs.read needs max >= 0"));
@@ -776,6 +778,7 @@ impl dyn Host + '_ {
             C::Stat => ("fs.stat", READ),
             C::Lstat => ("fs.lstat", READ),
             C::OpenRead => ("fs.open_read", READ),
+            C::OpenEntry => ("fs.open_entry", READ),
             C::WriteText => ("fs.write_text", WRITE),
             C::WriteBytes => ("fs.write_bytes", WRITE),
             C::MkdirAll => ("fs.mkdir_all", WRITE),
@@ -848,6 +851,7 @@ impl dyn Host + '_ {
                 to: args.text(2).to_string().into(),
             },
             C::OpenRead => open(dir, &path, OpenMode::Read),
+            C::OpenEntry => open(dir, &path, OpenMode::Entry),
             C::OpenWrite => open(dir, &path, OpenMode::Truncate),
             C::OpenAppend => open(dir, &path, OpenMode::Append),
             C::CreateNew => open(dir, &path, OpenMode::CreateNew),
@@ -884,20 +888,17 @@ impl dyn Host + '_ {
                 names.into_iter().map(Value::str).collect(),
             ))),
             (C::Exists, _) => self.ok_value(Value::Bool(true)),
-            (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(Value::new_struct(
-                METADATA,
-                [
-                    Value::new_enum(FS_KIND, found.kind.variant(), []),
-                    Value::Int(found.size as i64),
-                    Value::Int(found.modified_ms),
-                    Value::str(found.identity),
-                ],
-            )),
+            (C::Stat | C::Lstat, FsReply::Metadata(found)) => self.ok_value(metadata(found)),
             (
-                C::OpenRead | C::OpenWrite | C::OpenAppend | C::CreateNew | C::CreatePrivate,
+                C::OpenRead
+                | C::OpenEntry
+                | C::OpenWrite
+                | C::OpenAppend
+                | C::CreateNew
+                | C::CreatePrivate,
                 FsReply::Handle(handle),
             ) => {
-                let rights = if matches!(op, C::OpenRead) {
+                let rights = if matches!(op, C::OpenRead | C::OpenEntry) {
                     READ
                 } else {
                     WRITE
@@ -922,6 +923,7 @@ impl dyn Host + '_ {
             C::FileRead => ("fs.read", READ),
             C::FileWrite => ("fs.write", WRITE),
             C::FileSync => ("fs.sync", WRITE),
+            C::FileStat => ("fs.stat", 0),
             _ => ("fs.try_lock_exclusive", WRITE),
         };
         let held = &args[0];
@@ -939,10 +941,12 @@ impl dyn Host + '_ {
                 bytes: args.bytes(1).as_slice().to_vec(),
             },
             C::FileSync => FsRequest::Sync { file },
+            C::FileStat => FsRequest::FileStat { file },
             _ => FsRequest::Lock { file },
         };
         match self.driver().fs(request) {
             Ok(FsReply::Bytes(bytes)) => self.ok_value(Value::Bytes(WzBytes::new(bytes))),
+            Ok(FsReply::Metadata(found)) => self.ok_value(metadata(found)),
             Ok(FsReply::Count(count)) => self.ok_value(Value::Int(count as i64)),
             Ok(FsReply::Flag(flag)) => self.ok_value(Value::Bool(flag)),
             Ok(_) => self.ok_value(Value::unit()),
@@ -992,6 +996,18 @@ fn visible(vars: &Value, name: &str) -> bool {
         || items(field(vars, 0))
             .iter()
             .any(|allowed| text(allowed) == name)
+}
+
+fn metadata(found: Metadata) -> Value {
+    Value::new_struct(
+        METADATA,
+        [
+            Value::new_enum(FS_KIND, found.kind.variant(), []),
+            Value::Int(found.size as i64),
+            Value::Int(found.modified_ms),
+            Value::str(found.identity),
+        ],
+    )
 }
 
 fn open(dir: u64, path: &str, mode: OpenMode) -> FsRequest {

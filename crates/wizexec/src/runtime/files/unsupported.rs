@@ -23,6 +23,7 @@ impl HostFiles {
             FsRequest::Read { .. } => "fs.read",
             FsRequest::Write { .. } => "fs.write",
             FsRequest::Sync { .. } => "fs.sync",
+            FsRequest::FileStat { .. } => "fs.fstat",
             FsRequest::Stat { follow: true, .. } => "fs.stat",
             FsRequest::Stat { .. } => "fs.lstat",
             FsRequest::Mkdir { .. } => "fs.mkdir",

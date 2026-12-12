@@ -421,7 +421,7 @@ pub fn audited<R>(
 }
 
 fn write_effect(mode: OpenMode) -> &'static str {
-    if matches!(mode, OpenMode::Read) {
+    if matches!(mode, OpenMode::Read | OpenMode::Entry) {
         "fs.read"
     } else {
         "fs.write"
@@ -506,7 +506,7 @@ impl RuntimeDriver for AuditDriver<'_> {
                 self.through = Some("fs.Dir");
                 self.exercised("fs.write", name, Some(format!("{from} -> {to}")));
             }
-            FsRequest::Read { .. } => {
+            FsRequest::Read { .. } | FsRequest::FileStat { .. } => {
                 self.through = Some("fs.File");
                 self.exercised("fs.read", name, None);
             }

@@ -117,11 +117,28 @@ impl SimulationDriver {
                 Ok(FsReply::Names(names))
             }
             FsRequest::Open { dir, path, mode } => {
-                let target = self.beneath(*dir, path)?;
+                let reads = matches!(mode, OpenMode::Read | OpenMode::Entry);
+                let target = if *mode == OpenMode::Entry {
+                    self.entry(*dir, path)?
+                } else {
+                    self.beneath(*dir, path)?
+                };
                 let exists = self.files.contains_key(&target);
                 match mode {
                     OpenMode::Read => {
                         self.load(&target)?;
+                    }
+                    OpenMode::Entry if self.links.contains_key(&target) => {
+                        return Err(failure(
+                            io::ErrorKind::Other,
+                            "too many levels of symbolic links",
+                        ));
+                    }
+                    OpenMode::Entry => {
+                        if !exists && !self.others.contains(&target) && !self.is_directory(&target)
+                        {
+                            return Err(failure(io::ErrorKind::NotFound, target));
+                        }
                     }
                     OpenMode::CreateNew if exists => {
                         return Err(failure(io::ErrorKind::AlreadyExists, target));
@@ -133,8 +150,8 @@ impl SimulationDriver {
                 Ok(FsReply::Handle(self.adopt(Open::File {
                     path: target,
                     at: 0,
-                    readable: *mode == OpenMode::Read,
-                    writable: *mode != OpenMode::Read,
+                    readable: reads,
+                    writable: !reads,
                     append: *mode == OpenMode::Append,
                     locked: false,
                 })))
@@ -210,30 +227,20 @@ impl SimulationDriver {
                 Some(Open::File { .. }) => Ok(FsReply::Done),
                 _ => Err(Self::unknown(*file)),
             },
+            FsRequest::FileStat { file } => match self.handles.open.get(file) {
+                Some(Open::File { path, .. }) => {
+                    let path = path.clone();
+                    self.describe(path)
+                }
+                _ => Err(Self::unknown(*file)),
+            },
             FsRequest::Stat { dir, path, follow } => {
                 let target = if *follow {
                     self.beneath(*dir, path)?
                 } else {
                     self.entry(*dir, path)?
                 };
-                let (kind, size) = if let Some(link) = self.links.get(&target) {
-                    (Kind::Link, link.len())
-                } else if self.others.contains(&target) {
-                    (Kind::Other, 0)
-                } else if self.is_directory(&target) {
-                    (Kind::Dir, 0)
-                } else if let Some(bytes) = self.files.get(&target) {
-                    (Kind::File, bytes.len())
-                } else {
-                    return Err(failure(io::ErrorKind::NotFound, target));
-                };
-                let identity = self.node(&target);
-                Ok(FsReply::Metadata(Metadata {
-                    kind,
-                    size: size as u64,
-                    modified_ms: self.now_ms,
-                    identity: format!("sim:{identity}"),
-                }))
+                self.describe(target)
             }
             FsRequest::Mkdir { dir, path } => {
                 let target = self.beneath(*dir, path)?;
@@ -379,6 +386,27 @@ impl SimulationDriver {
             .map(|(name, node)| (moved(name), node))
             .collect();
         Ok(FsReply::Done)
+    }
+
+    fn describe(&mut self, target: String) -> FsOutcome {
+        let (kind, size) = if let Some(link) = self.links.get(&target) {
+            (Kind::Link, link.len())
+        } else if self.others.contains(&target) {
+            (Kind::Other, 0)
+        } else if self.is_directory(&target) {
+            (Kind::Dir, 0)
+        } else if let Some(bytes) = self.files.get(&target) {
+            (Kind::File, bytes.len())
+        } else {
+            return Err(failure(io::ErrorKind::NotFound, target));
+        };
+        let identity = self.node(&target);
+        Ok(FsReply::Metadata(Metadata {
+            kind,
+            size: size as u64,
+            modified_ms: self.now_ms,
+            identity: format!("sim:{identity}"),
+        }))
     }
 
     fn adopt(&mut self, open: Open) -> Handle {

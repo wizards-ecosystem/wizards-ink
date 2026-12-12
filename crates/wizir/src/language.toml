@@ -4859,6 +4859,16 @@ allocates = true
 implementation = "cap open-read"
 
 [[function]]
+name = "open_entry"
+module = "fs"
+params = ["fs.Dir", "String"]
+result = "Result<fs.File, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap open-entry"
+
+[[function]]
 name = "open_write"
 module = "fs"
 params = ["fs.Dir", "String"]
@@ -5616,3 +5626,13 @@ uses = ["fs.read"]
 behavior = ["state", "nonportable"]
 allocates = true
 implementation = "cap lstat"
+
+[[function]]
+name = "stat"
+module = "fs"
+params = ["read fs.File"]
+result = "Result<fs.Metadata, fs.Error>"
+uses = ["fs.read"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "cap file-stat"

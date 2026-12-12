@@ -15,7 +15,7 @@
 //! `// directories: <path>, ...` and `// stdin: <bytes>` (each line's bytes in order, with `\n`, `\r`, `\t`, `\\`
 //! and `\xNN` escapes), and claim the Core rules it exercises, `// rules: <id>, ...`. `// allow: <grant>, ...`
 //! narrows every launch of the program as `wzi run --allow` does, and `// world: <json>` gives its simulated host
-//! the `processes` and `network` of a `wzi test --simulation` world. Standard output is compared as bytes.
+//! the `processes`, `network` and `links` of a `wzi test --simulation` world. Standard output is compared as bytes.
 //! A program under `programs/levels/<level>/` is read at that language level, and a project there at the level
 //! its manifest names; a fix project whose `src/main.wzi` opens with `// to: <level>` is migrated to that level
 //! instead of fixed, its moved modules compared with `.fixed`, a refusal with `migration.stderr`, and the moved
@@ -245,12 +245,13 @@ fn simulated(json: &str) -> SimulationWorld {
     let rest = SimulationWorld {
         processes: Vec::new(),
         network: wizexec::runtime::ScriptedNetwork::default(),
+        links: BTreeMap::new(),
         ..world.clone()
     };
     assert_eq!(
         rest,
         SimulationWorld::default(),
-        "`// world:` holds `processes` and `network` only"
+        "`// world:` holds `processes`, `network` and `links` only"
     );
     world
 }
@@ -837,6 +838,7 @@ fn host(case: &Case, mut driver: SimulationDriver) -> SimulationDriver {
     driver.stdin = case.stdin.iter().copied().collect();
     driver.scripts.clone_from(&case.world.processes);
     driver.network.clone_from(&case.world.network);
+    driver.links.clone_from(&case.world.links);
     driver
 }
 

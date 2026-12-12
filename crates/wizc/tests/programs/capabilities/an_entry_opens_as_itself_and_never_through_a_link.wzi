@@ -1,0 +1,27 @@
+// run
+// file: data/notes.txt hello
+// directories: data/sub
+// world: {"links": {"/data/alias": "notes.txt"}}
+import std.fs
+
+fn describe(dir: fs.Dir, name: String) -> String uses fs.read {
+    let file = match fs.open_entry(dir, name) {
+        Ok(file) => file
+        Err(error) => return "{name}: {error}"
+    }
+    match fs.stat(file) {
+        Ok(found) => "{name}: {found.kind} of {found.size} bytes"
+        Err(error) => "{name}: {error}"
+    }
+}
+
+fn main(caps: Caps) -> Result<(), fs.Error> uses fs.read, io {
+    let dir = try fs.read_only(caps, "data")
+    for name in ["notes.txt", "sub", "alias", "missing"] {
+        print(describe(dir, name))
+    }
+    var followed = try fs.open_read(dir, "alias")
+    let read = try fs.read(&followed, 16)
+    print("open_read follows alias to {read.len()} bytes")
+    Ok(())
+}
