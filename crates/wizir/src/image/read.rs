@@ -669,19 +669,12 @@ impl Reader<'_> {
         if !leads {
             return self.fail("the type tables begin with this toolchain's built-in types");
         }
-        let (struct_templates, enum_templates) = crate::types::catalogue_templates(&mut self.types);
-        let declared = structs
-            .iter()
-            .zip(&struct_templates)
-            .all(|(info, (generics, fields))| {
-                info.generics == *generics && info.field_types == *fields
-            })
-            && enums
-                .iter()
-                .zip(&enum_templates)
-                .all(|(info, (generics, payloads))| {
-                    info.generics == *generics && info.payloads == *payloads
-                });
+        let (built_structs, built_enums) = crate::types::catalogue_world(&mut self.types);
+        let declared = structs.iter().zip(&built_structs).all(|(info, built)| {
+            info.generics == built.generics && info.field_types == built.field_types
+        }) && enums.iter().zip(&built_enums).all(|(info, built)| {
+            info.generics == built.generics && info.payloads == built.payloads
+        });
         let within = |generics: u32, ty: &TypeId| self.types.params(*ty) <= generics;
         let parameters = structs
             .iter()

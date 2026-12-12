@@ -325,7 +325,7 @@ pub fn project(
 ) -> Option<TypeId> {
     let shape = types.get(ty)?.clone();
     Some(match (shape, proj) {
-        (Shape::Any, _) => ty,
+        (Shape::Any, _) | (Shape::List(_) | Shape::Bytes, Proj::Slice(_)) => ty,
         (Shape::Struct(id, args), Proj::Field(field)) => {
             let template = *world
                 .structs
@@ -359,7 +359,6 @@ pub fn project(
         (Shape::Map(_, value), Proj::Key(_)) => {
             types.intern(Shape::Enum(world.option, vec![value]))
         }
-        (Shape::List(_) | Shape::Bytes, Proj::Slice(_)) => ty,
         _ => return None,
     })
 }
@@ -437,13 +436,6 @@ pub fn catalogue_world(
     Vec<crate::run_world::RunEnum>,
 ) {
     catalogue::world(types)
-}
-
-/// Each catalogue declaration's type parameters and field types, which a program's world begins with.
-pub fn catalogue_templates(
-    types: &mut Types,
-) -> (Vec<(u32, Vec<TypeId>)>, Vec<(u32, Vec<Vec<TypeId>>)>) {
-    catalogue::templates(types)
 }
 
 struct Walker<'walk, 'program> {
