@@ -1,0 +1,10 @@
+close c
+close a
+matched b
+close b
+close e
+close d
+bound f
+opened g
+end
+close f

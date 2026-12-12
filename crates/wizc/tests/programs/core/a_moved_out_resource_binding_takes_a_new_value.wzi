@@ -1,0 +1,28 @@
+// run
+resource Res {
+    name: String
+}
+
+fn close(r: Res) uses io {
+    match r {
+        Res(name: name) => print("close {name}")
+    }
+}
+
+struct Pair {
+    r: Res
+    label: String
+}
+
+fn main() uses io {
+    var r = Res(name: "a")
+    close(r)
+    r = Res(name: "b")
+    var p = Pair(r: Res(name: "c"), label: "one")
+    close(p.r)
+    p.r = Res(name: "d")
+    var q = Pair(r: Res(name: "e"), label: "two")
+    close(q.r)
+    q = Pair(r: Res(name: "f"), label: "three")
+    print("{p.label} {q.label}")
+}

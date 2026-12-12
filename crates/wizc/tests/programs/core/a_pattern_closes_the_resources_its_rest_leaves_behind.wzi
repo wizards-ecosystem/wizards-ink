@@ -1,0 +1,44 @@
+// run
+resource Res {
+    name: String
+}
+
+fn close(r: Res) uses io {
+    match r {
+        Res(name: name) => print("close {name}")
+    }
+}
+
+struct Three {
+    a: Res
+    b: Res
+    c: Res
+    n: String
+}
+
+enum Box {
+    Full(Res)
+    Empty
+}
+
+fn open(b: Box) uses io {
+    match b {
+        Full(Res(name: name)) => print("opened {name}")
+        Empty => print("empty")
+    }
+}
+
+fn main() uses io {
+    match Three(a: Res(name: "a"), b: Res(name: "b"), c: Res(name: "c"), n: "x") {
+        Three(a: _, b: kept, ..) => print("matched {kept.name}")
+    }
+    let Three(c: last, ..) = Three(
+        a: Res(name: "d"),
+        b: Res(name: "e"),
+        c: Res(name: "f"),
+        n: "y",
+    )
+    print("bound {last.name}")
+    open(Full(Res(name: "g")))
+    print("end")
+}
