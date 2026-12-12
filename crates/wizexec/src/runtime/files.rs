@@ -1,6 +1,6 @@
 use std::fmt;
 use std::io;
-use std::path::{Component, Path};
+use std::path::{Component, Path, is_separator};
 
 #[cfg(not(target_family = "wasm"))]
 mod host;
@@ -451,13 +451,13 @@ fn same_part(left: &str, right: &str) -> bool {
 }
 
 fn absolute(text: &str) -> bool {
-    text.starts_with(['/', '\\']) || (cfg!(windows) && text.as_bytes().get(1) == Some(&b':'))
+    text.starts_with(is_separator) || (cfg!(windows) && text.as_bytes().get(1) == Some(&b':'))
 }
 
 pub(super) fn parts(base: &str, text: &str) -> Option<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let from = if absolute(text) { "" } else { base };
-    for piece in from.split(['/', '\\']).chain(text.split(['/', '\\'])) {
+    for piece in from.split(is_separator).chain(text.split(is_separator)) {
         match piece {
             "" | "." => {}
             ".." => {
