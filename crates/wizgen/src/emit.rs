@@ -16,7 +16,7 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 
 use crate::SlotTag;
 use crate::aggregates::Shape;
-use crate::eligibility::{scalar_closure_plan, schedule_op};
+use crate::eligibility::{cleanup_needs_runtime, scalar_closure_plan, schedule_op};
 use wizexec::native::{STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN};
 use wizir::code::Program;
 use wizir::code::{Body, Mode as OperandMode, Op, Reg, local_operand};
@@ -165,7 +165,8 @@ pub(super) fn emit_op(
         | Op::TupleWrite(..) => emit_place_op(builder, op, pc, targets, context),
         Op::Call(..) => emit_call_op(builder, op, pc, targets, context),
         Op::Cleanup(_, plan)
-            if resource_cleanup(context.program, plan) || context.channel_retirements =>
+            if cleanup_needs_runtime(context.body, context.program, plan)
+                || context.channel_retirements =>
         {
             emit_vm_exit(builder, regs, context.exit, pc, STATUS_CLEANUP);
             Ok(())
@@ -219,13 +220,6 @@ pub(super) fn emit_op(
             targets.next(builder, pc)
         }
     }
-}
-
-pub(super) fn resource_cleanup(program: &Program, plan: u32) -> bool {
-    program.cleanups[plan as usize]
-        .entries
-        .iter()
-        .any(|drop| drop.holds_resource)
 }
 
 pub(super) fn emit_vm_fallback(
@@ -412,7 +406,7 @@ fn emit_value_op(
                 );
             }
         }
-        Op::FnRef(dst, _) | Op::StructCtorRef(dst, _) => {
+        Op::FnRef(dst, _) | Op::StructCtorRef(dst, _) | Op::BuiltinRef(dst, _) => {
             emit_state_helper_call(
                 builder,
                 context,

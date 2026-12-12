@@ -1,5 +1,5 @@
 use wizexec::interp::builtins::runs_on_host;
-use wizexec::native::{builtin_writeback, local_call_writebacks};
+use wizexec::native::{builtin_writeback, local_call_writebacks, native_host_wait};
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::code::{
@@ -255,6 +255,8 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
             _,
             _,
         )
+        | Op::CallDefault(..)
+        | Op::VariantRef(..)
         | Op::Decompose(..)
         | Op::List(..)
         | Op::Tuple(..)
@@ -292,11 +294,15 @@ pub(super) fn schedule_op(
             Some((ScheduleOp::Join, dst, handle, 0))
         }
         Op::Call(dst, Callee::Builtin(id), start, count, 0) => {
-            let operation = match (program.world.builtins.get(id.0 as usize)?.row.kind, count) {
+            let kind = program.world.builtins.get(id.0 as usize)?.row.kind;
+            let operation = match (kind, count) {
                 (Builtin::ChanNew, 1) => ScheduleOp::ChannelOpen,
                 (Builtin::ChanSend, 2) => ScheduleOp::ChannelSend,
                 (Builtin::ChanReceive, 1) => ScheduleOp::ChannelReceive,
                 (Builtin::ChanClose, 1) => ScheduleOp::ChannelClose,
+                _ if native_host_wait(kind).is_some() => {
+                    return Some((ScheduleOp::HostWait, dst, start, count));
+                }
                 _ => return None,
             };
             Some((operation, dst, start, 0))
@@ -343,6 +349,11 @@ pub(super) fn op_is_native(
 ) -> bool {
     let op = body.code[pc];
     let local = |reg: Reg| !body.cells.contains(&reg);
+    if let Op::BuiltinRef(dst, id) = op {
+        let kind = program.world.builtins[id.0 as usize].row.kind;
+        return local(dst)
+            && (runs_on_host(kind) || admission.standalone && native_host_wait(kind).is_some());
+    }
     if admission.standalone && (schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..))) {
         return admission.scheduling && native_regs(op, program).into_iter().all(local);
     }
@@ -359,6 +370,11 @@ pub(super) fn op_is_native(
         if !resource_owner && !scheduled_owners && !counted_channels {
             return false;
         }
+    }
+    if let Op::Cleanup(scratch, plan) = op {
+        return local(scratch)
+            && program.cleanups[plan as usize].vacancies.is_empty()
+            && (admission.standalone || !cleanup_needs_runtime(body, program, plan));
     }
     if hosted_place_is_native(op, body, program)
         || closure_is_native(op, body, program, admission.standalone)
@@ -401,18 +417,6 @@ pub(super) fn op_is_native(
         | Op::Decompose(..) => true,
         Op::Some(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
             local(dst) && local(src)
-        }
-        Op::Cleanup(scratch, plan) => {
-            local(scratch) && {
-                let plan = &program.cleanups[plan as usize];
-                plan.vacancies.is_empty()
-                    && (plan
-                        .entries
-                        .iter()
-                        .all(|drop| local(drop.slot) && !drop.holds_resource)
-                        || admission.standalone
-                            && plan.entries.iter().any(|drop| drop.holds_resource))
-            }
         }
         Op::Load(..) => load_is_native(op, body, kinds, program),
         Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
@@ -460,6 +464,15 @@ pub(super) fn op_is_native(
         }
         Op::IterElem(dst, local_operand!(src, OperandMode::Move), index) => {
             admission.standalone && local(dst) && local(src) && local(index)
+        }
+        Op::Call(dst, callee @ Callee::Bound(reg, _), start, count, 0) => {
+            let width = wizir::code::call_window(
+                &program.bound_calls,
+                &program.dictionary_calls,
+                callee,
+                count,
+            );
+            local(dst) && local(reg) && window_is_local(body, start, width)
         }
         Op::Call(dst, Callee::Value(callee), start, count, 0) => {
             local(dst) && local(callee) && window_is_local(body, start, count)
@@ -615,6 +628,13 @@ fn root_is_copyable(body: &Body, root: Root) -> bool {
         Root::Local(_) => true,
         Root::Capture(index) => !body.captures[index as usize].ownership.is_linear(),
     }
+}
+
+pub(super) fn cleanup_needs_runtime(body: &Body, program: &Program, plan: u32) -> bool {
+    program.cleanups[plan as usize]
+        .entries
+        .iter()
+        .any(|drop| drop.holds_resource || body.cells.contains(&drop.slot))
 }
 
 pub(super) fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {

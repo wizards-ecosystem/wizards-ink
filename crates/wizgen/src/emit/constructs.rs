@@ -71,7 +71,7 @@ pub(super) fn emit_call_op(
             );
             return Ok(());
         }
-        Op::Call(_, Callee::Value(callee), start, count, 0) => {
+        Op::Call(_, Callee::Value(callee) | Callee::Bound(callee, _), start, count, 0) => {
             emit_value_call(builder, context, pc, callee, start, count);
             return Ok(());
         }

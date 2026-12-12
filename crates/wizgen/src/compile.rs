@@ -19,10 +19,12 @@ use wizir::code::{
 
 use super::dataflow::unique_reaching_assignment;
 use super::dataflow::{abnormal_cleanup_publication, initialized_registers, owning_registers};
-use super::eligibility::{DirectParameterKind, fallthrough_only, field_path, list_index};
+use super::eligibility::{
+    DirectParameterKind, cleanup_needs_runtime, fallthrough_only, field_path, list_index,
+};
 use super::emit::{
     EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
-    resource_cleanup, store_exit,
+    store_exit,
 };
 use super::fusion::{FusedStruct, FusionRun, fused_struct_projects};
 use super::guarded_returns::DirectGuardedReturn;
@@ -370,7 +372,7 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
             resumable[pc] = true;
         }
         if native[pc]
-            && (matches!(*op, Op::Cleanup(_, plan) if resource_cleanup(program, plan))
+            && (matches!(*op, Op::Cleanup(_, index) if cleanup_needs_runtime(body, program, index))
                 || matches!(*op, Op::MapLit(_, _, _, true))
                 || (plan.standalone && matches!(*op, Op::Call(_, Callee::Builtin(_), _, _, _))))
         {
@@ -1081,7 +1083,13 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
             Op::Return(_)
             | Op::Panic(_)
             | Op::Unreachable
-            | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _)
+            | Op::Call(
+                _,
+                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_) | Callee::Bound(..),
+                _,
+                _,
+                _,
+            )
             | Op::CallDefault(..)
             | Op::ConstRef(..)
             | Op::Spawn(..) => {

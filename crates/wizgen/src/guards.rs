@@ -134,7 +134,7 @@ pub(super) fn native_resume_points(body: &Body, native: &[bool], entries: &[bool
             op,
             Op::Call(
                 _,
-                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_),
+                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_) | Callee::Bound(..),
                 _,
                 _,
                 _

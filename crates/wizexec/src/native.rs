@@ -160,6 +160,7 @@ pub enum ScheduleOp {
     ChannelSend,
     ChannelReceive,
     ChannelClose,
+    HostWait,
 }
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
@@ -173,6 +174,16 @@ pub trait NativeHost: Host {
     fn literal(&mut self, index: u32) -> GuestValue;
     fn constants(&mut self) -> &mut ConstantCache;
     fn depth(&mut self) -> &mut CallDepth;
+    fn schedules_native_tasks(&self) -> bool {
+        false
+    }
+}
+
+pub fn native_host_wait(
+    kind: wizir::builtin::Builtin,
+) -> Option<crate::interp::builtins::WaitKind> {
+    use crate::interp::builtins::{WaitKind, wait_kind};
+    wait_kind(kind).filter(|kind| matches!(kind, WaitKind::Sleep { .. }))
 }
 
 /// Counted per OS thread since the last reset.
@@ -377,6 +388,12 @@ pub enum NativeSchedule {
         op: crate::scheduler::channels::Operation,
         dst: Reg,
         start: Reg,
+    },
+    HostWait {
+        kind: crate::interp::builtins::WaitKind,
+        dst: Reg,
+        start: Reg,
+        count: u32,
     },
 }
 

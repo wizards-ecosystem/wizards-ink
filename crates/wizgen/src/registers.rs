@@ -479,10 +479,12 @@ fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
 
 fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
-        Op::Call(dst, Callee::Value(callee), start, count, _) => [dst, callee]
-            .into_iter()
-            .chain(start..start + count)
-            .collect(),
+        Op::Call(dst, Callee::Value(callee) | Callee::Bound(callee, _), start, count, _) => {
+            [dst, callee]
+                .into_iter()
+                .chain(start..start + count)
+                .collect()
+        }
         Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 1..) => {
             op.effects(program.tables()).changes().collect()
         }

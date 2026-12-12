@@ -277,6 +277,10 @@ impl NativeHost for Machine<'_> {
     fn depth(&mut self) -> &mut CallDepth {
         &mut self.depth
     }
+
+    fn schedules_native_tasks(&self) -> bool {
+        true
+    }
 }
 
 impl Machine<'_> {

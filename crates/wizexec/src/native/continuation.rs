@@ -13,7 +13,9 @@ use wizir::ids::ConstId;
 use wizir::span::Span;
 
 use super::cleanup::NativeDelivery;
-use super::hosted::{place_steps, with_mut_place_root, with_place_root, write_selected_place};
+use super::hosted::{
+    call_builtin, place_steps, with_mut_place_root, with_place_root, write_selected_place,
+};
 use super::objects::{
     NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
     NativePendingHandle, NativeSlot, NativeSpawn, NativeSpawnDestination, NativeStartedTask,
@@ -21,16 +23,16 @@ use super::objects::{
 use super::state::{NativeState, is_owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
-    CompiledBody, CompiledProgram, HELPER_FALLBACK, HELPER_SUCCESS, LocalWriteback,
-    NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeSchedule, NativeTrap,
-    NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
-    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
-    SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED,
-    SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL, STATUS_CLEANUP,
-    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_RETIRE,
-    STATUS_SCHEDULE, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL, STATUS_VM_FALLBACK,
-    STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition, direct_stack_floor,
-    stack,
+    CompiledBody, CompiledProgram, HELPER_DELIVERY, HELPER_FALLBACK, HELPER_RAISED, HELPER_SUCCESS,
+    LocalWriteback, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeHost, NativeSchedule,
+    NativeTrap, NativeTrapKind, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, SLOT_BORROWED,
+    SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT,
+    SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_UNINIT, SLOT_UNIT, STATUS_CALL,
+    STATUS_CLEANUP, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC,
+    STATUS_RETIRE, STATUS_SCHEDULE, STATUS_SPAWN, STATUS_SYNTHETIC, STATUS_VALUE_CALL,
+    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType, ScheduleOp, TRAP_RAISED, count_transition,
+    direct_stack_floor, native_host_wait, stack,
 };
 
 enum ReturnedWriteback {
@@ -226,6 +228,23 @@ impl CompiledProgram {
                             channel(Operation::Receive)
                         }
                         op if op == ScheduleOp::ChannelClose as u32 => channel(Operation::Close),
+                        op if op == ScheduleOp::HostWait as u32 => {
+                            let program = host.program();
+                            let Op::Call(_, Callee::Builtin(id), _, _, 0) =
+                                program.body(active).code[exit.pc as usize]
+                            else {
+                                return Err("a host wait requires a checked builtin call".into());
+                            };
+                            let kind =
+                                native_host_wait(program.world.builtins[id.0 as usize].row.kind)
+                                    .ok_or("a native host wait requires a parking operation")?;
+                            NativeSchedule::HostWait {
+                                kind,
+                                dst: exit.dst,
+                                start: exit.start,
+                                count: exit.count,
+                            }
+                        }
                         op => return Err(format!("unknown native scheduling request {op}")),
                     };
                     return Ok((NativeChunk::Schedule(request), remaining));
@@ -387,19 +406,82 @@ impl CompiledProgram {
         exit: &NativeExit,
     ) -> Option<NativeChunk> {
         let program = host.program();
-        let Op::Call(dst, Callee::Value(reg), start, count, 0) =
-            program.body(state.body).code[exit.pc as usize]
-        else {
+        let body = program.body(state.body);
+        let op @ Op::Call(dst, callee, start, count, 0) = body.code[exit.pc as usize] else {
             return Some(NativeChunk::VmFallback);
         };
         let end = start + count;
         if !(start..end).all(|reg| state.holds_value(reg)) {
             return Some(NativeChunk::VmFallback);
         }
+        if let Callee::Bound(dictionary, index) = callee {
+            let Some(arm) =
+                state.with_value(dictionary, |value| value.bound_arm(program, index, count))
+            else {
+                return Some(NativeChunk::VmFallback);
+            };
+            let (declaration, bounds) = match arm {
+                Ok(arm) => arm,
+                Err(message) => {
+                    return Some(NativeChunk::Raised(host.raise(
+                        body.module,
+                        body.spans[exit.pc as usize],
+                        message.into(),
+                    )));
+                }
+            };
+            let Some(target) = program.callee_body(Callee::Dictionary(declaration)) else {
+                return Some(NativeChunk::VmFallback);
+            };
+            if !self.supports_region(target, 0) {
+                return Some(NativeChunk::VmFallback);
+            }
+            let call = NativeExit {
+                target: target.0,
+                dst,
+                start,
+                count: count + bounds.len() as u32,
+                ..*exit
+            };
+            for (slot, value) in (end..).zip(bounds) {
+                state.write_value(slot, value);
+            }
+            return self.enter_call_exit(state, host, task, &call, Vec::new());
+        }
+        let Callee::Value(reg) = callee else {
+            return Some(NativeChunk::VmFallback);
+        };
         let Some(value) = state.with_value(reg, GuestValue::clone) else {
             return Some(NativeChunk::VmFallback);
         };
         let (target, captures) = match value {
+            GuestValue::Builtin(id) => {
+                if host.schedules_native_tasks()
+                    && let Some(kind) =
+                        native_host_wait(program.world.builtins[id.0 as usize].row.kind)
+                {
+                    return Some(NativeChunk::Schedule(NativeSchedule::HostWait {
+                        kind,
+                        dst,
+                        start,
+                        count,
+                    }));
+                }
+                return match call_builtin(state, host, op, id, exit.pc) {
+                    HELPER_SUCCESS => {
+                        state.pc = exit.pc + 1;
+                        None
+                    }
+                    HELPER_RAISED => Some(NativeChunk::Raised(
+                        state
+                            .raised
+                            .take()
+                            .expect("a failed builtin raised a panic"),
+                    )),
+                    HELPER_DELIVERY => Some(NativeChunk::CallDelivery { dst }),
+                    _ => Some(NativeChunk::VmFallback),
+                };
+            }
             GuestValue::Fn(function) => {
                 let id = program
                     .world

@@ -273,46 +273,60 @@ impl Vm<'_> {
                 let parent_base = parent.base;
                 let caller_info = self.program.body(caller.body);
                 let op = caller_info.code[caller.call_pc as usize];
-                let (writebacks, cache_const) = match op {
-                    Op::Call(
-                        dst,
-                        callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
-                        start,
-                        count,
-                        writebacks,
-                    ) => {
-                        assert_eq!(
-                            (dst, start, count),
-                            (caller.dst, caller.arg_start, caller.arg_count)
-                        );
-                        assert_eq!(self.program.callee_body(callee), Some(frame.body));
-                        (writebacks, None)
-                    }
-                    Op::Call(dst, Callee::Value(_), start, count, 0) => {
-                        assert_eq!(
-                            (dst, start, count),
-                            (caller.dst, caller.arg_start, caller.arg_count)
-                        );
-                        (0, None)
-                    }
-                    Op::CallDefault(dst, body) => {
-                        assert_eq!(
-                            (dst, 0, 0),
-                            (caller.dst, caller.arg_start, caller.arg_count)
-                        );
-                        assert_eq!(body, frame.body);
-                        (0, None)
-                    }
-                    Op::ConstRef(dst, id) => {
-                        assert_eq!(
-                            (dst, 0, 0),
-                            (caller.dst, caller.arg_start, caller.arg_count)
-                        );
-                        assert_eq!(self.program.consts[id.0 as usize], frame.body);
-                        (0, Some(id))
-                    }
-                    _ => unreachable!("handoff retains the original call"),
-                };
+                let (writebacks, cache_const) =
+                    match op {
+                        Op::Call(
+                            dst,
+                            callee @ (Callee::Fn(_) | Callee::Dictionary(_)),
+                            start,
+                            count,
+                            writebacks,
+                        ) => {
+                            assert_eq!(
+                                (dst, start, count),
+                                (caller.dst, caller.arg_start, caller.arg_count)
+                            );
+                            assert_eq!(self.program.callee_body(callee), Some(frame.body));
+                            (writebacks, None)
+                        }
+                        Op::Call(dst, Callee::Value(_), start, count, 0) => {
+                            assert_eq!(
+                                (dst, start, count),
+                                (caller.dst, caller.arg_start, caller.arg_count)
+                            );
+                            (0, None)
+                        }
+                        Op::Call(dst, Callee::Bound(_, index), start, count, 0) => {
+                            assert_eq!((dst, start), (caller.dst, caller.arg_start));
+                            assert!(caller.arg_count >= count);
+                            assert!(self.program.bound_calls[index as usize].arms.iter().any(
+                                |&arm| {
+                                    self.program.callee_body(Callee::Dictionary(arm))
+                                        == Some(frame.body)
+                                        && self.program.dictionary_calls[arm as usize].params.len()
+                                            == caller.arg_count as usize
+                                }
+                            ));
+                            (0, None)
+                        }
+                        Op::CallDefault(dst, body) => {
+                            assert_eq!(
+                                (dst, 0, 0),
+                                (caller.dst, caller.arg_start, caller.arg_count)
+                            );
+                            assert_eq!(body, frame.body);
+                            (0, None)
+                        }
+                        Op::ConstRef(dst, id) => {
+                            assert_eq!(
+                                (dst, 0, 0),
+                                (caller.dst, caller.arg_start, caller.arg_count)
+                            );
+                            assert_eq!(self.program.consts[id.0 as usize], frame.body);
+                            (0, Some(id))
+                        }
+                        _ => unreachable!("handoff retains the original call"),
+                    };
                 parent.plan = self.program.suspended_plan(caller.body, caller.call_pc);
                 parent.taken.clear();
                 let site = Site {

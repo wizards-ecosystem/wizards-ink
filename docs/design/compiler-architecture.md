@@ -162,10 +162,12 @@ bytes and the target. It produces the same relocatable object for the same input
 CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
 Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
-instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision and channel
-operations hand scheduling requests to `wizexec`. The VM and executable use its task slots,
-ready queue, scope results and channel transitions. Bodies are local symbols (`wizzy_body_N`, `wizzy_direct_N`);
-they call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
+instruction has no standalone lowering. Compiled scopes, spawns, joins, supervision, channel
+operations and timer waits hand scheduling requests to `wizexec`. A timer parks its task
+until the driver reports completion or cancellation abandons the wait. The VM and executable
+use the same task slots, ready queue, scope results and channel transitions. Bodies are
+local symbols (`wizzy_body_N`, `wizzy_direct_N`).
+They call the runtime helpers by the symbols `wizexec` exports, `wizzy_native_*`, the same names
 the JIT resolves to addresses. The object defines the executable's C `main`, which makes one
 call, `return wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch);` (C ABI,
 `int` result), into the runtime archive; the archive defines no `main` and names none of the data

@@ -15,6 +15,7 @@ use wizir::code::{
     Body, BodyId, Callee, CaptureSrc, Mode, Op, Place, Program, Proj, Reg, Root, Writeback,
     local_operand, local_place, operand, resume_plan,
 };
+use wizir::ids::BuiltinId;
 
 use super::cleanup::NativeDelivery;
 use super::state::NativeState;
@@ -139,23 +140,34 @@ pub unsafe extern "C" fn wizzy_native_builtin(
         return HELPER_FALLBACK;
     };
     let program = host.program();
-    let (Some(kind), Some((module, span))) = (
-        program
-            .world
-            .builtins
-            .get(id as usize)
-            .map(|builtin| builtin.row.kind),
-        site(program, state.body, pc),
-    ) else {
+    let Some(&op) = program.body(state.body).code.get(pc as usize) else {
         return HELPER_FALLBACK;
     };
-    let op = program.body(state.body).code[pc as usize];
-    let Op::Call(target, Callee::Builtin(builtin), first, len, writebacks) = op else {
+    let Op::Call(target, Callee::Builtin(builtin), first, len, _) = op else {
         return HELPER_FALLBACK;
     };
-    if (target, builtin.0, first, len) != (dst, id, start, count) || !runs_on_host(kind) {
+    if (target, builtin.0, first, len) != (dst, id, start, count) {
         return HELPER_FALLBACK;
     }
+    call_builtin(state, host, op, builtin, pc)
+}
+
+pub(super) fn call_builtin(
+    state: &mut NativeState,
+    host: &mut dyn NativeHost,
+    op: Op,
+    builtin: BuiltinId,
+    pc: u32,
+) -> i32 {
+    let Op::Call(dst, callee, start, count, writebacks) = op else {
+        return HELPER_FALLBACK;
+    };
+    let (program, arguments) = (host.program(), start..start + count);
+    let kind = program.world.builtins[builtin.0 as usize].row.kind;
+    if !runs_on_host(kind) {
+        return HELPER_FALLBACK;
+    }
+    let (module, span) = site(program, state.body, pc).expect("a checked builtin call has a site");
     let entry = if writebacks == 0 {
         None
     } else {
@@ -194,7 +206,7 @@ pub unsafe extern "C" fn wizzy_native_builtin(
                 || drops
                     .iter()
                     .any(|drop| drop.slot == reg && drop.holds_resource)
-                    && !program.reads_param(Callee::Builtin(builtin), param as usize),
+                    && !program.reads_param(callee, param as usize),
         );
     }
     let args = arguments
@@ -498,6 +510,7 @@ pub unsafe extern "C" fn wizzy_native_function_ref(state: *mut NativeState, pc: 
             )
         }
         Op::StructCtorRef(dst, id) => (dst, GuestValue::StructCtor(id)),
+        Op::BuiltinRef(dst, id) => (dst, GuestValue::Builtin(id)),
         Op::VariantRef(dst, id, variant) => (dst, GuestValue::VariantCtor(id, variant)),
         _ => return HELPER_FALLBACK,
     };

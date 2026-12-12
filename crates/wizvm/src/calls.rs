@@ -176,33 +176,9 @@ impl Vm<'_> {
                 &held
             }
         };
-        let declaration = match value.copy_fields([0]) {
-            Some(Value::Int(conformance)) => usize::try_from(conformance)
-                .ok()
-                .and_then(|conformance| self.program.conformance_slots.get(conformance))
-                .and_then(|&arm| {
-                    self.program.bound_calls[index as usize]
-                        .arms
-                        .get(arm as usize)
-                })
-                .copied(),
-            _ => None,
-        };
-        let nested = declaration.and_then(|declaration| {
-            let params = self.program.dictionary_calls[declaration as usize]
-                .params
-                .len() as u32;
-            (0..params - call.count)
-                .map(|field| value.copy_fields([1 + field]))
-                .collect::<Option<Vec<Value>>>()
-        });
-        let (Some(declaration), Some(bounds)) = (declaration, nested) else {
-            return Err(self.raise_boxed(
-                site.module,
-                site.span,
-                "invalid WIR dictionary for a bound call".into(),
-            ));
-        };
+        let (declaration, bounds) = value
+            .bound_arm(self.program, index, call.count)
+            .map_err(|message| self.raise_boxed(site.module, site.span, message.into()))?;
         for (offset, bound) in (call.count..).zip(bounds) {
             self.set_reg(base, call.start + offset, bound);
         }

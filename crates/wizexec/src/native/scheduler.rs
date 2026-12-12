@@ -7,13 +7,14 @@ use wizir::span::Span;
 
 use crate::execution::{CallAdmission, CallDepth, CallOwnership, FUEL, FailureCause, TaskKey};
 use crate::interp::Panic;
+use crate::interp::builtins::{Host, Prepared, WaitKind};
 use crate::interp::heap::{
     DomainLayout, RunningMachine, TaskActivation, TaskContext, deactivate_task, retirements_pending,
 };
 use crate::interp::value::{
     ChanSender, ChanState, ClosureValue, Heap, TaskResult, Value, drain_deferred,
 };
-use crate::runtime::host::{HostSignal, signals};
+use crate::runtime::host::{Completion, HostSignal, OpId, signals};
 use crate::scheduler::channels::{self, Operation, SendTo};
 use crate::scheduler::{
     Ready, ScopeResult, ScopeResults, TaskHandle, TaskSlots, fault_value, is_contained,
@@ -44,6 +45,7 @@ enum Wait {
     UnwindScope(usize),
     Send(u64, Reg),
     Receive(u64),
+    Host(OpId),
 }
 
 enum Reply {
@@ -86,6 +88,8 @@ struct Task {
     wait: Option<Wait>,
     channel: Option<Channel>,
     reply: Option<Reply>,
+    host_wait: Option<OpId>,
+    completion: Option<Completion>,
     cancelling: bool,
     stalled: bool,
 }
@@ -150,6 +154,7 @@ struct Scheduler<'run> {
     host: &'run mut dyn NativeHost,
     tasks: TaskSlots<Task>,
     ready: Ready,
+    host_ops: BTreeMap<OpId, TaskKey>,
     next_channel: u64,
     termination: Option<Box<Panic>>,
     global_exit: Option<(TaskKey, Box<Panic>)>,
@@ -188,6 +193,8 @@ pub fn run(
         wait: None,
         channel: None,
         reply: None,
+        host_wait: None,
+        completion: None,
         cancelling: false,
         stalled: false,
     };
@@ -196,6 +203,7 @@ pub fn run(
         host,
         tasks: TaskSlots::new(root),
         ready: Ready::default(),
+        host_ops: BTreeMap::new(),
         next_channel: 0,
         termination: None,
         global_exit: None,
@@ -227,13 +235,50 @@ impl Scheduler<'_> {
                 }
                 self.tasks[slot] = Some(task);
             }
-            self.signal();
-            slot = if let Some(next) = self.ready.next(self.host.driver()) {
-                next
-            } else {
-                self.resume_stalled()
-            };
+            slot = self.next_ready();
         }
+    }
+
+    fn next_ready(&mut self) -> usize {
+        loop {
+            self.signal();
+            let idle = self.ready.is_empty();
+            let mut completed = false;
+            if !self.host_ops.is_empty() {
+                for completion in self.host.driver().complete(idle) {
+                    let Some(key) = self.host_ops.remove(&completion.op) else {
+                        continue;
+                    };
+                    let task = self
+                        .tasks
+                        .get_task_mut(key)
+                        .expect("a host wait has a live task");
+                    assert!(task.wait == Some(Wait::Host(completion.op)));
+                    task.completion = Some(completion);
+                    self.ready.enqueue(key.slot as usize);
+                    completed = true;
+                }
+                if idle {
+                    self.signal();
+                }
+            }
+            if let Some(next) = self.ready.next(self.host.driver()) {
+                return next;
+            }
+            if !completed {
+                return self.resume_stalled();
+            }
+        }
+    }
+
+    fn abandon_host(&mut self, task: &mut Task) {
+        let Some(op) = task.host_wait.take() else {
+            return;
+        };
+        if self.host_ops.remove(&op).is_some() {
+            self.host.driver().abandon(op);
+        }
+        task.completion = None;
     }
 
     fn resume_stalled(&mut self) -> usize {
@@ -385,6 +430,7 @@ impl Scheduler<'_> {
                     if std::mem::take(&mut task.stalled) {
                         let failure = task.failure(self.host, FailureCause::Deadlock, DEADLOCK);
                         task.clear_wait();
+                        self.abandon_host(task);
                         task.fail_handoff(self.host, failure);
                         continue;
                     }
@@ -408,6 +454,7 @@ impl Scheduler<'_> {
             .unwrap_or_else(|| {
                 task.failure(self.host, FailureCause::Cancellation, "task cancelled")
             });
+            self.abandon_host(task);
             task.fail_handoff(self.host, failure);
         } else if let Some(failed) = task.scopes.iter_mut().find(|scope| {
             scope.failure.is_some()
@@ -418,6 +465,7 @@ impl Scheduler<'_> {
             let (_, _, module, span) = task.site(self.host);
             failure.unwind_module = module;
             failure.unwind_span = span;
+            self.abandon_host(task);
             task.fail_handoff(self.host, failure);
         } else {
             return false;
@@ -469,7 +517,7 @@ impl Scheduler<'_> {
     fn finish_detached(&mut self, task: &mut Task, mut outcome: Outcome) -> Option<Outcome> {
         while let Some((&key, (scope, _))) = task.detached.last_key_value() {
             let live = !scope.children.is_empty();
-            if live && !task.stalled && !self.ready.is_empty() {
+            if live && !task.stalled && (!self.ready.is_empty() || !self.host_ops.is_empty()) {
                 task.finishing = Some(outcome);
                 task.wait = Some(Wait::UnwindScope(key));
                 return None;
@@ -554,6 +602,14 @@ impl Scheduler<'_> {
             NativeSchedule::Channel { op, dst, start } => {
                 return self.channel(task, op, dst, start);
             }
+            NativeSchedule::HostWait {
+                kind,
+                dst,
+                start,
+                count,
+            } => {
+                return self.host_wait(task, kind, dst, start, count);
+            }
         }
         Ok(Progress::Continue)
     }
@@ -618,6 +674,8 @@ impl Scheduler<'_> {
             wait: None,
             channel: None,
             reply: None,
+            host_wait: None,
+            completion: None,
             cancelling: false,
             stalled: false,
         });
@@ -828,6 +886,67 @@ impl Scheduler<'_> {
         Ok(Progress::Continue)
     }
 
+    fn host_wait(
+        &mut self,
+        task: &mut Task,
+        kind: WaitKind,
+        dst: Reg,
+        start: Reg,
+        count: Reg,
+    ) -> Result<Progress, String> {
+        let end = start + count;
+        let (_, _, module, span) = task.site(self.host);
+        let host: &mut dyn Host = self.host;
+        let result = if let Some(completion) = task.completion.take() {
+            assert_eq!(task.host_wait.take(), Some(completion.op));
+            completion.result
+        } else if let Some(op) = task.host_wait {
+            return Ok(Progress::Park(Wait::Host(op)));
+        } else {
+            let state = task.execution.state_mut();
+            let args = (start..end)
+                .map(|reg| {
+                    state
+                        .copy_value(reg)
+                        .ok_or("a native wait has an empty argument")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            match host.begin_wait(kind, &args, module, span) {
+                Ok(Prepared::Submit(op)) => {
+                    let id = host.driver().submit(op);
+                    self.host_ops.insert(id, task.key);
+                    task.host_wait = Some(id);
+                    return Ok(Progress::Park(Wait::Host(id)));
+                }
+                Ok(Prepared::Done(result)) => result,
+                Err(mut failure) => {
+                    failure.stack = task.execution.trace(self.host.program());
+                    return Ok(Progress::Fail(failure));
+                }
+            }
+        };
+        let state = task.execution.state_mut();
+        let args = (start..end)
+            .map(|reg| {
+                state
+                    .take_value(reg)
+                    .ok_or("a native wait lost its argument")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        match host.end_wait(kind, args, &[], result, module, span) {
+            Ok(success) => {
+                assert!(success.writeback.is_none() && success.owned.is_empty());
+                state.write_value(dst, success.value);
+                Ok(Progress::Continue)
+            }
+            Err(mut failure) => {
+                assert!(failure.owned.is_empty());
+                failure.panic.stack = task.execution.trace(self.host.program());
+                Ok(Progress::Fail(failure.panic))
+            }
+        }
+    }
+
     fn waiting(&self, key: TaskKey, matches: impl FnOnce(Wait) -> bool) -> bool {
         self.tasks.get_task(key).is_some_and(|task| {
             (!task.cancelling || task.execution.closing()) && task.wait.is_some_and(matches)
@@ -974,18 +1093,24 @@ impl Scheduler<'_> {
                     .filter(|scope| !scope.shielded)
                     .flat_map(|scope| scope.children.values().rev().copied()),
             );
-            self.ready.enqueue(key.slot as usize);
+            if !(matches!(task.wait, Some(Wait::Host(_))) && task.execution.closing()) {
+                self.ready.enqueue(key.slot as usize);
+            }
         }
     }
 
     fn retire(&mut self, mut task: Task, outcome: Outcome) -> Option<Outcome> {
         task.heap.activate();
+        self.abandon_host(&mut task);
         assert!(
             task.scopes.is_empty(),
             "every scope retires at its lexical boundary"
         );
         task.admission.retire(&mut task.depth);
         let Some(parent) = task.parent else {
+            for op in std::mem::take(&mut self.host_ops).into_keys() {
+                self.host.driver().abandon(op);
+            }
             return Some(self.root_outcome(outcome));
         };
         let owner = self
@@ -1036,7 +1161,7 @@ impl Scheduler<'_> {
                 Some(Wait::Scope(key) | Wait::UnwindScope(key)) => {
                     key == parent.scope && scope.children.is_empty()
                 }
-                Some(Wait::Send(..) | Wait::Receive(_)) | None => false,
+                Some(Wait::Send(..) | Wait::Receive(_) | Wait::Host(_)) | None => false,
             };
         if failed && scope.domain.is_none() {
             let siblings: Vec<_> = scope.children.values().copied().collect();

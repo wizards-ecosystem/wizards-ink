@@ -87,6 +87,8 @@ def rehearse(wzi, resolutions, out):
         "migration-preview", wzi, "fix", "--offline", "--to", "rehearsal", "--check", "--json", status=1
     )
     planned = json.loads(preview.stdout)
+    if "error" in planned:
+        raise ValueError(f'migration preview refused: {planned["error"]["message"]}')
     require(planned["fixed"] and not planned["withheld"], "expected a full package migration")
     require(resolved == tree_fingerprint(source), "a migration preview changed the package")
 

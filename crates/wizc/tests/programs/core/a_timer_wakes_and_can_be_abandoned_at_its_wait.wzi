@@ -1,0 +1,31 @@
+// run
+// rules: P-DRIVER, R-DEADLOCK
+import std.time
+
+fn stop_after_timer_starts(ready: Channel<Int>) -> Int uses io {
+    let _ = ready.receive()
+    print("sibling ran while the timer waited")
+    panic("cancel the timer")
+}
+
+fn main() uses io, time {
+    let nap = time.sleep_ms
+    nap(0)
+    print("timer completed")
+
+    let ready: Channel<Int> = channel(1)
+    let result = supervise {
+        scope {
+            let _ = spawn {
+                ready.send(1)
+                time.sleep_ms(10000)
+                print("timer resumed after cancellation")
+            }
+            let _ = spawn stop_after_timer_starts(ready)
+        }
+    }
+    match result {
+        Ok(_) => print("unexpected success")
+        Err(fault) => print("failed: {fault.message()}")
+    }
+}

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::diagnostics::TextEdit;
-use crate::syntax::lexer::Lexed;
+use crate::syntax::lexer::{Lexed, after_selector};
 use crate::syntax::token::TokenKind;
 use wizir::span::Span;
 
@@ -110,9 +110,9 @@ pub(crate) fn migration_edits(
 ) -> Result<Vec<TextEdit>, (Span, String)> {
     let mut edits = Vec::new();
     if !from.switches().cell_binding && to.switches().cell_binding {
-        for token in &lexed.tokens {
+        for (index, token) in lexed.tokens.iter().enumerate() {
             let replacement = match (token.kind, token.span.text(source)) {
-                (TokenKind::Var, _) => "cell",
+                (TokenKind::Var, _) if !after_selector(&lexed.tokens[..index]) => "cell",
                 (TokenKind::Ident, "cell") => "cell_value",
                 (TokenKind::Ident, "cell_value") => {
                     return Err((

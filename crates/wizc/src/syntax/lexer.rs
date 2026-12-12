@@ -7,6 +7,16 @@ use crate::level::Level;
 use crate::syntax::token::{Token, TokenKind, keyword_at};
 use wizir::span::Span;
 
+/// A keyword following a selector names a member. In particular, the standard
+/// library's `env.var` keeps its spelling when the binding keyword changes.
+pub(crate) fn after_selector(tokens: &[Token]) -> bool {
+    tokens
+        .iter()
+        .rev()
+        .find(|token| !super::tree::is_trivia(token.kind) && token.kind != TokenKind::Newline)
+        .is_some_and(|token| matches!(token.kind, TokenKind::Dot | TokenKind::QuestionDot))
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Lexed {
     pub tokens: Vec<Token>,
@@ -1032,6 +1042,9 @@ impl<'source, M: Budget> Lexer<'source, '_, M> {
 
     // A level that writes `cell` still reads `var` as a binding, so the fix is the only change recovery needs.
     fn var_at_level(&mut self, start: u32) -> Result<(), CompilerError> {
+        if after_selector(&self.tokens) {
+            return self.emit(TokenKind::Var, start);
+        }
         let span = Span::new(start, self.position);
         let mut diagnostic = self.diagnostic(
             "var-at-level",

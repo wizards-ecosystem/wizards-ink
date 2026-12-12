@@ -1,8 +1,10 @@
 // fix
 // to: rehearsal
+import std.env
 import counter
 
-fn main() uses io {
+fn main() uses env, io {
+    let _ = env.var("NAME")
     var cell = 1
     cell = cell + 1
     var total = counter.count_cells([1, 2, 3])

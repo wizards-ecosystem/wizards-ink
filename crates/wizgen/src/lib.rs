@@ -712,9 +712,13 @@ fn body_entries(
     for (pc, op) in body.code.iter().enumerate() {
         let scheduled = demands.standalone && eligibility::schedule_op(*op, program).is_some();
         let entry = match op {
-            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_), _, _, _) => {
-                native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
-            }
+            Op::Call(
+                _,
+                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Value(_) | Callee::Bound(..),
+                _,
+                _,
+                _,
+            ) => native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc],
             Op::ConstRef(..) | Op::CallDefault(..) | Op::Spawn(..) => true,
             _ => scheduled,
         };

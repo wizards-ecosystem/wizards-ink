@@ -616,6 +616,30 @@ impl Value {
         }
     }
 
+    /// Select the implementation of an erased requirement and extract the dictionaries
+    /// its own bounds need. The verifier checks the declarations and the largest call
+    /// window. The actual dictionary is a guest value, so check it before writing any slot.
+    pub fn bound_arm(
+        &self,
+        program: &wizir::code::Program,
+        index: u32,
+        count: u32,
+    ) -> Result<(u32, Vec<Self>), &'static str> {
+        const INVALID: &str = "invalid WIR dictionary for a bound call";
+        let Some(Self::Int(conformance)) = self.copy_fields([0]) else {
+            return Err(INVALID);
+        };
+        let id = usize::try_from(conformance).map_err(|_| INVALID)?;
+        let slot = *program.conformance_slots.get(id).ok_or(INVALID)?;
+        let call = &program.bound_calls[index as usize];
+        let declaration = *call.arms.get(slot as usize).ok_or(INVALID)?;
+        let size = program.dictionary_calls[declaration as usize].params.len() as u32;
+        let bounds = (1..=size.checked_sub(count).ok_or(INVALID)?)
+            .map(|field| self.copy_fields([field]).ok_or(INVALID))
+            .collect::<Result<_, _>>()?;
+        Ok((declaration, bounds))
+    }
+
     pub fn copy_fields(
         &self,
         fields: impl IntoIterator<Item = impl std::borrow::Borrow<u32>>,
