@@ -68,15 +68,17 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         root: &Path,
     ) -> Result<Option<crate::package::Project>, CompilerError> {
         let relative = self.relative_with_request(request, root)?;
-        let directory = self.open_relative_dir(&relative).map_err(|error| {
-            match LoadError::unreadable_in(request.control(), root, &error) {
-                Ok(load) => CompilerError::Load(load),
-                Err(other) => other,
-            }
-        })?;
+        let unreadable = |error| match LoadError::unreadable_in(request.control(), root, &error) {
+            Ok(load) => CompilerError::Load(load),
+            Err(other) => other,
+        };
+        let directory = self.open_relative_dir(&relative).map_err(unreadable)?;
+        let workspace = self.directory.try_clone().map_err(unreadable)?;
         Ok(Some(crate::package::Project::confined(
             directory,
             root.to_path_buf(),
+            workspace,
+            relative,
         )))
     }
 

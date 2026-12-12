@@ -1,6 +1,7 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cap_std::ambient_authority;
@@ -27,7 +28,15 @@ pub(super) type Files = Vec<(String, Vec<u8>)>;
 pub struct Project {
     pub(super) dir: Dir,
     pub(super) root: PathBuf,
-    ambient: bool,
+    reach: Reach,
+}
+
+/// What a directory the package file names may be reached through: the host's file system, or the
+/// workspace a confined load was granted, in which the project lies at `within`.
+#[derive(Debug)]
+enum Reach {
+    Ambient,
+    Workspace { dir: Dir, within: PathBuf },
 }
 
 impl Project {
@@ -37,7 +46,7 @@ impl Project {
         Ok(Self {
             dir,
             root: root.to_path_buf(),
-            ambient: true,
+            reach: Reach::Ambient,
         })
     }
 
@@ -47,33 +56,120 @@ impl Project {
             Ok(dir) => Ok(Some(Self {
                 dir,
                 root: root.to_path_buf(),
-                ambient: true,
+                reach: Reach::Ambient,
             })),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(unreadable_package(root, &error)),
         }
     }
 
-    pub fn confined(dir: Dir, root: PathBuf) -> Self {
+    pub fn confined(dir: Dir, root: PathBuf, workspace: Dir, within: PathBuf) -> Self {
         Self {
             dir,
             root,
-            ambient: false,
+            reach: Reach::Workspace {
+                dir: workspace,
+                within,
+            },
         }
     }
 
-    /// A directory the project names, which only an ambient project may place outside itself.
+    /// The directory a path dependency or a registry names, relative to the project and never
+    /// absolute; a `..` leaves a real directory, never a link, and never climbs above the workspace.
     pub(super) fn open_path(&self, relative: &str) -> io::Result<Dir> {
-        if self.ambient {
-            Dir::open_ambient_dir(self.root.join(relative), ambient_authority())
-        } else {
-            self.dir.open_dir(relative)
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        if is_absolute(relative) {
+            return Err(denied());
+        }
+        let climbs = relative.split('/').any(|name| name == "..");
+        if climbs && relative.contains('\\') {
+            return Err(denied());
+        }
+        match &self.reach {
+            Reach::Ambient if !climbs => {
+                Dir::open_ambient_dir(self.root.join(relative), ambient_authority())
+            }
+            Reach::Ambient => {
+                let root = std::path::absolute(&self.root)?;
+                let mut base = PathBuf::new();
+                let mut names = Vec::new();
+                for component in root.components() {
+                    match component {
+                        Component::Prefix(_) | Component::RootDir => base.push(component),
+                        _ => names.push(component.as_os_str()),
+                    }
+                }
+                names.extend(relative.split('/').map(OsStr::new));
+                let resolved = climb(&base, names, |path| {
+                    std::fs::symlink_metadata(path)
+                        .map(|found| (found.is_symlink(), found.is_dir()))
+                })?;
+                Dir::open_ambient_dir(resolved, ambient_authority())
+            }
+            Reach::Workspace { dir, within } => {
+                let names = within
+                    .components()
+                    .map(Component::as_os_str)
+                    .chain(relative.split('/').map(OsStr::new));
+                let resolved = climb(Path::new(""), names, |path| {
+                    dir.symlink_metadata(path)
+                        .map(|found| (found.is_symlink(), found.is_dir()))
+                })?;
+                if resolved.as_os_str().is_empty() {
+                    dir.try_clone()
+                } else {
+                    dir.open_dir(resolved)
+                }
+            }
         }
     }
 
     pub(super) fn cache_path(tree: &str) -> String {
         format!("{CACHE_DIR}/{tree}")
     }
+}
+
+fn is_absolute(path: &str) -> bool {
+    match path.as_bytes() {
+        [b'/' | b'\\', ..] => true,
+        [letter, b':', ..] => letter.is_ascii_alphabetic(),
+        _ => false,
+    }
+}
+
+/// `base` and then `names`, each `..` taking back the name before it once `inspect` (an lstat) finds
+/// a directory there: `(is_link, is_dir)`; a link or the bottom of the stack is refused.
+fn climb<'name>(
+    base: &Path,
+    names: impl IntoIterator<Item = &'name OsStr>,
+    inspect: impl Fn(&Path) -> io::Result<(bool, bool)>,
+) -> io::Result<PathBuf> {
+    let mut held: Vec<&OsStr> = Vec::new();
+    let joined = |held: &[&OsStr]| {
+        let mut path = base.to_path_buf();
+        path.extend(held);
+        path
+    };
+    for name in names {
+        if name.is_empty() || name == "." {
+            continue;
+        }
+        if name != ".." {
+            held.push(name);
+            continue;
+        }
+        if held.is_empty() {
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+        match inspect(&joined(&held))? {
+            (true, _) => return Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            (false, true) => {
+                held.pop();
+            }
+            (false, false) => return Err(io::Error::from(io::ErrorKind::Other)),
+        }
+    }
+    Ok(joined(&held))
 }
 
 /// `stem` made unique to this writer, so concurrent writers never share a partial file.
