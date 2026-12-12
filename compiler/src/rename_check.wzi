@@ -34,8 +34,13 @@ pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
     for index in 0..after.units.len() {
         for issue in diagnostics.ordered(after.analysis.issues[index]) {
             if !issue.warning {
+                let text = after
+                    .modules[index]
+                    .outlined
+                    .text
+                    .byte_slice(issue.start..issue.end)
                 return Err(
-                    "rename-collision: the rename would introduce `{issue.code}` ({issue.message}); the project was left unchanged",
+                    "rename-collision: the rename would introduce `{issue.code}` ({issue.message} at byte {issue.start} `{text}`); the project was left unchanged",
                 )
             }
         }
