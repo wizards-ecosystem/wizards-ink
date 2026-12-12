@@ -96,9 +96,13 @@ pub fn check(
     let analysis = Analysis(functions, tests, main)
     var diagnostics = units.map(fn(_) { List<Diagnostic>() })
     if reporting {
-        clauses(p, analysis, &diagnostics)
+        var stored = units.map(fn(_) { List<Diagnostic>() })
+        let erased = stored_values(p, analysis, &stored)
+        clauses(p, analysis, erased, &diagnostics)
         ceilings(p, analysis, &diagnostics)
-        stored_values(p, analysis, &diagnostics)
+        for unit in 0..stored.len() {
+            diagnostics[unit].extend(stored[unit])
+        }
         polymorphic_values(p, analysis, &diagnostics)
     }
     Checked(analysis, held: p.held, diagnostics)
@@ -1562,7 +1566,12 @@ fn has_hole(p: Program, function: Int) -> Bool {
 
 /// Each written function's clause against its ground set: a private one names exactly the
 /// canonical set, a public one is a canonical ceiling that may reserve more.
-fn clauses(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnostic>>) {
+fn clauses(
+    p: Program,
+    analysis: Analysis,
+    erased: Bool,
+    diagnostics: inout List<List<Diagnostic>>,
+) {
     var carried = List<Int>()
     for builtin in p.found.builtins {
         carried = union(carried, set_of(builtin.signature.effects))
@@ -1577,7 +1586,7 @@ fn clauses(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnost
         let checked = if declared.public {
             public_clause(p.found, declared, found.ground, at)
         } else {
-            private_clause(p.found, declared, found.ground, carried, at)
+            private_clause(p.found, declared, found.ground, carried, erased, at)
         }
         if let Some(diagnostic) = checked {
             emit(&diagnostics, p.found, declared.module, diagnostic)
@@ -1682,6 +1691,7 @@ fn private_clause(
     declared: world.Function,
     ground: List<Int>,
     carried: List<Int>,
+    erased: Bool,
     at: Written,
 ) -> Diagnostic? {
     let actual = effect_rows.canonical(found, ground)
@@ -1715,6 +1725,9 @@ fn private_clause(
         )
     } else {
         ("wrong-effects", "`{name}` uses {named(missing)} and does not use {named(dead)}")
+    }
+    if code == "dead-effect" && erased {
+        return None
     }
     let fixed = if code == "unperformable-effect" {
         fix(
@@ -1780,12 +1793,14 @@ fn ceilings(p: Program, analysis: Analysis, diagnostics: inout List<List<Diagnos
     }
 }
 
-/// Check settled callable values against the rows of the places they flow into.
+/// Check settled callable values against the rows of the places they flow into; whether one was
+/// refused, so its authority is lost to the body that holds it and no claim can be called dead.
 fn stored_values(
     p: Program,
     analysis: Analysis,
     diagnostics: inout List<List<Diagnostic>>,
-) {
+) -> Bool {
+    var erased = false
     for index in 0..p.bodies.len() {
         let body = p.bodies[index]
         if p.untyped[body.module].is_some() {
@@ -1822,9 +1837,11 @@ fn stored_values(
                 let issue = beyond_row(reading, found, value, ceiling) ?? continue
                 emit(&diagnostics, p.found, body.module, issue)
                 reported.add(value.index)
+                erased = true
             }
         }
     }
+    erased
 }
 
 fn foreign_callbacks(p: Program, body: Body) -> List<(Int, Int)> {
