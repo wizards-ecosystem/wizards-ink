@@ -567,6 +567,26 @@ fn add_sorted(items: inout List<Int>, value: Int) {
     }
 }
 
+// The ascending values of two ascending lists, a value in both once: a self-loop is in both.
+fn union_sorted(first: List<Int>, second: List<Int>) -> List<Int> {
+    var out = List<Int>()
+    var i = 0
+    var j = 0
+    while i < first.len() || j < second.len() {
+        if j == second.len() || i < first.len() && first[i] < second[j] {
+            out.push(first[i])
+            i += 1
+        } else {
+            if i < first.len() && first[i] == second[j] {
+                i += 1
+            }
+            out.push(second[j])
+            j += 1
+        }
+    }
+    out
+}
+
 fn drop_value(items: inout List<Int>, value: Int) {
     if let Some(at) = items.index_of(value) {
         let _ = items.remove(at)
@@ -595,15 +615,12 @@ pub fn remove_node<resource N, resource E>(
     match network.nodes.remove(at) {
         Some(node) => {
             let slot = Int(at.slot)
-            var touching = network.outgoing[slot]
-            for link in network.incoming[slot] {
-                if !touching.contains(link) {
-                    touching.push(link)
-                }
-            }
-            touching.sort()
+            let leaving = network.outgoing[slot]
+            let entering = network.incoming[slot]
+            network.outgoing[slot] = []
+            network.incoming[slot] = []
             var payloads = List<E>()
-            for link in links_at(network, touching) {
+            for link in links_at(network, union_sorted(leaving, entering)) {
                 if let Some(payload) = network.disconnect(link) {
                     payloads.push(payload)
                 }
