@@ -147,7 +147,7 @@ fn a_target_filters_root_and_transitive_edges_only_after_validation() {
     for host in [&direct, &transitive] {
         check(host, Some("linux"), None);
         check(host, Some("windows"), Some("unknown-module"));
-        check(host, None, Some("host target was not supplied"));
+        check(host, Some("unknown"), Some("unknown-module"));
     }
     direct
         .files
