@@ -3,7 +3,11 @@
 import zstd_errors
 import zstd_errors.ZstdError
 
-pub fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, ZstdError> {
+pub fn compress(
+    dst: inout Bytes,
+    src: read Bytes,
+    level: Int32,
+) -> Result<Int, ZstdError> {
     let size = src.len() + 1
     if size > dst.len() {
         return Err(zstd_errors.from_code(-70))
@@ -21,7 +25,7 @@ pub fn compress(dst: inout Bytes, src: read Bytes, level: Int32) -> Result<Int, 
 }
 
 pub fn decompress(dst: inout Bytes, src: read Bytes) -> Result<Int, ZstdError> {
-    if src.len() == 0 || src.get(0).unwrap_or(1) != 0 {
+    if src.len() == 0 || (src.get(0) ?? 1) != 0 {
         return Err(zstd_errors.from_code(-20))
     }
     let size = src.len() - 1
