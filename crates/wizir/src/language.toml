@@ -4431,6 +4431,15 @@ allocates = true
 implementation = "env-var"
 
 [[function]]
+name = "executable"
+module = "env"
+result = "String?"
+uses = ["env"]
+behavior = ["state", "nonportable"]
+allocates = true
+implementation = "env-executable"
+
+[[function]]
 name = "read_line"
 module = "io"
 result = "Result<String?, Utf8Error>"

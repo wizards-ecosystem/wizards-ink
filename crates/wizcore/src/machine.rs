@@ -530,6 +530,7 @@ struct Machine<'program> {
     consts: Vec<Forced>,
     stdout: Vec<u8>,
     stderr: String,
+    remembered: Vec<String>,
     retired: Vec<bool>,
     fired: Vec<u64>,
     trail: VecDeque<Rule>,
@@ -573,6 +574,7 @@ impl<'program> Machine<'program> {
             consts: vec![Forced::Unforced; program.consts.len()],
             stdout: Vec::new(),
             stderr: String::new(),
+            remembered: Vec::new(),
             retired: Vec::new(),
             fired: vec![0; Rule::COUNT],
             trail: VecDeque::new(),
@@ -670,7 +672,7 @@ impl<'program> Machine<'program> {
         self.fire(Rule::GSignal);
         Failure {
             kind,
-            message,
+            message: crate::prim::redacted(&self.remembered, message),
             site,
             stack: self.stack.clone(),
             suppressed: Vec::new(),
@@ -1740,6 +1742,10 @@ impl<'program> Machine<'program> {
                 let (from, to) = selected(range, octets.len())?;
                 return Ok(Value::Bytes(Rc::new(octets[from..to].to_vec())));
             }
+            (range @ Step::Range { .. }, Value::List(items)) => {
+                let (from, to) = selected(range, items.len())?;
+                return Ok(Value::List(Rc::new(items[from..to].to_vec())));
+            }
             _ => {}
         }
         if let (Step::Key(key, _), Value::Map(entries)) = (last, current) {
@@ -1761,6 +1767,9 @@ impl<'program> Machine<'program> {
 
     /// The value at a place, every step required to be present: what a call takes, copies or lends.
     fn present(&self, fixed: &Fixed) -> Result<Value, Fault> {
+        if let Some(Step::Range { .. }) = fixed.path.last() {
+            return self.read(fixed);
+        }
         let mut current = self.base(&fixed.base)?;
         for step in &fixed.path {
             current = project(current, step)?;
@@ -1822,6 +1831,21 @@ impl<'program> Machine<'program> {
                     _ => return Err(Fault::NoRule("a write of no octets into Bytes")),
                 }
                 return Ok(());
+            }
+            if let Value::List(items) = self.at_mut(&prefix)?
+                && let Step::Range { .. } = last
+            {
+                let Value::List(more) = value else {
+                    return Err(Fault::NoRule("a write of no list into a list's range"));
+                };
+                let items = Rc::make_mut(items);
+                let (from, to) = selected(last, items.len())?;
+                let removed: Vec<Value> = items.splice(from..to, more.iter().cloned()).collect();
+                return if removed.iter().any(owns_leaf) {
+                    Err(Fault::Overwritten)
+                } else {
+                    Ok(())
+                };
             }
         }
         if let Some((Step::Key(key, _), path)) = fixed.path.split_last() {
@@ -1917,6 +1941,7 @@ impl<'program> Machine<'program> {
         let mut params = Vec::with_capacity(args.got.len());
         let mut temps = Vec::new();
         let mut writeback = Vec::new();
+        let primitive = matches!(&*term, Term::Primitive(..));
         for (param, got) in args.got {
             let slot = match got {
                 Got::Value(value) => Slot::Val(value),
@@ -1928,15 +1953,18 @@ impl<'program> Machine<'program> {
                     Ok(value) => Slot::Loan(value),
                     Err(fault) => return self.fault(fault, Rule::RCall),
                 },
+                // A primitive is one step, so taking a `Copy` place and putting it back if the step
+                // fails is the copy step 1 makes, without sharing the value the primitive writes.
                 Got::Inout(fixed, copy) => {
-                    let value = if copy {
+                    let ranged = matches!(fixed.path.last(), Some(Step::Range { .. }));
+                    let value = if copy && (!primitive || ranged) {
                         self.present(&fixed)
                     } else {
                         self.take(&fixed)
                     };
                     match value {
                         Ok(value) => {
-                            writeback.push((fixed, param));
+                            writeback.push((fixed, param, copy));
                             Slot::Val(value)
                         }
                         Err(fault) => return self.fault(fault, Rule::RCall),
@@ -1946,7 +1974,7 @@ impl<'program> Machine<'program> {
             params.push((param, slot));
         }
         params.sort_by_key(|(param, _)| *param);
-        writeback.sort_by_key(|(_, param)| *param);
+        writeback.sort_by_key(|(_, param, _)| *param);
         match &*term {
             Term::Primitive(prim, ..) => {
                 let values = params
@@ -1955,6 +1983,10 @@ impl<'program> Machine<'program> {
                         Slot::Val(value) | Slot::Loan(value) => value,
                         Slot::Empty => Value::Hole,
                     })
+                    .collect();
+                let writeback = writeback
+                    .into_iter()
+                    .map(|(fixed, _, copy)| (fixed, copy))
                     .collect();
                 self.primitive(*prim, values, writeback, temps, site)
             }
@@ -1975,7 +2007,7 @@ impl<'program> Machine<'program> {
                 let target = self.code(code);
                 let writeback = writeback
                     .into_iter()
-                    .map(|(fixed, param)| (fixed, target.params[param as usize].slot))
+                    .map(|(fixed, param, _)| (fixed, target.params[param as usize].slot))
                     .collect();
                 self.enter(code, closure, slots, writeback, temps, site, false);
                 Ok(())
@@ -2097,7 +2129,7 @@ impl<'program> Machine<'program> {
         &mut self,
         prim: Prim,
         values: Vec<Value>,
-        writeback: Vec<(Fixed, u32)>,
+        writeback: Vec<(Fixed, bool)>,
         temps: Vec<Value>,
         site: Site,
     ) -> Stepped {
@@ -2113,6 +2145,7 @@ impl<'program> Machine<'program> {
             &mut *self.driver,
             &mut self.stdout,
             &mut self.stderr,
+            &mut self.remembered,
         );
         let outcome = crate::prim::apply(&mut host, prim, values);
         if host.requested() {
@@ -2129,7 +2162,22 @@ impl<'program> Machine<'program> {
                 self.unwind_values(held, site, Pending::Value(value));
             }
             Outcome::Undefined(what) => return Err(self.no_rule(crate::prim::rule(prim), what)),
-            Outcome::Failed { fail, rest } => {
+            Outcome::Failed { fail, mut rest } => {
+                for (fixed, copy) in writeback {
+                    if !copy {
+                        continue;
+                    }
+                    if rest.is_empty() {
+                        return Err(self.no_rule(
+                            crate::prim::rule(prim),
+                            "a failed primitive that keeps its inout argument",
+                        ));
+                    }
+                    let original = rest.remove(0);
+                    if let Err(fault) = self.write(&fixed, original) {
+                        return self.fault(fault, Rule::PPure);
+                    }
+                }
                 let failure = match fail {
                     Fail::Panic(message) => self.failure(Kind::Panic, message, site),
                     Fail::Exit(code) => {
@@ -2434,6 +2482,9 @@ impl<'program> Machine<'program> {
 
     /// T10: every live tag has exactly one owner, and a retired one none.
     fn count_owners(&self) -> Stepped {
+        if self.retired.is_empty() {
+            return Ok(());
+        }
         let mut found = Vec::new();
         registers_tags(&self.control, &self.frames, &self.store, &mut found);
         self.held_tags(&mut found);
@@ -2559,7 +2610,7 @@ fn index_outside(at: i64, length: usize) -> String {
     format!("index {at} is out of bounds (length {length})")
 }
 
-/// The octets a `Bytes` range step selects, or spec/03's slice panic when its bounds do not lie in `0..=len`.
+/// The octets or elements a range step selects, or spec/03's slice panic when its bounds do not lie in `0..=len`.
 fn selected(step: &Step, len: usize) -> Result<(usize, usize), Fault> {
     let Step::Range {
         start,

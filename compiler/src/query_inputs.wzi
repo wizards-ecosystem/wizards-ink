@@ -32,6 +32,7 @@ pub struct SourceRoot {
 
 pub struct Input {
     standard: String
+    skill: String
     root: SourceRoot?
     toolchain: manifest.Toolchain
 }

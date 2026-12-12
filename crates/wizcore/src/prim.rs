@@ -3,8 +3,10 @@ use std::rc::Rc;
 
 use crate::machine::{Driver, HostError, HostErrorKind};
 use crate::rule::Rule;
-use crate::term::{Align, BinOp, Family, Format, IntOp, Mint, Prim, Program, Radix, UnOp};
-use crate::value::{Capability, Value, Width, compare, display, domain_name, equal};
+use crate::term::{
+    Access, Align, BinOp, Encoding, Endian, Family, Format, IntOp, Mint, Prim, Program, Radix, UnOp,
+};
+use crate::value::{Capability, Raw, RawWidth, Value, Width, compare, display, domain_name, equal};
 
 /// What a primitive step reaches outside the store: the program it shows values by and the driver, and whether
 /// the step made a `[P-DRIVER]` request.
@@ -13,6 +15,7 @@ pub(crate) struct Host<'run> {
     driver: &'run mut dyn Driver,
     stdout: &'run mut Vec<u8>,
     stderr: &'run mut String,
+    remembered: &'run mut Vec<String>,
     requested: bool,
 }
 
@@ -22,12 +25,14 @@ impl<'run> Host<'run> {
         driver: &'run mut dyn Driver,
         stdout: &'run mut Vec<u8>,
         stderr: &'run mut String,
+        remembered: &'run mut Vec<String>,
     ) -> Self {
         Self {
             program,
             driver,
             stdout,
             stderr,
+            remembered,
             requested: false,
         }
     }
@@ -43,7 +48,8 @@ impl<'run> Host<'run> {
 }
 
 /// A primitive's outcome. `inout` holds the new value of each `inout` parameter in order; `rest` holds
-/// the argument remainders the call still owns, in parameter order, which its cleanup closes.
+/// the argument remainders the call still owns, in parameter order, which its cleanup closes. A failed
+/// primitive hands its `inout` arguments back unchanged, first in `rest`.
 pub(crate) enum Outcome {
     Done {
         value: Value,
@@ -70,6 +76,7 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::Write
         | Prim::Exit
         | Prim::Args
+        | Prim::EnvVar
         | Prim::FsRead
         | Prim::FsWrite
         | Prim::FsExists
@@ -95,13 +102,20 @@ pub(crate) fn rule(prim: Prim) -> Rule {
         | Prim::ListToBytes
         | Prim::EncodeUtf8
         | Prim::DecodeUtf8
-        | Prim::StrByteSlice => Rule::PBytes,
+        | Prim::StrByteSlice
+        | Prim::Number(..) => Rule::PBytes,
+        Prim::SecretWrap
+        | Prim::SecretWrapBytes
+        | Prim::SecretEqual
+        | Prim::SecretExpose
+        | Prim::SecretExposeBytes => Rule::PSecret,
         Prim::ChanNew => Rule::RChannel,
         Prim::ChanSend => Rule::RSend,
         Prim::ChanReceive => Rule::RReceive,
         Prim::ChanClose => Rule::RCloseChannel,
         Prim::TaskJoin(_) => Rule::RJoin,
-        Prim::FaultMessage
+        Prim::FaultKind
+        | Prim::FaultMessage
         | Prim::FaultSummary
         | Prim::FaultReport
         | Prim::FaultSite
@@ -380,6 +394,14 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 .map(|arg| Value::str(arg))
                 .collect(),
         ))),
+        Prim::EnvVar => {
+            let name = next();
+            let found = host
+                .driver()
+                .env_var(text(&name))
+                .map(|found| Value::str(&found));
+            done(option(program, found))
+        }
         Prim::FsRead => {
             let path = next();
             let path = text(&path);
@@ -458,10 +480,143 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 ))
             }
         }
-        Prim::ToFloat => match next().integer() {
-            Some((_, value)) => done(Value::Float(value as f64)),
-            None => panic("a conversion of no integer".to_string()),
+        Prim::ToFloat(checked) => match next() {
+            Value::Raw(raw) => {
+                let value = raw.value();
+                match (value.is_finite(), checked) {
+                    (true, false) => done(Value::Float(value)),
+                    (true, true) => done(some(program, Value::Float(value))),
+                    (false, true) => done(option(program, None)),
+                    (false, false) => {
+                        let mut shown = String::new();
+                        crate::value::debug(program, &Value::Raw(raw), &mut shown);
+                        panic(format!(
+                            "{} value {shown} does not fit in Float",
+                            raw_name(raw.width())
+                        ))
+                    }
+                }
+            }
+            other => match other.integer() {
+                Some((_, value)) => done(Value::Float(value as f64)),
+                None => panic("a conversion of no integer".to_string()),
+            },
         },
+        Prim::ToRaw(width) => match next() {
+            Value::Float(value) => done(Value::Raw(Raw::of(width, value))),
+            Value::Raw(raw) => done(Value::Raw(Raw::of(width, raw.value()))),
+            _ => Outcome::Undefined("a raw conversion of no float"),
+        },
+        Prim::ToBits => match next() {
+            Value::Raw(Raw::F32(bits)) => done(Value::Fixed(Width::U32, i128::from(bits))),
+            Value::Raw(Raw::F64(bits)) => done(Value::Fixed(Width::U64, i128::from(bits))),
+            _ => Outcome::Undefined("to_bits of no raw float"),
+        },
+        Prim::FromBits => match next() {
+            Value::Fixed(Width::U32, bits) => done(Value::Raw(Raw::F32(bits as u32))),
+            Value::Fixed(Width::U64, bits) => done(Value::Raw(Raw::F64(bits as u64))),
+            _ => Outcome::Undefined("from_bits of no Uint32 or Uint64"),
+        },
+        Prim::TotalKey => match next() {
+            Value::Raw(Raw::F32(bits)) => {
+                let key = bits as i32;
+                let key = if key < 0 { key ^ i32::MAX } else { key };
+                done(Value::Fixed(Width::I32, i128::from(key)))
+            }
+            Value::Raw(Raw::F64(bits)) => {
+                let key = bits as i64;
+                done(Value::Int(if key < 0 { key ^ i64::MAX } else { key }))
+            }
+            _ => Outcome::Undefined("total_key of no raw float"),
+        },
+        Prim::CheckedFloat(op) => {
+            let (Value::Float(a), Value::Float(b)) = (next(), next()) else {
+                return Outcome::Undefined("a checked Float operation on no Float");
+            };
+            let answer = match op {
+                BinOp::Add => a + b,
+                BinOp::Sub => a - b,
+                BinOp::Mul => a * b,
+                BinOp::Div if b != 0.0 => a / b,
+                BinOp::Rem if b != 0.0 => a % b,
+                _ => f64::NAN,
+            };
+            done(option(
+                program,
+                answer.is_finite().then_some(Value::Float(answer)),
+            ))
+        }
+        Prim::CheckedSqrt => {
+            let Value::Float(value) = next() else {
+                return Outcome::Undefined("a square root of no Float");
+            };
+            let root = value.sqrt();
+            done(option(
+                program,
+                root.is_finite().then_some(Value::Float(root)),
+            ))
+        }
+        Prim::ParseFloat | Prim::ParseFloat32 => {
+            let whole = next();
+            let parsed = if prim == Prim::ParseFloat {
+                text(&whole)
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .map(Value::Float)
+            } else {
+                text(&whole)
+                    .parse::<f32>()
+                    .ok()
+                    .map(|value| Value::Raw(Raw::F32(value.to_bits())))
+            };
+            done(match parsed {
+                Some(value) => Value::datum(program.result, 0, vec![value]),
+                None => Value::datum(
+                    program.result,
+                    1,
+                    vec![Value::datum(program.parse_error, 0, vec![whole])],
+                ),
+            })
+        }
+        Prim::Number(access, encoding, endian) => {
+            let data = next();
+            let length = octets(&data).len();
+            let size = encoded_width(encoding);
+            match access {
+                Access::Read => {
+                    let at = int(&next());
+                    let found = window(at, size, length)
+                        .map(|(from, to)| decoded(encoding, endian, &octets(&data)[from..to]));
+                    done(option(program, found))
+                }
+                Access::Write => {
+                    let at = int(&next());
+                    let Some(encoded) = encoded(encoding, endian, &next()) else {
+                        return Outcome::Undefined("a write of a value of no number domain");
+                    };
+                    let Some((from, to)) = window(at, size, length) else {
+                        return Outcome::Failed {
+                            fail: Fail::Panic(format!(
+                                "write of {size} bytes at {at} is out of bounds (length {length})"
+                            )),
+                            rest: vec![data],
+                        };
+                    };
+                    let mut octets = octets(&data).to_vec();
+                    octets[from..to].copy_from_slice(&encoded);
+                    written(Value::Bytes(Rc::new(octets)))
+                }
+                Access::Push => {
+                    let Some(encoded) = encoded(encoding, endian, &next()) else {
+                        return Outcome::Undefined("a push of a value of no number domain");
+                    };
+                    let mut octets = octets(&data).to_vec();
+                    octets.extend_from_slice(&encoded);
+                    written(Value::Bytes(Rc::new(octets)))
+                }
+            }
+        }
         Prim::Sqrt => {
             let Value::Float(float) = next() else {
                 return panic("a square root of no Float".to_string());
@@ -643,6 +798,31 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
                 names.iter().map(|name| Value::str(name)).collect(),
             )))
         }
+        Prim::SecretWrap => {
+            let wrapped = next();
+            remember(host.remembered, text(&wrapped));
+            done(Value::Secret(Rc::new(text(&wrapped).as_bytes().to_vec())))
+        }
+        Prim::SecretWrapBytes => done(Value::Secret(Rc::new(octets(&next()).to_vec()))),
+        Prim::SecretEqual => {
+            let (left, right) = (next(), next());
+            done(Value::Bool(sealed(&left) == sealed(&right)))
+        }
+        Prim::SecretExpose => {
+            let secret = next();
+            done(match std::str::from_utf8(sealed(&secret)) {
+                Ok(exposed) => {
+                    remember(host.remembered, exposed);
+                    Value::datum(program.result, 0, vec![Value::str(exposed)])
+                }
+                Err(error) => {
+                    let at = Value::Int(error.valid_up_to() as i64);
+                    let error = Value::datum(program.utf8_error, 0, vec![at]);
+                    Value::datum(program.result, 1, vec![error])
+                }
+            })
+        }
+        Prim::SecretExposeBytes => done(Value::Bytes(Rc::new(sealed(&next()).to_vec()))),
         Prim::Delegate(delegated) => done(Value::datum(delegated, 0, vec![next()])),
         Prim::Receive => match next() {
             Value::Datum(datum) => match Rc::unwrap_or_clone(datum).fields.into_iter().next() {
@@ -1084,6 +1264,7 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::ChanReceive
         | Prim::ChanClose
         | Prim::TaskJoin(_)
+        | Prim::FaultKind
         | Prim::FaultMessage
         | Prim::FaultSummary
         | Prim::FaultReport
@@ -1091,6 +1272,84 @@ pub(crate) fn apply(host: &mut Host<'_>, prim: Prim, args: Vec<Value>) -> Outcom
         | Prim::FaultRestarts
         | Prim::FaultSuppressed
         | Prim::FaultPropagate => unreachable!("the machine runs the concurrency primitives"),
+    }
+}
+
+fn sealed(value: &Value) -> &[u8] {
+    match value {
+        Value::Secret(octets) => octets,
+        _ => &[],
+    }
+}
+
+/// `[P-SECRET]`'s remembered texts: at most 1,024 distinct ones of at least 12 octets, the oldest forgotten first.
+fn remember(remembered: &mut Vec<String>, text: &str) {
+    if text.len() < 12 || remembered.iter().any(|known| known == text) {
+        return;
+    }
+    if remembered.len() == 1024 {
+        remembered.remove(0);
+    }
+    remembered.push(text.to_string());
+}
+
+/// A panic message with each remembered secret text replaced by `<redacted>`, the longest first.
+pub(crate) fn redacted(remembered: &[String], message: String) -> String {
+    let mut longest: Vec<&String> = remembered.iter().collect();
+    longest.sort_by_key(|known| std::cmp::Reverse(known.len()));
+    longest.into_iter().fold(message, |message, known| {
+        message.replace(known.as_str(), "<redacted>")
+    })
+}
+
+fn raw_name(width: RawWidth) -> &'static str {
+    match width {
+        RawWidth::F32 => "Float32",
+        RawWidth::F64 => "Float64",
+    }
+}
+
+fn encoded_width(encoding: Encoding) -> usize {
+    match encoding {
+        Encoding::Int(width) => bits(width) as usize / 8,
+        Encoding::Raw(RawWidth::F32) => 4,
+        Encoding::Raw(RawWidth::F64) => 8,
+    }
+}
+
+/// The octets from `at` that a number of `size` octets takes, when they lie inside `length`.
+fn window(at: i64, size: usize, length: usize) -> Option<(usize, usize)> {
+    let from = usize::try_from(at).ok()?;
+    let to = from.checked_add(size)?;
+    (to <= length).then_some((from, to))
+}
+
+/// `[P-BYTES]`: a value's two's-complement pattern or IEEE bits as octets in byte order `endian`.
+fn encoded(encoding: Encoding, endian: Endian, value: &Value) -> Option<Vec<u8>> {
+    let raw = match (encoding, value) {
+        (Encoding::Int(width), value) => pattern(width, value.integer()?.1),
+        (Encoding::Raw(_), Value::Raw(Raw::F32(bits))) => u128::from(*bits),
+        (Encoding::Raw(_), Value::Raw(Raw::F64(bits))) => u128::from(*bits),
+        _ => return None,
+    };
+    let mut octets: Vec<u8> = raw.to_le_bytes()[..encoded_width(encoding)].to_vec();
+    if endian == Endian::Big {
+        octets.reverse();
+    }
+    Some(octets)
+}
+
+fn decoded(encoding: Encoding, endian: Endian, octets: &[u8]) -> Value {
+    let mut little = [0u8; 16];
+    little[..octets.len()].copy_from_slice(octets);
+    if endian == Endian::Big {
+        little[..octets.len()].reverse();
+    }
+    let raw = u128::from_le_bytes(little);
+    match encoding {
+        Encoding::Int(width) => Value::of_integer(width, from_pattern(width, raw)),
+        Encoding::Raw(RawWidth::F32) => Value::Raw(Raw::F32(raw as u32)),
+        Encoding::Raw(RawWidth::F64) => Value::Raw(Raw::F64(raw as u64)),
     }
 }
 
@@ -1253,6 +1512,7 @@ pub(crate) fn unary(op: UnOp, value: &Value) -> Result<Value, String> {
     match (op, value) {
         (UnOp::Not, Value::Bool(value)) => Ok(Value::Bool(!value)),
         (UnOp::Neg, Value::Float(value)) => Ok(Value::Float(-value)),
+        (UnOp::Neg, Value::Raw(raw)) => Ok(Value::Raw(Raw::of(raw.width(), -raw.value()))),
         (UnOp::Neg, value) => {
             let (width, value) = value.integer().ok_or("a negation of no integer")?;
             value
@@ -1292,6 +1552,7 @@ pub(crate) fn binary(
         BinOp::Gt => Value::Bool(order().is_gt()),
         BinOp::Ge => Value::Bool(order().is_ge()),
         _ if matches!(left, Value::Float(_)) => float_binary(op, left, right)?,
+        _ if matches!(left, Value::Raw(_)) => raw_binary(op, left, right)?,
         _ => {
             let (width, a) = left.integer().ok_or("arithmetic on no integer")?;
             let b = right.integer().map_or(0, |(_, value)| value);
@@ -1358,6 +1619,24 @@ fn float_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, String>
     }
 }
 
+/// spec/03's raw arithmetic: IEEE 754 in the operands' own width, with no panic. A `Float32` operation is
+/// computed in binary64 and rounded once more, which is exact: 53 >= 2 * 24 + 2 bits (Figueroa, 1995).
+fn raw_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, String> {
+    let (Value::Raw(a), Value::Raw(b)) = (left, right) else {
+        return Err("raw arithmetic on no raw float".to_string());
+    };
+    let (x, y) = (a.value(), b.value());
+    let value = match op {
+        BinOp::Add => x + y,
+        BinOp::Sub => x - y,
+        BinOp::Mul => x * y,
+        BinOp::Div => x / y,
+        BinOp::Rem => x % y,
+        _ => return Err("a bit operator on a raw float".to_string()),
+    };
+    Ok(Value::Raw(Raw::of(a.width(), value)))
+}
+
 /// A hole's text under its format spec: numbers right-aligned by default, everything else left.
 fn show(program: &Program, value: &Value, format: Format) -> String {
     let (core, negative, numeric) = match value.integer() {
@@ -1382,7 +1661,11 @@ fn show(program: &Program, value: &Value, format: Format) -> String {
             };
             (digits, number < 0, true)
         }
-        None => (display(program, value), false, false),
+        None => (
+            display(program, value),
+            false,
+            matches!(value, Value::Raw(_)),
+        ),
     };
     let core = if format.comma && numeric {
         grouped(&core)
