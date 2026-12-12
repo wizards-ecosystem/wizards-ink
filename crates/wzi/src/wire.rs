@@ -409,13 +409,11 @@ impl Reader<'_> {
             }
         }
         let token = &self.text[start..self.at];
-        match token.parse::<serde_json::Number>() {
-            Ok(number) => Ok(Value::Number(number)),
-            Err(_) => {
-                self.at = start;
-                Err(self.fail(&format!("the number `{token}` is out of range")))
-            }
+        if let Ok(number) = token.parse::<serde_json::Number>() {
+            return Ok(Value::Number(number));
         }
+        self.at = start;
+        Err(self.fail(&format!("the number `{token}` is out of range")))
     }
 
     fn digits(&mut self) -> bool {
