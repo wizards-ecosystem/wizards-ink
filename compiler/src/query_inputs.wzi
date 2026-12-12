@@ -42,6 +42,21 @@ pub struct Snapshot {
     program: Program
     solved: traits.Solved
     revisions: List<Int>
+    package: loader.Package?
+}
+
+pub enum OpenError {
+    Load(manifest.LoadError)
+    Refused(String, String)
+    Pending(String)
+}
+
+pub fn error_detail(error: OpenError) -> (String, String) {
+    match error {
+        Load(found) => (found.code, found.message)
+        Refused(code, message) => (code, message)
+        Pending(what) => ("not-yet", "not-yet {what}")
+    }
 }
 
 pub fn opened(
@@ -52,20 +67,55 @@ pub fn opened(
 ) -> Result<Snapshot, String>
     uses env, fs.read
 {
+    match open_checked(caps, input, target, buffers) {
+        Ok(snapshot) => Ok(snapshot)
+        Err(OpenError.Load(found)) =>
+            Err(dump.load_error(found.code, found.path, found.message))
+        Err(error) => {
+            let (_, message) = error_detail(error)
+            Err(message)
+        }
+    }
+}
+
+pub fn open_checked(
+    caps: Caps,
+    input: Input,
+    target: Target,
+    buffers: Map<String, String>,
+) -> Result<Snapshot, OpenError>
+    uses env, fs.read
+{
     let sources = match fs.read_only(caps, input.standard) {
         Ok(sources) => sources
-        Err(error) => return Err("cannot read the standard sources: {error}")
+        Err(error) =>
+            return Err(
+                OpenError.Refused(
+                    "cannot-read",
+                    "cannot read the standard sources: {error}",
+                ),
+            )
     }
     let language = match driver.language_of(sources) {
         Ok(Ok(language)) => language
-        Ok(Err(why)) => return Err(why)
-        Err(error) => return Err("cannot read the standard sources: {error}")
+        Ok(Err(why)) => return Err(OpenError.Refused("invalid-language", why))
+        Err(error) =>
+            return Err(
+                OpenError.Refused(
+                    "cannot-read",
+                    "cannot read the standard sources: {error}",
+                ),
+            )
     }
     let loaded = match target {
         Project(root) => try load_project(caps, input, root, sources, language, buffers)
         File(path) => try load_file(caps, input, path, sources, language, buffers)
         Virtual(uri) => {
-            let text = buffers[uri] ?? return Err("document `{uri}` is not open")
+            let text =
+                buffers[uri]
+                    ?? return Err(
+                        OpenError.Refused("not-open", "document `{uri}` is not open"),
+                    )
             let key = ModuleKey(package: "", name: "main")
             let module = Module(
                 key,
@@ -75,7 +125,10 @@ pub fn opened(
             try complete(sources, [module], language.names)
         }
     }
-    snapshot(sources, loaded, language)
+    match snapshot(sources, loaded, language) {
+        Ok(snapshot) => Ok(snapshot)
+        Err(why) => Err(OpenError.Refused("analysis-failed", why))
+    }
 }
 
 fn load_project(
@@ -85,7 +138,7 @@ fn load_project(
     standard: fs.Dir,
     language: language.Language,
     buffers: Map<String, String>,
-) -> Result<loader.Loaded, String>
+) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
     let folder = try directory(caps, input, root)
@@ -113,9 +166,8 @@ fn load_project(
                 )
             Ok(loaded)
         }
-        Err(loader.Unloaded.Refused(error)) =>
-            Err(dump.load_error(error.code, error.path, error.message))
-        Err(loader.Unloaded.NotYet(what)) => Err("not-yet {what}")
+        Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
+        Err(loader.Unloaded.NotYet(what)) => Err(OpenError.Pending(what))
     }
 }
 
@@ -142,12 +194,15 @@ fn load_file(
     standard: fs.Dir,
     language: language.Language,
     buffers: Map<String, String>,
-) -> Result<loader.Loaded, String>
+) -> Result<loader.Loaded, OpenError>
     uses env, fs.read
 {
     let (parent, name) = tool_paths.split(path)
     let stem =
-        tool_paths.source_name(name) ?? return Err("`{path}` is not a .wzi source file")
+        tool_paths.source_name(name)
+            ?? return Err(
+                OpenError.Refused("not-source", "`{path}` is not a .wzi source file"),
+            )
     let text = try read(caps, input, buffers, path)
     let key = ModuleKey(package: "", name: stem)
     var modules = [Module(key, path, outlined: loader.outlined(text, language.names))]
@@ -193,7 +248,10 @@ fn load_file(
                 if exists || buffers.contains_key(tool_paths.absolute(candidate)) {
                     if let Some(previous) = matched {
                         return Err(
-                            "two files are both module `{wanted}`: {previous} and {candidate}",
+                            OpenError.Refused(
+                                "duplicate-module",
+                                "two files are both module `{wanted}`: {previous} and {candidate}",
+                            ),
                         )
                     }
                     matched = Some(candidate)
@@ -213,8 +271,7 @@ fn load_file(
             }
         }
     }
-    let (up, _) = tool_paths.split(parent)
-    let root = if folder_name == "src" || folder_name == "tests" { up } else { parent }
+    let root = package_root(path)
     let workspace = try directory(caps, input, root)
     let ordinary = modules.len()
     let loaded = loader.load_entry(
@@ -235,10 +292,16 @@ fn load_file(
             }
             Ok(published)
         }
-        Err(loader.Unloaded.Refused(error)) =>
-            Err(dump.load_error(error.code, error.path, error.message))
-        Err(loader.Unloaded.NotYet(what)) => Err("not-yet {what}")
+        Err(loader.Unloaded.Refused(error)) => Err(OpenError.Load(error))
+        Err(loader.Unloaded.NotYet(what)) => Err(OpenError.Pending(what))
     }
+}
+
+/// The project governing an explicit entry matches the file loader's search.
+pub fn package_root(path: String) -> String {
+    let (parent, _) = tool_paths.split(path)
+    let (up, folder) = tool_paths.split(parent)
+    if folder == "src" || folder == "tests" { up } else { parent }
 }
 
 fn local_source(folder: fs.Dir, name: String) -> Bool uses fs.read {
@@ -253,7 +316,7 @@ fn read(
     input: Input,
     buffers: Map<String, String>,
     path: String,
-) -> Result<String, String>
+) -> Result<String, OpenError>
     uses env, fs.read
 {
     match buffers[tool_paths.absolute(path)] {
@@ -263,7 +326,7 @@ fn read(
             let folder = try directory(caps, input, parent)
             match loader.read_source(folder, name) {
                 Ok(text) => Ok(text)
-                Err(error) => Err(error.message)
+                Err(error) => Err(OpenError.Refused(error.code, error.message))
             }
         }
     }
@@ -277,7 +340,7 @@ pub fn path_of(input: Input, path: String) -> String {
     }
 }
 
-fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, String>
+fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, OpenError>
     uses env, fs.read
 {
     let found = if let Some(root) = input.root {
@@ -287,7 +350,12 @@ fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, String>
         }
         let prefix = if root.path == "/" { "/" } else { "{root.path}/" }
         if !absolute.starts_with(prefix) {
-            return Err("`{path}` is outside the source root `{root.path}`")
+            return Err(
+                OpenError.Refused(
+                    "outside-root",
+                    "`{path}` is outside the source root `{root.path}`",
+                ),
+            )
         }
         fs.read_only(root.folder, absolute.slice(prefix.len()..absolute.len()))
     } else {
@@ -295,7 +363,8 @@ fn directory(caps: Caps, input: Input, path: String) -> Result<fs.Dir, String>
     }
     match found {
         Ok(folder) => Ok(folder)
-        Err(error) => Err("cannot read `{path}`: {error}")
+        Err(error) =>
+            Err(OpenError.Refused("cannot-read", "cannot read `{path}`: {error}"))
     }
 }
 
@@ -303,12 +372,18 @@ fn complete(
     standard: fs.Dir,
     modules: List<Module>,
     names: world.Names,
-) -> Result<loader.Loaded, String>
+) -> Result<loader.Loaded, OpenError>
     uses fs.read
 {
     let known = match loader.written(standard) {
         Ok(known) => known
-        Err(error) => return Err("cannot read the standard sources: {error}")
+        Err(error) =>
+            return Err(
+                OpenError.Refused(
+                    "cannot-read",
+                    "cannot read the standard sources: {error}",
+                ),
+            )
     }
     var program = Program(
         outlines: Map<ModuleKey, Outline>(),
@@ -320,8 +395,14 @@ fn complete(
         program.outlines[module.key] = module.outlined.outline
     }
     match loader.add_standard(standard, &program) {
-        Ok(standard) => Ok(loader.Loaded(modules, standard, program))
-        Err(error) => Err("cannot read the standard sources: {error}")
+        Ok(standard) => Ok(loader.Loaded(modules, standard, program, package: None))
+        Err(error) =>
+            Err(
+                OpenError.Refused(
+                    "cannot-read",
+                    "cannot read the standard sources: {error}",
+                ),
+            )
     }
 }
 
@@ -341,7 +422,7 @@ fn snapshot(
     }
     modules.push(prelude)
     modules.extend(loaded.standard)
-    checked(modules, count, program, language)
+    checked(modules, count, program, language, loaded.package)
 }
 
 fn checked(
@@ -349,6 +430,7 @@ fn checked(
     count: Int,
     program: Program,
     language: language.Language,
+    package: loader.Package?,
 ) -> Result<Snapshot, String> {
     let declaration = driver.declared_units(modules, program, language)
     let analysis = match driver.analyze_partial(declaration, count, language, 0) {
@@ -369,6 +451,7 @@ fn checked(
             program,
             solved: declaration.declared.solved,
             revisions: (0..count).map(fn(_) { 0 }),
+            package,
         ),
     )
 }
@@ -380,6 +463,12 @@ pub fn recheck(snapshot: Snapshot, index: Int, text: String) -> Result<Snapshot,
     modules[index] = Module(..previous, outlined)
     var program = snapshot.program
     program.outlines[previous.key] = outlined.outline
-    let candidate = try checked(modules, snapshot.count, program, snapshot.language)
+    let candidate = try checked(
+        modules,
+        snapshot.count,
+        program,
+        snapshot.language,
+        snapshot.package,
+    )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
 }

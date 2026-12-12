@@ -31,6 +31,8 @@ pub(super) struct NativeDelivery {
 pub enum NativeExecutionStep {
     Returned(Value),
     Failed(Box<Panic>),
+    Terminating(Box<Panic>, u32),
+    Checkpoint(u32),
     Suspended(NativeChunk, u32),
     RetireScope {
         scope: usize,
@@ -43,6 +45,7 @@ pub enum NativeExecutionStep {
 pub struct NativeExecution {
     active: Option<Box<Activation>>,
     cleanup: Vec<Cleanup>,
+    termination_reported: bool,
 }
 
 #[derive(Debug)]
@@ -107,7 +110,8 @@ enum UnwindWork {
 }
 
 impl NativeExecution {
-    pub fn new(state: NativeState, stack: Vec<StackEntry>) -> Self {
+    pub fn new(mut state: NativeState, stack: Vec<StackEntry>) -> Self {
+        state.reuse_frames = true;
         Self {
             active: Some(Box::new(Activation {
                 state,
@@ -116,6 +120,7 @@ impl NativeExecution {
                 entered: false,
             })),
             cleanup: Vec::new(),
+            termination_reported: false,
         }
     }
 
@@ -142,6 +147,62 @@ impl NativeExecution {
         self.active
             .as_ref()
             .is_some_and(|active| active.scopes.iter().any(|boundary| boundary.key == scope))
+    }
+
+    pub(super) fn current_site(&self, program: &Program) -> Option<(Site, Vec<StackEntry>)> {
+        if let Some(active) = &self.active {
+            let (body, pc) = active.state.current();
+            return Some((site(program, body, pc), active.trace(program)));
+        }
+        let cleanup = self.cleanup.last()?;
+        let stack = if let AfterCleanup::Unwind(unwind) = &cleanup.after {
+            unwind.trace(program)
+        } else {
+            cleanup.stack.clone()
+        };
+        Some((cleanup.site, stack))
+    }
+
+    pub(super) fn suppress_deadlock(&mut self, site: Site, message: &str) {
+        let cleanup = self
+            .cleanup
+            .last_mut()
+            .expect("a scope waits during unwind");
+        cleanup.record(Box::new(Panic::new(
+            message.into(),
+            crate::execution::FailureCause::Deadlock,
+            site.0,
+            site.1,
+            cleanup.stack.clone(),
+        )));
+    }
+
+    pub(super) fn retire_finished(
+        &mut self,
+        outcome: Result<Value, Box<Panic>>,
+        values: Vec<Value>,
+        site: Site,
+        host: &dyn NativeHost,
+    ) -> Option<Result<Value, Box<Panic>>> {
+        let leaves = scope_leaves(values, host.program());
+        if leaves.is_empty() {
+            return Some(outcome);
+        }
+        let (value, failure) = match outcome {
+            Ok(value) => (Some(value), None),
+            Err(failure) => (None, Some(failure)),
+        };
+        self.cleanup.push(Cleanup {
+            leaves,
+            stack: failure
+                .as_ref()
+                .map_or_else(Vec::new, |failure| failure.stack.clone()),
+            site,
+            failure,
+            ownership: None,
+            after: AfterCleanup::Return(value),
+        });
+        None
     }
 
     pub(super) fn retire_pending(&mut self, host: &dyn NativeHost) {
@@ -274,9 +335,23 @@ impl NativeExecution {
         mut fuel: u32,
     ) -> Result<NativeExecutionStep, String> {
         loop {
+            if !self.termination_reported
+                && let Some(failure) = self.cleanup.iter().rev().find_map(|cleanup| {
+                    cleanup
+                        .failure
+                        .as_ref()
+                        .filter(|failure| failure.cause.termination().is_some())
+                })
+            {
+                self.termination_reported = true;
+                return Ok(NativeExecutionStep::Terminating(failure.clone(), fuel));
+            }
             let Some(active) = &mut self.active else {
                 if let Some(step) = self.advance_cleanup(native, host)? {
                     return Ok(step);
+                }
+                if self.active.is_some() && self.cleanup.is_empty() {
+                    return Ok(NativeExecutionStep::Checkpoint(fuel));
                 }
                 continue;
             };
@@ -294,6 +369,9 @@ impl NativeExecution {
                     let site = site(program, active.state.body, active.state.pc);
                     let stack = active.trace(program);
                     drop(active);
+                    if !self.cleanup.is_empty() {
+                        continue;
+                    }
                     let leaves = retired_leaves(&program.world);
                     if !leaves.is_empty() {
                         self.cleanup.push(Cleanup {
@@ -306,9 +384,7 @@ impl NativeExecution {
                         });
                         continue;
                     }
-                    if self.cleanup.is_empty() {
-                        return Ok(NativeExecutionStep::Returned(value));
-                    }
+                    return Ok(NativeExecutionStep::Returned(value));
                 }
                 NativeChunk::Retire => self.retire_pending(host),
                 NativeChunk::Cleanup { dst, plan } => {
@@ -385,6 +461,7 @@ impl NativeExecution {
                     let target = host.program().fns[id.0 as usize];
                     let body = host.program().body(target);
                     let mut state = native.start_region(target)?;
+                    state.reuse_frames = true;
                     state.write_value(0, value);
                     state.box_parameters(&body.cells, 1);
                     let mut stack = cleanup.stack.clone();

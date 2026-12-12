@@ -1,0 +1,36 @@
+// run
+// rules: R-SEND, R-RECEIVE
+resource Ledger {
+    name: String
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn receive_then_fail(channel: Channel<Ledger>) -> Int uses io {
+    match channel.receive() {
+        Some(ledger) => print("received {ledger.name}")
+        None => print("unexpected empty channel")
+    }
+    panic("after the receive")
+}
+
+fn main() uses io {
+    let outgoing: Channel<Ledger> = channel(0)
+    let result = supervise {
+        scope {
+            let _ = spawn {
+                outgoing.send(Ledger(name: "delivered"))
+                print("unexpected send completion")
+            }
+            let _ = spawn receive_then_fail(outgoing)
+        }
+    }
+    match result {
+        Ok(_) => print("unexpected success")
+        Err(fault) => print("failed {fault.message()}")
+    }
+}

@@ -91,16 +91,22 @@ pub fn call(
             if service.programs.len() == 0 {
                 return Err("no program is open: call `open` first")
             }
-            var rows = List<json.Value>()
+            var rows = List<query_authority.EffectRow>()
             for program in service.programs {
                 rows.extend(query_authority.effects(program.snapshot))
             }
-            Ok(json.Value.Array(rows))
+            Ok(query_authority.effects_json(rows))
         }
         Question.Capabilities => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let (snapshot, _) = try file_of(service, file)
-            Ok(query_authority.capabilities(snapshot))
+            Ok(
+                tool_json.object(
+                    query_authority.manifest_fields(
+                        query_authority.capabilities(snapshot),
+                    ),
+                ),
+            )
         }
         Question.DefHash => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")

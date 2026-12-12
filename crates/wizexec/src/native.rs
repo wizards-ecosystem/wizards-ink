@@ -396,6 +396,7 @@ pub struct BodyFacts {
 struct CompiledBody {
     entry: NativeFn,
     registers: u32,
+    reuse_capacity: usize,
     facts: BodyFacts,
     writebacks: HashMap<u32, Vec<LocalWriteback>>,
 }
@@ -623,6 +624,7 @@ impl CompiledProgram {
                 (Some(facts), Some(entry)) => Ok(Some(CompiledBody {
                     entry,
                     registers: body.registers,
+                    reuse_capacity: reusable_frame_capacity(program, body, &direct_bodies),
                     facts,
                     writebacks: body
                         .code
@@ -822,6 +824,26 @@ impl CompiledProgram {
     fn fresh_state(&self, body: BodyId, registers: u32) -> NativeState {
         NativeState::new(body, registers, Rc::clone(&self.closure_plans))
     }
+}
+
+fn reusable_frame_capacity(program: &Program, body: &Body, direct_bodies: &[bool]) -> usize {
+    // Direct machine calls run without a frame pool of their own.
+    if body.typing.scalar.iter().all(|scalar| *scalar)
+        || body.code.iter().any(|op| {
+            let Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, 0) = *op else {
+                return false;
+            };
+            program.callee_body(callee).is_some_and(|target| {
+                direct_bodies
+                    .get(target.0 as usize)
+                    .copied()
+                    .unwrap_or(true)
+            })
+        })
+    {
+        return 0;
+    }
+    body.reuse_capacity as usize
 }
 
 impl fmt::Debug for CompiledProgram {

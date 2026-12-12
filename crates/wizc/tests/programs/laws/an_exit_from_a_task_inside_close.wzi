@@ -1,0 +1,25 @@
+// run
+// rules: R-TERMINATE
+resource Ledger {
+    name: String
+}
+
+fn quit() -> Int uses io, proc {
+    print("child exits")
+    exit(2)
+}
+
+fn close(ledger: Ledger) uses io, proc {
+    match ledger {
+        Ledger(name: name) => print("closing {name}")
+    }
+    scope {
+        let _ = spawn quit()
+    }
+    print("cleanup scope settled")
+}
+
+fn main() uses io, proc {
+    let _ = Ledger(name: "ledger")
+    print("after close")
+}

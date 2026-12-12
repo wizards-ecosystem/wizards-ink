@@ -225,23 +225,18 @@ fn lower(
     let helpers = declare_helpers(module)?;
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
-    let has_channel = program.bodies.iter().any(|body| {
-        body.holds_channels
-            || body.code.iter().any(|op| {
+    // Only a program that can create a channel needs retirement exits.
+    let channel_retirements = standalone
+        && program.bodies.iter().any(|body| {
+            body.code.iter().any(|op| {
                 use wizexec::native::ScheduleOp;
                 matches!(
                     eligibility::schedule_op(*op, program),
-                    Some((
-                        ScheduleOp::ChannelOpen
-                            | ScheduleOp::ChannelSend
-                            | ScheduleOp::ChannelReceive
-                            | ScheduleOp::ChannelClose,
-                        ..
-                    ))
+                    Some((ScheduleOp::ChannelOpen, ..))
                 )
             })
-    });
-    let facts = analyze_program(program, excluded, standalone, standalone && has_channel);
+        });
+    let facts = analyze_program(program, excluded, standalone, channel_retirements);
     let scheduling = standalone
         && program.bodies.iter().any(|body| {
             body.code

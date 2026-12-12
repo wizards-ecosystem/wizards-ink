@@ -402,7 +402,11 @@ windows in one buffer per compiled program, 256 levels deep, allocated at the pr
 first entry into compiled code; a call chain that leaves
 compiled code copies its windows into state-local vectors that are reused in proportion to
 peak suspended depth, and a suspended call consumes the same argument window as a
-synchronous call when it completes. Native map cardinality estimates
+synchronous call when it completes. A standalone frame with counted registers uses the
+same reuse pool as a VM frame if its body makes no direct machine calls. The pool follows
+the suspended frame and releases its remaining blocks when that frame returns or unwinds.
+Bodies that can enter direct machine calls use the allocator for their guest blocks.
+Native map cardinality estimates
 can accelerate growth only within the next geometric capacity step; they never authorize a
 one-shot allocation proportional to an arbitrary key bound. The native integer map still keeps
 its own entry table beside the guest map and copies it back when the VM reads the map.

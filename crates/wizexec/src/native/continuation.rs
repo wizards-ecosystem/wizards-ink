@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 
 use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FUEL, FailureSite, TaskKey};
+use crate::interp::heap::deactivate_frame;
 use crate::interp::value::{
     Capture, Heap, PlaceError, TaskResult, Value as GuestValue, cleanup_plan, cleanup_values,
 };
@@ -108,6 +109,9 @@ impl CompiledProgram {
         fuel: u32,
     ) -> Result<(NativeChunk, u32), String> {
         let chunk = self.drive_chunk(state, host, task, fuel);
+        if state.reuse_frames {
+            deactivate_frame();
+        }
         match chunk {
             Ok((NativeChunk::VmFallback | NativeChunk::GuardFailed, _)) => {
                 count_transition(|count| count.vm_fallbacks += 1);
@@ -134,6 +138,7 @@ impl CompiledProgram {
                 remaining = FUEL;
             }
             let compiled = self.compiled(state.body)?;
+            state.activate_heap_frame(compiled.reuse_capacity);
             let summary = state.summary.take();
             let exit = if summary.is_some() {
                 NativeExit {
@@ -360,7 +365,7 @@ impl CompiledProgram {
                 state.write_value(reg, value);
             }
         }
-        state.enter_call(exit, callee.registers, None, captures);
+        state.enter_call(exit, callee, None, captures);
         state.box_parameters(&host.program().body(target).cells, exit.count);
         match host.depth().admit() {
             Ok(owner) => {
@@ -476,7 +481,7 @@ impl CompiledProgram {
             pc: exit.pc,
             ..NativeExit::default()
         };
-        state.enter_call(&call, callee.registers, cache, Vec::new());
+        state.enter_call(&call, callee, cache, Vec::new());
         state.ownership = Some(CallOwnership::Synthetic);
         None
     }
@@ -706,13 +711,13 @@ impl NativeState {
     fn enter_call(
         &mut self,
         exit: &NativeExit,
-        registers: u32,
+        callee: &CompiledBody,
         cache_const: Option<ConstId>,
         captures: Vec<Capture>,
     ) {
         let mut child = self.register_pool.pop().unwrap_or_default();
         child.clear();
-        child.resize(registers as usize * 2, 0);
+        child.resize(callee.registers as usize * 2, 0);
         for (dst, source) in (exit.start..exit.start + exit.count).enumerate() {
             let at = source as usize * 2;
             child[dst * 2..dst * 2 + 2].copy_from_slice(&self.registers[at..at + 2]);
@@ -730,9 +735,11 @@ impl NativeState {
             arg_start: exit.start,
             arg_count: exit.count,
             ownership: self.ownership.take(),
+            heap_frame: self.heap_frame.take(),
         });
         self.body = BodyId(exit.target);
         self.pc = 0;
+        self.activate_heap_frame(callee.reuse_capacity);
         self.summary =
             (exit.tag != SLOT_UNINIT as u32).then_some((exit.value, i64::from(exit.tag)));
     }
@@ -824,6 +831,8 @@ impl NativeState {
         self.register_pool.push(child);
         self.body = frame.body;
         self.captures = frame.captures;
+        self.heap_frame = frame.heap_frame;
+        self.activate_heap_frame(0);
         self.pc = frame.pc;
         self.ownership = frame.ownership;
         (frame.dst, ownership)
@@ -1177,6 +1186,10 @@ pub unsafe extern "C" fn wizzy_native_stage_call(
         return;
     };
     let root = root != 0;
+    debug_assert!(
+        state.heap_frame.is_none(),
+        "direct calls cannot share their caller's pool"
+    );
     let in_range = arg_start
         .checked_add(arg_count)
         .is_some_and(|end| end <= caller_registers)
@@ -1212,6 +1225,7 @@ pub unsafe extern "C" fn wizzy_native_stage_call(
         arg_start,
         arg_count,
         ownership: if root { state.ownership.take() } else { None },
+        heap_frame: None,
     });
     state.inline_calls += 1;
     if root {

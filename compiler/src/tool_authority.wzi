@@ -1,0 +1,435 @@
+import std.fs
+import std.io
+import std.json
+import diagnostics
+import loader
+import manifest
+import query_authority
+import query_authority.Callable
+import query_authority.Category
+import query_authority.EffectRow
+import query_authority.Manifest
+import query_facts
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import query_inputs.Target
+import tool_json
+import tool_locations
+import tool_locations.Units
+
+let suspension_note =
+    "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration."
+
+pub struct Options {
+    file: String?
+    machine: Bool
+    explain_evidence: Bool
+    help: Bool
+}
+
+pub fn options(command: String, args: List<String>) -> Result<Options, String> {
+    var found = Options(file: None, machine: false, explain_evidence: false, help: false)
+    var positional = false
+    for arg in args {
+        match arg {
+            "--" if !positional => {
+                positional = true
+            }
+            "--json" if !positional => {
+                found.machine = true
+            }
+            "--offline" if !positional => {}
+            "--explain-evidence" if command == "capabilities" && !positional => {
+                found.explain_evidence = true
+            }
+            "--help" | "-h" if !positional => {
+                found.help = true
+            }
+            _ => {
+                if arg.starts_with("-") && !positional {
+                    return Err("unknown {command} option `{arg}`")
+                }
+                if found.file.is_some() {
+                    return Err("{command} takes one entry file or project directory")
+                }
+                found.file = Some(arg)
+            }
+        }
+    }
+    if found.explain_evidence && (found.machine || found.file.is_some()) {
+        return Err("--explain-evidence takes no path or --json")
+    }
+    Ok(found)
+}
+
+pub fn without_program(command: String, options: Options) -> Bool uses io {
+    if options.help {
+        let extra = if command == "capabilities" { " [--explain-evidence]" } else { "" }
+        io.write("Usage: wzi {command} [FILE] [--json] [--offline]{extra}\n")
+    } else if options.explain_evidence {
+        io.write(explain())
+    } else {
+        return false
+    }
+    io.flush()
+    true
+}
+
+pub fn report(caps: Caps, input: Input, command: String, options: Options) -> Bool
+    uses env, fs.read, io
+{
+    let target = match options.file {
+        Some(path) => match fs.read_only(caps, path) {
+            Ok(_) => Target.Project(path)
+            Err(_) => Target.File(path)
+        }
+        None => Target.Project(".")
+    }
+    let snapshot = match query_inputs.open_checked(
+        caps,
+        input,
+        target,
+        Map<String, String>(),
+    ) {
+        Ok(found) => found
+        Err(error) => {
+            let (code, message) = query_inputs.error_detail(error)
+            failure(options.machine, code, message)
+            return false
+        }
+    }
+    if command == "effects" {
+        return report_effects(snapshot, options.machine)
+    }
+    let release = manifest.shown(input.toolchain.release)
+    let dependencies = if let Some(package) = snapshot.package {
+        let root = match target {
+            Project(root) => root
+            File(path) => query_inputs.package_root(path)
+            Virtual(uri) => uri
+        }
+        let folder = match fs.read_only(caps, root) {
+            Ok(folder) => folder
+            Err(error) => {
+                failure(
+                    options.machine,
+                    "cannot-read",
+                    "cannot read {root}: {manifest.reason(error)}",
+                )
+                return false
+            }
+        }
+        let identity = match loader.program_identity(folder, root, release, package) {
+            Ok(identity) => identity
+            Err(error) => {
+                failure(options.machine, error.code, error.message)
+                return false
+            }
+        }
+        Some((package, identity))
+    } else {
+        None
+    }
+    let found = query_authority.capabilities(snapshot)
+    if options.machine {
+        var fields = query_authority.manifest_fields(found)
+        if let Some((package, identity)) = dependencies {
+            fields.push(
+                tool_json.member(
+                    "dependencies",
+                    dependency_json(package, identity, release),
+                ),
+            )
+        }
+        io.write("{json.write(tool_json.object(fields))}\n")
+    } else {
+        var text = human_manifest(found)
+        if let Some((package, identity)) = dependencies {
+            text =
+                "{text}\nprogram identity {identity} ({package.members.len()} dependencies)\n"
+        }
+        io.write(text)
+    }
+    io.flush()
+    found.unsound.is_none()
+}
+
+fn failure(machine: Bool, code: String, message: String) uses io {
+    if machine {
+        let detail = tool_json.object(
+            [
+                tool_json.member("code", json.Value.Text(code)),
+                tool_json.member("message", json.Value.Text(message)),
+            ],
+        )
+        io.write("{json.write(tool_json.object([tool_json.member("error", detail)]))}\n")
+        io.flush()
+    } else {
+        io.eprint("error: {message}\n")
+    }
+}
+
+fn dependency_json(
+    package: loader.Package,
+    identity: String,
+    release: String,
+) -> json.Value {
+    let packages = package
+        .members
+        .map(
+            fn(member) {
+                tool_json.object(
+                    [
+                        tool_json.member("name", json.Value.Text(member.name)),
+                        tool_json.member("version", json.Value.Text(member.version)),
+                        tool_json.member("level", json.Value.Text(member.level)),
+                        tool_json.member("source", json.Value.Text(member.source)),
+                        tool_json.member("tree", json.Value.Text(member.tree)),
+                    ],
+                )
+            },
+        )
+    tool_json.object(
+        [
+            tool_json.member("identity", json.Value.Text(identity)),
+            tool_json.member("toolchain", json.Value.Text(release)),
+            tool_json.member("root", json.Value.Text(package.root)),
+            tool_json.member("level", json.Value.Text(package.level)),
+            tool_json.member(
+                "pinned",
+                package.pinned.map(fn(value) { json.Value.Text(value) })
+                    ?? json.Value.Null,
+            ),
+            tool_json.member("packages", json.Value.Array(packages)),
+        ],
+    )
+}
+
+fn report_effects(snapshot: Snapshot, machine: Bool) -> Bool uses io {
+    let rows = query_authority.effects(snapshot)
+    var clean = snapshot.analysis.pending.is_none()
+    var rendered = List<String>()
+    for index in 0..snapshot.count {
+        for issue in diagnostics.ordered(snapshot.analysis.issues[index]) {
+            clean = clean && issue.warning
+            if !machine {
+                rendered.push(diagnostics.render(snapshot.units[index], issue))
+            }
+        }
+    }
+    if machine {
+        let result = tool_json.object(
+            [
+                tool_json.member(
+                    "diagnostics",
+                    json.Value.Array(query_facts.issues(snapshot)),
+                ),
+                tool_json.member("effects", query_authority.effects_json(rows)),
+            ],
+        )
+        io.write("{json.write(result)}\n")
+    } else {
+        if rendered.len() > 0 {
+            io.eprint("{rendered.join("\n\n")}\n")
+        }
+        io.write(human_effects(rows))
+    }
+    io.flush()
+    clean
+}
+
+fn human_effects(rows: List<EffectRow>) -> String {
+    if rows.len() == 0 {
+        return "no functions\n"
+    }
+    var module = ""
+    var lines = List<String>()
+    for row in rows {
+        if row.module != module {
+            module = row.module
+            lines.push(module)
+        }
+        lines.push("  {row.name}: inferred: {inferred_summary(row.callable)}")
+    }
+    "{lines.join("\n")}\n"
+}
+
+fn inferred_summary(facts: Callable) -> String {
+    var shown = if facts.inferred.len() > 0 {
+        facts.inferred.join(", ")
+    } else if facts.unknown {
+        "nothing found yet"
+    } else {
+        "authority-free"
+    }
+    if facts.unknown {
+        shown = "{shown} (incomplete: a hole or unresolved call may add more)"
+    }
+    if facts.forwards.len() > 0 {
+        shown = "{shown} + whatever {facts.forwards.join(", ")} does"
+    }
+    if facts.cleanup.len() > 0 {
+        shown = "{shown} + whatever cleanup of {facts.cleanup.join(", ")} does"
+    }
+    if let Some(declared) = facts.declared {
+        let names = if declared.len() == 0 {
+            "authority-free"
+        } else {
+            declared.join(", ")
+        }
+        shown = "{shown} (declared ceiling: {names})"
+    }
+    if facts.reserved.len() > 0 {
+        shown = "{shown} (reserves {facts.reserved.join(", ")})"
+    }
+    if facts.allocation_free {
+        shown = "{shown} (fip)"
+    }
+    shown
+}
+
+fn human_manifest(found: Manifest) -> String {
+    var lines = List<String>()
+    if let Some(why) = found.unsound {
+        lines.push("this manifest may be incomplete: {why}")
+        lines.push("")
+    }
+    category(&lines, "running it can:", found.program)
+    for (title, group) in [
+        ("calling its public API can:", found.package),
+        ("running its tests can:", found.tests),
+    ] {
+        if group.inferred.len() > 0 || group.declarations.len() > 0 {
+            lines.push("")
+            category(&lines, title, group)
+        }
+    }
+    lines.push("")
+    lines.push(suspension_note)
+    "{lines.join("\n")}\n"
+}
+
+fn category(lines: inout List<String>, title: String, found: Category) {
+    lines.push(title)
+    lines.push("  inferred requirements:")
+    var unrestricted = Set<String>()
+    for def in found.declarations {
+        for (class, via) in def.callable.evidence {
+            if class == "opaque-native" {
+                unrestricted.add(via)
+            }
+        }
+    }
+    if found.inferred.len() == 0 && unrestricted.len() == 0 {
+        lines.push("    nothing: no compiler-reported authority")
+    }
+    if unrestricted.len() > 0 {
+        lines.push("    opaque-native (full-authority equivalent)")
+        for via in unrestricted.to_list().sorted() {
+            lines.push("      via {via}")
+        }
+    }
+    for row in found.inferred {
+        let flag = if row.full_authority {
+            " (full-authority equivalent)"
+        } else if row.ambient {
+            " (red flag: reaches the host without a capability)"
+        } else {
+            ""
+        }
+        lines.push("    {row.name}{flag}")
+        for via in row.reached_by {
+            lines.push("      via {via}")
+        }
+    }
+    lines.push("  declarations:")
+    if found.declarations.len() == 0 {
+        lines.push("    none")
+    }
+    for def in found.declarations {
+        let at = def.location
+        let point = tool_locations.position(at.source, at.start, Units.Scalar)
+        lines.push(
+            "    {def.module}.{def.name} at {at.source.name}:{point.line + 1}:{point.column + 1} [{at.start}..{at.end}]",
+        )
+        let facts = def.callable
+        if facts.unknown {
+            lines.push(
+                "      Callable facts incomplete; inferred authority and behavior are known lower bounds.",
+            )
+        }
+        property(&lines, "Inferred authority", facts.inferred)
+        match facts.declared {
+            Some(names) => property(&lines, "Declared authority", names)
+            None => lines.push("      Declared authority: not declared")
+        }
+        property(&lines, "Reserved headroom", facts.reserved)
+        property(&lines, "Behavior", facts.behavior)
+        let evidence = if facts.evidence.len() == 0 {
+            "checked"
+        } else {
+            facts.evidence.map(fn((class, via)) { "{class} ({via})" }).join(", ")
+        }
+        lines.push("      Evidence: {evidence}")
+        for (module, name, origin) in facts.origins {
+            lines.push("      Origin: {module}.{name} ({origin})")
+        }
+        property(&lines, "Forwards", facts.forwards)
+        property(&lines, "Cleanup forwards", facts.cleanup)
+    }
+}
+
+fn property(lines: inout List<String>, label: String, items: List<String>) {
+    let value = if items.len() == 0 { "none" } else { items.join(", ") }
+    lines.push("      {label}: {value}")
+}
+
+fn explain() -> String {
+    let columns = [
+        "Type",
+        "Authority",
+        "Simulation",
+        "Memory isolation",
+        "Crash containment",
+    ]
+    let rows = [
+        [
+            "Compiler checked every line",
+            "Derived from inferred effects and held under the declared ceiling",
+            "Inside; every effect crosses the driver",
+            "Value semantics; no foreign memory",
+            "A panic is FD-02 and can be supervised",
+        ],
+        [
+            "Checked at the WIT signature; values cross by the canonical ABI",
+            "Exactly the callables handed at instantiation; the boundary enforces it",
+            "Inside by construction: the handed callables are Wizzy and are replaced",
+            "The component's own linear memory and store",
+            "A trap is FD-12 and can be supervised; a call is not preemptible",
+        ],
+        [
+            "The wrapper is checked against the contract; the callee is not",
+            "The contract's `uses` row, trusted",
+            "Stops at the call; the declared twin answers under simulation",
+            "None; the library shares the address space",
+            "None; a native crash is FD-13",
+        ],
+        [
+            "Nothing is claimed about the callee",
+            "Full-authority-equivalent, whatever the contract says",
+            "Stops at the call; a `twin none` is refused under simulation",
+            "None; the library shares the address space",
+            "None; a native crash is FD-13",
+        ],
+    ]
+    var lines = List<String>()
+    for index in 0..rows.len() {
+        lines.push(manifest.evidence_classes[index])
+        for at in 0..columns.len() {
+            lines.push("  {columns[at]}: {rows[index][at]}")
+        }
+        lines.push("")
+    }
+    "{lines.join("\n")}\n"
+}

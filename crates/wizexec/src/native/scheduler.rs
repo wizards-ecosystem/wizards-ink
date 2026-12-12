@@ -24,6 +24,7 @@ use super::cleanup::{NativeExecution, NativeExecutionStep};
 use super::{CompiledProgram, NativeChunk, NativeHost, NativeSchedule, NativeState};
 
 const DEFERRED_BUDGET: usize = 256;
+const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
 
 type Outcome = Result<Value, Box<Panic>>;
 type TaskCell = Heap<RefCell<TaskResult>>;
@@ -40,6 +41,7 @@ struct Parent {
 enum Wait {
     Join(TaskKey),
     Scope(usize),
+    UnwindScope(usize),
     Send(u64, Reg),
     Receive(u64),
 }
@@ -51,6 +53,7 @@ enum Reply {
 
 #[derive(Default)]
 struct Scope {
+    key: usize,
     children: BTreeMap<u64, TaskKey>,
     next: u64,
     results: ScopeResults,
@@ -77,10 +80,14 @@ struct Task {
     parent: Option<Parent>,
     handle: Option<TaskCell>,
     scopes: Vec<Scope>,
+    detached: BTreeMap<usize, (Scope, (ModuleId, Span))>,
+    next_scope: usize,
+    finishing: Option<Outcome>,
     wait: Option<Wait>,
     channel: Option<Channel>,
     reply: Option<Reply>,
     cancelling: bool,
+    stalled: bool,
 }
 
 impl Task {
@@ -125,6 +132,17 @@ impl Task {
         };
         self.execution.fail_delivery(host, failure, received);
     }
+
+    fn scope_mut(&mut self, key: usize) -> &mut Scope {
+        if let Some(scope) = self.scopes.iter_mut().rev().find(|scope| scope.key == key) {
+            return scope;
+        }
+        &mut self
+            .detached
+            .get_mut(&key)
+            .expect("a child has a live scope")
+            .0
+    }
 }
 
 struct Scheduler<'run> {
@@ -134,6 +152,8 @@ struct Scheduler<'run> {
     ready: Ready,
     next_channel: u64,
     termination: Option<Box<Panic>>,
+    global_exit: Option<(TaskKey, Box<Panic>)>,
+    global_suppressed: Vec<Panic>,
 }
 
 enum Progress {
@@ -162,10 +182,14 @@ pub fn run(
         parent: None,
         handle: None,
         scopes: Vec::new(),
+        detached: BTreeMap::new(),
+        next_scope: 0,
+        finishing: None,
         wait: None,
         channel: None,
         reply: None,
         cancelling: false,
+        stalled: false,
     };
     Scheduler {
         native,
@@ -174,6 +198,8 @@ pub fn run(
         ready: Ready::default(),
         next_channel: 0,
         termination: None,
+        global_exit: None,
+        global_suppressed: Vec::new(),
     }
     .run()
 }
@@ -205,67 +231,117 @@ impl Scheduler<'_> {
             slot = if let Some(next) = self.ready.next(self.host.driver()) {
                 next
             } else {
-                let root = self.tasks[0]
-                    .as_ref()
-                    .expect("a root waits for its children");
-                if root.execution.closing() {
-                    return Err("a compiled task's cleanup cannot make progress".into());
-                }
-                self.termination = Some(root.failure(
-                    self.host,
-                    FailureCause::Deadlock,
-                    "every task is blocked: the program cannot make progress",
-                ));
-                self.cancel(TaskKey::ROOT);
-                self.ready
-                    .next(self.host.driver())
-                    .ok_or("a cancelled task cannot retire")?
+                self.resume_stalled()
             };
         }
+    }
+
+    fn resume_stalled(&mut self) -> usize {
+        let owners = self
+            .tasks
+            .iter()
+            .skip(1)
+            .flatten()
+            .filter(|task| matches!(task.wait, Some(Wait::UnwindScope(_))))
+            .map(|task| task.key)
+            .collect::<Vec<_>>();
+        let mut ancestors = vec![false; self.tasks.len()];
+        for &owner in &owners {
+            let mut at = owner;
+            while let Some(parent) = self.tasks.get_task(at).and_then(|task| task.parent) {
+                at = parent.owner;
+                if std::mem::replace(&mut ancestors[at.slot as usize], true) {
+                    break;
+                }
+            }
+        }
+        let key = owners
+            .into_iter()
+            .find(|owner| !ancestors[owner.slot as usize])
+            .unwrap_or(TaskKey::ROOT);
+        self.tasks
+            .get_task_mut(key)
+            .expect("an owner stays live while it waits")
+            .stalled = true;
+        self.ready.enqueue(key.slot as usize);
+        self.ready
+            .next(self.host.driver())
+            .expect("the stalled owner can run")
     }
 
     fn signal(&mut self) {
         let Some(signal) = self.host.driver().signal() else {
             return;
         };
-        if signal == HostSignal::Interrupt {
-            self.host.driver().request_exit(signals::INTERRUPT_EXIT);
+        for task in self.tasks.iter_mut().flatten() {
+            task.stalled = false;
         }
-        if let Some(root) = self.tasks[0]
-            .as_ref()
-            .filter(|root| !root.execution.closing())
-        {
-            let failure = match signal {
-                HostSignal::Interrupt => {
-                    let code = signals::INTERRUPT_EXIT;
-                    root.failure(self.host, FailureCause::Termination(code), "interrupted")
-                }
-                HostSignal::Terminate => {
-                    root.failure(self.host, FailureCause::Cancellation, "task cancelled")
-                }
-            };
-            self.termination = Some(failure);
+        if signal == HostSignal::Interrupt && self.global_exit.is_none() {
+            let code = signals::INTERRUPT_EXIT;
+            self.host.driver().request_exit(code);
+            let root = self.tasks[0]
+                .as_ref()
+                .expect("a signal interrupts a live root");
+            let program = self.host.program();
+            let ((module, span), stack) =
+                root.execution.current_site(program).unwrap_or_else(|| {
+                    let main = program.main.as_ref().expect("the executable has a main");
+                    let body = program.body(program.fns[main.function.0 as usize]);
+                    ((body.module, body.span), Vec::new())
+                });
+            let failure = Box::new(Panic::new(
+                "interrupted".into(),
+                FailureCause::Termination(code),
+                module,
+                span,
+                stack,
+            ));
+            self.termination = Some(failure.clone());
+            self.global_exit = Some((TaskKey::ROOT, failure));
         }
         self.cancel(TaskKey::ROOT);
     }
 
     fn turn(&mut self, task: &mut Task) -> Result<Option<Outcome>, String> {
         task.clear_wait();
+        if let Some(outcome) = task.finishing.take() {
+            return Ok(self.finish_detached(task, outcome));
+        }
         self.checkpoint(task);
         loop {
             let progress = match task
                 .execution
                 .step(self.native, self.host, task.key, task.fuel)?
             {
-                NativeExecutionStep::Returned(value) => return Ok(Some(Ok(value))),
-                NativeExecutionStep::Failed(failure) => {
-                    if failure.cause.termination().is_some() && task.key != TaskKey::ROOT {
-                        self.termination = Some(failure.clone());
-                        self.cancel(TaskKey::ROOT);
-                    }
-                    return Ok(Some(Err(failure)));
+                NativeExecutionStep::Returned(value) => {
+                    return Ok(self.finish_detached(task, Ok(value)));
                 }
-                NativeExecutionStep::RetireScope { scope, .. } => self.unwind_scope(task, scope),
+                NativeExecutionStep::Failed(failure) => {
+                    return Ok(self.finish_detached(task, Err(failure)));
+                }
+                NativeExecutionStep::Terminating(failure, remaining) => {
+                    task.fuel = remaining;
+                    if self.global_exit.is_none() {
+                        self.global_exit = Some((task.key, failure));
+                        if task.key != TaskKey::ROOT {
+                            self.cancel(TaskKey::ROOT);
+                        }
+                        for scope in task.scopes.iter().rev().filter(|scope| !scope.shielded) {
+                            for &child in scope.children.values().rev() {
+                                self.cancel(child);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                NativeExecutionStep::Checkpoint(remaining) => {
+                    task.fuel = remaining;
+                    self.checkpoint(task);
+                    continue;
+                }
+                NativeExecutionStep::RetireScope { scope, site } => {
+                    self.unwind_scope(task, scope, site)
+                }
                 NativeExecutionStep::Suspended(NativeChunk::Yielded, _) => {
                     task.fuel = FUEL;
                     return Ok(None);
@@ -299,15 +375,23 @@ impl Scheduler<'_> {
             };
             match progress {
                 Progress::Continue => {
+                    task.stalled = false;
                     let (_, pc) = task.execution.state().current();
                     task.execution.state_mut().resume_spawn(pc + 1);
                 }
                 Progress::Resume => {}
                 Progress::Park(wait) => {
                     task.wait = Some(wait);
+                    if std::mem::take(&mut task.stalled) {
+                        let failure = task.failure(self.host, FailureCause::Deadlock, DEADLOCK);
+                        task.clear_wait();
+                        task.fail_handoff(self.host, failure);
+                        continue;
+                    }
                     return Ok(None);
                 }
                 Progress::Fail(failure) => {
+                    task.stalled = false;
                     task.execution.fail_preserving_stack(self.host, failure);
                 }
             }
@@ -325,12 +409,12 @@ impl Scheduler<'_> {
                 task.failure(self.host, FailureCause::Cancellation, "task cancelled")
             });
             task.fail_handoff(self.host, failure);
-        } else if let Some((failed, _)) = task.scopes.iter().enumerate().find(|(index, scope)| {
+        } else if let Some(failed) = task.scopes.iter_mut().find(|scope| {
             scope.failure.is_some()
                 && scope.domain.is_none()
-                && task.execution.has_active_scope(*index)
+                && task.execution.has_active_scope(scope.key)
         }) {
-            let mut failure = task.scopes[failed].failure.take().expect("a failed scope");
+            let mut failure = failed.failure.take().expect("a failed scope");
             let (_, _, module, span) = task.site(self.host);
             failure.unwind_module = module;
             failure.unwind_span = span;
@@ -342,31 +426,104 @@ impl Scheduler<'_> {
     }
 
     fn open_scope(&self, task: &mut Task) -> usize {
-        let scope = task.scopes.len();
+        let scope = task.next_scope;
+        task.next_scope = scope
+            .checked_add(1)
+            .expect("scope identities are exhausted");
         task.execution.open_scope(scope, self.host.program());
         task.scopes.push(Scope {
+            key: scope,
             shielded: task.execution.closing(),
             ..Scope::default()
         });
         scope
     }
 
-    fn unwind_scope(&mut self, task: &mut Task, index: usize) -> Progress {
-        let scope = &task.scopes[index];
-        if !scope.children.is_empty() {
+    fn unwind_scope(&mut self, task: &mut Task, key: usize, site: (ModuleId, Span)) -> Progress {
+        let scope = task.scopes.last().expect("an unwinding native scope");
+        assert_eq!(scope.key, key, "scope retirement is lexical");
+        let live = !scope.children.is_empty();
+        if live && !task.stalled {
             for &child in scope.children.values() {
                 self.cancel(child);
             }
-            return Progress::Park(Wait::Scope(index));
+            return Progress::Park(Wait::UnwindScope(key));
         }
-        assert_eq!(task.scopes.len(), index + 1, "scope retirement is lexical");
         let mut scope = task.scopes.pop().expect("an unwinding native scope");
         let failure = scope.failure.take().filter(|failure| {
             scope.domain.is_none() || scope.cleanup_failed || !is_contained(failure)
         });
-        task.execution
-            .settle_scope(index, scope.results.exit_results(), failure, self.host);
+        let values = if live {
+            task.stalled = false;
+            task.execution.suppress_deadlock(site, DEADLOCK);
+            let finished = scope.results.finished_results();
+            task.detached.insert(key, (scope, site));
+            finished
+        } else {
+            scope.results.exit_results()
+        };
+        task.execution.settle_scope(key, values, failure, self.host);
         Progress::Resume
+    }
+
+    fn finish_detached(&mut self, task: &mut Task, mut outcome: Outcome) -> Option<Outcome> {
+        while let Some((&key, (scope, _))) = task.detached.last_key_value() {
+            let live = !scope.children.is_empty();
+            if live && !task.stalled && !self.ready.is_empty() {
+                task.finishing = Some(outcome);
+                task.wait = Some(Wait::UnwindScope(key));
+                return None;
+            }
+            task.stalled = false;
+            let (_, (mut scope, site)) = task.detached.pop_last().expect("a detached scope");
+            if let Some(failure) = scope.failure.take()
+                && (scope.domain.is_none() || scope.cleanup_failed || !is_contained(&failure))
+            {
+                match &mut outcome {
+                    Ok(_) => outcome = Err(failure),
+                    Err(primary) => primary.suppress(*failure),
+                }
+            }
+            let values = if live {
+                let values = scope.results.finished_results();
+                if let Some(parent) = task.parent {
+                    self.reparent_children(parent, scope);
+                }
+                values
+            } else {
+                scope.results.exit_results()
+            };
+            outcome = task
+                .execution
+                .retire_finished(outcome, values, site, self.host)?;
+        }
+        Some(outcome)
+    }
+
+    fn reparent_children(&mut self, parent: Parent, mut detached: Scope) {
+        let scope = self
+            .tasks
+            .get_task_mut(parent.owner)
+            .expect("the retiring task still has a parent")
+            .scope_mut(parent.scope);
+        let mut reparented = Vec::with_capacity(detached.children.len());
+        for key in detached.children.into_values() {
+            let child = scope.next;
+            scope.next = child
+                .checked_add(1)
+                .expect("a scope's spawn count fits u64");
+            scope.children.insert(child, key);
+            reparented.push((key, child));
+        }
+        for result in detached.results.take() {
+            scope.results.keep_result(result);
+        }
+        for (key, child) in reparented {
+            self.tasks
+                .get_task_mut(key)
+                .expect("an inherited child is live")
+                .parent = Some(Parent { child, ..parent });
+        }
     }
 
     fn schedule(&mut self, task: &mut Task, request: NativeSchedule) -> Result<Progress, String> {
@@ -375,18 +532,17 @@ impl Scheduler<'_> {
                 self.open_scope(task);
             }
             NativeSchedule::ScopeExit => {
-                let index = task
+                let scope = task
                     .scopes
-                    .len()
-                    .checked_sub(1)
+                    .last_mut()
                     .ok_or("native scope exit has no entry")?;
-                let scope = &mut task.scopes[index];
+                let key = scope.key;
                 if !scope.children.is_empty() {
-                    return Ok(Progress::Park(Wait::Scope(index)));
+                    return Ok(Progress::Park(Wait::Scope(key)));
                 }
                 let values = scope.results.exit_results();
                 task.scopes.pop();
-                task.execution.exit_scope(index, values, self.host);
+                task.execution.exit_scope(key, values, self.host);
                 return Ok(Progress::Resume);
             }
             NativeSchedule::Join { dst, handle } => return self.join(task, dst, handle),
@@ -424,11 +580,7 @@ impl Scheduler<'_> {
         spawned: NativeState,
         linear: bool,
     ) -> Result<TaskCell, String> {
-        let scope = parent
-            .scopes
-            .len()
-            .checked_sub(1)
-            .ok_or("native spawn has no scope")?;
+        let scope = parent.scopes.last().ok_or("native spawn has no scope")?.key;
         let key = self.tasks.allocate();
         let mut depth = CallDepth::new(self.host.depth().profile());
         let admission = depth
@@ -436,7 +588,7 @@ impl Scheduler<'_> {
             .expect("the root's profile admits one call");
         let handle = Heap::new(RefCell::new(TaskResult::Running(key)));
         let stack = parent.execution.trace(self.host.program());
-        let owner = &mut parent.scopes[scope];
+        let owner = parent.scope_mut(scope);
         let child = owner.next;
         owner.next = child
             .checked_add(1)
@@ -460,10 +612,14 @@ impl Scheduler<'_> {
             }),
             handle: Some(handle.clone()),
             scopes: Vec::new(),
+            detached: BTreeMap::new(),
+            next_scope: 0,
+            finishing: None,
             wait: None,
             channel: None,
             reply: None,
             cancelling: false,
+            stalled: false,
         });
         self.ready.enqueue(key.slot as usize);
         Ok(handle)
@@ -476,10 +632,10 @@ impl Scheduler<'_> {
         closure: Reg,
         policy: Option<Reg>,
     ) -> Result<Progress, String> {
-        if let Some(index) = task.scopes.len().checked_sub(1)
-            && task.scopes[index].domain.is_some()
+        if let Some(scope) = task.scopes.last()
+            && scope.domain.is_some()
         {
-            return self.settle_domain(task, dst, index);
+            return self.settle_domain(task, dst, scope.key);
         }
         let state = task.execution.state_mut();
         let limit = match policy {
@@ -512,7 +668,7 @@ impl Scheduler<'_> {
         };
         let index = self.open_scope(task);
         let handle = self.enter_child(task, spawned, true)?;
-        task.scopes[index].domain = Some(Domain {
+        task.scope_mut(index).domain = Some(Domain {
             restart,
             limit,
             restarts: 0,
@@ -527,7 +683,7 @@ impl Scheduler<'_> {
         dst: Reg,
         index: usize,
     ) -> Result<Progress, String> {
-        let scope = &mut task.scopes[index];
+        let scope = task.scope_mut(index);
         if !scope.children.is_empty() {
             return Ok(Progress::Park(Wait::Scope(index)));
         }
@@ -544,7 +700,7 @@ impl Scheduler<'_> {
                 let next = self.native.restart_task(self.host.program(), thunk)?;
                 domain.restarts += 1;
                 domain.handle = self.enter_child(task, next, true)?;
-                task.scopes[index].domain = Some(domain);
+                task.scope_mut(index).domain = Some(domain);
                 return Ok(Progress::Park(Wait::Scope(index)));
             }
             (
@@ -796,6 +952,14 @@ impl Scheduler<'_> {
     fn cancel(&mut self, key: TaskKey) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
+            if self
+                .global_exit
+                .as_ref()
+                .is_some_and(|(owner, _)| *owner == key)
+                && key != TaskKey::ROOT
+            {
+                continue;
+            }
             let Some(task) = self.tasks.get_task_mut(key) else {
                 continue;
             };
@@ -806,6 +970,7 @@ impl Scheduler<'_> {
                 task.scopes
                     .iter()
                     .rev()
+                    .chain(task.detached.values().rev().map(|(scope, _)| scope))
                     .filter(|scope| !scope.shielded)
                     .flat_map(|scope| scope.children.values().rev().copied()),
             );
@@ -821,13 +986,14 @@ impl Scheduler<'_> {
         );
         task.admission.retire(&mut task.depth);
         let Some(parent) = task.parent else {
-            return Some(outcome);
+            return Some(self.root_outcome(outcome));
         };
         let owner = self
             .tasks
             .get_task_mut(parent.owner)
             .expect("a child has a scope owner");
-        let scope = &mut owner.scopes[parent.scope];
+        let wait = owner.wait;
+        let scope = owner.scope_mut(parent.scope);
         scope
             .children
             .remove(&parent.child)
@@ -840,7 +1006,16 @@ impl Scheduler<'_> {
             }
             Err(failure) => {
                 *handle.borrow_mut() = TaskResult::Cancelled;
-                if failure.cause.is_cancellation() {
+                if let Some((initiator, primary)) = &mut self.global_exit {
+                    if *initiator == task.key && failure.cause.termination().is_some() {
+                        *primary = failure;
+                    } else if failure.cause.is_cancellation() {
+                        self.global_suppressed.extend(failure.suppressed);
+                    } else {
+                        self.global_suppressed.push(*failure);
+                    }
+                    false
+                } else if failure.cause.is_cancellation() {
                     let new_failure = !failure.suppressed.is_empty();
                     scope.cleanup_failed |= new_failure;
                     for cleanup in failure.suppressed {
@@ -856,9 +1031,11 @@ impl Scheduler<'_> {
             }
         };
         let wake = failed
-            || match owner.wait {
+            || match wait {
                 Some(Wait::Join(key)) => key == task.key,
-                Some(Wait::Scope(index)) => index == parent.scope && scope.children.is_empty(),
+                Some(Wait::Scope(key) | Wait::UnwindScope(key)) => {
+                    key == parent.scope && scope.children.is_empty()
+                }
                 Some(Wait::Send(..) | Wait::Receive(_)) | None => false,
             };
         if failed && scope.domain.is_none() {
@@ -873,6 +1050,27 @@ impl Scheduler<'_> {
         self.tasks.retire(task.key.slot as usize);
         task.heap.finish();
         None
+    }
+
+    fn root_outcome(&mut self, outcome: Outcome) -> Outcome {
+        let Some((owner, mut primary)) = self.global_exit.take() else {
+            return outcome;
+        };
+        if let Err(failure) = outcome {
+            if owner == TaskKey::ROOT && failure.cause == primary.cause {
+                primary = failure;
+            } else if failure.cause.is_cancellation() {
+                for cleanup in failure.suppressed {
+                    primary.suppress(cleanup);
+                }
+            } else {
+                primary.suppress(*failure);
+            }
+        }
+        for cleanup in self.global_suppressed.drain(..) {
+            primary.suppress(cleanup);
+        }
+        Err(primary)
     }
 }
 

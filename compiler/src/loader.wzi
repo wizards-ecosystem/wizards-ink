@@ -122,6 +122,48 @@ pub struct Loaded {
     modules: List<Module>
     standard: List<Module>
     program: Program
+    package: Package?
+}
+
+pub struct Package {
+    root: String
+    level: String
+    pinned: String?
+    lock_digest: String?
+    members: List<PackageMember>
+}
+
+pub struct PackageMember {
+    name: String
+    version: String
+    level: String
+    source: String
+    tree: String
+}
+
+pub fn program_identity(
+    workspace: fs.Dir,
+    label: String,
+    release: String,
+    package: Package,
+) -> Result<String, LoadError>
+    uses fs.read
+{
+    let files = try package_tree(workspace, ".", label)
+    let root = tree_digest(files)
+    let lock_digest = package.lock_digest ?? "none"
+    var written = [
+        "wizzy.identity-v1",
+        "toolchain {release}",
+        "root {root}",
+        "lock {lock_digest}",
+    ]
+    let active = package
+        .members
+        .map(fn(member) { "active {member.name} {member.version} {member.tree}" })
+    written.extend(active.sorted())
+    let text = "{written.join("\n")}\n"
+    Ok(hex(crypto.sha256(text.encode_utf8())))
 }
 
 /// Why a project did not load: a refusal stage 0 makes too, or a case this loader does not check
@@ -229,7 +271,14 @@ fn finish_program(
         program.outlines[module.key] = module.outlined.outline
     }
     let added = try readable(add_standard(standard, &program))
-    Ok(Loaded(modules, standard: added, program))
+    Ok(
+        Loaded(
+            modules,
+            standard: added,
+            program,
+            package: graph.map(fn(found) { found.package }),
+        ),
+    )
 }
 
 fn readable<T>(found: Result<T, fs.Error>) -> Result<T, LoadError> {
@@ -352,6 +401,7 @@ fn stem(name: String) -> String {
 /// the trees it names: the root's own scope, each package with its modules, and every package's
 /// language level.
 struct Graph {
+    package: Package
     imports: Map<String, String>
     members: List<Member>
     levels: List<String>
@@ -362,6 +412,8 @@ struct Graph {
 struct Member {
     name: String
     version: Version
+    source: String
+    tree: String
     file: PackageFile
     files: List<TreeFile>
     /// The file names of its `src/` sources, a bare `.wzi` included, which is no module.
@@ -383,7 +435,8 @@ fn package_graph(
 {
     let text = (try optional_text(workspace, "{root}/wzi.toml")) ?? return Ok(None)
     let package = try manifest.read("wzi.toml", text, true, toolchain)
-    let held = match try optional_text(workspace, "{root}/wzi.lock") {
+    let locked_text = try optional_text(workspace, "{root}/wzi.lock")
+    let held = match locked_text {
         Some(found) => Some(try lock.read("wzi.lock", found))
         None if package.dependencies.len() > 0 =>
             return Err(
@@ -408,7 +461,25 @@ fn package_graph(
     }
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
-    Ok(Some(Graph(imports, members, levels)))
+    let locked_members = members.map(
+        fn(member) {
+            PackageMember(
+                name: member.name,
+                version: manifest.shown(member.version),
+                level: member.file.level,
+                source: member.source,
+                tree: member.tree,
+            )
+        },
+    )
+    let described = Package(
+        root: package.name,
+        level: package.level,
+        pinned: package.pinned.map(manifest.shown),
+        lock_digest: locked_text.map(fn(text) { hex(crypto.sha256(text.encode_utf8())) }),
+        members: locked_members,
+    )
+    Ok(Some(Graph(package: described, imports, members, levels)))
 }
 
 /// The members a lock pins, sorted by name, read from their trees and held to the package file:
@@ -526,6 +597,8 @@ fn locked_member(
         Member(
             name: row.name,
             version: row.version,
+            source: "path:{relative}",
+            tree: row.tree,
             file,
             files,
             sources: texts.map(

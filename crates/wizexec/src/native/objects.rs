@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 
 use crate::execution::{CallDepth, CallOwnership};
+use crate::interp::heap::FrameContext;
 use crate::interp::value::{
     BLOCK_ENUM, BLOCK_TUPLE, Block, Capture, Heap, NativeIntList, TaskResult, Value as GuestValue,
 };
@@ -288,4 +289,5 @@ pub(super) struct NativeCallFrame {
     pub(super) arg_start: Reg,
     pub(super) arg_count: u32,
     pub(super) ownership: Option<CallOwnership>,
+    pub(super) heap_frame: Option<FrameContext>,
 }

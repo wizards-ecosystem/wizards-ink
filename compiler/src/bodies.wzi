@@ -3454,7 +3454,8 @@ fn call_at(
                         ?? return c.world.types.failed()
                 return finish_call(&c, Construct(def), args, None, expected)
             }
-            if local(c, word.text).is_some() {
+            if local(c, word.text).is_some()
+                || c.catalog.consts.contains_key((c.module, word.text)) {
                 let ty = infer_expr(&c, callee, None)
                 return call_value(&c, ty, args, expected)
             }

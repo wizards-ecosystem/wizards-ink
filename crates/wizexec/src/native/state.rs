@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::execution::{CallOwnership, ExecutionProfile};
 use crate::interp::Panic;
+use crate::interp::heap::{FrameContext, deactivate_frame};
 use crate::interp::value::{BLOCK_ENUM, Block, Capture, Heap, MapKey, Scalar, Value as GuestValue};
 use crate::native::SlotTag;
 use wizir::code::{BodyId, Reg, Root};
@@ -159,6 +160,8 @@ pub struct NativeState {
     /// The panic a helper raised, which ends the chunk.
     pub(super) raised: Option<Box<Panic>>,
     pub(super) delivery: Option<NativeDelivery>,
+    pub(super) reuse_frames: bool,
+    pub(super) heap_frame: Option<FrameContext>,
 }
 
 impl NativeState {
@@ -204,6 +207,21 @@ impl NativeState {
             host: None,
             raised: None,
             delivery: None,
+            reuse_frames: false,
+            heap_frame: None,
+        }
+    }
+
+    pub(super) fn activate_heap_frame(&mut self, capacity: usize) {
+        if !self.reuse_frames {
+            return;
+        }
+        if let Some(frame) = &self.heap_frame {
+            frame.activate();
+        } else if capacity > 0 {
+            self.heap_frame = Some(FrameContext::new(capacity));
+        } else {
+            deactivate_frame();
         }
     }
 

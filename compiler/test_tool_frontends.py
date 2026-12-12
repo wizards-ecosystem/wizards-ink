@@ -41,6 +41,38 @@ def frames(data):
         data = body[length:]
 
 
+def authority_commands(command, launched, bootstrap, authority, effect_rows, manifest):
+    standalone_effects = json.loads(launched("effects", authority, "--json"))
+    assert standalone_effects == {"diagnostics": [], "effects": effect_rows}
+    assert json.loads(launched("capabilities", authority, "--json")) == manifest
+
+    packaged = authority.parent / "packaged"
+    (packaged / "src").mkdir(parents=True)
+    (packaged / "wzi.toml").write_text(
+        '[package]\nname = "capabilities_fixture"\nversion = "1.0.0"\ntoolchain = "0.3.0"\n',
+        encoding="utf-8",
+    )
+    (packaged / "src" / "main.wzi").write_text('fn main() { print("missing ceiling") }\n', encoding="utf-8")
+    def package_report(binary):
+        result = subprocess.run(
+            [*binary, packaged, "--offline", "--json"], cwd=COMPILER,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
+        )
+        assert not result.stderr
+        return result.returncode, json.loads(result.stdout)
+
+    effect_status, checked = package_report(command("effects"))
+    assert effect_status == 1 and checked["diagnostics"][0]["code"] == "missing-effect"
+    assert checked["effects"][0]["inferred"] == ["io"]
+    capability_status, report = package_report(command("capabilities"))
+    assert capability_status == 0 and report["unsound"] is None
+    assert report["dependencies"]["root"] == "capabilities_fixture"
+    assert report["dependencies"]["pinned"] == "0.3.0"
+    if bootstrap is not None:
+        assert package_report([bootstrap, "effects"]) == (effect_status, checked)
+        assert package_report([bootstrap, "capabilities"]) == (capability_status, report)
+
+
 def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
@@ -218,6 +250,70 @@ def run(directory, bootstrap, compiler):
             if command_name == "effects":
                 seed = seed["effects"]
             assert authority_replies[key] == seed
+
+    # The compiler can name a foreign function through stored data without invoking it here.
+    reach = work / "reach.wzi"
+    reach.write_text(
+        """pub enum ClockError {
+    Failed(Int64)
+}
+
+pub fn from_code(code: Int64) -> ClockError { ClockError.Failed(code) }
+
+binding clock from "libclock" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error ClockError
+
+    fn ticks() -> Int64
+        symbol "clock_ticks"
+        returns value
+        callbacks none
+        reentrancy none
+}
+
+fn read_clock() -> Int64 { clock.ticks() }
+let held = read_clock
+let fetch = held
+
+fn indirect() -> Int64 { fetch() }
+
+fn unpack() -> Int64 {
+    let (f, _) = (read_clock, 1)
+    f()
+}
+
+fn invoke(work: fn() -> Int64 = fetch) -> Int64 { work() }
+fn answer() -> Int64 { 42 }
+fn explicit() -> Int64 { invoke(answer) }
+fn omitted() -> Int64 { invoke() }
+
+fn main() {
+    let _ = indirect()
+    let _ = unpack()
+    let _ = explicit()
+    let _ = omitted()
+}
+""",
+        encoding="utf-8",
+    )
+    requests = [request("open", {"file": str(reach)}, 1), request("effects", identity=2)]
+    rows = json.loads(launched("serve", stdin=b"".join(encoded(q) + b"\n" for q in requests)).splitlines()[-1])["result"]
+    summaries = {row["function"]: row for row in rows}
+    for name in ("indirect", "unpack", "omitted", "main"):
+        assert summaries[name]["evidence"] == [{"class": "trusted-native", "via": "binding clock.ticks"}]
+    assert summaries["explicit"]["evidence"] == []
+    if bootstrap is not None:
+        seed = subprocess.run(
+            [bootstrap, "effects", reach, "--json"], stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        assert rows == json.loads(seed.stdout)["effects"]
+
+    authority_commands(
+        command, launched, bootstrap, authority, authority_replies["effect-rows"], manifest,
+    )
 
     html = launched("doc", terms).decode()
     assert "The &lt;strong&gt;answer&lt;/strong&gt;." in html

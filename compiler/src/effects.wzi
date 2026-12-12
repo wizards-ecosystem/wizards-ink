@@ -181,6 +181,8 @@ struct Program {
     captured: List<Map<Int, crossing.Refused>>
     functions: List<Int?>
     tests: List<Int?>
+    constants: List<List<Int>>
+    defaults: Map<(Int, Int), List<Int>>
     untyped: Map<Int, String>
     cleanup: List<Map<Int, List<linear.Frame>>>
     held: holds.Holds
@@ -202,10 +204,13 @@ fn program(
         captured: [],
         functions: found.fns.map(fn(_) { None }),
         tests: found.tests.map(fn(_) { None }),
+        constants: found.consts.map(fn(_) { List<Int>() }),
+        defaults: Map<(Int, Int), List<Int>>(),
         untyped: Map<Int, String>(),
         cleanup,
         held,
     )
+    var references = found.consts.map(fn(_) { List<Int>() })
     for index in 0..modules.len() {
         if let Some(what) = modules[index].not_yet {
             p.untyped[found.hosts + index] = what
@@ -219,7 +224,15 @@ fn program(
                 OfTest(owned) => {
                     p.tests[owned] = Some(at)
                 }
-                OfConstant(_) => {}
+                OfConstant(id) => {
+                    for name in body.names {
+                        match name {
+                            Some(FunctionRef(callee)) => p.constants[id].push(callee)
+                            Some(ConstantRef(other)) => references[id].push(other)
+                            _ => {}
+                        }
+                    }
+                }
             }
             let captures = if reporting {
                 crossing.stored(found, shapes, units[index].syntax, body)
@@ -230,7 +243,52 @@ fn program(
             p.bodies.push(body)
         }
     }
+    // The dependency graph and the summary walk must see the same held functions.
+    // Resolve aliases once, without following the source's nesting on the machine stack.
+    for group in components(references) {
+        var held_functions = List<Int>()
+        for id in group {
+            held_functions.extend(p.constants[id])
+            for other in references[id] {
+                held_functions.extend(p.constants[other])
+            }
+        }
+        let reached = set_of(held_functions)
+        for id in group {
+            p.constants[id] = reached
+        }
+    }
+    for function in 0..found.fns.len() {
+        let declared = found.fns[function]
+        let body = p.bodies[p.functions[function] ?? continue]
+        for param in 0..declared.defaults.len() {
+            let node = declared.defaults[param] ?? continue
+            let s = units[body.module - found.hosts].syntax
+            let start = node.index - s.tree.size[node.index] + 1
+            var reached = List<Int>()
+            for index in start..node.index + 1 {
+                match body.names.get(index - body.first) ?? None {
+                    Some(FunctionRef(id)) => reached.push(id)
+                    Some(ConstantRef(id)) => reached.extend(p.constants[id])
+                    _ => {}
+                }
+            }
+            if reached.len() > 0 {
+                p.defaults[(function, param)] = set_of(reached)
+            }
+        }
+    }
     p
+}
+
+/// Storing a function is distinct from exercising its authority. Its declared type
+/// supplies the row at the call, while its implementation identifies foreign code.
+fn held_evidence(r: Reading, functions: List<Int>) -> Summary {
+    var found = nothing()
+    for id in functions {
+        found.evidence = merged(found.evidence, r.summaries[id].evidence)
+    }
+    found
 }
 
 fn nothing() -> Summary {
@@ -535,6 +593,8 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
                         w.again = true
                     }
                 }
+                None if value.evidence.len() > 0 =>
+                    absorb(&w, frame, Summary(..nothing(), evidence: value.evidence))
                 Some(Uses(_)) if !r.site.binding_values.contains(node.index) => {
                     let origins = value.ground.map(fn(id) { (id, "retained") })
                     absorb(
@@ -640,7 +700,11 @@ fn named(
     match found {
         FunctionRef(callee) => direct(r.summaries[callee])
         BuiltinRef(builtin) => builtin_summary(r.p.found, builtin)
-        ConstantRef(_) => structural(r.p.found, ty, w.rows) ?? nothing()
+        ConstantRef(id) =>
+            join(
+                structural(r.p.found, ty, w.rows) ?? nothing(),
+                held_evidence(r, r.p.constants[id]),
+            )
         LocalSlot(slot) => slot_value(r, &w, (frame, slot))
         CaptureIndex(index) => match captured(r.site, frame, index) {
             Some(place) => {
@@ -795,6 +859,13 @@ fn called(r: Reading, w: inout Walk, node: NodeId, frame: Int, call: typed.Call)
         CallsFunction(callee) => {
             let reached = r.summaries[callee]
             absorb(&w, frame, direct(reached))
+            for param in 0..call.sources.len() {
+                if let Defaulted(_, _) = call.sources[param] {
+                    if let Some(held) = r.p.defaults[(callee, param)] {
+                        absorb(&w, frame, held_evidence(r, held))
+                    }
+                }
+            }
             for param in reached.allocating_defaults {
                 if let Some(Defaulted(_, _)) = call.sources.get(param) {
                     absorb(&w, frame, allocation())
@@ -1063,8 +1134,14 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         }
     }
     for row in 0..body.types.len() {
-        if let Some(FunctionRef(callee)) = body.names[row] {
-            reached.add(callee)
+        match body.names[row] {
+            Some(FunctionRef(callee)) => reached.add(callee)
+            Some(ConstantRef(id)) => {
+                for named in p.constants[id] {
+                    reached.add(named)
+                }
+            }
+            _ => {}
         }
         let call = body.calls[row] ?? continue
         for ty in cleanup_arguments(p.found, call) {
@@ -1083,7 +1160,7 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
             reached.add(callee)
             for param in 0..call.sources.len() {
                 if let Defaulted(_, _) = call.sources[param] {
-                    if let Some(named) = default_function(p, callee, param) {
+                    for named in p.defaults[(callee, param)] ?? [] {
                         reached.add(named)
                     }
                 }
@@ -1091,18 +1168,6 @@ fn reached_by(p: Program, body: Body, closers: inout Map<Int, List<Int>>) -> Lis
         }
     }
     reached.to_list().sorted()
-}
-
-fn default_function(p: Program, callee: Int, param: Int) -> Int? {
-    let node = match p.found.fns[callee].defaults.get(param) {
-        Some(Some(node)) => node
-        _ => return None
-    }
-    let body = p.bodies[p.functions[callee] ?? return None]
-    match body.names.get(node.index - body.first) ?? None {
-        Some(FunctionRef(function)) => Some(function)
-        _ => None
-    }
 }
 
 /// Every function's summary: the call graph's strongly connected components callees first, each

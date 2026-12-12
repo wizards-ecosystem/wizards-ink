@@ -253,7 +253,7 @@ impl<'checked> Compiler<'checked> {
             state.borrowed[param as usize] = true;
             self.borrowed_receiver(state, base);
         } else {
-            self.owned_receiver(state, base);
+            self.owned_receiver(state, base, seat);
         }
     }
 
@@ -421,6 +421,16 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
+    /// Evaluate an owned argument straight into its parameter, even when named arguments
+    /// arrive out of order. A linear temporary already has a slot in the caller's unwind
+    /// plans. Keep it there until all arguments succeed and seating transfers ownership.
+    fn argument_register(&mut self, expr: ExprId, seat: Option<(Reg, u32)>) -> Reg {
+        self.frame_tables()
+            .linear_temp(expr)
+            .or_else(|| seat.map(|(slot, _)| slot))
+            .unwrap_or_else(|| self.temp())
+    }
+
     fn call_arguments(&mut self, mut state: CallState) {
         let Some((index, arg)) = state.args.next() else {
             return self.finish_call(state);
@@ -455,7 +465,8 @@ impl<'checked> Compiler<'checked> {
             });
             return;
         }
-        self.after_temp(arg.value, move |this, value| {
+        let value = self.argument_register(arg.value, seat);
+        self.after_expr(arg.value, value, move |this| {
             state.given.push(value);
             this.call_arguments(state);
         });
@@ -491,9 +502,10 @@ impl<'checked> Compiler<'checked> {
         });
     }
 
-    fn owned_receiver(&mut self, mut state: CallState, base: ExprId) {
+    fn owned_receiver(&mut self, mut state: CallState, base: ExprId, seat: Option<(Reg, u32)>) {
         let optional = state.optional;
-        self.after_temp(base, move |this, reg| {
+        let reg = self.argument_register(base, seat);
+        self.after_expr(base, reg, move |this| {
             if optional {
                 this.take_optional_receiver(&mut state, base, reg);
             }

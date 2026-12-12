@@ -76,6 +76,7 @@ pub struct PackageFile {
     name: String
     version: Version
     level: String
+    pinned: Version?
     dependencies: List<Dependency>
     /// The rank of the highest evidence class `max_evidence` admits.
     max_evidence: Int
@@ -217,7 +218,7 @@ pub fn read(
     let package =
         tables["package"]
             ?? return Err(refusal("missing-package-field", path, Some(start), why))
-    let (name, version, level) = try identity(path, package, toolchain)
+    let (name, version, level, pinned) = try identity(path, package, toolchain)
     let dependencies = match tables["dependencies"] {
         Some(section) => try read_dependencies(path, name, root, section)
         None => []
@@ -247,6 +248,7 @@ pub fn read(
             name,
             version,
             level,
+            pinned,
             dependencies,
             max_evidence,
             plugin,
@@ -484,7 +486,7 @@ fn identity(
     path: String,
     package: Section,
     toolchain: Toolchain,
-) -> Result<(String, Version, String), LoadError> {
+) -> Result<(String, Version, String, Version?), LoadError> {
     let fields = try closed(
         path,
         package_codes,
@@ -510,6 +512,7 @@ fn identity(
         }
         level = found
     }
+    var pinned: Version? = None
     if let Some((found, at)) = try string(fields, "toolchain") {
         let why =
             "`{found}` is not a toolchain release: write `major.minor.patch`, with no prerelease"
@@ -519,8 +522,9 @@ fn identity(
                 "`{name}` needs toolchain {shown(needed)} or newer, and this is toolchain {running}"
             return Err(refusal("toolchain-too-old", path, Some(at), why))
         }
+        pinned = Some(needed)
     }
-    Ok((name, version, level))
+    Ok((name, version, level, pinned))
 }
 
 /// Names that read alike share a reading: case and `_` are ignored, `0` reads as `o`, and `1` and

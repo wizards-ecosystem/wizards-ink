@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use crate::interp::heap::BLOCK_STRUCT;
+use crate::interp::heap::{
+    BLOCK_STRUCT, counters, deactivate_frame, reset_counters, stop_counters,
+};
 use crate::interp::value::Value as GuestValue;
 use wizir::code::BodyId;
 use wizir::ids::StructId;
@@ -62,4 +64,32 @@ fn a_decomposed_struct_stays_a_tuple_inside_a_native_construction() {
     assert_eq!(block.as_ptr(), fields);
     assert!(matches!(block[..], [GuestValue::Int(21)]));
     assert!(state.owns_nothing());
+}
+
+#[test]
+fn a_resumed_native_frame_can_reuse_its_own_released_block() {
+    let mut first = NativeState::new(BodyId(0), REGISTERS, Rc::default());
+    let mut second = NativeState::new(BodyId(0), REGISTERS, Rc::default());
+    first.reuse_frames = true;
+    second.reuse_frames = true;
+    let construct_and_release = |state: &mut NativeState| {
+        state.activate_heap_frame(1);
+        state.write(1, NativeValue::Int(7));
+        assert_eq!(construct(state, 0, 1, 1), HELPER_SUCCESS);
+        drop(state.take_value(0).expect("the construction owns a block"));
+        deactivate_frame();
+    };
+
+    reset_counters();
+    construct_and_release(&mut first);
+    construct_and_release(&mut second);
+    assert_eq!(counters().reuses, 0);
+    construct_and_release(&mut first);
+    assert_eq!(counters().reuses, 1);
+    drop((first, second));
+    let after = counters();
+    stop_counters();
+    assert_eq!(after.pooled, 0);
+    assert_eq!(after.allocations, after.logical_frees);
+    assert_eq!(after.system_allocations, after.system_frees);
 }
