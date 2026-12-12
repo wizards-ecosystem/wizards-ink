@@ -188,8 +188,7 @@ fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
         class,
     };
     assert_eq!(original.native, [toucher(EvidenceClass::OpaqueNative)]);
-    type Edit = fn(&mut wizir::code::Program);
-    let edits: [(&str, Edit, Option<Vec<NativeReach>>); 4] = [
+    let edits: [(&str, fn(&mut wizir::code::Program), Option<Vec<NativeReach>>); 4] = [
         (
             "entry effects cleared",
             |program| program.entry_effects.clear(),
