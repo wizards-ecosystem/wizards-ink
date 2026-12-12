@@ -225,7 +225,8 @@ impl Projection<'_, '_> {
             }
         };
         meter.work(1)?;
-        let found = match functions.and_then(|functions| functions.first()) {
+        let sole = functions.filter(|functions| functions.len() == 1);
+        let found = match sole.and_then(|functions| functions.first()) {
             Some(id) => {
                 let function = world.fn_info(*id);
                 Some(self.function_ty(
