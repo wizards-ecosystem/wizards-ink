@@ -2401,6 +2401,11 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
             _ => break
         }
     }
+    // A step is written down as the base of a field or index above it; parentheses are not steps.
+    var top = 0
+    while top < chain.len() - 1 && view.kind(c.s, chain[top]) == ParenExpr {
+        top += 1
+    }
     var path = List<(NodeId, TypeId)>()
     var ty = c.world.types.failed()
     for at in 0..chain.len() {
@@ -2419,7 +2424,7 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
                 missing(&c, view.children(c.s, step))
             _ => c.world.types.failed()
         }
-        if at < chain.len() - 1 && view.kind(c.s, step) != ParenExpr {
+        if at < chain.len() - 1 - top && view.kind(c.s, step) != ParenExpr {
             record(&c, step, false, ty)
         }
         path.push((step, ty))
