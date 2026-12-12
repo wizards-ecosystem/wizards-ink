@@ -15,6 +15,15 @@ pub fn query_failure(message: String) -> json.Value {
     }
 }
 
+/// The document a typed value writes.
+pub fn document<T: json.Json>(value: T) -> json.Value {
+    let read: Result<json.Value, json.Error> = json.parse(json.write(value))
+    match read {
+        Ok(document) => document
+        Err(error) => panic("a written document reads back: {error.message()}")
+    }
+}
+
 pub fn member(key: String, value: json.Value) -> json.Member {
     json.Member(key, value)
 }
