@@ -70,37 +70,26 @@ fn loans_at_calls(
     let flows = (0..b.ops.len()).map(fn(pc) { ownership_flow.flow(program, b, pc) })
     let indexed = ownership_flow.liveness(next, flows, b.registers)
     let starts = disposition.block_starts(b)
-    var entries = (0..starts.len() - 1).map(fn(_) { Map<Int, List<Root>>() })
-    var seen = (0..starts.len() - 1).map(fn(_) { false })
-    var queued = (0..starts.len() - 1).map(fn(_) { false })
-    seen[0] = true
-    queued[0] = true
-    var pending = [0]
-    while let Some(block) = pending.pop() {
-        queued[block] = false
-        var state = entries[block]
-        for pc in starts[block]..starts[block + 1] {
-            step_loan(b, pc, flows[pc], &state)
-        }
-        for pc in next[starts[block + 1] - 1] {
-            let target = disposition.block_of(starts, pc)
-            let changed = merge_loans(&entries[target], state)
-            if !seen[target] || changed {
-                seen[target] = true
-                if !queued[target] {
-                    queued[target] = true
-                    pending.push(target)
-                }
+    let entries = disposition.forward(
+        b,
+        starts,
+        Map<Int, List<Root>>(),
+        fn(block, entry) {
+            var state = entry
+            for pc in starts[block]..starts[block + 1] {
+                step_loan(b, pc, flows[pc], &state)
             }
-        }
-    }
+            state
+        },
+        fn(before, incoming) {
+            var into = before
+            if merge_loans(&into, incoming) { Some(into) } else { None }
+        },
+    )
     var live = Map<Int, Set<Int>>()
     var out = Map<Int, List<Root>>()
     for block in 0..starts.len() - 1 {
-        if !seen[block] {
-            continue
-        }
-        var state = entries[block]
+        var state = entries[block] ?? continue
         for pc in starts[block]..starts[block + 1] {
             if calls.contains(pc) {
                 var roots = List<Root>()

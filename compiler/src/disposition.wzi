@@ -81,7 +81,22 @@ pub fn annotate(program: inout wirm.Program, b: inout Body) {
         live_after: ownership_flow.temporary_liveness(program, b),
     )
     let starts = block_starts(b)
-    let entries = fixed_point(program, b, pass, starts)
+    let entries = forward(
+        b,
+        starts,
+        initial(b, pass),
+        fn(block, entry) {
+            var state = entry
+            for pc in starts[block]..starts[block + 1] {
+                let _ = transfer(program, b, pass, pc, &state)
+            }
+            state
+        },
+        fn(before, incoming) {
+            let joined = join(before, incoming)
+            if same(joined, before) { None } else { Some(joined) }
+        },
+    )
     for block in 0..starts.len() - 1 {
         var state = entries[block] ?? continue
         for pc in starts[block]..starts[block + 1] {
@@ -116,16 +131,18 @@ fn initial(b: Body, pass: Pass) -> State {
     state
 }
 
-/// The state entering each block, joined over every path to a fixed point; a block no path
-/// reaches has none.
-fn fixed_point(
-    program: wirm.Program,
+/// The state entering each block of `b`, from `entry` at the first, to a fixed point: `through`
+/// carries a block's entry state to its end, and `join` merges a state reaching a block into the
+/// one it has, or is `None` when that changes nothing. A block no path reaches has none.
+pub fn forward<S>(
     b: Body,
-    pass: Pass,
     starts: List<Int>,
-) -> List<State?> {
+    entry: S,
+    through: fn(Int, S) -> S,
+    join: fn(S, S) -> S?,
+) -> List<S?> {
     let blocks = starts.len() - 1
-    var entries = List<State?>()
+    var entries = List<S?>()
     var queued = List<Bool>()
     for _ in 0..blocks {
         entries.push(None)
@@ -134,16 +151,13 @@ fn fixed_point(
     if blocks == 0 {
         return entries
     }
-    entries[0] = Some(initial(b, pass))
+    entries[0] = Some(entry)
     queued[0] = true
     var pending = [0]
     while let Some(block) = pending.pop() {
         queued[block] = false
-        var state = entries[block] ?? continue
+        let state = through(block, entries[block] ?? continue)
         let end = starts[block + 1]
-        for pc in starts[block]..end {
-            let _ = transfer(program, b, pass, pc, &state)
-        }
         for next in successors(b, end - 1) {
             if next >= b.ops.len() {
                 continue
@@ -151,10 +165,13 @@ fn fixed_point(
             let target = block_of(starts, next)
             let changed = match entries[target] {
                 Some(before) => {
-                    let joined = join(before, state)
-                    let moved = !same(joined, before)
-                    entries[target] = Some(joined)
-                    moved
+                    match join(before, state) {
+                        Some(joined) => {
+                            entries[target] = Some(joined)
+                            true
+                        }
+                        None => false
+                    }
                 }
                 None => {
                     entries[target] = Some(state)
