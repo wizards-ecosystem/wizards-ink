@@ -4162,12 +4162,18 @@ fn sealed_representation(c: inout Checker, def: Int, site: NodeId) -> Bool {
     sealed_at(&c, def, view.start(c.s, site), view.end(c.s, site))
 }
 
-fn sealed_at(c: inout Checker, def: Int, start: Int, end: Int) -> Bool {
+fn sealed_outside(c: Checker, def: Int) -> Bool {
     let found = c.world.defs[def]
     let owner = if found.module < 0 { c.world.prelude } else { found.module }
-    if !found.public || !found.sealed || owner == c.module {
+    found.public && found.sealed && owner != c.module
+}
+
+fn sealed_at(c: inout Checker, def: Int, start: Int, end: Int) -> Bool {
+    if !sealed_outside(c, def) {
         return false
     }
+    let found = c.world.defs[def]
+    let owner = if found.module < 0 { c.world.prelude } else { found.module }
     let module = if found.module < 0 { "std" } else { c.world.modules[owner].name }
     var qualifier = if found.module < 0 { "std." } else { "" }
     if owner != c.world.prelude {
@@ -4299,7 +4305,11 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
         let option = option_of(&c, element)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
         let ty = field_type(&c, node, element, member)
-        return wrap_optional(&c, node, ty)
+        return match c.world.types.kind(shallow(&c, element)) {
+            Nominal(def, _) if c.world.defs[def].kind != DefKind.EnumDef
+                && sealed_outside(c, def) => ty
+            _ => wrap_optional(&c, node, ty)
+        }
     }
     field_type(&c, node, base_ty, member)
 }
