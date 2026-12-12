@@ -4886,6 +4886,7 @@ fn choose(
             )
             matching.push(viable(&c, labeled, ty))
         }
+        matching = united(&c, ty, matching)
     }
     if let Some(winner) = first_matching_tier(matching) {
         if matching[winner].len() == 1 {
@@ -6172,7 +6173,28 @@ fn dot_tiers(c: inout Checker, member: String, receiver: TypeId) -> List<List<Ta
             }
         }
     }
-    [local_tier, outer_tier, viable(&c, provided, receiver)]
+    united(&c, receiver, [local_tier, outer_tier, viable(&c, provided, receiver)])
+}
+
+/// A receiver whose type is not known yet fits every tier, so no tier may shadow another.
+fn united(
+    c: inout Checker,
+    receiver: TypeId,
+    tiers: List<List<Target>>,
+) -> List<List<Target>> {
+    match c.world.types.kind(shallow(&c, receiver)) {
+        Unsolved(_) => {}
+        _ => return tiers
+    }
+    var all = List<Target>()
+    for tier in tiers {
+        for target in tier {
+            if !all.contains(target) {
+                all.push(target)
+            }
+        }
+    }
+    [all]
 }
 
 pub enum ReceiverUse {
