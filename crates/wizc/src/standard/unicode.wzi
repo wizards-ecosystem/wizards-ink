@@ -339,8 +339,10 @@ fn transparent_zero_width(code: Int) -> Bool {
     columns == 0 && !inside(non_transparent_zero, code)
 }
 
-// Generated from unicode-width 0.2.3's tables. A run starts at a code point and holds its width and
-// state until the next one: first * 0x40000 + state * 4 + width. The sets are sorted boundaries.
+// Generated from unicode-width 0.2.3's tables: `cargo run -p wizc --example unicode_tables`
+// rewrites them from the version Cargo.lock pins. A run starts at a code point and holds its
+// width and state until the next one: first * 0x40000 + state * 4 + width. The sets are sorted
+// boundaries.
 let runs: List<Int> =
     [
         1,
