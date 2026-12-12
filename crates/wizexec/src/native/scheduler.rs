@@ -7,7 +7,9 @@ use wizir::span::Span;
 
 use crate::execution::{CallAdmission, CallDepth, CallOwnership, FUEL, FailureCause, TaskKey};
 use crate::interp::Panic;
-use crate::interp::heap::{TaskActivation, TaskContext, deactivate_task};
+use crate::interp::heap::{
+    TaskActivation, TaskContext, deactivate_task, retirements_pending, take_retired,
+};
 use crate::interp::value::{
     ChanSender, ChanState, ClosureValue, Heap, TaskResult, Value, drain_deferred,
 };
@@ -38,8 +40,6 @@ struct Parent {
 enum Wait {
     Join(TaskKey),
     Scope(usize),
-    Failure,
-    Retirement,
     Send(u64),
     Receive(u64),
 }
@@ -56,6 +56,8 @@ struct Scope {
     results: ScopeResults,
     failure: Option<Box<Panic>>,
     domain: Option<Domain>,
+    shielded: bool,
+    cleanup_failed: bool,
 }
 
 struct Domain {
@@ -79,7 +81,6 @@ struct Task {
     channel: Option<Channel>,
     reply: Option<Reply>,
     cancelling: bool,
-    outcome: Option<Outcome>,
 }
 
 impl Task {
@@ -93,12 +94,6 @@ impl Task {
                 _ => unreachable!("a parked channel belongs to its waiting operation"),
             }
         }
-    }
-
-    fn children(&self) -> impl Iterator<Item = TaskKey> + '_ {
-        self.scopes
-            .iter()
-            .flat_map(|scope| scope.children.values().copied())
     }
 
     fn site(&self, host: &dyn NativeHost) -> (BodyId, u32, ModuleId, Span) {
@@ -135,6 +130,7 @@ struct Scheduler<'run> {
 
 enum Progress {
     Continue,
+    Resume,
     Park(Wait),
     Fail(Box<Panic>),
 }
@@ -161,7 +157,6 @@ pub fn run(
         channel: None,
         reply: None,
         cancelling: false,
-        outcome: None,
     };
     Scheduler {
         native,
@@ -183,12 +178,12 @@ impl Scheduler<'_> {
                 .expect("a ready native task is live");
             task.heap.activate();
             std::mem::swap(self.host.depth(), &mut task.depth);
-            self.turn(&mut task)?;
+            let outcome = self.turn(&mut task)?;
             std::mem::swap(self.host.depth(), &mut task.depth);
             drain_deferred(DEFERRED_BUDGET);
             deactivate_task();
-            if task.outcome.is_some() && task.children().next().is_none() {
-                if let Some(outcome) = self.retire(task) {
+            if let Some(outcome) = outcome {
+                if let Some(outcome) = self.retire(task, outcome) {
                     return Ok(outcome);
                 }
             } else {
@@ -204,13 +199,14 @@ impl Scheduler<'_> {
                 let root = self.tasks[0]
                     .as_ref()
                     .expect("a root waits for its children");
-                if root.outcome.is_none() {
-                    self.termination = Some(root.failure(
-                        self.host,
-                        FailureCause::Deadlock,
-                        "every task is blocked: the program cannot make progress",
-                    ));
+                if root.execution.closing() {
+                    return Err("a compiled task's cleanup cannot make progress".into());
                 }
+                self.termination = Some(root.failure(
+                    self.host,
+                    FailureCause::Deadlock,
+                    "every task is blocked: the program cannot make progress",
+                ));
                 self.cancel(TaskKey::ROOT);
                 self.ready
                     .next(self.host.driver())
@@ -223,11 +219,16 @@ impl Scheduler<'_> {
         let Some(signal) = self.host.driver().signal() else {
             return;
         };
-        if let Some(root) = self.tasks[0].as_ref().filter(|root| root.outcome.is_none()) {
+        if signal == HostSignal::Interrupt {
+            self.host.driver().request_exit(signals::INTERRUPT_EXIT);
+        }
+        if let Some(root) = self.tasks[0]
+            .as_ref()
+            .filter(|root| !root.execution.closing())
+        {
             let failure = match signal {
                 HostSignal::Interrupt => {
                     let code = signals::INTERRUPT_EXIT;
-                    self.host.driver().request_exit(code);
                     root.failure(self.host, FailureCause::Termination(code), "interrupted")
                 }
                 HostSignal::Terminate => {
@@ -239,40 +240,37 @@ impl Scheduler<'_> {
         self.cancel(TaskKey::ROOT);
     }
 
-    fn turn(&mut self, task: &mut Task) -> Result<(), String> {
+    fn turn(&mut self, task: &mut Task) -> Result<Option<Outcome>, String> {
         task.clear_wait();
-        if task.outcome.is_some() {
-            task.wait = Some(Wait::Retirement);
-            return Ok(());
-        }
-        if !task.execution.closing() && !self.checkpoint(task) {
-            return Ok(());
-        }
-
+        self.checkpoint(task);
         loop {
-            match task
+            let progress = match task
                 .execution
                 .step(self.native, self.host, task.key, task.fuel)?
             {
-                NativeExecutionStep::Returned(value) => task.outcome = Some(Ok(value)),
+                NativeExecutionStep::Returned(value) => return Ok(Some(Ok(value))),
                 NativeExecutionStep::Failed(failure) => {
                     if failure.cause.termination().is_some() && task.key != TaskKey::ROOT {
                         self.termination = Some(failure.clone());
                         self.cancel(TaskKey::ROOT);
                     }
-                    task.outcome = Some(Err(failure));
-                    for child in task.children() {
-                        self.cancel(child);
-                    }
+                    return Ok(Some(Err(failure)));
+                }
+                NativeExecutionStep::RetireScope { scope, .. } => self.unwind_scope(task, scope),
+                NativeExecutionStep::Suspended(NativeChunk::Yielded, _) => {
+                    task.fuel = FUEL;
+                    return Ok(None);
                 }
                 NativeExecutionStep::Suspended(chunk, remaining) => {
                     task.fuel = remaining;
-                    let (_, pc) = task.execution.state().current();
-                    let progress = match chunk {
-                        NativeChunk::Yielded => {
-                            task.fuel = FUEL;
-                            return Ok(());
-                        }
+                    if retirements_pending() {
+                        task.execution.retire_values(take_retired(), self.host);
+                        continue;
+                    }
+                    if self.checkpoint(task) {
+                        continue;
+                    }
+                    match chunk {
                         NativeChunk::Spawn { dst, src } => self.spawn(task, dst, src)?,
                         NativeChunk::Schedule(request) => self.schedule(task, request)?,
                         NativeChunk::VmFallback | NativeChunk::GuardFailed => {
@@ -287,27 +285,28 @@ impl Scheduler<'_> {
                                 "native execution exposed an internal continuation event".into()
                             );
                         }
-                    };
-                    match progress {
-                        Progress::Continue => task.execution.state_mut().resume_spawn(pc + 1),
-                        Progress::Park(wait) => {
-                            task.wait = Some(wait);
-                            return Ok(());
-                        }
-                        Progress::Fail(failure) => {
-                            task.execution.fail_preserving_stack(self.host, failure);
-                        }
                     }
-                    continue;
+                }
+            };
+            match progress {
+                Progress::Continue => {
+                    let (_, pc) = task.execution.state().current();
+                    task.execution.state_mut().resume_spawn(pc + 1);
+                }
+                Progress::Resume => {}
+                Progress::Park(wait) => {
+                    task.wait = Some(wait);
+                    return Ok(None);
+                }
+                Progress::Fail(failure) => {
+                    task.execution.fail_preserving_stack(self.host, failure);
                 }
             }
-            task.wait = Some(Wait::Retirement);
-            return Ok(());
         }
     }
 
     fn checkpoint(&mut self, task: &mut Task) -> bool {
-        if task.cancelling {
+        if task.cancelling && !task.execution.closing() {
             task.reply = None;
             let failure = if task.key == TaskKey::ROOT {
                 self.termination.take()
@@ -318,35 +317,56 @@ impl Scheduler<'_> {
                 task.failure(self.host, FailureCause::Cancellation, "task cancelled")
             });
             task.execution.fail_preserving_stack(self.host, failure);
-        } else if let Some(failed) = task
-            .scopes
-            .iter()
-            .position(|scope| scope.failure.is_some() && scope.domain.is_none())
-        {
+        } else if let Some((failed, _)) = task.scopes.iter().enumerate().find(|(index, scope)| {
+            scope.failure.is_some()
+                && scope.domain.is_none()
+                && task.execution.has_active_scope(*index)
+        }) {
             task.reply = None;
-            let children: Vec<_> = task.scopes[failed..]
-                .iter()
-                .flat_map(|scope| scope.children.values().copied())
-                .collect();
-            if !children.is_empty() {
-                for child in children {
-                    self.cancel(child);
-                }
-                task.wait = Some(Wait::Failure);
-                return false;
-            }
             let mut failure = task.scopes[failed].failure.take().expect("a failed scope");
             let (_, _, module, span) = task.site(self.host);
             failure.unwind_module = module;
             failure.unwind_span = span;
             task.execution.fail_preserving_stack(self.host, failure);
+        } else {
+            return false;
         }
         true
     }
 
+    fn open_scope(&self, task: &mut Task) -> usize {
+        let scope = task.scopes.len();
+        task.execution.open_scope(scope, self.host.program());
+        task.scopes.push(Scope {
+            shielded: task.execution.closing(),
+            ..Scope::default()
+        });
+        scope
+    }
+
+    fn unwind_scope(&mut self, task: &mut Task, index: usize) -> Progress {
+        let scope = &task.scopes[index];
+        if !scope.children.is_empty() {
+            for &child in scope.children.values() {
+                self.cancel(child);
+            }
+            return Progress::Park(Wait::Scope(index));
+        }
+        assert_eq!(task.scopes.len(), index + 1, "scope retirement is lexical");
+        let mut scope = task.scopes.pop().expect("an unwinding native scope");
+        let failure = scope.failure.take().filter(|failure| {
+            scope.domain.is_none() || scope.cleanup_failed || !is_contained(failure)
+        });
+        task.execution
+            .settle_scope(index, scope.results.exit_results(), failure, self.host);
+        Progress::Resume
+    }
+
     fn schedule(&mut self, task: &mut Task, request: NativeSchedule) -> Result<Progress, String> {
         match request {
-            NativeSchedule::ScopeEnter => task.scopes.push(Scope::default()),
+            NativeSchedule::ScopeEnter => {
+                self.open_scope(task);
+            }
             NativeSchedule::ScopeExit => {
                 let index = task
                     .scopes
@@ -357,8 +377,10 @@ impl Scheduler<'_> {
                 if !scope.children.is_empty() {
                     return Ok(Progress::Park(Wait::Scope(index)));
                 }
-                drop(scope.results.exit_results());
+                let values = scope.results.exit_results();
                 task.scopes.pop();
+                task.execution.exit_scope(index, values, self.host);
+                return Ok(Progress::Resume);
             }
             NativeSchedule::Join { dst, handle } => return self.join(task, dst, handle),
             NativeSchedule::Supervise {
@@ -435,7 +457,6 @@ impl Scheduler<'_> {
             channel: None,
             reply: None,
             cancelling: false,
-            outcome: None,
         });
         self.ready.enqueue(key.slot as usize);
         Ok(handle)
@@ -482,8 +503,7 @@ impl Scheduler<'_> {
                 Some(closure),
             )
         };
-        let index = task.scopes.len();
-        task.scopes.push(Scope::default());
+        let index = self.open_scope(task);
         let handle = self.enter_child(task, spawned, true)?;
         task.scopes[index].domain = Some(Domain {
             restart,
@@ -542,12 +562,12 @@ impl Scheduler<'_> {
             };
             (0, value)
         };
-        let scope = task.scopes.last_mut().expect("the supervisor has a scope");
-        drop(scope.results.exit_results());
-        task.scopes.pop();
+        let mut scope = task.scopes.pop().expect("the supervisor has a scope");
         let result = Value::new_enum(self.host.program().world.result, variant, [value]);
         task.execution.state_mut().write_value(dst, result);
-        Ok(Progress::Continue)
+        task.execution
+            .exit_scope(index, scope.results.exit_results(), self.host);
+        Ok(Progress::Resume)
     }
 
     fn join(&mut self, task: &mut Task, dst: Reg, handle: Reg) -> Result<Progress, String> {
@@ -757,20 +777,23 @@ impl Scheduler<'_> {
             if std::mem::replace(&mut task.cancelling, true) {
                 continue;
             }
-            pending.extend(task.children());
+            pending.extend(
+                task.scopes
+                    .iter()
+                    .rev()
+                    .filter(|scope| !scope.shielded)
+                    .flat_map(|scope| scope.children.values().rev().copied()),
+            );
             self.ready.enqueue(key.slot as usize);
         }
     }
 
-    fn retire(&mut self, mut task: Task) -> Option<Outcome> {
+    fn retire(&mut self, mut task: Task, outcome: Outcome) -> Option<Outcome> {
         task.heap.activate();
-        for scope in task.scopes.iter_mut().rev() {
-            drop(scope.results.exit_results());
-        }
-        let outcome = task
-            .outcome
-            .take()
-            .expect("a retired native task has an outcome");
+        assert!(
+            task.scopes.is_empty(),
+            "every scope retires at its lexical boundary"
+        );
         task.admission.retire(&mut task.depth);
         let Some(parent) = task.parent else {
             return Some(outcome);
@@ -792,13 +815,17 @@ impl Scheduler<'_> {
             }
             Err(failure) => {
                 *handle.borrow_mut() = TaskResult::Cancelled;
-                if failure.cause.is_cancellation() || failure.cause.termination().is_some() {
+                if failure.cause.is_cancellation() {
+                    let new_failure = !failure.suppressed.is_empty();
+                    scope.cleanup_failed |= new_failure;
+                    for cleanup in failure.suppressed {
+                        scope.record_failure(Box::new(cleanup));
+                    }
+                    new_failure
+                } else if failure.cause.termination().is_some() {
                     false
                 } else {
-                    match &mut scope.failure {
-                        Some(primary) => primary.suppress(*failure),
-                        None => scope.failure = Some(failure),
-                    }
+                    scope.record_failure(failure);
                     true
                 }
             }
@@ -807,7 +834,6 @@ impl Scheduler<'_> {
             || match owner.wait {
                 Some(Wait::Join(key)) => key == task.key,
                 Some(Wait::Scope(index)) => index == parent.scope && scope.children.is_empty(),
-                Some(Wait::Failure | Wait::Retirement) => scope.children.is_empty(),
                 Some(Wait::Send(_) | Wait::Receive(_)) | None => false,
             };
         if failed && scope.domain.is_none() {
@@ -822,5 +848,14 @@ impl Scheduler<'_> {
         self.tasks.retire(task.key.slot as usize);
         task.heap.finish();
         None
+    }
+}
+
+impl Scope {
+    fn record_failure(&mut self, failure: Box<Panic>) {
+        match &mut self.failure {
+            Some(primary) => primary.suppress(*failure),
+            None => self.failure = Some(failure),
+        }
     }
 }

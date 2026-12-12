@@ -522,9 +522,7 @@ fn local_writeback(
     };
     if entry.param >= window.end - window.start
         || (entry.ownership.is_linear()
-            && (!matches!(root, Root::Local(_))
-                || entry.source.place.path != 0
-                || entry.source.mode != Mode::Move))
+            && (!matches!(root, Root::Local(_)) || entry.source.mode != Mode::Move))
         || !matches!(entry.source.mode, Mode::Copy | Mode::Move)
     {
         return None;

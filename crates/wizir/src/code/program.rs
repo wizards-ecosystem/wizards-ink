@@ -342,8 +342,8 @@ impl Program {
             Op::Call(..) | Op::Cleanup(..) | Op::MapLit(..) => {
                 super::resume_plan(&self.cleanups, plan)
             }
-            Op::CallDefault(..) | Op::ConstRef(..) => plan,
-            _ => unreachable!("a suspended frame is making a call or running cleanup"),
+            // Default evaluation, constant lookup and scope retirement keep the caller's owners.
+            _ => plan,
         }
     }
 

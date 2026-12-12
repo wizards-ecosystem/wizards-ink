@@ -237,7 +237,11 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
                     || matches!(op, Op::Load(_, local_operand!(_, _, OperandMode::Move))))
         }
         Op::Assign(_, local_operand!(_, OperandMode::Move))
-        | Op::Load(_, local_operand!(_, OperandMode::Borrow))
+        | Op::Load(
+            _,
+            local_operand!(_, OperandMode::Borrow)
+            | operand!(Root::Capture(_), 0, OperandMode::Move),
+        )
         | Op::Store(local_place!(_), local_operand!(_, OperandMode::Move))
         | Op::CheckPlace(..)
         | Op::ReadPath(..)
@@ -245,7 +249,11 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
         | Op::TupleWrite(..)
         | Op::Call(
             _,
-            Callee::Fn(_) | Callee::Dictionary(_) | Callee::Struct(_) | Callee::Variant(_, _),
+            Callee::Fn(_)
+            | Callee::Dictionary(_)
+            | Callee::Struct(_)
+            | Callee::Variant(_, _)
+            | Callee::Value(_),
             _,
             _,
             _,
@@ -255,6 +263,7 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
         | Op::Tuple(..)
         | Op::MapLit(..)
         | Op::Some(_, local_operand!(_, OperandMode::Move))
+        | Op::Closure(..)
         | Op::IterLen(..)
         | Op::IterAdvance(..)
         | Op::IterElem(_, local_operand!(_, OperandMode::Move), _)
@@ -337,7 +346,7 @@ pub(super) fn op_is_native(
 ) -> bool {
     let op = body.code[pc];
     let local = |reg: Reg| !body.cells.contains(&reg);
-    if admission.standalone && schedule_op(op, program).is_some() {
+    if admission.standalone && (schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..))) {
         return admission.scheduling && native_regs(op, program).into_iter().all(local);
     }
     if value_refusal(pc, body, program, classes).is_some() {
@@ -354,7 +363,9 @@ pub(super) fn op_is_native(
             return false;
         }
     }
-    if hosted_place_is_native(op, body, program) || closure_is_native(op, body, program) {
+    if hosted_place_is_native(op, body, program)
+        || closure_is_native(op, body, program, admission.standalone)
+    {
         return true;
     }
     if let Op::TupleWrite(root, path, _, _, class) = op {
@@ -571,20 +582,25 @@ fn accesses_capture(op: Op, program: &Program) -> bool {
     }
 }
 
-fn closure_is_native(op: Op, body: &Body, program: &Program) -> bool {
+fn closure_is_native(op: Op, body: &Body, program: &Program, standalone: bool) -> bool {
     let Op::Closure(dst, target, captures) = op else {
         return false;
     };
     !body.cells.contains(&dst)
-        && program.body(target).captures.iter().all(|capture| !capture.ownership.is_linear())
-        && program.captures[captures as usize].iter().all(|source| match *source {
-            CaptureSrc::Shared(root)
-            | CaptureSrc::Boxed(root)
-            | CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy | OperandMode::Move)) => {
-                root_is_copyable(body, root)
-            }
-            CaptureSrc::Snapshot(_) => false,
-        })
+        && (standalone || !program.body(target).has_linear())
+        && program.captures[captures as usize]
+            .iter()
+            .all(|source| match *source {
+                CaptureSrc::Shared(root)
+                | CaptureSrc::Boxed(root)
+                | CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy)) => {
+                    root_is_copyable(body, root)
+                }
+                CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Move)) => {
+                    standalone || root_is_copyable(body, root)
+                }
+                CaptureSrc::Snapshot(_) => false,
+            })
 }
 
 fn root_is_writable(body: &Body, root: Root) -> bool {
@@ -648,12 +664,15 @@ pub(super) fn hosted_place_is_native(op: Op, body: &Body, program: &Program) -> 
             },
             local_operand!(_, OperandMode::Copy | OperandMode::Move),
         )
-        | Op::Load(
-            _,
-            operand!(root @ Root::Capture(_), 0, OperandMode::Move | OperandMode::Borrow),
-        ) => root_is_copyable(body, root),
+        | Op::Load(_, operand!(root @ Root::Capture(_), 0, OperandMode::Borrow)) => {
+            root_is_copyable(body, root)
+        }
+        Op::Load(_, operand!(Root::Capture(_), 0, OperandMode::Move)) => true,
         Op::Load(dst, operand!(root, path, OperandMode::Copy)) => {
-            root_is_copyable(body, root) && (is_hosted_root(root) || cell(dst)) && path_ok(path)
+            (path != 0 && matches!(root, Root::Capture(_))
+                || is_hosted_root(root)
+                || cell(dst) && root_is_copyable(body, root))
+                && path_ok(path)
         }
         Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
             path_ok(path)

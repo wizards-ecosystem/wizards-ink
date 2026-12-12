@@ -1,0 +1,54 @@
+// run
+resource Ledger {
+    name: String
+    fails: Bool
+}
+
+fn close(ledger: Ledger) uses io {
+    match ledger {
+        Ledger(name, fails) => {
+            print("closed {name}")
+            if fails {
+                panic("close failed")
+            }
+        }
+    }
+}
+
+fn make(name: String) -> Ledger {
+    Ledger(name, fails: false)
+}
+
+fn boom() -> Int {
+    panic("child failed")
+}
+
+fn keep(ledger: Ledger) uses io {
+    let _ = ledger
+}
+
+fn fail_scope() uses io {
+    let outer = make("outer owner")
+    scope {
+        let inner = make("scope owner")
+        let _ = spawn make("unjoined after failure")
+        let _ = spawn boom()
+        let last = Ledger(name: "cancelled capture", fails: true)
+        let _ = spawn keep(last)
+        print("scope body ends")
+    }
+}
+
+fn main() uses io {
+    scope {
+        let _ = spawn make("unjoined after success")
+        print("before normal wait")
+    }
+    print("after normal wait")
+    match supervise {
+        fail_scope()
+    } {
+        Ok(_) => print("unexpected success")
+        Err(fault) => print("{fault.message()}, {fault.suppressed().len()} suppressed")
+    }
+}

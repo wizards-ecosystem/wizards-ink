@@ -34,13 +34,11 @@ impl Vm<'_> {
         self.observe_native_transition(&state, &chunk);
         match chunk {
             NativeChunk::Spawn { dst, src } => self.spawn_from_native(index, state, dst, src),
-            NativeChunk::Cleanup { .. }
+            NativeChunk::Schedule(_)
+            | NativeChunk::Cleanup { .. }
             | NativeChunk::MapLiteral { .. }
             | NativeChunk::CallDelivery { .. } => {
-                unreachable!("only standalones lower resource cleanup")
-            }
-            NativeChunk::Schedule(_) => {
-                unreachable!("the hosted tier schedules through VM operations")
+                unreachable!("only standalone code hands scheduling or cleanup to its runtime")
             }
             NativeChunk::Yielded if self.failure_pending() => {
                 self.export_state(index, state);
@@ -485,13 +483,11 @@ impl Vm<'_> {
     ) {
         let transition = match chunk {
             NativeChunk::Spawn { .. } => NativeTransition::Spawn,
-            NativeChunk::Cleanup { .. }
+            NativeChunk::Schedule(_)
+            | NativeChunk::Cleanup { .. }
             | NativeChunk::MapLiteral { .. }
             | NativeChunk::CallDelivery { .. } => {
-                unreachable!("only standalones lower resource cleanup")
-            }
-            NativeChunk::Schedule(_) => {
-                unreachable!("the hosted tier schedules through VM operations")
+                unreachable!("only standalone code hands scheduling or cleanup to its runtime")
             }
             NativeChunk::Yielded => NativeTransition::Yielded,
             NativeChunk::VmFallback => NativeTransition::Fallback,

@@ -1,0 +1,9 @@
+before normal wait
+closed unjoined after success
+after normal wait
+scope body ends
+closed scope owner
+closed cancelled capture
+closed unjoined after failure
+closed outer owner
+child failed, 1 suppressed

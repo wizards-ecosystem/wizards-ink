@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use wizir::code::{BodyId, CleanupDrop, Op, Place, Program, Proj, Reg, Root};
+use wizir::code::{BodyId, CleanupDrop, Op, OwnershipClass, Place, Program, Proj, Reg, Root};
 use wizir::ids::{Close, ModuleId};
 use wizir::span::Span;
 
@@ -23,6 +23,8 @@ pub(super) struct NativeDelivery {
     pub(super) leaves: Leaves,
     pub(super) value: Option<Value>,
     pub(super) failure: Option<Box<Panic>>,
+    pub(super) ownership: Option<CallOwnership>,
+    pub(super) site: Option<Site>,
 }
 
 #[derive(Debug)]
@@ -30,6 +32,10 @@ pub enum NativeExecutionStep {
     Returned(Value),
     Failed(Box<Panic>),
     Suspended(NativeChunk, u32),
+    RetireScope {
+        scope: usize,
+        site: (ModuleId, Span),
+    },
 }
 
 /// The compiled continuations of one task, including a closer that suspends its owning frame.
@@ -43,6 +49,15 @@ pub struct NativeExecution {
 struct Activation {
     state: NativeState,
     stack: Vec<StackEntry>,
+    scopes: Vec<ScopeBoundary>,
+    entered: bool,
+}
+
+#[derive(Debug)]
+struct ScopeBoundary {
+    key: usize,
+    frame_depth: usize,
+    entry_owners: Vec<Reg>,
 }
 
 #[derive(Debug)]
@@ -51,6 +66,7 @@ struct Cleanup {
     stack: Vec<StackEntry>,
     site: Site,
     failure: Option<Box<Panic>>,
+    ownership: Option<CallOwnership>,
     after: AfterCleanup,
 }
 
@@ -58,8 +74,9 @@ struct Cleanup {
 enum AfterCleanup {
     Instruction {
         active: Box<Activation>,
-        dst: Reg,
+        dst: Option<Reg>,
         delivery: Option<Value>,
+        advance: bool,
     },
     Unwind(Unwind),
 }
@@ -68,6 +85,8 @@ enum AfterCleanup {
 struct Unwind {
     frames: Vec<NativeContinuationFrame>,
     base_stack: Vec<StackEntry>,
+    scopes: Vec<ScopeBoundary>,
+    entry_frame: Option<usize>,
     failure_site: Site,
     caller: Option<NativeCaller>,
     return_plan: Option<u32>,
@@ -81,10 +100,20 @@ struct UnwindCursor {
     vacancies: Vec<Place>,
 }
 
+enum UnwindWork {
+    Leaves(Leaves),
+    Scope(usize),
+}
+
 impl NativeExecution {
     pub fn new(state: NativeState, stack: Vec<StackEntry>) -> Self {
         Self {
-            active: Some(Box::new(Activation { state, stack })),
+            active: Some(Box::new(Activation {
+                state,
+                stack,
+                scopes: Vec::new(),
+                entered: false,
+            })),
             cleanup: Vec::new(),
         }
     }
@@ -108,6 +137,103 @@ impl NativeExecution {
             .trace(program)
     }
 
+    pub(super) fn has_active_scope(&self, scope: usize) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.scopes.iter().any(|boundary| boundary.key == scope))
+    }
+
+    pub(super) fn retire_values(&mut self, values: Vec<Value>, host: &dyn NativeHost) {
+        let leaves = scope_leaves(values, host.program());
+        if leaves.is_empty() {
+            return;
+        }
+        let active = self
+            .active
+            .take()
+            .expect("an active native task retires values");
+        let program = host.program();
+        self.cleanup.push(Cleanup {
+            stack: active.trace(program),
+            site: site(program, active.state.body, active.state.pc),
+            leaves,
+            failure: None,
+            ownership: None,
+            after: AfterCleanup::Instruction {
+                active,
+                dst: None,
+                delivery: None,
+                advance: false,
+            },
+        });
+    }
+
+    pub fn open_scope(&mut self, scope: usize, program: &Program) {
+        let active = self.active.as_mut().expect("an active native task");
+        let (body, pc) = active.state.current();
+        let plan = program.body(body).unwind[pc as usize];
+        active.scopes.push(ScopeBoundary {
+            key: scope,
+            frame_depth: active.state.call_frames.len() + 1,
+            entry_owners: program.cleanups[plan as usize]
+                .entries
+                .iter()
+                .map(|drop| drop.slot)
+                .collect(),
+        });
+    }
+
+    pub fn forget_scope(&mut self, scope: usize) {
+        let active = self.active.as_mut().expect("an active native task");
+        let boundary = active.scopes.pop().expect("an open native scope");
+        assert_eq!(boundary.key, scope);
+        assert_eq!(boundary.frame_depth, active.state.call_frames.len() + 1);
+    }
+
+    pub fn exit_scope(&mut self, scope: usize, values: Vec<Value>, host: &mut dyn NativeHost) {
+        self.forget_scope(scope);
+        if values.is_empty() {
+            self.state_mut().pc += 1;
+            return;
+        }
+        let active = self.active.take().expect("an active native task");
+        let delivery = NativeDelivery {
+            leaves: scope_leaves(values, host.program()),
+            value: None,
+            failure: None,
+            ownership: None,
+            site: None,
+        };
+        self.cleanup
+            .push(Cleanup::delivery(active, host.program(), None, delivery));
+    }
+
+    pub fn settle_scope(
+        &mut self,
+        scope: usize,
+        values: Vec<Value>,
+        failure: Option<Box<Panic>>,
+        host: &mut dyn NativeHost,
+    ) {
+        assert!(
+            self.active.is_none(),
+            "a scope unwinds while no compiled frame runs"
+        );
+        let cleanup = self.cleanup.last_mut().expect("an active unwind");
+        let AfterCleanup::Unwind(unwind) = &mut cleanup.after else {
+            unreachable!("the task was asked to settle an unwinding scope");
+        };
+        assert_eq!(unwind.scopes.pop().expect("an unwinding scope").key, scope);
+        assert!(
+            cleanup.leaves.is_empty(),
+            "older cleanup waits for this scope"
+        );
+        cleanup.leaves = scope_leaves(values, host.program());
+        if let Some(failure) = failure {
+            cleanup.record(failure);
+        }
+    }
+
     pub fn fail(&mut self, host: &mut dyn NativeHost, mut failure: Box<Panic>) {
         failure.stack = self.trace(host.program());
         self.fail_preserving_stack(host, failure);
@@ -126,13 +252,14 @@ impl NativeExecution {
         mut fuel: u32,
     ) -> Result<NativeExecutionStep, String> {
         loop {
-            if self.active.is_none() {
+            let Some(active) = &mut self.active else {
                 if let Some(step) = self.advance_cleanup(native, host)? {
                     return Ok(step);
                 }
                 continue;
-            }
-            let (chunk, left) = native.run_chunk(self.state_mut(), host, task, fuel)?;
+            };
+            active.entered |= fuel != 0;
+            let (chunk, left) = native.run_chunk(&mut active.state, host, task, fuel)?;
             fuel = left;
             match chunk {
                 NativeChunk::Returned(reg) => {
@@ -167,8 +294,12 @@ impl NativeExecution {
                         .delivery
                         .take()
                         .ok_or("a suspended builtin has no delivery")?;
-                    self.cleanup
-                        .push(Cleanup::delivery(active, host.program(), dst, delivery));
+                    self.cleanup.push(Cleanup::delivery(
+                        active,
+                        host.program(),
+                        Some(dst),
+                        delivery,
+                    ));
                 }
                 NativeChunk::Raised(failure) => self.fail(host, failure),
                 NativeChunk::Trapped(trap) => {
@@ -223,18 +354,28 @@ impl NativeExecution {
                         module,
                         span,
                     });
-                    self.active = Some(Box::new(Activation { state, stack }));
+                    self.active = Some(Box::new(Activation {
+                        state,
+                        stack,
+                        scopes: Vec::new(),
+                        entered: false,
+                    }));
                 }
             }
             return Ok(None);
         }
         if let AfterCleanup::Unwind(unwind) = &mut cleanup.after
-            && let Some((leaves, site, stack)) =
+            && let Some((work, site, stack)) =
                 unwind.next(host, cleanup.failure.as_mut().expect("an unwind's failure"))
         {
-            cleanup.leaves = leaves;
             cleanup.site = site;
             cleanup.stack = stack;
+            match work {
+                UnwindWork::Leaves(leaves) => cleanup.leaves = leaves,
+                UnwindWork::Scope(scope) => {
+                    return Ok(Some(NativeExecutionStep::RetireScope { scope, site }));
+                }
+            }
             return Ok(None);
         }
         if cleanup.failure.is_some()
@@ -245,28 +386,43 @@ impl NativeExecution {
             return Ok(None);
         }
         let cleanup = self.cleanup.pop().expect("a finished cleanup");
+        if let Some(ownership) = cleanup.ownership {
+            ownership.retire(host.depth());
+        }
         match (cleanup.after, cleanup.failure) {
             (
                 AfterCleanup::Instruction {
                     mut active,
                     dst,
                     delivery,
+                    advance,
                 },
                 None,
             ) => {
-                active
-                    .state
-                    .write_value(dst, delivery.unwrap_or_else(Value::unit));
+                if let Some(dst) = dst {
+                    active
+                        .state
+                        .write_value(dst, delivery.unwrap_or_else(Value::unit));
+                }
                 active.state.return_unwind = None;
-                active.state.pc += 1;
+                active.state.pc += u32::from(advance);
                 self.active = Some(active);
             }
-            (AfterCleanup::Instruction { mut active, .. }, Some(failure)) => {
-                let (body, pc) = active.state.current();
-                active
-                    .state
-                    .return_unwind
-                    .get_or_insert_with(|| host.program().suspended_plan(body, pc));
+            (
+                AfterCleanup::Instruction {
+                    mut active,
+                    advance,
+                    ..
+                },
+                Some(failure),
+            ) => {
+                if advance {
+                    let (body, pc) = active.state.current();
+                    active
+                        .state
+                        .return_unwind
+                        .get_or_insert_with(|| host.program().suspended_plan(body, pc));
+                }
                 self.cleanup.push(Cleanup::unwind(*active, host, failure));
             }
             (AfterCleanup::Unwind(_), Some(failure)) => match self.cleanup.last_mut() {
@@ -304,10 +460,12 @@ impl Cleanup {
             stack,
             site,
             failure: None,
+            ownership: None,
             after: AfterCleanup::Instruction {
                 active,
-                dst,
+                dst: Some(dst),
                 delivery: None,
+                advance: true,
             },
         }
     }
@@ -333,14 +491,16 @@ impl Cleanup {
             leaves: cleanup_values(displaced, &program.world),
             value: Some(Value::Map(Heap::new(map))),
             failure: None,
+            ownership: None,
+            site: None,
         };
-        Self::delivery(active, program, dst, delivery)
+        Self::delivery(active, program, Some(dst), delivery)
     }
 
     fn delivery(
         active: Box<Activation>,
         program: &Program,
-        dst: Reg,
+        dst: Option<Reg>,
         mut delivery: NativeDelivery,
     ) -> Self {
         let stack = active.trace(program);
@@ -350,19 +510,23 @@ impl Cleanup {
         Self {
             leaves: delivery.leaves,
             stack,
-            site: site(program, active.state.body, active.state.pc),
+            site: delivery
+                .site
+                .unwrap_or_else(|| site(program, active.state.body, active.state.pc)),
             failure: delivery.failure,
+            ownership: delivery.ownership,
             after: AfterCleanup::Instruction {
                 active,
                 dst,
                 delivery: delivery.value,
+                advance: true,
             },
         }
     }
 
     fn unwind(active: Activation, host: &mut dyn NativeHost, failure: Box<Panic>) -> Self {
         let site = (failure.unwind_module, failure.unwind_span);
-        let continuation = active.state.into_continuation();
+        let mut continuation = active.state.into_continuation();
         for frame in &continuation.frames {
             if let Some(caller) = frame.caller
                 && let Op::ConstRef(_, id) =
@@ -371,14 +535,33 @@ impl Cleanup {
                 host.constants().remember_panic(id, &failure);
             }
         }
+        let depth = continuation.frames.len();
+        let frame = continuation
+            .frames
+            .last_mut()
+            .expect("an unwinding activation has a frame");
+        let unstarted = !active.entered || matches!(frame.ownership, Some(CallOwnership::Refused));
+        let leaves = if unstarted {
+            abandoned_captures(frame, host.program())
+        } else {
+            Leaves::new()
+        };
+        let stack = if leaves.is_empty() {
+            Vec::new()
+        } else {
+            failure.stack.clone()
+        };
         Self {
-            leaves: Leaves::new(),
-            stack: Vec::new(),
+            leaves,
+            stack,
             site,
             failure: Some(failure),
+            ownership: None,
             after: AfterCleanup::Unwind(Unwind {
                 frames: continuation.frames,
                 base_stack: active.stack,
+                scopes: active.scopes,
+                entry_frame: unstarted.then_some(depth),
                 failure_site: site,
                 caller: None,
                 return_plan: continuation.return_unwind,
@@ -414,7 +597,7 @@ impl Unwind {
         &mut self,
         host: &mut dyn NativeHost,
         failure: &mut Panic,
-    ) -> Option<(Leaves, Site, Vec<StackEntry>)> {
+    ) -> Option<(UnwindWork, Site, Vec<StackEntry>)> {
         loop {
             let program = host.program();
             let frame = self.frames.last()?;
@@ -423,8 +606,26 @@ impl Unwind {
                 .caller
                 .map_or(self.failure_site, |_| site(program, frame.body, pc));
             let cursor = self.cursor.get_or_insert_with(|| {
-                unwind_cursor(program, frame, self.caller, self.return_plan.take(), pc)
+                let unstarted = self.entry_frame == Some(self.frames.len());
+                unwind_cursor(
+                    program,
+                    frame,
+                    self.caller,
+                    self.return_plan.take(),
+                    pc,
+                    unstarted,
+                )
             });
+            if let Some(scope) = self.scopes.last()
+                && scope.frame_depth == self.frames.len()
+                && cursor
+                    .entries
+                    .as_slice()
+                    .first()
+                    .is_none_or(|drop| scope.entry_owners.contains(&drop.slot))
+            {
+                return Some((UnwindWork::Scope(scope.key), site, self.trace(program)));
+            }
             let leaves = if let Some(drop) = cursor.entries.next() {
                 let mut vacancies = Vec::new();
                 cursor.vacancies.retain(|place| {
@@ -461,20 +662,31 @@ impl Unwind {
                 continue;
             };
             if !leaves.is_empty() {
-                let mut stack = self.base_stack.clone();
-                for frame in &self.frames {
-                    if let Some(caller) = frame.caller {
-                        push_call(&mut stack, program, frame.body, caller.body, caller.call_pc);
-                    }
-                }
-                return Some((leaves, site, stack));
+                return Some((UnwindWork::Leaves(leaves), site, self.trace(program)));
             }
         }
+    }
+
+    fn trace(&self, program: &Program) -> Vec<StackEntry> {
+        let mut stack = self.base_stack.clone();
+        for frame in &self.frames {
+            if let Some(caller) = frame.caller {
+                push_call(&mut stack, program, frame.body, caller.body, caller.call_pc);
+            }
+        }
+        stack
     }
 
     fn take(&mut self, reg: Reg) -> Value {
         take_slot(&mut self.frames.last_mut().expect("an unwinding frame").slots[reg as usize])
     }
+}
+
+fn scope_leaves(values: Vec<Value>, program: &Program) -> Leaves {
+    values
+        .into_iter()
+        .flat_map(|value| cleanup_plan(value, &program.world, &[]))
+        .collect()
 }
 
 fn unwind_cursor(
@@ -483,9 +695,10 @@ fn unwind_cursor(
     caller: Option<NativeCaller>,
     return_plan: Option<u32>,
     pc: u32,
+    unstarted: bool,
 ) -> UnwindCursor {
     let body = program.body(frame.body);
-    if matches!(frame.ownership, Some(CallOwnership::Refused)) {
+    if unstarted {
         let entries: Vec<_> = body
             .params
             .iter()
@@ -493,10 +706,7 @@ fn unwind_cursor(
             .rev()
             .filter(|(_, param)| param.owns_linear())
             .map(|(reg, param)| {
-                CleanupDrop::intact(
-                    reg as u32,
-                    param.ownership == wizir::code::OwnershipClass::Resource,
-                )
+                CleanupDrop::intact(reg as u32, param.ownership == OwnershipClass::Resource)
             })
             .collect();
         return UnwindCursor {
@@ -519,6 +729,25 @@ fn unwind_cursor(
         retiring: plan.retiring,
         vacancies: plan.vacancies.clone(),
     }
+}
+
+fn abandoned_captures(frame: &mut NativeContinuationFrame, program: &Program) -> Leaves {
+    let declarations = &program.body(frame.body).captures;
+    frame
+        .captures
+        .iter_mut()
+        .zip(declarations)
+        .rev()
+        .filter(|(_, declaration)| declaration.ownership.is_linear())
+        .flat_map(|(capture, declaration)| {
+            owned_plan(
+                capture.take(),
+                &program.world,
+                &[],
+                declaration.ownership == OwnershipClass::Resource,
+            )
+        })
+        .collect()
 }
 
 fn retire_vacancies(

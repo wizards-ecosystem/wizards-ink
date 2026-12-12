@@ -1231,7 +1231,7 @@ impl Block {
         }
         let start = work.len();
         // SAFETY: the final release leaves exclusive ownership of every field.
-        unsafe { take_fields(this.ptr, work) };
+        unsafe { take_fields(this.ptr, this.header().len, work) };
         count_released_domain(this.header(), &work[start..]);
         retire_block(this.ptr);
     }
@@ -1278,7 +1278,7 @@ impl Drop for Block {
         }
         let mut work = Vec::new();
         // SAFETY: the final release leaves exclusive ownership of every field.
-        unsafe { take_fields(self.ptr, &mut work) };
+        unsafe { take_fields(self.ptr, self.header().len, &mut work) };
         count_released_domain(self.header(), &work);
         retire_block(self.ptr);
         super::value::drain_values(work);
@@ -1294,29 +1294,14 @@ struct UnfilledBlock {
 impl Drop for UnfilledBlock {
     fn drop(&mut self) {
         let mut work = Vec::new();
-        // SAFETY: exactly the first `written` fields are initialized and owned here;
-        // narrowing the length first makes the move and the retirement cover only them.
+        // SAFETY: the guard owns the only count and the initialized prefix.
         unsafe {
-            let full = (*self.ptr.as_ptr()).len;
-            (*self.ptr.as_ptr()).len = self.written;
-            take_fields(self.ptr, &mut work);
-            (*self.ptr.as_ptr()).len = full;
+            let last = release_word(&self.ptr.as_ref().word);
+            debug_assert!(last);
+            take_fields(self.ptr, self.written, &mut work);
         }
-        let measured = tracking();
-        let _ = engine(|engine| {
-            engine.live -= 1;
-            if measured {
-                engine.counters.logical_frees += 1;
-                engine.counters.system_frees += 1;
-                engine.counters.live -= 1;
-            }
-        });
-        // SAFETY: the guard exclusively owns the allocation, now empty of fields.
-        unsafe {
-            let len = (*self.ptr.as_ptr()).len;
-            dealloc(self.ptr.as_ptr().cast(), block_layout(len));
-        }
-        drop(work);
+        retire_block(self.ptr);
+        super::value::drain_values(work);
     }
 }
 
@@ -1334,10 +1319,9 @@ fn fields_of(ptr: NonNull<BlockHeader>) -> *mut Value {
 
 /// # Safety
 ///
-/// The caller exclusively owns the block's `len` initialized fields, which this moves out.
-unsafe fn take_fields(ptr: NonNull<BlockHeader>, into: &mut Vec<Value>) {
-    // SAFETY: the caller's exclusive ownership covers the header and every field.
-    let len = unsafe { (*ptr.as_ptr()).len } as usize;
+/// The caller exclusively owns the block's first `len` initialized fields, which this moves out.
+unsafe fn take_fields(ptr: NonNull<BlockHeader>, len: u32, into: &mut Vec<Value>) {
+    let len = len as usize;
     into.reserve(len);
     for at in 0..len {
         // SAFETY: each initialized field is read exactly once.
@@ -1899,4 +1883,29 @@ fn offer_to_frame(key: ReuseKey, block: FreeBlock) -> bool {
         }
     })
     .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_aggregate_initializer_releases_the_partial_block() {
+        reset_counters();
+        let failure = std::panic::catch_unwind(|| {
+            let fields = (0..2).map(|index| {
+                if index == 0 {
+                    Value::new_tuple([Value::str("already initialized")])
+                } else {
+                    panic!("field initializer failed");
+                }
+            });
+            drop(Block::new(BLOCK_TUPLE, 0, 0, fields));
+        });
+        let after = counters();
+        stop_counters();
+        assert!(failure.is_err());
+        assert_eq!(after.allocations, after.logical_frees);
+        assert_eq!(after.releases, after.retains + after.logical_frees);
+    }
 }

@@ -3,12 +3,15 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 
 use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FUEL, FailureSite, TaskKey};
-use crate::interp::value::{Capture, Heap, PlaceError, TaskResult, Value as GuestValue};
+use crate::interp::value::{
+    Capture, Heap, PlaceError, TaskResult, Value as GuestValue, cleanup_plan, cleanup_values,
+};
 use crate::native::SlotTag;
 use wizir::code::{BodyId, Callee, Mode, Op, ParamMode, Place, Program, Reg, Root};
 use wizir::ids::ConstId;
 use wizir::span::Span;
 
+use super::cleanup::NativeDelivery;
 use super::hosted::{place_steps, with_mut_place_root, with_place_root, write_selected_place};
 use super::objects::{
     NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
@@ -848,26 +851,47 @@ impl NativeState {
                 (entry, value)
             })
             .collect();
+        let call_pc = self
+            .call_frames
+            .last()
+            .expect("a returning native call")
+            .call_pc;
         let (dst, ownership) = self.restore_caller();
         let program = host.program();
         let body = program.body(self.body);
-        let result = finals.into_iter().try_for_each(|(entry, value)| {
+        let mut finals = finals.into_iter();
+        while let Some((entry, final_value)) = finals.next() {
             let place = Place {
                 root: entry.root,
                 path: entry.path,
             };
-            write_selected_place(self, program, body, place, &mut Some(value))
-                .map_err(|error| (body.module, entry, error))
-        });
-        ownership.retire(host.depth());
-        if let Err((module, entry, error)) = result {
-            self.return_unwind = Some(entry.return_plan);
-            return Some(NativeChunk::Raised(host.raise(
-                module,
-                entry.span,
-                error.to_string(),
-            )));
+            let mut final_value = Some(final_value);
+            if let Err(error) = write_selected_place(self, program, body, place, &mut final_value) {
+                self.pc = call_pc;
+                self.return_unwind = Some(entry.return_plan);
+                let site = (body.module, entry.span);
+                let failure = host.raise(site.0, site.1, error.to_string());
+                let owned =
+                    std::iter::once(final_value.expect("a refused writeback keeps its value"))
+                        .chain(finals.map(|(_, value)| value))
+                        .collect();
+                let mut leaves = cleanup_values(owned, &program.world);
+                leaves.extend(cleanup_plan(value, &program.world, &[]));
+                if leaves.is_empty() {
+                    ownership.retire(host.depth());
+                    return Some(NativeChunk::Raised(failure));
+                }
+                self.delivery = Some(NativeDelivery {
+                    leaves,
+                    value: None,
+                    failure: Some(failure),
+                    ownership: Some(ownership),
+                    site: Some(site),
+                });
+                return Some(NativeChunk::CallDelivery { dst });
+            }
         }
+        ownership.retire(host.depth());
         self.write_value(dst, value);
         None
     }

@@ -226,25 +226,41 @@ fn lower(
     let body_kinds: Vec<_> = program.bodies.iter().map(region_register_kinds).collect();
     let closure_plans = scalar_closure_plans(program, &body_kinds);
     let facts = analyze_program(program, excluded, standalone);
-    // Unwind cannot retire a scope between lexical owners while running a close callback.
+    let has_channel = program.bodies.iter().any(|body| {
+        body.holds_channels
+            || body.code.iter().any(|op| {
+                use wizexec::native::ScheduleOp;
+                matches!(
+                    eligibility::schedule_op(*op, program),
+                    Some((
+                        ScheduleOp::ChannelOpen
+                            | ScheduleOp::ChannelSend
+                            | ScheduleOp::ChannelReceive
+                            | ScheduleOp::ChannelClose,
+                        ..
+                    ))
+                )
+            })
+    });
+    // Channel retirement still needs its own cleanup continuation.
     let scheduling = standalone
         && program.bodies.iter().any(|body| {
             body.code
                 .iter()
                 .any(|op| eligibility::schedule_op(*op, program).is_some())
         })
-        && !program.cleanups.iter().any(|plan| {
-            plan.retiring.is_some() || plan.entries.iter().any(|entry| entry.holds_resource)
-        })
-        && !program.bodies.iter().any(|body| {
-            let resource = wizir::code::OwnershipClass::Resource;
-            body.params.iter().any(|param| param.ownership == resource)
-                || body
-                    .captures
-                    .iter()
-                    .any(|capture| capture.ownership == resource)
-                || body.result_ownership.contains(&resource)
-        });
+        && (!has_channel
+            || !program.cleanups.iter().any(|plan| {
+                plan.retiring.is_some() || plan.entries.iter().any(|entry| entry.holds_resource)
+            }) && !program.bodies.iter().any(|body| {
+                let resource = wizir::code::OwnershipClass::Resource;
+                body.params.iter().any(|param| param.ownership == resource)
+                    || body
+                        .captures
+                        .iter()
+                        .any(|capture| capture.ownership == resource)
+                    || body.result_ownership.contains(&resource)
+            }));
     let mut prepared = Vec::with_capacity(program.bodies.len());
     let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
     let mut refusals = Vec::new();
