@@ -505,8 +505,8 @@ fn package_graph(
         let stems = member.sources.map(fn(name) { stem(name) }).to_set()
         try check_shadows(member.name, member.file, stems)
     }
-    try check_plugins(package, members)
-    try check_trust(package, members, held)
+    try check_plugins(package, members, imports)
+    try check_trust(package, held)
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
     let locked_members = members.map(
@@ -1056,7 +1056,11 @@ fn check_shadows(
 
 /// Each step's plugin is a plugin, steps share no output and read none another writes, and every
 /// plugin in the build list runs for a step.
-fn check_plugins(package: PackageFile, members: List<Member>) -> Result<(), LoadError> {
+fn check_plugins(
+    package: PackageFile,
+    members: List<Member>,
+    imports: Map<String, String>,
+) -> Result<(), LoadError> {
     var named = Set<String>()
     var outputs = Set<String>()
     for step in package.steps {
@@ -1067,7 +1071,7 @@ fn check_plugins(package: PackageFile, members: List<Member>) -> Result<(), Load
             }
             outputs.add(output)
         }
-        let member = try plugin_of(package, members, step)
+        let member = try plugin_of(package, members, imports, step)
         let native = match member.file.plugin {
             Some(plugin) => plugin.native_compiler
             None => false
@@ -1079,7 +1083,7 @@ fn check_plugins(package: PackageFile, members: List<Member>) -> Result<(), Load
                 manifest.refusal("undeclared-native-compiler", "wzi.toml", None, why),
             )
         }
-        named.add(member.name)
+        named.add(member.label)
         for other in package.steps {
             if other.name != step.name {
                 for output in other.outputs {
@@ -1095,7 +1099,7 @@ fn check_plugins(package: PackageFile, members: List<Member>) -> Result<(), Load
         }
     }
     for member in members {
-        if member.file.plugin.is_some() && !named.contains(member.name) {
+        if member.file.plugin.is_some() && !named.contains(member.label) {
             let why =
                 "`{member.name}` declares a `[plugin]` that no `[build.<step>]` of the root names: a plugin runs only for a step"
             return Err(manifest.refusal("unnamed-plugin", "wzi.toml", None, why))
@@ -1109,6 +1113,7 @@ fn check_plugins(package: PackageFile, members: List<Member>) -> Result<(), Load
 fn plugin_of(
     package: PackageFile,
     members: List<Member>,
+    imports: Map<String, String>,
     step: manifest.Step,
 ) -> Result<Member, LoadError> {
     var at = toml.Pos(line: 1, column: 1)
@@ -1123,9 +1128,9 @@ fn plugin_of(
             manifest.refusal("not-a-plugin", "wzi.toml", Some(at), message)
         }
     var found: Member? = None
-    if path_of(package, step.plugin).is_some() {
+    if let Some(label) = imports[step.plugin] {
         for member in members {
-            if member.name == step.plugin {
+            if member.label == label {
                 found = Some(member)
             }
         }
@@ -1147,11 +1152,7 @@ fn plugin_of(
 
 /// Every `[[trust]]` row is a declared step's and every step has one; whether a row still binds
 /// its plugin, inputs, tools and outputs is not checked here yet.
-fn check_trust(
-    package: PackageFile,
-    members: List<Member>,
-    held: lock.Lock?,
-) -> Result<(), Unloaded> {
+fn check_trust(package: PackageFile, held: lock.Lock?) -> Result<(), Unloaded> {
     let trusted = match held {
         Some(found) => found.trust
         None => []
@@ -1164,7 +1165,6 @@ fn check_trust(
         }
     }
     for step in package.steps {
-        let _ = try plugin_of(package, members, step)
         if !trusted.contains(step.name) {
             let why =
                 "step `{step.name}` has no trust that covers it: review the plugin and run `wzi audit --trust`"
@@ -1174,6 +1174,8 @@ fn check_trust(
                 ),
             )
         }
+    }
+    if package.steps.len() > 0 {
         return Err(Unloaded.NotYet("build step trust"))
     }
     Ok(())
