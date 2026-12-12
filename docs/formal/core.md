@@ -1165,7 +1165,8 @@ implementation the conformance names, and must agree with this elaboration.
 `[E-DERIVE]` A derived conformance's functions elaborate as written functions do. For a
 struct `d(f_1: tau_1 .. f_n: tau_n)` with external names `k_1 .. k_n` (a field's
 `as "key"`, or its name), `encode(v, out)` is the sequence `open_object(out)`,
-`member(out, k_i, v.f_i)` for `i` in order, `close_object(out)`, and
+`member(out, k_i, v.f_i)` for `i` in order, `close_object(out)`, where `member` writes
+nothing for a `None`, and
 `decode(doc, at)` reads `fields(doc, at, "d")`, then `field(fields, k_i)` at `tau_i` for
 each `i` in order, and returns `d(f_1: .., f_n: ..)`; any `Err` is returned at once, as
 `try` does. For an enum, `encode` matches the variant and writes `open_variant(out,

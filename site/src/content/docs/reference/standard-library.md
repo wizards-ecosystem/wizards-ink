@@ -39,7 +39,8 @@ and compiled with the program that imports them.
 
 - **JSON.** Every struct and enum declared in a module that imports `std.json`, and whose
   parts have an encoding, gets one; `as "key"` on a field names its key. Integers keep
-  their exact value, `Bytes` is an array of byte values, `None` is `null`, and an optional
+  their exact value, `Bytes` is an array of byte values, a field that is `None` is left out
+  and reads back from an absent key or `null`, any other `None` is `null`, and an optional
   value whose own encoding can be `null` is `{"Some": value}`. Functions, task and channel
   handles, resources, opaque types, tuples, raw floats and maps with non-`String` keys have
   none. Generic code bounds `T: json.Json`. The rules are

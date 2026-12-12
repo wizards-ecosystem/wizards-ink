@@ -487,7 +487,7 @@ asking for an encoding of one of its types is `missing-bound` saying so. The enc
 | `Bytes` | an array of its byte values, each an integer from 0 to 255 |
 | `List<T>` | an array |
 | `Map<String, V>`, with a copyable `V` | an object, in the map's order |
-| struct | an object of its fields under their external names, in declaration order |
+| struct | an object of its fields under their external names, in declaration order, leaving out a field that is `None` |
 | enum | a one-key object `{"Variant": payload}` |
 | `Option<T>` | `null` for `None`; see below for `Some` |
 | `json.Value` | the document it holds |
@@ -495,8 +495,11 @@ asking for an encoding of one of its types is `missing-bound` saying so. The enc
 An enum's payload is `null` for a variant without one, the value for one positional
 payload, an array for several, and an object of external names for a labeled variant:
 `Shape.Rect(1, 2)` is `{"Rect":[1,2]}` and `Role.Member(team: "core")` is
-`{"Member":{"team":"core"}}`. `None` is `null`. `Some(value)` is the encoding of `value`
-when `T`'s encoding never produces `null`, and `{"Some": value}` when it can, so every
+`{"Member":{"team":"core"}}`. A struct field or a label that is `None` is left out, as the
+Language Server Protocol, the Model Context Protocol and JSON-RPC leave out an absent member,
+and every other `None`, in a list, a map, a positional payload or a whole document, is `null`.
+`Some(value)` is the encoding of `value` when `T`'s encoding never produces `null`, and
+`{"Some": value}` when it can, so every
 optional layer keeps its states: as `Option<Option<Int>>`, `None` is `null`,
 `Some(None)` is `{"Some":null}`, and `Some(Some(1))` is `{"Some":1}`. Which form a layer
 takes depends on its type, never on the value or a setting.
@@ -504,9 +507,9 @@ takes depends on its type, never on the value or a setting.
 Reading follows the same shapes. An integer is read from its token exactly, never through
 `Float`: a fraction or exponent is accepted only when the number it writes is whole, and
 a value outside the type's range is an error. `Bytes` reads only an array of integers
-from 0 to 255, and any other element is an error at its index. Unknown object keys are ignored, a missing
-key reads as `None` for an optional field and is an error for any other, and a duplicate
-key in one object is a syntax error. An error carries a path into the document or a line
+from 0 to 255, and any other element is an error at its index. Unknown object keys are ignored. A
+missing key and `null` both read as `None` for an optional field, and a missing key is an error for
+any other. A duplicate key in one object is a syntax error. An error carries a path into the document or a line
 and column in the text, and `json.message(error)` joins them:
 `users[1].user_name: expected String, found Int`, `tiny: 256 does not fit in Uint8`,
 `line 1, column 6: the document ends inside an array`.
