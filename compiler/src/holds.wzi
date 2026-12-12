@@ -16,9 +16,9 @@ import world.Passing
 import world.Signature
 import world.World
 
-/// Always, or when the argument of one of the listed parameters does.
+/// Concrete resource definitions and the type arguments whose cleanup is forwarded.
 pub struct Reach {
-    always: Bool
+    defs: List<Int>
     params: List<Int>
 }
 
@@ -44,13 +44,13 @@ pub struct Holds {
 pub fn solve(found: World) -> Holds {
     var held = Holds(
         readers: traits.readers(found),
-        resources: found
-            .defs
-            .map(fn(def) { Reach(always: def.kind == ResourceDef, params: []) }),
+        resources: [],
         releases: found.defs.map(fn(_) { Unordered }),
     )
     var pending = List<Int>()
     for index in 0..found.defs.len() {
+        let defs = if found.defs[index].kind == ResourceDef { [index] } else { [] }
+        held.resources.push(Reach(defs, params: []))
         pending.push(index)
     }
     propagate(found, &held, pending)
@@ -120,13 +120,13 @@ fn propagate(found: World, held: inout Holds, inputs: List<Int>) {
 /// `bounds`: a parameter without `Copy` may.
 pub fn holds_resource(found: World, held: Holds, ty: TypeId, bounds: List<Int>) -> Bool {
     let reach = reach_of(found, held.resources, [ty])
-    reach.always
+    reach.defs.len() > 0
         || reach.params.any(fn(param) { (bounds.get(param) ?? 0) & world.copy == 0 })
 }
 
-/// The type parameters a value of `ty` may hold a resource through.
-pub fn resource_params(found: World, held: Holds, ty: TypeId) -> List<Int> {
-    reach_of(found, held.resources, [ty]).params
+/// The close calls and generic parameters a cleanup exercises.
+pub fn cleanup(found: World, held: Holds, ty: TypeId) -> Reach {
+    reach_of(found, held.resources, [ty])
 }
 
 /// How a value of `ty` is released, a type parameter tested since its argument may reach a channel.
@@ -138,10 +138,15 @@ pub fn release(found: World, held: Holds, ty: TypeId) -> Release {
 /// a resource always does, a channel or a function value never does, a task does through its
 /// result.
 fn reach_of(found: World, resources: List<Reach>, roots: List<TypeId>) -> Reach {
-    var always = false
+    var defs = Set<Int>()
+    var visited = Set<Int>()
     var params = Set<Int>()
     var pending = roots
     while let Some(ty) = pending.pop() {
+        if visited.contains(ty.index) {
+            continue
+        }
+        visited.add(ty.index)
         match found.types.kind(ty) {
             Generic(index) => params.add(index)
             Tuple(parts) => pending.extend(found.types.items(parts))
@@ -152,7 +157,9 @@ fn reach_of(found: World, resources: List<Reach>, roots: List<TypeId>) -> Reach 
             }
             Nominal(def, parts) => {
                 let reach = resources[def]
-                always = always || reach.always
+                for id in reach.defs {
+                    defs.add(id)
+                }
                 let args = found.types.items(parts)
                 for param in reach.params {
                     if let Some(arg) = args.get(param) {
@@ -163,7 +170,7 @@ fn reach_of(found: World, resources: List<Reach>, roots: List<TypeId>) -> Reach 
             _ => {}
         }
     }
-    Reach(always, params: params.to_list().sorted())
+    Reach(defs: defs.to_list().sorted(), params: params.to_list().sorted())
 }
 
 /// The latest release any part of the types asks for, `param` for a type parameter: a channel holds
@@ -381,7 +388,7 @@ fn close_shape(info: world.Def) -> String {
 pub fn lines(found: World, held: Holds, index: Int) -> List<String> {
     var shown = List<String>()
     let reach = held.resources[index]
-    var parts = if reach.always { ["resource"] } else { List<String>() }
+    var parts = if reach.defs.len() > 0 { ["resource"] } else { List<String>() }
     let names = found.defs[index].generics.names
     for param in reach.params {
         parts.push(names.get(param) ?? "{param}")

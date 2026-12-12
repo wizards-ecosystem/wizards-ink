@@ -970,15 +970,16 @@ fn dependencies(p: Program, reached: inout Set<Int>, ty: TypeId) {
 
 fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
     let found = r.p.found
+    let reach = holds.cleanup(found, r.p.held, ty)
     if let OfFunction(id) = r.site.body.owner {
         let bounds = found.fns[id].generics.bounds
-        for param in holds.resource_params(found, r.p.held, ty) {
+        for param in reach.params {
             if (bounds.get(param) ?? 0) & world.copy == 0 {
                 absorb(&w, frame, Summary(..nothing(), cleanup: [param]))
             }
         }
     }
-    for def in r.p.resources[ty.index] ?? [] {
+    for def in reach.defs {
         match found.defs[def].close {
             Some(ClosedBy(close)) => absorb(&w, frame, direct(r.summaries[close]))
             Some(ClosedByBuiltin(index)) =>
@@ -988,7 +989,7 @@ fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
     }
 }
 
-/// The resources a value of `ty` may hold, through every field, payload and type argument.
+/// Conservative scheduling edges. Only the solved cleanup shape contributes authority.
 fn remember(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) {
     if memo[ty.index].is_some() {
         return
