@@ -72,7 +72,7 @@ pub fn check(
     overloads(found, module, own, json, &out)
     public_surface(found, module, own, &out)
     conformances(&found, module, own, packages, json, &out)
-    holds.closes(&found, module, json, &out)
+    holds.closes(&found, module, own.defs, own.fns, json, &out)
     out
 }
 

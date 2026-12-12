@@ -229,20 +229,28 @@ fn rank(release: Release) -> Int {
     }
 }
 
-/// Each resource's `close` in `module`: one there that takes it by value, run by cleanup for every
-/// instance, so over exactly the resource's own parameters, with no interface bound.
-pub fn closes(found: inout World, module: Int, json: Int, out: inout List<Diagnostic>) {
+/// Each resource's `close` in `module`, whose own types and functions are `defs` and `fns`: one
+/// there that takes it by value, run by cleanup for every instance, so over exactly the
+/// resource's own parameters, with no interface bound.
+pub fn closes(
+    found: inout World,
+    module: Int,
+    defs: List<Int>,
+    fns: List<Int>,
+    json: Int,
+    out: inout List<Diagnostic>,
+) {
     var candidates = List<Int>()
-    for index in 0..found.fns.len() {
+    for index in fns {
         let function = found.fns[index]
-        if function.module == module && function.name == "close"
+        if function.name == "close"
             && !(module == json && function.conformance.is_some()) {
             candidates.push(index)
         }
     }
-    for index in 0..found.defs.len() {
+    for index in defs {
         let info = found.defs[index]
-        if info.kind != ResourceDef || info.module != module {
+        if info.kind != ResourceDef {
             continue
         }
         var named: Int? = None
