@@ -1,0 +1,22 @@
+// check-fail
+resource Ticket {
+    number: Int
+}
+
+fn close(Ticket(number: _): Ticket) {}
+
+struct Parcel {
+    ticket: Ticket
+}
+
+fn issue() -> Parcel? {
+    Some(Parcel(ticket: Ticket(number: 7)))
+}
+
+fn main() {
+    let found = issue()?.ticket //~ ERROR linear-element-copy
+    match found {
+        Some(ticket) => close(ticket)
+        None => {}
+    }
+}

@@ -65,15 +65,25 @@ struct Loop {
     continues: List<Arm>
 }
 
+struct ClosureEntry {
+    node: NodeId
+    captures: List<TypeId>
+    owned: List<Int>
+}
+
 struct Walk {
     s: Syntax
     body: typed.Body
     found: World
     copy: traits.Table
+    transfer: traits.Table
     bounds: List<Int>
+    slots: List<TypeId>
+    captures: List<TypeId>
+    pending: List<ClosureEntry>
     holds: Map<Int, Hold>
     moves: Moves
-    /// The definition frame's slots as places of the checker's one place table.
+    /// The slots and owned captures of this frame as places.
     places: Places
     /// The tracked places in scope, in declaration order; `scopes` holds where each scope starts.
     live: List<Int>
@@ -99,6 +109,7 @@ pub fn check(
     bodies: List<typed.Body>,
 ) -> Linear {
     let copy = traits.table(solved, world.Trait.Copy, module)
+    let transfer = traits.table(solved, world.Trait.Transfer, module)
     var closers = Map<Int, Int>()
     for at in 0..found.defs.len() {
         if let Some(ClosedBy(id)) = found.defs[at].close {
@@ -117,7 +128,11 @@ pub fn check(
             body,
             found,
             copy,
+            transfer,
             bounds,
+            slots: body.slots,
+            captures: [],
+            pending: [],
             holds: Map<Int, Hold>(),
             places: storage.places(),
             moves: linear_moves.new(0),
@@ -150,16 +165,66 @@ fn not_yet(w: inout Walk, what: String) {
 
 fn walk_body(w: inout Walk) {
     let block = view.child(w.s, w.body.root, Block) ?? return
-    gate(&w)
-    if w.not_yet.is_some() {
-        return
-    }
     w.scopes.push(0)
     if let OfFunction(id) = w.body.owner {
         parameters(&w, id)
     }
     expr(&w, block, Value)
     close_scope(&w, block)
+    var pending = w.pending.reversed()
+    w.pending = []
+    while w.not_yet.is_none() {
+        let next = pending.pop() ?? break
+        var child = closure_walk(w, next)
+        walk_closure(&child, next)
+        pending.extend(child.pending.reversed())
+        w.diagnostics.extend(child.diagnostics)
+        w.not_yet = child.not_yet
+    }
+}
+
+fn closure_walk(w: Walk, entry: ClosureEntry) -> Walk {
+    Walk(
+        ..w,
+        slots: w.body.closures[row(w, entry.node)].unwrap().slots,
+        captures: entry.captures,
+        pending: [],
+        holds: Map<Int, Hold>(),
+        moves: linear_moves.new(0),
+        places: storage.places(),
+        live: [],
+        scopes: [],
+        loops: [],
+        loans: [],
+        guard: false,
+        closing: None,
+        diverged: false,
+        diagnostics: [],
+    )
+}
+
+fn walk_closure(w: inout Walk, entry: ClosureEntry) {
+    let node = entry.node
+    let parts = view.children(w.s, node)
+    let inner =
+        match view.kind(w.s, node) {
+            SpawnExpr => parts.get(0)
+            SuperviseExpr => parts.last()
+            _ => view.child(w.s, node, Block)
+        }
+            ?? return
+    w.scopes.push(0)
+    if let Some(list) = view.child(w.s, node, ParamList) {
+        for param in view.children_of(w.s, list, Param) {
+            let pattern = view.children(w.s, param).get(0) ?? continue
+            bind(&w, pattern, pattern)
+        }
+    }
+    for index in entry.owned {
+        declare(&w, capture_slot(w, index), Owned)
+    }
+    expr(&w, inner, Value)
+    close_scope(&w, inner)
 }
 
 /// The definition's parameters, each in the slot of its position: a by-value one bound as its
@@ -210,9 +275,21 @@ fn declare(w: inout Walk, slot: Int, hold: Hold) {
     w.moves.set(place, Live)
 }
 
-/// The place of the definition frame's `slot`, once a binding declared it.
+/// The place of the frame's `slot`, once a binding declared it.
 fn place_of(w: Walk, slot: Int) -> Int? {
     w.places.ids[(-1, Root(-1, slot))]
+}
+
+fn capture_slot(w: Walk, index: Int) -> Int {
+    w.slots.len() + index
+}
+
+fn name_place(w: Walk, resolved: Resolution?) -> Int? {
+    match resolved {
+        Some(LocalSlot(slot)) => place_of(w, slot)
+        Some(CaptureIndex(index)) => place_of(w, capture_slot(w, index))
+        _ => None
+    }
 }
 
 /// The argument of a resource's own `close`, the place its walk follows.
@@ -272,23 +349,6 @@ fn is_linear_node(w: inout Walk, node: NodeId) -> Bool {
     }
 }
 
-/// A closure's frame is not walked yet: its bindings and its reads of linear values wait on
-/// the walk of closure frames.
-fn gate(w: inout Walk) {
-    for at in 0..w.body.closures.len() {
-        if w.body.closures[at].is_none() {
-            continue
-        }
-        let node = w.body.first + at
-        for index in node - w.s.tree.size[node] + 1..=node {
-            let ty = w.body.types[index - w.body.first] ?? continue
-            if is_linear(&w, ty) {
-                return not_yet(&w, "a closure's frame holding a linear value")
-            }
-        }
-    }
-}
-
 fn row(w: Walk, node: NodeId) -> Int {
     node.index - w.body.first
 }
@@ -300,23 +360,15 @@ fn each(w: inout Walk, parts: List<NodeId>, usage: Use) {
 }
 
 fn expr(w: inout Walk, node: NodeId, usage: Use) {
-    if let Some(made) = w.body.closures[row(w, node)] {
-        for capture in made.captures {
-            if let CapturesSlot(slot) = capture {
-                if tracks(w, place_of(w, slot) ?? -1) {
-                    not_yet(&w, "a closure capturing a linear value")
-                }
-            }
-        }
-        return
-    }
     let parts = view.children(w.s, node)
     let kind = view.kind(w.s, node)
-    if usage != Value && kind != NameExpr && kind != ParenExpr && is_linear_node(&w, node)
-        && !(usage == Borrow && typed.is_place(w.s, w.body, node)) {
+    if usage != Value && kind != NameExpr && kind != ParenExpr && kind != FieldExpr
+        && kind != IndexExpr
+        && is_linear_node(&w, node) {
         return not_yet(&w, "a linear temporary a scope cleans")
     }
     match kind {
+        ClosureExpr | SpawnExpr | SuperviseExpr => closure(&w, node, kind, parts)
         ParenExpr => each(&w, parts, usage)
         NameExpr => name(&w, node, usage)
         StringExpr | RejectedStringExpr => {
@@ -335,7 +387,7 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
             }
             each(&w, parts, mode)
         }
-        TupleExpr | ListExpr | RangeExpr | ScopeExpr | SpawnExpr => each(&w, parts, Value)
+        TupleExpr | ListExpr | RangeExpr | ScopeExpr => each(&w, parts, Value)
         MapExpr => {
             for entry in parts {
                 each(&w, view.children(w.s, entry), Value)
@@ -344,14 +396,7 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
         BinaryExpr => binary(&w, node, parts)
         CallExpr => call(&w, node, parts)
         FieldExpr => field(&w, node, parts, usage)
-        IndexExpr => {
-            if let Some(base) = parts.get(0) {
-                expr(&w, base, if usage == Place { Place } else { Borrow })
-            }
-            if let Some(index) = parts.get(1) {
-                expr(&w, index, Value)
-            }
-        }
+        IndexExpr => index(&w, node, parts, usage)
         IfExpr => if_expr(&w, parts)
         MatchExpr => match_expr(&w, node, parts)
         Block => block(&w, node)
@@ -362,7 +407,7 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
         }
         BreakStmt => loop_exit(&w, node, true)
         ContinueStmt => loop_exit(&w, node, false)
-        TryExpr | SuperviseExpr => {
+        TryExpr => {
             each(&w, parts, Value)
             leaving(&w, node, 0)
         }
@@ -371,6 +416,70 @@ fn expr(w: inout Walk, node: NodeId, usage: Use) {
     if !w.diverged && exits(w, node) {
         w.diverged = true
     }
+}
+
+/// A task takes linear captures at creation. Its body and every ordinary closure run in a new frame.
+fn closure(w: inout Walk, node: NodeId, kind: NodeKind, parts: List<NodeId>) {
+    let made = w.body.closures[row(w, node)] ?? return
+    let restarted = kind == SuperviseExpr && parts.len() == 2
+    if restarted {
+        expr(&w, parts[0], Value)
+    }
+    var entry = ClosureEntry(node, captures: [], owned: [])
+    for source in made.captures {
+        let (slot, ty) = match source {
+            CapturesSlot(slot) => (slot, w.slots[slot])
+            CapturesCapture(index) => (capture_slot(w, index), w.captures[index])
+        }
+        let index = entry.captures.len()
+        entry.captures.push(ty)
+        let place = place_of(w, slot) ?? continue
+        if !tracks(w, place) {
+            continue
+        }
+        if kind == ClosureExpr {
+            refuse_at(
+                &w,
+                "resource-captured",
+                node,
+                "a closure cannot capture a linear value",
+                "pass it in as an argument instead, so the move is written down",
+            )
+        } else if restarted {
+            refuse_at(
+                &w,
+                "restart-needs-copy-captures",
+                node,
+                "a restarted body runs again, so it cannot take a linear value",
+                "drop the `restart` policy, or pass the value in on each run",
+            )
+        } else if traits.holds(w.found, w.transfer, ty, w.bounds) {
+            take(&w, place, node, false)
+            entry.owned.push(index)
+        } else {
+            refuse_transfer(&w, node, ty)
+        }
+    }
+    w.pending.push(entry)
+}
+
+fn refuse_transfer(w: inout Walk, node: NodeId, ty: TypeId) {
+    let culprit = traits.blame(&w.found, w.transfer, ty, w.bounds)
+    let generics = match w.body.owner {
+        OfFunction(id) => w.found.fns[id].generics.names
+        _ => []
+    }
+    let shown = world.display(w.found, generics, culprit)
+    w
+        .diagnostics
+        .push(
+            report.error(
+                "resource-captured",
+                view.start(w.s, node),
+                view.end(w.s, node),
+                "a spawned task cannot take this linear value: `{shown}` cannot cross between tasks",
+            ),
+        )
 }
 
 /// Whether `node` leaves by control flow itself: compound forms join their own paths, and a
@@ -389,10 +498,7 @@ fn exits(w: Walk, node: NodeId) -> Bool {
 }
 
 fn name(w: inout Walk, node: NodeId, usage: Use) {
-    let slot = match w.body.names[row(w, node)] {
-        Some(LocalSlot(slot)) => place_of(w, slot) ?? return
-        _ => return
-    }
+    let slot = name_place(w, w.body.names[row(w, node)]) ?? return
     if !tracks(w, slot) {
         return
     }
@@ -673,10 +779,8 @@ fn touches_linear(w: inout Walk, target: NodeId) -> Bool {
                 return true
             }
         }
-        if let Some(LocalSlot(slot)) = w.body.names[at] {
-            if tracks(w, place_of(w, slot) ?? -1) {
-                return true
-            }
+        if tracks(w, name_place(w, w.body.names[at]) ?? -1) {
+            return true
         }
     }
     false
@@ -929,15 +1033,54 @@ fn field(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
     if usage == Place {
         return expr(&w, base, Place)
     }
+    if is_linear_node(&w, node) {
+        match field_root(w, node) {
+            None =>
+                return refuse_at(
+                    &w,
+                    "linear-element-copy",
+                    node,
+                    "this field access cannot transfer its linear result out of the containing value",
+                    "bind the containing value, then move a direct field, or decompose it with a pattern",
+                )
+            Some(root) if usage != Borrow && tracks(w, name_place(w, Some(root)) ?? -1) =>
+                return not_yet(&w, "a field of a linear value (fields)")
+            _ => {}
+        }
+    }
     if view.has_token(w.s, node, QuestionDot) {
         return expr(&w, base, optional_read(w, base))
     }
-    if let Some(slot) = root_slot(w, base, false) {
-        if tracks(w, slot) && usage != Borrow && is_linear_node(&w, node) {
-            return not_yet(&w, "a field of a linear value (fields)")
+    expr(&w, base, Borrow)
+}
+
+fn index(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
+    if is_linear_node(&w, node) {
+        if let Some(typed.IndexKind.ListSlice) = w.body.indexes[row(w, node)] {
+            return refuse_at(
+                &w,
+                "linear-slice",
+                node,
+                "a slice shares its list's storage, and these elements may be linear, so they cannot be shared",
+                "take them with `pop` or `remove`, or iterate the list by value",
+            )
+        }
+        if usage != Place {
+            return refuse_at(
+                &w,
+                "linear-element-copy",
+                node,
+                "indexing would copy a linear element",
+                "consume it with `pop`, `remove`, or linear iteration",
+            )
         }
     }
-    expr(&w, base, Borrow)
+    if let Some(base) = parts.get(0) {
+        expr(&w, base, if usage == Place { Place } else { Borrow })
+    }
+    if let Some(position) = parts.get(1) {
+        expr(&w, position, Value)
+    }
 }
 
 /// Optional access lends a named receiver or holds an owned temporary through the access.
@@ -945,25 +1088,22 @@ fn optional_read(w: Walk, base: NodeId) -> Use {
     if typed.is_place(w.s, w.body, base) { Borrow } else { Value }
 }
 
-/// The tracked place an expression names at its root, through fields, and indexes when
-/// `indexed`.
-fn root_slot(w: Walk, place: NodeId, indexed: Bool) -> Int? {
+/// The binding at the root of an ordinary field path, including through parentheses.
+fn field_root(w: Walk, place: NodeId) -> Resolution? {
     var at = place
     loop {
         match view.kind(w.s, at) {
             NameExpr =>
                 return match w.body.names[row(w, at)] {
-                    Some(LocalSlot(slot)) => place_of(w, slot)
+                    Some(LocalSlot(_)) | Some(CaptureIndex(_)) => w.body.names[row(w, at)]
                     _ => None
                 }
-            ParenExpr | FieldExpr => {
-                at = view.children(w.s, at).get(0) ?? return None
-            }
-            IndexExpr if indexed => {
-                at = view.children(w.s, at).get(0) ?? return None
-            }
+            ParenExpr => {}
+            FieldExpr if w.body.fields[row(w, at)].is_some()
+                && !view.has_token(w.s, at, QuestionDot) => {}
             _ => return None
         }
+        at = view.children(w.s, at).get(0) ?? return None
     }
 }
 
@@ -1107,14 +1247,11 @@ fn tracked_path(w: inout Walk, value: NodeId) -> Int? {
     loop {
         match view.kind(w.s, at) {
             NameExpr => {
-                if let Some(LocalSlot(slot)) = w.body.names[row(w, at)] {
-                    var place = place_of(w, slot) ?? return None
-                    for field in fields.reversed() {
-                        place = storage.intern(&w.places, place, Field("{field}"))
-                    }
-                    return Some(place)
+                var place = name_place(w, w.body.names[row(w, at)]) ?? return None
+                for field in fields.reversed() {
+                    place = storage.intern(&w.places, place, Field("{field}"))
                 }
-                return None
+                return Some(place)
             }
             FieldExpr if !view.has_token(w.s, at, QuestionDot) => {
                 let field = w.body.fields[row(w, at)] ?? return None

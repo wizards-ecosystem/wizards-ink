@@ -1094,11 +1094,14 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
     let body = view.child(c.s, node, Block) ?? return
     if let Some(list) = view.child(c.s, node, ParamList) {
         let params = view.children_of(c.s, list, Param)
+        for param in declared.signature.params {
+            let _ = new_slot(&c, param.ty)
+        }
         for at in 0..params.len() {
             if let Some(param) = declared.signature.params.get(at) {
                 let sides = view.children(c.s, params[at])
                 if let Some(pattern) = sides.get(0) {
-                    bind_param(&c, pattern, param.ty)
+                    bind_param(&c, pattern, param.ty, at)
                 }
                 for side in 1..sides.len() {
                     if view.is_expression(view.kind(c.s, sides[side])) {
@@ -1135,7 +1138,8 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
         record(&c, node, false, caps)
         for param in view.children_of(c.s, list, Param) {
             if let Some(pattern) = view.children(c.s, param).get(0) {
-                bind_param(&c, pattern, caps)
+                let slot = new_slot(&c, caps)
+                bind_param(&c, pattern, caps, slot)
             }
         }
     }
@@ -2217,10 +2221,8 @@ fn name_slot(c: inout Checker, name: String, ty: TypeId, slot: Int) {
     c.locals.held[name] = held
 }
 
-/// Binds a parameter's pattern: the parameter's own slot comes first, and a plain name is that
-/// slot; any other pattern takes the slot apart into slots of its own.
-fn bind_param(c: inout Checker, node: NodeId, ty: TypeId) {
-    let slot = new_slot(&c, ty)
+/// A plain name binds its reserved parameter slot. A pattern binds the parts in new slots.
+fn bind_param(c: inout Checker, node: NodeId, ty: TypeId, slot: Int) {
     let words = view.words(c.s, node)
     let plain =
         view.kind(c.s, node) == PathPat && view.child(c.s, node, PatArgList).is_none()
@@ -4258,9 +4260,11 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             None => expected_params.get(at) ?? fresh(&c)
         }
         param_types.push(ty)
-        if let Some(pattern) = sides.get(0) {
-            bind_param(&c, pattern, ty)
-        }
+        let _ = new_slot(&c, ty)
+    }
+    for at in 0..params.len() {
+        let pattern = view.children(c.s, params[at]).get(0) ?? continue
+        bind_param(&c, pattern, param_types[at], at)
     }
     var returned = expected_result ?? fresh(&c)
     for part in view.children(c.s, node) {
