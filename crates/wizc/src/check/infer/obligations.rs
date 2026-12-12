@@ -73,6 +73,22 @@ impl Demand {
             | Self::Unreached(_) => Phase::Bounds,
         }
     }
+
+    /// Whether this demand failing at the same place already says `weaker` fails.
+    fn entails(&self, weaker: &Self) -> bool {
+        match (self, weaker) {
+            (Self::Interface { param, .. }, Self::Copyable { param: copied, .. }) => {
+                param == copied
+            }
+            (Self::Bound { wanted, .. }, Self::Bound { wanted: implied, .. }) => {
+                wanted.implied().contains(implied)
+            }
+            (Self::MapKey | Self::SetElement, Self::Bound { wanted, .. }) => {
+                matches!(wanted, Trait::Eq | Trait::Hash)
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Retirement for Demand {
@@ -371,16 +387,8 @@ impl Obligations {
             context.budget.work(1)?;
             if obligation.demand.phase() == phase {
                 let diagnostics = context.evaluate(obligation)?;
-                let accepted = (|| {
-                    for diagnostic in diagnostics.as_ref() {
-                        context.budget.work(1)?;
-                        if diagnostic.severity == Severity::Error {
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
-                })();
-                if !diagnostics.finish_in(context.budget, accepted)? {
+                let failed = context.fails(&diagnostics);
+                if diagnostics.finish_in(context.budget, failed)? {
                     return Ok(false);
                 }
             }
@@ -398,13 +406,15 @@ impl Obligations {
         for obligation in &self.0[start..] {
             context.budget.work(1)?;
             if obligation.demand.phase() == phase {
-                if matches!(obligation.demand, Demand::Copyable { .. })
-                    && context.interface_fails_beside(&self.0[start..], obligation)?
-                {
-                    continue;
-                }
                 let found = context.evaluate(obligation)?;
-                diagnostics.extend(context.budget, found)?;
+                let subsumed = match context.fails(&found) {
+                    Ok(true) => context.stronger_fails_beside(&self.0[start..], obligation),
+                    other => other,
+                };
+                match subsumed {
+                    Ok(false) => diagnostics.extend(context.budget, found)?,
+                    subsumed => found.finish_in(context.budget, subsumed.map(drop))?,
+                }
             }
         }
         Ok(diagnostics.finish())
@@ -474,37 +484,49 @@ impl Context<'_> {
         output.push(self.budget, value)
     }
 
-    /// Whether an interface bound on the same argument of the same call fails, which already says the argument does not fit.
-    fn interface_fails_beside(
+    fn fails(&self, diagnostics: &Transferred<Vec<Diagnostic>>) -> Result<bool, CompilerError> {
+        for diagnostic in diagnostics.as_ref() {
+            self.budget.work(1)?;
+            if diagnostic.severity == Severity::Error {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a demand entailing `weaker` fails at the same place on the same type, which already says it.
+    fn stronger_fails_beside(
         &self,
         obligations: &[Obligation],
-        copy: &Obligation,
+        weaker: &Obligation,
     ) -> Result<bool, CompilerError> {
-        let Demand::Copyable { param, .. } = copy.demand else {
-            return Ok(false);
-        };
         for other in obligations {
             self.budget.work(1)?;
-            if other.span != copy.span
-                || !matches!(other.demand, Demand::Interface { param: bounded, .. } if bounded == param)
-            {
+            if other.span != weaker.span || !other.demand.entails(&weaker.demand) {
+                continue;
+            }
+            // An interface obligation's type is a tuple; the parameter it bounds already names the argument.
+            if !matches!(other.demand, Demand::Interface { .. }) && !self.same_type(other, weaker)? {
                 continue;
             }
             let found = self.evaluate(other)?;
-            let failed = (|| {
-                for diagnostic in found.as_ref() {
-                    self.budget.work(1)?;
-                    if diagnostic.severity == Severity::Error {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
-            })();
+            let failed = self.fails(&found);
             if found.finish_in(self.budget, failed)? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    fn same_type(&self, left: &Obligation, right: &Obligation) -> Result<bool, CompilerError> {
+        let left = self.unifier.resolve_in(&left.ty, self.budget)?;
+        let right = match self.unifier.resolve_in(&right.ty, self.budget) {
+            Ok(right) => right,
+            Err(error) => return Err(retire::reject_owner(self.budget, left, error)),
+        };
+        let same = left.equal_with(&right, &Controlled(self.budget));
+        let same = finish(self.budget, right, same);
+        finish(self.budget, left, same)
     }
 
     fn evaluate(
