@@ -320,12 +320,7 @@ fn default_body(
     l.b = wirm.body(l.program.table, "default", f.module, at, [], 0)
     l.b.result = rep(&l, f.signature.params[param].ty)
     let result = l.b.temp()
-    schedule(&l, node, Into(result))
-    run(&l)
-    if l.missing.is_some() {
-        return
-    }
-    let _ = value(&l)
+    let _ = expr(&l, node, Into(result)) ?? return
     let _ = l.b.ret(result, at)
     finish(&l, id)
 }
@@ -354,12 +349,7 @@ fn constant_body(l: inout Lowering, id: wirm.BodyId, index: Int) {
     )
     l.b.result = rep(&l, ty)
     let result = l.b.temp()
-    schedule(&l, node, Into(result))
-    run(&l)
-    if l.missing.is_some() {
-        return
-    }
-    let _ = value(&l)
+    let _ = expr(&l, node, Into(result)) ?? return
     let _ = l.b.ret(result, span)
     finish(&l, id)
 }
@@ -614,12 +604,7 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
         l.b.result = rep(&l, ty)
     }
     let result = l.b.temp()
-    schedule(&l, block, Into(result))
-    run(&l)
-    if l.missing.is_some() {
-        return
-    }
-    let _ = value(&l)
+    let _ = expr(&l, block, Into(result)) ?? return
     lower_cleanup.close(&l, root)
     if l.b.reachable() {
         let _ = l.b.ret(result, at)
@@ -648,10 +633,40 @@ fn move_in_captures(l: inout Lowering, at: wirm.Span) {
     }
 }
 
-/// Runs steps until the work stack is empty or a step named a construct no piece lowers yet, each
-/// by the piece that owns its node's kind; a place is always the places piece's.
-pub fn run(l: inout Lowering) {
-    while l.missing.is_none() {
+/// Lowers `node` for `want` and gives its value, or None once it named a construct no piece lowers
+/// yet.
+pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let depth = l.work.len()
+    schedule(&l, node, want)
+    run(&l, depth)
+    if l.missing.is_some() {
+        return None
+    }
+    Some(value(&l))
+}
+
+/// Forms `node` as a place for `want`, `Located` or `Destination`, or None once it named a
+/// construct no piece lowers yet.
+pub fn place(l: inout Lowering, node: NodeId, want: Want) -> lower_domains.Location? {
+    let depth = l.work.len()
+    schedule(&l, node, want)
+    run(&l, depth)
+    if l.missing.is_some() {
+        return None
+    }
+    l.places.pop()
+}
+
+/// Stops the body at a construct no piece lowers yet, as `not_yet`, for a step that gives a result.
+pub fn stop<T>(l: inout Lowering, what: String) -> T? {
+    not_yet(&l, what)
+    None
+}
+
+/// Runs steps until the work stack is back to `depth` or a step named a construct no piece lowers
+/// yet, each by the piece that owns its node's kind; a place is always the places piece's.
+fn run(l: inout Lowering, depth: Int) {
+    while l.missing.is_none() && l.work.len() > depth {
         let next = l.work.pop() ?? break
         if next.want == Located || next.want == Destination {
             lower_places.place(&l, next)
@@ -757,6 +772,39 @@ pub fn deliver(l: inout Lowering, want: Want, reg: Register) {
     match want {
         ForEffect => answer(&l, Unwanted)
         _ => answer(&l, Written(reg))
+    }
+}
+
+/// The value an expression wrote to the register `target` gave it, as `want` asked for it.
+pub fn delivered(want: Want, reg: Register) -> Value? {
+    match want {
+        ForEffect => Some(Unwanted)
+        _ => Some(Written(reg))
+    }
+}
+
+/// The register every arm of a branching expression writes, or None when only their effects are
+/// wanted.
+pub fn arms(l: inout Lowering, want: Want) -> Register? {
+    match want {
+        ForEffect => None
+        _ => Some(target(&l, want))
+    }
+}
+
+/// What an arm of a branching expression is lowered for, given what `arms` took.
+pub fn into(dst: Register?) -> Want {
+    match dst {
+        Some(reg) => Into(reg)
+        None => ForEffect
+    }
+}
+
+/// The value the arms of a branching expression wrote, given what `arms` took.
+pub fn joined(dst: Register?) -> Value? {
+    match dst {
+        Some(reg) => Some(Written(reg))
+        None => Some(Unwanted)
     }
 }
 
