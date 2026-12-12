@@ -165,6 +165,12 @@ pub fn catalogue() -> List<Entry> {
             params: position(),
         ),
         Entry(
+            question: Question.AllowedEffects,
+            name: "allowedEffects",
+            summary: "What a function may do here: the enclosing `uses` clause.",
+            params: position(),
+        ),
+        Entry(
             question: Question.Symbols,
             name: "symbols",
             summary: "Everything nameable at a position, with types.",
@@ -175,6 +181,24 @@ pub fn catalogue() -> List<Entry> {
             name: "members",
             summary: "What can follow a member or path access here: public module items, legal fields or variants, and receiver-callable functions.",
             params: position(),
+        ),
+        Entry(
+            question: Question.Hover,
+            name: "hover",
+            summary: "What the compiler knows about the thing at a position.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Definition,
+            name: "definition",
+            summary: "Where the name at a position was written.",
+            params: position(),
+        ),
+        Entry(
+            question: Question.Rename,
+            name: "rename",
+            summary: "A revision-stamped semantic workspace rename, including file renames.",
+            params: rename,
         ),
         Entry(
             question: Question.Holes,
@@ -199,30 +223,6 @@ pub fn catalogue() -> List<Entry> {
             name: "prefixTypability",
             summary: "Whether the file's text before a position can still extend to a well-typed program: possible with a completion witness, impossible with a sound argument, or unknown with its reason.",
             params: prefix,
-        ),
-        Entry(
-            question: Question.AllowedEffects,
-            name: "allowedEffects",
-            summary: "What a function may do here: the enclosing `uses` clause.",
-            params: position(),
-        ),
-        Entry(
-            question: Question.Definition,
-            name: "definition",
-            summary: "Where the name at a position was written.",
-            params: position(),
-        ),
-        Entry(
-            question: Question.Rename,
-            name: "rename",
-            summary: "A revision-stamped semantic workspace rename, including file renames.",
-            params: rename,
-        ),
-        Entry(
-            question: Question.Hover,
-            name: "hover",
-            summary: "What the compiler knows about the thing at a position.",
-            params: position(),
         ),
         Entry(
             question: Question.Effects,
@@ -289,6 +289,12 @@ pub fn catalogue() -> List<Entry> {
             params: [text("file", "path of a file in the program")],
         ),
         Entry(
+            question: Question.Format,
+            name: "format",
+            summary: "One file in canonical style.",
+            params: [text("file", "path")],
+        ),
+        Entry(
             question: Question.Explain,
             name: "explain",
             summary: "The long-form explanation of a diagnostic code.",
@@ -305,12 +311,6 @@ pub fn catalogue() -> List<Entry> {
             name: "sarif",
             summary: "The diagnostics as SARIF 2.1.0, for code scanning and CI interop.",
             params: [],
-        ),
-        Entry(
-            question: Question.Format,
-            name: "format",
-            summary: "One file in canonical style.",
-            params: [text("file", "path")],
         ),
     ]
 }

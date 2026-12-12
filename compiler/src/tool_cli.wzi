@@ -5,7 +5,6 @@ import std.json
 import def_hash
 import manifest
 import query_catalogue
-import query_catalogue.Question
 import query_inputs
 import query_inputs.Input
 import query_inputs.Target
@@ -127,13 +126,26 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
     Ok(true)
 }
 
+let questions =
+    [
+        "typeAt",
+        "expectedType",
+        "hover",
+        "definition",
+        "members",
+        "symbols",
+        "allowedEffects",
+        "holes",
+        "fits",
+        "contextFor",
+    ]
+
 fn query_help() uses io {
     io.write(
-        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--base PATH] [--previous VERSION --proposed VERSION] [--code CODE] [--new-name NAME] [--brief] [--json]\n\n",
+        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--brief]\n\n",
     )
     for entry in query_catalogue.catalogue() {
-        if entry.question != Question.Open && entry.question != Question.Edit
-            && entry.question != Question.AuthorityTransition {
+        if questions.contains(entry.name) {
             io.write("  {entry.name}  {entry.summary}\n")
         }
     }
@@ -144,13 +156,8 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
     uses env, fs.read, io
 {
     let question = args.get(0) ?? return Err("query needs a question")
-    let entry =
-        query_catalogue.lookup(question) ?? return Err("unknown query `{question}`")
-    if entry.question == Question.Open || entry.question == Question.Edit {
-        return Err("`{question}` is a session operation")
-    }
-    if entry.question == Question.AuthorityTransition {
-        return Err("use `wzi authority-transition` for a file comparison")
+    if !questions.contains(question) {
+        return Err("unknown query `{question}`")
     }
     var options = Map<String, String>()
     var brief = false
@@ -158,22 +165,11 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
     while index < args.len() {
         let option = args[index]
         index += 1
-        if option == "--offline" || option == "--json" {
-            continue
-        }
-        if option == "--brief"
-            && (entry.question == Question.Fits || entry.question == Question.Holes) {
+        if option == "--brief" {
             brief = true
             continue
         }
-        let comparison = ["base", "previous", "proposed"].any(
-            fn(key) {
-                option == "--{key}" && entry.params.any(fn(param) { param.name == key })
-            },
-        )
-        let rename = option == "--new-name" && entry.question == Question.Rename
-        if !comparison && !rename
-            && !["--file", "--root", "--line", "--column", "--code"].contains(option) {
+        if !["--file", "--root", "--line", "--column"].contains(option) {
             return Err("unknown query option `{option}`")
         }
         if options.contains_key(option) {
@@ -182,84 +178,35 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         options[option] = args.get(index) ?? return Err("`{option}` needs a value")
         index += 1
     }
-    if !query_catalogue.needs_program(entry.question) {
-        var params = List<json.Member>()
-        if let Some(code) = options["--code"] {
-            params.push(tool_json.member("code", json.Value.Text(code)))
-        }
-        if params.len() != options.len() {
-            return Err("`{question}` does not take a program or position")
-        }
-        var service = query_service.new(input)
-        let answer = try query_service.call(
-            caps,
-            &service,
-            question,
-            tool_json.object(params),
-        )
-        io.write("{json.write(answer)}\n")
-        io.flush()
-        return Ok(())
-    }
-    if options.contains_key("--code") {
-        return Err("unknown query option `--code`")
+    if brief && question != "fits" && question != "holes" {
+        return Err("`--brief` applies to `fits` and `holes`")
     }
     let file = options["--file"]
     let root = options["--root"]
-    let position = entry.params.any(fn(param) { param.name == "line" })
-    var params = if position {
-        let file = file ?? return Err("`{question}` needs --file, --line, and --column")
-        let line = try coordinate(options["--line"], "--line")
-        let column = try coordinate(options["--column"], "--column")
+    let params = if question == "holes" {
+        if options.contains_key("--line") || options.contains_key("--column")
+            || (file.is_some() && root.is_some()) {
+            return Err(
+                "`{question}` takes one target (`--root` or `--file`) and no position",
+            )
+        }
+        []
+    } else {
+        let needs = "`{question}` needs `--file`, `--line` and `--column`"
+        let line = try coordinate(options["--line"] ?? return Err(needs), "--line")
+        let column = try coordinate(options["--column"] ?? return Err(needs), "--column")
         [
-            tool_json.member("file", json.Value.Text(file)),
+            tool_json.member("file", json.Value.Text(file ?? return Err(needs))),
             tool_json.member("line", tool_json.number(line)),
             tool_json.member("column", tool_json.number(column)),
         ]
-    } else {
-        if options.contains_key("--line") || options.contains_key("--column")
-            || (file.is_some() && root.is_some()) {
-            return Err("`{question}` takes one target (--root or --file) and no position")
-        }
-        if entry.params.any(fn(param) { param.name == "file" }) {
-            [
-                tool_json.member(
-                    "file",
-                    json.Value.Text(file ?? return Err("`{question}` needs --file")),
-                ),
-            ]
-        } else {
-            []
-        }
-    }
-    if entry.question == Question.Rename {
-        let name = options["--new-name"] ?? return Err("`rename` needs --new-name")
-        params.push(tool_json.member("new_name", json.Value.Text(name)))
-    }
-    if entry.question == Question.PrefixTypability {
-        // This one-shot session opens the saved source at revision zero.
-        params.push(tool_json.member("expectedRevision", tool_json.number(0)))
     }
     let target = match (root, file) {
         (Some(root), _) => tool_json.member("root", json.Value.Text(root))
         (_, Some(file)) => tool_json.member("file", json.Value.Text(file))
         _ => tool_json.member("root", json.Value.Text("."))
     }
-    for key in ["base", "previous", "proposed"] {
-        if let Some(value) = options["--{key}"] {
-            params.push(tool_json.member(key, json.Value.Text(value)))
-        }
-    }
     var service = query_service.new(input)
-    if let Some(base) = options["--base"] {
-        let earlier = tool_json.member("file", json.Value.Text(base))
-        let _ = try query_service.call(
-            caps,
-            &service,
-            "open",
-            tool_json.object([earlier]),
-        )
-    }
     let _ = try query_service.call(caps, &service, "open", tool_json.object([target]))
     let answer = try query_service.call(
         caps,
@@ -282,8 +229,7 @@ fn concise(answer: json.Value) -> json.Value {
     }
 }
 
-fn coordinate(text: String?, option: String) -> Result<Int, String> {
-    let text = text ?? return Err("`{option}` is required")
+fn coordinate(text: String, option: String) -> Result<Int, String> {
     let value =
         tool_json.decimal(text) ?? return Err("`{option}` needs a positive integer")
     if value == 0 {
