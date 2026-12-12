@@ -624,7 +624,9 @@ fn locked_member(
             if !(try exists(workspace, "{root}/{cache}")) {
                 let why =
                     "the artifact is not cached: run without `--offline` once, with its registry reachable"
-                return Err(Unloaded.Refused(manifest.refusal("not-cached", cache, None, why)))
+                return Err(
+                    Unloaded.Refused(manifest.refusal("not-cached", cache, None, why)),
+                )
             }
             (cache, "registry:{name}", name)
         }
@@ -637,7 +639,9 @@ fn locked_member(
             let why =
                 "the cached files do not hash to {row.tree}: delete `.wzi/cache` and fetch again"
             return Err(
-                Unloaded.Refused(manifest.refusal("artifact-mismatch", relative, None, why)),
+                Unloaded.Refused(
+                    manifest.refusal("artifact-mismatch", relative, None, why),
+                ),
             )
         }
         if package.registry_keys[name] != row.registry_key {
@@ -656,7 +660,12 @@ fn locked_member(
                 "the file says {file.name} {manifest.shown(file.version)}, but the dependency asked for {row.name} {manifest.shown(row.version)}"
             return Err(
                 Unloaded.Refused(
-                    manifest.refusal("package-identity-mismatch", "{relative}/wzi.toml", None, why),
+                    manifest.refusal(
+                        "package-identity-mismatch",
+                        "{relative}/wzi.toml",
+                        None,
+                        why,
+                    ),
                 ),
             )
         }
@@ -890,7 +899,8 @@ fn registry_policy(policy: manifest.Policy, member: Member) -> Result<(), LoadEr
     if policy.from_source {
         for file in member.files {
             let path = file.path
-            if path != "wzi.toml" && !(path.starts_with("src/") && path.ends_with(".wzi")) {
+            if path != "wzi.toml"
+                && !(path.starts_with("src/") && path.ends_with(".wzi")) {
                 let why =
                     "{name} holds `{path}`, which is not Wizzy source, and `build_from_source` is set"
                 return Err(graph_error("prebuilt-artifact", why))

@@ -285,7 +285,11 @@ fn item_text(item: (String, Pos)) -> String {
     text
 }
 
-fn read_provenance(path: String, entries: List<Entry>, at: Pos) -> Result<String, LoadError> {
+fn read_provenance(
+    path: String,
+    entries: List<Entry>,
+    at: Pos,
+) -> Result<String, LoadError> {
     let fields = try manifest.closed(
         path,
         codes,

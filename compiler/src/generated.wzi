@@ -170,7 +170,18 @@ fn add(out: inout Generated, name: String, def: Foreign, at: (Int, Int), form: F
             }
     out
         .items
-        .push(Item(name, public: def.public, hidden, start, end, form, wrapper: None, transfer: None))
+        .push(
+            Item(
+                name,
+                public: def.public,
+                hidden,
+                start,
+                end,
+                form,
+                wrapper: None,
+                transfer: None,
+            ),
+        )
 }
 
 fn structure(
@@ -577,11 +588,16 @@ fn binding_wrappers(
         let word = resources[index]
         let place = (word.start, word.end)
         structure(&out, word.text, def, place, ("handle", Named("Int")), true)
-        let transfer = def.clauses.any(fn(clause) {
-            clause.key.text == "resource" && clause.words.len() == 5
-                && clause.words[0].text == word.text
-                && clause.words[3].text == "transfer" && clause.words[4].text == "yes"
-        })
+        let transfer = def
+            .clauses
+            .any(
+                fn(clause) {
+                    clause.key.text == "resource" && clause.words.len() == 5
+                        && clause.words[0].text == word.text
+                        && clause.words[3].text == "transfer"
+                        && clause.words[4].text == "yes"
+                },
+            )
         out.items[out.items.len() - 1].transfer = Some(transfer)
         close(&out, def, place, "owner", word.text)
         if no_twin {
@@ -598,7 +614,8 @@ fn binding_wrappers(
             var arguments = List<NativeArgument>()
             for param in foreign.params(s, member.node) {
                 let ty = foreign.param_type(s, param)
-                let argument = if ty.map(fn(node) { view.kind(s, node) == FnType }) ?? false {
+                let argument = if ty.map(fn(node) { view.kind(s, node) == FnType })
+                    ?? false {
                     CallbackHolder("{kind}{foreign.camel(member.name.text)}Callback")
                 } else if resource_path(s, ty, owned).is_some() {
                     BorrowedHandle
@@ -625,7 +642,8 @@ fn native_result(
         Some("value") => Some(RawValue(written.map(fn(ty) { foreign.words_of(s, ty) })))
         Some("status") => Some(Status(failure))
         Some("size-or-error") => Some(SizeOrError(failure))
-        Some("handle") => resource_path(s, written, resources).map(fn(path) { OwnedHandle(path) })
+        Some("handle") =>
+            resource_path(s, written, resources).map(fn(path) { OwnedHandle(path) })
         Some("nullable-handle") => {
             let outer = written ?? return None
             let inner = foreign.type_children(s, outer).get(0)

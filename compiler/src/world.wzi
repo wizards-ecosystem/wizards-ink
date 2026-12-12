@@ -61,7 +61,8 @@ pub struct Def {
     close: Closer?
 }
 
-pub let task_bound_reason = "a component's instance or resource stays on the task that created it"
+pub let task_bound_reason =
+    "a component's instance or resource stays on the task that created it"
 
 pub fn stays_on_task(found: World, ty: TypeId) -> Bool {
     match found.types.kind(ty) {

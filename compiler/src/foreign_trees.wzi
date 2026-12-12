@@ -228,11 +228,13 @@ fn native_call(
     var regions = List<(String, String)>()
     for index in 0..arguments.len() {
         let param = params[index + 1]
-        operands.push(match arguments[index] {
-            PlainArgument => Local(param.label)
-            BorrowedHandle => Field(param.label, "handle")
-            CallbackHolder(holder) => ImportHolder(holder, param.label)
-        })
+        operands.push(
+            match arguments[index] {
+                PlainArgument => Local(param.label)
+                BorrowedHandle => Field(param.label, "handle")
+                CallbackHolder(holder) => ImportHolder(holder, param.label)
+            },
+        )
         if param.passing == Passing.Inout {
             regions.push((param.label, b.bind("region")))
         }
@@ -320,7 +322,11 @@ fn native_result(b: inout Builder, raw: String, returned: NativeResult) {
     b.token(If, "if")
     let condition = b.mark()
     b.name(raw, None)
-    if let SizeOrError(_) = returned { b.token(Lt, "<") } else { b.token(EqEq, "==") }
+    if let SizeOrError(_) = returned {
+        b.token(Lt, "<")
+    } else {
+        b.token(EqEq, "==")
+    }
     b.literal(IntLiteral, "0")
     let _ = b.node(condition, BinaryExpr)
     let yes = b.block()

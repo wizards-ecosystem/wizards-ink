@@ -266,7 +266,8 @@ fn register(d: inout Declarer) {
                     }
                     let (generics, word) = head(found, index, world.no_generics(), false)
                     let wrapped = outline.generated_at(found.outline, index)
-                    let transfers = wrapped.map(fn(item) { item.transfer == Some(true) }) ?? false
+                    let transfers =
+                        wrapped.map(fn(item) { item.transfer == Some(true) }) ?? false
                     let def = Def(
                         name,
                         module,
@@ -275,7 +276,8 @@ fn register(d: inout Declarer) {
                         sealed: items.hidden[index],
                         outside: if transfers { world.transfer } else { 0 },
                         affine: false,
-                        task_bound: kind == ResourceDef && wrapped.is_some() && !transfers,
+                        task_bound: kind == ResourceDef && wrapped.is_some()
+                            && !transfers,
                         generics,
                         fields: [],
                         variants: [],
@@ -2105,7 +2107,8 @@ fn validate(d: inout Declarer, solved: traits.Solved, check: Check) {
                 return
             }
             let shown = d.world.display(names, ty)
-            let reason = if wanted == world.Trait.Transfer && world.stays_on_task(d.world, ty) {
+            let reason = if wanted == world.Trait.Transfer
+                && world.stays_on_task(d.world, ty) {
                 ": {world.task_bound_reason}"
             } else {
                 ""

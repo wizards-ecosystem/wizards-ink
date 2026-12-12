@@ -226,7 +226,8 @@ pub fn read(
             ?? return Err(refusal("missing-package-field", path, Some(start), why))
     let (name, version, level, pinned) = try identity(path, package, toolchain)
     let dependencies = match tables["dependencies"] {
-        Some(section) => try read_dependencies(path, name, root, section, toolchain.levels)
+        Some(section) =>
+            try read_dependencies(path, name, root, section, toolchain.levels)
         None => []
     }
     let registry_keys = match tables["registries"] {
@@ -235,7 +236,12 @@ pub fn read(
     }
     let policy = match tables["policy"] {
         Some(section) => try read_policy(path, section)
-        None => Policy(max_evidence: evidence_classes.len() - 1, signed: false, from_source: false)
+        None =>
+            Policy(
+                max_evidence: evidence_classes.len() - 1,
+                signed: false,
+                from_source: false,
+            )
     }
     if let Some(section) = tables["audit"] {
         try read_audit(path, section)
@@ -582,7 +588,8 @@ fn read_dependencies(
         let requirement = try read_requirement(path, root, entry, fields)
         if let Some(earlier) = by_key[key] {
             let (code, why) = match (found[earlier].requirement, requirement) {
-                (Registry(first, _, _), Registry(second, _, _)) if first.major != second.major =>
+                (Registry(first, _, _), Registry(second, _, _)) if first.major
+                    != second.major =>
                     (
                         "two-majors-in-one-importer",
                         "`{key}` is required at majors {first.major} and {second.major}: a package names a dependency once, and each major is a different package",
@@ -668,7 +675,10 @@ fn read_requirement(
     Ok(Registry(version, registry, targets))
 }
 
-fn read_registries(path: String, section: Section) -> Result<Map<String, String>, LoadError> {
+fn read_registries(
+    path: String,
+    section: Section,
+) -> Result<Map<String, String>, LoadError> {
     var keys = Map<String, String>()
     let table = try closed(
         path,

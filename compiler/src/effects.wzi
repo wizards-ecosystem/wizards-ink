@@ -1040,7 +1040,9 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
         var effects = List<Int>()
         for entry in def.members {
             if entry.kind == token.TokenKind.Import {
-                effects.extend(foreign_row(p.found, unit.syntax, declared.module, entry.effects))
+                effects.extend(
+                    foreign_row(p.found, unit.syntax, declared.module, entry.effects),
+                )
             }
         }
         (
@@ -1055,7 +1057,8 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
         } else {
             3
         }
-        let (via, effects) = if let generated.Wrapper.NativeClose(_, _, owned_type) = wrapper {
+        let (via, effects) = if let generated.Wrapper.NativeClose(_, _, owned_type) =
+            wrapper {
             ("{owned_type}.close", [])
         } else {
             let entry = def.members.get(member) ?? return nothing()
@@ -1737,7 +1740,11 @@ fn dirty_callbacks(
                 _ => None
             }
             let (source, _) = passed ?? continue
-            if let Callable(_, _, _) = r.p.found.types.kind(callee.signature.params[param].ty) {
+            if let Callable(_, _, _) = r
+                .p
+                .found
+                .types
+                .kind(callee.signature.params[param].ty) {
                 for node in value_branches(s, source) {
                     let value = valued(r, w, Some(node)) ?? continue
                     if value.behavior & effect_rows.suspends == 0
@@ -1745,7 +1752,11 @@ fn dirty_callbacks(
                         continue
                     }
                     let at = node.index - body.first
-                    if let Some(place) = place_of(r.site, r.site.frames[at], body.names[at]) {
+                    if let Some(place) = place_of(
+                        r.site,
+                        r.site.frames[at],
+                        body.names[at],
+                    ) {
                         if !w.slots.contains_key(place) {
                             continue
                         }
