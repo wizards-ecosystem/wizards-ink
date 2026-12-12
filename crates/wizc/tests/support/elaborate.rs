@@ -1310,24 +1310,6 @@ impl<'checked> Elaborator<'checked> {
                                 &theta,
                             ))
                         }
-                        Some(CallTarget::Value) => {
-                            let field = body.tables.field_resolutions.get(&id).copied();
-                            match (
-                                field,
-                                &Self::payload(self.world.option, Self::ty(body, *base).as_ref()),
-                            ) {
-                                (Some(field), Some(Ty::Struct(owner, args))) => self
-                                    .world
-                                    .struct_info(*owner)
-                                    .fields
-                                    .get(field as usize)
-                                    .and_then(|(_, ty)| match &substitute(ty, args) {
-                                        Ty::Fn(_, result, _) => Some((**result).clone()),
-                                        _ => None,
-                                    }),
-                                _ => None,
-                            }
-                        }
                         _ => None,
                     };
                     let Some(member) = member else {
