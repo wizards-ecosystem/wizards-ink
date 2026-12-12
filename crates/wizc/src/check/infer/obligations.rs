@@ -80,9 +80,12 @@ impl Demand {
             (Self::Interface { param, .. }, Self::Copyable { param: copied, .. }) => {
                 param == copied
             }
-            (Self::Bound { wanted, .. }, Self::Bound { wanted: implied, .. }) => {
-                wanted.implied().contains(implied)
-            }
+            (
+                Self::Bound { wanted, .. },
+                Self::Bound {
+                    wanted: implied, ..
+                },
+            ) => wanted.implied().contains(implied),
             (Self::MapKey | Self::SetElement, Self::Bound { wanted, .. }) => {
                 matches!(wanted, Trait::Eq | Trait::Hash)
             }
@@ -506,7 +509,9 @@ impl Context<'_> {
                 continue;
             }
             // An interface obligation's type is a tuple; the parameter it bounds already names the argument.
-            if !matches!(other.demand, Demand::Interface { .. }) && !self.same_type(other, weaker)? {
+            if !matches!(other.demand, Demand::Interface { .. })
+                && !self.same_type(other, weaker)?
+            {
                 continue;
             }
             let found = self.evaluate(other)?;

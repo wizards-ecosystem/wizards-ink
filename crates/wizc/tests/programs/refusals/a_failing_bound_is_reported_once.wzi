@@ -1,0 +1,13 @@
+// check-fail
+fn count<T: Hash>(value: T) -> Int {
+    1
+}
+
+fn first<T: Ord>(values: List<T>) -> Int {
+    values.len()
+}
+
+fn main() {
+    let _ = count(fn() { 1 }) //~ ERROR missing-bound
+    let _ = first([fn() { 1 }]) //~ ERROR missing-bound
+}
