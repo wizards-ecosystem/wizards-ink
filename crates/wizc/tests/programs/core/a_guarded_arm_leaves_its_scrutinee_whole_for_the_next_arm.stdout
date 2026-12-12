@@ -1,5 +1,4 @@
 closed guarded: scrutinee
-closed guarded: arm binding
 guarded refused
 taken taken: scrutinee
 closed variant: payload

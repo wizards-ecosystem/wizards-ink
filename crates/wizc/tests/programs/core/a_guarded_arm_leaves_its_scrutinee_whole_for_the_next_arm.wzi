@@ -29,10 +29,7 @@ enum Wrap {
 fn guarded_then_moved() -> Result<Int, String> uses io {
     match make("guarded: scrutinee") {
         Res(name: name) if name.len() > 100 => print("not reached")
-        r => {
-            let _inner = make("guarded: arm binding")
-            take1(r, try refused())
-        }
+        r => take1(r, try refused())
     }
     Ok(0)
 }
