@@ -65,14 +65,17 @@ impl IntMap {
         self.dense[dense_key] = Some(at);
     }
 
-    pub(crate) fn sync_len(&mut self, len: usize) {
+    /// # Safety
+    ///
+    /// Every entry between the current length and `len` has been initialized in place.
+    pub(crate) unsafe fn sync_len(&mut self, len: usize) {
         let start = self.entries.len();
         assert!(
             (start..=self.entries.capacity()).contains(&len),
             "native map length stays within its initialized append window"
         );
         if len > start {
-            // SAFETY: The JIT initializes each entry before publishing its length.
+            // SAFETY: `len` is within the capacity, and the caller initialized the entries below it.
             unsafe { self.entries.set_len(len) };
         }
         for index in start..len {

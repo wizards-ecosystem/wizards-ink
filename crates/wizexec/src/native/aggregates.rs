@@ -68,13 +68,18 @@ impl NativeIntMap {
         self.storage
     }
 
-    fn sync(&mut self, len: usize) {
+    /// # Safety
+    ///
+    /// Compiled code wrote every entry below `len` through this map's view before publishing `len`.
+    unsafe fn sync(&mut self, len: usize) {
         assert!(self.storage.is_unique(), "dirty native maps are unique");
-        self.storage
+        let entries = self
+            .storage
             .make_mut()
             .integers_mut()
-            .expect("a packed integer map")
-            .sync_len(len);
+            .expect("a packed integer map");
+        // SAFETY: the caller's contract.
+        unsafe { entries.sync_len(len) };
     }
 }
 
@@ -109,7 +114,9 @@ impl NativeObject {
                     view.data.addr() == map.entries().as_ptr().addr(),
                     "a dirty native map view names this map's entries"
                 );
-                map.sync(usize::try_from(view.len).expect("native map length fits the host"));
+                let len = usize::try_from(view.len).expect("native map length fits the host");
+                // SAFETY: compiled map appends write each entry before publishing the new length.
+                unsafe { map.sync(len) };
             }
             Self::IntList(_)
             | Self::IntMap(_)
