@@ -736,7 +736,7 @@ fn abandon(w: inout Walk, place: Int) {
         if retiring || w.moves.partly_moved(part) {
             let parts =
                 structural_parts(&w, ty, retiring)
-                    ?? return not_yet(&w, "cleanup of a partially moved opaque value")
+                    ?? panic("only a struct's or a tuple's fields are moved apart")
             for index in 0..parts.len() {
                 let member = member_place(&w, part, index)
                 pending.push((member, parts[index]))
@@ -881,7 +881,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
         ExprStmt => {
             for part in parts {
                 if is_linear_node(&w, part) {
-                    return not_yet(&w, "a linear temporary a statement discards")
+                    panic("a statement discards a linear value `unused-result` refuses")
                 }
                 expr(&w, part, Value)
             }
@@ -927,7 +927,7 @@ fn walk_statement(w: inout Walk, node: NodeId) {
             if is_linear_node(&w, iterable) {
                 let slot =
                     w.body.iterations[row(w, node)]
-                        ?? return not_yet(&w, "a linear iterator without its slot")
+                        ?? panic("the check gives every `for` its iteration slot")
                 declare(&w, slot, Owned)
             }
             run_loop(&w, body, None, parts.get(0), entered)
