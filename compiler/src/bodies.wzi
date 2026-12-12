@@ -221,7 +221,6 @@ struct Requirement {
     node: NodeId
     ty: TypeId
     why: String
-    written: Bool
 }
 
 /// The names an or-pattern's first alternative bound, and those the alternative being bound has
@@ -661,23 +660,8 @@ fn check_requirements(c: inout Checker, memo: inout Map<Int, TypeId>) {
         if traits.holds(c.world, table, ty, c.bounds) {
             continue
         }
-        if needed.written {
-            let shown = c.world.display(c.generics, ty)
-            let detail = if world.stays_on_task(c.world, ty) {
-                "it does not: {world.task_bound_reason}"
-            } else {
-                "it does not"
-            }
-            error_at(
-                &c,
-                "missing-bound",
-                needed.node,
-                "`{shown}` must cross between tasks here: {needed.why}, but {detail}",
-            )
-        } else {
-            let culprit = traits.blame(&c.world, table, ty, c.bounds)
-            report_requirement(&c, needed.node, needed.wanted, ty, culprit, needed.why)
-        }
+        let culprit = traits.blame(&c.world, table, ty, c.bounds)
+        report_requirement(&c, needed.node, needed.wanted, ty, culprit, needed.why)
     }
 }
 
@@ -1976,7 +1960,6 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                         node,
                         ty,
                         why: "a spawned task hands its result to whoever joins it",
-                        written: false,
                     ),
                 )
             record(&c, node, false, ty)
@@ -2017,7 +2000,6 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                         node,
                         ty,
                         why: "a supervised body hands its value to the code that drew the domain",
-                        written: false,
                     ),
                 )
             let fault = c.world.types.nominal(c.owned.fault, [])
@@ -2346,7 +2328,7 @@ fn binary_result(
                 (world.Trait.Ord, "`{written}` needs a total order")
             }
         }
-        c.requirements.push(Requirement(wanted, node, ty: left, why, written: false))
+        c.requirements.push(Requirement(wanted, node, ty: left, why))
         return scalar(&c, "Bool")
     }
     numeric_operator(&c, node, left)
@@ -6675,60 +6657,65 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
                 }
             }
             let words = view.words(c.s, node)
-            // A name a failed import binds was reported there, so the type it names is failed.
-            if words.len() > 0
-                && c.world.modules[c.module].failed.contains(words[0].text) {
+            if words.len() == 2 {
+                return qualified_type(&c, node, words[0].text, words[1].text, args)
+            }
+            if words.len() != 1 {
+                error_at(&c, "unknown-type", node, "types are `Name` or `module.Name`")
                 return c.world.types.failed()
             }
-            if words.len() == 2 {
-                let module =
-                    c.world.modules[c.module].imports[words[0].text]
-                        ?? return lower_failed(&c, node)
-                let def =
-                    c.world.modules[module].types[words[1].text]
-                        ?? return lower_failed(&c, node)
-                return c.world.types.nominal(def, args)
-            }
-            let written = words.get(0) ?? return lower_failed(&c, node)
-            if let Some(index) = c.generics.index_of(written.text) {
+            let name = words[0].text
+            if let Some(index) = c.generics.index_of(name) {
+                if args.len() > 0 {
+                    error_at(
+                        &c,
+                        "type-arity",
+                        node,
+                        "type parameter `{name}` takes no arguments",
+                    )
+                }
                 return c.world.types.intern(Generic(index))
             }
-            if let Some(shown) = world.scalar(c.world.built_in_types, written.text) {
+            if let Some(shown) = world.scalar(c.world.built_in_types, name) {
+                let _ = type_arity(&c, node, args.len(), 0, name)
                 return scalar(&c, shown)
             }
-            if let Some(bounds) = world.container(c.world.built_in_types, written.text) {
-                let table = traits.table(c.known.traits, world.Trait.Transfer, c.module)
-                for at in 0..args.len() {
-                    if bounds.get(at) == Some(Some(world.Trait.Hash))
-                        && !require_hashable(&c, node, args[at], written.text == "Set") {
-                        args[at] = c.world.types.failed()
-                    }
-                    if bounds.get(at) == Some(Some(world.Trait.Transfer))
-                        && !traits.holds(c.world, table, args[at], c.bounds) {
-                        c
-                            .requirements
-                            .push(
-                                Requirement(
-                                    wanted: world.Trait.Transfer,
-                                    node,
-                                    ty: args[at],
-                                    why: "`{written.text}` needs it",
-                                    written: true,
-                                ),
-                            )
-                        args[at] = c.world.types.failed()
-                    }
+            if let Some(def) = world.owned_type(c.world, name) {
+                let expected = c.world.defs[def].generics.names.len()
+                if !type_arity(&c, node, args.len(), expected, name) {
+                    return c.world.types.failed()
                 }
-                return c.world.types.container(written.text, args)
+                return c.world.types.nominal(def, args)
             }
-            if written.text == "Never" {
-                return never(&c)
+            if let Some(bounds) = world.container(c.world.built_in_types, name) {
+                if !type_arity(&c, node, args.len(), bounds.len(), name) {
+                    return c.world.types.failed()
+                }
+                let bits = bounds.map(fn(bound) { bound.map(world.bit) ?? 0 })
+                hold_to_bounds(&c, node, name, &args, bits, true)
+                return c.world.types.container(name, args)
             }
-            match type_named(c, written.text) {
-                Some(def) => c.world.types.nominal(def, args)
-                None => match prelude_type(c, written.text) {
-                    Some(def) => c.world.types.nominal(def, args)
-                    None => lower_failed(&c, node)
+            let here = c.world.modules[c.module]
+            if let Some(def) = here.types[name] {
+                return applied(&c, node, def, args)
+            }
+            if here.failed.contains(name) {
+                return c.world.types.failed()
+            }
+            if here.interfaces.contains_key(name) || prelude_interface(c, name) {
+                error_at(
+                    &c,
+                    "interface-as-type",
+                    node,
+                    "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`",
+                )
+                return c.world.types.failed()
+            }
+            match prelude_type(c, name) {
+                Some(def) => applied(&c, node, def, args)
+                None => {
+                    error_at(&c, "unknown-type", node, "cannot find type `{name}`")
+                    c.world.types.failed()
                 }
             }
         }
@@ -6786,6 +6773,160 @@ fn prelude_type(c: Checker, written: String) -> Int? {
         Some(def) if c.world.defs[def].public => Some(def)
         _ => None
     }
+}
+
+fn prelude_interface(c: Checker, written: String) -> Bool {
+    if c.world.prelude < 0 {
+        return false
+    }
+    match c.world.modules[c.world.prelude].interfaces[written] {
+        Some(id) => c.world.interfaces[id].public
+        None => false
+    }
+}
+
+/// `module.Name` written in a body: a public type the imported module declares.
+fn qualified_type(
+    c: inout Checker,
+    node: NodeId,
+    alias: String,
+    name: String,
+    args: List<TypeId>,
+) -> TypeId {
+    let here = c.world.modules[c.module]
+    let target = match here.imports[alias] {
+        Some(target) => target
+        None => {
+            if !here.failed.contains(alias) {
+                error_at(
+                    &c,
+                    "unknown-module",
+                    node,
+                    "`{alias}` is not an imported module",
+                )
+            }
+            return c.world.types.failed()
+        }
+    }
+    let def = match c.world.modules[target].types[name] {
+        Some(def) if c.world.defs[def].module == target => def
+        _ => {
+            let names_interface = match c.world.modules[target].interfaces[name] {
+                Some(id) => c.world.interfaces[id].module == target
+                None => false
+            }
+            if names_interface {
+                error_at(
+                    &c,
+                    "interface-as-type",
+                    node,
+                    "`{alias}.{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
+                )
+            } else {
+                error_at(&c, "unknown-type", node, "no type `{name}` in module `{alias}`")
+            }
+            return c.world.types.failed()
+        }
+    }
+    if !c.world.defs[def].public {
+        error_at(
+            &c,
+            "private-item",
+            node,
+            "`{alias}.{name}` is private: mark it `pub` to use it here",
+        )
+    }
+    applied(&c, node, def, args)
+}
+
+/// A declared type applied to its arguments, each held to the bounds its parameter declares.
+fn applied(c: inout Checker, node: NodeId, def: Int, args: List<TypeId>) -> TypeId {
+    let declared = c.world.defs[def]
+    var held = args
+    hold_to_bounds(&c, node, declared.name, &held, declared.generics.bounds, false)
+    if !type_arity(&c, node, held.len(), declared.generics.names.len(), declared.name) {
+        return c.world.types.failed()
+    }
+    c.world.types.nominal(def, held)
+}
+
+/// Each argument of `owner` written at `node` held to its parameter's bounds, every failing one
+/// reported; an argument that fails any becomes the error type. A container's `Hash` bound is a
+/// map key's or a set element's.
+fn hold_to_bounds(
+    c: inout Checker,
+    node: NodeId,
+    owner: String,
+    args: inout List<TypeId>,
+    bounds: List<Int>,
+    container: Bool,
+) {
+    for at in 0..args.len() {
+        let wanted = bounds.get(at) ?? 0
+        let implies_copy = wanted & (world.show | world.eq | world.ord | world.hash) != 0
+        var held = true
+        for needed in world.traits_of(wanted) {
+            if needed == world.Trait.Copy && implies_copy {
+                continue
+            }
+            let holds = if container && needed == world.Trait.Hash {
+                require_hashable(&c, node, args[at], owner == "Set")
+            } else {
+                require_bound(&c, node, args[at], needed, owner)
+            }
+            held = held && holds
+        }
+        if !held {
+            args[at] = c.world.types.failed()
+        }
+    }
+}
+
+/// `missing-bound` at `node` unless `ty` has `wanted`, which `owner` needs; whether it has.
+fn require_bound(
+    c: inout Checker,
+    node: NodeId,
+    ty: TypeId,
+    wanted: world.Trait,
+    owner: String,
+) -> Bool {
+    let table = traits.table(c.known.traits, wanted, c.module)
+    if traits.holds(c.world, table, ty, c.bounds) {
+        return true
+    }
+    let shown = c.world.display(c.generics, ty)
+    let reason = if wanted == world.Trait.Transfer && world.stays_on_task(c.world, ty) {
+        ": {world.task_bound_reason}"
+    } else {
+        ""
+    }
+    error_at(
+        &c,
+        "missing-bound",
+        node,
+        "`{shown}` must {world.trait_requirement(wanted)} here: `{owner}` needs it, but it does not{reason}",
+    )
+    false
+}
+
+fn type_arity(
+    c: inout Checker,
+    node: NodeId,
+    actual: Int,
+    expected: Int,
+    name: String,
+) -> Bool {
+    if actual == expected {
+        return true
+    }
+    let plural = if expected == 1 { "" } else { "s" }
+    error_at(
+        &c,
+        "type-arity",
+        node,
+        "`{name}` takes {expected} type argument{plural}, found {actual}",
+    )
+    false
 }
 
 fn lower_failed(c: inout Checker, node: NodeId) -> TypeId {

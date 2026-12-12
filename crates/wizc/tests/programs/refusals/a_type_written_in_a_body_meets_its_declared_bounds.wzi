@@ -1,0 +1,9 @@
+// check-fail
+struct Bundle<T: Hash> {
+    items: List<T>
+}
+
+fn main() uses io {
+    let floats: Bundle<Float> = Bundle(items: []) //~ ERROR missing-bound
+    print("{floats.items.len()}")
+}
