@@ -480,16 +480,19 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     let mut standard_pending = host.clone();
     standard_pending.files.insert(
         "/project/src/main.wzi".into(),
-        b"import std.io\nfn main() { let _: Int = \"wrong\" }\n".to_vec(),
+        b"import std.json\nfn main() { let _: Int = \"wrong\" }\n".to_vec(),
     );
-    let io = standard_pending.files.get_mut("/std/io.wzi").unwrap();
-    io.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
+    let json = standard_pending
+        .files
+        .get_mut("/std/json.wzi")
+        .expect("the Wizzy source of std.json");
+    json.extend_from_slice(b"\nfn uncalled_probe() { let _ = 1.never_existing_method() }\n");
     let (code, stdout, stderr) = run(&standard_pending, &args);
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[type-mismatch]"), "{stdout}");
     assert!(stdout.contains("project/src/main.wzi:2:"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    assert!(stderr.contains("not-yet std.io:"), "{stderr}");
+    assert!(stderr.contains("not-yet std.json:"), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
     let mut missing = args;
