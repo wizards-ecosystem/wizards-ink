@@ -673,23 +673,38 @@ pub(super) fn verify(program: &Program) -> Result<(), InvalidBytecode> {
         .iter()
         .map(|body| inout_parameters(&body.params))
         .collect();
-    let mut summaries = vec![Summary::default(); program.bodies.len()];
-    loop {
-        let mut changed = false;
-        for (index, body) in program.bodies.iter().enumerate() {
-            let context = Context {
-                program,
-                body,
-                summaries: &summaries,
-            };
-            let summary = verify_body(&context, &returned[index], CodeLocation::in_body(index))?;
-            changed |= summaries[index] != summary;
-            summaries[index] = summary;
-        }
-        if !changed {
-            return Ok(());
+    let mut callers = vec![Vec::new(); program.bodies.len()];
+    for (index, body) in program.bodies.iter().enumerate() {
+        for op in &body.code {
+            if let Op::Call(_, callee, ..) = *op
+                && let Some(target) = program.callee_body(callee)
+            {
+                callers[target.0 as usize].push(index);
+            }
         }
     }
+    let mut summaries = vec![Summary::default(); program.bodies.len()];
+    let mut pending: VecDeque<usize> = (0..program.bodies.len()).collect();
+    let mut queued = vec![true; program.bodies.len()];
+    while let Some(index) = pending.pop_front() {
+        queued[index] = false;
+        let context = Context {
+            program,
+            body: &program.bodies[index],
+            summaries: &summaries,
+        };
+        let summary = verify_body(&context, &returned[index], CodeLocation::in_body(index))?;
+        if summaries[index] != summary {
+            summaries[index] = summary;
+            for &caller in &callers[index] {
+                if !queued[caller] {
+                    queued[caller] = true;
+                    pending.push_back(caller);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn verify_body(
