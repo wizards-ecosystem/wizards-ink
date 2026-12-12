@@ -344,7 +344,6 @@ fn binding_path<'module>(
     }
 }
 
-/// A native binding a program reaches, with the class its `trust` clause names.
 /// What a launch was refused: effects no flag covers, ambient uses that only a scoped flag covers,
 /// native bindings no flag names, `native:` grants that name no binding the program reaches, and code whose effects are not known.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
