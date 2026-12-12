@@ -195,6 +195,8 @@ struct Checker {
     loop_depth: Int
     /// Where the innermost scope's names begin in `locals.names`.
     scope_start: Int
+    /// Whether the module's one `type-size-limit` is reported.
+    type_size_reported: Bool
     requirements: List<Requirement>
     /// Each interpolated hole, its expression and that expression's type, to show at the end.
     interpolations: List<(NodeId, NodeId, TypeId)>
@@ -422,6 +424,7 @@ fn checker(
         scope_depth: 0,
         loop_depth: 0,
         scope_start: 0,
+        type_size_reported: false,
         requirements: [],
         interpolations: [],
         deferred: [],
@@ -483,6 +486,7 @@ fn enter(c: inout Checker, unit: Unit, module: Int) {
     c.diagnostics = []
     c.not_yet = None
     c.failures = 0
+    c.type_size_reported = false
     c.variants = Map<String, List<(Int, Int)>>()
     var holders = List<Int>()
     for (_, def) in c.world.modules[module].types {
@@ -857,6 +861,14 @@ fn finish(c: inout Checker) {
     var memo = Map<Int, TypeId>()
     check_requirements(&c, &memo)
     check_interpolations(&c, &memo)
+    for entry in c.typed {
+        let node = entry.node ?? continue
+        if view.kind(c.s, node) == MapExpr && view.children(c.s, node).len() > 0 {
+            if let Some(key) = container_part(&c, Some(entry.ty), "Map", 0) {
+                require_hashable(&c, node, key, false)
+            }
+        }
+    }
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
     let float = scalar(&c, "Float")
     for (node, pending) in c.discarded {
@@ -1294,12 +1306,28 @@ fn require_call_traits(
         }
         _ => return
     }
+    let hashed = match target {
+        CallsBuiltin(id) => match c.world.builtins[id].operation {
+            world.CheckedOperation.MapNew => Some(false)
+            world.CheckedOperation.SetNew => Some(true)
+            _ => None
+        }
+        _ => None
+    }
+    if let Some(set) = hashed {
+        require_hashable(&c, site, type_args[0], set)
+    }
     for at in 0..type_args.len() {
         let ty = type_args[at]
         let bounds = generics.bounds.get(at) ?? 0
         let other = bounds & (world.show | world.eq | world.ord | world.hash)
         for wanted in world.traits_of(bounds) {
             if wanted == world.Trait.Copy && other != 0 {
+                continue
+            }
+            // A map key or set element that cannot be hashed is refused as that already.
+            if at == 0 && hashed.is_some()
+                && (wanted == world.Trait.Eq || wanted == world.Trait.Hash) {
                 continue
             }
             let table = traits.table(c.known.traits, wanted, c.module)
@@ -1328,6 +1356,34 @@ fn require_call_traits(
             }
         }
     }
+}
+
+/// `map-key-type` or `set-element-type` at `site` unless `ty` can be hashed.
+fn require_hashable(c: inout Checker, site: NodeId, ty: TypeId, set: Bool) {
+    let resolved = infer.resolved(c.infer, &c.world.types, ty)
+    match c.world.types.kind(resolved) {
+        Failed | Never | Unsolved(_) => return
+        _ => {}
+    }
+    let table = traits.table(c.known.traits, world.Trait.Hash, c.module)
+    if traits.holds(c.world, table, resolved, c.bounds) {
+        return
+    }
+    let culprit = traits.blame(&c.world, table, resolved, c.bounds)
+    let shown = c.world.display(c.generics, resolved)
+    let blamed = c.world.display(c.generics, culprit)
+    let (code, position, chosen) = if set {
+        ("set-element-type", "cannot be a set element;", "element")
+    } else {
+        ("map-key-type", "cannot be a map key:", "key")
+    }
+    let message = match c.world.types.kind(culprit) {
+        Generic(_) => "`{shown}` {position} `{blamed}` needs a `Hash` bound"
+        Scalar("Float") =>
+            "`{shown}` {position} `Float` is deliberately not hashable; choose an Int or String {chosen}"
+        _ => "`{shown}` {position} `{blamed}` has no hash"
+    }
+    error_at(&c, code, site, message)
 }
 
 /// Whether an `Ord` or `Hash` bound among `bounds` fails on `ty`, which already says it is not `Eq`.
@@ -2415,7 +2471,8 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
             }
             is_never(&c, ty)
         }
-        LetStmt => let_statement(&c, parts, view.has_token(c.s, statement, Var))
+        LetStmt =>
+            let_statement(&c, statement, parts, view.has_token(c.s, statement, Var))
         AssignStmt => {
             assign(&c, statement, parts)
             false
@@ -2471,7 +2528,12 @@ fn rejected_function(c: inout Checker, node: NodeId) {
     c.diagnostics.extend(nested.diagnostics)
 }
 
-fn let_statement(c: inout Checker, parts: List<NodeId>, assignable: Bool) -> Bool {
+fn let_statement(
+    c: inout Checker,
+    statement: NodeId,
+    parts: List<NodeId>,
+    assignable: Bool,
+) -> Bool {
     let target = parts.get(0) ?? return false
     let annotation = if parts.len() == 3 {
         let written = parts[1]
@@ -2490,9 +2552,10 @@ fn let_statement(c: inout Checker, parts: List<NodeId>, assignable: Bool) -> Boo
     }
     let value = parts.get(parts.len() - 1) ?? return false
     let value_ty = infer_expr(&c, value, annotation)
-    let bound =
+    let written =
         annotation
             ?? infer.flowing(&c.infer, &c.world.types, unwrapped(c.s, value), value_ty)
+    let bound = bounded(&c, written, statement, "this name's type")
     bind_binder(&c, target, bound, assignable)
     is_never(&c, value_ty)
 }
@@ -4292,8 +4355,51 @@ fn call(
     c.calling = Some(node)
     let ty = call_at(&c, node, parts, expected)
     c.calling = outer
-    ty
+    let constructs = match c.calls[node.index]?.callee {
+        Some(Constructs(_) | Updates(_) | CallsVariant(_, _)) => true
+        _ => false
+    }
+    if constructs { ty } else { bounded(&c, ty, node, "this call's result") }
 }
+
+/// A type an inference may not let double without end (ADR-0121): one of more than
+/// `type_nodes_limit` nodes is `type-size-limit`, once a module, and failed.
+fn bounded(c: inout Checker, ty: TypeId, node: NodeId, what: String) -> TypeId {
+    var pending = [ty]
+    var remaining = type_nodes_limit
+    var large = false
+    while let Some(next) = pending.pop() {
+        if remaining == 0 {
+            large = true
+            break
+        }
+        remaining -= 1
+        match c.world.types.kind(shallow(&c, next)) {
+            Container(_, run) | Nominal(_, run) | Tuple(run) =>
+                pending.extend(c.world.types.items(run))
+            Callable(params, result, _) => {
+                pending.extend(c.world.types.items(params))
+                pending.push(result)
+            }
+            _ => {}
+        }
+    }
+    if !large {
+        return ty
+    }
+    if !c.type_size_reported {
+        c.type_size_reported = true
+        error_at(
+            &c,
+            "type-size-limit",
+            node,
+            "{what} is larger than Wizzy will infer: name the shape with a `struct` or an `enum`",
+        )
+    }
+    c.world.types.failed()
+}
+
+let type_nodes_limit = 512
 
 fn call_at(
     c: inout Checker,
@@ -4501,6 +4607,24 @@ fn convert_error(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId) 
     let held = entail.Scope(bounds: c.bounds, witnesses: c.witnesses)
     match entail.conformance_for(&c.world, c.known, found, converts, [wanted], held) {
         Some(id) => {
+            if let Some(other) = entail.competing(
+                &c.world,
+                c.known,
+                id,
+                found,
+                converts,
+                [wanted],
+                held,
+            ) {
+                let first = conformance_text(c, id)
+                let second = conformance_text(c, other)
+                return error_at(
+                    &c,
+                    "ambiguous-conversion",
+                    node,
+                    "`try` could convert this error through two conformances, {first} and {second}: a type converts into another through one conformance, so remove one of them",
+                )
+            }
             let function = c.world.conformances[id].implementations.get(0) ?? return
             let made = function ?? return
             let callee = typed.Callee.CallsFunction(made)
@@ -4517,6 +4641,27 @@ fn convert_error(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId) 
         }
         None => missing_conversion(&c, node, found, wanted)
     }
+}
+
+/// A conformance as a reader names it: what conforms, to which interface, in which module.
+fn conformance_text(c: Checker, id: Int) -> String {
+    let info = c.world.conformances[id]
+    let names = types.Names(..c.world.labels, params: info.generics.names)
+    let conforming = match info.target {
+        Some(target) => types.display(c.world.types, names, target)
+        None => "?"
+    }
+    let contract = match info.conformed {
+        Some(contract) => c.world.interfaces[contract].name
+        None => "?"
+    }
+    let args = info.args.map(fn(arg) { types.display(c.world.types, names, arg) })
+    let instance = if args.len() == 0 {
+        contract
+    } else {
+        "{contract}<{args.join(", ")}>"
+    }
+    "`{conforming}` to `{instance}` in module `{c.world.modules[info.module].name}`"
 }
 
 /// `missing-conversion`: the error a `try` passes out has no conformance to the body's error type.
@@ -5679,7 +5824,23 @@ fn dot_call(
             return unknown_method(&c, member, receiver, args, Unmapped)
         _ => tiered_call(&c, tiers, args, base, receiver, expected)
     }
-    if optional { wrap_optional(&c, node, result) } else { result }
+    if !optional {
+        return result
+    }
+    let first = match c.calls[node.index]?.callee {
+        Some(CallsFunction(id)) => c.world.fns[id].signature.params.get(0)
+        Some(CallsBuiltin(id)) => c.world.builtins[id].signature.params.get(0)
+        _ => None
+    }
+    if first.map(fn(param) { param.passing }) == Some(Passing.Inout) {
+        error_at(
+            &c,
+            "inout-through-optional",
+            node,
+            "`?.` cannot mutate through an Option: match on it first",
+        )
+    }
+    wrap_optional(&c, node, result)
 }
 
 fn unknown_method(

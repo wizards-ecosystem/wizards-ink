@@ -210,6 +210,8 @@ pub enum CheckedOperation {
     MakesRevocable
     ChannelSend
     StringByteCount
+    MapNew
+    SetNew
 }
 
 /// A function the language provides, read from a row of the language source; `module` is the

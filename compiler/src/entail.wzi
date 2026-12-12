@@ -124,33 +124,72 @@ pub fn conformance_for(
     args: List<TypeId>,
     held: Scope,
 ) -> Int? {
-    let head = surface.head_of(found, ty)
-    let headed = match head {
-        Scalar(_) | Container(_, _) | Nominal(_, _) => true
-        _ => false
-    }
-    if !headed {
-        return None
-    }
+    let head = headed(found, ty) ?? return None
     let actual = arguments_of(found, ty)
     for index in known.heads[(head, contract)] ?? [] {
-        let info = found.conformances[index]
-        if info.target.is_none() {
-            continue
+        match applies(&found, known, index, actual, args, held) {
+            Some(true) => return Some(index)
+            Some(false) => return None
+            None => {}
         }
-        let wanted = info.args.map(fn(arg) { found.types.instantiate(arg, actual) })
-        if wanted != args {
-            continue
-        }
-        for at in 0..actual.len() {
-            for wanted in world.traits_of(info.generics.bounds.get(at) ?? 0) {
-                let table = traits.table(known.traits, wanted, info.module)
-                if !traits.holds(found, table, actual[at], held.bounds) {
-                    return None
-                }
-            }
-        }
-        return Some(index)
     }
     None
+}
+
+/// Another conformance than `chosen` that would serve the same need: two make it ambiguous.
+pub fn competing(
+    found: inout World,
+    known: Known,
+    chosen: Int,
+    ty: TypeId,
+    contract: Int,
+    args: List<TypeId>,
+    held: Scope,
+) -> Int? {
+    let head = headed(found, ty) ?? return None
+    let actual = arguments_of(found, ty)
+    for index in known.heads[(head, contract)] ?? [] {
+        if index != chosen
+            && applies(&found, known, index, actual, args, held) == Some(true) {
+            return Some(index)
+        }
+    }
+    None
+}
+
+fn headed(found: World, ty: TypeId) -> Type? {
+    let head = surface.head_of(found, ty)
+    match head {
+        Scalar(_) | Container(_, _) | Nominal(_, _) => Some(head)
+        _ => None
+    }
+}
+
+/// Whether conformance `index` serves a value with type arguments `actual` and interface
+/// arguments `args`: None when it is for other arguments, else whether its bounds hold.
+fn applies(
+    found: inout World,
+    known: Known,
+    index: Int,
+    actual: List<TypeId>,
+    args: List<TypeId>,
+    held: Scope,
+) -> Bool? {
+    let info = found.conformances[index]
+    if info.target.is_none() {
+        return None
+    }
+    let wanted = info.args.map(fn(arg) { found.types.instantiate(arg, actual) })
+    if wanted != args {
+        return None
+    }
+    for at in 0..actual.len() {
+        for wanted in world.traits_of(info.generics.bounds.get(at) ?? 0) {
+            let table = traits.table(known.traits, wanted, info.module)
+            if !traits.holds(found, table, actual[at], held.bounds) {
+                return Some(false)
+            }
+        }
+    }
+    Some(true)
 }

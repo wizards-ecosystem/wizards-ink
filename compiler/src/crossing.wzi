@@ -62,7 +62,7 @@ pub fn solve(found: World, readers: List<List<Int>>) -> Shapes {
                     }
                 }
             }
-            Ordinary | ChannelSend | StringByteCount => {}
+            Ordinary | ChannelSend | StringByteCount | MapNew | SetNew => {}
         }
     }
     var leaves = List<Bool?>()
