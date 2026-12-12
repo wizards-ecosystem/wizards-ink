@@ -17,6 +17,7 @@ pub enum Question {
     Hover
     Format
     DefHash
+    PublicInterface
     Effects
     Capabilities
 }
@@ -173,6 +174,12 @@ pub fn catalogue() -> List<Entry> {
             question: Question.Capabilities,
             name: "capabilities",
             summary: "The derived authority manifest of the program containing a file: inferred requirements and each declaration's inferred authority beside its declared ceiling.",
+            params: [text("file", "path of a file in the program")],
+        ),
+        Entry(
+            question: Question.PublicInterface,
+            name: "publicInterface",
+            summary: "Every `pub` item of the program containing a file: its signature, declared `uses` ceiling, conformances, inferred `fip` clause and definition hash.",
             params: [text("file", "path of a file in the program")],
         ),
         Entry(

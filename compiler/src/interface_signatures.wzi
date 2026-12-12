@@ -1,0 +1,212 @@
+import effect_rows
+import effect_rows.Forest
+import types
+import types.TypeId
+import view
+import view.Syntax
+import world
+import world.Def
+import world.Function
+import world.Generics
+import world.Interface
+import world.Param
+import world.Signature
+import world.World
+
+pub fn generics_prefix(found: World, generics: Generics, marked: Bool) -> String {
+    if generics.names.len() == 0 {
+        return ""
+    }
+    var shown = List<String>()
+    for index in 0..generics.names.len() {
+        let bits = generics.bounds[index]
+        let name = generics.names[index]
+        let resource_prefix = if marked && bits & world.copy == 0 {
+            "resource "
+        } else {
+            ""
+        }
+        var written = List<String>()
+        for bound_trait in world.traits_of(bits) {
+            if bound_trait == world.Trait.Copy
+                || (
+                    bound_trait == world.Trait.Eq && bits & (world.ord | world.hash) != 0
+                ) {
+                continue
+            }
+            written.push(world.trait_name(bound_trait))
+        }
+        for witness in generics.witnesses {
+            if witness.param != index {
+                continue
+            }
+            let bound = found.interfaces[witness.wanted].name
+            if witness.args.len() == 0 {
+                written.push(bound)
+            } else {
+                let args = witness.args.map(fn(ty) { found.display(generics.names, ty) })
+                written.push("{bound}<{args.join(", ")}>")
+            }
+        }
+        let tail = if written.len() == 0 { "" } else { ": {written.join(" + ")}" }
+        shown.push("{resource_prefix}{name}{tail}")
+    }
+    "<{shown.join(", ")}>"
+}
+
+pub fn type_signature(found: World, def: Def, reveal: Bool) -> String {
+    let generics = generics_prefix(found, def.generics, false)
+    if def.sealed && !reveal {
+        return generics
+    }
+    let names = def.generics.names
+    let lines = if def.kind == world.DefKind.EnumDef {
+        def
+            .variants
+            .map(
+                fn(variant) {
+                    if variant.payload.len() == 0 {
+                        return "    {variant.name}"
+                    }
+                    var parts = List<String>()
+                    for index in 0..variant.payload.len() {
+                        let ty = found.display(names, variant.payload[index])
+                        if let Some(label) = variant.labels.get(index) {
+                            parts.push("{label}: {ty}")
+                        } else {
+                            parts.push(ty)
+                        }
+                    }
+                    "    {variant.name}({parts.join(", ")})"
+                },
+            )
+    } else {
+        def.fields.map(fn(field) { "    {field.name}: {found.display(names, field.ty)}" })
+    }
+    braced(generics, lines)
+}
+
+pub fn function_signature(
+    found: World,
+    s: Syntax,
+    def: Function,
+    generated: Bool,
+) -> String {
+    var params = List<String>()
+    for index in 0..def.signature.params.len() {
+        let param = def.signature.params[index]
+        let pattern = parameter_pattern(s, param, generated)
+        let shown = param_text(found, def.generics.names, pattern, param)
+        if let Some(Some(default)) = def.defaults.get(index) {
+            params.push("{shown} = {view.text(s, default)}")
+        } else {
+            params.push(shown)
+        }
+    }
+    let prefix = generics_prefix(found, def.generics, true)
+    let result = returned(found, def.generics.names, def.signature)
+    "{prefix}({params.join(", ")}){result}"
+}
+
+pub fn interface_signature(
+    found: World,
+    forest: Forest,
+    s: Syntax,
+    def: Interface,
+) -> String {
+    var names = def.generics.names
+    names.push("Self")
+    var lines = List<String>()
+    for requirement in def.requirements {
+        let signature = requirement.signature
+        let params = signature
+            .params
+            .map(fn(param) { param_text(found, names, written_pattern(s, param), param) })
+        let result = returned(found, names, signature)
+        let ceiling = ceiling_names(found, forest, signature.effects)
+        let clause = if ceiling.len() == 0 { "" } else { " uses {ceiling.join(", ")}" }
+        lines.push("    fn {requirement.name}({params.join(", ")}){result}{clause}")
+    }
+    braced(generics_prefix(found, def.generics, false), lines)
+}
+
+pub fn ceiling_names(found: World, forest: Forest, ids: List<Int>) -> List<String> {
+    effect_rows.canonical(found, forest, ids).map(fn(id) { found.effects[id].path })
+}
+
+pub fn function_notes(
+    found: World,
+    s: Syntax,
+    def: Function,
+    generated: Bool,
+) -> List<String> {
+    var typed = def
+        .signature
+        .params
+        .map(fn(param) { (parameter_pattern(s, param, generated), param.ty) })
+    typed.push(("result", def.signature.result))
+    row_notes(found, typed)
+}
+
+pub fn field_notes(found: World, def: Def) -> List<String> {
+    row_notes(found, def.fields.map(fn(field) { (field.name, field.ty) }))
+}
+
+fn row_notes(found: World, typed: List<(String, TypeId)>) -> List<String> {
+    var notes = List<String>()
+    for (name, ty) in typed {
+        if let types.Type.Callable(_, _, row) = found.types.kind(ty) {
+            let detail = match row {
+                types.Row.Forwarded =>
+                    "a bare parameter, forwarding whatever the function passed does"
+                types.Row.Uses(ids) if ids.len() == 0 =>
+                    "authority-free, a bare function type outside a parameter"
+                types.Row.Uses(ids) => {
+                    let paths = ids.map(fn(id) { found.effects[id].path }).sorted()
+                    "a call may exercise at most {paths.join(", ")}"
+                }
+                types.Row.Open(_) => "inferred"
+            }
+            notes.push("{name}: {detail}")
+        }
+    }
+    notes
+}
+
+fn parameter_pattern(s: Syntax, param: Param, generated: Bool) -> String {
+    if generated { param.label ?? "_" } else { written_pattern(s, param) }
+}
+
+fn written_pattern(s: Syntax, param: Param) -> String {
+    match s.source[param.start..param.end].decode_utf8() {
+        Ok(text) => text
+        Err(_) => panic("the parameter span split a UTF-8 character")
+    }
+}
+
+fn param_text(
+    found: World,
+    names: List<String>,
+    pattern: String,
+    param: Param,
+) -> String {
+    let mode = match param.passing {
+        world.Passing.Inout => "inout "
+        world.Passing.Read => "read "
+        world.Passing.ByValue => ""
+    }
+    "{pattern}: {mode}{found.display(names, param.ty)}"
+}
+
+fn returned(found: World, names: List<String>, signature: Signature) -> String {
+    if found.types.is_unit(signature.result) {
+        ""
+    } else {
+        " -> {found.display(names, signature.result)}"
+    }
+}
+
+fn braced(prefix: String, lines: List<String>) -> String {
+    let lead = if prefix == "" { "" } else { "{prefix} " }
+    "{lead}{{\n{lines.join("\n")}\n}}"
+}

@@ -1,23 +1,23 @@
 import std.json
 import diagnostics
+import effect_rows
+import interface_signatures
 import outline.ItemKind
+import query_authority
+import query_authority.Callable
 import query_facts
 import query_inputs.Snapshot
 import resolve
 import tool_json
-import token.TokenKind
-import tree.NodeKind
-import view
+import world.DefKind
 
 struct Entry {
     kind: String
     name: String
     signature: String
     docs: String
-    inferred: List<String>
-    declared: List<String>?
-    reserved: List<String>
-    unknown: Bool
+    callable: Callable?
+    function_types: List<String>
 }
 
 struct Module {
@@ -60,101 +60,116 @@ pub fn render(
 
 fn collect(snapshot: Snapshot, private: Bool) -> List<Module> {
     let found = snapshot.analysis.program.world
+    let forest = effect_rows.forest(found)
+    var function_ids = Map<(Int, Int), Int>()
+    for id in 0..found.fns.len() {
+        let declaration = found.fns[id]
+        function_ids[(declaration.module, declaration.item)] = id
+    }
     var modules = List<Module>()
     for at in 0..snapshot.count {
         let module = snapshot.modules[at]
         let items = module.outlined.outline.items
         let syntax = module.outlined.syntax
-        var entries = List<Entry>()
-        for index in 0..items.nodes.len() {
-            if items.hidden[index] || !(private || items.public[index]) {
+        let owner = found.hosts + at
+        let local = found.modules[owner]
+        var entries = List<(Int, Entry)>()
+        for index in 0..items.kinds.len() {
+            let generated = index >= items.nodes.len()
+            let name = items.names[index]
+            if name == "" || (generated && items.hidden[index])
+                || !(private || items.public[index]) {
                 continue
             }
-            let node = items.nodes[index]
-            let sealed = view.has_token(syntax, node, TokenKind.Opaque)
-            let kind = match items.kinds[index] {
-                ItemKind.FnDecl => "fn"
-                ItemKind.StructDecl => if sealed { "opaque struct" } else { "struct" }
-                ItemKind.ResourceDecl =>
-                    if sealed { "opaque resource" } else { "resource" }
-                ItemKind.EnumDecl => if sealed { "opaque enum" } else { "enum" }
-                ItemKind.InterfaceDecl => "interface"
-                ItemKind.ValueDecl => "let"
-                _ => continue
-            }
-            let name = items.names[index]
-            let start = view.start(syntax, node)
-            let header = if kind == "let" || (sealed && !private) {
+            let docs = if generated {
                 ""
             } else {
-                let end = if kind == "fn" {
-                    let body = view.child(syntax, node, NodeKind.Block)
-                    match body {
-                        Some(block) => view.start(syntax, block)
-                        None => view.end(syntax, node)
-                    }
-                } else {
-                    view.end(syntax, node)
-                }
-                source_text(syntax.source, start, end).trim()
+                query_facts.doc_comment(syntax, items.starts[index])
             }
-            var inferred = List<String>()
-            var declared: List<String>? = None
-            var reserved = List<String>()
-            var unknown = false
-            if kind == "fn" {
-                for id in 0..found.fns.len() {
-                    let function = found.fns[id]
-                    if function.module == found.hosts + at && function.item == index {
-                        let summary = snapshot.analysis.effects.functions[id]
-                        inferred = query_facts.effect_names(found, summary.ground)
-                        unknown = summary.pending.is_some()
-                        if view.child(syntax, node, NodeKind.UsesClause).is_some() {
-                            let ceiling = query_facts.effect_names(
-                                found,
-                                function.signature.effects,
-                            )
-                            reserved = ceiling.filter(
-                                fn(written) {
-                                    !inferred.any(
-                                        fn(used) {
-                                            used == written
-                                                || used.starts_with("{written}.")
-                                        },
-                                    )
-                                },
-                            )
-                            declared = Some(ceiling)
-                        }
-                        break
-                    }
-                }
-            }
-            entries.push(
-                Entry(
-                    kind,
-                    name,
-                    signature: header,
-                    docs: query_facts.doc_comment(syntax, start),
-                    inferred,
-                    declared,
-                    reserved,
-                    unknown,
-                ),
+            let empty = Entry(
+                kind: "",
+                name,
+                signature: "",
+                docs,
+                callable: None,
+                function_types: [],
             )
+            match items.kinds[index] {
+                ItemKind.FnDecl | ItemKind.MemberDecl => {
+                    let id = function_ids[(owner, index)] ?? continue
+                    let function = found.fns[id]
+                    let signature = interface_signatures.function_signature(
+                        found,
+                        syntax,
+                        function,
+                        generated,
+                    )
+                    let function_types = interface_signatures.function_notes(
+                        found,
+                        syntax,
+                        function,
+                        generated,
+                    )
+                    let facts = query_authority.function_facts(snapshot, forest, id)
+                    entries.push(
+                        (
+                            3,
+                            Entry(
+                                ..empty,
+                                kind: "fn",
+                                signature,
+                                callable: Some(facts),
+                                function_types,
+                            ),
+                        ),
+                    )
+                }
+                ItemKind.StructDecl | ItemKind.ResourceDecl | ItemKind.EnumDecl => {
+                    let id = local.types[name] ?? continue
+                    let def = found.defs[id]
+                    let kind = match def.kind {
+                        StructDef => if def.sealed { "opaque struct" } else { "struct" }
+                        ResourceDef =>
+                            if def.sealed { "opaque resource" } else { "resource" }
+                        EnumDef => if def.sealed { "opaque enum" } else { "enum" }
+                    }
+                    let reveal = private || !def.sealed
+                    let signature = if reveal {
+                        interface_signatures.type_signature(found, def, true)
+                    } else {
+                        ""
+                    }
+                    let notes = if reveal {
+                        interface_signatures.field_notes(found, def)
+                    } else {
+                        []
+                    }
+                    let rank = if items.kinds[index] == ItemKind.EnumDecl { 1 } else { 0 }
+                    entries.push(
+                        (rank, Entry(..empty, kind, signature, function_types: notes)),
+                    )
+                }
+                ItemKind.InterfaceDecl => {
+                    let id = local.interfaces[name] ?? continue
+                    let signature = interface_signatures.interface_signature(
+                        found,
+                        forest,
+                        syntax,
+                        found.interfaces[id],
+                    )
+                    entries.push((2, Entry(..empty, kind: "interface", signature)))
+                }
+                ItemKind.ValueDecl => entries.push((4, Entry(..empty, kind: "let")))
+                _ => {}
+            }
         }
         if entries.len() > 0 {
-            modules.push(Module(name: resolve.qualified(module.key), items: entries))
+            entries.sort_by_key(fn((rank, _)) { rank })
+            let items = entries.map(fn((_, item)) { item })
+            modules.push(Module(name: resolve.qualified(module.key), items))
         }
     }
     modules
-}
-
-fn source_text(bytes: Bytes, start: Int, end: Int) -> String {
-    match bytes[start..end].decode_utf8() {
-        Ok(text) => text
-        Err(_) => panic("the declaration span split a UTF-8 character")
-    }
 }
 
 fn module_json(module: Module) -> json.Value {
@@ -167,22 +182,39 @@ fn module_json(module: Module) -> json.Value {
 }
 
 fn entry_json(entry: Entry) -> json.Value {
-    tool_json.object(
-        [
-            tool_json.member("kind", json.Value.Text(entry.kind)),
-            tool_json.member("name", json.Value.Text(entry.name)),
-            tool_json.member("signature", json.Value.Text(entry.signature)),
-            tool_json.member("inferred", tool_json.strings(entry.inferred)),
-            tool_json.member(
-                "declared",
-                entry.declared.map(tool_json.strings) ?? json.Value.Null,
-            ),
-            tool_json.member("reserved", tool_json.strings(entry.reserved)),
-            tool_json.member("unknown", json.Value.Bool(entry.unknown)),
-            tool_json.member("function_types", json.Value.Array([])),
-            tool_json.member("docs", json.Value.Text(entry.docs)),
-        ],
-    )
+    let facts = entry.callable
+    var fields = [
+        tool_json.member("kind", json.Value.Text(entry.kind)),
+        tool_json.member("name", json.Value.Text(entry.name)),
+        tool_json.member("signature", json.Value.Text(entry.signature)),
+        tool_json.member(
+            "inferred",
+            tool_json.strings(facts.map(fn(call) { call.inferred }) ?? []),
+        ),
+        tool_json.member(
+            "declared",
+            (facts.map(fn(call) { call.declared }) ?? None).map(tool_json.strings)
+                ?? json.Value.Null,
+        ),
+        tool_json.member(
+            "reserved",
+            tool_json.strings(facts.map(fn(call) { call.reserved }) ?? []),
+        ),
+        tool_json.member(
+            "unknown",
+            json.Value.Bool(facts.map(fn(call) { call.unknown }) ?? false),
+        ),
+        tool_json.member("function_types", tool_json.strings(entry.function_types)),
+        tool_json.member("docs", json.Value.Text(entry.docs)),
+    ]
+    if let Some(call) = facts {
+        fields.push(tool_json.member("fip", json.Value.Bool(call.allocation_free)))
+        if call.evidence.len() > 0 {
+            let evidence = call.evidence.map(fn((class, via)) { "{class} ({via})" })
+            fields.push(tool_json.member("evidence", tool_json.strings(evidence)))
+        }
+    }
+    tool_json.object(fields)
 }
 
 fn escape(text: String) -> String {
@@ -219,15 +251,15 @@ fn html(modules: List<Module>) -> String {
             if item.signature != "" {
                 page.push("<pre>{escape(item.signature)}</pre>")
             }
-            if item.kind == "fn" {
-                let state = if item.inferred.len() == 0 {
+            if let Some(facts) = item.callable {
+                let state = if facts.inferred.len() == 0 {
                     "none found"
                 } else {
-                    escape(item.inferred.join(", "))
+                    escape(facts.inferred.join(", "))
                 }
-                let qualifier = if item.unknown { " (incomplete)" } else { "" }
+                let qualifier = if facts.unknown { " (incomplete)" } else { "" }
                 page.push("<p>Inferred authority: {state}{qualifier}</p>")
-                if let Some(declared) = item.declared {
+                if let Some(declared) = facts.declared {
                     let ceiling = if declared.len() == 0 {
                         "none"
                     } else {
@@ -235,11 +267,20 @@ fn html(modules: List<Module>) -> String {
                     }
                     page.push("<p>Declared ceiling: {ceiling}</p>")
                 }
-                if item.reserved.len() > 0 {
+                if facts.reserved.len() > 0 {
                     page.push(
-                        "<p>Reserved headroom: {escape(item.reserved.join(", "))}</p>",
+                        "<p>Reserved headroom: {escape(facts.reserved.join(", "))}</p>",
                     )
                 }
+                if facts.allocation_free {
+                    page.push("<p>Inferred clause: fip</p>")
+                }
+                for (class, via) in facts.evidence {
+                    page.push("<p>Evidence: {escape(class)} ({escape(via)})</p>")
+                }
+            }
+            for note in item.function_types {
+                page.push("<p>{escape(note)}</p>")
             }
             if item.docs != "" {
                 page.push("<p class=\"docs\">{escape(item.docs)}</p>")

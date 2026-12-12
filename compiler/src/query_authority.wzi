@@ -217,6 +217,10 @@ fn program_function(snapshot: Snapshot, index: Int) -> Bool {
         || outline.generated_at(outlined, def.item).is_some()
 }
 
+pub fn function_facts(snapshot: Snapshot, forest: Forest, index: Int) -> Callable {
+    callable(snapshot.analysis.program.world, forest, function(snapshot, index))
+}
+
 fn function(snapshot: Snapshot, index: Int) -> Declaration {
     let found = snapshot.analysis.program.world
     let def = found.fns[index]
@@ -277,7 +281,7 @@ fn incomplete(summary: Summary) -> Bool {
     summary.incomplete || summary.pending.is_some()
 }
 
-fn is_fip(summary: Summary) -> Bool {
+pub fn is_fip(summary: Summary) -> Bool {
     !incomplete(summary) && summary.behavior & effect_rows.allocates == 0
 }
 

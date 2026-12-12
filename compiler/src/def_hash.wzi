@@ -13,19 +13,29 @@ import types.TypeId
 import view
 import world.World
 
+pub enum Declaration {
+    Item(Int, Int)
+    Conformance(Int)
+}
+
 pub struct DefinitionHash {
     module: String
     kind: String
     name: String
     sha256: String
+    declaration: Declaration
 }
 
-pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
-    let errors = snapshot
+pub fn error_count(snapshot: Snapshot) -> Int {
+    snapshot
         .analysis
         .issues
         .map(fn(module) { module.filter(fn(issue) { !issue.warning }).len() })
         .sum()
+}
+
+pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
+    let errors = error_count(snapshot)
     if errors > 0 {
         return Err("the program has {errors} error diagnostics")
     }
@@ -37,26 +47,39 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
         let items = module.outlined.outline.items
         let syntax = module.outlined.syntax
         for rank in 0..6 {
-            for row in 0..items.nodes.len() {
+            for row in 0..items.kinds.len() {
                 let written = items.names[row]
                 let item = items.kinds[row]
                 if rank_of(item) != Some(rank) || written == ""
                     || written.starts_with("#")
-                    || items.hidden[row] {
+                    || (row >= items.nodes.len() && items.hidden[row]) {
                     continue
                 }
-                let node = items.nodes[row]
-                let sealed = view.has_token(syntax, node, TokenKind.Opaque)
+                let sealed =
+                    items
+                        .nodes
+                        .get(row)
+                        .map(fn(node) { view.has_token(syntax, node, TokenKind.Opaque) })
+                        ?? false
                 let kind = display_kind(item, sealed)
                 let sha256 = try digest(
                     name,
                     written,
                     syntax.source[items.starts[row]..items.ends[row]],
                 )
-                answer.push(DefinitionHash(module: name, kind, name: written, sha256))
+                answer.push(
+                    DefinitionHash(
+                        module: name,
+                        kind,
+                        name: written,
+                        sha256,
+                        declaration: Declaration.Item(index, row),
+                    ),
+                )
             }
         }
-        for declaration in found.conformances {
+        for id in 0..found.conformances.len() {
+            let declaration = found.conformances[id]
             if declaration.module != found.hosts + index {
                 continue
             }
@@ -79,7 +102,13 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
             let (start, end) = conformance_span(items, declaration.start, declaration.end)
             let sha256 = try digest(name, label, syntax.source[start..end])
             answer.push(
-                DefinitionHash(module: name, kind: "conform", name: label, sha256),
+                DefinitionHash(
+                    module: name,
+                    kind: "conform",
+                    name: label,
+                    sha256,
+                    declaration: Declaration.Conformance(id),
+                ),
             )
         }
     }
@@ -161,15 +190,16 @@ pub fn structured(row: DefinitionHash) -> json.Value {
             tool_json.member("module", json.Value.Text(row.module)),
             tool_json.member("kind", json.Value.Text(row.kind)),
             tool_json.member("name", json.Value.Text(row.name)),
-            tool_json.member(
-                "def_hash",
-                tool_json.object(
-                    [
-                        tool_json.member("scheme", json.Value.Text("fmt-1")),
-                        tool_json.member("sha256", json.Value.Text(row.sha256)),
-                    ],
-                ),
-            ),
+            tool_json.member("def_hash", hash_json(row.sha256)),
+        ],
+    )
+}
+
+pub fn hash_json(sha256: String) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("scheme", json.Value.Text("fmt-1")),
+            tool_json.member("sha256", json.Value.Text(sha256)),
         ],
     )
 }

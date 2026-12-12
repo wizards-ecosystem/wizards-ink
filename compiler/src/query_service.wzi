@@ -10,6 +10,7 @@ import query_facts
 import query_facts.Cursor
 import query_holes
 import query_inputs
+import query_interface
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
@@ -107,6 +108,12 @@ pub fn call(
                     ),
                 ),
             )
+        }
+        Question.PublicInterface => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let (snapshot, _) = try file_of(service, file)
+            let items = try query_interface.collect(snapshot)
+            Ok(query_interface.structured(items))
         }
         Question.DefHash => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")

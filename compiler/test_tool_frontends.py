@@ -73,6 +73,35 @@ def authority_commands(command, launched, bootstrap, authority, effect_rows, man
         assert package_report([bootstrap, "capabilities"]) == (capability_status, report)
 
 
+def public_interface(launched, bootstrap, workspace):
+    source = workspace / "surface.wzi"
+    source.write_text(
+        "pub opaque struct Token<T: Ord> { secret: T }\n\n"
+        "pub enum Mode {\n    Ready\n    Rated(points: Int)\n}\n\n"
+        "pub interface Readable {\n    fn read(value: Self) -> Int\n}\n\n"
+        "conform Mode to Readable {\n    fn read(value: Mode) -> Int {\n"
+        "        let _ = value\n        1\n    }\n}\n\n"
+        "pub effect cache.rebuild\n\n"
+        "pub fn answer(number: Int = 5) -> Int uses io { number }\n\n"
+        "fn helper() {}\n",
+        encoding="utf-8",
+    )
+    projected = json.loads(launched("query", "publicInterface", "--file", source))
+    rows = {item["name"]: item for item in projected["items"]}
+    assert rows["Token"]["kind"] == "opaque struct" and rows["Token"]["signature"] == "<T: Ord>"
+    assert "helper" not in rows and rows["cache.rebuild"]["kind"] == "effect"
+    assert rows["answer"]["uses"] == ["io"] and rows["answer"]["fip"]
+    assert rows["answer"]["signature"] == "(number: Int = 5) -> Int"
+    assert rows["surface.Mode to surface.Readable"]["kind"] == "conform"
+    hashes = json.loads(launched("def-hash", source, "--json"))
+    assert rows["Token"]["def_hash"] == next(row["def_hash"] for row in hashes if row["name"] == "Token")
+    if bootstrap is not None:
+        result = subprocess.run(
+            [bootstrap, "interface", source, "--json"], stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        assert projected == json.loads(result.stdout)
+
+
 def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
@@ -314,6 +343,8 @@ fn main() {
     authority_commands(
         command, launched, bootstrap, authority, authority_replies["effect-rows"], manifest,
     )
+
+    public_interface(launched, bootstrap, work)
 
     html = launched("doc", terms).decode()
     assert "The &lt;strong&gt;answer&lt;/strong&gt;." in html

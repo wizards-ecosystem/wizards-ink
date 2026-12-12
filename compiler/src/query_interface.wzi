@@ -1,0 +1,166 @@
+import std.json
+import def_hash
+import def_hash.DefinitionHash
+import effect_rows
+import effect_rows.Forest
+import interface_signatures
+import outline.ItemKind
+import query_authority
+import query_inputs.Snapshot
+import tool_json
+import types
+import world.World
+
+pub struct Item {
+    module: String
+    kind: String
+    name: String
+    signature: String
+    ceiling: List<String>?
+    allocation_free: Bool?
+    sha256: String
+}
+
+pub fn collect(snapshot: Snapshot) -> Result<List<Item>, String> {
+    let errors = def_hash.error_count(snapshot)
+    if errors > 0 {
+        return Err(
+            "the program has {errors} error diagnostics; an interface is read from a program that checks",
+        )
+    }
+    if let Some(what) = snapshot.analysis.pending {
+        return Err("not-yet {what}")
+    }
+    let found = snapshot.analysis.program.world
+    let forest = effect_rows.forest(found)
+    var functions = Map<(Int, Int), Int>()
+    for id in 0..found.fns.len() {
+        let def = found.fns[id]
+        functions[(def.module, def.item)] = id
+    }
+    let hashes = try def_hash.collect(snapshot)
+    var rows = List<Item>()
+    for hash in hashes {
+        if let Some(item) = exported(snapshot, forest, functions, hash) {
+            rows.push(item)
+        }
+    }
+    Ok(rows)
+}
+
+pub fn structured(items: List<Item>) -> json.Value {
+    tool_json.object([tool_json.member("items", json.Value.Array(items.map(item_json)))])
+}
+
+fn item_json(item: Item) -> json.Value {
+    var fields = [
+        tool_json.member("module", json.Value.Text(item.module)),
+        tool_json.member("kind", json.Value.Text(item.kind)),
+        tool_json.member("name", json.Value.Text(item.name)),
+        tool_json.member("signature", json.Value.Text(item.signature)),
+        tool_json.member("def_hash", def_hash.hash_json(item.sha256)),
+    ]
+    if let Some(ceiling) = item.ceiling {
+        fields.push(tool_json.member("uses", tool_json.strings(ceiling)))
+    }
+    if let Some(allocation_free) = item.allocation_free {
+        fields.push(tool_json.member("fip", json.Value.Bool(allocation_free)))
+    }
+    tool_json.object(fields)
+}
+
+fn exported(
+    snapshot: Snapshot,
+    forest: Forest,
+    functions: Map<(Int, Int), Int>,
+    hash: DefinitionHash,
+) -> Item? {
+    let found = snapshot.analysis.program.world
+    let item = Item(
+        module: hash.module,
+        kind: hash.kind,
+        name: hash.name,
+        signature: "",
+        ceiling: None,
+        allocation_free: None,
+        sha256: hash.sha256,
+    )
+    match hash.declaration {
+        def_hash.Declaration.Item(index, row) => {
+            let module = index + found.hosts
+            let source = snapshot.modules[index].outlined
+            let items = source.outline.items
+            if !items.public[row] {
+                return None
+            }
+            match items.kinds[row] {
+                ItemKind.FnDecl | ItemKind.MemberDecl => {
+                    let id = functions[(module, row)] ?? return None
+                    let def = found.fns[id]
+                    let signature = interface_signatures.function_signature(
+                        found,
+                        source.syntax,
+                        def,
+                        row >= items.nodes.len(),
+                    )
+                    let ceiling = interface_signatures.ceiling_names(
+                        found,
+                        forest,
+                        def.signature.effects,
+                    )
+                    let summary = snapshot.analysis.effects.functions[id]
+                    Some(
+                        Item(
+                            ..item,
+                            signature,
+                            ceiling: Some(ceiling),
+                            allocation_free: Some(query_authority.is_fip(summary)),
+                        ),
+                    )
+                }
+                ItemKind.StructDecl | ItemKind.ResourceDecl | ItemKind.EnumDecl => {
+                    let id = found.modules[module].types[item.name] ?? return None
+                    let signature = interface_signatures.type_signature(
+                        found,
+                        found.defs[id],
+                        false,
+                    )
+                    Some(Item(..item, signature))
+                }
+                ItemKind.InterfaceDecl => {
+                    let id = found.modules[module].interfaces[item.name] ?? return None
+                    let signature = interface_signatures.interface_signature(
+                        found,
+                        forest,
+                        source.syntax,
+                        found.interfaces[id],
+                    )
+                    Some(Item(..item, signature))
+                }
+                ItemKind.ValueDecl | ItemKind.EffectDecl => Some(item)
+                _ => None
+            }
+        }
+        def_hash.Declaration.Conformance(id) => {
+            let declaration = found.conformances[id]
+            let target = declaration.target ?? return None
+            let contract = declaration.conformed ?? return None
+            if !found.interfaces[contract].public || !exported_type(found, target) {
+                return None
+            }
+            let signature = interface_signatures.generics_prefix(
+                found,
+                declaration.generics,
+                false,
+            )
+            Some(Item(..item, signature))
+        }
+    }
+}
+
+fn exported_type(found: World, ty: types.TypeId) -> Bool {
+    match found.types.kind(ty) {
+        types.Type.Nominal(id, _) => found.defs[id].public
+        _ => true
+    }
+}

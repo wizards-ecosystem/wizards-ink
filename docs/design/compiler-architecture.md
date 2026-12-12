@@ -1231,7 +1231,8 @@ bootstrap build. The root is relative to that directory.
 ./B project-image compiler std 0.3.0 2026 > rebuilt.wzm
 ```
 
-The same binary offers `query`, `serve`, `lsp`, `mcp`, `def-hash` and `doc`.
+The same binary offers `query`, `serve`, `lsp`, `mcp`, `effects`, `capabilities`,
+`def-hash` and `doc`.
 Put `--standard-sources DIR` immediately after the command or set `WZI_STANDARD_SOURCES`.
 The query catalogue lists the implemented questions. For example, in `builds/first`:
 
@@ -1243,7 +1244,9 @@ The query catalogue lists the implemented questions. For example, in `builds/fir
 
 `serve` reads one JSON request per line. A file edit replaces a snapshot and advances
 its revision only when the text changes. The CLI, LSP and MCP adapters use the same
-query service. The executable still relies on the host for package installation,
+query service. The effects report and the capability manifest both read the checked
+summary. The public interface and documentation use the same signatures. The executable
+still relies on the host for package installation,
 launch grants, verification, native code generation and linking.
 
 Both check commands accept `--format json` and `--deny-warnings`. Read the exit
@@ -1263,9 +1266,20 @@ values to its capture set.
 The ownership walk records the values that need cleanup on each exit, including
 temporaries held across arguments. Effect inference reads those frames and follows
 the generic arguments actually cleaned by each closer. A type argument used only as
-a tag contributes no cleanup authority. After lowering, disposition reconstructs the
+a tag contributes no cleanup authority.
+
+The call graph and the summary walk share the functions held by constants and defaults.
+A reference through another constant keeps the foreign evidence of the original function.
+A default adds its evidence only at calls that omit the argument. A call through a
+stored value exercises its callable row.
+
+Stage 0 evaluates each owned argument in written order directly into its parameter's
+register. When the caller's cleanup plan already names a linear temporary, that slot
+stays live until seating transfers ownership. A default may fail while the caller
+still owns earlier arguments. After lowering, disposition reconstructs the
 live owners at each instruction so the verifier can check failure paths against the
 emitted code.
+
 The [corpus runner](../../crates/wizc/tests/corpus/frontend.rs) compares each implemented
 stage with stage 0
 ([ADR-0220](../decisions/0220-the-wizzy-compiler-is-a-package-measured-against-stage-0-by-dump.md)).
