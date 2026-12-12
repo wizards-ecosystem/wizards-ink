@@ -23,6 +23,9 @@ closed turn 0: r, the older
 closed turn 1: a channel, the newer
 closed turn 1: r, the older
 the loop is left
+closed moved into a closure
+after reassignment
+closed replacement
 the child holds 1 1
 closed cancel: a closure, the newest
 closed cancel: a channel

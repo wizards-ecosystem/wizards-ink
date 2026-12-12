@@ -164,7 +164,7 @@ pub fn close(l: inout Lowering, node: NodeId) {
         panic("`{l.b.name}` closes its scopes out of order")
     }
     let at = lower.span(l, node)
-    release(&l, leaving.bound, at)
+    release(&l, leaving.bound.reversed(), at)
     if leaving.tasks {
         let _ = l.b.bare("ScopeExit", at)
     }
@@ -184,7 +184,7 @@ pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
     var at_scope = open
     while at_scope > depth {
         at_scope -= 1
-        leaving.extend(l.scopes[at_scope].bound)
+        leaving.extend(l.scopes[at_scope].bound.reversed())
         if l.scopes[at_scope].tasks {
             release(&l, leaving, at)
             leaving = []

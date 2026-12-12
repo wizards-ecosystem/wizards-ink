@@ -90,6 +90,21 @@ fn loops() uses io {
     print("the loop is left")
 }
 
+fn run(f: fn() uses io) uses io {
+    f()
+}
+
+fn reassign() uses io {
+    var items = filled("moved into a closure")
+    run(
+        fn() {
+            let _ = items
+        },
+    )
+    items = filled("replacement")
+    print("after reassignment")
+}
+
 fn sibling() -> Int {
     panic("a sibling fails")
 }
@@ -125,6 +140,7 @@ fn main() uses io {
     returns(true)
     print("returned")
     loops()
+    reassign()
     let gate: Channel<Int> = channel(0)
     let cancelled = supervise {
         scope {

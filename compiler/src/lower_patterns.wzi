@@ -596,10 +596,8 @@ fn literal(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
     let at = lower.span(l, node)
     let ty = lower.type_of(l, node) ?? return refuse(&l, "an untyped pattern")
     if let Some(string) = lower.first_child(l, node) {
-        let open =
-            view.tokens_of(l.s, string).get(0) ?? return refuse(&l, "a string pattern")
-        if view.word_at(l.s, open).text != "\"" {
-            return refuse(&l, "a raw or multi-line string pattern")
+        if view.kind(l.s, string) != StringExpr {
+            return refuse(&l, "a non-string literal pattern")
         }
         let text = string_text.plain(l.s, string)
         let pc = l.b.str(dst, wirm.string(&l.program, text), at)

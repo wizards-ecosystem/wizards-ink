@@ -445,7 +445,14 @@ fn transfer(
         for binding in acquisitions {
             let slot = binding.slot
             if let Some(owner) = take(&state, slot) {
-                acquire(&state, Owner(..owner, stamp: pass.stamp_base + pc))
+                acquire(
+                    &state,
+                    Owner(
+                        ..owner,
+                        stamp: pass.stamp_base + pc,
+                        temporary: binding.temporary,
+                    ),
+                )
             } else if binding.temporary {
                 acquire(
                     &state,
@@ -506,6 +513,7 @@ fn wrote(
                     reg,
                     stamp,
                     holds_resource: found.holds_resource && class == Resource,
+                    temporary: false,
                 )
             }
             None =>
