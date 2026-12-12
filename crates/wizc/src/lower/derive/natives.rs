@@ -264,8 +264,7 @@ fn parameters(
     let mut params = vec![tree.param("_binding", kind, (false, true))?];
     let mut arguments = Vec::new();
     let mut rows: Vec<String> = member
-        .uses
-        .iter()
+        .binding_rows(tree.module())
         .flat_map(|uses| uses.effects.iter().map(crate::ast::EffectPath::text))
         .collect();
     for param in &member.params {
@@ -275,12 +274,6 @@ fn parameters(
             Some(name) => name,
             None => tree.bind("argument")?,
         };
-        if let TypeRefKind::Fn {
-            uses: Some(uses), ..
-        } = &tree.module().ty(param.ty).kind
-        {
-            rows.extend(uses.effects.iter().map(crate::ast::EffectPath::text));
-        }
         if is_callable(tree.module(), param.ty) {
             let call = tree.copy_type(param.ty, true)?;
             tree.structure(

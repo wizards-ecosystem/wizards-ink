@@ -594,12 +594,11 @@ impl<'budget> Walk<'budget> {
         let Some((reach, def)) = self.foreign_call(call) else {
             return Ok(());
         };
-        if let Some(uses) = def
-            .members
-            .get(reach.member as usize)
-            .and_then(|member| member.uses.as_ref())
-        {
-            self.absorb_uses(uses, found)?;
+        if let Some(member) = def.members.get(reach.member as usize) {
+            self.budget.work(member.params.len() as u64)?;
+            for uses in member.binding_rows(self.ast) {
+                self.absorb_uses(uses, found)?;
+            }
         }
         found.evidence.insert_in(
             self.budget,

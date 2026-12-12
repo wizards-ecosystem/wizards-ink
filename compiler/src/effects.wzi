@@ -1059,7 +1059,7 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
             ("{owned_type}.close", [])
         } else {
             let entry = def.members.get(member) ?? return nothing()
-            (entry.name.text, foreign_row(p.found, unit.syntax, declared.module, entry.effects))
+            (entry.name.text, declared.signature.effects)
         }
         (class, "binding {def.name.text}.{via}", effects, member)
     }

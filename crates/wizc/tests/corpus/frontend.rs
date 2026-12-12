@@ -877,6 +877,19 @@ fn main() uses time {
     let diagnostics = qualified_project_diagnostics(source, "");
     let codes: Vec<_> = diagnostics.iter().map(|row| row.diagnostic.code).collect();
     assert_eq!(codes, ["callback-suspends", "callback-suspends"]);
+
+    // Even a pure callback crosses the foreign boundary under its written row.
+    let (declarations, _) = source.split_once("\nfn main()").unwrap();
+    let pure = r"
+fn main() {
+    let _ = cb.each(4, fn(index: Int, value: Int) -> Int { index + value })
+}
+";
+    let denied = qualified_project_diagnostics(&format!("{declarations}{pure}"), "");
+    assert_eq!(denied.len(), 1, "{denied:?}");
+    assert_eq!(denied[0].diagnostic.code, "missing-effect");
+    let allowed = pure.replace("fn main()", "fn main() uses time");
+    assert!(qualified_project_diagnostics(&format!("{declarations}{allowed}"), "").is_empty());
 }
 
 #[test]

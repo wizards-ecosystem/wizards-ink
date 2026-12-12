@@ -376,6 +376,24 @@ pub struct ForeignMember {
     pub span: Span,
 }
 
+impl ForeignMember {
+    /// A native function exercises every callback's written row even if the
+    /// supplied callable is pure. Derivation and inference use the same rows.
+    pub(crate) fn binding_rows<'a>(
+        &'a self,
+        module: &'a Module,
+    ) -> impl Iterator<Item = &'a UsesClause> {
+        let callbacks = self.params.iter().filter_map(|param| {
+            if let TypeRefKind::Fn { uses, .. } = &module.ty(param.ty).kind {
+                uses.as_ref()
+            } else {
+                None
+            }
+        });
+        self.uses.iter().chain(callbacks)
+    }
+}
+
 /// `interface Name<Params> { fn requirement(...) }` ([ADR-0133]).
 #[derive(Clone, Debug)]
 pub struct InterfaceDef {
