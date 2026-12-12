@@ -21,6 +21,7 @@ import tool_locations.Position
 import tool_locations.Units
 import tool_paths
 import tool_rpc
+import tool_rpc.Invalid
 import tool_rpc.Message
 
 struct Document {
@@ -33,6 +34,17 @@ enum Phase {
     AwaitingInitialized
     Ready
     ShuttingDown
+}
+
+enum Method {
+    Initialize
+    Initialized
+    Shutdown
+    Exit
+    Cancel
+    Document
+    Feature
+    Other
 }
 
 struct Server {
@@ -87,99 +99,211 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
                 return Err(why)
             }
         }
-        let message = match tool_rpc.parse(value) {
-            Ok(message) => message
+        let message = match parse_message(value) {
+            Ok(Some(message)) => message
+            Ok(None) => continue
             Err(invalid) => {
-                if tool_json.get(value, "id").is_some()
-                    || tool_json.text(value, "method").is_none() {
-                    error(invalid.id ?? json.Value.Null, invalid.code, invalid.message)
-                }
+                error(invalid.id ?? json.Value.Null, invalid.code, invalid.message)
                 continue
             }
         }
-        if message.method == "exit" && message.id.is_none() {
+        let method = classify(message.method)
+        if refuse_shape(message, method) {
+            continue
+        }
+        if method == Method.Exit {
             return if server.phase == Phase.ShuttingDown {
                 Ok(())
             } else {
                 Err("exit without shutdown")
             }
         }
-        dispatch(caps, &server, message)
+        dispatch(caps, &server, message, method)
     }
 }
 
-fn dispatch(caps: Caps, server: inout Server, message: Message) uses env, fs.read, io {
-    let method = message.method
-    let request = message.id
-    let params = message.params
-    if method == "$/cancelRequest" && request.is_none() {
+fn parse_message(value: json.Value) -> Result<Message?, Invalid> {
+    if !tool_rpc.object(value) {
+        return Err(
+            Invalid(id: None, code: -32600, message: "an LSP message must be an object"),
+        )
+    }
+    let id = tool_json.get(value, "id")
+    let method = tool_json.get(value, "method")
+    if id.is_some() && method.is_none()
+        && (
+            tool_json.get(value, "result").is_some()
+                || tool_json.get(value, "error").is_some()
+        ) {
+        return Ok(None)
+    }
+    if let Some(proposed) = id {
+        if !valid_id(proposed) {
+            return Err(
+                Invalid(
+                    id: None,
+                    code: -32600,
+                    message: "an LSP request id must be a string or signed 32-bit integer",
+                ),
+            )
+        }
+    }
+    if tool_json.text(value, "jsonrpc") != Some("2.0") {
+        return Err(Invalid(id, code: -32600, message: "an LSP message needs jsonrpc 2.0"))
+    }
+    let name = match method {
+        Some(json.Value.Text(text)) => text
+        _ =>
+            return Err(
+                Invalid(
+                    id,
+                    code: -32600,
+                    message: "an LSP message needs a string method",
+                ),
+            )
+    }
+    let params = match tool_json.get(value, "params") {
+        None | Some(json.Value.Null) => tool_json.object([])
+        Some(params) => params
+    }
+    Ok(Some(Message(id, method: name, params)))
+}
+
+fn valid_id(value: json.Value) -> Bool {
+    match value {
+        json.Value.Text(_) => true
+        json.Value.Number("-0") => false
+        json.Value.Number(token) => {
+            let negative = token.starts_with("-")
+            let digits = if negative { token.slice(1..token.len()) } else { token }
+            let magnitude = tool_json.decimal(digits) ?? return false
+            magnitude <= (if negative { 2147483648 } else { 2147483647 })
+        }
+        _ => false
+    }
+}
+
+fn classify(method: String) -> Method {
+    match method {
+        "initialize" => Method.Initialize
+        "initialized" => Method.Initialized
+        "shutdown" => Method.Shutdown
+        "exit" => Method.Exit
+        "$/cancelRequest" => Method.Cancel
+        "textDocument/didOpen" |
+            "textDocument/didChange" |
+            "textDocument/didSave" |
+            "textDocument/didClose" => Method.Document
+        "textDocument/codeAction" |
+            "textDocument/completion" |
+            "textDocument/hover" |
+            "textDocument/definition" |
+            "textDocument/rename" |
+            "textDocument/formatting" => Method.Feature
+        _ => Method.Other
+    }
+}
+
+fn refuse_shape(message: Message, method: Method) -> Bool uses io {
+    let notification = match method {
+        Method.Initialized | Method.Exit | Method.Cancel | Method.Document => true
+        _ => false
+    }
+    let request = match method {
+        Method.Initialize | Method.Shutdown | Method.Feature => true
+        _ => false
+    }
+    if let Some(id) = message.id {
+        if notification {
+            error(
+                id,
+                -32600,
+                "`{message.method}` is a notification and must not carry an id",
+            )
+            return true
+        }
+    } else if request {
+        return true
+    }
+    match message.params {
+        json.Value.Object(_) => false
+        json.Value.Array(_) if !notification && !request => false
+        json.Value.Array(_) => {
+            if let Some(id) = message.id {
+                error(id, -32602, "standard LSP method parameters must be an object")
+            } else {
+                show("Wizzy: standard LSP notification parameters must be an object")
+            }
+            true
+        }
+        _ => {
+            if let Some(id) = message.id {
+                error(id, -32602, "LSP method parameters must be structured")
+            } else if notification {
+                show("Wizzy: notification parameters must be structured")
+            }
+            true
+        }
+    }
+}
+
+fn lifecycle(phase: Phase, method: Method) -> (Int, String)? {
+    match phase {
+        Phase.AwaitingInitialize if method != Method.Initialize =>
+            Some((-32002, "the server is not initialized"))
+        Phase.AwaitingInitialized if method != Method.Initialize
+            && method != Method.Initialized
+            && method != Method.Shutdown =>
+            Some((-32002, "the client has not sent `initialized`"))
+        Phase.ShuttingDown => Some((-32600, "the server is shutting down"))
+        _ => None
+    }
+}
+
+fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
+    uses env, fs.read, io
+{
+    if let Some((code, why)) = lifecycle(server.phase, method) {
+        if let Some(id) = message.id {
+            error(id, code, why)
+        }
         return
     }
-    if method == "initialize" {
-        if let Some(id) = request {
-            if server.phase == Phase.AwaitingInitialize {
-                if let Err(why) = initialize(caps, &server, id, params) {
+    if let Some(id) = message.id {
+        match method {
+            Method.Initialize => {
+                if server.phase != Phase.AwaitingInitialize {
+                    error(id, -32600, "the server is already initialized")
+                } else if let Err(why) = initialize(caps, &server, id, message.params) {
                     error(id, -32602, why)
                 }
-            } else {
-                error(id, -32600, "the server is already initialized")
             }
-        }
-        return
-    }
-    if server.phase == Phase.AwaitingInitialize {
-        if let Some(id) = request {
-            error(id, -32002, "server not initialized")
-        }
-        return
-    }
-    if server.phase == Phase.ShuttingDown {
-        if let Some(id) = request {
-            error(id, -32600, "the server is shutting down")
-        }
-        return
-    }
-    if let Some(id) = request {
-        match method {
-            "shutdown" => {
+            Method.Shutdown => {
                 server.phase = Phase.ShuttingDown
                 lsp_wire.write(tool_rpc.result(id, json.Value.Null))
             }
-            "textDocument/codeAction" |
-                "textDocument/completion" |
-                "textDocument/hover" |
-                "textDocument/definition" |
-                "textDocument/rename" |
-                "textDocument/formatting" => {
-                match feature(caps, &server, method, params) {
+            Method.Feature => {
+                match feature(caps, &server, message.method, message.params) {
                     Ok(answer) => lsp_wire.write(tool_rpc.result(id, answer))
                     Err(why) => error(id, -32602, why)
                 }
             }
-            "initialized" |
-                "textDocument/didOpen" |
-                "textDocument/didChange" |
-                "textDocument/didSave" |
-                "textDocument/didClose" |
-                "exit" => error(id, -32600, "`{method}` is a notification")
-            _ => error(id, -32601, "no method `{method}`")
+            _ => error(id, -32601, "no method `{message.method}`")
         }
     } else {
-        if method == "initialized" {
-            if server.phase == Phase.AwaitingInitialized {
-                server.phase = Phase.Ready
-                publish(&server)
-            } else {
-                show("the client sent `initialized` more than once")
-            }
-            return
-        }
         match method {
-            "textDocument/didOpen" |
-                "textDocument/didChange" |
-                "textDocument/didSave" |
-                "textDocument/didClose" => {
-                match update(caps, &server, method, params) {
+            Method.Initialized => {
+                if server.phase == Phase.AwaitingInitialized {
+                    server.phase = Phase.Ready
+                    publish(&server)
+                } else {
+                    show(
+                        "Wizzy: client initialization failed: the client sent `initialized` more than once",
+                    )
+                }
+            }
+            Method.Document => {
+                match update(caps, &server, message.method, message.params) {
                     Ok(()) => publish(&server)
                     Err(why) => show(why)
                 }

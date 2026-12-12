@@ -600,6 +600,57 @@ test "a query admits each UTF-8 source version once and latches the first refusa
     subprocess.run([bootstrap, "test", probe], check=True, timeout=30)
 
 
+def lsp_lifecycle(launched, bootstrap):
+    uri = "untitled:wizzy-lifecycle"
+    open_document = {
+        "textDocument": {
+            "uri": uri, "languageId": "wizzy", "version": 1,
+            "text": "fn main() {}\n",
+        },
+    }
+    messages = [
+        request("textDocument/hover", identity="before", rpc=True),
+        request("initialize", identity="init", rpc=True),
+        request("textDocument/hover", identity="waiting", rpc=True),
+        request("textDocument/didOpen", open_document, rpc=True),
+        request("initialized", [], rpc=True),
+        request("textDocument/hover", identity="still-waiting", rpc=True),
+        {"jsonrpc": "2.0", "id": "response", "result": None},
+        request("initialized", rpc=True),
+        request("textDocument/didOpen", open_document, rpc=True),
+        request("textDocument/hover", identity=2**31, rpc=True),
+        request("extension/probe", [], identity=-(2**31), rpc=True),
+        request("textDocument/hover", [], identity="array", rpc=True),
+        {**request("extension/null", identity="null-params", rpc=True), "params": None},
+        request("textDocument/didClose", False, identity="notification-id", rpc=True),
+        request("textDocument/didClose", False, rpc=True),
+        {"method": "textDocument/didClose"},
+        request("shutdown", identity="end", rpc=True),
+        request("textDocument/hover", identity="after", rpc=True),
+        request("exit", rpc=True),
+    ]
+    data = b"".join(map(frame, messages))
+    replies = list(frames(launched("lsp", stdin=data)))
+    errors = [(reply["id"], reply["error"]["code"]) for reply in replies if "error" in reply]
+    assert errors == [
+        ("before", -32002), ("waiting", -32002), ("still-waiting", -32002),
+        (None, -32600), (-(2**31), -32601), ("array", -32602),
+        ("null-params", -32601), ("notification-id", -32600), (None, -32600),
+        ("after", -32600),
+    ]
+    publications = [
+        reply["params"] for reply in replies
+        if reply.get("method") == "textDocument/publishDiagnostics"
+    ]
+    assert publications == [{"uri": uri, "version": 1, "diagnostics": []}]
+    assert replies[-2] == {"jsonrpc": "2.0", "id": "end", "result": None}
+    if bootstrap is not None:
+        seed = subprocess.run(
+            [bootstrap, "lsp"], input=data, stdout=subprocess.PIPE, check=True, timeout=30,
+        )
+        assert replies == list(frames(seed.stdout))
+
+
 def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
@@ -627,6 +678,7 @@ def run(directory, bootstrap, compiler):
             stdout=subprocess.PIPE, check=True, timeout=150,
         ).stdout
 
+    lsp_lifecycle(launched, bootstrap)
     explanation, explained = explanation_frontends(command, launched, standard, bootstrap)
     rename_frontends(command, launched, bootstrap, directory)
 
