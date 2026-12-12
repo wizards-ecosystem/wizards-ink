@@ -840,8 +840,7 @@ fn table_of(sources: fs.Dir) -> Result<Result<wirm.Instructions, String>, fs.Err
 }
 
 /// The image of a program whose first `shown` modules are its own: checked, its world's tables
-/// built, its bodies lowered from the roots, and encoded. A standard module whose bodies are not
-/// all typed yet gives none, so a body reached in it is named as not lowered.
+/// built, its bodies lowered from the roots, and encoded.
 fn image_of(
     d: Declaration,
     shown: Int,
@@ -864,9 +863,7 @@ fn image_of(
     let program = analysis.program
     var typed_bodies = List<typed.Body>()
     for checked in program.modules {
-        if checked.not_yet.is_none() {
-            typed_bodies.extend(checked.bodies)
-        }
+        typed_bodies.extend(checked.bodies)
     }
     var made = wirm.new(table)
     match lower_world.lower_world(&made, program.world, d.modules, root) {
