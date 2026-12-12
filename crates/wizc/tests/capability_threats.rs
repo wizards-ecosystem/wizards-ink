@@ -139,7 +139,6 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
 
 #[test]
 fn a_target_beyond_the_grammar_is_refused_before_execution() {
-    let (_, checked) = clean(PURE);
     for flag in ["time:x", "net.listen:api.example.com", "fs.read:"] {
         assert!(Allowance::parse(&[flag.to_string()], false).is_err());
     }
