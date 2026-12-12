@@ -66,8 +66,7 @@ outputs = ["output.txt"]
         let mut facts = "[]";
         let mut file = "src/tools.wzi";
         let source = if name == "helper" {
-            let targets =
-                target.map_or_else(String::new, |os| format!(", targets = [\"{os}\"]"));
+            let targets = target.map_or_else(String::new, |os| format!(", targets = [\"{os}\"]"));
             writeln!(
                 manifest,
                 "[dependencies]\nbuilder = {{ version = \"1.0.0\"{targets} }}"
