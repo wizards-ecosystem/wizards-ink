@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::RootDatabase;
 use crate::compiler_control::{CompilerError, CompilerRequest, publish_default};
 use crate::db::SourceFile;
+use crate::level::Level;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
@@ -36,27 +37,58 @@ pub enum Outcome {
     Conflict(&'static str),
 }
 
-pub fn merge(base: &str, ours: &str, theirs: &str) -> Result<Outcome, CompilerError> {
+/// `level` is the language level of the package the file belongs to.
+pub fn merge(base: &str, ours: &str, theirs: &str, level: Level) -> Result<Outcome, CompilerError> {
     let db = RootDatabase::default();
-    publish_default(|request| merge_with_request(request, &db, base, ours, theirs))
+    publish_default(|request| {
+        let reader = Reader {
+            request,
+            db: &db,
+            level,
+        };
+        merge_with_reader(&reader, base, ours, theirs)
+    })
 }
 
-pub(super) fn merge_with_request(
-    request: &CompilerRequest,
-    db: &RootDatabase,
+/// One merge's sources are read under one request, database and language level.
+struct Reader<'merge> {
+    request: &'merge CompilerRequest,
+    db: &'merge RootDatabase,
+    level: Level,
+}
+
+impl Reader<'_> {
+    fn analyze(&self, source: &str) -> Result<(Arc<Lexed>, Arc<Parsed>), CompilerError> {
+        let request = self.request;
+        self.db.with_database(|db| {
+            let file = SourceFile::new(
+                request,
+                db,
+                &request.control().copy_text("<merge>")?,
+                &request.control().copy_text(source)?,
+                self.level,
+            )?;
+            Ok((request.lex(db, file)?, request.parse(db, file)?))
+        })
+    }
+}
+
+fn merge_with_reader(
+    reader: &Reader<'_>,
     base: &str,
     ours: &str,
     theirs: &str,
 ) -> Result<Outcome, CompilerError> {
+    let request = reader.request;
     for source in [base, ours, theirs] {
         request.admit_source("<merge>", source)?;
     }
     if ours == theirs {
         return Ok(Outcome::Merged(request.control().copy_text(ours)?));
     }
-    let (base_lexed, base_parsed) = analyze(request, db, base)?;
-    let (ours_lexed, ours_parsed) = analyze(request, db, ours)?;
-    let (theirs_lexed, theirs_parsed) = analyze(request, db, theirs)?;
+    let (base_lexed, base_parsed) = reader.analyze(base)?;
+    let (ours_lexed, ours_parsed) = reader.analyze(ours)?;
+    let (theirs_lexed, theirs_parsed) = reader.analyze(theirs)?;
     if !base_lexed.diagnostics.is_empty()
         || !ours_lexed.diagnostics.is_empty()
         || !theirs_lexed.diagnostics.is_empty()
@@ -83,31 +115,13 @@ pub(super) fn merge_with_request(
         ));
     }
     with_merged_clauses(
-        request,
-        db,
+        reader,
         ours,
         ours_parsed.diagnostics.len(),
         &base_clauses,
         &ours_clauses,
         &theirs_clauses,
     )
-}
-
-fn analyze(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    source: &str,
-) -> Result<(Arc<Lexed>, Arc<Parsed>), CompilerError> {
-    db.with_database(|db| {
-        let file = SourceFile::new(
-            request,
-            db,
-            &request.control().copy_text("<merge>")?,
-            &request.control().copy_text(source)?,
-            crate::level::Level::CURRENT,
-        )?;
-        Ok((request.lex(db, file)?, request.parse(db, file)?))
-    })
 }
 
 /// Every function's clause in source order; empty when one cannot be rewritten.
@@ -145,15 +159,14 @@ fn skeleton(source: &str, clauses: &[Clause]) -> String {
 }
 
 fn with_merged_clauses(
-    request: &CompilerRequest,
-    db: &RootDatabase,
+    reader: &Reader<'_>,
     ours: &str,
     ours_diagnostics: usize,
     base_clauses: &[Clause],
     ours_clauses: &[Clause],
     theirs_clauses: &[Clause],
 ) -> Result<Outcome, CompilerError> {
-    let mut merged = request.control().copy_text(ours)?;
+    let mut merged = reader.request.control().copy_text(ours)?;
     let mut expected = Vec::new();
     // Back to front, so earlier spans stay valid.
     for (our_clause, their_clause) in ours_clauses.iter().zip(theirs_clauses).rev() {
@@ -184,7 +197,7 @@ fn with_merged_clauses(
         expected.push(effects);
     }
     expected.reverse();
-    if !holds_clauses(request, db, &merged, ours_diagnostics, &expected)? {
+    if !holds_clauses(reader, &merged, ours_diagnostics, &expected)? {
         return Ok(Outcome::Conflict(
             "the merged file would not hold its clauses",
         ));
@@ -296,13 +309,12 @@ fn clause_text(lead: &str, bare: &str, effects: &BTreeSet<String>) -> String {
 
 /// Whether `text` parses as well as ours did and holds exactly the merged clauses.
 fn holds_clauses(
-    request: &CompilerRequest,
-    db: &RootDatabase,
+    reader: &Reader<'_>,
     text: &str,
     ours_diagnostics: usize,
     expected: &[BTreeSet<String>],
 ) -> Result<bool, CompilerError> {
-    let (lexed, parsed) = analyze(request, db, text)?;
+    let (lexed, parsed) = reader.analyze(text)?;
     let found = clauses(text, &lexed, &parsed.tree);
     Ok(lexed.diagnostics.is_empty()
         && parsed.diagnostics.len() <= ours_diagnostics

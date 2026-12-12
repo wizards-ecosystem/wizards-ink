@@ -287,7 +287,7 @@ impl Session {
         let prefix = &module.source[..offset as usize];
         let lexed = request
             .control()
-            .speculate(|| crate::syntax::lex_with_request(request, prefix))?;
+            .speculate(|| crate::syntax::lex_with_request(request, prefix, module.level()))?;
         let decided = (|| {
             if let Some(argument) = self.lexical_argument(request, index, &lexed)? {
                 // The prefix is lexed as a speculation; the one diagnostic the answer holds is charged here.

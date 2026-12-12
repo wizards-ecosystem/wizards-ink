@@ -1187,8 +1187,8 @@ fn frontend_agrees(sample: usize) {
     let mut compared = 0;
     let mut failures = Vec::new();
     for (label, source) in inputs.iter().step_by(sample) {
-        let lexed = syntax::lex(source).expect("stage 0 lexes");
-        let parsed = syntax::parse(source).expect("stage 0 parses");
+        let lexed = syntax::lex(source, Level::CURRENT).expect("stage 0 lexes");
+        let parsed = syntax::parse(source, Level::CURRENT).expect("stage 0 parses");
         let mut expected = syntax::dump::lexed(&lexed);
         expected.push_str(&syntax::dump::parsed(
             &parsed.tree,
@@ -1202,7 +1202,7 @@ fn frontend_agrees(sample: usize) {
         compare_dumps(label, &expected, frontend_dump(source), &mut failures);
     }
     for (label, source) in &sketches {
-        let lexed = syntax::lex(source).expect("stage 0 lexes");
+        let lexed = syntax::lex(source, Level::CURRENT).expect("stage 0 lexes");
         tokens += lexed.tokens.len();
         compared += 1;
         let actual = frontend_run(&["lex"], &Host::default(), source);

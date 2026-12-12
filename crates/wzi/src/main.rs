@@ -743,6 +743,15 @@ fn default_request() -> CompilerRequest {
     CompilerRequest::new(CompilerProfile::default())
 }
 
+/// The language level of the package a file belongs to.
+fn package_level(file: &Path) -> Result<wizc::level::Level, CompilerError> {
+    let request = default_request();
+    let root = project::project_root(&request, file)?;
+    let level = wizc::package::level_at(&request, &root)?;
+    request.try_publish()?;
+    Ok(level)
+}
+
 // The input is handed over whole, so a frontend may read it from a thread of its own.
 fn stdio(
     run: impl FnOnce(std::io::BufReader<std::io::Stdin>, &mut dyn std::io::Write) -> std::io::Result<()>,

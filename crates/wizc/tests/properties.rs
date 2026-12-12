@@ -8,6 +8,7 @@
 
 mod shrink;
 
+use wizc::level::Level;
 use wizc::syntax;
 use wizc::{check, fmt, lower};
 
@@ -283,10 +284,10 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
 fn front_end(source: &str) -> String {
     let source = source.to_string();
     std::thread::spawn(move || {
-        let lexed = syntax::lex(&source).unwrap();
-        let parsed = syntax::parse(&source).unwrap();
+        let lexed = syntax::lex(&source, Level::CURRENT).unwrap();
+        let parsed = syntax::parse(&source, Level::CURRENT).unwrap();
         let rebuilt = parsed.tree.reconstruct(&lexed, &source);
-        let lowered = lower::lower(&source).unwrap();
+        let lowered = lower::lower(&source, Level::CURRENT).unwrap();
         let _ = check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
         rebuilt
     })

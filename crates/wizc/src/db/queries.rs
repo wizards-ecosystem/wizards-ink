@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::check::{Checked, InferenceArchive};
 use crate::compiler_control::{CompilerError, publish_default};
+use crate::level::Level;
 use crate::lower::Lowered;
 use crate::project::{self, ModuleData, ModuleImports, ProgramModule};
 use crate::syntax::lexer::Lexed;
@@ -173,15 +174,17 @@ impl Request {
 
 pub(crate) fn single_source<T>(
     source: &str,
+    level: Level,
     work: impl FnOnce(&Request, &super::Database, SourceFile) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
-    publish_default(|request| single_source_with_request(request, source, work))
+    publish_default(|request| single_source_with_request(request, source, level, work))
 }
 
 /// `work` over `source`, as one use of a database of its own.
 pub(crate) fn single_source_with_request<T>(
     request: &Request,
     source: &str,
+    level: Level,
     work: impl FnOnce(&Request, &super::Database, SourceFile) -> Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
     operation::require_detached(request)?;
@@ -193,7 +196,7 @@ pub(crate) fn single_source_with_request<T>(
             db,
             &request.copy_text("<source>")?,
             &request.copy_text(source)?,
-            crate::level::Level::CURRENT,
+            level,
         )?;
         work(request, db, file)
     })

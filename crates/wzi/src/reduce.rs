@@ -8,6 +8,7 @@ use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use wizc::level::Level;
 use wizc::syntax::kind::NodeKind as N;
 use wizc::syntax::lexer::Lexed;
 use wizc::syntax::parser::Parsed;
@@ -53,7 +54,11 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
             return refuse(&format!("{}: {}", args.file.display(), io_reason(&error)));
         }
     };
-    if wizc::fmt::format(&original).is_err() {
+    let level = match super::package_level(&args.file) {
+        Ok(level) => level,
+        Err(error) => return fail(Format::Human, error),
+    };
+    if wizc::fmt::format_at(&original, level).is_err() {
         return refuse(&format!(
             "{} does not parse: the reducer keeps every candidate parsing, so it starts from a program that does",
             args.file.display()
@@ -79,6 +84,7 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
     }
     let mut search = Search {
         best: original.clone(),
+        level,
         test,
     };
     let stopped = search.fixed_point();
@@ -94,7 +100,7 @@ pub(super) fn reduce(args: &Reduction) -> ExitCode {
     if let Err(failure) = edit::publish(&target, search.best.as_bytes(), expected) {
         return fail(Format::Human, failure);
     }
-    let Search { best, test } = search;
+    let Search { best, test, .. } = search;
     let mut lines = vec![format!(
         "reduced {} from {} lines to {} in {} test run{}: {}",
         args.file.display(),
@@ -137,6 +143,7 @@ fn refuse(message: &str) -> ExitCode {
 
 struct Search {
     best: String,
+    level: Level,
     test: Test,
 }
 
@@ -156,7 +163,7 @@ impl Search {
     /// A candidate is printed from its own syntax tree by the formatter, which also refuses one that does not parse;
     /// only a strictly smaller one is run, so the search ends.
     fn adopt(&mut self, raw: &str) -> Result<bool, Stop> {
-        let Ok(candidate) = wizc::fmt::format(raw) else {
+        let Ok(candidate) = wizc::fmt::format_at(raw, self.level) else {
             return Ok(false);
         };
         if candidate.len() >= self.best.len() || !self.test.interesting(&candidate)? {
@@ -167,7 +174,7 @@ impl Search {
     }
 
     fn strip_comments(&mut self) -> Result<(), Stop> {
-        let program = Program::parse(&self.best)?;
+        let program = Program::parse(&self.best, self.level)?;
         let cuts: Vec<Edit> = program
             .lexed
             .tokens
@@ -185,7 +192,7 @@ impl Search {
     fn delete_by_level(&mut self) -> Result<(), Stop> {
         let mut depth = 1;
         loop {
-            let program = Program::parse(&self.best)?;
+            let program = Program::parse(&self.best, self.level)?;
             if program
                 .order
                 .iter()
@@ -266,7 +273,7 @@ impl Search {
 
     /// Each node in pre-order gets its replacements tried; an adopted one is tried again in its new place.
     fn replace_nodes(&mut self) -> Result<(), Stop> {
-        let mut program = Program::parse(&self.best)?;
+        let mut program = Program::parse(&self.best, self.level)?;
         let mut at = 0;
         while let Some(&node) = program.order.get(at) {
             let mut adopted = false;
@@ -277,7 +284,7 @@ impl Search {
                 }
             }
             if adopted {
-                program = Program::parse(&self.best)?;
+                program = Program::parse(&self.best, self.level)?;
             } else {
                 at += 1;
             }
@@ -296,14 +303,14 @@ struct Program {
 }
 
 impl Program {
-    fn parse(text: &str) -> Result<Self, Stop> {
+    fn parse(text: &str, level: Level) -> Result<Self, Stop> {
         let failed = |error: wizc::compiler_control::CompilerError| {
             Stop::Failed(format!(
                 "the current candidate does not parse again: {error}"
             ))
         };
-        let lexed = wizc::syntax::lex(text).map_err(failed)?;
-        let parsed = wizc::syntax::parse(text).map_err(failed)?;
+        let lexed = wizc::syntax::lex(text, level).map_err(failed)?;
+        let parsed = wizc::syntax::parse(text, level).map_err(failed)?;
         let tree = &parsed.tree;
         let mut order = Vec::with_capacity(tree.nodes.len());
         let mut parents = vec![None; tree.nodes.len()];

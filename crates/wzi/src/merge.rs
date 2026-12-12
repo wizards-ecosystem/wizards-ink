@@ -22,7 +22,11 @@ pub(super) fn merge(base: &Path, ours: &Path, theirs: &Path, out: Option<&Path>)
     let target = out.unwrap_or(ours);
     let target_is_ours = same_file::is_same_file(target, ours).is_ok_and(|same| same);
     let expected = target_is_ours.then_some(ours_text.as_bytes());
-    match wizc::merge::merge(&base_text, &ours_text, &theirs_text) {
+    let level = match super::package_level(ours) {
+        Ok(level) => level,
+        Err(error) => return fail(Format::Human, error),
+    };
+    match wizc::merge::merge(&base_text, &ours_text, &theirs_text, level) {
         Ok(wizc::merge::Outcome::Merged(text)) => {
             match edit::publish(target, text.as_bytes(), expected) {
                 Ok(()) => ExitCode::SUCCESS,

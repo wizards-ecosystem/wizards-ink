@@ -4,6 +4,7 @@ use wizc::RootDatabase;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::Diagnostic;
+use wizc::level::Level;
 use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
 use wizc::syntax::tree::Child;
@@ -45,7 +46,8 @@ pub fn input() -> Vec<u8> {
 /// Lexing tiles the source with tokens on character boundaries, from its start to its end.
 pub fn check_tokens(data: &[u8]) {
     let source = source(data);
-    let lexed = wizc::syntax::lex(&source).expect("bounded source lexes within profile v1");
+    let lexed =
+        wizc::syntax::lex(&source, Level::CURRENT).expect("bounded source lexes within profile v1");
     let mut cursor = 0_u32;
     for token in &lexed.tokens {
         assert_eq!(token.span.start, cursor);
@@ -60,8 +62,10 @@ pub fn check_tokens(data: &[u8]) {
 /// Parsing is lossless, and every node's span and child index lies inside the source and the tree.
 pub fn check_tree(data: &[u8]) {
     let source = source(data);
-    let lexed = wizc::syntax::lex(&source).expect("bounded source lexes within profile v1");
-    let parsed = wizc::syntax::parse(&source).expect("bounded source parses within profile v1");
+    let lexed =
+        wizc::syntax::lex(&source, Level::CURRENT).expect("bounded source lexes within profile v1");
+    let parsed = wizc::syntax::parse(&source, Level::CURRENT)
+        .expect("bounded source parses within profile v1");
     assert_eq!(parsed.tree.reconstruct(&lexed, &source), source);
     assert!((parsed.tree.root.0 as usize) < parsed.tree.nodes.len());
     for node in &parsed.tree.nodes {
