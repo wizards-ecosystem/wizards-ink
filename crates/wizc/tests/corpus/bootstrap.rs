@@ -124,10 +124,16 @@ fn the_compiler_reproduces_its_image_and_executable() {
         if !matches!(label.as_str(), INDEX_IMAGE | COMPOUND_IMAGE) {
             continue;
         }
-        let executable = link_program(&toolchain, &built, &program)
+        let executable = link_program(&toolchain, &built.launch, &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
-        compare_executable(case, &toolchain, &built, &executable)
-            .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        compare_executable(
+            case,
+            &toolchain,
+            &built,
+            &executable,
+            StandaloneWorld::Plain,
+        )
+        .unwrap_or_else(|error| panic!("{label}: {error:?}"));
     }
     let invalid = right.join("invalid.wzi");
     fs::write(&invalid, "fn main() { let _: Int = true }\n").unwrap();
@@ -193,9 +199,9 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
         let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
         let program =
             vm::decode_for(&bytes, &built.checked, &units).expect("verify against source");
-        let executable = link_program(toolchain, &built, &program)
+        let executable = link_program(toolchain, &built.launch, &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
-        let ran = compare_executable(case, toolchain, &built, &executable)
+        let ran = compare_executable(case, toolchain, &built, &executable, StandaloneWorld::Plain)
             .unwrap_or_else(|error| panic!("{label}: {error:?}"));
         assert_eq!(ran.stdout, expected.stdout, "{label}: executable stdout");
         assert_eq!(ran.stderr, expected.stderr, "{label}: executable stderr");

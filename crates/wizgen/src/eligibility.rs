@@ -1,4 +1,4 @@
-use wizexec::interp::builtins::runs_on_host;
+use wizexec::interp::builtins::{runs_on_host, wait_kind};
 use wizexec::native::{NativeSchedule, builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
 use wizir::code::Program;
@@ -235,7 +235,8 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
     let op = body.code[pc];
     match op {
         Op::Call(_, Callee::Builtin(id), _, _, _) => {
-            runs_on_host(program.world.builtins[id.0 as usize].row.kind)
+            let kind = program.world.builtins[id.0 as usize].row.kind;
+            runs_on_host(kind) || wait_kind(kind).is_some()
         }
         Op::Load(_, local_operand!(_, path, OperandMode::Copy | OperandMode::Move)) => {
             (path == 0
@@ -301,10 +302,16 @@ pub(super) fn schedule_op(
             closure,
             policy.unwrap_or(Reg::MAX),
         )),
-        Op::Call(dst, Callee::Builtin(id), start, count, 0) => {
+        Op::Call(dst, Callee::Builtin(id), start, count, writebacks) => {
             let kind = program.world.builtins.get(id.0 as usize)?.row.kind;
-            NativeSchedule::builtin(kind, dst, start, count)
-                .map(|_| (ScheduleOp::Builtin, dst, start, count))
+            let schedule = NativeSchedule::builtin(kind, dst, start, count)?;
+            if writebacks != 0
+                && (!matches!(schedule, NativeSchedule::HostWait(_))
+                    || builtin_writeback(program, op).is_none())
+            {
+                return None;
+            }
+            Some((ScheduleOp::Builtin, dst, start, count))
         }
         _ => None,
     }
@@ -353,7 +360,10 @@ pub(super) fn op_is_native(
             && (runs_on_host(kind) || admission.standalone && schedules_builtin_ref(op, program));
     }
     if admission.standalone && (schedule_op(op, program).is_some() || matches!(op, Op::Spawn(..))) {
-        return admission.scheduling && native_regs(op, program).into_iter().all(local);
+        return admission.scheduling
+            && native_regs(op, program).into_iter().all(local)
+            && (!matches!(op, Op::Call(_, _, _, _, 1..))
+                || builtin_call_is_native(op, body, kinds, program));
     }
     if value_refusal.is_some() {
         return false;
@@ -487,8 +497,9 @@ pub(super) fn op_is_native(
                     .is_some_and(|target| program.body(target).param_count() == count)
                 && (writebacks == 0 || local_call_writebacks(program, body, op).is_some())
         }
-        Op::Call(_, Callee::Builtin(_), _, _, _) => {
-            builtin_call_is_native(op, body, kinds, program)
+        Op::Call(_, Callee::Builtin(id), _, _, _) => {
+            wait_kind(program.world.builtins[id.0 as usize].row.kind).is_none()
+                && builtin_call_is_native(op, body, kinds, program)
                 && (admission.standalone
                     || !builtin_writeback(program, op)
                         .is_some_and(|entry| entry.ownership.is_linear()))

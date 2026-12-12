@@ -1,11 +1,14 @@
 // run
 // rules: P-NET
 // world: {"network": {"servers": [{"address": "10.0.0.5", "port": 80, "response": ["reply"], "delayMs": 50}]}}
+// stdin: 10.0.0.5\n80\n
+import std.io
 import std.net
 import std.time
 
-fn read_twice(socket: net.Socket) uses io {
+fn read_twice(socket: net.Socket, ready: Channel<()>) uses io {
     var held = socket
+    ready.send(())
     match net.read(&held, 16) {
         Ok(bytes) => print("the parked read completed with {bytes.len()} bytes")
         Err(error) => print("the parked read failed: {error}")
@@ -19,13 +22,18 @@ fn read_twice(socket: net.Socket) uses io {
 }
 
 fn main(caps: Caps) uses io, net.connect, time {
-    let host = net.host(caps, "10.0.0.5").unwrap()
+    let address = io.read_line().unwrap().unwrap()
+    let port = io.read_line().unwrap().unwrap().parse_int().unwrap()
+    let host = net.host(caps, address).unwrap()
     let (view, revoker) = revocable(host)
-    let socket = net.connect(view, 80).unwrap()
+    let socket = net.connect(view, port).unwrap()
+    let ready: Channel<()> = channel(0)
     scope {
-        let _ = spawn read_twice(socket)
+        let _ = spawn read_twice(socket, ready)
+        let _ = ready.receive()
         time.sleep_ms(10)
         close(revoker)
         print("revoked")
+        io.flush()
     }
 }

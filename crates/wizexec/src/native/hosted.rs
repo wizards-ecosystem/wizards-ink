@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 
-use crate::interp::builtins::{Host, OwnedValue, RetainMask, runs_on_host};
+use crate::interp::builtins::{Host, OwnedValue, RetainMask, WaitKind, runs_on_host};
 use crate::interp::value::{
     Capture, ClosureValue, FnValue, Heap, MapKey, PlaceError, PlaceStep, SliceRequest,
     Value as GuestValue, cleanup_plan, cleanup_values, compare_values, format_value,
@@ -159,14 +159,58 @@ pub(super) fn call_builtin(
     builtin: BuiltinId,
     pc: u32,
 ) -> i32 {
+    let kind = host.program().world.builtins[builtin.0 as usize].row.kind;
+    if !runs_on_host(kind) {
+        return HELPER_FALLBACK;
+    }
+    finish_builtin(state, host, op, pc, BuiltinStep::Immediate(kind))
+}
+
+/// A parked call still owns its window and the caller still owns the inout place.
+/// Give the driver a snapshot. Cancellation before delivery then needs no rollback.
+pub(super) fn wait_arguments(
+    state: &mut NativeState,
+    program: &Program,
+    op: Op,
+) -> Result<Vec<GuestValue>, PlaceError> {
+    let Op::Call(_, _, start, count, _) = op else {
+        return Err(PlaceError::Invalid);
+    };
+    let mut args = Vec::with_capacity(count as usize);
+    if let Some(entry) = builtin_writeback(program, op) {
+        let Place { root, path } = entry.source.place;
+        let steps = place_steps(state, program, path).ok_or(PlaceError::Invalid)?;
+        args.push(
+            with_place_root(state, root, |value| {
+                value.visit_place(&steps, GuestValue::clone)
+            })
+            .ok_or(PlaceError::Invalid)??,
+        );
+    }
+    for reg in start + args.len() as Reg..start + count {
+        args.push(state.copy_value(reg).ok_or(PlaceError::Invalid)?);
+    }
+    Ok(args)
+}
+
+pub(super) enum BuiltinStep {
+    Immediate(wizir::builtin::Builtin),
+    Completed(WaitKind, std::io::Result<crate::runtime::host::Reply>),
+}
+
+/// Only here do we transfer ownership, seat inout arguments and plan any
+/// cleanup due before the caller may observe the return value or failure.
+pub(super) fn finish_builtin(
+    state: &mut NativeState,
+    host: &mut dyn NativeHost,
+    op: Op,
+    pc: u32,
+    step: BuiltinStep,
+) -> i32 {
     let Op::Call(dst, callee, start, count, writebacks) = op else {
         return HELPER_FALLBACK;
     };
     let (program, arguments) = (host.program(), start..start + count);
-    let kind = program.world.builtins[builtin.0 as usize].row.kind;
-    if !runs_on_host(kind) {
-        return HELPER_FALLBACK;
-    }
     let (module, span) = site(program, state.body, pc).expect("a checked builtin call has a site");
     let entry = if writebacks == 0 {
         None
@@ -212,7 +256,14 @@ pub(super) fn call_builtin(
     let args = arguments
         .map(|reg| state.take_value(reg).expect("a held argument"))
         .collect();
-    let outcome = (host as &mut dyn Host).builtin(kind, args, retain.as_slice(), module, span);
+    let outcome = match step {
+        BuiltinStep::Immediate(kind) => {
+            (host as &mut dyn Host).builtin(kind, args, retain.as_slice(), module, span)
+        }
+        BuiltinStep::Completed(kind, result) => {
+            (host as &mut dyn Host).end_wait(kind, args, retain.as_slice(), result, module, span)
+        }
+    };
     let (mut value, mut owned, failure) = match outcome {
         Ok(mut success) => {
             let mut failure = None;

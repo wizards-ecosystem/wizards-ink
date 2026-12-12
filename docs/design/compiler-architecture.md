@@ -1171,8 +1171,18 @@ compares the linked bytes before it starts a process. Each link has its own fres
 directory. Each executable starts with an empty environment in a fresh directory
 containing only the case's input files and directories. The VM receives the same
 argument vector, including the executable path exactly once. Output, failures and
-exit status must agree. An object refusal fails the check. Scripted processes and
-network peers still require simulation and are reported separately.
+exit status must agree. An object refusal or a scripted world without a matching
+standalone fixture fails the check. For the process grant case the test builds a
+Wizzy helper and places it in the working directory. For the revocation case it
+binds a loopback listener before either build and grants only that endpoint. The
+peer waits for the guest to announce revocation before replying. The VM keeps
+its scripted peer and virtual time. Both runs must match the same transcript.
+
+A native host wait keeps the argument window and any inout place owned by the
+suspended frame. The driver sees a snapshot while the operation is pending.
+Completion and immediate host calls share argument transfer, writeback and the
+cleanup of retained values before the result reaches the caller. Cancellation
+can abandon the operation and unwind the frame without undoing a partial move.
 
 The bootstrap also links each image B emits for the 130 LeetCode and 14 Are We
 Fast Yet programs. Every image must pass source-bound verification and agree with

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use wizir::code::{BodyId, Reg};
+use wizir::code::{BodyId, Op, Reg};
 use wizir::ids::ModuleId;
 use wizir::span::Span;
 
@@ -22,7 +22,9 @@ use crate::scheduler::{
 };
 
 use super::cleanup::{NativeExecution, NativeExecutionStep};
+use super::hosted::{self, BuiltinStep};
 use super::{CompiledProgram, NativeChunk, NativeHost, NativeSchedule, NativeState};
+use super::{HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS};
 
 const DEFERRED_BUDGET: usize = 256;
 const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
@@ -590,14 +592,7 @@ impl Scheduler<'_> {
             NativeSchedule::Channel { op, dst, start } => {
                 return self.channel(task, op, dst, start);
             }
-            NativeSchedule::HostWait {
-                kind,
-                dst,
-                start,
-                count,
-            } => {
-                return self.host_wait(task, kind, dst, start, count);
-            }
+            NativeSchedule::HostWait(kind) => return self.host_wait(task, kind),
         }
         Ok(Progress::Continue)
     }
@@ -874,31 +869,30 @@ impl Scheduler<'_> {
         Ok(Progress::Continue)
     }
 
-    fn host_wait(
-        &mut self,
-        task: &mut Task,
-        kind: WaitKind,
-        dst: Reg,
-        start: Reg,
-        count: Reg,
-    ) -> Result<Progress, String> {
-        let end = start + count;
-        let (_, _, module, span) = task.site(self.host);
-        let host: &mut dyn Host = self.host;
+    fn host_wait(&mut self, task: &mut Task, kind: WaitKind) -> Result<Progress, String> {
+        let (body, pc, module, span) = task.site(self.host);
+        let program = self.host.program();
+        let op = program.body(body).code[pc as usize];
+        let Op::Call(dst, ..) = op else {
+            return Err("a native wait requires a call".into());
+        };
         let result = if let Some(completion) = task.completion.take() {
             assert_eq!(task.host_wait.take(), Some(completion.op));
             completion.result
         } else if let Some(op) = task.host_wait {
             return Ok(Progress::Park(Wait::Host(op)));
         } else {
-            let state = task.execution.state_mut();
-            let args = (start..end)
-                .map(|reg| {
-                    state
-                        .copy_value(reg)
-                        .ok_or("a native wait has an empty argument")
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let args = match hosted::wait_arguments(task.execution.state_mut(), program, op) {
+                Ok(args) => args,
+                Err(error) => {
+                    let span =
+                        super::builtin_writeback(program, op).map_or(span, |entry| entry.span);
+                    let mut failure = self.host.raise(module, span, error.to_string());
+                    failure.stack = task.execution.trace(program);
+                    return Ok(Progress::Fail(failure));
+                }
+            };
+            let host: &mut dyn Host = self.host;
             match host.begin_wait(kind, &args, module, span) {
                 Ok(Prepared::Submit(op)) => {
                     let id = host.driver().submit(op);
@@ -914,24 +908,24 @@ impl Scheduler<'_> {
             }
         };
         let state = task.execution.state_mut();
-        let args = (start..end)
-            .map(|reg| {
-                state
-                    .take_value(reg)
-                    .ok_or("a native wait lost its argument")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        match host.end_wait(kind, args, &[], result, module, span) {
-            Ok(success) => {
-                assert!(success.writeback.is_none() && success.owned.is_empty());
-                state.write_value(dst, success.value);
-                Ok(Progress::Continue)
+        match hosted::finish_builtin(
+            state,
+            self.host,
+            op,
+            pc,
+            BuiltinStep::Completed(kind, result),
+        ) {
+            HELPER_SUCCESS => Ok(Progress::Continue),
+            HELPER_RAISED => {
+                let mut failure = state.raised.take().ok_or("a failed wait has no panic")?;
+                failure.stack = task.execution.trace(self.host.program());
+                Ok(Progress::Fail(failure))
             }
-            Err(mut failure) => {
-                assert!(failure.owned.is_empty());
-                failure.panic.stack = task.execution.trace(self.host.program());
-                Ok(Progress::Fail(failure.panic))
+            HELPER_DELIVERY => {
+                task.execution.begin_delivery(self.host.program(), dst)?;
+                Ok(Progress::Resume)
             }
+            _ => Err("a native wait lost its arguments".into()),
         }
     }
 

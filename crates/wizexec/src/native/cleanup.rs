@@ -128,6 +128,18 @@ impl NativeExecution {
         &self.active.as_ref().expect("an active native task").state
     }
 
+    pub(super) fn begin_delivery(&mut self, program: &Program, dst: Reg) -> Result<(), String> {
+        let mut active = self.active.take().expect("an active native task");
+        let delivery = active
+            .state
+            .delivery
+            .take()
+            .ok_or("a suspended builtin has no delivery")?;
+        self.cleanup
+            .push(Cleanup::delivery(active, program, Some(dst), delivery));
+        Ok(())
+    }
+
     pub fn state_mut(&mut self) -> &mut NativeState {
         &mut self.active.as_mut().expect("an active native task").state
     }
@@ -402,20 +414,7 @@ impl NativeExecution {
                         pairs,
                     ));
                 }
-                NativeChunk::CallDelivery { dst } => {
-                    let mut active = self.active.take().expect("an active native task");
-                    let delivery = active
-                        .state
-                        .delivery
-                        .take()
-                        .ok_or("a suspended builtin has no delivery")?;
-                    self.cleanup.push(Cleanup::delivery(
-                        active,
-                        host.program(),
-                        Some(dst),
-                        delivery,
-                    ));
-                }
+                NativeChunk::CallDelivery { dst } => self.begin_delivery(host.program(), dst)?,
                 NativeChunk::Raised(failure) => self.fail(host, failure),
                 NativeChunk::Trapped(trap) => {
                     let site = site(host.program(), trap.body, trap.pc);

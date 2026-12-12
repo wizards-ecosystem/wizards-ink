@@ -207,18 +207,6 @@ pub trait NativeHost: Host {
     }
 }
 
-fn native_host_wait(kind: wizir::builtin::Builtin) -> Option<crate::interp::builtins::WaitKind> {
-    use crate::interp::builtins::{WaitKind, wait_kind};
-    use wizir::builtin::CapOp;
-    // The parked call keeps its arguments in the register window and delivers one result.
-    wait_kind(kind).filter(|kind| {
-        matches!(
-            kind,
-            WaitKind::Sleep { .. } | WaitKind::Net(CapOp::NetConnect | CapOp::NetListen)
-        )
-    })
-}
-
 /// Counted per OS thread since the last reset.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct NativeTransitions {
@@ -422,12 +410,7 @@ pub enum NativeSchedule {
         dst: Reg,
         start: Reg,
     },
-    HostWait {
-        kind: crate::interp::builtins::WaitKind,
-        dst: Reg,
-        start: Reg,
-        count: u32,
-    },
+    HostWait(crate::interp::builtins::WaitKind),
 }
 
 impl NativeSchedule {
@@ -446,12 +429,7 @@ impl NativeSchedule {
             (Builtin::ChanReceive, 1) => Operation::Receive,
             (Builtin::ChanClose, 1) => Operation::Close,
             _ => {
-                return Some(Self::HostWait {
-                    kind: native_host_wait(kind)?,
-                    dst,
-                    start,
-                    count,
-                });
+                return Some(Self::HostWait(crate::interp::builtins::wait_kind(kind)?));
             }
         };
         Some(Self::Channel { op, dst, start })
@@ -566,7 +544,9 @@ pub fn builtin_writeback(program: &Program, op: Op) -> Option<Writeback> {
         return None;
     };
     let kind = program.world.builtins.get(id.0 as usize)?.row.kind;
-    if !crate::interp::builtins::runs_on_host(kind) {
+    if !crate::interp::builtins::runs_on_host(kind)
+        && crate::interp::builtins::wait_kind(kind).is_none()
+    {
         return None;
     }
     let [entry] = program.writebacks.get(writebacks as usize)?.as_slice() else {

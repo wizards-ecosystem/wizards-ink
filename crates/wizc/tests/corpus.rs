@@ -1702,16 +1702,11 @@ fn every_executable_behaves_as_the_vm() {
         .filter(|case| selected(&case.label))
         .collect();
     let mut ran = 0;
-    let mut seeded = 0;
     let mut refused = Vec::new();
     let mut failures = Vec::new();
     // A concurrent fork can inherit another worker's writable executable until exec.
     // Keep the link, copy and launch sequence in one process lane.
     for case in cases.iter().filter(|case| runs(case)) {
-        if case.world != SimulationWorld::default() {
-            seeded += 1;
-            continue;
-        }
         match catch_unwind(AssertUnwindSafe(|| executable_against_vm(case, &toolchain))) {
             Ok(Ok(())) => ran += 1,
             Ok(Err(ExecutableError::NoMain)) => {}
@@ -1727,10 +1722,10 @@ fn every_executable_behaves_as_the_vm() {
             )),
         }
     }
-    require_selection(ran + refused.len() + seeded + failures.len());
+    require_selection(ran + refused.len() + failures.len());
     refused.sort();
     println!(
-        "{ran} built twice and run as executables; {} refused by the object backend; {seeded} left to the VM for scripted processes or network",
+        "{ran} built twice and run as executables; {} refused by the object backend",
         refused.len(),
     );
     for refusal in &refused {
@@ -1752,10 +1747,17 @@ enum ExecutableError {
     Failed(String),
 }
 
+impl From<std::io::Error> for ExecutableError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
 fn executable_against_vm(
     case: &Case,
     toolchain: &wizgen::Toolchain,
 ) -> Result<(), ExecutableError> {
+    let world = standalone_world(case, toolchain)?;
     let build = || {
         let built = built_of(case, case.project.as_deref()).map_err(ExecutableError::Failed)?;
         if built.checked.main_entry().is_none() {
@@ -1765,7 +1767,26 @@ fn executable_against_vm(
         let mono = vm::compile_mono(&built.checked, &units).map_err(|error| {
             ExecutableError::Failed(format!("mono image does not compile: {error}"))
         })?;
-        let bytes = link_program(toolchain, &built, &mono)?;
+        let narrowed;
+        let launch = if let StandaloneWorld::Network { listener, .. } = &world {
+            let port = listener.local_addr()?.port();
+            let allowance = Allowance::parse(
+                built.checked.world(),
+                &[
+                    "io".into(),
+                    "time".into(),
+                    format!("net.connect:127.0.0.1:{port}"),
+                ],
+                false,
+            )
+            .map_err(|error| ExecutableError::Failed(error.to_string()))?;
+            narrowed = Launch::authorize(&built.checked, &built.modules, &allowance)
+                .map_err(|error| ExecutableError::Failed(format!("loopback launch: {error:?}")))?;
+            &narrowed
+        } else {
+            &built.launch
+        };
+        let bytes = link_program(toolchain, launch, &mono)?;
         Ok((built, bytes))
     };
     let (_, first) = build()?;
@@ -1783,16 +1804,16 @@ fn executable_against_vm(
             second.len()
         )));
     }
-    compare_executable(case, toolchain, &built, &second).map(drop)
+    compare_executable(case, toolchain, &built, &second, world).map(drop)
 }
 
 fn link_program(
     toolchain: &wizgen::Toolchain,
-    built: &Built,
+    launch: &Launch,
     mono: &Program,
 ) -> Result<Vec<u8>, ExecutableError> {
     let record = wizexec::authority::record::LaunchRecord {
-        launch: built.launch.clone(),
+        launch: launch.clone(),
         profile: ExecutionProfile::default(),
     };
     let record = record
@@ -1808,8 +1829,9 @@ fn compare_executable(
     toolchain: &wizgen::Toolchain,
     built: &Built,
     executable: &[u8],
+    world: StandaloneWorld<'_>,
 ) -> Result<Reported, ExecutableError> {
-    let (program, ran) = run_alone(executable, toolchain.target(), case);
+    let (program, ran) = run_alone(executable, toolchain.target(), case, world)?;
     let vm = reported_by_wzi_run(built, case, program);
     if ran != vm {
         return Err(ExecutableError::Failed(format!(
@@ -1870,9 +1892,119 @@ fn user_arguments(case: &Case) -> &[String] {
     case.args.get(1..).unwrap_or_default()
 }
 
+enum StandaloneWorld<'case> {
+    Plain,
+    Process(String, Vec<u8>),
+    Network {
+        listener: std::net::TcpListener,
+        response: &'case [u8],
+    },
+}
+
+const PARKED_READ_CASE: &str = concat!(
+    "crates/wizc/tests/programs/capabilities/",
+    "a_read_parked_before_a_revocation_completes_and_the_next_is_denied.wzi",
+);
+const REVOCATION_MARKER: &[u8] = b"revoked\n";
+
+fn standalone_world<'case>(
+    case: &'case Case,
+    toolchain: &wizgen::Toolchain,
+) -> Result<StandaloneWorld<'case>, ExecutableError> {
+    let world = &case.world;
+    if *world == SimulationWorld::default() {
+        return Ok(StandaloneWorld::Plain);
+    }
+    let unsupported =
+        || ExecutableError::Failed("no standalone fixture for the scripted world".to_string());
+    if let [child] = world.processes.as_slice()
+        && world.network == wizexec::runtime::ScriptedNetwork::default()
+    {
+        let name = child
+            .exe
+            .strip_prefix("./")
+            .filter(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            })
+            .ok_or_else(unsupported)?;
+        let [stdout] = child.stdout.as_slice() else {
+            return Err(unsupported());
+        };
+        if child.code != 0
+            || child.pid != 0
+            || child.delay_ms != 0
+            || child.signal.is_some()
+            || !child.stderr.is_empty()
+            || !stdout
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b' ')
+        {
+            return Err(unsupported());
+        }
+        let file = format!("{name}{}", toolchain.target().executable_suffix());
+        let source =
+            format!("import std.io\n\nfn main() uses io {{\n    io.write(\"{stdout}\")\n}}\n");
+        let modules = project::with_prelude(vec![analyzed_at(
+            name,
+            &format!("{name}.wzi"),
+            source,
+            Level::CURRENT,
+        )])
+        .map_err(|error| ExecutableError::Failed(error.to_string()))?;
+        let checked = project::check_modules(&modules, 0)
+            .map_err(|error| ExecutableError::Failed(error.to_string()))?;
+        let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+        let mono = vm::compile_mono(&checked, &units)
+            .map_err(|error| ExecutableError::Failed(error.to_string()))?;
+        let bytes = link_program(toolchain, &Launch::unflagged(&checked), &mono)?;
+        return Ok(StandaloneWorld::Process(file, bytes));
+    }
+    if let [server] = world.network.servers.as_slice()
+        && let [response] = server.response.as_slice()
+        && case.label == PARKED_READ_CASE
+        && world.processes.is_empty()
+        && world.network.names.is_empty()
+        && world.network.clients.is_empty()
+        && case.allow.is_empty()
+        && !server.refuse
+        && server.delay_ms != 0
+        && (1..=16).contains(&response.len())
+        && case.stdin == format!("{}\n{}\n", server.address, server.port).as_bytes()
+    {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        return Ok(StandaloneWorld::Network {
+            listener,
+            response: response.as_bytes(),
+        });
+    }
+    Err(unsupported())
+}
+
+fn write_executable(path: &Path, bytes: &[u8]) {
+    use std::io::Write;
+
+    let mut executable = std::fs::File::create_new(path).expect("a new executable");
+    executable.write_all(bytes).expect("write the executable");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("make the executable runnable");
+    }
+}
+
 /// Run a standalone executable with its recorded inputs, no environment and no `PATH`.
 /// Return its path so the VM sees the same argv[0].
-fn run_alone(executable: &[u8], target: wizgen::Target, case: &Case) -> (String, Reported) {
+fn run_alone(
+    executable: &[u8],
+    target: wizgen::Target,
+    case: &Case,
+    world: StandaloneWorld<'_>,
+) -> Result<(String, Reported), ExecutableError> {
     use std::io::Write;
     static RUNS: AtomicUsize = AtomicUsize::new(0);
     let directory = std::env::temp_dir().join(format!(
@@ -1882,15 +2014,20 @@ fn run_alone(executable: &[u8], target: wizgen::Target, case: &Case) -> (String,
     ));
     std::fs::create_dir(&directory).expect("a new directory for the executable");
     let program = directory.join(format!("program{}", target.executable_suffix()));
-    std::fs::write(&program, executable).expect("write the executable");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
-            .expect("make the executable runnable");
-    }
+    write_executable(&program, executable);
     let inputs = directory.join("inputs");
     seed_working_directory(&inputs, case);
+    let input = match &world {
+        StandaloneWorld::Network { listener, .. } => {
+            let port = listener.local_addr()?.port();
+            format!("127.0.0.1\n{port}\n").into_bytes()
+        }
+        StandaloneWorld::Process(name, bytes) => {
+            write_executable(&inputs.join(name), bytes);
+            case.stdin.clone()
+        }
+        StandaloneWorld::Plain => case.stdin.clone(),
+    };
     let mut child = std::process::Command::new(&program)
         .args(user_arguments(case))
         .env_clear()
@@ -1901,21 +2038,96 @@ fn run_alone(executable: &[u8], target: wizgen::Target, case: &Case) -> (String,
         .spawn()
         .expect("start the executable");
     let mut stdin = child.stdin.take().expect("the executable's input");
-    let input = case.stdin.clone();
     let feeder = std::thread::spawn(move || {
         let _ = stdin.write_all(&input);
     });
-    let output = child.wait_with_output().expect("the executable finishes");
+    let output = match world {
+        StandaloneWorld::Plain => child.wait_with_output(),
+        world => run_scripted(child, world),
+    };
     feeder.join().expect("the input is fed");
     std::fs::remove_dir_all(&directory).expect("remove the executable's directory");
-    (
+    let output = output?;
+    Ok((
         program.display().to_string(),
         Reported {
             stdout: output.stdout,
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             exit: exit_status(output.status),
         },
-    )
+    ))
+}
+
+fn run_scripted(
+    mut child: std::process::Child,
+    world: StandaloneWorld<'_>,
+) -> std::io::Result<std::process::Output> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+
+    let limit = Duration::from_secs(10);
+    let deadline = Instant::now() + limit;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let network = match world {
+        StandaloneWorld::Network { listener, response } => Some((listener, response)),
+        _ => None,
+    };
+    let marker = if network.is_some() {
+        REVOCATION_MARKER
+    } else {
+        &[]
+    };
+    let (seen, wait) = std::sync::mpsc::sync_channel(1);
+    std::thread::scope(|threads| {
+        let out = threads.spawn(move || {
+            let mut bytes = vec![0; marker.len()];
+            let read = stdout.read_exact(&mut bytes);
+            let _ = seen.send(read.is_ok() && bytes == marker);
+            read?;
+            stdout.read_to_end(&mut bytes)?;
+            Ok::<_, std::io::Error>(bytes)
+        });
+        let err = threads.spawn(move || {
+            let mut bytes = Vec::new();
+            stderr.read_to_end(&mut bytes)?;
+            Ok::<_, std::io::Error>(bytes)
+        });
+        let status = (|| {
+            if let Some((listener, response)) = &network {
+                if wait.recv_timeout(limit) != Ok(true) {
+                    return Err(std::io::Error::other(
+                        "the executable did not announce the network reply",
+                    ));
+                }
+                let (mut stream, _) = listener.accept()?;
+                stream.set_write_timeout(Some(limit))?;
+                stream.write_all(response)?;
+            }
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+                if Instant::now() >= deadline {
+                    return Err(std::io::Error::other(
+                        "the scripted executable did not finish",
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })();
+        if status.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let stdout = out.join().expect("read stdout");
+        let stderr = err.join().expect("read stderr");
+        Ok(std::process::Output {
+            status: status?,
+            stdout: stdout?,
+            stderr: stderr?,
+        })
+    })
 }
 
 #[cfg(unix)]

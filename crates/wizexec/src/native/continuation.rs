@@ -214,7 +214,7 @@ impl CompiledProgram {
                         },
                         op if op == ScheduleOp::Builtin as u32 => {
                             let program = host.program();
-                            let Op::Call(dst, Callee::Builtin(id), start, count, 0) =
+                            let Op::Call(dst, Callee::Builtin(id), start, count, _) =
                                 program.body(active).code[exit.pc as usize]
                             else {
                                 return Err("a builtin schedule requires a checked call".into());
