@@ -186,30 +186,37 @@ pub fn lower(
     match l.missing {
         Some(why) => Err(why)
         None => {
-            l.program.builtin_results = builtin_results(&l)
+            l.program.builtin_signatures = builtin_signatures(&l)
             Ok(l.program)
         }
     }
 }
 
-/// Each pooled builtin's result as its declared signature gives it, a type parameter `Any`.
-fn builtin_results(l: inout Lowering) -> List<Rep> {
-    var results = Map<String, Rep>()
+/// Each pooled builtin's parameter and result types over its type variables.
+fn builtin_signatures(l: inout Lowering) -> List<(List<wirm.ShapeId>, wirm.ShapeId)> {
+    var found = Map<String, (List<wirm.ShapeId>, wirm.ShapeId)>()
     for builtin in l.world.builtins {
         if l.program.builtins.index[builtin.identity].is_some() {
-            let id = shape_of(&l, builtin.signature.result)
-            results[builtin.identity] = wirm.rep_of(l.program, id)
+            var params = List<wirm.ShapeId>()
+            for param in builtin.signature.params {
+                params.push(lower_world.shape(&l.program, l.world, param.ty, true))
+            }
+            let result = lower_world.shape(
+                &l.program,
+                l.world,
+                builtin.signature.result,
+                true,
+            )
+            found[builtin.identity] = (params, result)
         }
     }
-    l
-        .program
-        .builtins
-        .items
-        .map(
-            fn(signature) {
-                results[signature] ?? panic("missing builtin signature `{signature}`")
-            },
+    var signatures = List<(List<wirm.ShapeId>, wirm.ShapeId)>()
+    for signature in l.program.builtins.items {
+        signatures.push(
+            found[signature] ?? panic("missing builtin signature `{signature}`"),
         )
+    }
+    signatures
 }
 
 fn lower_body(l: inout Lowering, id: wirm.BodyId) {
@@ -826,10 +833,12 @@ fn record_temporary(b: inout wirm.Body, pc: Int, release: holds.Release) {
 pub fn lends(l: inout Lowering, pc: Int, ty: TypeId) {
     let found = class(&l, ty)
     l.b.set_class(pc, found)
-    let lent = shape(&l, ty)
-    match wirm.rep_of(l.program, lent) {
+    match rep(&l, ty) {
         AnyRep | IntRep | FloatRep | FixedRep(_) | RawRep(_) | BoolRep | UnitRep => {}
-        _ => l.b.narrow(pc, lent)
+        _ => {
+            let lent = shape(&l, ty)
+            l.b.narrow(pc, lent)
+        }
     }
 }
 
@@ -840,97 +849,34 @@ pub fn closed(l: inout Lowering, ty: TypeId) -> TypeId {
 
 /// The representation a value of a type of the body has in this instance (ADR-0228).
 pub fn rep(l: inout Lowering, ty: TypeId) -> Rep {
-    let id = shape(&l, ty)
-    wirm.rep_of(l.program, id)
+    let at = closed(&l, ty)
+    if let Failed | Unsolved(_) = types.kind(l.world.types, at) {
+        broken(&l, "a type the check left unsolved")
+    }
+    representation(l.program, l.world, at)
+}
+
+fn representation(program: wirm.Program, found: World, ty: TypeId) -> Rep {
+    match types.kind(found.types, ty) {
+        Scalar(name) => scalar_rep(name)
+        Never | Generic(_) => AnyRep
+        Tuple(parts) => if parts.count == 0 { UnitRep } else { TupleRep(parts.count) }
+        Container(name, _) => container_rep(name)
+        Callable(_, _, _) => CallableRep
+        Nominal(def, _) => lower_world.nominal(program, found, def)
+        Failed | Unsolved(_) => AnyRep
+    }
 }
 
 /// The concrete type a value of a type of the body has in this instance (ADR-0236 item 2).
 pub fn shape(l: inout Lowering, ty: TypeId) -> wirm.ShapeId {
     let at = closed(&l, ty)
-    if let Failed | Unsolved(_) = types.kind(l.world.types, at) {
-        broken(&l, "a type the check left unsolved")
-    }
-    shape_of(&l, at)
-}
-
-/// The type table's entry for a closed type, its parts entered first; a type variable left open
-/// in an erased instance is `Any`.
-fn shape_of(l: inout Lowering, ty: TypeId) -> wirm.ShapeId {
-    if let Some(found) = l.program.shape_ids[ty] {
+    if let Some(found) = l.program.shape_ids[at] {
         return found
     }
-    let made = match types.kind(l.world.types, ty) {
-        Scalar(name) => wirm.Shape.KindShape(scalar_rep(name))
-        Never | Generic(_) | Failed | Unsolved(_) => wirm.Shape.KindShape(AnyRep)
-        Tuple(parts) =>
-            if parts.count == 0 {
-                wirm.Shape.KindShape(UnitRep)
-            } else {
-                wirm.Shape.TupleShape(parts_of(&l, parts))
-            }
-        Container(name, parts) => container_shape(name, parts_of(&l, parts))
-        Callable(parts, result, _) => {
-            let params = parts_of(&l, parts)
-            wirm.Shape.FunctionShape(false, params, shape_of(&l, result))
-        }
-        Nominal(def, args) => {
-            let parts = l.world.types.items(args)
-            return nominal_shape(&l, ty, def, parts)
-        }
-    }
-    let id = wirm.shape(&l.program, made)
-    l.program.shape_ids[ty] = id
-    id
-}
-
-fn parts_of(l: inout Lowering, parts: types.Run) -> List<wirm.ShapeId> {
-    var found = List<wirm.ShapeId>()
-    for part in l.world.types.items(parts) {
-        found.push(shape_of(&l, part))
-    }
-    found
-}
-
-/// A struct's or enum's entry names each field's or payload's type at the type's arguments; the
-/// runtime's own `Fault` and `Secret` are kinds.
-fn nominal_shape(
-    l: inout Lowering,
-    ty: TypeId,
-    def: Int,
-    args: List<TypeId>,
-) -> wirm.ShapeId {
-    let declared = l.world.defs[def]
-    match lower_world.nominal(l.program, l.world, def) {
-        StructRep(id) => {
-            let reserved = wirm.reserve(&l.program, ty)
-            var fields = List<wirm.ShapeId>()
-            for field in declared.fields {
-                let field_ty = types.instantiate(&l.world.types, field.ty, args)
-                fields.push(shape_of(&l, field_ty))
-            }
-            wirm.fill(&l.program, reserved, wirm.Shape.StructShape(id, fields))
-            reserved
-        }
-        EnumRep(id) => {
-            let reserved = wirm.reserve(&l.program, ty)
-            var payloads = List<List<wirm.ShapeId>>()
-            for variant in declared.variants {
-                var payload = List<wirm.ShapeId>()
-                for part in variant.payload {
-                    let part_ty = types.instantiate(&l.world.types, part, args)
-                    payload.push(shape_of(&l, part_ty))
-                }
-                payloads.push(payload)
-            }
-            wirm.fill(&l.program, reserved, wirm.Shape.EnumShape(id, payloads))
-            reserved
-        }
-        rep => {
-            let id = wirm.kind(&l.program, rep)
-            l.program.shape_ids[ty] = id
-            id
-        }
-    }
+    let made = lower_world.shape(&l.program, l.world, at, false)
+    l.program.shape_ids[at] = made
+    made
 }
 
 fn scalar_rep(name: String) -> Rep {
@@ -956,18 +902,18 @@ fn scalar_rep(name: String) -> Rep {
     }
 }
 
-fn container_shape(name: String, parts: List<wirm.ShapeId>) -> wirm.Shape {
-    match (name, parts.len()) {
-        ("List", 1) => wirm.Shape.ListShape(parts[0])
-        ("Map", 2) => wirm.Shape.MapShape(parts[0], parts[1])
-        ("Set", 1) => wirm.Shape.SetShape(parts[0])
-        ("Deque", 1) => wirm.Shape.DequeShape(parts[0])
-        ("Heap", 1) => wirm.Shape.HeapShape(parts[0])
-        ("Task", 1) => wirm.Shape.TaskShape(parts[0])
-        ("Channel", 1) => wirm.Shape.ChanShape(parts[0])
+fn container_rep(name: String) -> Rep {
+    match name {
+        "List" => ListRep
+        "Map" => MapRep
+        "Set" => SetRep
+        "Deque" => DequeRep
+        "Heap" => HeapRep
+        "Task" => TaskRep
+        "Channel" => ChanRep
         _ =>
             panic(
-                "the language source names a container `{name}` of {parts.len()} types no representation holds",
+                "the language source names a container `{name}` no representation holds",
             )
     }
 }

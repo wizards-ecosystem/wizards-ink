@@ -5,7 +5,7 @@
 import toml
 import toml.Entry
 import toml.Value
-import wirm.Rep
+import wirm.Shape
 
 /// What one operand of an instruction is, and so how many words it takes.
 pub enum Kind {
@@ -74,16 +74,30 @@ pub enum Access {
 /// index.
 pub enum ResultRule {
     NoResult
-    OfRep(Rep)
+    /// A type with no parts.
+    OfShape(Shape)
+    OfSet
+    OfDeque
     OfOption
-    OfResult
     OfNumber(Int)
     OfNumeric(Int)
     OfOperand(Int)
+    OfPath(Int)
     OfStore(Int, Int)
+    OfFunction(Int)
+    OfBuiltin(Int)
+    OfConstructor(Int)
     OfVariant(Int, Int)
-    OfTuple(Int)
-    OfDecomposition(Int)
+    OfList(Int, Int)
+    OfTuple(Int, Int)
+    OfMap(Int, Int)
+    OfClosure(Int)
+    OfElement(Int, Int)
+    OfItem(Int)
+    OfSome(Int)
+    OfTask(Int)
+    OfSupervised(Int)
+    OfFields(Int, Int)
     OfConstant(Int)
     OfBody(Int)
     OfCall(Int)
@@ -295,13 +309,32 @@ fn result_of(
         "domain" if reads(at, operands, [Kind.NumberArg]) => ResultRule.OfNumber(at[0])
         "domain" if reads(at, operands, [Kind.NumericArg]) => ResultRule.OfNumeric(at[0])
         "operand" if reads(at, operands, [Kind.OperandArg]) => ResultRule.OfOperand(at[0])
+        "path" if reads(at, operands, [Kind.OperandArg]) => ResultRule.OfPath(at[0])
         "store" if reads(at, operands, [Kind.PlaceArg, Kind.OperandArg]) =>
             ResultRule.OfStore(at[0], at[1])
+        "function" if reads(at, operands, [Kind.FunctionArg]) =>
+            ResultRule.OfFunction(at[0])
+        "builtin" if reads(at, operands, [Kind.BuiltinArg]) => ResultRule.OfBuiltin(at[0])
+        "constructor" if reads(at, operands, [Kind.StructArg]) =>
+            ResultRule.OfConstructor(at[0])
         "variant" if reads(at, operands, [Kind.EnumArg, Kind.VariantArg]) =>
             ResultRule.OfVariant(at[0], at[1])
-        "tuple" if reads(at, operands, [Kind.CountArg]) => ResultRule.OfTuple(at[0])
-        "tuple" if reads(at, operands, [Kind.DecompositionArg]) =>
-            ResultRule.OfDecomposition(at[0])
+        "list" if reads(at, operands, [Kind.RegArg, Kind.CountArg]) =>
+            ResultRule.OfList(at[0], at[1])
+        "tuple" if reads(at, operands, [Kind.RegArg, Kind.CountArg]) =>
+            ResultRule.OfTuple(at[0], at[1])
+        "map" if reads(at, operands, [Kind.RegArg, Kind.CountArg]) =>
+            ResultRule.OfMap(at[0], at[1])
+        "closure" if reads(at, operands, [Kind.BodyArg]) => ResultRule.OfClosure(at[0])
+        "element" if reads(at, operands, [Kind.RegArg, Kind.PathArg]) =>
+            ResultRule.OfElement(at[0], at[1])
+        "item" if reads(at, operands, [Kind.OperandArg]) => ResultRule.OfItem(at[0])
+        "some" if reads(at, operands, [Kind.OperandArg]) => ResultRule.OfSome(at[0])
+        "task" if reads(at, operands, [Kind.RegArg]) => ResultRule.OfTask(at[0])
+        "supervised" if reads(at, operands, [Kind.RegArg]) =>
+            ResultRule.OfSupervised(at[0])
+        "fields" if reads(at, operands, [Kind.OperandArg, Kind.DecompositionArg]) =>
+            ResultRule.OfFields(at[0], at[1])
         "returns" if reads(at, operands, [Kind.ConstantArg]) =>
             ResultRule.OfConstant(at[0])
         "returns" if reads(at, operands, [Kind.BodyArg]) => ResultRule.OfBody(at[0])
@@ -317,21 +350,15 @@ fn result_of(
 fn fixed_result(word: String) -> ResultRule? {
     match word {
         "none" => Some(ResultRule.NoResult)
-        "int" => Some(ResultRule.OfRep(Rep.IntRep))
-        "float" => Some(ResultRule.OfRep(Rep.FloatRep))
-        "bool" => Some(ResultRule.OfRep(Rep.BoolRep))
-        "unit" => Some(ResultRule.OfRep(Rep.UnitRep))
-        "str" => Some(ResultRule.OfRep(Rep.StrRep))
-        "any" => Some(ResultRule.OfRep(Rep.AnyRep))
-        "callable" => Some(ResultRule.OfRep(Rep.CallableRep))
-        "closure" => Some(ResultRule.OfRep(Rep.ClosureRep))
-        "list" => Some(ResultRule.OfRep(Rep.ListRep))
-        "set" => Some(ResultRule.OfRep(Rep.SetRep))
-        "deque" => Some(ResultRule.OfRep(Rep.DequeRep))
-        "map" => Some(ResultRule.OfRep(Rep.MapRep))
-        "task" => Some(ResultRule.OfRep(Rep.TaskRep))
+        "int" => Some(ResultRule.OfShape(Shape.IntShape))
+        "float" => Some(ResultRule.OfShape(Shape.FloatShape))
+        "bool" => Some(ResultRule.OfShape(Shape.BoolShape))
+        "unit" => Some(ResultRule.OfShape(Shape.UnitShape))
+        "str" => Some(ResultRule.OfShape(Shape.StrShape))
+        "any" => Some(ResultRule.OfShape(Shape.AnyShape))
+        "set" => Some(ResultRule.OfSet)
+        "deque" => Some(ResultRule.OfDeque)
         "option" => Some(ResultRule.OfOption)
-        "result" => Some(ResultRule.OfResult)
         _ => None
     }
 }

@@ -313,22 +313,31 @@ pub struct ShapeId {
 }
 
 /// A concrete type: an entry of the program's type table, each part by its entry (ADR-0236 item
-/// 2). A kind with no parts is its representation; a type variable of an erased instance is `Any`.
+/// 2). A struct or enum is its declaration at its type arguments; a type variable of an erased
+/// instance is `Any`, and `ParamShape` is a declaration's type parameter inside its field types.
 pub enum Shape {
-    KindShape(Rep)
+    AnyShape
+    IntShape
+    FloatShape
+    FixedShape(IntKind)
+    RawShape(FloatKind)
+    BoolShape
+    UnitShape
+    StrShape
+    BytesShape
     ListShape(ShapeId)
+    MapShape(ShapeId, ShapeId)
     SetShape(ShapeId)
     DequeShape(ShapeId)
     HeapShape(ShapeId)
-    MapShape(ShapeId, ShapeId)
     TupleShape(List<ShapeId>)
     StructShape(StructId, List<ShapeId>)
-    /// Each variant's payload.
-    EnumShape(EnumId, List<List<ShapeId>>)
-    /// Whether it is a closure `Spawn` and `Supervise` take, the parameters and the result.
-    FunctionShape(Bool, List<ShapeId>, ShapeId)
+    EnumShape(EnumId, List<ShapeId>)
+    ClosureShape(List<ShapeId>, ShapeId)
+    CallableShape(List<ShapeId>, ShapeId)
     TaskShape(ShapeId)
     ChanShape(ShapeId)
+    ParamShape(Int)
 }
 
 pub enum Type {
@@ -430,6 +439,8 @@ pub struct Body {
     /// Ascending frame points; frame `f` is its entries from `frame_starts[f]` to the next
     /// frame's start or the end.
     frame_pcs: List<Int>
+    /// Per frame, whether a path from the entry reaches it; an unreached frame lists nothing.
+    frame_reached: List<Bool>
     frame_starts: List<Int>
     frame_registers: List<Int>
     frame_types: List<Type>
@@ -501,16 +512,21 @@ pub enum Close {
     ClosedByBuiltin(BuiltinId)
 }
 
+/// A struct's fields, each typed over its `generics` type parameters.
 pub struct StructDecl {
     name: String
+    generics: Int
     fields: List<String>
+    field_types: List<ShapeId>
     close: Close?
 }
 
+/// An enum's variants, each variant's payload typed over its `generics` type parameters.
 pub struct EnumDecl {
     name: String
+    generics: Int
     variants: List<String>
-    arities: List<Int>
+    payloads: List<List<ShapeId>>
     labels: List<List<String>>
 }
 
@@ -518,6 +534,7 @@ pub struct PreludeTypes {
     range: StructId
     caps: StructId
     utf8_error: StructId
+    fault: StructId
     option: EnumId
     result: EnumId
     parse_error: EnumId
@@ -692,13 +709,15 @@ pub struct Program {
     tests: List<BodyId>
     main: Main?
     entry_effects: List<String>
-    /// The type table, and each closed type of the world by its entry.
+    /// The type table; per entry, one past the highest type parameter in it; each closed type of
+    /// the world by its entry.
     shapes: Pool<Shape>
+    shape_params: List<Int>
     shape_ids: Map<TypeId, ShapeId>
     /// Builtin signatures, as the language table writes them.
     builtins: Pool<String>
-    /// The result representation of each builtin, in signature pool order.
-    builtin_results: List<Rep>
+    /// Each builtin's parameter and result types over its type variables, in signature pool order.
+    builtin_signatures: List<(List<ShapeId>, ShapeId)>
     strings: Pool<String>
     numbers: Pool<Number>
     specs: Pool<Spec>
@@ -769,9 +788,6 @@ pub let unit_shape = ShapeId(index: 1)
 /// An empty program: path, writeback list and plan zero are the shared empty entries, and the
 /// type table starts with `Any` and `()`.
 pub fn new(table: Instructions) -> Program {
-    var shapes = pool<Shape>()
-    let _ = intern(&shapes, KindShape(AnyRep))
-    let _ = intern(&shapes, KindShape(UnitRep))
     var paths = pool<List<Proj>>()
     let _ = intern(&paths, List<Proj>())
     var writebacks = pool<List<Writeback>>()
@@ -781,7 +797,7 @@ pub fn new(table: Instructions) -> Program {
         &plans,
         Plan(vacancies: [], entries: [], kind: ScopePlan, retiring: None),
     )
-    Program(
+    var program = Program(
         table,
         bodies: [],
         built: [],
@@ -798,10 +814,11 @@ pub fn new(table: Instructions) -> Program {
         tests: [],
         main: None,
         entry_effects: [],
-        shapes,
+        shapes: pool<Shape>(),
+        shape_params: [],
         shape_ids: Map<TypeId, ShapeId>(),
         builtins: pool<String>(),
-        builtin_results: [],
+        builtin_signatures: [],
         strings: pool<String>(),
         numbers: pool<Number>(),
         specs: pool<Spec>(),
@@ -823,6 +840,9 @@ pub fn new(table: Instructions) -> Program {
         components: [],
         bindings: [],
     )
+    let _ = shape(&program, AnyShape)
+    let _ = shape(&program, UnitShape)
+    program
 }
 
 /// The body for a definition at closed type arguments, requested once: a new one is reserved
@@ -944,45 +964,66 @@ pub fn bound_call(program: inout Program, value: BoundCall) -> BoundCallId {
 }
 
 pub fn shape(program: inout Program, value: Shape) -> ShapeId {
+    if let Some(found) = program.shapes.index[value] {
+        return ShapeId(index: found)
+    }
+    var params = 0
+    if let ParamShape(index) = value {
+        params = index + 1
+    }
+    for part in components(value) {
+        if program.shape_params[part.index] > params {
+            params = program.shape_params[part.index]
+        }
+    }
+    program.shape_params.push(params)
     ShapeId(index: intern(&program.shapes, value))
 }
 
-pub fn kind(program: inout Program, rep: Rep) -> ShapeId {
-    shape(&program, KindShape(rep))
-}
-
-/// An entry for the closed type `ty` before its parts are known, which a part may name: a
-/// nominal type reaches itself through its fields.
-pub fn reserve(program: inout Program, ty: TypeId) -> ShapeId {
-    let id = ShapeId(index: program.shapes.items.len())
-    program.shapes.items.push(KindShape(AnyRep))
-    program.shape_ids[ty] = id
-    id
-}
-
-pub fn fill(program: inout Program, id: ShapeId, value: Shape) {
-    program.shapes.items[id.index] = value
-    if program.shapes.index[value].is_none() {
-        program.shapes.index[value] = id.index
+/// The entries a type names, in encoding order.
+pub fn components(value: Shape) -> List<ShapeId> {
+    match value {
+        ListShape(part) |
+            SetShape(part) |
+            DequeShape(part) |
+            HeapShape(part) |
+            TaskShape(part) |
+            ChanShape(part) => [part]
+        MapShape(key, item) => [key, item]
+        TupleShape(parts) | StructShape(_, parts) | EnumShape(_, parts) => parts
+        ClosureShape(params, result) | CallableShape(params, result) => {
+            var parts = params
+            parts.push(result)
+            parts
+        }
+        _ => []
     }
 }
 
-/// The representation the engines distinguish a value of the type by (ADR-0228).
-pub fn rep_of(program: Program, id: ShapeId) -> Rep {
-    match program.shapes.items[id.index] {
-        KindShape(rep) => rep
-        ListShape(_) => ListRep
-        SetShape(_) => SetRep
-        DequeShape(_) => DequeRep
-        HeapShape(_) => HeapRep
-        MapShape(_, _) => MapRep
-        TupleShape(parts) => TupleRep(parts.len())
-        StructShape(id, _) => StructRep(id)
-        EnumShape(id, _) => EnumRep(id)
-        FunctionShape(closure, _, _) => if closure { ClosureRep } else { CallableRep }
-        TaskShape(_) => TaskRep
-        ChanShape(_) => ChanRep
+/// The same type with its components, in encoding order, replaced by `parts`.
+pub fn with_components(value: Shape, parts: List<ShapeId>) -> Shape {
+    match value {
+        ListShape(_) => ListShape(parts[0])
+        SetShape(_) => SetShape(parts[0])
+        DequeShape(_) => DequeShape(parts[0])
+        HeapShape(_) => HeapShape(parts[0])
+        TaskShape(_) => TaskShape(parts[0])
+        ChanShape(_) => ChanShape(parts[0])
+        MapShape(_, _) => MapShape(parts[0], parts[1])
+        TupleShape(_) => TupleShape(parts)
+        StructShape(id, _) => StructShape(id, parts)
+        EnumShape(id, _) => EnumShape(id, parts)
+        ClosureShape(_, _) =>
+            ClosureShape(parts[0..parts.len() - 1], parts[parts.len() - 1])
+        CallableShape(_, _) =>
+            CallableShape(parts[0..parts.len() - 1], parts[parts.len() - 1])
+        other => other
     }
+}
+
+/// Whether a declaration's type parameter occurs in it, so no register can hold it.
+pub fn is_open(program: Program, id: ShapeId) -> Bool {
+    program.shape_params[id.index] > 0
 }
 
 /// A body to emit into, with `slots` frame slots before its temporaries.
@@ -1016,6 +1057,7 @@ pub fn body(
         narrow_pcs: [],
         narrow_types: [],
         frame_pcs: [],
+        frame_reached: [],
         frame_starts: [],
         frame_registers: [],
         frame_types: [],
@@ -1157,15 +1199,17 @@ pub fn narrow(b: inout Body, pc: Int, ty: ShapeId) {
     b.narrow_types.push(ty)
 }
 
-/// The register types at frame point `pc`: each register not `Void`, ascending.
-pub fn add_frame(b: inout Body, pc: Int, registers: List<(Register, Type)>) {
+/// The register types at frame point `pc`: each register not `Void`, ascending; none where no
+/// path from the entry arrives.
+pub fn add_frame(b: inout Body, pc: Int, reached: List<(Register, Type)>?) {
     if b.frame_pcs.len() > 0 && b.frame_pcs[b.frame_pcs.len() - 1] >= pc {
         panic("frames of `{b.name}` must ascend: {pc}")
     }
     b.frame_pcs.push(pc)
+    b.frame_reached.push(reached.is_some())
     b.frame_starts.push(b.frame_registers.len())
     var last = -1
-    for (reg, ty) in registers {
+    for (reg, ty) in reached ?? [] {
         if reg.index <= last || ty == Void {
             panic(
                 "frame {pc} of `{b.name}` lists register {reg.index} out of order or void",
@@ -2027,11 +2071,15 @@ pub fn dump(program: Program) -> List<String> {
     }
     for at in 0..program.structs.len() {
         let decl = program.structs[at]
-        lines.push("struct {at} {decl.name} {decl.fields} {decl.close}")
+        lines.push(
+            "struct {at} {decl.name} {decl.generics} {decl.fields} {decl.field_types} {decl.close}",
+        )
     }
     for at in 0..program.enums.len() {
         let decl = program.enums[at]
-        lines.push("enum {at} {decl.name} {decl.variants} {decl.arities} {decl.labels}")
+        lines.push(
+            "enum {at} {decl.name} {decl.generics} {decl.variants} {decl.payloads} {decl.labels}",
+        )
     }
     lines.push("prelude {program.prelude}")
     lines.push("domains {program.domains}")
@@ -2119,7 +2167,8 @@ fn body_lines(lines: inout List<String>, b: Body) {
         for at in b.frame_starts[f]..end {
             parts.push("r{b.frame_registers[at]} {b.frame_types[at]}")
         }
-        lines.push("  frame {b.frame_pcs[f]} {parts.join(", ")}")
+        let reached = if b.frame_reached[f] { "" } else { "unreached " }
+        lines.push("  frame {b.frame_pcs[f]} {reached}{parts.join(", ")}")
     }
     if let Some(failures) = b.failures {
         lines.push("  failures {failures}")
