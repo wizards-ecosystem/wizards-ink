@@ -10,8 +10,8 @@ use crate::span::Span;
 
 use super::{
     BodyId, BoundCallDecl, Callee, CaptureSrc, CleanupPlan, DictionaryCallDecl, FailureMetadata,
-    Frame, Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Rep, Tables, Type, Typing,
-    Writeback, call_window,
+    Frame, Op, OwnershipClass, ParamDecl, ParamMode, Proj, Reg, Tables, Type, TypeId, Types,
+    Typing, Writeback, call_window,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,7 +78,7 @@ pub enum CaptureStorage {
 pub struct CaptureDecl {
     pub storage: CaptureStorage,
     pub ownership: OwnershipClass,
-    pub rep: Rep,
+    pub ty: TypeId,
 }
 
 /// One compiled body: a function, a test, a constant, a default, or a closure.
@@ -100,7 +100,7 @@ pub struct Body {
     /// other register enters `Void`.
     pub entry: Vec<Type>,
     /// What every `Return` delivers.
-    pub result: Rep,
+    pub result: TypeId,
     pub result_ownership: Vec<OwnershipClass>,
     /// The abnormal-exit plan each instruction names in `Program.cleanups`.
     pub unwind: Vec<u32>,
@@ -111,8 +111,8 @@ pub struct Body {
     pub code: Vec<Op>,
     /// One span per opcode, so a panic points at source.
     pub spans: Vec<Span>,
-    /// Per instruction, the representation of a result its operands leave `Any`.
-    pub narrowings: Vec<Option<Rep>>,
+    /// Per instruction, a type within the one its operands give its result, which the engine checks.
+    pub narrowings: Vec<Option<TypeId>>,
     /// The register types where control arrives other than by falling through.
     pub frames: Vec<Frame>,
     /// What the verifier proves of the registers; not part of the image.
@@ -168,6 +168,7 @@ pub fn shadow_in(shadows: &[Reg], reg: Reg) -> Option<Reg> {
 
 #[derive(Debug)]
 pub struct Program {
+    pub types: Types,
     pub bodies: Vec<Body>,
     pub decompositions: Vec<Decomposition>,
     pub dictionary_calls: Vec<DictionaryCallDecl>,
@@ -388,6 +389,7 @@ impl Program {
 impl Default for Program {
     fn default() -> Self {
         Self {
+            types: Types::default(),
             bodies: Vec::new(),
             decompositions: Vec::new(),
             dictionary_calls: Vec::new(),

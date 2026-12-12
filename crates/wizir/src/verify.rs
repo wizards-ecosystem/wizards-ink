@@ -12,7 +12,7 @@ use std::fmt;
 use crate::code::{
     Body, BodyId, Callee, CaptureDecl, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata,
     FailureProbe, FailureProbePhase as Phase, FailureSite, FailureSiteKind as Kind, Mode, Op,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Typing,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Reg, Root, Types, Typing,
     Writeback, binary, can_raise_host_error, can_reach_resource_limit, cleanup_boundaries,
     is_panic_boundary, local_operand, operand, unary,
 };
@@ -917,8 +917,9 @@ impl BodyVerifier<'_> {
     }
 }
 
-/// Answers what the verifier proves of each body's registers.
-pub fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
+/// Answers what the verifier proves of each body's registers, and the type table with every type it
+/// derived.
+pub fn verify(program: &Program) -> Result<(Vec<Typing>, Types), InvalidBytecode> {
     verify_enum_variant_arities(program)?;
     table_anchors(program)?;
     dictionary_declarations(program)?;
@@ -927,7 +928,7 @@ pub fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
     entry_arities(program)?;
     closure_maps(program)?;
     instructions(program)?;
-    let typings = types::verify(program)?;
+    let verified = types::verify(program)?;
     initialization::verify(program)?;
     ownership::verify(program)?;
     for (index, body) in program.bodies.iter().enumerate() {
@@ -938,7 +939,7 @@ pub fn verify(program: &Program) -> Result<Vec<Typing>, InvalidBytecode> {
         }
         .failure_metadata()?;
     }
-    Ok(typings)
+    Ok(verified)
 }
 
 pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), InvalidBytecode> {

@@ -107,7 +107,7 @@ pub use program::{BindingSite, ComponentSite};
 pub use program::{
     Body, CaptureDecl, CaptureStorage, Decomposition, Number, Program, ScalarType, shadow_in,
 };
-pub use types::{Frame, Rep, Type, Typing};
+pub use types::{Frame, Rep, Shape, Type, TypeId, Types, Typing};
 
 use crate::ids::{BuiltinId, ConstId, EnumId, FnId, StructId};
 use crate::numeric::{NumKind, NumOp};
@@ -322,18 +322,50 @@ instructions!(define_op);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ResultRule {
     Nothing,
-    Fixed(Rep),
-    OptionEnum,
-    ResultEnum,
+    Fixed(Base),
     /// An entry of the number pool.
     Number(u32),
+    /// The type the operand reads as a place.
     Operand(Operand),
+    /// The type the operand reads as a value: a map key reads as an option.
+    Path(Operand),
     Store(Place, Operand),
+    Function(FnId),
+    Builtin(BuiltinId),
+    Constructor(StructId),
     Variant(EnumId, u32),
-    Decomposition(u32),
+    List(Reg, u32),
+    Tuple(Reg, u32),
+    Map(Reg, u32),
+    Closure(BodyId),
+    /// The part of a tuple register at a path.
+    Element(Reg, u32),
+    /// The element a loop over the operand's collection visits.
+    Item(Operand),
+    Some(Operand),
+    Task(Reg),
+    Supervised(Reg),
+    /// A tuple of the fields of the struct the operand holds.
+    Fields(Operand, u32),
     Constant(ConstId),
     Body(BodyId),
     Call(Callee),
+}
+
+/// A result whose type no operand gives.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Base {
+    Any,
+    Int,
+    Float,
+    Bool,
+    Unit,
+    Str,
+    Number(NumKind),
+    /// An empty set or deque, or `None`: of Any until a narrowing says what.
+    Set,
+    Deque,
+    Option,
 }
 
 /// What an operand must hold for the instruction to read it.

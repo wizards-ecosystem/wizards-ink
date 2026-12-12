@@ -1,10 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::code::{
     Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, FailureMetadata, FailureProbe,
     FailureProbePhase, FailureSite, FailureSiteKind, Mode, Number, Numeric, Op, Operand,
-    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Rep, Root, Type,
-    Writeback, instructions,
+    OwnershipClass, ParamDecl, ParamMode, Place, PlanKind, Program, Proj, Root, Shape, Type,
+    TypeId, Types, Writeback, instructions,
 };
 use crate::expr::{Align, FmtKind, FormatSpec};
 #[cfg(not(target_family = "wasm"))]
@@ -19,7 +19,7 @@ use crate::span::Span;
 
 use super::{
     Catalogue, FIRST_LEVEL, FORMAT_VERSION, Field, ImageError, MAGIC, MAX_IMAGE_BYTES, Site,
-    rep_tag,
+    shape_tag,
 };
 
 trait Encode {
@@ -70,8 +70,13 @@ macro_rules! write_op {
     };
 }
 
-struct Writer {
+struct Writer<'program> {
     bytes: Vec<u8>,
+    /// The program's types, and the image's table: each type the encoding names, numbered as it first
+    /// names it, its components before it.
+    types: &'program Types,
+    table: Vec<Shape>,
+    numbered: HashMap<TypeId, u32>,
     /// The program's builtin to its index in the image's own builtin table.
     builtins: BTreeMap<u32, u32>,
     /// Every fixed-width field written, when the caller asked for the image's structure.
@@ -108,19 +113,14 @@ fn image_with(
             ));
         }
     }
-    let mut writer = Writer {
-        bytes: Vec::new(),
-        builtins: BTreeMap::new(),
-        fields,
-        instruction: None,
-        counting: false,
-        part: "header",
-    };
-    writer.bytes.extend_from_slice(&MAGIC);
-    writer.u32(FORMAT_VERSION);
-    writer.str(FIRST_LEVEL);
-    writer.part = "builtins";
-    writer.builtin_table(program)?;
+    let mut head = Writer::new(&program.types, fields.as_ref().map(|_| Vec::new()));
+    head.bytes.extend_from_slice(&MAGIC);
+    head.u32(FORMAT_VERSION);
+    head.str(FIRST_LEVEL);
+    head.part = "builtins";
+    head.builtin_table(program)?;
+    let mut writer = Writer::new(&program.types, fields);
+    writer.builtins = head.builtins.clone();
     writer.part = "world";
     writer.world(program, catalogue)?;
     writer.part = "bodies";
@@ -179,12 +179,23 @@ fn image_with(
         writer.str(path);
         writer.str(source);
     });
-    if writer.bytes.len() > MAX_IMAGE_BYTES {
+    head.part = "types";
+    let table = std::mem::take(&mut writer.table);
+    head.seq(&table, Writer::shape);
+    let offset = head.bytes.len();
+    head.bytes.append(&mut writer.bytes);
+    if let (Some(fields), Some(tail)) = (head.fields.as_mut(), writer.fields) {
+        fields.extend(tail.into_iter().map(|field| Field {
+            offset: field.offset + offset,
+            ..field
+        }));
+    }
+    if head.bytes.len() > MAX_IMAGE_BYTES {
         return Err(ImageError::Unrepresentable(
             "the image is larger than the format allows",
         ));
     }
-    Ok((writer.bytes, writer.fields))
+    Ok((head.bytes, head.fields))
 }
 
 /// Every builtin the program can reach: by reference, by call, or as a resource's `close`.
@@ -205,7 +216,66 @@ fn used_builtins(program: &Program) -> BTreeSet<u32> {
     used
 }
 
-impl Writer {
+impl<'program> Writer<'program> {
+    fn new(types: &'program Types, fields: Option<Vec<Field>>) -> Self {
+        Self {
+            bytes: Vec::new(),
+            types,
+            table: Vec::new(),
+            numbered: HashMap::new(),
+            builtins: BTreeMap::new(),
+            fields,
+            instruction: None,
+            counting: false,
+            part: "header",
+        }
+    }
+
+    /// The image's number for a type, given when the encoding first names it, after its components'.
+    fn number(&mut self, id: TypeId) -> u32 {
+        if let Some(&number) = self.numbered.get(&id) {
+            return number;
+        }
+        let types = self.types;
+        let shape = types.shape(id).map(|part| TypeId(self.number(part)));
+        let number = self.table.len() as u32;
+        self.table.push(shape);
+        self.numbered.insert(id, number);
+        number
+    }
+
+    fn type_id(&mut self, id: TypeId) {
+        let number = self.number(id);
+        self.u32(number);
+    }
+
+    fn shape(&mut self, shape: &Shape) {
+        self.u8(shape_tag(shape));
+        match shape {
+            Shape::Fixed(kind) => self.int_kind(*kind),
+            Shape::Raw(kind) => self.float_kind(*kind),
+            Shape::Struct(id, args) => {
+                self.u32(id.0);
+                self.seq(args, |writer, arg| writer.u32(arg.0));
+            }
+            Shape::Enum(id, args) => {
+                self.u32(id.0);
+                self.seq(args, |writer, arg| writer.u32(arg.0));
+            }
+            Shape::Tuple(parts) => self.seq(parts, |writer, part| writer.u32(part.0)),
+            Shape::Closure(params, result) | Shape::Callable(params, result) => {
+                self.seq(params, |writer, param| writer.u32(param.0));
+                self.u32(result.0);
+            }
+            Shape::Param(index) => self.u32(*index),
+            shape => {
+                for part in shape.components() {
+                    self.u32(part.0);
+                }
+            }
+        }
+    }
+
     fn call_tables(&mut self, program: &Program) {
         self.part = "decompositions";
         self.seq(&program.decompositions, |writer, decomposition| {
@@ -387,16 +457,32 @@ impl Writer {
                 .enum_variant_arities
                 .iter()
                 .zip(&world.enums)
-                .any(|(arities, info)| arities.len() != info.variants.len())
+                .any(|(arities, info)| {
+                    arities.len() != info.variants.len()
+                        || info.payloads.len() != info.variants.len()
+                        || arities
+                            .iter()
+                            .zip(&info.payloads)
+                            .any(|(&arity, payload)| arity as usize != payload.len())
+                })
+            || world
+                .structs
+                .iter()
+                .any(|info| info.fields.len() != info.field_types.len())
         {
             return Err(ImageError::Unrepresentable(
-                "every enum variant has one arity",
+                "every field and variant payload has its types",
             ));
         }
         self.seq(&world.modules, |writer, name| writer.str(name));
         self.seq(&world.structs, |writer, info| {
             writer.str(&info.name);
-            writer.seq(&info.fields, |writer, field| writer.str(field));
+            writer.u32(info.generics);
+            let fields: Vec<_> = info.fields.iter().zip(&info.field_types).collect();
+            writer.seq(&fields, |writer, (field, ty)| {
+                writer.str(field);
+                writer.type_id(**ty);
+            });
             writer.option(info.close.as_ref(), |writer, close| match *close {
                 Close::Fn(id) => {
                     writer.u8(0);
@@ -408,17 +494,13 @@ impl Writer {
                 }
             });
         });
-        let enums: Vec<_> = world
-            .enums
-            .iter()
-            .zip(&program.enum_variant_arities)
-            .collect();
-        self.seq(&enums, |writer, (info, arities)| {
+        self.seq(&world.enums, |writer, info| {
             writer.str(&info.name);
-            let variants: Vec<_> = info.variants.iter().zip(arities.iter()).collect();
-            writer.seq(&variants, |writer, (name, arity)| {
+            writer.u32(info.generics);
+            let variants: Vec<_> = info.variants.iter().zip(&info.payloads).collect();
+            writer.seq(&variants, |writer, (name, payload)| {
                 writer.str(name);
-                writer.u32(**arity);
+                writer.seq(payload, |writer, ty| writer.type_id(*ty));
             });
             writer.seq(&info.labels, |writer, labels| {
                 writer.seq(labels, |writer, label| writer.str(label));
@@ -509,7 +591,7 @@ impl Writer {
                 CaptureStorage::Snapshot => 1,
             });
             writer.ownership(capture.ownership);
-            writer.rep(capture.rep);
+            writer.type_id(capture.ty);
         });
         self.part = "body registers";
         self.u32(body.registers);
@@ -518,7 +600,7 @@ impl Writer {
         self.part = "body entry";
         self.seq(&body.entry, |writer, ty| writer.ty(*ty));
         self.part = "body result";
-        self.rep(body.result);
+        self.type_id(body.result);
         self.part = "body result ownership";
         self.seq(&body.result_ownership, |writer, class| {
             writer.ownership(*class);
@@ -536,19 +618,25 @@ impl Writer {
         self.part = "body narrowings";
         let narrowings: Vec<_> = (0_u32..)
             .zip(&body.narrowings)
-            .filter_map(|(pc, rep)| Some((pc, (*rep)?)))
+            .filter_map(|(pc, ty)| Some((pc, (*ty)?)))
             .collect();
-        self.seq(&narrowings, |writer, &(pc, rep)| {
+        self.seq(&narrowings, |writer, &(pc, ty)| {
             writer.u32(pc);
-            writer.rep(rep);
+            writer.type_id(ty);
         });
         self.part = "body frames";
         self.seq(&body.frames, |writer, frame| {
             writer.u32(frame.pc);
-            writer.seq(&frame.registers, |writer, &(reg, ty)| {
-                writer.u32(reg);
-                writer.ty(ty);
-            });
+            match &frame.registers {
+                Some(registers) => {
+                    writer.u8(0);
+                    writer.seq(registers, |writer, &(reg, ty)| {
+                        writer.u32(reg);
+                        writer.ty(ty);
+                    });
+                }
+                None => writer.u8(1),
+            }
         });
         self.part = "body retires argument";
         self.bool(body.retires_argument);
@@ -638,28 +726,16 @@ impl Writer {
         });
     }
 
-    fn rep(&mut self, rep: Rep) {
-        self.u8(rep_tag(rep));
-        match rep {
-            Rep::Fixed(kind) => self.int_kind(kind),
-            Rep::Raw(kind) => self.float_kind(kind),
-            Rep::Tuple(arity) => self.u32(arity),
-            Rep::Struct(id) => self.u32(id.0),
-            Rep::Enum(id) => self.u32(id.0),
-            _ => {}
-        }
-    }
-
     fn ty(&mut self, ty: Type) {
         match ty {
             Type::Void => self.u8(0),
-            Type::Owned(rep) => {
+            Type::Owned(id) => {
                 self.u8(1);
-                self.rep(rep);
+                self.type_id(id);
             }
-            Type::Lent(rep) => {
+            Type::Lent(id) => {
                 self.u8(2);
-                self.rep(rep);
+                self.type_id(id);
             }
         }
     }

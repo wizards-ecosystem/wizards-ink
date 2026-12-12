@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::code::TypeId;
 use crate::ids::{BuiltinId, Close, EnumId, FnId, ItemId, ModuleId, StructId};
 use crate::language::Function;
 use crate::language::std_modules;
@@ -44,7 +45,11 @@ pub struct BuiltinDeclaration {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RunStruct {
     pub name: String,
+    /// How many type parameters its field types name.
+    pub generics: u32,
     pub fields: Vec<String>,
+    /// Each field's type over the type parameters.
+    pub field_types: Vec<TypeId>,
     /// The `close` a resource is abandoned to; `None` for a plain struct.
     pub close: Option<Close>,
 }
@@ -52,7 +57,10 @@ pub struct RunStruct {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RunEnum {
     pub name: String,
+    pub generics: u32,
     pub variants: Vec<String>,
+    /// Each variant's payload types over the type parameters.
+    pub payloads: Vec<Vec<TypeId>>,
     /// Each variant's payload labels; empty when no variant is labeled.
     pub labels: Vec<Vec<String>>,
 }
