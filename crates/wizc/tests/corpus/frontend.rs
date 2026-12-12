@@ -566,7 +566,8 @@ fn project_checks_use_the_declared_language_level() {
         .insert(format!("/{main_path}"), main.as_bytes().to_vec());
     host.files.insert(HELPER.into(), helper.as_bytes().to_vec());
     let args = ["internal", "project-check", "project", "--format=json"];
-    host.files.insert(MANIFEST.into(), toolchain_file("2026", host_target()));
+    host.files
+        .insert(MANIFEST.into(), toolchain_file("2026", host_target()));
     let mut denied = frontend_driver(&args, &host, b"");
     assert_eq!(run_frontend(&mut denied).code, 1);
     assert!(denied.stdout.is_empty());
@@ -1191,7 +1192,10 @@ const MANIFEST: &str = "/toolchain/lib/wizzy/toolchain.toml";
 
 /// The `toolchain.toml` of a toolchain reading the comma-separated `levels` for `target`.
 fn toolchain_file(levels: &str, target: &str) -> Vec<u8> {
-    let listed: Vec<String> = levels.split(',').map(|level| format!("{level:?}")).collect();
+    let listed: Vec<String> = levels
+        .split(',')
+        .map(|level| format!("{level:?}"))
+        .collect();
     format!(
         "release = {:?}\ntarget = {target:?}\ncurrent = {:?}\nlevels = [{}]\n",
         env!("CARGO_PKG_VERSION"),
@@ -1672,7 +1676,9 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
         "release = \"0.3.0\"\ntarget = \"linux\"\ncurrent = \"2026\"\nlevels = [\"2026\", \"\"]\n",
     ] {
         let mut invalid = Host::default();
-        invalid.files.insert(MANIFEST.into(), stated.as_bytes().to_vec());
+        invalid
+            .files
+            .insert(MANIFEST.into(), stated.as_bytes().to_vec());
         let mut driver = frontend_driver(
             &["internal", "project-image", "limited"],
             &invalid,
@@ -1680,7 +1686,11 @@ fn the_image_writer_refuses_moved_values_and_escaping_tasks() {
         );
         let outcome = run_frontend(&mut driver);
         assert_eq!(outcome.code, 1, "{outcome:?}");
-        assert!(driver.stderr.contains("invalid-toolchain"), "{}", driver.stderr);
+        assert!(
+            driver.stderr.contains("invalid-toolchain"),
+            "{}",
+            driver.stderr
+        );
         assert!(outcome.failure.is_none());
         assert!(driver.stdout.is_empty());
         assert_eq!(driver.stdin.make_contiguous(), b"unread");

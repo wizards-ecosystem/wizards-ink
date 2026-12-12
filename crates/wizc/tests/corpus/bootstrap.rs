@@ -317,7 +317,8 @@ fn the_compiler_reproduces_its_image_and_executable() {
     assert_eq!(diagnostics[0]["file"], HELPER.trim_start_matches('/'));
     let cases = cases();
     let hole = typed_hole_example();
-    let (out, warning) = compilers.compare_output(hole.source.as_bytes(), &["internal", "check"], 0);
+    let (out, warning) =
+        compilers.compare_output(hole.source.as_bytes(), &["internal", "check"], 0);
     assert!(out.is_empty());
     assert_eq!(
         warning,
@@ -508,7 +509,13 @@ fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Gen
     let output = Command::new(parent)
         .current_dir(dir)
         .env_clear()
-        .args(["--toolchain", "toolchain", "internal", "project-image", "compiler"])
+        .args([
+            "--toolchain",
+            "toolchain",
+            "internal",
+            "project-image",
+            "compiler",
+        ])
         .output()
         .expect("run the previous compiler");
     let bytes = success(parent, output);
@@ -818,7 +825,10 @@ impl Generations<'_> {
     fn single_file(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
         let input = case.source.as_bytes();
         if let Ok(expected) = wizc::fmt::format_at(&case.source, case.level) {
-            assert_eq!(self.compare(input, &["internal", "fmt"], 0), expected.as_bytes());
+            assert_eq!(
+                self.compare(input, &["internal", "fmt"], 0),
+                expected.as_bytes()
+            );
         } else {
             let (out, error) = self.compare_output(input, &["internal", "fmt"], 1);
             assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
