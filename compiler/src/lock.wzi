@@ -14,12 +14,18 @@ pub enum Source {
     Path(String)
 }
 
+pub struct Provenance {
+    registry: String
+    publisher: Bytes
+    signature: Bytes
+}
+
 pub struct Row {
     name: String
     version: Version
     source: Source
     tree: String
-    registry_key: String?
+    provenance: Provenance?
     /// The locked packages it imports, each written `name@version`.
     dependencies: List<String>
     /// The facts its sources and package file determine: each foreign declaration, each shipped
@@ -32,8 +38,17 @@ pub struct Row {
 pub struct Lock {
     root: String
     packages: List<Row>
-    /// The step each `[[trust]]` row trusts, in order.
-    trust: List<String>
+    trust: List<Trust>
+    libraries: List<Library>
+}
+
+pub struct Trust {
+    step: String
+    plugin: String
+    artifact: String
+    inputs: String
+    tools: List<String>
+    outputs: String
 }
 
 let header = "wizzy.lock-v1"
@@ -57,11 +72,12 @@ struct Acknowledgment {
     digest: String
 }
 
-/// A trust row's library: its step, name and target, the key its rows are sorted by.
-struct Library {
+pub struct Library {
     step: String
     library: String
     triple: String
+    sha256: String
+    path: String
 }
 
 pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
@@ -84,7 +100,7 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
     let root = try inline_string(top, "root", "name", start)
     var packages = List<Row>()
     var acknowledged: Acknowledgment? = None
-    var steps = List<String>()
+    var steps = List<Trust>()
     var libraries = List<Library>()
     for section in doc.sections {
         let row_name = section.name
@@ -98,7 +114,7 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
             libraries.push(try read_library(path, section))
         } else if row_name == "trust" {
             let step = try read_trust(path, section)
-            if steps.len() > 0 && steps[steps.len() - 1] >= step {
+            if steps.len() > 0 && steps[steps.len() - 1].step >= step.step {
                 return Err(out_of_order(path, section))
             }
             steps.push(step)
@@ -119,9 +135,9 @@ pub fn read(path: String, text: String) -> Result<Lock, LoadError> {
             packages.push(row)
         }
     }
-    try check_libraries(path, steps, libraries)
+    try check_libraries(path, steps.map(fn(row) { row.step }), libraries)
     try check_held(path, packages)
-    Ok(Lock(root, packages, trust: steps))
+    Ok(Lock(root, packages, trust: steps, libraries))
 }
 
 fn out_of_order(path: String, section: Section) -> LoadError {
@@ -233,7 +249,7 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
         entries,
         ["declared", "inferred"],
     )
-    let registry_key = match try manifest.inline(row, "provenance") {
+    let provenance = match try manifest.inline(row, "provenance") {
         Some((entries, at)) => Some(try read_provenance(path, entries, at))
         None => None
     }
@@ -271,7 +287,7 @@ fn read_package(path: String, section: Section) -> Result<Row, LoadError> {
             version,
             source,
             tree,
-            registry_key,
+            provenance,
             dependencies: dependencies.map(item_text),
             native: native.map(item_text),
             components,
@@ -289,7 +305,7 @@ fn read_provenance(
     path: String,
     entries: List<Entry>,
     at: Pos,
-) -> Result<String, LoadError> {
+) -> Result<Provenance, LoadError> {
     let fields = try manifest.closed(
         path,
         codes,
@@ -298,19 +314,21 @@ fn read_provenance(
         entries,
         ["registry", "publisher", "signature"],
     )
-    for key in ["registry", "publisher", "signature"] {
-        let (found, at) = try manifest.required(fields, key)
-        let valid = if key == "signature" {
-            manifest.is_signature(found)
-        } else {
-            manifest.is_key(found)
-        }
-        if !valid {
-            return Err(manifest.invalid(fields, at, "`{found}` is not a valid {key}"))
-        }
+    let (registry, at) = try manifest.required(fields, "registry")
+    if manifest.ed25519_bytes(registry, 32).is_none() {
+        return Err(manifest.invalid(fields, at, "`{registry}` is not a valid registry"))
     }
-    let (registry, _) = try manifest.required(fields, "registry")
-    Ok(registry)
+    let publisher = try decoded(fields, "publisher", 32)
+    let signature = try decoded(fields, "signature", 64)
+    Ok(Provenance(registry, publisher, signature))
+}
+
+fn decoded(fields: Fields, key: String, count: Int) -> Result<Bytes, LoadError> {
+    let (text, at) = try manifest.required(fields, key)
+    match manifest.ed25519_bytes(text, count) {
+        Some(bytes) => Ok(bytes)
+        None => Err(manifest.invalid(fields, at, "`{text}` is not a valid {key}"))
+    }
 }
 
 fn read_acknowledgment(
@@ -344,8 +362,7 @@ fn read_acknowledgment(
     Ok(Acknowledgment(package, version, fact: fact_rank, digest))
 }
 
-/// A `[[trust]]` row, answering the step it trusts.
-fn read_trust(path: String, section: Section) -> Result<String, LoadError> {
+fn read_trust(path: String, section: Section) -> Result<Trust, LoadError> {
     let row = try manifest.closed(
         path,
         codes,
@@ -354,13 +371,13 @@ fn read_trust(path: String, section: Section) -> Result<String, LoadError> {
         section.entries,
         ["step", "plugin", "artifact", "inputs", "tools", "outputs"],
     )
-    var last: String? = None
+    var tools = List<String>()
     for (tool, at) in try texts(row, "tools") {
         let pinned = match split_pin(tool) {
             Some((_, pin)) => is_digest(pin)
             None => false
         }
-        let ordered = match last {
+        let ordered = match tools.last() {
             Some(held) => held < tool
             None => true
         }
@@ -373,17 +390,22 @@ fn read_trust(path: String, section: Section) -> Result<String, LoadError> {
                 ),
             )
         }
-        last = Some(tool)
+        tools.push(tool)
     }
     let (step, _) = try manifest.required(row, "step")
-    let _ = try manifest.required(row, "plugin")
-    for key in ["artifact", "inputs", "outputs"] {
-        let (found, at) = try manifest.required(row, key)
-        if !is_digest(found) {
-            return Err(manifest.invalid(row, at, "`{found}` is not a digest"))
-        }
+    let (plugin, _) = try manifest.required(row, "plugin")
+    let artifact = try digest(row, "artifact")
+    let inputs = try digest(row, "inputs")
+    let outputs = try digest(row, "outputs")
+    Ok(Trust(step, plugin, artifact, inputs, tools, outputs))
+}
+
+fn digest(row: Fields, key: String) -> Result<String, LoadError> {
+    let (found, at) = try manifest.required(row, key)
+    if !is_digest(found) {
+        return Err(manifest.invalid(row, at, "`{found}` is not a digest"))
     }
-    Ok(step)
+    Ok(found)
 }
 
 fn read_library(path: String, section: Section) -> Result<Library, LoadError> {
@@ -406,7 +428,11 @@ fn read_library(path: String, section: Section) -> Result<Library, LoadError> {
     let (library, _) = try manifest.required(row, "library")
     let (triple, _) = try manifest.required(row, "triple")
     let (step, _) = try manifest.required(row, "step")
-    Ok(Library(step, library, triple))
+    Ok(Library(step, library, triple, sha256, path: written))
+}
+
+fn library_order(row: Library) -> (String, String, String) {
+    (row.step, row.library, row.triple)
 }
 
 /// The libraries are in order and each names a step a `[[trust]]` row trusts.
@@ -416,7 +442,7 @@ fn check_libraries(
     libraries: List<Library>,
 ) -> Result<(), LoadError> {
     for at in 1..libraries.len() {
-        if libraries[at - 1] >= libraries[at] {
+        if library_order(libraries[at - 1]) >= library_order(libraries[at]) {
             let why =
                 "libraries are out of order or repeated: run `wzi audit --trust` to rewrite the lock"
             return Err(manifest.refusal(codes.invalid, path, None, why))

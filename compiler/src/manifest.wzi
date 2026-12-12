@@ -55,14 +55,13 @@ pub struct Dependency {
     at: Pos
 }
 
-/// A `[build.<step>]` table: the plugin it runs, what it reads and writes, and whether it names
-/// native libraries.
+/// A `[build.<step>]` table: the plugin it runs, what it reads and writes, and its native libraries.
 pub struct Step {
     name: String
     plugin: String
     inputs: List<String>
     outputs: List<String>
-    libraries: Bool
+    libraries: List<(String, String)>
 }
 
 /// What a `[plugin]` table declares: its facts as a lock records them, and whether it builds
@@ -70,6 +69,7 @@ pub struct Step {
 pub struct Plugin {
     facts: List<String>
     native_compiler: Bool
+    tools: List<String>
 }
 
 pub struct PackageFile {
@@ -97,6 +97,14 @@ pub struct Toolchain {
     named: String
     release: Version
     levels: List<String>
+    target: String?
+}
+
+let targets_supported = ["windows", "linux", "macos"]
+
+/// An unrecognized host can explicitly select no platform-specific dependencies.
+pub fn valid_target(name: String) -> Bool {
+    name == "unknown" || targets_supported.contains(name)
 }
 
 /// The toolchain `named` reading the comma-separated `levels`, when the release is
@@ -107,7 +115,7 @@ pub fn toolchain(named: String, levels: String) -> Toolchain? {
     if read.contains("") {
         return None
     }
-    Some(Toolchain(named, release, levels: read))
+    Some(Toolchain(named, release, levels: read, target: None))
 }
 
 /// The evidence classes in rank order, as `max_evidence` and a native fact name them.
@@ -662,7 +670,7 @@ fn read_requirement(
     }
     var targets = List<String>()
     for (target, at) in (try strings(fields, "targets")) ?? [] {
-        if !["windows", "linux", "macos"].contains(target) {
+        if !targets_supported.contains(target) {
             let why =
                 "`{target}` is not a target: the vocabulary is `windows`, `linux` and `macos`"
             return Err(invalid(fields, at, why))
@@ -707,7 +715,7 @@ fn read_registries(
             return Err(invalid(fields, at, "`path` is empty"))
         }
         if let Some((key, at)) = try string(fields, "key") {
-            if !is_key(key) {
+            if ed25519_bytes(key, 32).is_none() {
                 let why =
                     "`{key}` is not a key: write `ed25519:` and the base64 of 32 bytes"
                 return Err(invalid(fields, at, why))
@@ -718,40 +726,36 @@ fn read_registries(
     Ok(keys)
 }
 
-pub fn is_key(text: String) -> Bool {
-    is_encoded(text, 32)
-}
-
-pub fn is_signature(text: String) -> Bool {
-    is_encoded(text, 64)
-}
-
-/// `ed25519:` and the canonical padded base64 of `count` bytes: its symbols, the last one's
-/// unused bits zero, then the `=` that pad it to a multiple of four.
-fn is_encoded(text: String, count: Int) -> Bool {
+/// Decode a pinned key or signature. The final symbol's unused bits and the
+/// exact padding are part of its identity in a manifest.
+pub fn ed25519_bytes(text: String, count: Int) -> Bytes? {
     let prefix = "ed25519:"
-    if !text.starts_with(prefix) {
-        return false
+    let from = prefix.byte_count()
+    let length = ((count + 2) / 3) * 4
+    if text.byte_count() != from + length || !text.starts_with(prefix) {
+        return None
     }
     let bytes = text.encode_utf8()
-    let from = prefix.byte_count()
-    let symbols = (count * 8 + 5) / 6
-    let padding = (3 - count % 3) % 3
-    if bytes.len() != from + symbols + padding {
-        return false
+    let end = from + (count * 8 + 5) / 6
+    var out = Bytes()
+    var held = 0
+    var bits = 0
+    for at in from..end {
+        let digit = sextet(bytes[at]) ?? return None
+        held = (held << 6) | digit
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out.push(Uint8(held >> bits))
+            held = held & ((1 << bits) - 1)
+        }
     }
-    for at in from + symbols..bytes.len() {
+    for at in end..bytes.len() {
         if bytes[at] != 0x3d {
-            return false
+            return None
         }
     }
-    for at in from..from + symbols {
-        if sextet(bytes[at]).is_none() {
-            return false
-        }
-    }
-    let unused = symbols * 6 - count * 8
-    (sextet(bytes[from + symbols - 1]) ?? 1) % (1 << unused) == 0
+    if held == 0 { Some(out) } else { None }
 }
 
 fn sextet(byte: Uint8) -> Int? {
@@ -889,7 +893,7 @@ fn read_plugin(path: String, section: Section) -> Result<Plugin, LoadError> {
     if native_compiler {
         facts.push("native_compiler")
     }
-    Ok(Plugin(facts: facts.sorted(), native_compiler))
+    Ok(Plugin(facts: facts.sorted(), native_compiler, tools))
 }
 
 fn distinct_names(
@@ -1007,16 +1011,19 @@ fn step_paths(
     Ok(seen.to_list().sorted())
 }
 
-/// `libraries = { name = "output path" }`: each a library a binding loads from one of the
-/// outputs; whether it names any.
-fn read_libraries(fields: Fields, outputs: List<String>) -> Result<Bool, LoadError> {
-    let (entries, at) = (try inline(fields, "libraries")) ?? return Ok(false)
+/// `libraries = { name = "output path" }`: each a library a binding loads from one of the outputs.
+fn read_libraries(
+    fields: Fields,
+    outputs: List<String>,
+) -> Result<List<(String, String)>, LoadError> {
+    let (entries, at) = (try inline(fields, "libraries")) ?? return Ok([])
     if entries.len() > max_list {
         let why = "`libraries` names at most {max_list} libraries"
         return Err(refusal("program-limit", fields.path, Some(at), why))
     }
     var names = Set<String>()
     var paths = Set<String>()
+    var held = List<(String, String)>()
     for entry in entries {
         let library = match entry.value {
             Text(library) => library
@@ -1044,8 +1051,9 @@ fn read_libraries(fields: Fields, outputs: List<String>) -> Result<Bool, LoadErr
         }
         names.add(entry.key)
         paths.add(library)
+        held.push((entry.key, library))
     }
-    Ok(entries.len() > 0)
+    Ok(held.sorted())
 }
 
 pub fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadError> {
@@ -1167,7 +1175,7 @@ pub fn names(pattern: String, path: String) -> Bool {
     directory == held && name_matches(name, file)
 }
 
-fn split_last(path: String) -> (String, String) {
+pub fn split_last(path: String) -> (String, String) {
     let parts = path.split("/")
     let last = parts.len() - 1
     if last == 0 {

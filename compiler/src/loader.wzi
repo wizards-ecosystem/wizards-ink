@@ -3,6 +3,7 @@
 
 import std.crypto
 import std.fs
+import ed25519
 import foreign
 import lexer
 import lock
@@ -461,6 +462,7 @@ struct Graph {
 struct Member {
     name: String
     registry: String
+    signed: Bool
     label: String
     imports: Map<String, String>
     version: Version
@@ -496,17 +498,22 @@ fn package_graph(
             )
         None => None
     }
-    let (members, imports) = match held {
+    let resolved = match held {
         Some(found) => try locked(workspace, root, package, found, toolchain, names)
-        None => ([], Map<String, String>())
+        None => Resolution(members: [], roots: [], edges: [])
     }
     try check_shadows(package.name, package, try root_stems(workspace, root, sources))
-    for member in members {
+    for member in resolved.members {
         let stems = member.sources.map(fn(name) { stem(name) }).to_set()
         try check_shadows(member.name, member.file, stems)
     }
-    try check_plugins(package, members, imports)
-    try check_trust(package, held)
+    var direct = Map<String, Int>()
+    for at in resolved.roots {
+        direct[resolved.members[at].name] = at
+    }
+    try check_plugins(package, resolved.members, direct)
+    try check_trust(workspace, root, package, resolved.members, direct, held)
+    let (members, imports) = try activate(package, resolved, toolchain.target)
     var levels = [package.level]
     levels.extend(members.map(fn(member) { member.file.level }))
     let locked_members = members.map(
@@ -530,6 +537,14 @@ fn package_graph(
     Ok(Some(Graph(package: described, imports, members, levels)))
 }
 
+/// The complete verified lock. Every edge points into the canonical member list,
+/// in declaration order, including dependencies for other targets.
+struct Resolution {
+    members: List<Member>
+    roots: List<Int>
+    edges: List<List<Int>>
+}
+
 /// The members a lock pins, sorted by name, read from their trees and held to the package file:
 /// every row and its recorded facts, then the build list the root's own requirements reach, the
 /// imports each row records and the evidence the root admits.
@@ -540,7 +555,7 @@ fn locked(
     held: lock.Lock,
     toolchain: Toolchain,
     names: world.Names,
-) -> Result<(List<Member>, Map<String, String>), Unloaded>
+) -> Result<Resolution, Unloaded>
     uses fs.read
 {
     if held.root != package.name {
@@ -553,29 +568,11 @@ fn locked(
         try check_recorded_facts(row, member)
         members.push(member)
     }
-    // Lock rows already have canonical (name, major, source) order. Keep
-    // those indices for edge checks, then give ambiguous names major labels.
-    let edges = try verify(package, members)
-    var counts = Map<String, Int>()
-    for member in members {
-        counts[member.name] = (counts[member.name] ?? 0) + 1
-    }
+    let (roots, edges) = try verify(package, members)
     for at in 0..members.len() {
-        let name = members[at].name
-        if counts[name] != Some(1) {
-            let label = "{name}@{members[at].version.major}"
-            members[at].label = label
-            for index in 0..members[at].modules.len() {
-                members[at].modules[index].key.package = label
-            }
-        }
-    }
-    for at in 0..members.len() {
-        var imports = Map<String, String>()
         var recorded = List<String>()
         for target in edges[at] {
             let member = members[target]
-            imports[member.name] = member.label
             recorded.push("{member.name}@{manifest.shown(member.version)}")
         }
         let row = held.packages[at]
@@ -584,16 +581,91 @@ fn locked(
                 "the imports it records for {row.name} {manifest.shown(row.version)} are not the package's own"
             return Err(Unloaded.Refused(stale(why)))
         }
-        members[at].imports = imports
     }
     for member in members {
         try enforce_evidence(package, member)
     }
-    var imports = Map<String, String>()
-    for target in try dependencies(package, index_members(members), members) {
-        imports[members[target].name] = members[target].label
+    Ok(Resolution(members, roots, edges))
+}
+
+/// Project the verified lock onto a target. Only reachable versions participate
+/// in scope, so an inactive major cannot change another package's module names.
+fn activate(
+    package: PackageFile,
+    resolved: Resolution,
+    target: String?,
+) -> Result<(List<Member>, Map<String, String>), Unloaded> {
+    let roots = try active_dependencies(package, resolved.roots, target)
+    var pending = roots
+    var active = Map<Int, List<Int>>()
+    var counts = Map<String, Int>()
+    while let Some(at) = pending.pop() {
+        if active[at].is_none() {
+            let member = resolved.members[at]
+            let children = try active_dependencies(
+                member.file,
+                resolved.edges[at],
+                target,
+            )
+            active[at] = children
+            pending.extend(children)
+            counts[member.name] = (counts[member.name] ?? 0) + 1
+        }
     }
-    Ok((members, imports))
+    let label_of =
+        fn(at: Int) {
+            let member = resolved.members[at]
+            if counts[member.name] == Some(1) {
+                member.name
+            } else {
+                "{member.name}@{member.version.major}"
+            }
+        }
+    let imports_for =
+        fn(edges: List<Int>) {
+            var imports = Map<String, String>()
+            for at in edges {
+                imports[resolved.members[at].name] = label_of(at)
+            }
+            imports
+        }
+    var members = List<Member>()
+    for at in 0..resolved.members.len() {
+        if let Some(edges) = active[at] {
+            var member = resolved.members[at]
+            member.imports = imports_for(edges)
+            let label = label_of(at)
+            if member.label != label {
+                member.label = label
+                for index in 0..member.modules.len() {
+                    member.modules[index].key.package = label
+                }
+            }
+            members.push(member)
+        }
+    }
+    Ok((members, imports_for(roots)))
+}
+
+fn active_dependencies(
+    file: PackageFile,
+    all: List<Int>,
+    target: String?,
+) -> Result<List<Int>, Unloaded> {
+    var active = List<Int>()
+    for at in 0..file.dependencies.len() {
+        match file.dependencies[at].requirement {
+            manifest.Requirement.Registry(_, _, targets) if targets.len() > 0 => {
+                let host =
+                    target ?? return Err(Unloaded.NotYet("host target was not supplied"))
+                if targets.contains(host) {
+                    active.push(all[at])
+                }
+            }
+            _ => active.push(all[at])
+        }
+    }
+    Ok(active)
 }
 
 /// Read the tree once. The manifest, foreign facts and modules all come from
@@ -644,13 +716,26 @@ fn locked_member(
                 ),
             )
         }
-        if package.registry_keys[name] != row.registry_key {
+        if package.registry_keys[name]
+            != row.provenance.map(fn(record) { record.registry }) {
             let why =
                 "the registry key `[registries]` pins for `{name}` is not the one {row.name} {manifest.shown(row.version)} was locked under"
             return Err(Unloaded.Refused(stale(why)))
         }
-        if row.registry_key.is_some() {
-            return Err(Unloaded.NotYet("registry signature verification"))
+        if let Some(record) = row.provenance {
+            if !ed25519.verify(
+                record.publisher,
+                release_message(row, files),
+                record.signature,
+            ) {
+                let why =
+                    "the signature the lock records for {row.name} {manifest.shown(row.version)} does not verify for its tree"
+                return Err(
+                    Unloaded.Refused(
+                        manifest.refusal("signature-invalid", "wzi.lock", None, why),
+                    ),
+                )
+            }
         }
     }
     let file = try member_file(files, relative, row.name, toolchain)
@@ -713,6 +798,7 @@ fn locked_member(
             version: row.version,
             source,
             registry,
+            signed: row.provenance.is_some(),
             tree: row.tree,
             file,
             files,
@@ -864,7 +950,7 @@ fn dependencies(
                 let why = "the path dependency `{name}` is not locked"
                 edges.push(index.paths[name] ?? return Err(Unloaded.Refused(stale(why))))
             }
-            manifest.Requirement.Registry(needed, registry, targets) => {
+            manifest.Requirement.Registry(needed, registry, _) => {
                 let why = "{name} {manifest.shown(needed)} is required but not locked"
                 let at =
                     index.releases[(registry, name, needed.major)]
@@ -874,9 +960,6 @@ fn dependencies(
                     let reason =
                         "{name} {manifest.shown(needed)} is required but {manifest.shown(held)} is locked"
                     return Err(Unloaded.Refused(stale(reason)))
-                }
-                if targets.len() > 0 {
-                    return Err(Unloaded.NotYet("target-specific package activation"))
                 }
                 edges.push(at)
             }
@@ -891,7 +974,7 @@ fn graph_error(code: String, why: String) -> LoadError {
 
 fn registry_policy(policy: manifest.Policy, member: Member) -> Result<(), LoadError> {
     let name = "{member.name} {manifest.shown(member.version)}"
-    if policy.signed {
+    if policy.signed && !member.signed {
         let why =
             "{name} from `{member.registry}` has no signature under a pinned registry key and `require_provenance` is `signed`"
         return Err(graph_error("provenance-required", why))
@@ -981,9 +1064,10 @@ fn check_cycles(edges: List<List<Int>>, members: List<Member>) -> Result<(), Loa
 fn verify(
     package: PackageFile,
     members: List<Member>,
-) -> Result<List<List<Int>>, Unloaded> {
+) -> Result<(List<Int>, List<List<Int>>), Unloaded> {
     let index = index_members(members)
-    var pending = try dependencies(package, index, members)
+    let roots = try dependencies(package, index, members)
+    var pending = roots
     var edges = members.map(fn(_) { List<Int>() })
     var seen = Set<Int>()
     while let Some(at) = pending.pop() {
@@ -1004,7 +1088,7 @@ fn verify(
     }
     try check_members(package, members)
     try check_cycles(edges, members)
-    Ok(edges)
+    Ok((roots, edges))
 }
 
 /// No foreign declaration of `member` claims an evidence class above the root's `max_evidence`.
@@ -1069,9 +1153,9 @@ fn check_shadows(
 fn check_plugins(
     package: PackageFile,
     members: List<Member>,
-    imports: Map<String, String>,
+    imports: Map<String, Int>,
 ) -> Result<(), LoadError> {
-    var named = Set<String>()
+    var named = Set<Int>()
     var outputs = Set<String>()
     for step in package.steps {
         for output in step.outputs {
@@ -1081,19 +1165,20 @@ fn check_plugins(
             }
             outputs.add(output)
         }
-        let member = try plugin_of(package, members, imports, step)
+        let index = try plugin_of(package, members, imports, step)
+        let member = members[index]
         let native = match member.file.plugin {
             Some(plugin) => plugin.native_compiler
             None => false
         }
-        if step.libraries && !native {
+        if step.libraries.len() > 0 && !native {
             let why =
                 "step `{step.name}` declares `libraries` and its plugin `{step.plugin}` declares `native_compiler = false`: a plugin that builds a native library declares `native_compiler = true`"
             return Err(
                 manifest.refusal("undeclared-native-compiler", "wzi.toml", None, why),
             )
         }
-        named.add(member.label)
+        named.add(index)
         for other in package.steps {
             if other.name != step.name {
                 for output in other.outputs {
@@ -1108,8 +1193,9 @@ fn check_plugins(
             }
         }
     }
-    for member in members {
-        if member.file.plugin.is_some() && !named.contains(member.label) {
+    for index in 0..members.len() {
+        let member = members[index]
+        if member.file.plugin.is_some() && !named.contains(index) {
             let why =
                 "`{member.name}` declares a `[plugin]` that no `[build.<step>]` of the root names: a plugin runs only for a step"
             return Err(manifest.refusal("unnamed-plugin", "wzi.toml", None, why))
@@ -1123,9 +1209,9 @@ fn check_plugins(
 fn plugin_of(
     package: PackageFile,
     members: List<Member>,
-    imports: Map<String, String>,
+    imports: Map<String, Int>,
     step: manifest.Step,
-) -> Result<Member, LoadError> {
+) -> Result<Int, LoadError> {
     var at = toml.Pos(line: 1, column: 1)
     for dependency in package.dependencies {
         if dependency.key == step.plugin {
@@ -1137,15 +1223,8 @@ fn plugin_of(
             let message = "step `{step.name}` names `{step.plugin}`, which {why}"
             manifest.refusal("not-a-plugin", "wzi.toml", Some(at), message)
         }
-    var found: Member? = None
-    if let Some(label) = imports[step.plugin] {
-        for member in members {
-            if member.label == label {
-                found = Some(member)
-            }
-        }
-    }
-    let member = found ?? return Err(refuse("is not in the build list"))
+    let index = imports[step.plugin] ?? return Err(refuse("is not in the build list"))
+    let member = members[index]
     if member.file.plugin.is_none() {
         return Err(refuse("declares no `[plugin]`"))
     }
@@ -1157,44 +1236,183 @@ fn plugin_of(
     if !member.files.any(fn(held) { held.path == "src/main.wzi" }) {
         return Err(refuse("has no `src/main.wzi`"))
     }
-    Ok(member)
+    Ok(index)
 }
 
-/// Every `[[trust]]` row is a declared step's and every step has one; whether a row still binds
-/// its plugin, inputs, tools and outputs is not checked here yet.
-fn check_trust(package: PackageFile, held: lock.Lock?) -> Result<(), Unloaded> {
-    let trusted = match held {
-        Some(found) => found.trust
-        None => []
-    }
-    for step in trusted {
-        if !package.steps.any(fn(declared) { declared.name == step }) {
+/// Every step is covered by a lock row for the files the project still holds.
+fn check_trust(
+    workspace: fs.Dir,
+    root: String,
+    package: PackageFile,
+    members: List<Member>,
+    imports: Map<String, Int>,
+    held: lock.Lock?,
+) -> Result<(), Unloaded>
+    uses fs.read
+{
+    let trusted = held.map(fn(found) { found.trust }) ?? []
+    let libraries = held.map(fn(found) { found.libraries }) ?? []
+    for row in trusted {
+        if !package.steps.any(fn(declared) { declared.name == row.step }) {
             let why =
-                "`[[trust]]` holds the step `{step}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows"
+                "`[[trust]]` holds the step `{row.step}`, which the package does not declare, so nothing accounts for it or its `[[library]]` rows"
             return Err(Unloaded.Refused(stale(why)))
         }
     }
+    if package.steps.len() == 0 {
+        return Ok(())
+    }
+    let project = match fs.read_only(workspace, root) {
+        Ok(project) => project
+        Err(error) =>
+            return Err(Unloaded.Refused(cannot_read(root, manifest.reason(error))))
+    }
     for step in package.steps {
-        if !trusted.contains(step.name) {
-            let why =
-                "step `{step.name}` has no trust that covers it: review the plugin and run `wzi audit --trust`"
-            return Err(
-                Unloaded.Refused(
-                    manifest.refusal("missing-trust", "wzi.lock", None, why),
-                ),
-            )
+        let index = try plugin_of(package, members, imports, step)
+        let member = members[index]
+        let plugin =
+            member.file.plugin
+                ?? return Err(missing_trust(step.name, "this plugin artifact"))
+        let row =
+            trusted.filter(fn(candidate) { candidate.step == step.name }).get(0)
+                ?? return Err(missing_trust(step.name, "it"))
+        let inputs = try step_inputs(project, step)
+        if plugin.tools.len() > 0 {
+            return Err(Unloaded.NotYet("build tool executable digests"))
+        }
+        if row.plugin != "{member.name}@{manifest.shown(member.version)}"
+            || row.artifact != member.tree {
+            return Err(missing_trust(step.name, "this plugin artifact"))
+        }
+        if row.inputs != tree_digest(inputs) {
+            return Err(missing_trust(step.name, "these inputs"))
+        }
+        if row.tools.len() > 0 {
+            return Err(missing_trust(step.name, "these tools"))
+        }
+        let placed =
+            (try step_outputs(project, step))
+                ?? return Err(missing_trust(step.name, "the outputs in the tree"))
+        if row.outputs != tree_digest(placed) {
+            return Err(missing_trust(step.name, "the outputs in the tree"))
+        }
+        let locked = libraries
+            .filter(fn(row) { row.step == step.name })
+            .map(fn(row) { (row.library, row.sha256, row.path) })
+        var actual = List<(String, String, String)>()
+        for (name, path) in step.libraries {
+            let file =
+                placed.filter(fn(file) { file.path == path }).get(0)
+                    ?? return Err(missing_trust(step.name, "the libraries in the tree"))
+            actual.push((name, hex(crypto.sha256(file.content)), path))
+        }
+        if locked != actual {
+            return Err(missing_trust(step.name, "the libraries in the tree"))
         }
     }
-    if package.steps.len() > 0 {
-        return Err(Unloaded.NotYet("build step trust"))
-    }
     Ok(())
+}
+
+fn missing_trust(step: String, what: String) -> Unloaded {
+    let why =
+        "step `{step}` has no trust that covers {what}: review the plugin and run `wzi audit --trust`"
+    Unloaded.Refused(manifest.refusal("missing-trust", "wzi.lock", None, why))
 }
 
 /// One file of a package tree, by its path in the package.
 struct TreeFile {
     path: String
     content: Bytes
+}
+
+fn step_inputs(project: fs.Dir, step: manifest.Step) -> Result<List<TreeFile>, LoadError>
+    uses fs.read
+{
+    var files = List<TreeFile>()
+    var seen = Set<String>()
+    var bytes = 0
+    for pattern in step.inputs {
+        let (directory, _) = manifest.split_last(pattern)
+        let relative = if directory == "" { "." } else { directory }
+        var matched = false
+        if let Ok(opened) = fs.read_only(project, relative) {
+            let names = match fs.list_dir(opened, ".") {
+                Ok(names) => names
+                Err(error) => return Err(cannot_read(directory, manifest.reason(error)))
+            }
+            for name in names {
+                let path = if directory == "" { name } else { "{directory}/{name}" }
+                if !manifest.names(pattern, path) {
+                    continue
+                }
+                let metadata = match fs.lstat(opened, name) {
+                    Ok(metadata) => metadata
+                    Err(error) => return Err(cannot_read(path, manifest.reason(error)))
+                }
+                if metadata.kind != fs.Kind.File {
+                    let why =
+                        "step `{step.name}` names `{path}` as an input, which is not a regular file"
+                    return Err(manifest.refusal("invalid-input", path, None, why))
+                }
+                matched = true
+                if seen.contains(path) {
+                    continue
+                }
+                let content = try read_step_file(opened, name, files.len(), bytes, path)
+                bytes += content.len()
+                files.push(TreeFile(path, content))
+                seen.add(path)
+            }
+        }
+        if !matched {
+            let why =
+                "step `{step.name}` names `{pattern}` as an input and no file matches it"
+            return Err(manifest.refusal("missing-input", step.name, None, why))
+        }
+    }
+    files.sort_by_key(fn(file) { file.path })
+    Ok(files)
+}
+
+fn step_outputs(
+    project: fs.Dir,
+    step: manifest.Step,
+) -> Result<List<TreeFile>?, LoadError>
+    uses fs.read
+{
+    var files = List<TreeFile>()
+    var bytes = 0
+    for path in step.outputs {
+        let (directory, name) = manifest.split_last(path)
+        let relative = if directory == "" { "." } else { directory }
+        let opened = match fs.read_only(project, relative) {
+            Ok(opened) => opened
+            Err(_) => return Ok(None)
+        }
+        match fs.stat(opened, name) {
+            Ok(metadata) if metadata.kind == fs.Kind.File => {}
+            _ => return Ok(None)
+        }
+        let content = try read_step_file(opened, name, files.len(), bytes, path)
+        bytes += content.len()
+        files.push(TreeFile(path, content))
+    }
+    Ok(Some(files))
+}
+
+fn read_step_file(
+    directory: fs.Dir,
+    name: String,
+    count: Int,
+    held: Int,
+    path: String,
+) -> Result<Bytes, LoadError>
+    uses fs.read
+{
+    if count >= max_tree_files {
+        return Err(too_large(path))
+    }
+    read_bounded(directory, name, max_tree_bytes - held, path)
 }
 
 let max_tree_files = 4096
@@ -1382,6 +1600,23 @@ fn sources(
         }
     }
     Ok(found)
+}
+
+fn release_message(row: lock.Row, files: List<TreeFile>) -> Bytes {
+    var content = Bytes()
+    for file in files {
+        if file.path == "wzi.toml" {
+            content = file.content
+            break
+        }
+    }
+    var message = Bytes()
+    for field in [row.name, manifest.shown(row.version), row.tree] {
+        message.extend(field.encode_utf8())
+        message.push(0)
+    }
+    message.extend(hex(crypto.sha256(content)).encode_utf8())
+    message
 }
 
 /// A package's tree digest: each file as its path, a zero byte, its SHA-256 in hex and a line

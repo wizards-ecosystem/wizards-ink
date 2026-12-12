@@ -1,0 +1,312 @@
+// Pure Ed25519 verification for public package records, RFC 8032 §§5.1.3–5.1.7.
+// Little-endian radix 2^17 makes the modulus exactly fifteen limbs minus 19.
+import sha512
+
+let prime =
+    [
+        131053,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+        131071,
+    ]
+
+let curve_d =
+    [
+        96419,
+        68012,
+        54130,
+        93885,
+        7562,
+        27146,
+        114729,
+        77824,
+        96744,
+        15547,
+        78288,
+        118385,
+        46847,
+        92017,
+        83981,
+    ]
+
+let sqrt_minus_one =
+    [
+        41136,
+        107783,
+        100041,
+        71837,
+        65095,
+        13673,
+        68704,
+        85598,
+        130007,
+        19614,
+        54080,
+        123237,
+        64541,
+        74754,
+        44556,
+    ]
+
+let base_x =
+    [
+        120090,
+        18322,
+        101208,
+        22826,
+        23163,
+        66729,
+        45853,
+        47314,
+        120540,
+        71934,
+        10552,
+        32728,
+        55013,
+        112286,
+        34212,
+    ]
+
+let base_y =
+    [
+        26200,
+        78643,
+        104857,
+        52428,
+        26214,
+        78643,
+        104857,
+        52428,
+        26214,
+        78643,
+        104857,
+        52428,
+        26214,
+        78643,
+        104857,
+    ]
+
+let zero = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+let one = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+let order =
+    [
+        237,
+        211,
+        245,
+        92,
+        26,
+        99,
+        18,
+        88,
+        214,
+        156,
+        247,
+        162,
+        222,
+        249,
+        222,
+        20,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        16,
+    ]
+
+struct Point {
+    x: List<Int>
+    y: List<Int>
+    z: List<Int>
+    t: List<Int>
+}
+
+fn below(a: List<Int>, b: List<Int>) -> Bool {
+    var i = a.len()
+    while i > 0 {
+        i -= 1
+        if a[i] != b[i] {
+            return a[i] < b[i]
+        }
+    }
+    false
+}
+
+fn reduce(digits: List<Int>) -> List<Int> {
+    var out = digits
+    loop {
+        var carry = 0
+        for i in 0..15 {
+            let value = out[i] + carry
+            out[i] = value & 0x1ffff
+            carry = value >> 17
+        }
+        if carry == 0 {
+            break
+        }
+        out[0] += carry * 19
+    }
+    if !below(out, prime) {
+        // The only residues left in [p, 2^255) are p through p+18.
+        let residue = out[0] - prime[0]
+        out = zero
+        out[0] = residue
+    }
+    out
+}
+
+fn sum(a: List<Int>, b: List<Int>) -> List<Int> {
+    var digits = zero
+    for i in 0..15 {
+        digits[i] = a[i] + b[i]
+    }
+    reduce(digits)
+}
+
+fn difference(a: List<Int>, b: List<Int>) -> List<Int> {
+    var digits = zero
+    for i in 0..15 {
+        digits[i] = a[i] + 2 * prime[i] - b[i]
+    }
+    reduce(digits)
+}
+
+fn product(a: List<Int>, b: List<Int>) -> List<Int> {
+    // Folding the high terms by 2^255 = 19 bounds each sum by 15 * 19 * 2^34.
+    var digits = zero
+    for i in 0..15 {
+        let factor = a[i]
+        for j in 0..15 - i {
+            digits[i + j] += factor * b[j]
+        }
+        for j in 15 - i..15 {
+            digits[i + j - 15] += 19 * factor * b[j]
+        }
+    }
+    reduce(digits)
+}
+
+fn square(a: List<Int>) -> List<Int> {
+    product(a, a)
+}
+
+fn affine(x: List<Int>, y: List<Int>) -> Point {
+    Point(x, y, z: one, t: product(x, y))
+}
+
+fn add(p: Point, q: Point) -> Point {
+    let a = product(difference(p.y, p.x), difference(q.y, q.x))
+    let b = product(sum(p.y, p.x), sum(q.y, q.x))
+    let c = product(product(p.t, q.t), sum(curve_d, curve_d))
+    let zz = product(p.z, q.z)
+    let d = sum(zz, zz)
+    let e = difference(b, a)
+    let f = difference(d, c)
+    let g = sum(d, c)
+    let h = sum(b, a)
+    Point(x: product(e, f), y: product(g, h), z: product(f, g), t: product(e, h))
+}
+
+fn small_order(p: Point) -> Bool {
+    let twice = add(p, p)
+    add(twice, twice).x == zero
+}
+
+fn decode(encoded: Bytes) -> Point? {
+    var y = zero
+    for bit in 0..255 {
+        let digit = (Int(encoded[bit / 8]) >> (bit % 8)) & 1
+        y[bit / 17] += digit << (bit % 17)
+    }
+    if !below(y, prime) {
+        return None
+    }
+    let yy = square(y)
+    let u = difference(yy, one)
+    let v = sum(product(curve_d, yy), one)
+    let vv = square(v)
+    let uv3 = product(product(u, vv), v)
+    let uv7 = product(uv3, square(vv))
+    // (p-5)/8 = 2^252 - 3. Only bit 1 is clear.
+    var power = one
+    for step in 0..252 {
+        power = square(power)
+        if step != 250 {
+            power = product(power, uv7)
+        }
+    }
+    var x = product(uv3, power)
+    let check = product(v, square(x))
+    if check != u {
+        if check != difference(zero, u) {
+            return None
+        }
+        x = product(x, sqrt_minus_one)
+    }
+    let sign = Int(encoded[31]) >> 7
+    if x[0] % 2 != sign {
+        x = difference(zero, x)
+    }
+    let p = affine(x, y)
+    if small_order(p) { None } else { Some(p) }
+}
+
+pub fn verify(key: Bytes, message: Bytes, signature: Bytes) -> Bool {
+    if key.len() != 32 || signature.len() != 64 {
+        return false
+    }
+    let s = signature[32..64]
+    var scalar = List<Int>()
+    for byte in s {
+        scalar.push(Int(byte))
+    }
+    if !below(scalar, order) {
+        return false
+    }
+    let a = decode(key) ?? return false
+    let r = decode(signature[0..32]) ?? return false
+    var input = signature[0..32]
+    input.extend(key)
+    input.extend(message)
+    let hash = sha512.digest(input)
+    let base = affine(base_x, base_y)
+    let minus_a = affine(difference(zero, a.x), a.y)
+    // The cofactored equation allows the full 512-bit challenge: [8L]A = 0.
+    var point = affine(zero, one)
+    var bit = 512
+    while bit > 0 {
+        bit -= 1
+        point = add(point, point)
+        let mask = 1 << (bit % 8)
+        if bit < 256 && Int(s[bit / 8]) & mask != 0 {
+            point = add(point, base)
+        }
+        if Int(hash[bit / 8]) & mask != 0 {
+            point = add(point, minus_a)
+        }
+    }
+    small_order(add(point, affine(difference(zero, r.x), r.y)))
+}

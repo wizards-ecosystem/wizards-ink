@@ -105,7 +105,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
                 "the standard sources",
             )
         }
-        ("project", 5) => {
+        ("project", 5 | 6) => {
             write_lines(outline_project(caps, project(args)), "the workspace")
         }
         ("signatures", 2) => {
@@ -114,7 +114,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
                 "the standard sources",
             )
         }
-        ("project-signatures", 5) => {
+        ("project-signatures", 5 | 6) => {
             write_lines(signatures_project(caps, project(args)), "the workspace")
         }
         ("bodies", 2) => {
@@ -123,7 +123,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
                 "the standard sources",
             )
         }
-        ("project-bodies", 5) => {
+        ("project-bodies", 5 | 6) => {
             write_lines(bodies_project(caps, project(args)), "the workspace")
         }
         ("wirm-sample", 2) => {
@@ -147,7 +147,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
                 "the standard sources",
             )
         }
-        ("project-image", 5) => {
+        ("project-image", 5 | 6) => {
             write_image(image_project(caps, project(args)), "the workspace")
         }
         _ => {
@@ -161,7 +161,7 @@ fn main(caps: Caps) uses env, fs.read, io, proc {
 }
 
 let usage =
-    "Usage:\n  compiler check <standard-sources> [--format human|json|sarif] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [--format human|json|sarif] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels>\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nA relative project root uses the working directory as its workspace. An absolute project root is its own workspace. Levels are comma-separated."
+    "Usage:\n  compiler check <standard-sources> [--format human|json|sarif] [--deny-warnings]\n  compiler fmt [--check]\n  compiler project-check <project-root> <standard-sources> <release> <levels> [target] [--format human|json|sarif] [--deny-warnings]\n  compiler image <standard-sources> <source-path>\n  compiler project-image <project-root> <standard-sources> <release> <levels> [target]\n  compiler query QUESTION [--file PATH|--root DIR] [--line LINE --column COLUMN] [--code CODE]\n  compiler serve|lsp|mcp\n  compiler doc [FILE] [--private] [--json]\n  compiler def-hash [FILE] [--json]\n  compiler effects|capabilities [FILE] [--json]\n  compiler authority-transition FILE REPLACEMENT --before-line N --before-column N --after-line N --after-column N [--json]\n  compiler explain [CODE] [--list] [--json]\n\nThe tooling commands take their standard sources from WZI_STANDARD_SOURCES or a leading --standard-sources DIR.\ncheck, fmt and image read one UTF-8 source from stdin.\nfmt --check exits with status 1 if the source would change.\nA relative project root uses the working directory as its workspace. An absolute project root is its own workspace. Levels are comma-separated."
 
 fn read_source() -> String uses io, proc {
     match read_all().decode_utf8() {
@@ -272,7 +272,7 @@ fn check_options(args: List<String>, count: Int) -> CheckOptions uses io, proc {
             exit(2)
         }
     }
-    if operands.len() != count {
+    if operands.len() != count && !(count == 4 && operands.len() == 5) {
         io.eprint("error: invalid check arguments\n\n{usage}\n")
         exit(2)
     }
@@ -525,7 +525,19 @@ fn outline_source(
 
 fn project(args: List<String>) -> Project uses io, proc {
     match manifest.toolchain(args[3], args[4]) {
-        Some(toolchain) => Project(root: args[1], standard: args[2], toolchain)
+        Some(found) => {
+            var toolchain = found
+            if let Some(target) = args.get(5) {
+                if !manifest.valid_target(target) {
+                    io.eprint(
+                        "error: invalid project target `{diagnostics.visible(target)}`\n",
+                    )
+                    exit(2)
+                }
+                toolchain.target = Some(target)
+            }
+            Project(root: args[1], standard: args[2], toolchain)
+        }
         None => {
             let release = diagnostics.visible(args[3])
             let levels = diagnostics.visible(args[4])

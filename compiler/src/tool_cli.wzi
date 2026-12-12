@@ -97,9 +97,15 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
     }
     let release = env.var("WZI_RELEASE") ?? "0.3.0"
     let levels = env.var("WZI_LEVELS") ?? "2026"
-    let toolchain =
+    var toolchain =
         manifest.toolchain(release, levels)
             ?? return Err("invalid toolchain release or levels")
+    if let Some(target) = env.var("WZI_TARGET") {
+        if !manifest.valid_target(target) {
+            return Err("WZI_TARGET must be windows, linux, macos or unknown")
+        }
+        toolchain.target = Some(target)
+    }
     let input = Input(standard, root: None, toolchain)
     if let Some(options) = authority {
         return Ok(tool_authority.report(caps, input, command, options))

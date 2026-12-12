@@ -113,15 +113,18 @@ index aec1910..b222cdd 100644
          try check_identifier(path, step, section.at, "build step name")
          built.push(try read_step(path, step, section, dependencies))
      }
-@@ -705,7 +705,7 @@ fn is_encoded(text: String, count: Int) -> Bool {
-         return false
-     }
-     let bytes = text.encode_utf8()
+@@ -730,9 +730,9 @@ fn read_registries(
+ /// exact padding are part of its identity in a manifest.
+ pub fn ed25519_bytes(text: String, count: Int) -> Bytes? {
+     let prefix = "ed25519:"
 -    let from = prefix.byte_count()
 +    let from = prefix.len()
-     let symbols = (count * 8 + 5) / 6
-     let padding = (3 - count % 3) % 3
-     if bytes.len() != from + symbols + padding {
+     let length = ((count + 2) / 3) * 4
+-    if text.byte_count() != from + length || !text.starts_with(prefix) {
++    if text.encode_utf8().len() != from + length || !text.starts_with(prefix) {
+         return None
+     }
+     let bytes = text.encode_utf8()
 @@ -1029,7 +1029,7 @@ pub fn inline(fields: Fields, key: String) -> Result<(List<Entry>, Pos)?, LoadEr
 
  /// Why `path` is not a step's relative path of portable names.

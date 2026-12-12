@@ -4,6 +4,8 @@ use super::*;
 mod bootstrap;
 #[path = "mutated_self_images.rs"]
 mod mutated_self_images;
+#[path = "packages.rs"]
+mod packages;
 
 /// Every source the Wizzy frontend is compared on, by label: the corpus programs and project modules, the
 /// standard sources, and the lexer and parser fuzz seeds read as those targets read them.
@@ -360,6 +362,11 @@ fn project_output(mode: &str, root: &Path, standard: &Host) -> Result<Vec<u8>, S
     dump_output(project_driver(mode, root, standard))
 }
 
+fn host_target() -> &'static str {
+    use wizc::package::Target;
+    Target::host().map_or("unknown", Target::name)
+}
+
 fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver {
     let mut seeded = standard.clone();
     let project = project_files(root);
@@ -368,7 +375,14 @@ fn project_driver(mode: &str, root: &Path, standard: &Host) -> SimulationDriver 
     seeded.others.extend(project.others);
     let levels = supported_levels();
     let label = label_of(root);
-    let args = [mode, &label, "/std", env!("CARGO_PKG_VERSION"), &levels];
+    let args = [
+        mode,
+        &label,
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+        host_target(),
+    ];
     frontend_driver(&args, &seeded, b"")
 }
 
@@ -1083,122 +1097,6 @@ plugins = []
         "{}",
         driver.stderr
     );
-}
-
-#[test]
-fn a_locked_registry_graph_uses_only_verified_cached_trees() {
-    fn graph(plugin_version: Option<&str>) -> (Host, String) {
-        let mut host = standard_files();
-        let mut app = String::from(
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { version = \"1.0.0\" }\n",
-        );
-        if plugin_version.is_some() {
-            app.push_str(
-                r#"builder = { version = "2.0.0" }
-[build.prepare]
-plugin = "builder"
-inputs = ["input.txt"]
-outputs = ["output.txt"]
-"#,
-            );
-        }
-        host.files.insert("/app/wzi.toml".into(), app.into_bytes());
-        host.files.insert(
-            "/app/src/main.wzi".into(),
-            b"import helper.tools\nfn main() { assert tools.answer() == 42 }\n".to_vec(),
-        );
-        let mut lock = String::from(
-            "lock = \"wizzy.lock-v1\"\ntoolchain = { version = \"0.3.0\" }\nroot = { name = \"app\" }\n",
-        );
-        let mut cached = String::new();
-        for (name, version) in [("builder", "1.1.0"), ("builder", "2.0.0"), ("helper", "1.1.0")] {
-            if version == "2.0.0" && plugin_version.is_none() {
-                continue;
-            }
-            let mut manifest = format!("[package]\nname = \"{name}\"\nversion = \"{version}\"\n");
-            let mut dependencies = "[]";
-            let mut facts = "[]";
-            let mut file = "src/tools.wzi";
-            let source = if name == "helper" {
-                manifest.push_str("[dependencies]\nbuilder = { version = \"1.0.0\" }\n");
-                dependencies = "[\"builder@1.1.0\"]";
-                if plugin_version.is_none() {
-                    "import builder.tools as source\npub fn answer() -> Int { source.answer() }\n"
-                } else {
-                    "pub fn answer() -> Int { 42 }\n"
-                }
-            } else if plugin_version == Some(version) {
-                manifest.push_str(
-                    "[plugin]\nentry = \"main\"\nreads = \"inputs\"\nwrites = \"outputs\"\ndeterminism = \"reproducible\"\n",
-                );
-                file = "src/main.wzi";
-                facts = "[\"determinism:reproducible\", \"entry:main\"]";
-                "pub fn marker() -> Int { 1 }\n"
-            } else {
-                "pub fn answer() -> Int { 42 }\n"
-            };
-            let files = [
-                (file.to_string(), source.as_bytes().to_vec()),
-                ("wzi.toml".to_string(), manifest.into_bytes()),
-            ];
-            let tree = wizc::package::tree_digest(&files);
-            let root = format!("/app/.wzi/cache/{tree}");
-            for (path, bytes) in files {
-                host.files.insert(format!("{root}/{path}"), bytes);
-            }
-            if name == "builder" && version == "1.1.0" {
-                cached = root;
-            }
-            lock.push_str(&format!(
-                r#"
-[[package]]
-name = "{name}"
-version = "{version}"
-source = "registry:main"
-tree = "{tree}"
-dependencies = {dependencies}
-authority = {{ declared = [], inferred = [] }}
-native = []
-plugins = {facts}
-"#
-            ));
-        }
-        host.files.insert("/app/wzi.lock".into(), lock.into_bytes());
-        (host, cached)
-    }
-    let levels = supported_levels();
-    let args = [
-        "project-check",
-        "app",
-        "/std",
-        env!("CARGO_PKG_VERSION"),
-        &levels,
-    ];
-    let run = |host: &Host, reason: Option<&str>| {
-        let mut driver = frontend_driver(&args, host, b"");
-        let code = run_frontend(&mut driver).code;
-        if let Some(reason) = reason {
-            assert_eq!(code, 1);
-            assert!(driver.stderr.contains(reason), "{}", driver.stderr);
-        } else {
-            assert_eq!(code, 0, "{}", driver.stderr);
-            assert_eq!(driver.stdout, b"app: ok\n");
-        }
-    };
-    let (mut host, cached) = graph(None);
-    run(&host, None);
-    let mut signed = host.clone();
-    signed
-        .files
-        .get_mut("/app/wzi.toml")
-        .unwrap()
-        .extend_from_slice(b"[policy]\nrequire_provenance = \"signed\"\n");
-    run(&signed, Some("provenance-required"));
-    host.files
-        .insert(format!("{cached}/src/tools.wzi"), Vec::new());
-    run(&host, Some("artifact-mismatch"));
-    run(&graph(Some("2.0.0")).0, Some("missing-trust"));
-    run(&graph(Some("1.1.0")).0, Some("not-a-plugin"));
 }
 
 #[test]
