@@ -2704,6 +2704,10 @@ fn match_expr(
         }
         leave(&c.locals, depth)
     }
+    if view.children_of(c.s, node, MatchArm).len() == 0 {
+        error_at(&c, "empty-match", node, "match needs at least one arm")
+        return c.world.types.failed()
+    }
     exhaustive(&c, scrutinee, arms, node, exhaust.Source.Written)
     result
 }
