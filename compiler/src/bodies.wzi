@@ -3935,7 +3935,7 @@ struct Argument {
     value: NodeId
     /// Its place among the arguments as written.
     at: Int
-    label: String?
+    label: view.Word?
     by_ref: Bool
     /// `..base`: the struct whose other fields an update copies.
     update: Bool
@@ -3960,7 +3960,7 @@ fn arguments(c: inout Checker, list: NodeId?) -> List<Argument> {
         let value = view.children(c.s, arg).get(0) ?? continue
         let update = view.has_token(c.s, arg, DotDot)
         let label = if view.has_token(c.s, arg, Colon) {
-            view.words(c.s, arg).get(0).map(fn(word) { word.text })
+            view.words(c.s, arg).get(0)
         } else {
             None
         }
@@ -4350,8 +4350,8 @@ struct First {
     node: NodeId
     what: String
     flows: Bool
-    /// Its place among the written arguments; None for a dot call's receiver.
-    at: Int?
+    /// The written argument it is; None for a dot call's receiver.
+    written: Argument?
 }
 
 /// A named call of several functions: its first argument typed once picks the one whose first
@@ -4378,7 +4378,7 @@ fn choose(
     for at in 0..args.len() {
         let fits = match args[at].label {
             None => at == 0
-            Some(label) => firsts.contains(Some(label))
+            Some(label) => firsts.contains(Some(label.text))
         }
         if fits && chosen.is_none() {
             chosen = Some(at)
@@ -4421,7 +4421,10 @@ fn choose(
     if !qualified || !unknown {
         for tier in tiers {
             let labeled = tier.filter(
-                fn(target) { arg.label.is_none() || first_label(c, target) == arg.label },
+                fn(target) {
+                    arg.label.is_none()
+                        || first_label(c, target) == arg.label.map(fn(word) { word.text })
+                },
             )
             matching.push(viable(&c, labeled, ty))
         }
@@ -4434,7 +4437,7 @@ fn choose(
                 node: arg.value,
                 what,
                 flows: !arg.by_ref,
-                at: Some(arg.at),
+                written: Some(arg),
             )
             return finish_with_fallback(&c, matching, winner, rest, first, expected)
         }
@@ -4510,6 +4513,19 @@ fn call_typed(
     expected: TypeId?,
     arg_types: inout List<TypeId>,
 ) -> TypeId {
+    let updates = args.get(0).map(fn(arg) { arg.update }) ?? false
+    if updates && !is_construct(target) {
+        if let Some(site) = c.calling {
+            error_at(
+                &c,
+                "update-target",
+                site,
+                "`..base` updates a struct: write `Type(..base, field: value)` with a struct type",
+            )
+        }
+        ignored(&c, args)
+        return c.world.types.failed()
+    }
     if let Some(site) = c.calling {
         match target {
             Provided(id) => check_builtin_use(&c, site, id)
@@ -4539,6 +4555,26 @@ fn call_typed(
     if let Some(site) = c.calling {
         apply_written(&c, site, target, type_args)
     }
+    let shape = shape_of(c, target, first)
+    if let Payload(name) = shape {
+        if slots.len() == 0 {
+            if let Some(site) = c.calling {
+                error_at(
+                    &c,
+                    "variant-arity",
+                    site,
+                    "`{name}` carries no values and is already a value; write `{name}` without `()`",
+                )
+            }
+            ignored(&c, args)
+            infer.fail_unsolved(&c.infer, &c.world.types, result)
+            return result
+        }
+    }
+    let written = args.len() + if first.is_some() { 1 } else { 0 }
+    if let Some(site) = c.calling {
+        arity(&c, site, shape, slots.len(), written, first)
+    }
     let hints = match expected {
         Some(want) => literal_hints(&c, result, want)
         None => []
@@ -4547,22 +4583,41 @@ fn call_typed(
     var sources = slots.map(
         fn(slot) { typed.Source.Defaulted(slot.ty, slot.passing == Read) },
     )
-    var offset = 0
     var places = Map<Int, NodeId>()
+    var filled = slots.map(fn(_) { false })
+    var seen_label = false
     if let Some(given) = first {
-        offset = 1
         if sources.len() > 0 {
-            sources[0] = match given.at {
-                Some(at) => typed.Source.Given(at)
+            sources[0] = match given.written {
+                Some(arg) => typed.Source.Given(arg.at)
                 None => typed.Source.FromReceiver
             }
+            filled[0] = true
         }
         match slots.get(0) {
             Some(slot) => {
-                if given.at.is_some() {
+                if given.written.is_none() {
+                    if slot.passing == Passing.Inout {
+                        require_writable(&c, given.node)
+                    }
+                } else if let ChosenBuiltin(_) = shape {
+                    if slot.passing == Passing.Inout && given.flows {
+                        error_at(
+                            &c,
+                            "inout-needs-ref",
+                            given.node,
+                            "this parameter is inout: pass it as `&name`",
+                        )
+                    } else if slot.passing != Passing.Inout && !given.flows {
+                        error_at(
+                            &c,
+                            "ref-not-inout",
+                            given.node,
+                            "`&` is only for inout parameters",
+                        )
+                    }
+                } else {
                     check_passing(&c, given.node, !given.flows, slot.passing)
-                } else if slot.passing == Passing.Inout {
-                    require_writable(&c, given.node)
                 }
                 places[0] = given.node
                 let flowed = if given.flows {
@@ -4582,40 +4637,44 @@ fn call_typed(
             }
         }
     }
-    var filled = slots.map(fn(_) { false })
-    if offset == 1 && filled.len() > 0 {
-        filled[0] = true
-    }
     for at in 0..args.len() {
         let arg = args[at]
         if arg.update {
-            match target {
-                Construct(def) if at == 0 => {
+            if at == 0 {
+                if let Construct(def) = target {
                     arg_types.push(infer_expr(&c, arg.value, Some(result)))
-                    filled = filled.map(fn(_) { true })
                     sources = sources.map(fn(_) { typed.Source.Given(arg.at) })
                     callee = typed.Callee.Updates(def)
-                }
-                _ => {
-                    not_yet(&c, "an update of no constructed struct")
+                    continue
                 }
             }
+            not_yet(&c, "an update of no constructed struct")
             continue
         }
-        let chosen = match arg.label {
-            Some(label) => labeled(c, slots, label)
-            None => match target {
-                Construct(_) if view.kind(c.s, arg.value) == NameExpr =>
-                    labeled(c, slots, view.text(c.s, arg.value))
-                _ => if at + offset < slots.len() { Some(at + offset) } else { None }
+        if let Some(given) = first {
+            if let Some(chosen) = given.written {
+                seen_label = seen_label || chosen.label.is_some() && chosen.at < arg.at
             }
         }
+        let chosen = argument_slot(
+            &c,
+            shape,
+            slots,
+            filled,
+            arg,
+            first,
+            written,
+            seen_label,
+        )
+        seen_label = seen_label || arg.label.is_some()
         match chosen {
             Some(slot) => {
                 filled[slot] = true
                 sources[slot] = typed.Source.Given(arg.at)
-                check_passing(&c, arg.value, arg.by_ref, slots[slot].passing)
-                if arg.by_ref {
+                if shape == Parameters {
+                    check_passing(&c, arg.value, arg.by_ref, slots[slot].passing)
+                }
+                if arg.by_ref && shape == Parameters {
                     places[slot] = arg.value
                     let ty = place(&c, arg.value)
                     arg_types.push(ty)
@@ -4633,19 +4692,41 @@ fn call_typed(
             }
             None => {
                 c.failures += 1
-                arg_types.push(infer_expr(&c, arg.value, None))
+                let ty = infer_expr(&c, arg.value, None)
+                if shape == Parameters && arg.label.is_none() {
+                    infer.fail_unsolved(&c.infer, &c.world.types, ty)
+                }
+                arg_types.push(ty)
             }
         }
     }
     var inouts = List<(Int, NodeId, TypeId)>()
+    var missing = List<String>()
     for at in 0..slots.len() {
-        if !filled[at] && !slots[at].default {
+        if !filled[at] && !slots[at].default && !updates {
             c.failures += 1
+            if let Some(site) = c.calling {
+                match shape {
+                    Parameters => missing_argument(&c, site, slots[at], at)
+                    Fields(_) => missing.push(slots[at].label ?? "")
+                    _ => {}
+                }
+            }
         }
         if slots[at].passing == Passing.Inout {
             if let Some(place) = places[at] {
                 inouts.push((at, place, slots[at].ty))
             }
+        }
+    }
+    if let (Fields(name), Some(site)) = (shape, c.calling) {
+        if missing.len() > 0 {
+            error_at(
+                &c,
+                "missing-fields",
+                site,
+                "`{name}` is missing: {missing.join(", ")}",
+            )
         }
     }
     if let Some(site) = c.calling {
@@ -4657,6 +4738,288 @@ fn call_typed(
         c.calls[site.index] = Pending(callee, sources, inouts, type_args, witnesses)
     }
     result
+}
+
+/// How a call's written arguments meet its target's slots, each way checked as stage 0 checks it:
+/// a function's parameters, a built-in an overloaded name chose by its first argument, a struct's
+/// or labeled variant's fields, a variant's payload, or a function value's parameters.
+enum Shape {
+    Parameters
+    ChosenBuiltin(String)
+    Fields(String)
+    Payload(String)
+    Positional
+}
+
+fn shape_of(c: Checker, target: Target, first: First?) -> Shape {
+    match target {
+        Construct(def) => Fields(c.world.defs[def].name)
+        Variant(def, variant) => {
+            let declared = c.world.defs[def].variants[variant]
+            if declared.labels.len() > 0 {
+                Fields(declared.name)
+            } else {
+                Payload(declared.name)
+            }
+        }
+        Value(_) => Positional
+        Provided(id) if (first?.written).is_some() =>
+            ChosenBuiltin(c.world.builtins[id].name)
+        _ => Parameters
+    }
+}
+
+fn is_construct(target: Target) -> Bool {
+    match target {
+        Construct(_) => true
+        _ => false
+    }
+}
+
+/// `arity` where a call's whole count is checked before its arguments: a receiver given to a
+/// function of no parameters, a variant's payload, a function value's or a chosen built-in's
+/// parameters.
+fn arity(
+    c: inout Checker,
+    site: NodeId,
+    shape: Shape,
+    takes: Int,
+    written: Int,
+    first: First?,
+) {
+    let plural = if takes == 1 { "" } else { "s" }
+    let message = match shape {
+        Parameters if takes == 0 && first.is_some() && (first?.written).is_none() =>
+            "this function takes no arguments"
+        Payload(name) if takes != written =>
+            "`{name}` carries {takes} value{plural}, found {written}"
+        Positional if takes != written =>
+            "this function takes {takes} argument{plural}, found {written}"
+        ChosenBuiltin(name) if takes != written =>
+            "`{name}` takes {takes} argument{plural}, found {written}"
+        _ => return
+    }
+    error_at(&c, "arity", site, message)
+}
+
+/// The slot a written argument fills, reporting as stage 0 does an argument that fills none or
+/// is written in a way its target refuses.
+fn argument_slot(
+    c: inout Checker,
+    shape: Shape,
+    slots: List<Slot>,
+    filled: List<Bool>,
+    arg: Argument,
+    first: First?,
+    written: Int,
+    seen_label: Bool,
+) -> Int? {
+    let positional = if arg.at < slots.len() { Some(arg.at) } else { None }
+    match shape {
+        Parameters => {
+            let chosen = match arg.label {
+                Some(label) => {
+                    let found = labeled(c, slots, label.text)
+                    if found.is_none() {
+                        unknown_label(&c, slots, label)
+                    }
+                    found
+                }
+                None => {
+                    if seen_label {
+                        error_at(
+                            &c,
+                            "positional-after-label",
+                            arg.value,
+                            "positional arguments go before labeled ones",
+                        )
+                    }
+                    let offset = if first.is_some() && (first?.written).is_none() {
+                        1
+                    } else {
+                        0
+                    }
+                    let selected = arg.at + offset
+                    if selected >= slots.len() {
+                        let takes = slots.len()
+                        let plural = if takes == 1 { "" } else { "s" }
+                        let verb = if written == 1 { "is" } else { "are" }
+                        error_at(
+                            &c,
+                            "arity",
+                            arg.value,
+                            "this takes {takes} argument{plural}, and there {verb} {written}",
+                        )
+                        None
+                    } else {
+                        Some(selected)
+                    }
+                }
+            }
+            match chosen {
+                Some(slot) if filled[slot] => {
+                    error_at(
+                        &c,
+                        "duplicate-arg",
+                        arg.value,
+                        "this parameter is already given",
+                    )
+                    None
+                }
+                other => other
+            }
+        }
+        ChosenBuiltin(_) => {
+            if positional.is_some() && arg.label.is_some() {
+                error_at(
+                    &c,
+                    "unknown-label",
+                    arg.value,
+                    "built-in functions take positional arguments",
+                )
+            }
+            positional
+        }
+        Fields(name) => {
+            if arg.by_ref {
+                error_at(
+                    &c,
+                    "ref-not-inout",
+                    arg.value,
+                    "`&` is only for inout parameters",
+                )
+            }
+            let label = match arg.label {
+                Some(word) => word
+                None => {
+                    let text = view.text(c.s, arg.value)
+                    if view.kind(c.s, arg.value) != NameExpr
+                        || labeled(c, slots, text).is_none() {
+                        error_at(
+                            &c,
+                            "labels-required",
+                            arg.value,
+                            "`{name}` construction labels every field: `{name}(field: value)`",
+                        )
+                        return None
+                    }
+                    view.Word(
+                        text,
+                        start: view.start(c.s, arg.value),
+                        end: view.end(c.s, arg.value),
+                    )
+                }
+            }
+            let found = labeled(c, slots, label.text)
+            match found {
+                Some(slot) if filled[slot] => {
+                    let message = "field `{label.text}` is given twice"
+                    c
+                        .diagnostics
+                        .push(
+                            report.error(
+                                "duplicate-arg",
+                                label.start,
+                                label.end,
+                                message,
+                            ),
+                        )
+                }
+                Some(_) => {}
+                None => {
+                    let message = "`{name}` has no field `{label.text}`"
+                    c
+                        .diagnostics
+                        .push(
+                            report.error(
+                                "unknown-field",
+                                label.start,
+                                label.end,
+                                message,
+                            ),
+                        )
+                }
+            }
+            found
+        }
+        Payload(_) => {
+            if positional.is_some() {
+                if arg.label.is_some() {
+                    error_at(
+                        &c,
+                        "unexpected-label",
+                        arg.value,
+                        "this variant takes positional values",
+                    )
+                }
+                if arg.by_ref {
+                    error_at(
+                        &c,
+                        "ref-not-inout",
+                        arg.value,
+                        "`&` is only for inout parameters",
+                    )
+                }
+            }
+            positional
+        }
+        Positional => {
+            if positional.is_some() {
+                if arg.label.is_some() {
+                    error_at(
+                        &c,
+                        "unexpected-label",
+                        arg.value,
+                        "function values take positional arguments",
+                    )
+                }
+                if arg.by_ref {
+                    error_at(
+                        &c,
+                        "unexpected-ref",
+                        arg.value,
+                        "`&` marks inout parameters; function values have none",
+                    )
+                }
+            }
+            positional
+        }
+    }
+}
+
+fn unknown_label(c: inout Checker, slots: List<Slot>, label: view.Word) {
+    let named = slots
+        .filter(fn(slot) { slot.label.is_some() })
+        .map(fn(slot) { slot.label ?? "" })
+    let message = if named.len() == 0 {
+        "built-in functions take positional arguments"
+    } else {
+        "no parameter named `{label.text}`. Parameters are: {named.join(", ")}"
+    }
+    c.diagnostics.push(report.error("unknown-label", label.start, label.end, message))
+}
+
+fn missing_argument(c: inout Checker, site: NodeId, slot: Slot, at: Int) {
+    let message = match slot.label {
+        Some(name) => "missing argument `{name}`"
+        None =>
+            "missing the {ordinal(at + 1)} argument, which is {shown_resolved(&c, slot.ty)}"
+    }
+    error_at(&c, "missing-arg", site, message)
+}
+
+fn ordinal(count: Int) -> String {
+    let suffix = if count % 100 >= 11 && count % 100 <= 13 {
+        "th"
+    } else {
+        match count % 10 {
+            1 => "st"
+            2 => "nd"
+            3 => "rd"
+            _ => "th"
+        }
+    }
+    "{count}{suffix}"
 }
 
 /// Whether parameter `slot` of `target` does not escape, so a closure passed to it is lent.
@@ -4699,7 +5062,7 @@ fn fits(
     }
     for at in 0..args.len() {
         let slot = match args[at].label {
-            Some(label) => labeled(c, slots, label)
+            Some(label) => labeled(c, slots, label.text)
             None => if at + 1 < slots.len() { Some(at + 1) } else { None }
         }
         match slot {
@@ -5121,7 +5484,7 @@ fn method_call(
         node: base,
         what: "the receiver",
         flows: false,
-        at: None,
+        written: None,
     )
     finish_call(&c, targets[0], args, Some(first), expected)
 }
@@ -5479,7 +5842,7 @@ fn tiered_call(
         node: base,
         what: "the receiver",
         flows: false,
-        at: None,
+        written: None,
     )
     finish_with_fallback(&c, tiers, winner, args, first, expected)
 }
