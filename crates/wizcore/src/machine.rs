@@ -1742,6 +1742,10 @@ impl<'program> Machine<'program> {
                 let (from, to) = selected(range, octets.len())?;
                 return Ok(Value::Bytes(Rc::new(octets[from..to].to_vec())));
             }
+            (range @ Step::Range { .. }, Value::List(items)) => {
+                let (from, to) = selected(range, items.len())?;
+                return Ok(Value::List(Rc::new(items[from..to].to_vec())));
+            }
             _ => {}
         }
         if let (Step::Key(key, _), Value::Map(entries)) = (last, current) {
@@ -1763,6 +1767,9 @@ impl<'program> Machine<'program> {
 
     /// The value at a place, every step required to be present: what a call takes, copies or lends.
     fn present(&self, fixed: &Fixed) -> Result<Value, Fault> {
+        if let Some(Step::Range { .. }) = fixed.path.last() {
+            return self.read(fixed);
+        }
         let mut current = self.base(&fixed.base)?;
         for step in &fixed.path {
             current = project(current, step)?;
@@ -1949,7 +1956,8 @@ impl<'program> Machine<'program> {
                 // A primitive is one step, so taking a `Copy` place and putting it back if the step
                 // fails is the copy step 1 makes, without sharing the value the primitive writes.
                 Got::Inout(fixed, copy) => {
-                    let value = if copy && !primitive {
+                    let ranged = matches!(fixed.path.last(), Some(Step::Range { .. }));
+                    let value = if copy && (!primitive || ranged) {
                         self.present(&fixed)
                     } else {
                         self.take(&fixed)
