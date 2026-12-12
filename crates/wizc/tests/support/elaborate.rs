@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprKind, PatKind, StmtKind, StrPart};
-use wizc::check::types::{InterfaceId, Ty};
+use wizc::check::types::{InterfaceId, Ty, display};
 use wizc::check::world::{BoundWitness, ConformanceInfo, ParamSig, World};
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
@@ -17,19 +17,20 @@ use wizc::check::{
 use wizc::project::ModuleData;
 use wizcore::Rule;
 use wizcore::term::{
-    Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Family, Format,
-    Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim, Program, Proj, Radix, Root, Site, Stmt,
-    T, Term, UnOp,
+    Access, Align, Arg, ArgKind, Arm, BinOp, Callee, Capture, Code, Constant, Ctor, Data, Encoding,
+    Endian, Family, Format, Held, IntOp, Loop, Mint, Mode, Param, Pat, Place, Prim, Program, Proj,
+    Radix, Root, Site, Stmt, T, Term, UnOp,
 };
-use wizcore::value::{Value, Width};
+use wizcore::value::{Raw, RawWidth, Value, Width};
 use wizexec::authority::RootGrant;
 use wizir::builtin::{Builtin, CapOp};
+use wizir::bytes::{self, Operation};
 use wizir::ids::Close;
 use wizir::ids::{ConstId, EnumId, FnId, ModuleId, StructId};
 use wizir::ids::{ExprId, PatId};
 use wizir::language::std_modules;
 use wizir::numeric;
-use wizir::numeric::{IntKind, Target};
+use wizir::numeric::{FloatKind, IntKind, Target};
 use wizir::prelude::DELEGATED;
 use wizir::span::Span;
 
@@ -192,6 +193,7 @@ pub(super) fn elaborate(
     let desc = elaborator.data_enum(world.desc);
     let parse_error = elaborator.data_enum(world.parse_error);
     let fs_error = elaborator.data_enum(world.fs_error);
+    let fault_kind = elaborator.data_enum(world.fault_kind);
     let utf8_error = elaborator.data_struct(world.utf8_error)?;
     let entry = elaborator.code_for(main.function, Vec::new())?;
     while let Some(job) = elaborator.jobs.pop_front() {
@@ -243,6 +245,7 @@ pub(super) fn elaborate(
             desc,
             parse_error,
             fs_error,
+            fault_kind,
             utf8_error,
             root: root.effects().iter().cloned().collect(),
         },
@@ -308,6 +311,13 @@ fn width(kind: IntKind) -> Done<Option<Width>> {
         IntKind::U64 => Width::U64,
         IntKind::U128 => return outside("Uint128"),
     }))
+}
+
+fn raw(kind: FloatKind) -> RawWidth {
+    match kind {
+        FloatKind::F32 => RawWidth::F32,
+        FloatKind::F64 => RawWidth::F64,
+    }
 }
 
 fn exact(value: numeric::Exact) -> Done<i128> {
@@ -395,8 +405,39 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         } => Prim::Convert(width(kind)?, checked),
         Builtin::Convert {
             to: Target::Float,
-            checked: false,
-        } => Prim::ToFloat,
+            checked,
+        } => Prim::ToFloat(checked),
+        Builtin::Convert {
+            to: Target::Raw(kind),
+            ..
+        } => Prim::ToRaw(raw(kind)),
+        Builtin::ToBits => Prim::ToBits,
+        Builtin::FromBits => Prim::FromBits,
+        Builtin::TotalKey => Prim::TotalKey,
+        Builtin::CheckedAddFloat => Prim::CheckedFloat(BinOp::Add),
+        Builtin::CheckedSubFloat => Prim::CheckedFloat(BinOp::Sub),
+        Builtin::CheckedMulFloat => Prim::CheckedFloat(BinOp::Mul),
+        Builtin::CheckedDivFloat => Prim::CheckedFloat(BinOp::Div),
+        Builtin::CheckedRemFloat => Prim::CheckedFloat(BinOp::Rem),
+        Builtin::CheckedSqrt => Prim::CheckedSqrt,
+        Builtin::StrParseFloat => Prim::ParseFloat,
+        Builtin::StrParseFloat32 => Prim::ParseFloat32,
+        Builtin::BytesNumber(access, target, endian) => Prim::Number(
+            match access {
+                Operation::Read => Access::Read,
+                Operation::Write => Access::Write,
+                Operation::Push => Access::Push,
+            },
+            match target {
+                Target::Int(kind) => Encoding::Int(width(kind)?),
+                Target::Raw(kind) => Encoding::Raw(raw(kind)),
+                Target::Float => return outside("a Float at an offset"),
+            },
+            match endian {
+                bytes::Endian::Little => Endian::Little,
+                bytes::Endian::Big => Endian::Big,
+            },
+        ),
         Builtin::Sqrt => Prim::Sqrt,
         Builtin::AbsInt | Builtin::AbsFloat => Prim::Abs,
         Builtin::MinInt | Builtin::MinFloat => Prim::Min,
@@ -512,6 +553,7 @@ fn primitive(kind: Builtin) -> Done<Prim> {
         Builtin::ChanReceive => Prim::ChanReceive,
         Builtin::ChanClose => Prim::ChanClose,
         Builtin::TaskJoin => Prim::TaskJoin(false),
+        Builtin::FaultKind => Prim::FaultKind,
         Builtin::FaultMessage => Prim::FaultMessage,
         Builtin::FaultSummary => Prim::FaultSummary,
         Builtin::FaultReport => Prim::FaultReport,
@@ -1155,9 +1197,6 @@ impl<'checked> Elaborator<'checked> {
             };
             return Ok(self.read_or_move(body, id, payload));
         }
-        if matches!(Self::ty(body, id), Some(Ty::Raw(_))) {
-            return outside("a raw float");
-        }
         Ok(match &expr.kind {
             ExprKind::Missing(_) | ExprKind::Hole => return outside("a hole"),
             ExprKind::Break => term(Term::Break),
@@ -1175,7 +1214,14 @@ impl<'checked> Elaborator<'checked> {
             }
             ExprKind::Float(literal) => {
                 self.fire(Rule::GValue);
-                term(Term::Value(Value::Float(literal.double)))
+                term(Term::Value(match Self::ty(body, id) {
+                    Some(Ty::Raw(FloatKind::F32)) => match literal.single {
+                        Some(single) => Value::Raw(Raw::F32(single.to_bits())),
+                        None => return stuck("a Float32 literal binary32 cannot hold"),
+                    },
+                    Some(Ty::Raw(FloatKind::F64)) => Value::Raw(Raw::F64(literal.double.to_bits())),
+                    _ => Value::Float(literal.double),
+                }))
             }
             ExprKind::Bool(value) => {
                 self.fire(Rule::GValue);
@@ -1573,6 +1619,15 @@ impl<'checked> Elaborator<'checked> {
                 place.path.push(Proj::Key(key, site));
                 Some(place)
             }
+            ExprKind::Index { base, index }
+                if body
+                    .tables
+                    .index_kind
+                    .get(&id)
+                    .is_some_and(|kind| kind.is_domain()) =>
+            {
+                Some(self.domain_place(body, id, *base, *index)?)
+            }
             ExprKind::Index { base, .. }
                 if body.tables.index_kind.get(&id) == Some(&IndexKind::ListSlice)
                     && !matches!(Self::ty(body, *base), Some(Ty::Bytes)) =>
@@ -1596,6 +1651,91 @@ impl<'checked> Elaborator<'checked> {
             }
             _ => None,
         })
+    }
+
+    /// `a[h]`, `g[n]` and `g[l]`: the payload of the `Some` in the slot the prelude's `slot_of` finds for
+    /// the handle in the domain's `tag` and `marks`, which panics naming the place for a stale handle.
+    fn domain_place(
+        &mut self,
+        body: &mut Body<'checked>,
+        id: ExprId,
+        base: ExprId,
+        index: ExprId,
+    ) -> Done<Place> {
+        let Some(domains) = self.world.domains else {
+            return stuck("a domain index with no domains in the prelude");
+        };
+        let Some(place) = self.place(body, base)? else {
+            return outside("a domain index of a temporary");
+        };
+        let mut fields = Vec::with_capacity(place.path.len() + 1);
+        for proj in &place.path {
+            match proj {
+                Proj::Field(field) => fields.push(*field),
+                _ => return outside("a domain index below an index or a key"),
+            }
+        }
+        let kind = body.tables.index_kind[&id];
+        match kind {
+            IndexKind::Node => fields.push(domains.nodes),
+            IndexKind::Link => fields.push(domains.links),
+            _ => {}
+        }
+        let Some(Ty::Struct(_, theta)) = Self::ty(body, index) else {
+            return outside("a domain index by an untyped handle");
+        };
+        let locate = if kind == IndexKind::Link {
+            domains.link_slot_of
+        } else {
+            domains.slot_of
+        };
+        let locate = self.code_for(locate, theta)?;
+        let unit = &self.modules[body.module.0 as usize - std_modules()];
+        let span = body.ast.expr(base).span;
+        let Some(written) = unit.source.get(span.start as usize..span.end as usize) else {
+            return stuck("a domain index whose base lies outside its source");
+        };
+        let shown = match body.tables.expr_tys.get(&base) {
+            Some(ty) => format!("{written}: {}", display(ty, self.world)),
+            None => return outside("a domain index of an untyped base"),
+        };
+        let root = place.root;
+        let part = |field: u32| {
+            let path = fields
+                .iter()
+                .chain([&field])
+                .map(|field| Proj::Field(*field))
+                .collect();
+            term(Term::Read(Rc::new(Place { root, path })))
+        };
+        let handle = self.operand(body, index)?;
+        let site = self.site(body.module, body.ast.expr(id).span);
+        let args = vec![
+            Arg {
+                param: 2,
+                kind: ArgKind::Value(handle),
+            },
+            Arg {
+                param: 0,
+                kind: ArgKind::Value(part(domains.tag)),
+            },
+            Arg {
+                param: 1,
+                kind: ArgKind::Value(part(domains.marks)),
+            },
+            Arg {
+                param: 3,
+                kind: ArgKind::Value(term(Term::Value(Value::str(&shown)))),
+            },
+        ];
+        let slot = term(Term::Call(Callee::Fn(locate), args, site));
+        let mut path: Vec<Proj> = fields.into_iter().map(Proj::Field).collect();
+        path.extend([
+            Proj::Field(domains.values),
+            Proj::Index(slot, site),
+            Proj::Field(0),
+        ]);
+        Ok(Place { root, path })
     }
 
     fn string(&mut self, body: &mut Body<'checked>, parts: &[StrPart]) -> Done<T> {
@@ -1850,19 +1990,33 @@ impl<'checked> Elaborator<'checked> {
                         iterable,
                         body: inner,
                     } => {
+                        let mut entries = None;
                         match Self::ty(body, *iterable) {
                             Some(
                                 Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Deque(_) | Ty::Bytes,
                             ) => {}
                             Some(Ty::Struct(id, _))
                                 if id == self.world.range || Some(id) == self.world.stride() => {}
+                            Some(Ty::Struct(id, theta))
+                                if self.world.domains.is_some_and(|domains| domains.arena == id) =>
+                            {
+                                let domains = self.world.domains.expect("an arena is a domain");
+                                entries = Some(self.code_for(domains.entries, theta)?);
+                            }
                             _ => {
                                 return outside(
                                     "an iteration of something other than a list or range",
                                 );
                             }
                         }
-                        let iterable = self.operand(body, *iterable)?;
+                        let mut iterable = self.operand(body, *iterable)?;
+                        if let Some(entries) = entries {
+                            let args = vec![Arg {
+                                param: 0,
+                                kind: ArgKind::Value(iterable),
+                            }];
+                            iterable = term(Term::Call(Callee::Fn(entries), args, site));
+                        }
                         let pat = self.pattern(body, *pat)?;
                         let inner = self.expr(body, *inner)?;
                         Term::Loop(Loop::Iterate(pat, iterable), inner)

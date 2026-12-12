@@ -32,8 +32,8 @@ constants, effects and marks, interfaces and `try` conversion, resources, scopes
 channels and moves between them, supervision, capability values and their crossing into
 tasks, the network, child processes and secrets, native bindings and components,
 cancellation, panic, resource-limit outcomes, driver effects, and process termination.
-`Shared`, information-flow labels, refinements, tagged strings, graph-domain handles
-and user trait implementations are outside this version, and so are package resolution and
+`Shared`, information-flow labels, refinements, tagged strings and user trait
+implementations are outside this version, and so are package resolution and
 the install diff, which [§9](#9-deliberate-boundary) bounds. Actors
 ([ADR-0232](../decisions/0232-an-actor-serves-one-call-at-a-time-and-every-call-waits-for-its-reply.md):
 `[S-ACTOR]`, [§6.5](#65-actors), T14) are specified and not implemented: no engine or oracle runs
@@ -809,7 +809,8 @@ pure relation.
 - `read_T_E(at)` is `Some` of the value whose two's-complement pattern (integer `T`) or
   IEEE bit pattern (raw `T`) the `width(T)` octets starting at `at` encode in byte order
   `E`, and `None` when `at < 0` or `at + width(T) > n`. `write_T_E(at, v)` replaces those
-  octets with the encoding of `v` or panics with the write message when they do not fit;
+  octets with the encoding of `v` or, when they do not fit, panics with
+  `write of {width} bytes at {at} is out of bounds (length {n})`;
   `push_T_E(v)` appends it. Raw bits are transported exactly.
 - `encode_utf8(s)` is the UTF-8 octets of `s`. `decode_utf8(bytes)` is `Ok(s)` exactly
   when the octets are well-formed UTF-8 and `s` is the text they encode; otherwise it is
@@ -1192,6 +1193,15 @@ once, left-to-right. Assignment targets and `&` arguments require this place for
 value position, a place of type `tau` becomes `read(p)` when `Copy(tau)` and `move(p)`
 otherwise. Constants, functions, constructors, temporaries, and fields or indices rooted
 in temporaries are expressions, not places.
+A graph domain (`Arena`, `Graph`, `Handle` and `Link`) is ordinary prelude data, and its
+`insert`, `remove`, `get` and constructors are ordinary prelude calls. An index `d[h]` of an
+`Arena` place `p` reached through fields alone is the place
+`p.field(values).index(call(slot_of, E(h), read(p.field(tag)), read(p.field(marks)), s)).field(0)`,
+the handle evaluated first: the prelude's `slot_of` answers the slot `h` names while its tag,
+slot and generation match the domain, and otherwise panics naming the place `s`, the base
+as written and its type. `g[n]` and `g[l]` of a `Graph` are the same through
+`p.field(nodes)` and, by `link_slot_of`, `p.field(links)`. `for q in d` over an `Arena` is
+`for q in call(entries, E(d))`.
 For a `read` argument, a linear binding or field path through a binding instead becomes
 `loan(p)` without a move; every other expression becomes `owned_read(E(e))`. The caller
 owns this temporary until the call's outcome is delivered. A default supplied to a read
@@ -1935,6 +1945,6 @@ Tests are conformance evidence, not proofs of these propositions.
   relation. A package contributes modules and the package each belongs to (`[S-AMBIENT]`), a
   build plugin is a restricted launch under `[E-ROOT]`, and a manifest's soundness is T9, over
   the ceilings of `[S-USES]`; resolution and the install diff have no rule here.
-- `Shared`, refinements, tagged strings, graph-domain handles and user trait
-  implementations are not shipped and have no placeholder rule.
+- `Shared`, refinements, tagged strings and user trait implementations are not shipped and
+  have no placeholder rule.
   Their ADR must extend this grammar and its rules before implementation can claim the gate.

@@ -12,6 +12,8 @@ pub enum Value {
     Fixed(Width, i128),
     /// A finite binary64 value.
     Float(f64),
+    /// A raw `Float32` or `Float64`, by its bits.
+    Raw(Raw),
     Bool(bool),
     Str(Rc<str>),
     /// `()` is the empty tuple.
@@ -38,6 +40,44 @@ pub enum Value {
     Fault(Rc<Fault>),
     Capability(Capability),
     Hole,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Raw {
+    F32(u32),
+    F64(u64),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RawWidth {
+    F32,
+    F64,
+}
+
+impl Raw {
+    pub fn width(self) -> RawWidth {
+        match self {
+            Self::F32(_) => RawWidth::F32,
+            Self::F64(_) => RawWidth::F64,
+        }
+    }
+
+    pub fn value(self) -> f64 {
+        match self {
+            Self::F32(bits) => f64::from(f32::from_bits(bits)),
+            Self::F64(bits) => f64::from_bits(bits),
+        }
+    }
+
+    /// spec/03's arithmetic result in `width`: rounded once to nearest, and a NaN the positive quiet NaN.
+    pub fn of(width: RawWidth, value: f64) -> Self {
+        match width {
+            RawWidth::F32 if value.is_nan() => Self::F32(0x7fc0_0000),
+            RawWidth::F64 if value.is_nan() => Self::F64(0x7ff8_0000_0000_0000),
+            RawWidth::F32 => Self::F32((value as f32).to_bits()),
+            RawWidth::F64 => Self::F64(value.to_bits()),
+        }
+    }
 }
 
 /// A sealed value of `[P-CAP]`, which only its minting primitive builds.
@@ -338,6 +378,7 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
         Value::Int(value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Fixed(_, value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Float(value) => write!(text, "{value:?}").expect("a String accepts every write"),
+        Value::Raw(raw) => raw_shown(*raw, text),
         Value::Bool(value) => write!(text, "{value}").expect("a String accepts every write"),
         Value::Str(value) => write!(text, "{value:?}").expect("a String accepts every write"),
         Value::Tuple(items) => delimited(program, "(", ")", items, &[], text),
@@ -389,6 +430,19 @@ pub fn debug(program: &Program, value: &Value, text: &mut String) {
         Value::Capability(_) => text.push_str("<capability>"),
         Value::Hole => text.push_str("<moved>"),
     }
+}
+
+/// spec/03's `Show` of a raw float: the shortest decimal that reads back in its own width, `inf`, or `nan(bits)`.
+fn raw_shown(raw: Raw, text: &mut String) {
+    let value = raw.value();
+    let written = match raw {
+        Raw::F32(bits) if value.is_nan() => write!(text, "nan(0x{bits:08x})"),
+        Raw::F64(bits) if value.is_nan() => write!(text, "nan(0x{bits:016x})"),
+        _ if value.is_infinite() => write!(text, "{}", if value < 0.0 { "-inf" } else { "inf" }),
+        Raw::F32(bits) => write!(text, "{:?}", f32::from_bits(bits)),
+        Raw::F64(bits) => write!(text, "{:?}", f64::from_bits(bits)),
+    };
+    written.expect("a String accepts every write");
 }
 
 fn delimited(

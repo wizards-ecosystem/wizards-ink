@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::value::{Value, Width};
+use crate::value::{RawWidth, Value, Width};
 
 pub type T = Rc<Term>;
 
@@ -21,6 +21,7 @@ pub struct Program {
     pub desc: u32,
     pub parse_error: u32,
     pub fs_error: u32,
+    pub fault_kind: u32,
     pub utf8_error: u32,
     /// What the root `[E-ROOT]` makes for an entry that takes one holds: its ground effects, sorted.
     pub root: Rc<[String]>,
@@ -276,8 +277,21 @@ pub enum Prim {
     Integer(Family, IntOp),
     /// `T(x)` and `x.checked_t()` to an integer domain, `None` for `Int`, from an integer or a `Float`.
     Convert(Option<Width>, bool),
-    /// `Float(x)` from an integer: the nearest binary64 value.
-    ToFloat,
+    /// `Float(x)` from an integer, the nearest binary64 value, or from a raw float, which must be finite;
+    /// checked, a raw float that is not answers `None`.
+    ToFloat(bool),
+    /// `Float32(x)` and `Float64(x)` from a `Float` or the other raw width.
+    ToRaw(RawWidth),
+    ToBits,
+    FromBits,
+    TotalKey,
+    /// `checked_add` ... `checked_rem` of two `Float`s.
+    CheckedFloat(BinOp),
+    CheckedSqrt,
+    ParseFloat,
+    ParseFloat32,
+    /// `bytes.read_T_E`, `write_T_E` and `push_T_E`.
+    Number(Access, Encoding, Endian),
     Sqrt,
     Abs,
     Min,
@@ -387,6 +401,7 @@ pub enum Prim {
     ChanClose,
     /// `join`, and whether the result type is linear, so the result moves out rather than being copied.
     TaskJoin(bool),
+    FaultKind,
     FaultMessage,
     FaultSummary,
     FaultReport,
@@ -394,6 +409,26 @@ pub enum Prim {
     FaultRestarts,
     FaultSuppressed,
     FaultPropagate,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Access {
+    Read,
+    Write,
+    Push,
+}
+
+/// What a number at an offset is: an integer of a domain, or a raw float's bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Encoding {
+    Int(Option<Width>),
+    Raw(RawWidth),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Endian {
+    Little,
+    Big,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
