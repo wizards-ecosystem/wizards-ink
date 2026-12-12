@@ -21,6 +21,7 @@ import query_symbols
 import query_transition
 import query_prefix
 import query_members
+import query_rename
 import tool_json
 import tool_sarif
 import tool_locations
@@ -264,6 +265,25 @@ pub fn call(
             )
             query_prefix.at(snapshot, cursor, revision)
         }
+        Question.Rename => {
+            let file = tool_json.text(params, "file") ?? return Err("missing query file")
+            let line =
+                tool_json.integer(params, "line") ?? return Err("missing query line")
+            let column =
+                tool_json.integer(params, "column") ?? return Err("missing query column")
+            let name =
+                tool_json.text(params, "new_name")
+                    ?? return Err("missing replacement name")
+            let (_, change) = try rename(
+                caps,
+                service,
+                file,
+                Position(line, column),
+                Units.Scalar,
+                name,
+            )
+            Ok(query_rename.structured(change))
+        }
         Question.TypeAt |
             Question.ExpectedType |
             Question.Symbols |
@@ -363,6 +383,32 @@ pub fn answer(
     }
 }
 
+pub fn rename(
+    caps: Caps,
+    service: Service,
+    file: String,
+    at: Position,
+    units: Units,
+    name: String,
+) -> Result<(Snapshot, query_rename.Change), String>
+    uses env, fs.read
+{
+    let _ = try file_of(service, file)
+    let path = query_inputs.path_of(service.input, file)
+    for program in service.programs {
+        if let Target.Project(_) = program.target {
+            let index = module_index(program.snapshot, path) ?? continue
+            let snapshot = program.snapshot
+            let cursor = try cursor_of(snapshot, index, file, at, units)
+            let change = try query_rename.at(caps, service.input, snapshot, cursor, name)
+            return Ok((snapshot, change))
+        }
+    }
+    Err(
+        "incomplete-project: semantic rename needs the complete project, including files that may contain reverse uses",
+    )
+}
+
 pub fn selection(
     service: Service,
     file: String,
@@ -372,14 +418,23 @@ pub fn selection(
     uses env
 {
     let (snapshot, index) = try file_of(service, file)
+    Ok((snapshot, try cursor_of(snapshot, index, file, at, units)))
+}
+
+fn cursor_of(
+    snapshot: Snapshot,
+    index: Int,
+    file: String,
+    at: Position,
+    units: Units,
+) -> Result<Cursor, String> {
     let source = snapshot.units[index]
     let position = match units {
         Units.Scalar => tool_locations.offset(source, at, units)
         Units.Utf16 => tool_locations.clamped_offset(source, at)
     }
     let offset = position ?? return Err("{file}:{at.line}:{at.column} is not in the file")
-    let cursor = Cursor(index, offset)
-    Ok((snapshot, cursor))
+    Ok(Cursor(index, offset))
 }
 
 pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String>

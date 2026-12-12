@@ -1,0 +1,261 @@
+import crossing
+import diagnostics
+import effect_rows
+import effects.Summary
+import query_inputs.Snapshot
+import tree.NodeId
+import typed
+import typed.Body
+import typed.Call
+import typed.Inout
+import typed.Matched
+import types.Row
+import view
+import world
+import world.World
+
+pub fn ready(snapshot: Snapshot) -> Result<(), String> {
+    if let Some(what) = snapshot.analysis.pending {
+        return Err("not-renamable: the project analysis is incomplete ({what})")
+    }
+    for issues in snapshot.analysis.issues {
+        if issues.any(fn(issue) { !issue.warning }) {
+            return Err(
+                "not-renamable: semantic rename needs a project with settled references",
+            )
+        }
+    }
+    Ok(())
+}
+
+pub fn verify(before: Snapshot, after: Snapshot) -> Result<(), String> {
+    if let Some(what) = after.analysis.pending {
+        return Err("rename-collision: the recheck could not settle the project ({what})")
+    }
+    for index in 0..after.units.len() {
+        for issue in diagnostics.ordered(after.analysis.issues[index]) {
+            if !issue.warning {
+                return Err(
+                    "rename-collision: the rename would introduce `{issue.code}` ({issue.message}); the project was left unchanged",
+                )
+            }
+        }
+    }
+    if !equivalent(before, after) {
+        return Err(
+            "rename-collision: the rename would change what an existing reference means; the project was left unchanged",
+        )
+    }
+    Ok(())
+}
+
+fn equivalent(before: Snapshot, after: Snapshot) -> Bool {
+    let left = before.analysis.program
+    let right = after.analysis.program
+    if left.modules.len() != right.modules.len()
+        || before.analysis.entry_unit != after.analysis.entry_unit
+        || before.analysis.order != after.analysis.order
+        || !same_world(left.world, right.world) {
+        return false
+    }
+    let old = before.analysis.effects
+    let new = after.analysis.effects
+    if old.main != new.main || old.functions.map(summary) != new.functions.map(summary)
+        || old.tests.map(summary) != new.tests.map(summary) {
+        return false
+    }
+    for index in 0..left.modules.len() {
+        let old = left.modules[index].bodies
+        let new = right.modules[index].bodies
+        if old.len() != new.len() {
+            return false
+        }
+        for at in 0..old.len() {
+            if relative(old[at]) != relative(new[at]) {
+                return false
+            }
+            let old_s = before.modules[index].outlined.syntax
+            let new_s = after.modules[index].outlined.syntax
+            if view.generated(old_s, old[at].root)
+                != view.generated(new_s, new[at].root) {
+                return false
+            }
+            if !view.generated(old_s, old[at].root) {
+                let kinds = old_s.tree.kinds[old[at].first..old[at].root.index + 1]
+                if kinds != new_s.tree.kinds[new[at].first..new[at].root.index + 1] {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+fn summary(found: Summary) -> Summary {
+    let capture = found.capture.map(fn(reason) { crossing.Refused(..reason, name: "") })
+    Summary(..found, capture)
+}
+
+fn same_world(left: World, right: World) -> Bool {
+    left.hosts == right.hosts && left.main == right.main && left.lang == right.lang
+        && left.types.kinds == right.types.kinds
+        && left.types.parts == right.types.parts
+        && left.defs.map(definition) == right.defs.map(definition)
+        && left.fns.map(function) == right.fns.map(function)
+        && left.consts.map(constant) == right.consts.map(constant)
+        && left.tests.map(test_shape) == right.tests.map(test_shape)
+        && left.interfaces.map(interface_shape) == right.interfaces.map(interface_shape)
+        && left.conformances.map(conformance) == right.conformances.map(conformance)
+        && left.modules.map(scope_shape) == right.modules.map(scope_shape)
+        && left.effects.map(fn(held) { world.Effect(..held, path: "") })
+            == right.effects.map(fn(held) { world.Effect(..held, path: "") })
+        && effect_rows.forest(left) == effect_rows.forest(right)
+}
+
+fn definition(def: world.Def) -> world.Def {
+    let fields = def.fields.map(fn(field) { world.Field(..field, name: "") })
+    let variants = def
+        .variants
+        .map(
+            fn(variant) {
+                world.Variant(
+                    ..variant,
+                    name: "",
+                    labels: variant.labels.map(fn(_) { "" }),
+                )
+            },
+        )
+    world.Def(
+        ..def,
+        name: "",
+        fields,
+        variants,
+        generics: generics(def.generics),
+        start: 0,
+        end: 0,
+        name_start: 0,
+        name_end: 0,
+    )
+}
+
+fn function(def: world.Function) -> world.Function {
+    let body = def.body.map(fn(_) { NodeId(index: 0) })
+    let defaults = def.defaults.map(fn(value) { value.map(fn(_) { NodeId(index: 0) }) })
+    world.Function(
+        ..def,
+        name: "",
+        generics: generics(def.generics),
+        signature: signature(def.signature),
+        body,
+        defaults,
+        start: 0,
+        end: 0,
+        name_start: 0,
+        name_end: 0,
+    )
+}
+
+fn constant(def: world.Constant) -> world.Constant {
+    world.Constant(..def, name: "", start: 0, end: 0)
+}
+
+fn test_shape(def: world.Test) -> world.Test {
+    world.Test(..def, node: NodeId(index: 0))
+}
+
+fn interface_shape(def: world.Interface) -> world.Interface {
+    let requirements = def
+        .requirements
+        .map(
+            fn(requirement) {
+                world.Requirement(
+                    ..requirement,
+                    name: "",
+                    start: 0,
+                    end: 0,
+                    signature: signature(requirement.signature),
+                )
+            },
+        )
+    world.Interface(..def, name: "", requirements, generics: generics(def.generics))
+}
+
+fn conformance(def: world.Conformance) -> world.Conformance {
+    world.Conformance(..def, start: 0, end: 0, generics: generics(def.generics))
+}
+
+fn scope_shape(def: world.Scope) -> (Bool, List<Int>, List<Int>, List<Int>) {
+    (
+        def.standard,
+        def.types.values().sorted(),
+        def.interfaces.values().sorted(),
+        def.imports.values().sorted(),
+    )
+}
+
+fn generics(def: world.Generics) -> world.Generics {
+    world.Generics(..def, names: def.names.map(fn(_) { "" }))
+}
+
+fn signature(def: world.Signature) -> world.Signature {
+    let params = def
+        .params
+        .map(
+            fn(param) {
+                world.Param(
+                    ..param,
+                    label: param.label.map(fn(_) { "" }),
+                    start: 0,
+                    end: 0,
+                )
+            },
+        )
+    world.Signature(..def, params)
+}
+
+fn relative(body: Body) -> Body {
+    let first = body.first
+    let root = NodeId(index: body.root.index - first)
+    let calls = body.calls.map(fn(call) { call.map(fn(found) { call_at(found, first) }) })
+    let matched = body
+        .matched
+        .map(
+            fn(option) {
+                option.map(
+                    fn(held) {
+                        match held {
+                            Matched.MatchesStruct(id, parts) =>
+                                Matched.MatchesStruct(id, relative_parts(parts, first))
+                            Matched.MatchesVariant(id, variant, parts) =>
+                                Matched.MatchesVariant(
+                                    id,
+                                    variant,
+                                    relative_parts(parts, first),
+                                )
+                            _ => held
+                        }
+                    },
+                )
+            },
+        )
+    var row_flows = Map<Int, List<Row?>>()
+    for (at, flow) in body.row_flows {
+        row_flows[at - first] = flow
+    }
+    var holes = Map<Int, typed.Hole>()
+    for (at, hole) in body.holes {
+        holes[at - first] = typed.Hole(expected: hole.expected.map(fn(_) { "" }))
+    }
+    Body(..body, root, first: 0, calls, matched, row_flows, holes)
+}
+
+fn call_at(found: Call, first: Int) -> Call {
+    let inouts = found
+        .inouts
+        .map(fn(lent) { Inout(..lent, place: NodeId(index: lent.place.index - first)) })
+    Call(..found, inouts)
+}
+
+fn relative_parts(parts: List<(Int, NodeId)>, first: Int) -> List<(Int, NodeId)> {
+    parts.map(fn((part, at)) { (part, NodeId(index: at.index - first)) })
+}

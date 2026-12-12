@@ -1,0 +1,776 @@
+import declare
+import names.NameClass
+import outline
+import outline.ItemKind
+import query_inputs.Snapshot
+import query_symbols
+import resolve
+import resolve.Bound
+import storage
+import token.TokenKind
+import tree.NodeId
+import tree.NodeKind
+import typed
+import typed.Body
+import typed.Callee
+import typed.Matched
+import typed.Resolution
+import types
+import view
+import view.Syntax
+import view.Word
+import world
+import world.World
+
+pub enum Identity {
+    Module(Int)
+    Alias(Int, Int)
+    Function(Int)
+    Constant(Int)
+    Type(Int)
+    Interface(Int)
+    Requirement(Int, Int)
+    Variant(Int, Int)
+    Field(Int, Int, Int)
+    Binding(Int, typed.Owner, Int, Int)
+    Generic(Int, Int)
+    Effect(Int)
+}
+
+pub enum Spelling {
+    Plain
+    LabelOf(String)
+    ValueOf(String)
+    Implicit(String)
+    Explicit(String, Int)
+}
+
+pub struct Occurrence {
+    id: Identity
+    unit: Int
+    word: Word
+    declaration: Bool
+    spelling: Spelling
+    class: NameClass
+}
+
+struct Unit {
+    index: Int
+    syntax: Syntax
+    world: World
+    imports: List<outline.Import>
+    bound: Map<String, Bound>
+    modules: Map<resolve.ModuleKey, Int>
+    functions: Map<(Int, Int), Int>
+    constants: Map<(Int, Int), Int>
+    parents: List<NodeId?>
+}
+
+pub fn collect(snapshot: Snapshot) -> List<Occurrence> {
+    let world = snapshot.analysis.program.world
+    var modules = Map<resolve.ModuleKey, Int>()
+    for at in 0..snapshot.modules.len() {
+        modules[snapshot.modules[at].key] = at
+    }
+    var functions = Map<(Int, Int), Int>()
+    for id in 0..world.fns.len() {
+        let def = world.fns[id]
+        functions[(def.module, def.item)] = id
+    }
+    var constants = Map<(Int, Int), Int>()
+    for id in 0..world.consts.len() {
+        let def = world.consts[id]
+        constants[(def.module, def.start)] = id
+    }
+    var found = List<Occurrence>()
+    for index in 0..snapshot.modules.len() {
+        let module = snapshot.modules[index]
+        let outlined = module.outlined
+        let syntax = outlined.syntax
+        let resolved = resolve.resolve(snapshot.program, module.key)
+        let unit = Unit(
+            index,
+            syntax,
+            world,
+            imports: outlined.outline.imports,
+            bound: resolved.bound,
+            modules,
+            functions,
+            constants,
+            parents: query_symbols.parents(syntax),
+        )
+        imports(unit, &found)
+        declarations(unit, outlined.outline.items, &found)
+        for body in snapshot.analysis.program.modules[index].bodies {
+            if !view.generated(syntax, body.root) {
+                bindings(unit, body, &found)
+            }
+        }
+        for row in 0..syntax.written_nodes {
+            let node = NodeId(index: row)
+            match view.kind(syntax, node) {
+                NodeKind.PathType | NodeKind.ConformTarget =>
+                    type_path(unit, node, &found)
+                NodeKind.EffectPath => effect_path(unit, node, &found)
+                NodeKind.GenericParam => {
+                    let word = generic_word(syntax, node) ?? continue
+                    mark(unit, &found, Generic(index, row), word, true, Plain, UpperCamel)
+                }
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
+fn mark(
+    unit: Unit,
+    found: inout List<Occurrence>,
+    id: Identity,
+    word: Word,
+    declaration: Bool,
+    spelling: Spelling,
+    class: NameClass,
+) {
+    found.push(Occurrence(id, unit: unit.index, word, declaration, spelling, class))
+}
+
+fn plain(
+    unit: Unit,
+    found: inout List<Occurrence>,
+    id: Identity,
+    word: Word,
+    class: NameClass,
+) {
+    mark(unit, &found, id, word, false, Plain, class)
+}
+
+fn owner(unit: Unit) -> Int {
+    unit.world.hosts + unit.index
+}
+
+fn imports(unit: Unit, found: inout List<Occurrence>) {
+    for at in 0..unit.imports.len() {
+        let entry = unit.imports[at]
+        let last = entry.path.last() ?? continue
+        let binding = entry.binding ?? last
+        let target = unit.bound[binding.text] ?? continue
+        let (identity, class) = match target {
+            Bound.Module(key) => {
+                if let Some(index) = unit.modules[key] {
+                    plain(unit, &found, Identity.Module(index), last, Snake)
+                }
+                (Alias(unit.index, at), Snake)
+            }
+            Bound.Item(key, _) => {
+                let index = unit.modules[key] ?? continue
+                let module = unit.world.hosts + index
+                if let Some(def) = named_type(unit.world, module, last.text) {
+                    plain(unit, &found, def, last, UpperCamel)
+                }
+                if let Some(word) = entry.path.get(entry.path.len() - 2) {
+                    plain(unit, &found, Identity.Module(index), word, Snake)
+                }
+                (Alias(unit.index, at), UpperCamel)
+            }
+            Bound.Host(_) => (Alias(unit.index, at), Snake)
+            Bound.HostType(_, _) => (Alias(unit.index, at), UpperCamel)
+            Bound.Nothing => continue
+        }
+        let spelling = if entry.binding.is_some() {
+            Explicit(last.text, last.end)
+        } else {
+            Implicit(last.text)
+        }
+        mark(unit, &found, identity, binding, true, spelling, class)
+    }
+}
+
+fn named_type(world: World, module: Int, name: String) -> Identity? {
+    if let Some(id) = world.modules[module].types[name] {
+        return Some(Identity.Type(id))
+    }
+    if let Some(id) = world.modules[module].interfaces[name] {
+        return Some(Identity.Interface(id))
+    }
+    None
+}
+
+fn alias_of(unit: Unit, word: Word) -> (Identity, NameClass)? {
+    let bound = unit.bound[word.text] ?? return None
+    let class = match bound {
+        Bound.Module(_) | Bound.Host(_) => NameClass.Snake
+        Bound.Item(_, _) | Bound.HostType(_, _) => NameClass.UpperCamel
+        Bound.Nothing => return None
+    }
+    for at in 0..unit.imports.len() {
+        let entry = unit.imports[at]
+        let name = entry.binding ?? (entry.path.last() ?? continue)
+        if name.text == word.text {
+            return Some((Alias(unit.index, at), class))
+        }
+    }
+    None
+}
+
+fn declarations(unit: Unit, items: outline.Items, found: inout List<Occurrence>) {
+    let module = owner(unit)
+    for index in 0..items.nodes.len() {
+        let node = items.nodes[index]
+        let name = items.names[index]
+        match items.kinds[index] {
+            ItemKind.FnDecl | ItemKind.MemberDecl => {
+                let id = unit.functions[(module, index)] ?? continue
+                let def = unit.world.fns[id]
+                let word = Word(text: def.name, start: def.name_start, end: def.name_end)
+                mark(unit, &found, function(unit.world, id), word, true, Plain, Snake)
+            }
+            ItemKind.ValueDecl => {
+                let word = named_word(unit.syntax, node, name) ?? continue
+                let id = unit.constants[(module, items.starts[index])] ?? continue
+                mark(unit, &found, Constant(id), word, true, Plain, Snake)
+            }
+            ItemKind.StructDecl | ItemKind.ResourceDecl | ItemKind.EnumDecl => {
+                let id = unit.world.modules[module].types[name] ?? continue
+                fields(unit, node, id, &found)
+            }
+            ItemKind.InterfaceDecl => {
+                let id = unit.world.modules[module].interfaces[name] ?? continue
+                let word = named_word(unit.syntax, node, name) ?? continue
+                mark(unit, &found, Identity.Interface(id), word, true, Plain, UpperCamel)
+                let requirements = view.children_of(
+                    unit.syntax,
+                    node,
+                    NodeKind.RequirementItem,
+                )
+                for at in 0..requirements.len() {
+                    let word =
+                        named_word(
+                            unit.syntax,
+                            requirements[at],
+                            unit.world.interfaces[id].requirements[at].name,
+                        )
+                            ?? continue
+                    mark(unit, &found, Requirement(id, at), word, true, Plain, Snake)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn fields(unit: Unit, node: NodeId, id: Int, found: inout List<Occurrence>) {
+    let def = unit.world.defs[id]
+    let word = Word(text: def.name, start: def.name_start, end: def.name_end)
+    mark(unit, &found, Type(id), word, true, Plain, UpperCamel)
+    let direct = view.children_of(unit.syntax, node, NodeKind.FieldDef)
+    for index in 0..direct.len() {
+        let label = view.first_word(unit.syntax, direct[index]) ?? continue
+        mark(unit, &found, Field(id, -1, index), label, true, Plain, Snake)
+    }
+    let variants = view.children_of(unit.syntax, node, NodeKind.VariantDef)
+    for index in 0..variants.len() {
+        let variant = variants[index]
+        let variant_name = view.first_word(unit.syntax, variant) ?? continue
+        mark(unit, &found, Variant(id, index), variant_name, true, Plain, UpperCamel)
+        let payload = view.children_of(unit.syntax, variant, NodeKind.FieldDef)
+        for field in 0..payload.len() {
+            let label = view.first_word(unit.syntax, payload[field]) ?? continue
+            mark(unit, &found, Field(id, index, field), label, true, Plain, Snake)
+        }
+    }
+}
+
+fn function(world: World, id: Int) -> Identity {
+    if let Some(at) = world.fns[id].conformance {
+        let declared = world.conformances[at]
+        if let Some(interface_id) = declared.conformed {
+            if let Some(index) = declared.implementations.index_of(Some(id)) {
+                return Requirement(interface_id, index)
+            }
+        }
+    }
+    Function(id)
+}
+
+fn generic_word(s: Syntax, node: NodeId) -> Word? {
+    let skip = if view.has_token(s, node, TokenKind.Resource) { 1 } else { 0 }
+    view.words(s, node).get(skip)
+}
+
+fn generic_in(unit: Unit, origin: NodeId, name: String) -> Identity? {
+    var current: NodeId? = Some(origin)
+    while let Some(node) = current {
+        let head = if view.kind(unit.syntax, node) == NodeKind.ConformItem {
+            view.child(unit.syntax, node, NodeKind.ConformTarget) ?? node
+        } else {
+            node
+        }
+        if let Some(params) = view.child(unit.syntax, head, NodeKind.GenericParamList) {
+            for entry in view.children_of(unit.syntax, params, NodeKind.GenericParam) {
+                if generic_word(unit.syntax, entry).map(fn(word) { word.text })
+                    == Some(name) {
+                    return Some(Generic(unit.index, entry.index))
+                }
+            }
+        }
+        current = unit.parents[node.index]
+    }
+    None
+}
+
+fn type_path(unit: Unit, node: NodeId, found: inout List<Occurrence>) {
+    let words = view.words(unit.syntax, node).filter(fn(word) { word.text != "resource" })
+    let first = words.get(0) ?? return
+    if words.len() == 1 {
+        let parent = unit.parents[node.index].map(fn(at) { view.kind(unit.syntax, at) })
+        let bound =
+            parent == Some(NodeKind.GenericParam) || parent == Some(NodeKind.ConformItem)
+        if !bound && view.kind(unit.syntax, node) != NodeKind.ConformTarget {
+            if let Some(id) = generic_in(unit, node, first.text) {
+                plain(unit, &found, id, first, UpperCamel)
+                return
+            }
+        }
+        if let Some((id, class)) = alias_of(unit, first) {
+            plain(unit, &found, id, first, class)
+        } else if let Some(id) = named_type(unit.world, owner(unit), first.text) {
+            plain(unit, &found, id, first, UpperCamel)
+        }
+    } else if words.len() == 2 {
+        let target = unit.world.modules[owner(unit)].imports[first.text] ?? return
+        if let Some((id, class)) = alias_of(unit, first) {
+            plain(unit, &found, id, first, class)
+        }
+        if let Some(id) = named_type(unit.world, target, words[1].text) {
+            plain(unit, &found, id, words[1], UpperCamel)
+        }
+    }
+}
+
+fn effect_path(unit: Unit, node: NodeId, found: inout List<Occurrence>) {
+    let words = view.words(unit.syntax, node)
+    if words.len() == 0 {
+        return
+    }
+    let parent = unit.parents[node.index] ?? return
+    let declared = view.kind(unit.syntax, parent) == NodeKind.EffectItem
+    let parts = words.map(fn(word) { word.text })
+    let module = owner(unit)
+    let bare = world.effect_named(unit.world, parts.join("."), module)
+    let resolved = if declared {
+        bare
+    } else {
+        declare.resolve_effect(unit.world, module, parts)
+    }
+    let id = resolved ?? return
+    let actual = unit.world.effects[id]
+    let first = words[0]
+    var skip = 0
+    var prefix = List<String>()
+    if !declared && bare.is_none() && words.len() > 1 {
+        if let Some(imported) = unit.world.modules[module].imports[first.text] {
+            let host = imported < unit.world.hosts
+            if (host && actual.owner == -1) || actual.owner == imported {
+                if host {
+                    prefix.push(unit.world.modules[imported].name)
+                }
+                var qualified = prefix
+                qualified.extend(parts[1..parts.len()])
+                if actual.path == qualified.join(".") {
+                    if let Some((alias_id, class)) = alias_of(unit, first) {
+                        plain(unit, &found, alias_id, first, class)
+                    }
+                    skip = 1
+                } else {
+                    prefix = []
+                }
+            }
+        }
+    }
+    for index in skip..words.len() {
+        let word = words[index]
+        prefix.push(word.text)
+        if let Some(segment) = world.effect_named(
+            unit.world,
+            prefix.join("."),
+            actual.owner,
+        ) {
+            mark(
+                unit,
+                &found,
+                Identity.Effect(segment),
+                word,
+                declared && index == words.len() - 1,
+                Plain,
+                Snake,
+            )
+        }
+    }
+}
+
+fn named_word(s: Syntax, node: NodeId, name: String) -> Word? {
+    for word in view.words(s, node) {
+        if word.text == name {
+            return Some(word)
+        }
+    }
+    None
+}
+
+fn bindings(unit: Unit, body: Body, found: inout List<Occurrence>) {
+    let s = unit.syntax
+    let frames = storage.frames(s, body)
+    for row in 0..body.types.len() {
+        let node = NodeId(index: body.first + row)
+        if view.generated(s, node) {
+            continue
+        }
+        if let Some(resolved) = body.names[row] {
+            if let Some((identity, class)) = resolution(
+                unit,
+                body,
+                frames,
+                row,
+                resolved,
+            ) {
+                body_reference(unit, body, &found, node, identity, class)
+            } else if let Resolution.BuiltinRef(_) = resolved {
+                qualifier(unit, body, node, &found)
+            }
+        }
+        if let Some(field) = body.fields[row] {
+            field_read(unit, body, node, field, &found)
+        }
+        if let Some(matched) = body.matched[row] {
+            match matched {
+                Matched.BindsSlot(slot) => {
+                    let word = view.first_word(s, node) ?? continue
+                    let id = Identity.Binding(unit.index, body.owner, frames[row], slot)
+                    mark(unit, &found, id, word, true, Plain, Binder)
+                }
+                Matched.MatchesVariant(def, variant, parts) => {
+                    reference(unit, &found, node, Variant(def, variant), UpperCamel)
+                    pattern_fields(unit, body, frames, def, variant, parts, &found)
+                }
+                Matched.MatchesStruct(def, parts) => {
+                    reference(unit, &found, node, Type(def), UpperCamel)
+                    pattern_fields(unit, body, frames, def, -1, parts, &found)
+                }
+            }
+        }
+        if view.kind(s, node) == NodeKind.CallExpr {
+            if let Some(call) = body.calls[row] {
+                call_occurrences(unit, body, frames, node, call, &found)
+            }
+        }
+    }
+}
+
+fn resolution(
+    unit: Unit,
+    body: Body,
+    frames: List<Int>,
+    row: Int,
+    resolved: Resolution,
+) -> (Identity, NameClass)? {
+    match resolved {
+        Resolution.LocalSlot(_) | Resolution.CaptureIndex(_) => {
+            let (frame, slot) = storage.root(body, frames, row, resolved) ?? return None
+            Some((Binding(unit.index, body.owner, frame, slot), Binder))
+        }
+        Resolution.ConstantRef(id) => Some((Constant(id), Snake))
+        Resolution.FunctionRef(id) => Some((function(unit.world, id), Snake))
+        Resolution.ConstructorRef(id) => Some((Type(id), UpperCamel))
+        Resolution.VariantRef(id, variant) => Some((Variant(id, variant), UpperCamel))
+        Resolution.BuiltinRef(_) => None
+    }
+}
+
+fn path_words(s: Syntax, node: NodeId) -> List<Word> {
+    var at = node
+    var layers = List<List<Word>>()
+    while view.kind(s, at) == NodeKind.FieldExpr {
+        layers.push(view.words(s, at))
+        at = view.children(s, at).get(0) ?? return []
+    }
+    if view.kind(s, at) == NodeKind.NameExpr || view.kind(s, at) == NodeKind.PathPat {
+        var words = view.words(s, at)
+        for part in layers.reversed() {
+            words.extend(part)
+        }
+        return words
+    }
+    // A method on an arbitrary receiver has a name here, but no path preceding it.
+    view.words(s, node)
+}
+
+fn reference(
+    unit: Unit,
+    found: inout List<Occurrence>,
+    node: NodeId,
+    identity: Identity,
+    class: NameClass,
+) {
+    let words = path_words(unit.syntax, node)
+    let word = words.last() ?? return
+    let chosen = if words.len() == 1 && matches_type(identity) {
+        match alias_of(unit, word) {
+            Some((alias_id, NameClass.UpperCamel)) => alias_id
+            _ => identity
+        }
+    } else {
+        identity
+    }
+    plain(unit, &found, chosen, word, class)
+    if words.len() >= 2 {
+        match identity {
+            Type(_) | Function(_) | Constant(_) => {
+                if let Some((alias_id, alias_class)) = alias_of(unit, words[0]) {
+                    plain(unit, &found, alias_id, words[0], alias_class)
+                }
+            }
+            Variant(def, _) => {
+                let type_word = words[words.len() - 2]
+                if words.len() == 2 {
+                    if let Some((alias_id, NameClass.UpperCamel)) = alias_of(
+                        unit,
+                        type_word,
+                    ) {
+                        plain(unit, &found, alias_id, type_word, UpperCamel)
+                    } else {
+                        plain(unit, &found, Type(def), type_word, UpperCamel)
+                    }
+                } else if words.len() == 3 {
+                    if let Some((alias_id, alias_class)) = alias_of(unit, words[0]) {
+                        plain(unit, &found, alias_id, words[0], alias_class)
+                    }
+                    plain(unit, &found, Type(def), type_word, UpperCamel)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn body_reference(
+    unit: Unit,
+    body: Body,
+    found: inout List<Occurrence>,
+    node: NodeId,
+    identity: Identity,
+    class: NameClass,
+) {
+    let s = unit.syntax
+    if view.kind(s, node) == NodeKind.FieldExpr {
+        let base = view.children(s, node).get(0) ?? return
+        let at = typed.row(body, base) ?? return
+        if body.types[at].is_some() {
+            if let Some(word) = view.words(s, node).last() {
+                plain(unit, &found, identity, word, class)
+            }
+            return
+        }
+    }
+    reference(unit, &found, node, identity, class)
+}
+
+fn qualifier(unit: Unit, body: Body, node: NodeId, found: inout List<Occurrence>) {
+    let s = unit.syntax
+    if view.kind(s, node) != NodeKind.FieldExpr {
+        return
+    }
+    let base = view.children(s, node).get(0) ?? return
+    if view.kind(s, base) != NodeKind.NameExpr {
+        return
+    }
+    let at = typed.row(body, base) ?? return
+    if body.names[at].is_none() && body.types[at].is_none() {
+        let word = view.first_word(s, base) ?? return
+        if let Some((id, class)) = alias_of(unit, word) {
+            plain(unit, &found, id, word, class)
+        }
+    }
+}
+
+fn matches_type(id: Identity) -> Bool {
+    match id {
+        Type(_) | Identity.Interface(_) => true
+        _ => false
+    }
+}
+
+fn field_read(
+    unit: Unit,
+    body: Body,
+    node: NodeId,
+    field: Int,
+    found: inout List<Occurrence>,
+) {
+    let s = unit.syntax
+    let base = view.children(s, node).get(0) ?? return
+    let row = typed.row(body, base) ?? return
+    let ty = body.types[row] ?? return
+    let def =
+        receiver_def(unit.world, ty, view.has_token(s, node, TokenKind.QuestionDot))
+            ?? return
+    let word = view.words(s, node).last() ?? return
+    if unit.world.defs[def].fields.get(field).map(fn(held) { held.name })
+        == Some(word.text) {
+        plain(unit, &found, Field(def, -1, field), word, Snake)
+    }
+}
+
+fn receiver_def(found: World, ty: types.TypeId, unwrapped: Bool) -> Int? {
+    let shape = found.types.kind(ty)
+    if let types.Type.Nominal(def, parts) = shape {
+        if unwrapped && def == world.option(found) {
+            let inner = found.types.items(parts).get(0) ?? return None
+            if let types.Type.Nominal(id, _) = found.types.kind(inner) {
+                return Some(id)
+            }
+            return None
+        }
+        return Some(def)
+    }
+    None
+}
+
+fn call_occurrences(
+    unit: Unit,
+    body: Body,
+    frames: List<Int>,
+    node: NodeId,
+    call: typed.Call,
+    found: inout List<Occurrence>,
+) {
+    let s = unit.syntax
+    let callee = view.children(s, node).get(0) ?? return
+    let target = match call.callee {
+        Callee.CallsFunction(id) => Some((function(unit.world, id), NameClass.Snake))
+        Callee.Constructs(id) | Callee.Updates(id) =>
+            Some((Identity.Type(id), NameClass.UpperCamel))
+        Callee.CallsVariant(id, variant) =>
+            Some((Identity.Variant(id, variant), NameClass.UpperCamel))
+        Callee.CallsRequirement(id, requirement, _) =>
+            Some((Identity.Requirement(id, requirement), NameClass.Snake))
+        _ => None
+    }
+    if let Some((identity, class)) = target {
+        body_reference(unit, body, &found, callee, identity, class)
+    } else if let Callee.CallsBuiltin(_) = call.callee {
+        qualifier(unit, body, callee, &found)
+    }
+    let list = view.child(s, node, NodeKind.ArgList) ?? return
+    let args = view.children_of(s, list, NodeKind.Arg)
+    for param in 0..call.sources.len() {
+        if let typed.Source.Given(written) = call.sources[param] {
+            let argument = args.get(written) ?? continue
+            if view.has_token(s, argument, TokenKind.DotDot) {
+                continue
+            }
+            match call.callee {
+                Callee.CallsFunction(id) => {
+                    let formal =
+                        unit.world.fns[id].signature.params.get(param) ?? continue
+                    if view.has_token(s, argument, TokenKind.Colon)
+                        && formal.label.is_some() {
+                        let label = view.first_word(s, argument) ?? continue
+                        let index = unit.world.fns[id].module - unit.world.hosts
+                        plain(
+                            unit,
+                            &found,
+                            Binding(index, typed.Owner.OfFunction(id), -1, param),
+                            label,
+                            Binder,
+                        )
+                    }
+                }
+                Callee.Constructs(id) | Callee.Updates(id) =>
+                    field_argument(unit, body, frames, id, -1, param, argument, &found)
+                Callee.CallsVariant(id, variant) =>
+                    field_argument(
+                        unit,
+                        body,
+                        frames,
+                        id,
+                        variant,
+                        param,
+                        argument,
+                        &found,
+                    )
+                _ => {}
+            }
+        }
+    }
+}
+
+fn field_name(world: World, id: Int, variant: Int, field: Int) -> String? {
+    if variant < 0 {
+        world.defs[id].fields.get(field).map(fn(held) { held.name })
+    } else {
+        let item = world.defs[id].variants.get(variant) ?? return None
+        item.labels.get(field)
+    }
+}
+
+fn field_argument(
+    unit: Unit,
+    body: Body,
+    frames: List<Int>,
+    id: Int,
+    variant: Int,
+    field: Int,
+    argument: NodeId,
+    found: inout List<Occurrence>,
+) {
+    let label_name = field_name(unit.world, id, variant, field) ?? return
+    let target = Identity.Field(id, variant, field)
+    let s = unit.syntax
+    if view.has_token(s, argument, TokenKind.Colon) {
+        let label = view.first_word(s, argument) ?? return
+        plain(unit, &found, target, label, Snake)
+    } else {
+        let value = view.children(s, argument).get(0) ?? return
+        if view.kind(s, value) == NodeKind.NameExpr {
+            let row = typed.row(body, value) ?? return
+            let bound = body.names[row] ?? return
+            let (identity, class) = resolution(unit, body, frames, row, bound) ?? return
+            let word = view.first_word(s, value) ?? return
+            mark(unit, &found, identity, word, false, ValueOf(label_name), class)
+            mark(unit, &found, target, word, false, LabelOf(word.text), Snake)
+        }
+    }
+}
+
+fn pattern_fields(
+    unit: Unit,
+    body: Body,
+    frames: List<Int>,
+    id: Int,
+    variant: Int,
+    parts: List<(Int, NodeId)>,
+    found: inout List<Occurrence>,
+) {
+    let s = unit.syntax
+    for (field, child) in parts {
+        let label = field_name(unit.world, id, variant, field) ?? continue
+        let target = Identity.Field(id, variant, field)
+        let wrapper = unit.parents[child.index] ?? continue
+        if view.kind(s, wrapper) != NodeKind.PatArg {
+            continue
+        }
+        if view.has_token(s, wrapper, TokenKind.Colon) {
+            let word = view.first_word(s, wrapper) ?? continue
+            plain(unit, &found, target, word, Snake)
+        } else {
+            let row = typed.row(body, child) ?? continue
+            if let Some(Matched.BindsSlot(slot)) = body.matched[row] {
+                let word = view.first_word(s, child) ?? continue
+                let identity = Identity.Binding(unit.index, body.owner, frames[row], slot)
+                mark(unit, &found, identity, word, true, ValueOf(label), Binder)
+                mark(unit, &found, target, word, false, LabelOf(word.text), Snake)
+            }
+        }
+    }
+}

@@ -1,0 +1,380 @@
+import std.json
+import manifest
+import names
+import names.NameClass
+import query_facts.Cursor
+import query_inputs
+import query_inputs.Input
+import query_inputs.Snapshot
+import rename_check
+import rename_index
+import rename_index.Identity
+import rename_index.Occurrence
+import rename_index.Spelling
+import report.Edit
+import token
+import tool_json
+import tool_paths
+
+pub struct FileEdits {
+    file: String
+    revision: Int
+    edits: List<Edit>
+}
+
+pub struct FileRename {
+    old_file: String
+    new_file: String
+    revision: Int
+}
+
+pub struct Change {
+    edits: List<FileEdits>
+    renames: List<FileRename>
+}
+
+pub fn at(
+    caps: Caps,
+    input: Input,
+    snapshot: Snapshot,
+    cursor: Cursor,
+    name: String,
+) -> Result<Change, String>
+    uses env, fs.read
+{
+    if snapshot.modules[cursor.index].key.package != "" {
+        return Err("not-renamable: the selected name has no writable declaration")
+    }
+    try rename_check.ready(snapshot)
+    let occurrences = rename_index.collect(snapshot)
+    let (id, class) =
+        selection(occurrences, cursor)
+            ?? return Err("not-renamable: there is no renamable name at that position")
+    if !names.is_canonical(name, class)
+        || token.keywords().contains_key(name.encode_utf8()) {
+        return Err(
+            "invalid-rename: `{name}` is not a canonical, unreserved name for this declaration",
+        )
+    }
+    try writable(snapshot, occurrences, id)
+    let moved = match id {
+        Identity.Module(index) => try module_move(caps, input, snapshot, index, name)
+        _ => None
+    }
+    let selected = following(occurrences, id)
+    let edits = try collect_edits(snapshot, occurrences, selected, id, name)
+    var texts = Map<Int, String>()
+    var changes = List<FileEdits>()
+    for index in edits.keys().sorted() {
+        let entries = edits[index] ?? []
+        if entries.len() == 0 {
+            continue
+        }
+        let text = try apply(snapshot.units[index].bytes, entries)
+        texts[index] = text
+        changes.push(
+            FileEdits(
+                file: snapshot.modules[index].path,
+                revision: snapshot.revisions[index],
+                edits: entries,
+            ),
+        )
+    }
+    var renames = List<FileRename>()
+    var moves = Map<Int, (String, String)>()
+    if let Some((index, path)) = moved {
+        renames.push(
+            FileRename(
+                old_file: snapshot.modules[index].path,
+                new_file: path,
+                revision: snapshot.revisions[index],
+            ),
+        )
+        moves[index] = (name, path)
+    }
+    if texts.len() > 0 || moves.len() > 0 {
+        let after = try candidate(snapshot, texts, moves)
+        try rename_check.verify(snapshot, after)
+        try same_entry_order(after)
+    }
+    Ok(Change(edits: changes, renames))
+}
+
+fn selection(occurrences: List<Occurrence>, cursor: Cursor) -> (Identity, NameClass)? {
+    var best: (Int, Bool, Bool)? = None
+    var selected: (Identity, NameClass)? = None
+    for at in occurrences {
+        if at.unit != cursor.index || cursor.offset < at.word.start
+            || cursor.offset > at.word.end {
+            continue
+        }
+        let implicit = match at.spelling {
+            LabelOf(_) | Implicit(_) => true
+            _ => false
+        }
+        let key = (at.word.end - at.word.start, implicit, !at.declaration)
+        if best.is_none() || key < (best ?? key) {
+            best = Some(key)
+            selected = Some((at.id, at.class))
+        }
+    }
+    if selected.is_none() && cursor.offset == 0 {
+        Some((Identity.Module(cursor.index), NameClass.Snake))
+    } else {
+        selected
+    }
+}
+
+fn writable(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+    id: Identity,
+) -> Result<(), String> {
+    if let Identity.Module(index) = id {
+        if snapshot.modules[index].key.package == "" && index < snapshot.count {
+            return Ok(())
+        }
+    } else {
+        var declared = false
+        for at in occurrences {
+            if at.id == id && at.declaration {
+                if at.unit >= snapshot.count
+                    || snapshot.modules[at.unit].key.package != "" {
+                    return Err(
+                        "not-renamable: the selected name has a declaration outside the writable package",
+                    )
+                }
+                declared = true
+            }
+        }
+        if declared {
+            return Ok(())
+        }
+    }
+    Err("not-renamable: the selected name has no writable declaration")
+}
+
+fn module_move(
+    caps: Caps,
+    input: Input,
+    snapshot: Snapshot,
+    index: Int,
+    name: String,
+) -> Result<(Int, String)?, String>
+    uses env, fs.read
+{
+    let old = snapshot.modules[index].path
+    let (parent, _) = tool_paths.split(old)
+    let leaf = "{name}.wzi"
+    if let Some(problem) = manifest.portable_problem(leaf) {
+        return Err("invalid-rename: `{leaf}` is not a portable file name ({problem})")
+    }
+    let path = tool_paths.join(parent, leaf)
+    if tool_paths.same(old, path) {
+        return Ok(None)
+    }
+    for module in snapshot.modules {
+        if tool_paths.same(path, module.path) {
+            return Err(
+                "rename-destination-exists: cannot rename {old} to {path} because the destination exists",
+            )
+        }
+    }
+    let vacant = try query_inputs.vacant(caps, input, path)
+    if !vacant {
+        return Err(
+            "rename-destination-exists: cannot rename {old} to {path} because the destination exists",
+        )
+    }
+    Ok(Some((index, path)))
+}
+
+fn following(occurrences: List<Occurrence>, selected: Identity) -> Set<Identity> {
+    var spans = Set<(Int, Int, Int)>()
+    for at in occurrences {
+        if at.id == selected && at.spelling == Spelling.Plain {
+            spans.add((at.unit, at.word.start, at.word.end))
+        }
+    }
+    var identities = [selected].to_set()
+    for at in occurrences {
+        if let Spelling.Implicit(_) = at.spelling {
+            if spans.contains((at.unit, at.word.start, at.word.end)) {
+                identities.add(at.id)
+            }
+        }
+    }
+    identities
+}
+
+fn collect_edits(
+    snapshot: Snapshot,
+    occurrences: List<Occurrence>,
+    selected: Set<Identity>,
+    primary: Identity,
+    name: String,
+) -> Result<Map<Int, List<Edit>>, String> {
+    var grouped = Map<Int, List<(Int, Int, Int, String)>>()
+    for occurrence in occurrences {
+        if !selected.contains(occurrence.id) || occurrence.word.text == name {
+            continue
+        }
+        let (priority, edit) = replacement(occurrence, primary, name)
+        if occurrence.unit >= snapshot.count
+            || snapshot.modules[occurrence.unit].key.package != "" {
+            return Err(
+                "not-renamable: the change would edit a source outside the writable package",
+            )
+        }
+        var entries = grouped[occurrence.unit] ?? []
+        entries.push((edit.start, edit.end, priority, edit.replacement))
+        grouped[occurrence.unit] = entries
+    }
+    var found = Map<Int, List<Edit>>()
+    for (index, entries) in grouped {
+        var edits = List<Edit>()
+        var previous: (Int, Int, Int, String)? = None
+        for entry in entries.sorted() {
+            let (start, end, priority, text) = entry
+            if let Some((lo, hi, rank, shown)) = previous {
+                if start == lo && end == hi {
+                    if priority == rank && text != shown {
+                        return Err(
+                            "overlapping-renames: one occurrence has incompatible replacements",
+                        )
+                    }
+                    continue
+                }
+                if start < hi {
+                    return Err("overlapping-renames: the workspace edits overlap")
+                }
+            }
+            edits.push(Edit(start, end, replacement: text))
+            previous = Some(entry)
+        }
+        found[index] = edits
+    }
+    Ok(found)
+}
+
+fn replacement(at: Occurrence, primary: Identity, name: String) -> (Int, Edit) {
+    let word = at.word
+    match at.spelling {
+        Spelling.Explicit(last, end) if last == name =>
+            (0, Edit(start: end, end: word.end, replacement: ""))
+        Spelling.Implicit(last) if at.id == primary =>
+            (0, Edit(start: word.start, end: word.end, replacement: "{last} as {name}"))
+        Spelling.ValueOf(label) =>
+            (0, Edit(start: word.start, end: word.end, replacement: "{label}: {name}"))
+        Spelling.LabelOf(value) =>
+            (0, Edit(start: word.start, end: word.end, replacement: "{name}: {value}"))
+        _ => (1, Edit(start: word.start, end: word.end, replacement: name))
+    }
+}
+
+fn apply(original: Bytes, edits: List<Edit>) -> Result<String, String> {
+    var output = Bytes()
+    var at = 0
+    for edit in edits {
+        if edit.start < at || edit.end < edit.start || edit.end > original.len() {
+            return Err("overlapping-renames: an edit lies outside its checked source")
+        }
+        output.extend(original[at..edit.start])
+        output.extend(edit.replacement.encode_utf8())
+        at = edit.end
+    }
+    output.extend(original[at..original.len()])
+    match output.decode_utf8() {
+        Ok(text) => Ok(text)
+        Err(_) => Err("overlapping-renames: an edit splits a character")
+    }
+}
+
+fn candidate(
+    snapshot: Snapshot,
+    texts: Map<Int, String>,
+    moves: Map<Int, (String, String)>,
+) -> Result<Snapshot, String> {
+    match query_inputs.recheck_workspace(snapshot, texts, moves) {
+        Ok(after) => Ok(after)
+        Err(why) => Err("rename-collision: {why}")
+    }
+}
+
+fn same_entry_order(snapshot: Snapshot) -> Result<(), String> {
+    let entry = snapshot.analysis.entry_unit
+    if snapshot.modules[entry].key.name == "main" {
+        return Ok(())
+    }
+    var ordered = List<(Bool, String, Int)>()
+    for index in 0..snapshot.count {
+        let module = snapshot.modules[index]
+        if module.key.package == "" {
+            let (parent, _) = tool_paths.split(module.path)
+            let (_, folder) = tool_paths.split(parent)
+            ordered.push((folder == "tests", module.path, index))
+        }
+    }
+    if let Some((_, _, first)) = ordered.sorted().get(0) {
+        let world = snapshot.analysis.program.world
+        if first != entry
+            && world
+                .fns
+                .any(
+                    fn(function) {
+                        function.name == "main"
+                            && (
+                                function.module == world.hosts + first
+                                    || function.module == world.hosts + entry
+                            )
+                    },
+                ) {
+            return Err("rename-collision: the file rename would change the program entry")
+        }
+    }
+    Ok(())
+}
+
+pub fn structured(change: Change) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("edits", json.Value.Array(change.edits.map(file_json))),
+            tool_json.member("renames", json.Value.Array(change.renames.map(move_json))),
+        ],
+    )
+}
+
+fn file_json(found: FileEdits) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("file", json.Value.Text(found.file)),
+            tool_json.member("revision", tool_json.number(found.revision)),
+            tool_json.member("edits", json.Value.Array(found.edits.map(edit_json))),
+        ],
+    )
+}
+
+fn edit_json(found: Edit) -> json.Value {
+    let span = tool_json.object(
+        [
+            tool_json.member("start", tool_json.number(found.start)),
+            tool_json.member("end", tool_json.number(found.end)),
+        ],
+    )
+    tool_json.object(
+        [
+            tool_json.member("span", span),
+            tool_json.member("replacement", json.Value.Text(found.replacement)),
+        ],
+    )
+}
+
+fn move_json(found: FileRename) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("old_file", json.Value.Text(found.old_file)),
+            tool_json.member("new_file", json.Value.Text(found.new_file)),
+            tool_json.member("revision", tool_json.number(found.revision)),
+        ],
+    )
+}

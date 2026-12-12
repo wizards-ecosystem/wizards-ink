@@ -1275,6 +1275,10 @@ command accepts one-based line and column numbers. A change in a non-authority p
 the declaration header makes the comparison unassessed. The result distinguishes what
 the function exercises from the authority its public signature permits.
 
+Rename proposals record the source revisions and leave the workspace untouched.
+The checker reanalyzes the proposed sources together, including unsaved edits, and
+rejects a proposal when it cannot establish that the references still agree.
+
 Interface comparison, version checks and diff certificates use the same resolved
 declarations. The SARIF adapter reads the same diagnostic spans, edits and rule
 explanations as the editor. The executable still relies on the host for package

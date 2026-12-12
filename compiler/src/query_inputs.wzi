@@ -10,6 +10,7 @@ import manifest
 import names
 import names.NameClass
 import outline.Outline
+import resolve
 import resolve.ModuleKey
 import resolve.Program
 import tool_paths
@@ -324,7 +325,7 @@ pub fn read(
         None => {
             let (parent, name) = tool_paths.split(path)
             let folder = try directory(caps, input, parent)
-            match loader.read_source(folder, name) {
+            match loader.read_source(folder, name, path) {
                 Ok(text) => Ok(text)
                 Err(error) => Err(OpenError.Refused(error.code, error.message))
             }
@@ -538,4 +539,75 @@ fn checked_replacement(
         snapshot.package,
     )
     Ok(Snapshot(..candidate, revisions: snapshot.revisions))
+}
+
+/// Build a candidate from the retained project, without publishing its sources or revisions.
+pub fn recheck_workspace(
+    snapshot: Snapshot,
+    texts: Map<Int, String>,
+    moves: Map<Int, (String, String)>,
+) -> Result<Snapshot, String> {
+    var modules = snapshot.modules
+    var program = snapshot.program
+    for (at, _) in moves {
+        let _ = program.outlines.remove(modules[at].key)
+    }
+    for at in 0..snapshot.count {
+        let previous = modules[at]
+        let text = texts[at]
+        let moved = moves[at]
+        if text.is_none() && moved.is_none() {
+            continue
+        }
+        let (name, path) = moved ?? (previous.key.name, previous.path)
+        let key = ModuleKey(..previous.key, name)
+        let outlined = load_outline(snapshot, previous.outlined, text)
+        if key != previous.key && program.outlines.contains_key(key) {
+            return Err("two files would declare the module `{resolve.qualified(key)}`")
+        }
+        modules[at] = Module(key, path, outlined)
+        program.outlines[key] = outlined.outline
+    }
+    let candidate = try checked(
+        modules,
+        snapshot.count,
+        program,
+        snapshot.language,
+        snapshot.package,
+    )
+    Ok(Snapshot(..candidate, revisions: snapshot.revisions))
+}
+
+fn load_outline(
+    snapshot: Snapshot,
+    previous: loader.Outlined,
+    text: String?,
+) -> loader.Outlined {
+    match text {
+        Some(source) => loader.outlined(source, snapshot.language.names)
+        None => previous
+    }
+}
+
+pub fn vacant(caps: Caps, input: Input, path: String) -> Result<Bool, String>
+    uses env, fs.read
+{
+    let (parent, name) = tool_paths.split(path)
+    let folder = match directory(caps, input, parent) {
+        Ok(folder) => folder
+        Err(error) => {
+            let (code, message) = error_detail(error)
+            return Err(
+                "rename-destination-unreadable: cannot inspect rename destination {path}: {message} ({code})",
+            )
+        }
+    }
+    match fs.lstat(folder, name) {
+        Ok(_) => Ok(false)
+        Err(fs.Error.NotFound(_)) => Ok(true)
+        Err(error) =>
+            Err(
+                "rename-destination-unreadable: cannot inspect rename destination {path}: {error}",
+            )
+    }
 }

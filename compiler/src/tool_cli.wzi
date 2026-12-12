@@ -119,7 +119,7 @@ fn run(caps: Caps, command: String, words: List<String>) -> Result<Bool, String>
 
 fn query_help() uses io {
     io.write(
-        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--base PATH] [--previous VERSION --proposed VERSION] [--code CODE] [--brief]\n\n",
+        "Usage: wzi query QUESTION [--file PATH] [--root DIR] [--line LINE --column COLUMN] [--base PATH] [--previous VERSION --proposed VERSION] [--code CODE] [--new-name NAME] [--brief] [--json]\n\n",
     )
     for entry in query_catalogue.catalogue() {
         if entry.question != Question.Open && entry.question != Question.Edit
@@ -148,7 +148,7 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
     while index < args.len() {
         let option = args[index]
         index += 1
-        if option == "--offline" {
+        if option == "--offline" || option == "--json" {
             continue
         }
         if option == "--brief"
@@ -161,7 +161,8 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
                 option == "--{key}" && entry.params.any(fn(param) { param.name == key })
             },
         )
-        if !comparison
+        let rename = option == "--new-name" && entry.question == Question.Rename
+        if !comparison && !rename
             && !["--file", "--root", "--line", "--column", "--code"].contains(option) {
             return Err("unknown query option `{option}`")
         }
@@ -220,6 +221,10 @@ fn ask(caps: Caps, input: Input, args: List<String>) -> Result<(), String>
         } else {
             []
         }
+    }
+    if entry.question == Question.Rename {
+        let name = options["--new-name"] ?? return Err("`rename` needs --new-name")
+        params.push(tool_json.member("new_name", json.Value.Text(name)))
     }
     if entry.question == Question.PrefixTypability {
         // This one-shot session opens the saved source at revision zero.

@@ -5,10 +5,12 @@ import lsp_paths
 import lsp_wire
 import query_catalogue.Question
 import query_inputs.Input
+import query_inputs.Snapshot
 import query_inputs.Target
 import query_holes
 import query_members
 import query_prefix
+import query_rename.Change
 import query_symbols
 import query_service
 import query_service.Service
@@ -41,12 +43,18 @@ struct Server {
     release: String
     completion: Completion
     quickfix: Bool
+    workspace_edits: WorkspaceEdits
 }
 
 struct Completion {
     kinds: Set<Int>
     preselect: Bool
     prefix_typability: Bool
+}
+
+struct WorkspaceEdits {
+    document_changes: Bool
+    rename_files: Bool
 }
 
 pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
@@ -64,6 +72,7 @@ pub fn serve(caps: Caps, input: Input, release: String) -> Result<(), String>
             prefix_typability: false,
         ),
         quickfix: false,
+        workspace_edits: WorkspaceEdits(document_changes: false, rename_files: false),
     )
     loop {
         let value = match lsp_wire.read() {
@@ -140,6 +149,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message) uses env, fs.rea
                 "textDocument/completion" |
                 "textDocument/hover" |
                 "textDocument/definition" |
+                "textDocument/rename" |
                 "textDocument/formatting" => {
                 match feature(caps, &server, method, params) {
                     Ok(answer) => lsp_wire.write(tool_rpc.result(id, answer))
@@ -205,6 +215,7 @@ fn initialize(
     }
     let completion = try completion_capabilities(capabilities)
     let quickfix = try lsp_actions.supports(capabilities)
+    let workspace_edits = try workspace_capabilities(capabilities)
     let root = try root_for(params)
     var warning: String? = None
     if let Some(root) = root {
@@ -217,6 +228,7 @@ fn initialize(
     }
     server.completion = completion
     server.quickfix = quickfix
+    server.workspace_edits = workspace_edits
     server.phase = Phase.AwaitingInitialized
     let sync = tool_json.object(
         [
@@ -245,6 +257,7 @@ fn initialize(
             ),
             tool_json.member("definitionProvider", json.Value.Bool(true)),
             tool_json.member("hoverProvider", json.Value.Bool(true)),
+            tool_json.member("renameProvider", json.Value.Bool(true)),
             tool_json.member("documentFormattingProvider", json.Value.Bool(true)),
         ],
     )
@@ -434,6 +447,19 @@ fn feature(
     if line > 2147483647 || column > 2147483647 {
         return Err("the position is outside the uinteger range")
     }
+    if method == "textDocument/rename" {
+        let name =
+            tool_json.text(params, "newName") ?? return Err("rename needs `newName`")
+        let (snapshot, change) = try query_service.rename(
+            caps,
+            server.service,
+            path,
+            Position(line, column),
+            Units.Utf16,
+            name,
+        )
+        return workspace_edit(server, snapshot, change)
+    }
     if method == "textDocument/completion" {
         let (snapshot, cursor) = try query_service.selection(
             server.service,
@@ -523,6 +549,135 @@ fn feature(
             ],
         ),
     )
+}
+
+fn workspace_capabilities(capabilities: json.Value) -> Result<WorkspaceEdits, String> {
+    let empty = tool_json.object([])
+    let workspace = tool_json.get(capabilities, "workspace") ?? empty
+    let edit = tool_json.get(workspace, "workspaceEdit") ?? empty
+    let document_changes = match tool_json.get(edit, "documentChanges") {
+        None => false
+        Some(json.Value.Bool(supported)) => supported
+        _ => return Err("workspaceEdit.documentChanges must be boolean")
+    }
+    let operations = match tool_json.get(edit, "resourceOperations") {
+        None => []
+        Some(json.Value.Array(values)) =>
+            tool_json.texts(values)
+                ?? return Err("workspaceEdit.resourceOperations must contain strings")
+        _ => return Err("workspaceEdit.resourceOperations must be an array")
+    }
+    Ok(
+        WorkspaceEdits(
+            document_changes,
+            rename_files: document_changes && operations.contains("rename"),
+        ),
+    )
+}
+
+fn workspace_edit(
+    server: Server,
+    snapshot: Snapshot,
+    change: Change,
+) -> Result<json.Value, String>
+    uses env
+{
+    let capabilities = server.workspace_edits
+    if change.renames.len() > 0 && !capabilities.rename_files {
+        return Err("the client does not support file-renaming workspace edits")
+    }
+    var groups = List<json.Value>()
+    var plain = List<json.Member>()
+    for group in change.edits {
+        let index = try source_revision(snapshot, group.file, group.revision)
+        let source = snapshot.units[index]
+        let uri = document_uri(server, group.file)
+        let edits = json
+            .Value
+            .Array(
+                group
+                    .edits
+                    .map(
+                        fn(edit) {
+                            let range = tool_locations.range(
+                                Location(source, start: edit.start, end: edit.end),
+                                Units.Utf16,
+                            )
+                            tool_json.object(
+                                [
+                                    tool_json.member("range", range),
+                                    tool_json.member(
+                                        "newText",
+                                        json.Value.Text(edit.replacement),
+                                    ),
+                                ],
+                            )
+                        },
+                    ),
+            )
+        if capabilities.document_changes {
+            let version =
+                server
+                    .documents[tool_paths.absolute(group.file)]
+                    .map(fn(document) { tool_json.number(document.version) })
+                    ?? json.Value.Null
+            let document = tool_json.object(
+                [
+                    tool_json.member("uri", json.Value.Text(uri)),
+                    tool_json.member("version", version),
+                ],
+            )
+            groups.push(
+                tool_json.object(
+                    [
+                        tool_json.member("textDocument", document),
+                        tool_json.member("edits", edits),
+                    ],
+                ),
+            )
+        } else {
+            plain.push(tool_json.member(uri, edits))
+        }
+    }
+    for move_file in change.renames {
+        let _ = try source_revision(snapshot, move_file.old_file, move_file.revision)
+        groups.push(
+            tool_json.object(
+                [
+                    tool_json.member("kind", json.Value.Text("rename")),
+                    tool_json.member(
+                        "oldUri",
+                        json.Value.Text(document_uri(server, move_file.old_file)),
+                    ),
+                    tool_json.member(
+                        "newUri",
+                        json.Value.Text(lsp_paths.uri(move_file.new_file)),
+                    ),
+                ],
+            ),
+        )
+    }
+    if capabilities.document_changes {
+        Ok(
+            tool_json.object(
+                [tool_json.member("documentChanges", json.Value.Array(groups))],
+            ),
+        )
+    } else {
+        Ok(tool_json.object([tool_json.member("changes", tool_json.object(plain))]))
+    }
+}
+
+fn source_revision(snapshot: Snapshot, file: String, revision: Int) -> Result<Int, String>
+    uses env
+{
+    for index in 0..snapshot.count {
+        if tool_paths.same(snapshot.modules[index].path, file)
+            && snapshot.revisions[index] == revision {
+            return Ok(index)
+        }
+    }
+    Err("the workspace edit does not match the checked source revision")
 }
 
 fn completion_capabilities(capabilities: json.Value) -> Result<Completion, String> {

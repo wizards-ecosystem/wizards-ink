@@ -134,7 +134,8 @@ def authority_commands(command, launched, bootstrap, authority, effect_rows, man
         cwd=COMPILER, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=150,
     )
     assert missing.returncode == 1 and not missing.stderr
-    assert json.loads(missing.stdout)["error"]["code"] == "cannot-read"
+    error = json.loads(missing.stdout)["error"]
+    assert error["code"] == "cannot-read" and str(authority.parent / "missing.txt") in error["message"]
 
 
 def public_interface(launched, bootstrap, workspace):
@@ -334,6 +335,170 @@ def sarif_frontends(launcher, launched, standard, workspace, bootstrap):
     assert invocation["toolExecutionNotifications"][0]["descriptor"]["id"] == "no-sources"
 
 
+def rename_frontends(launched, bootstrap, directory):
+    work = directory / "rename"
+    source = work / "src"
+    source.mkdir(parents=True)
+    main = source / "main.wzi"
+    terms = source / "terms.wzi"
+    main_text = 'import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n'
+    terms_text = """pub fn answer(ready: Int) -> Int { ready }
+
+pub fn limit() -> Int { 0 }
+
+struct Record {
+    label: Int
+}
+
+fn record() -> Int {
+    let label = 1
+    let made = Record(label)
+    {
+        let Record(label) = made
+        label
+    }
+}
+
+fn capture() -> Int {
+    let outside = 1
+    {
+        let candidate = 2
+        outside + candidate
+    }
+}
+
+effect net
+effect net.send
+"""
+    main.write_text(main_text, encoding="utf-8")
+    terms.write_text(terms_text, encoding="utf-8")
+    position = {"file": str(main), "line": 3, "column": 23}
+
+    def proposed(texts, change):
+        for group in change["edits"]:
+            path = Path(group["file"])
+            current = texts[path].encode()
+            for edit in reversed(group["edits"]):
+                span = edit["span"]
+                current = current[:span["start"]] + edit["replacement"].encode() + current[span["end"]:]
+            texts[path] = current.decode()
+        return texts
+
+    def query(position, name, identity):
+        return request("rename", {**position, "new_name": name}, identity)
+
+    alias = {**position, "column": 17}
+    module = {**position, "line": 0, "column": 8}
+    parameter = {**position, "column": 30}
+    def declaration(line):
+        return {"file": str(terms), "line": line, "column": 8}
+
+    overlaid = '/// Revising 🌿\n' + main_text
+    requests = [
+        request("open", {"file": str(main)}, "file"),
+        query(position, "fetch", "incomplete"),
+        request("open", {"root": str(work)}, "project"),
+        query(position, "fetch", "function"),
+        query(parameter, "prepared", "parameter"),
+        query(alias, "other", "alias"),
+        query(module, "items", "module"),
+        query(declaration(5), "title", "field"),
+        query(declaration(9), "changed", "local"),
+        query(declaration(18), "candidate", "capture"),
+        query(declaration(25), "network", "effect"),
+        query(position, "limit", "collision"),
+        query(position, "CamelCase", "invalid"),
+        request("edit", {"file": str(main), "source": overlaid}, "edit"),
+        query({**position, "line": 4}, "fetch", "unsaved"),
+        request("shutdown", identity="shutdown"),
+    ]
+    data = b"\n".join(map(encoded, requests)) + b"\n"
+    banner, *messages = map(json.loads, launched("serve", stdin=data).splitlines())
+    assert any(item["name"] == "rename" for item in banner["queries"])
+    replies = {message["id"]: message for message in messages}
+    for identity, code in [
+        ("incomplete", "incomplete-project"),
+        ("collision", "rename-collision"),
+        ("capture", "rename-collision"),
+        ("invalid", "invalid-rename"),
+    ]:
+        assert not replies[identity]["ok"]
+        assert replies[identity]["error"].startswith(code + ":")
+    sources = {main: main_text, terms: terms_text}
+    expected = {
+        "function": {path: text.replace("answer", "fetch") for path, text in sources.items()},
+        "parameter": {path: text.replace("ready", "prepared") for path, text in sources.items()},
+        "alias": {**sources, main: main_text.replace("import terms", "import terms as other").replace("terms.", "other.")},
+        "module": {**sources, main: main_text.replace("terms", "items")},
+        "field": {**sources, terms: terms_text.replace("label: Int", "title: Int").replace("Record(label)", "Record(title: label)")},
+        "local": {**sources, terms: terms_text.replace("let label = 1", "let changed = 1").replace("let made = Record(label)", "let made = Record(label: changed)")},
+        "effect": {**sources, terms: terms_text.replace("effect net", "effect network")},
+    }
+    for identity, texts in expected.items():
+        change = replies[identity]["result"]
+        assert proposed(sources.copy(), change) == texts
+        assert {group["revision"] for group in change["edits"]} == {0}
+        assert change["renames"] == (
+            [{"old_file": str(terms), "new_file": str(source / "items.wzi"), "revision": 0}]
+            if identity == "module" else []
+        )
+    unsaved = replies["unsaved"]["result"]
+    assert {Path(group["file"]).name: group["revision"] for group in unsaved["edits"]} == {"main.wzi": 1, "terms.wzi": 0}
+    assert proposed({**sources, main: overlaid}, unsaved)[main] == overlaid.replace("answer", "fetch")
+
+    cli = launched(
+        "query", "rename", "--root", work, "--file", main, "--line", "4",
+        "--column", "24", "--new-name", "fetch", "--json",
+    )
+    assert json.loads(cli) == replies["function"]["result"]
+
+    def lsp(capabilities, executable=None):
+        selected = {"textDocument": {"uri": main.as_uri()}, "position": {"line": 4, "character": 23}, "newName": "fetch"}
+        move = {**selected, "position": {"line": 1, "character": 8}, "newName": "items"}
+        messages = [
+            request("initialize", {"rootUri": work.as_uri(), "capabilities": capabilities}, "init", True),
+            request("initialized", {}, rpc=True),
+            request("textDocument/didOpen", {
+                "textDocument": {"uri": main.as_uri(), "languageId": "wizzy", "version": 9, "text": overlaid},
+            }, rpc=True),
+            request("textDocument/rename", selected, "function", True),
+            request("textDocument/rename", move, "module", True),
+            request("shutdown", {}, "shutdown", True),
+            request("exit", rpc=True),
+        ]
+        data = b"".join(map(frame, messages))
+        if executable is None:
+            output = launched("lsp", stdin=data)
+        else:
+            output = subprocess.run([executable, "lsp"], input=data, stdout=subprocess.PIPE, check=True, timeout=30).stdout
+        return {message["id"]: message for message in frames(output) if "id" in message}
+
+    document_changes = {"workspace": {"workspaceEdit": {"documentChanges": True, "resourceOperations": ["rename"]}}}
+    supported = lsp(document_changes)
+    assert supported["init"]["result"]["capabilities"]["renameProvider"] is True
+    edits = supported["function"]["result"]["documentChanges"]
+    assert [edit["textDocument"] for edit in edits] == [
+        {"uri": main.as_uri(), "version": 9}, {"uri": terms.as_uri(), "version": None},
+    ]
+    assert edits[0]["edits"] == [{
+        "range": {"start": {"line": 4, "character": 22}, "end": {"line": 4, "character": 28}},
+        "newText": "fetch",
+    }]
+    assert supported["module"]["result"]["documentChanges"][-1] == {
+        "kind": "rename", "oldUri": terms.as_uri(), "newUri": (source / "items.wzi").as_uri(),
+    }
+    baseline = lsp({})
+    assert baseline["function"]["result"]["changes"][main.as_uri()] == edits[0]["edits"]
+    assert baseline["module"]["error"]["code"] == -32602
+    if bootstrap is not None:
+        seed = lsp(document_changes, bootstrap)
+        for identity in ["function", "module"]:
+            assert supported[identity]["result"] == seed[identity]["result"]
+    assert main.read_text(encoding="utf-8") == main_text
+    assert terms.read_text(encoding="utf-8") == terms_text
+    assert not (source / "items.wzi").exists()
+
+
 def run(directory, bootstrap, compiler):
     standard = directory / "standard"
     shutil.copytree(REPOSITORY / "crates/wizc/src/standard", standard)
@@ -361,6 +526,7 @@ def run(directory, bootstrap, compiler):
         ).stdout
 
     explanation, explained = explanation_frontends(command, launched, standard, bootstrap)
+    rename_frontends(launched, bootstrap, directory)
 
     work = directory / "work"
     source = work / "src"
@@ -715,6 +881,7 @@ fn main() {
             assert call("explain", {"code": "missing-effect"})["structuredContent"] == explanation
             assert call("explained", {})["structuredContent"] == explained
             assert "workspace" in schemas["typeAt"]["required"]
+            assert set(schemas["rename"]["required"]) == {"workspace", "file", "line", "column", "new_name"}
             assert call("open", {"file": str(outside)})["isError"]
             opened = call("open", {"file": "src/main.wzi"})["structuredContent"]
             handle = opened["workspace"]

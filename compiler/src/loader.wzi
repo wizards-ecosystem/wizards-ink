@@ -334,7 +334,7 @@ fn load_directory(
         }
         let text = match sources[path] {
             Some(text) => text
-            None => try read_source(workspace, path)
+            None => try read_source(workspace, path, path)
         }
         modules.push(Module(key, path, outlined: outlined(text, names)))
     }
@@ -367,16 +367,20 @@ fn source_names(
 
 /// A root source's text; a link is read through, as stage 0 reads one, and a pipe or device it
 /// leads to is refused before it is opened.
-pub fn read_source(workspace: fs.Dir, path: String) -> Result<String, LoadError>
+pub fn read_source(
+    workspace: fs.Dir,
+    relative: String,
+    path: String,
+) -> Result<String, LoadError>
     uses fs.read
 {
-    if let Ok(found) = fs.stat(workspace, path) {
+    if let Ok(found) = fs.stat(workspace, relative) {
         if found.kind == fs.Kind.Other {
             let why = "{path} is not a regular source file"
             return Err(LoadError(code: "not-regular-file", path, message: why))
         }
     }
-    let bytes = match fs.read_bytes(workspace, path) {
+    let bytes = match fs.read_bytes(workspace, relative) {
         Ok(bytes) => bytes
         Err(error) => return Err(unreadable_source(path, manifest.reason(error)))
     }

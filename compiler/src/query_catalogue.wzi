@@ -16,6 +16,7 @@ pub enum Question {
     AuthorityTransition
     AllowedEffects
     Definition
+    Rename
     Hover
     Format
     DefHash
@@ -105,6 +106,8 @@ fn versions() -> List<Param> {
 }
 
 pub fn catalogue() -> List<Entry> {
+    var rename = position()
+    rename.push(text("new_name", "the canonical replacement name"))
     var prefix = position()
     prefix.push(
         Param(
@@ -208,6 +211,12 @@ pub fn catalogue() -> List<Entry> {
             name: "definition",
             summary: "Where the name at a position was written.",
             params: position(),
+        ),
+        Entry(
+            question: Question.Rename,
+            name: "rename",
+            summary: "Propose a checked, revision-stamped workspace rename without editing the files.",
+            params: rename,
         ),
         Entry(
             question: Question.Hover,
