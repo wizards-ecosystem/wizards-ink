@@ -10,8 +10,8 @@ use crate::preparation::scalar_kind_at;
 use crate::state::{STATE_RELEASES, STATE_RETAINS};
 use crate::{OWNED_TAGS, SLOT_BLOCK_BORROWED, SLOT_BLOCK_OBJECT, ScalarType};
 use wizexec::interp::heap::{
-    BLOCK_COUNT_MASK, BLOCK_FIELDS, BLOCK_ID, BLOCK_IMMORTAL, BLOCK_LEN, BLOCK_REACH_MASK,
-    BLOCK_VARIANT, BLOCK_WORD,
+    BLOCK_COUNT_MASK, BLOCK_ENUM, BLOCK_FIELDS, BLOCK_ID, BLOCK_IMMORTAL, BLOCK_KIND, BLOCK_LEN,
+    BLOCK_REACH_MASK, BLOCK_VARIANT, BLOCK_WORD,
 };
 use wizexec::interp::value::{Block, VALUE_PAYLOAD, VALUE_SIZE, value_kind};
 use wizir::code::{Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
@@ -33,9 +33,9 @@ fn inline_kind(kind: ScalarType) -> Option<u8> {
     })
 }
 
-fn field_offset(field: u32) -> i32 {
-    BLOCK_FIELDS
-        + i32::try_from(u64::from(field) * VALUE_SIZE as u64).expect("a field offset fits i32")
+fn field_offsets(field: u32) -> Option<(i32, i32)> {
+    let at = BLOCK_FIELDS.checked_add(i32::try_from(u64::from(field) * VALUE_SIZE as u64).ok()?)?;
+    Some((at, at.checked_add(VALUE_PAYLOAD as i32)?))
 }
 
 /// A field of the block in `src` read in place, or the field helper when the block or field does not fit.
@@ -50,6 +50,10 @@ pub(super) fn emit_block_field_load(
     field: u32,
     mode: OperandMode,
 ) {
+    let Some((at, payload)) = field_offsets(field) else {
+        emit_field_path_helper(builder, context, pc, dst, src, path, mode);
+        return;
+    };
     let result = context.body.typing.result_kind(pc);
     let expected = match result.map(inline_kind) {
         Some(Some(kind)) => Some(kind),
@@ -90,7 +94,6 @@ pub(super) fn emit_block_field_load(
     builder.ins().brif(inside, kind_check, &[], slow, &[]);
 
     builder.switch_to_block(kind_check);
-    let at = field_offset(field);
     let kind = builder
         .ins()
         .load(types::I8, MemFlagsData::trusted(), block, at);
@@ -98,7 +101,6 @@ pub(super) fn emit_block_field_load(
     builder.ins().brif(fits, fast, &[], slow, &[]);
 
     builder.switch_to_block(fast);
-    let payload = at + VALUE_PAYLOAD as i32;
     let field_block = (result.is_none()).then(|| {
         builder
             .ins()
@@ -566,6 +568,12 @@ fn emit_block_variant_match(
     id: EnumId,
     variant: u32,
 ) -> Value {
+    let kind = builder
+        .ins()
+        .load(types::I8, MemFlagsData::trusted(), block, BLOCK_KIND);
+    let is_enum = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, kind, i64::from(BLOCK_ENUM));
     let block_id = builder
         .ins()
         .load(types::I32, MemFlagsData::trusted(), block, BLOCK_ID);
@@ -579,5 +587,6 @@ fn emit_block_variant_match(
     let same_variant = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, block_variant, i64::from(variant));
-    builder.ins().band(same_id, same_variant)
+    let same = builder.ins().band(same_id, same_variant);
+    builder.ins().band(is_enum, same)
 }
