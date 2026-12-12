@@ -1,6 +1,7 @@
 name: pull request
 
 # Runs on GitHub-hosted runners with a read-only token and no secrets; the self-hosted runner never sees a pull request.
+# Hosted minutes are free only for a public repository, so a private one runs nothing here.
 on:
   pull_request:
 
@@ -18,6 +19,7 @@ env:
 jobs:
   # `scripts/verify.py land` is the landing check: format, Clippy, the wasm build and the commit-tier tests.
   land:
+    if: "!github.event.repository.private"
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -43,7 +45,7 @@ jobs:
 
   # Every commit a stranger submits carries a Signed-off-by line (CONTRIBUTING.md, "License and sign-off").
   dco:
-    if: github.event.pull_request.author_association != 'OWNER' && github.event.pull_request.author_association != 'MEMBER'
+    if: "!github.event.repository.private && github.event.pull_request.author_association != 'OWNER' && github.event.pull_request.author_association != 'MEMBER'"
     runs-on: ubuntu-24.04
     permissions:
       contents: read

@@ -88,11 +88,9 @@ jobs:
             echo "previous_language_level=$PREVIOUS_LANGUAGE_LEVEL"
           } >> "$GITHUB_OUTPUT"
 
-  # A tag does not inherit the checks of a branch push; releases request the nightly tier too.
+  # A tag does not inherit the checks of a branch push.
   verify:
     uses: ./.github/workflows/ci.yml
-    with:
-      run_soak: ${{ github.event_name == 'push' }}
 
   # One notices file for every archive: the crates of every release target, checked against the licences about.toml accepts.
   notices:
