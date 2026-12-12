@@ -1,5 +1,6 @@
 [package]
 name = "wzi"
+default-run = "wzi"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,0 +1,291 @@
+use std::path::{Path, PathBuf};
+
+use wizexec::io::{io_reason, raised};
+
+use super::{Failure, exact_contents, parent_directory};
+
+#[derive(Debug)]
+pub struct File {
+    pub path: PathBuf,
+    pub contents: Vec<u8>,
+}
+
+struct ClaimedPath {
+    path: PathBuf,
+    identity: same_file::Handle,
+}
+
+struct PendingFile {
+    claimed: ClaimedPath,
+    contents: Vec<u8>,
+}
+
+struct Scaffold {
+    root: Option<ClaimedPath>,
+    directories: Vec<ClaimedPath>,
+    files: Vec<PendingFile>,
+    settled: bool,
+}
+
+impl Scaffold {
+    fn claim(root: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir(root)?;
+        let identity = match same_file::Handle::from_path(root) {
+            Ok(identity) => identity,
+            Err(error) => {
+                let _ = std::fs::remove_dir(root);
+                return Err(error);
+            }
+        };
+        Ok(Self {
+            root: Some(ClaimedPath {
+                path: root.to_path_buf(),
+                identity,
+            }),
+            directories: Vec::new(),
+            files: Vec::new(),
+            settled: false,
+        })
+    }
+
+    fn directory(&mut self, path: PathBuf) -> std::io::Result<()> {
+        self.verify_all()?;
+        std::fs::create_dir(&path)?;
+        let identity = same_file::Handle::from_path(&path)?;
+        self.directories.push(ClaimedPath { path, identity });
+        Ok(())
+    }
+
+    fn file(&mut self, path: PathBuf, bytes: &[u8]) -> std::io::Result<()> {
+        use std::io::Write;
+
+        self.verify_all()?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        let identity = same_file::Handle::from_file(file)?;
+        self.files.push(PendingFile {
+            claimed: ClaimedPath { path, identity },
+            contents: bytes.to_vec(),
+        });
+        let file = self
+            .files
+            .last()
+            .expect("the created file was recorded")
+            .claimed
+            .identity
+            .as_file();
+        file.try_lock()?;
+        let mut file = file;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
+    fn sync(&self) -> std::io::Result<()> {
+        self.verify_all()?;
+        for directory in &self.directories {
+            sync_directory(&directory.path)?;
+        }
+        let root = &self.root.as_ref().expect("a live scaffold has a root").path;
+        sync_directory(root)?;
+        sync_directory(parent_directory(root))
+    }
+
+    fn commit(&mut self) {
+        self.settled = true;
+    }
+
+    fn verify_root(&self) -> std::io::Result<()> {
+        let root = self.root.as_ref().expect("a live scaffold has a root");
+        verify_claimed(root, "project root", true)
+    }
+
+    fn verify_all(&self) -> std::io::Result<()> {
+        self.verify_root()?;
+        for directory in &self.directories {
+            verify_claimed(directory, "project directory", true)?;
+        }
+        for file in &self.files {
+            verify_claimed(&file.claimed, "project file", false)?;
+            verify_contents(file)?;
+        }
+        Ok(())
+    }
+
+    fn abandon(&mut self) -> Vec<String> {
+        let mut failures = Vec::new();
+        while let Some(file) = self.files.pop() {
+            remove_claimed(&file.claimed, false, &mut failures);
+        }
+        while let Some(directory) = self.directories.pop() {
+            remove_claimed(&directory, true, &mut failures);
+        }
+        if let Some(root) = self.root.take() {
+            remove_claimed(&root, true, &mut failures);
+        }
+        self.settled = true;
+        failures
+    }
+}
+
+impl Drop for Scaffold {
+    fn drop(&mut self) {
+        if !self.settled {
+            let _ = self.abandon();
+        }
+    }
+}
+
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    if let Some(directory) = open_directory_for_sync(path)? {
+        directory.sync_all()?;
+    }
+    Ok(())
+}
+
+fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(&claimed.path)?;
+    if metadata.file_type().is_symlink() || metadata.is_dir() != directory {
+        return Err(raised(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "{kind} {} changed kind while it was being scaffolded",
+                claimed.path.display()
+            ),
+        ));
+    }
+    let current = same_file::Handle::from_path(&claimed.path)?;
+    if current == claimed.identity {
+        Ok(())
+    } else {
+        Err(raised(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "{kind} {} changed identity while it was being scaffolded",
+                claimed.path.display()
+            ),
+        ))
+    }
+}
+
+fn verify_contents(file: &PendingFile) -> std::io::Result<()> {
+    if exact_contents(file.claimed.identity.as_file(), &file.contents)? {
+        Ok(())
+    } else {
+        Err(raised(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "project file {} changed contents while it was being scaffolded",
+                file.claimed.path.display()
+            ),
+        ))
+    }
+}
+
+fn remove_claimed(claimed: &ClaimedPath, directory: bool, failures: &mut Vec<String>) {
+    let metadata = match std::fs::symlink_metadata(&claimed.path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            failures.push(format!("{}: {}", claimed.path.display(), io_reason(&error)));
+            return;
+        }
+    };
+    if metadata.file_type().is_symlink() || metadata.is_dir() != directory {
+        failures.push(format!("{} changed kind", claimed.path.display()));
+        return;
+    }
+    match same_file::Handle::from_path(&claimed.path) {
+        Ok(current) if current == claimed.identity => {
+            let removed = if directory {
+                std::fs::remove_dir(&claimed.path)
+            } else {
+                std::fs::remove_file(&claimed.path)
+            };
+            if let Err(error) = removed {
+                failures.push(format!("{}: {}", claimed.path.display(), io_reason(&error)));
+            }
+        }
+        Ok(_) => failures.push(format!("{} changed identity", claimed.path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            failures.push(format!("{}: {}", claimed.path.display(), io_reason(&error)));
+        }
+    }
+}
+
+fn failure(name: &str, error: &std::io::Error, cleanup: &[String]) -> Failure {
+    let cleanup = if cleanup.is_empty() {
+        "the incomplete scaffold was removed".to_string()
+    } else {
+        format!(
+            "cleanup retained unverified or nonempty paths: {}",
+            cleanup.join("; ")
+        )
+    };
+    Failure {
+        code: "cannot-write",
+        message: format!("could not scaffold {name}: {}; {cleanup}", io_reason(error)),
+    }
+}
+
+#[cfg(unix)]
+fn open_directory_for_sync(directory: &Path) -> std::io::Result<Option<std::fs::File>> {
+    std::fs::File::open(directory).map(Some)
+}
+
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "the signature Unix needs")]
+fn open_directory_for_sync(_directory: &Path) -> std::io::Result<Option<std::fs::File>> {
+    Ok(None)
+}
+
+pub fn project(root: &Path, files: &[File]) -> Result<(), Failure> {
+    let name = root.display().to_string();
+    let mut scaffold = match Scaffold::claim(root) {
+        Ok(scaffold) => scaffold,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(Failure {
+                code: "already-exists",
+                message: format!("`{name}` already exists"),
+            });
+        }
+        Err(error) => return Err(failure(&name, &error, &[])),
+    };
+    match populate(&mut scaffold, root, files) {
+        Ok(()) => {
+            scaffold.commit();
+            Ok(())
+        }
+        Err(error) => {
+            let cleanup = scaffold.abandon();
+            Err(failure(&name, &error, &cleanup))
+        }
+    }
+}
+
+fn populate(scaffold: &mut Scaffold, root: &Path, files: &[File]) -> std::io::Result<()> {
+    use std::path::Component;
+
+    for file in files {
+        let mut parts = file.path.components().peekable();
+        let mut path = root.to_path_buf();
+        while let Some(part) = parts.next() {
+            let Component::Normal(part) = part else {
+                return Err(raised(
+                    std::io::ErrorKind::InvalidInput,
+                    "invalid scaffold path",
+                ));
+            };
+            path.push(part);
+            let claimed = scaffold.directories.iter().any(|claim| claim.path == path);
+            if parts.peek().is_some() && !claimed {
+                scaffold.directory(path.clone())?;
+            }
+        }
+        scaffold.file(path, &file.contents)?;
+    }
+    scaffold.sync()
+}

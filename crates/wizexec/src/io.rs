@@ -1,5 +1,7 @@
 use std::fmt;
 
+pub mod identity;
+
 /// A failure the toolchain itself raises as an `io::Error`; a diagnostic shows its words as written.
 #[derive(Debug)]
 pub struct Raised(String);
