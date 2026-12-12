@@ -818,9 +818,9 @@ impl Generations<'_> {
     fn single_file(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
         let input = case.source.as_bytes();
         if let Ok(expected) = wizc::fmt::format_at(&case.source, case.level) {
-            assert_eq!(self.compare(input, &["fmt"], 0), expected.as_bytes());
+            assert_eq!(self.compare(input, &["internal", "fmt"], 0), expected.as_bytes());
         } else {
-            let (out, error) = self.compare_output(input, &["fmt"], 1);
+            let (out, error) = self.compare_output(input, &["internal", "fmt"], 1);
             assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
         }
         let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
