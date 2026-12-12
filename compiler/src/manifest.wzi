@@ -800,11 +800,6 @@ fn read_policy(path: String, section: Section) -> Result<Policy, LoadError> {
     }
     var bound = evidence_classes.len() - 1
     if let Some((found, at)) = try string(fields, "max_evidence") {
-        if found == "proved" {
-            let why =
-                "`proved` is now spelled `checked` (ADR-0208): write `max_evidence = \"checked\"`"
-            return Err(invalid(fields, at, why))
-        }
         let why =
             "`{found}` is not an evidence class: write `checked`, `component-enforced`, `trusted-native` or `opaque-native`"
         bound = evidence_classes.index_of(found) ?? return Err(invalid(fields, at, why))
