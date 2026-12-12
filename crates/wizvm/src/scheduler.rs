@@ -83,7 +83,7 @@ impl Vm<'_> {
                         span: panic.span,
                     };
                     if self.termination_owner == Some(self.current) {
-                        self.start_global_exit(panic);
+                        self.start_global_exit(*panic);
                         if let Some(panic) = self.root_failure.take() {
                             return Err(panic);
                         }

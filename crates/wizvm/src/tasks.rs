@@ -652,11 +652,11 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn start_global_exit(&mut self, unwind: Box<Panic>) {
+    pub(super) fn start_global_exit(&mut self, unwind: Panic) {
         self.global_exit
             .as_mut()
             .expect("an initiating task has a primary exit request")
-            .complete_termination(*unwind);
+            .complete_termination(unwind);
         self.termination_owner = None;
         let id = self.current;
         if id == 0 {

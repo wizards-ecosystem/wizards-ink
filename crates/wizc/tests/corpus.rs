@@ -1783,7 +1783,7 @@ fn executable_against_vm(
             second.len()
         )));
     }
-    compare_executable(case, toolchain, &built, &second)
+    compare_executable(case, toolchain, &built, &second).map(drop)
 }
 
 fn link_program(
@@ -1808,7 +1808,7 @@ fn compare_executable(
     toolchain: &wizgen::Toolchain,
     built: &Built,
     executable: &[u8],
-) -> Result<(), ExecutableError> {
+) -> Result<Reported, ExecutableError> {
     let (program, ran) = run_alone(executable, toolchain.target(), case);
     let vm = reported_by_wzi_run(built, case, program);
     if ran != vm {
@@ -1816,7 +1816,7 @@ fn compare_executable(
             "the executable diverged from the VM\n  vm:         {vm:?}\n  executable: {ran:?}"
         )));
     }
-    Ok(())
+    Ok(ran)
 }
 
 /// The distinct instruction classes an object refusal lists, or the whole refusal when it lists none.

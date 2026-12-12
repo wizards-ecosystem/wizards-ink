@@ -178,7 +178,7 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
         verified
             .lock()
             .unwrap()
-            .insert(case.label.clone(), output.stdout);
+            .insert(case.label.clone(), (output.stdout, run));
         failures
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -188,15 +188,22 @@ fn benchmark_pins(mut cases: Vec<Case>, b: &Path, dir: &Path, toolchain: &Toolch
     let mut images = verified.into_inner().unwrap();
     for case in &cases {
         let label = &case.label;
-        let bytes = images.remove(label).expect("the verified benchmark image");
+        let (bytes, expected) = images.remove(label).expect("the verified benchmark image");
         let built = built_of(case, None).expect("stage 0 checks the benchmark");
         let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
         let program =
             vm::decode_for(&bytes, &built.checked, &units).expect("verify against source");
         let executable = link_program(toolchain, &built, &program)
             .unwrap_or_else(|error| panic!("cannot build {label}: {error:?}"));
-        compare_executable(case, toolchain, &built, &executable)
+        let ran = compare_executable(case, toolchain, &built, &executable)
             .unwrap_or_else(|error| panic!("{label}: {error:?}"));
+        assert_eq!(ran.stdout, expected.stdout, "{label}: executable stdout");
+        assert_eq!(ran.stderr, expected.stderr, "{label}: executable stderr");
+        assert_eq!(
+            ran.exit,
+            i32::from(expected.exit),
+            "{label}: executable exit"
+        );
     }
     eprintln!(
         "B matched the 130 LeetCode and 14 Are We Fast Yet answers on the VM, native tier and standalone executables"

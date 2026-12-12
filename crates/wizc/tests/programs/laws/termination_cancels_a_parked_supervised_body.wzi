@@ -1,3 +1,5 @@
+// run
+// rules: R-TERMINATE, R-CANCEL
 resource Ledger {
     name: String
 }

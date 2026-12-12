@@ -51,16 +51,19 @@ pub fn last_uses(program: wirm.Program, b: inout Body) {
     }
 }
 
-/// A projection copies its result from the base. A dead base can go before that copy is used.
+/// A field move can leave a shared aggregate holding the projected value. Retire the
+/// dead base before the next use can observe spurious sharing.
 fn projected_bases(b: Body) -> Map<Int, List<Int>> {
     var found = Map<Int, List<Int>>()
     for pc in 0..b.ops.len() - 1 {
-        if b.table.rows[b.ops[pc]].name != "ReadPath" {
+        let name = b.table.rows[b.ops[pc]].name
+        if name != "ReadPath" && name != "Load" {
             continue
         }
         let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
         if let Local(reg) = source.place.root {
-            if source.mode == Copied && reg.index != b.words[b.starts[pc]] {
+            if source.mode != Borrowed && source.place.path.index != 0
+                && reg.index != b.words[b.starts[pc]] {
                 var reads = found[reg.index] ?? []
                 reads.push(pc)
                 found[reg.index] = reads
