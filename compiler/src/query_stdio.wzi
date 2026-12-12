@@ -28,20 +28,13 @@ pub fn serve(caps: Caps, input: Input, release: String) uses env, fs.read, io {
                 continue
             }
         }
-        let text = match line.bytes.decode_utf8() {
-            Ok(text) => text
-            Err(_) => {
-                error(json.Value.Null, "bad request: message is not UTF-8")
-                continue
-            }
-        }
-        if text.trim() == "" {
+        if tool_wire.blank(line.bytes) {
             continue
         }
-        let request: json.Value = match json.parse(text) {
+        let request: json.Value = match tool_wire.parsed(line.bytes) {
             Ok(value) => value
             Err(why) => {
-                error(json.Value.Null, "bad request: {json.message(why)}")
+                error(json.Value.Null, "bad request: {why}")
                 continue
             }
         }
