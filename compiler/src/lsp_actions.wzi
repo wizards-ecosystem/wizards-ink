@@ -4,7 +4,6 @@ import diagnostics.Source
 import query_service
 import query_service.Service
 import report.Diagnostic
-import report.Edit
 import report.FixIt
 import tool_json
 import tool_locations
@@ -106,7 +105,16 @@ fn endpoint(source: Source, range: json.Value, edge: String) -> Result<Int, Stri
 }
 
 fn action(source: Source, uri: String, issue: Diagnostic, fix: FixIt) -> json.Value {
-    let edits = fix.edits.map(fn(edit) { edit_json(source, edit) })
+    let edits = fix
+        .edits
+        .map(
+            fn(edit) {
+                tool_locations.text_edit(
+                    Location(source, start: edit.start, end: edit.end),
+                    edit.replacement,
+                )
+            },
+        )
     let changes = tool_json.object([tool_json.member(uri, json.Value.Array(edits))])
     let edit = tool_json.object([tool_json.member("changes", changes)])
     let location = Location(source, start: issue.start, end: issue.end)
@@ -123,16 +131,6 @@ fn action(source: Source, uri: String, issue: Diagnostic, fix: FixIt) -> json.Va
             tool_json.member("kind", json.Value.Text("quickfix")),
             tool_json.member("diagnostics", json.Value.Array([diagnostic])),
             tool_json.member("edit", edit),
-        ],
-    )
-}
-
-fn edit_json(source: Source, edit: Edit) -> json.Value {
-    let at = Location(source, start: edit.start, end: edit.end)
-    tool_json.object(
-        [
-            tool_json.member("range", tool_locations.range(at, Units.Utf16)),
-            tool_json.member("newText", json.Value.Text(edit.replacement)),
         ],
     )
 }

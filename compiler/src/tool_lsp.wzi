@@ -3,10 +3,10 @@ import diagnostics.Located
 import lsp_actions
 import lsp_paths
 import lsp_wire
-import query_catalogue.Question
 import query_inputs.Input
 import query_inputs.Snapshot
 import query_inputs.Target
+import query_facts
 import query_holes
 import query_members
 import query_prefix
@@ -557,24 +557,8 @@ fn feature(
         let text = tool_json.text(formatted, "text") ?? return Ok(json.Value.Null)
         let (snapshot, index) = try query_service.file_of(server.service, path)
         let source = snapshot.units[index]
-        let range = tool_locations.range(
-            Location(source, start: 0, end: source.bytes.len()),
-            Units.Utf16,
-        )
-        return Ok(
-            json
-                .Value
-                .Array(
-                    [
-                        tool_json.object(
-                            [
-                                tool_json.member("range", range),
-                                tool_json.member("newText", json.Value.Text(text)),
-                            ],
-                        ),
-                    ],
-                ),
-        )
+        let whole = Location(source, start: 0, end: source.bytes.len())
+        return Ok(json.Value.Array([tool_locations.text_edit(whole, text)]))
     }
     let at = tool_json.get(params, "position") ?? return Err("position is required")
     let line =
@@ -639,31 +623,20 @@ fn feature(
         }
         return Ok(tool_json.object(reply))
     }
-    let question = if method == "textDocument/hover" {
-        Question.Hover
-    } else {
-        Question.Definition
-    }
-    let answer = try query_service.answer(
+    let (snapshot, cursor) = try query_service.selection(
         server.service,
-        question,
         path,
         Position(line, column),
         Units.Utf16,
     )
-    if answer == json.Value.Null {
-        return Ok(json.Value.Null)
-    }
-    if question == Question.Hover {
-        let what = tool_json.text(answer, "what") ?? ""
-        let kind = tool_json.text(answer, "ty") ?? ""
-        let docs = tool_json.text(answer, "docs") ?? ""
-        var parts = ["**{what}**"]
-        if kind != "" {
+    if method == "textDocument/hover" {
+        let hover = query_facts.hover(snapshot, cursor) ?? return Ok(json.Value.Null)
+        var parts = ["**{hover.what}**"]
+        if let Some(kind) = hover.ty {
             parts.push("```wizzy\n{kind}\n```")
         }
-        if docs != "" {
-            parts.push(docs)
+        if hover.docs != "" {
+            parts.push(hover.docs)
         }
         let contents = tool_json.object(
             [
@@ -673,17 +646,14 @@ fn feature(
         )
         return Ok(tool_json.object([tool_json.member("contents", contents)]))
     }
-    let file = tool_json.text(answer, "file") ?? return Err("definition has no file")
-    let span =
-        tool_json.get(answer, "span") ?? return Err("definition has no source span")
-    let start = tool_json.integer(span, "start") ?? return Err("definition has no start")
-    let end = tool_json.integer(span, "end") ?? return Err("definition has no end")
-    let location =
-        definition_source(server.service, file, start, end) ?? return Ok(json.Value.Null)
+    let location = query_facts.definition(snapshot, cursor) ?? return Ok(json.Value.Null)
     Ok(
         tool_json.object(
             [
-                tool_json.member("uri", json.Value.Text(document_uri(server, file))),
+                tool_json.member(
+                    "uri",
+                    json.Value.Text(document_uri(server, location.source.name)),
+                ),
                 tool_json.member("range", tool_locations.range(location, Units.Utf16)),
             ],
         ),
@@ -738,18 +708,9 @@ fn workspace_edit(
                     .edits
                     .map(
                         fn(edit) {
-                            let range = tool_locations.range(
+                            tool_locations.text_edit(
                                 Location(source, start: edit.start, end: edit.end),
-                                Units.Utf16,
-                            )
-                            tool_json.object(
-                                [
-                                    tool_json.member("range", range),
-                                    tool_json.member(
-                                        "newText",
-                                        json.Value.Text(edit.replacement),
-                                    ),
-                                ],
+                                edit.replacement,
                             )
                         },
                     ),
@@ -906,19 +867,6 @@ fn document_uri(server: Server, path: String) -> String uses env {
         Some(document) => document.uri
         None => lsp_paths.uri(path)
     }
-}
-
-fn definition_source(service: Service, file: String, start: Int, end: Int) -> Location?
-    uses env
-{
-    for program in service.programs {
-        for source in program.snapshot.units {
-            if tool_paths.same(file, source.name) {
-                return Some(Location(source, start, end))
-            }
-        }
-    }
-    None
 }
 
 fn publish(server: inout Server) uses env, io {

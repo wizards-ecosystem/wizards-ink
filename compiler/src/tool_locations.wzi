@@ -120,6 +120,15 @@ pub fn range(location: Location, units: Units) -> json.Value {
     )
 }
 
+pub fn text_edit(at: Location, text: String) -> json.Value {
+    tool_json.object(
+        [
+            tool_json.member("range", range(at, Units.Utf16)),
+            tool_json.member("newText", json.Value.Text(text)),
+        ],
+    )
+}
+
 pub fn structured(location: Location) -> json.Value {
     let source = location.source
     tool_json.object(

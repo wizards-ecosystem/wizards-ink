@@ -405,54 +405,66 @@ pub fn doc_comment(syntax: view.Syntax, start: Int) -> String {
     lines.reversed().join("\n")
 }
 
-pub fn hover(snapshot: Snapshot, cursor: Cursor) -> json.Value {
+pub struct Hover {
+    what: String
+    ty: String?
+    docs: String
+    at: Location?
+}
+
+pub fn hover(snapshot: Snapshot, cursor: Cursor) -> Hover? {
     let syntax = snapshot.modules[cursor.index].outlined.syntax
     let found = snapshot.analysis.program.world
     if let Some(call) = call_at(snapshot, cursor) {
         if let typed.Callee.CallsFunction(id) = call {
             let def = found.fns[id]
             let index = def.module - found.hosts
-            let comment = if let Some(module) = snapshot.modules.get(index) {
+            let docs = if let Some(module) = snapshot.modules.get(index) {
                 doc_comment(module.outlined.syntax, def.start)
             } else {
                 ""
             }
-            let location = call_location(snapshot, call)
-            return hover_value(
-                "fn {def.name}",
-                Some(function_type(found, def)),
-                comment,
-                location,
+            return Some(
+                Hover(
+                    what: "fn {def.name}",
+                    ty: Some(function_type(found, def)),
+                    docs,
+                    at: call_location(snapshot, call),
+                ),
             )
         }
     }
-    let hit = fact(snapshot, cursor) ?? return json.Value.Null
-    let start = view.start(syntax, hit.node)
-    let end = view.end(syntax, hit.node)
+    let hit = fact(snapshot, cursor) ?? return None
     let what = match hit.body.names[hit.row] {
         Some(typed.Resolution.LocalSlot(_)) => "binding"
         Some(typed.Resolution.CaptureIndex(_)) => "capture"
         _ => "expression"
     }
-    let location = Location(source: snapshot.units[cursor.index], start, end)
-    hover_value(
-        what,
-        Some(found.display(generics(found, hit.body), hit.ty)),
-        "",
-        Some(location),
+    let at = Location(
+        source: snapshot.units[cursor.index],
+        start: view.start(syntax, hit.node),
+        end: view.end(syntax, hit.node),
+    )
+    Some(
+        Hover(
+            what,
+            ty: Some(found.display(generics(found, hit.body), hit.ty)),
+            docs: "",
+            at: Some(at),
+        ),
     )
 }
 
-fn hover_value(what: String, kind: String?, docs: String, at: Location?) -> json.Value {
+pub fn hover_json(hover: Hover) -> json.Value {
     tool_json.object(
         [
-            tool_json.member("what", json.Value.Text(what)),
-            tool_json.member("ty", kind.map(json.Value.Text) ?? json.Value.Null),
+            tool_json.member("what", json.Value.Text(hover.what)),
+            tool_json.member("ty", hover.ty.map(json.Value.Text) ?? json.Value.Null),
             tool_json.member("callable", json.Value.Null),
-            tool_json.member("docs", json.Value.Text(docs)),
+            tool_json.member("docs", json.Value.Text(hover.docs)),
             tool_json.member(
                 "span",
-                at.map(tool_locations.structured) ?? json.Value.Null,
+                hover.at.map(tool_locations.structured) ?? json.Value.Null,
             ),
         ],
     )

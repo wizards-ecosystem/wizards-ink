@@ -387,7 +387,11 @@ pub fn answer(
                 query_facts.definition(snapshot, cursor).map(tool_locations.structured)
                     ?? json.Value.Null,
             )
-        Question.Hover => Ok(query_facts.hover(snapshot, cursor))
+        Question.Hover =>
+            Ok(
+                query_facts.hover(snapshot, cursor).map(query_facts.hover_json)
+                    ?? json.Value.Null,
+            )
         _ => Err("query does not accept a position")
     }
 }
