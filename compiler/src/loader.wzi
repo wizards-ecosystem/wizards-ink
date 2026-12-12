@@ -347,11 +347,15 @@ pub fn load_project_with_sources(
         )
     }
     if modules.len() == 0 {
-        let shown = root.shown
-        let why = "no .wzi files under {shown}/src or {shown}/tests"
-        return Err(Unloaded.Refused(manifest.refusal("no-sources", shown, None, why)))
+        return Err(Unloaded.Refused(no_sources(root.shown)))
     }
     finish_program(modules, graph, standard, toolchain, names)
+}
+
+/// A project with no module, which is also what a root that does not exist holds.
+pub fn no_sources(shown: String) -> LoadError {
+    let message = "no .wzi files under {shown}/src or {shown}/tests"
+    LoadError(code: "no-sources", path: shown, message)
 }
 
 pub fn load_entry(

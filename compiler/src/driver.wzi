@@ -138,12 +138,25 @@ pub fn read_project(
 ) -> Result<Result<Opened, ProjectFailure>, fs.Error>
     uses fs.read
 {
-    let folder = try fs.read_only(caps, wanted.root)
     let sources = try fs.read_only(caps, wanted.standard)
     let found = match try language_of(sources) {
         Ok(found) => found
         Err(message) =>
             return Ok(Err(ProjectFailure(code: "invalid-language", message, path: None)))
+    }
+    let refused =
+        fn(error: manifest.LoadError) {
+            ProjectFailure(
+                code: error.code,
+                message: error.message,
+                path: Some(error.path),
+            )
+        }
+    let folder = match fs.read_only(caps, wanted.root) {
+        Ok(folder) => folder
+        Err(fs.Error.NotFound(_)) =>
+            return Ok(Err(refused(loader.no_sources(wanted.root))))
+        Err(error) => return Err(error)
     }
     let root = loader.reach(
         folder,
@@ -153,14 +166,7 @@ pub fn read_project(
     )
     let loaded = match loader.load_project(root, sources, wanted.toolchain, found.names) {
         Ok(loaded) => loaded
-        Err(loader.Unloaded.Refused(error)) => {
-            let failure = ProjectFailure(
-                code: error.code,
-                message: error.message,
-                path: Some(error.path),
-            )
-            return Ok(Err(failure))
-        }
+        Err(loader.Unloaded.Refused(error)) => return Ok(Err(refused(error)))
         Err(loader.Unloaded.NotYet(what)) => {
             return Ok(
                 Err(
