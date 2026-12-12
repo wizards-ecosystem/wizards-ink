@@ -1569,31 +1569,69 @@ fn expect(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId, what: S
 /// `type-mismatch` over `node`: what it has and, unless that holds a failed part, what is required.
 fn mismatch(c: inout Checker, node: NodeId, found: TypeId, wanted: TypeId, what: String) {
     let names = types.Names(..c.world.labels, params: c.generics)
-    let has = types.display(
-        c.world.types,
-        names,
-        infer.resolved(c.infer, &c.world.types, found),
-    )
-    let required = types.display(
-        c.world.types,
-        names,
-        infer.resolved(c.infer, &c.world.types, wanted),
-    )
-    let message = if required.contains("{{error}}") {
-        "{what} has type {has}"
+    let found = infer.resolved(c.infer, &c.world.types, found)
+    let wanted = infer.resolved(c.infer, &c.world.types, wanted)
+    let has = types.display(c.world.types, names, found)
+    let required = types.display(c.world.types, names, wanted)
+    let (message, help) = if required.contains("{{error}}") {
+        ("{what} has type {has}", None)
     } else {
-        "{what} has type {has}, but {required} is required here"
+        (
+            "{what} has type {has}, but {required} is required here",
+            mismatch_help(&c, found, wanted, required),
+        )
     }
+    let diagnostic = report.error(
+        "type-mismatch",
+        view.start(c.s, node),
+        view.end(c.s, node),
+        message,
+    )
     c
         .diagnostics
         .push(
-            report.error(
-                "type-mismatch",
-                view.start(c.s, node),
-                view.end(c.s, node),
-                message,
-            ),
+            match help {
+                Some(help) => report.with_fix(diagnostic, report.suggest(help, []))
+                None => diagnostic
+            },
         )
+}
+
+/// The one local fix for a mismatch a learner meets often, where there is one.
+fn mismatch_help(
+    c: inout Checker,
+    found: TypeId,
+    wanted: TypeId,
+    required: String,
+) -> String? {
+    if option_inner(&c, wanted) == Some(found) {
+        return Some("a value is never an Option by itself: write `Some(...)`")
+    }
+    if option_inner(&c, found) == Some(wanted) {
+        return Some(
+            "the value may be `None`: give a default with `?? value`, or match on it",
+        )
+    }
+    if let Nominal(def, parts) = c.world.types.kind(found) {
+        if def == c.owned.result && c.world.types.parts[parts.start] == wanted {
+            return Some(
+                "this may be an `Err`: propagate it with `try` from a function that returns a `Result`, or match on it",
+            )
+        }
+    }
+    if is_number(c.world.types.kind(found)) && is_number(c.world.types.kind(wanted)) {
+        Some("numbers never convert by themselves: write `{required}(...)`")
+    } else {
+        None
+    }
+}
+
+fn is_number(ty: Type) -> Bool {
+    match ty {
+        Scalar(name) =>
+            is_integer(name) || name == "Float" || name == "Float32" || name == "Float64"
+        _ => false
+    }
 }
 
 fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
