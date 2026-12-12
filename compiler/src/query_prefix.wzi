@@ -139,7 +139,7 @@ fn decide(
         Err(_) => return Err("cursor splits a UTF-8 character")
     }
     try query_accounting.admit(&request, "<source>", prefix)
-    let lexed = lexer.lex(prefix)
+    let lexed = lexer.lex_at(prefix, snapshot.modules[cursor.index].outlined.syntax.level)
     if let Some(argument) = lexical_argument(lexed) {
         return Ok(Decision.Impossible(argument))
     }

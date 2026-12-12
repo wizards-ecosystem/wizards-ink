@@ -20,6 +20,7 @@ import tree.NodeKind
 /// A source as it lexes and parses, with what the check compares, taken once.
 pub struct Reading {
     bytes: Bytes
+    level: String?
     lexed: Lexed
     parsed: Parsed
     shape: List<Entry>
@@ -27,7 +28,11 @@ pub struct Reading {
 }
 
 pub fn read(text: String) -> Reading {
-    let lexed = lexer.lex(text)
+    read_at(text, None)
+}
+
+pub fn read_at(text: String, level: String?) -> Reading {
+    let lexed = lexer.lex_at(text, level)
     let bytes = text.encode_utf8()
     let parsed = parser.parse(bytes, lexed.tokens)
     // A formatter over the reading, for the questions the formatter already answers about a tree.
@@ -40,7 +45,7 @@ pub fn read(text: String) -> Reading {
         emitted_any: false,
         in_hole: false,
     )
-    Reading(bytes, lexed, parsed, shape: shape(f), comments: comments(f))
+    Reading(bytes, level, lexed, parsed, shape: shape(f), comments: comments(f))
 }
 
 pub fn same_program(input: Reading, output: Reading) -> Bool {

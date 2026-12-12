@@ -153,6 +153,7 @@ fn exported(
                                 item.module,
                                 name,
                                 "let default = {text}\n",
+                                source.syntax.level,
                             )
                             defaults.push(Some(formatted))
                         } else {

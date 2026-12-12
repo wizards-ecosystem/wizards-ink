@@ -76,11 +76,6 @@ pub fn lex(text: String) -> Lexed {
 
 /// Lexes source at the level its verified package manifest names.
 pub fn lex_at(text: String, level: String?) -> Lexed {
-    var keywords = token.keywords()
-    if level == Some("rehearsal") {
-        keywords["cell".encode_utf8()] = Var
-        keywords["var".encode_utf8()] = Reserved
-    }
     var lx = Lexer(
         bytes: text.encode_utf8(),
         at: 0,
@@ -93,7 +88,7 @@ pub fn lex_at(text: String, level: String?) -> Lexed {
         hole: None,
         line_starts: [],
         labels: Set<Bytes>(),
-        keywords,
+        keywords: token.keywords_at(level),
         level,
     )
     if utf8.code_at(lx.bytes, 0) == 0xfeff {

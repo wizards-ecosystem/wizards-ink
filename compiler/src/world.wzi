@@ -48,6 +48,8 @@ pub struct Def {
     /// moved though it is no resource.
     outside: Int
     affine: Bool
+    /// A generated foreign type whose contract keeps it on its creating task.
+    task_bound: Bool
     generics: Generics
     fields: List<Field>
     variants: List<Variant>
@@ -57,6 +59,15 @@ pub struct Def {
     end: Int
     /// A resource's `close`, once its module's declarations are checked.
     close: Closer?
+}
+
+pub let task_bound_reason = "a component's instance or resource stays on the task that created it"
+
+pub fn stays_on_task(found: World, ty: TypeId) -> Bool {
+    match found.types.kind(ty) {
+        types.Type.Nominal(def, _) => found.defs[def].task_bound
+        _ => false
+    }
 }
 
 /// What closes a resource: a function of its module, or a host built-in.

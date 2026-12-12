@@ -25,6 +25,9 @@ pub struct Syntax {
 
 pub enum Reference {
     OwnType
+    OwnFunction
+    ImportedModule
+    PreludeVariant(String)
     StandardJson
     BoundaryPrimitive
 }

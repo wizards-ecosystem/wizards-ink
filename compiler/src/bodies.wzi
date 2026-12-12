@@ -628,13 +628,19 @@ fn check_transfers(c: inout Checker, memo: inout Map<Int, TypeId>) {
         }
         let shown = c.world.display(c.generics, ty)
         let detail = if needed.written {
-            "it does not"
+            if world.stays_on_task(c.world, ty) {
+                "it does not: {world.task_bound_reason}"
+            } else {
+                "it does not"
+            }
         } else {
             let culprit = traits.blame(&c.world, table, ty, c.bounds)
             let blamed = c.world.display(c.generics, culprit)
             match c.world.types.kind(culprit) {
                 Generic(_) => "`{blamed}` is a type parameter without a `Transfer` bound"
                 Callable(_, _, _) => "`{blamed}` is a function"
+                Nominal(def, _) if c.world.defs[def].task_bound =>
+                    "`{blamed}` is a component's instance or resource, which stays on the task that created it"
                 _ => "`{blamed}` does not"
             }
         }
@@ -1154,6 +1160,9 @@ fn require_call_traits(
                     Scalar("Float") if wanted == world.Trait.Hash =>
                         "`Float` is deliberately not hashable"
                     Callable(_, _, _) => "`{blamed}` is a function"
+                    Nominal(def, _) if wanted == world.Trait.Transfer
+                        && c.world.defs[def].task_bound =>
+                        "`{blamed}` is a component's instance or resource, which stays on the task that created it"
                     _ => "`{blamed}` does not"
                 }
                 error_at(
@@ -2652,6 +2661,11 @@ fn leave(locals: inout Locals, depth: Int) {
 /// payload-free variant, a prelude built-in or function, or a struct's constructor.
 fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let word = view.words(c.s, node).get(0) ?? return c.world.types.failed()
+    if let Some(PreludeVariant(owner)) = c.s.protected[node] {
+        let (def, variant) = protected_variant(c, owner, word.text) ?? return c.world.types.failed()
+        c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
+        return variant_value(&c, def, variant)
+    }
     if let Some(held) = local_held(c, word.text) {
         resolve_local(&c, node, held)
         return held.ty
@@ -2978,6 +2992,13 @@ fn bare_variant(c: Checker, written: String) -> (Int, Int)? {
     if known.len() == 1 { known.get(0) } else { None }
 }
 
+fn protected_variant(c: Checker, owner: String, written: String) -> (Int, Int)? {
+    let def = world.owned_type(c.world, owner) ?? return None
+    let cases = c.world.defs[def].variants
+    let variant = cases.map(fn(item) { item.name }).index_of(written) ?? return None
+    Some((def, variant))
+}
+
 fn variant_value(c: inout Checker, def: Int, variant: Int) -> TypeId {
     let args = fresh_args(&c, c.world.defs[def].generics.names.len())
     let ty = c.world.types.nominal(def, args)
@@ -3203,7 +3224,11 @@ fn qualifier(c: inout Checker, base: NodeId) -> Qualifier {
             let def = c.world.modules[c.module].types[word.text] ?? return NoQualifier
             return EnumNamed(def)
         }
-        Some(BoundaryPrimitive) | None => {}
+        Some(ImportedModule) => {
+            let module = c.world.modules[c.module].imports[word.text] ?? return NoQualifier
+            return ModuleNamed(module)
+        }
+        Some(BoundaryPrimitive) | Some(OwnFunction) | Some(PreludeVariant(_)) | None => {}
     }
     if local(c, word.text).is_some()
         || c.catalog.consts.contains_key((c.module, word.text)) {
@@ -3693,6 +3718,18 @@ fn call_at(
                     c.world.modules[c.module].types[word.text]
                         ?? return c.world.types.failed()
                 return finish_call(&c, Construct(def), args, None, expected)
+            }
+            if c.s.protected[callee] == Some(OwnFunction) {
+                let candidates = c.catalog.fns[(c.module, word.text)] ?? []
+                if candidates.len() == 0 {
+                    ignored(&c, args)
+                    return unknown_name(&c, word)
+                }
+                return choose(&c, node, word.text, false, [candidates.map(Declared)], args, expected)
+            }
+            if let Some(PreludeVariant(owner)) = c.s.protected[callee] {
+                let (def, variant) = protected_variant(c, owner, word.text) ?? return c.world.types.failed()
+                return finish_call(&c, Variant(def, variant), args, None, expected)
             }
             if local(c, word.text).is_some()
                 || c.catalog.consts.contains_key((c.module, word.text)) {

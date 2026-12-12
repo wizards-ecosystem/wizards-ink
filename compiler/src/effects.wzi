@@ -1023,7 +1023,7 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
         generated.Wrapper.ComponentClose(item, kind, _) => (item, kind - 1, 0)
         generated.Wrapper.ComponentFunction(item, member, method, _, _) =>
             (item, member, method)
-        generated.Wrapper.NativeFunction(item, member, _) |
+        generated.Wrapper.NativeFunction(item, member, _, _) |
             generated.Wrapper.NativeClose(item, member, _) => (item, member, 0)
     }
     let node = unit.outline.items.nodes[item]
@@ -1040,20 +1040,7 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
         var effects = List<Int>()
         for entry in def.members {
             if entry.kind == token.TokenKind.Import {
-                if let Some(clause) = entry.effects {
-                    for path in view.children_of(unit.syntax, clause, EffectPath) {
-                        let segments = view
-                            .words(unit.syntax, path)
-                            .map(fn(word) { word.text })
-                        if let Some(id) = declare.resolve_effect(
-                            p.found,
-                            declared.module,
-                            segments,
-                        ) {
-                            effects.push(id)
-                        }
-                    }
-                }
+                effects.extend(foreign_row(p.found, unit.syntax, declared.module, entry.effects))
             }
         }
         (
@@ -1068,18 +1055,30 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
         } else {
             3
         }
-        let via = if let generated.Wrapper.NativeClose(_, _, owned_type) = wrapper {
-            "{owned_type}.close"
+        let (via, effects) = if let generated.Wrapper.NativeClose(_, _, owned_type) = wrapper {
+            ("{owned_type}.close", [])
         } else {
             let entry = def.members.get(member) ?? return nothing()
-            entry.name.text
+            (entry.name.text, foreign_row(p.found, unit.syntax, declared.module, entry.effects))
         }
-        (class, "binding {def.name.text}.{via}", declared.signature.effects, member)
+        (class, "binding {def.name.text}.{via}", effects, member)
     }
     Summary(
         ..with_origins(effects, "supplied"),
         evidence: [(class, declared.module, item, (slot, method), via)],
     )
+}
+
+fn foreign_row(found: World, s: Syntax, module: Int, written: NodeId?) -> List<Int> {
+    let clause = written ?? return []
+    var effects = List<Int>()
+    for path in view.children_of(s, clause, EffectPath) {
+        let segments = view.words(s, path).map(fn(word) { word.text })
+        if let Some(id) = declare.resolve_effect(found, module, segments) {
+            effects.push(id)
+        }
+    }
+    effects
 }
 
 fn summarize_test(p: Program, summaries: List<Summary>, index: Int) -> Summary {
@@ -1674,7 +1673,8 @@ fn stored_values(
                 }
             }
         }
-        if flows.len() == 0 {
+        let callbacks = foreign_callbacks(p, body)
+        if flows.len() == 0 && callbacks.len() == 0 {
             continue
         }
         let forwarded = match body.owner {
@@ -1684,6 +1684,7 @@ fn stored_values(
         let site = site_of(p, index, body.root, forwarded)
         let reading = Reading(p, site, summaries: analysis.functions)
         let found = walk(reading)
+        dirty_callbacks(reading, found, callbacks, &diagnostics)
         var reported = Set<Int>()
         for (source, ceiling) in flows {
             for value in value_branches(site.s, NodeId(index: source)) {
@@ -1693,6 +1694,80 @@ fn stored_values(
                 let issue = beyond_row(reading, found, value, ceiling) ?? continue
                 emit(&diagnostics, p.found, body.module, issue)
                 reported.add(value.index)
+            }
+        }
+    }
+}
+
+fn foreign_callbacks(p: Program, body: Body) -> List<(Int, Int)> {
+    var callbacks = List<(Int, Int)>()
+    for row in 0..body.calls.len() {
+        let call = body.calls[row] ?? continue
+        if let CallsFunction(id) = call.callee {
+            let callee = p.found.fns[id]
+            if callee.module < p.found.hosts {
+                continue
+            }
+            let unit = p.units[callee.module - p.found.hosts]
+            let built = outline.generated_at(unit.outline, callee.item) ?? continue
+            if built.wrapper.is_some() {
+                callbacks.push((row, id))
+            }
+        }
+    }
+    callbacks
+}
+
+fn dirty_callbacks(
+    r: Reading,
+    w: Walk,
+    callbacks: List<(Int, Int)>,
+    diagnostics: inout List<List<Diagnostic>>,
+) {
+    let body = r.site.body
+    let s = r.site.s
+    var reported = Set<Int>()
+    for (row, id) in callbacks {
+        let call = body.calls[row] ?? continue
+        let callee = r.p.found.fns[id]
+        let args = arguments(s, NodeId(index: body.first + row))
+        for param in 0..call.sources.len() {
+            let passed = match call.sources[param] {
+                Given(index) => args.get(index)
+                _ => None
+            }
+            let (source, _) = passed ?? continue
+            if let Callable(_, _, _) = r.p.found.types.kind(callee.signature.params[param].ty) {
+                for node in value_branches(s, source) {
+                    let value = valued(r, w, Some(node)) ?? continue
+                    if value.behavior & effect_rows.suspends == 0
+                        || reported.contains(node.index) {
+                        continue
+                    }
+                    let at = node.index - body.first
+                    if let Some(place) = place_of(r.site, r.site.frames[at], body.names[at]) {
+                        if !w.slots.contains_key(place) {
+                            continue
+                        }
+                    }
+                    let what = match view.kind(s, node) {
+                        NameExpr => "`{view.text(s, node)}`"
+                        ClosureExpr => "this closure"
+                        _ => "this callable"
+                    }
+                    emit(
+                        &diagnostics,
+                        r.p.found,
+                        body.module,
+                        report.error(
+                            "callback-suspends",
+                            view.start(s, node),
+                            view.end(s, node),
+                            "{what} may suspend, and a foreign call enters Wizzy without a scheduler turn: a callback never parks",
+                        ),
+                    )
+                    reported.add(node.index)
+                }
             }
         }
     }

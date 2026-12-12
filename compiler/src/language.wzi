@@ -407,6 +407,7 @@ fn shell(entries: List<Entry>, found: inout World) -> Result<(Int, Syntax), Stri
             sealed,
             outside,
             affine,
+            task_bound: false,
             generics: Generics(
                 names: generics,
                 bounds: generics.map(fn(_) { 0 }),

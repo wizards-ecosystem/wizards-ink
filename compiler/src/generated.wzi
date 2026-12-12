@@ -47,7 +47,7 @@ pub enum Wrapper {
     Instantiate(Int, String, List<(String, String)>)
     ComponentFunction(Int, Int, Int, List<List<String>?>, ComponentResult)
     ComponentClose(Int, Int, String)
-    NativeFunction(Int, Int, Bool)
+    NativeFunction(Int, Int, List<NativeArgument>, NativeResult)
     NativeClose(Int, Int, String)
 }
 
@@ -55,6 +55,20 @@ pub enum ComponentResult {
     Canonical
     Unit
     Handle(List<String>)
+}
+
+pub enum NativeArgument {
+    PlainArgument
+    BorrowedHandle
+    CallbackHolder(String)
+}
+
+pub enum NativeResult {
+    RawValue(List<String>?)
+    Status(List<String>)
+    SizeOrError(List<String>)
+    OwnedHandle(List<String>)
+    NullableHandle(List<String>)
 }
 
 /// One generated item, at the span of the word that caused it.
@@ -66,6 +80,7 @@ pub struct Item {
     end: Int
     form: Form
     wrapper: Wrapper?
+    transfer: Bool?
 }
 
 pub struct Generated {
@@ -81,6 +96,7 @@ pub struct Generated {
 pub fn build(
     s: Syntax,
     items: Items,
+    imports: List<outline.Import>,
     json: Bool,
     wrappable: Set<NodeId>,
     types: BuiltinTypes,
@@ -107,7 +123,7 @@ pub fn build(
     for def in declarations {
         if !def.isolated && wrappable.contains(def.node)
             && readable_binding(s, def, types) {
-            binding_wrappers(&out, s, def, items.nodes.index_of(def.node) ?? -1, types)
+            binding_wrappers(&out, s, def, items.nodes.index_of(def.node) ?? -1, imports)
         }
     }
     if json {
@@ -154,7 +170,7 @@ fn add(out: inout Generated, name: String, def: Foreign, at: (Int, Int), form: F
             }
     out
         .items
-        .push(Item(name, public: def.public, hidden, start, end, form, wrapper: None))
+        .push(Item(name, public: def.public, hidden, start, end, form, wrapper: None, transfer: None))
 }
 
 fn structure(
@@ -547,19 +563,28 @@ fn binding_wrappers(
     s: Syntax,
     def: Foreign,
     item: Int,
-    types: BuiltinTypes,
+    imports: List<outline.Import>,
 ) {
     let at = named(def.name)
     let kind = foreign.camel(def.name.text)
     structure(&out, kind, def, at, ("tag", Named("Int")), false)
     add(&out, def.name.text, def, at, Value(Named(kind)))
     let resources = resource_clauses(def)
+    let owned = resources.map(fn(word) { word.text })
+    let failure = from_code(def, imports)
+    let no_twin = foreign.header_word(def, "twin") == Some("none")
     for index in 0..resources.len() {
         let word = resources[index]
         let place = (word.start, word.end)
         structure(&out, word.text, def, place, ("handle", Named("Int")), true)
+        let transfer = def.clauses.any(fn(clause) {
+            clause.key.text == "resource" && clause.words.len() == 5
+                && clause.words[0].text == word.text
+                && clause.words[3].text == "transfer" && clause.words[4].text == "yes"
+        })
+        out.items[out.items.len() - 1].transfer = Some(transfer)
         close(&out, def, place, "owner", word.text)
-        if foreign.header_word(def, "twin") == Some("none") {
+        if no_twin {
             out.items[out.items.len() - 1].wrapper = Some(
                 NativeClose(item, def.members.len() + index, word.text),
             )
@@ -568,29 +593,57 @@ fn binding_wrappers(
     for index in 0..def.members.len() {
         let member = def.members[index]
         native(&out, s, def, member, kind)
-        let params = foreign.params(s, member.node)
-        let result = foreign.result_type(s, member.node)
-        if foreign.header_word(def, "twin") == Some("none")
-            && first_word(member, "returns") == Some("value")
-            && params.all(
-                fn(param) {
-                    let ty = foreign.param_type(s, param)
-                    !foreign.is_inout(s, param)
-                        && (
-                            scalar(s, ty, types)
-                                || view.reads(s, param)
-                                    && ["Bytes", "String"].contains(
-                                        bare_name(s, ty) ?? "",
-                                    )
-                        )
-                },
-            )
-            && (result.is_none() || scalar(s, result, types)) {
+        if no_twin {
+            let returned = native_result(s, member, failure, owned) ?? continue
+            var arguments = List<NativeArgument>()
+            for param in foreign.params(s, member.node) {
+                let ty = foreign.param_type(s, param)
+                let argument = if ty.map(fn(node) { view.kind(s, node) == FnType }) ?? false {
+                    CallbackHolder("{kind}{foreign.camel(member.name.text)}Callback")
+                } else if resource_path(s, ty, owned).is_some() {
+                    BorrowedHandle
+                } else {
+                    PlainArgument
+                }
+                arguments.push(argument)
+            }
             out.items[out.items.len() - 1].wrapper = Some(
-                NativeFunction(item, index, result.is_none()),
+                NativeFunction(item, index, arguments, returned),
             )
         }
     }
+}
+
+fn native_result(
+    s: Syntax,
+    member: Member,
+    failure: List<String>,
+    resources: List<String>,
+) -> NativeResult? {
+    let written = foreign.result_type(s, member.node)
+    match first_word(member, "returns") {
+        Some("value") => Some(RawValue(written.map(fn(ty) { foreign.words_of(s, ty) })))
+        Some("status") => Some(Status(failure))
+        Some("size-or-error") => Some(SizeOrError(failure))
+        Some("handle") => resource_path(s, written, resources).map(fn(path) { OwnedHandle(path) })
+        Some("nullable-handle") => {
+            let outer = written ?? return None
+            let inner = foreign.first_type(s, outer)
+            resource_path(s, inner, resources).map(fn(path) { NullableHandle(path) })
+        }
+        _ => None
+    }
+}
+
+fn from_code(def: Foreign, imports: List<outline.Import>) -> List<String> {
+    let error = foreign.header_word(def, "error")
+    for entry in imports {
+        let bound = entry.binding ?? (entry.path.last() ?? continue)
+        if Some(bound.text) == error && entry.path.len() > 1 {
+            return [entry.path[entry.path.len() - 2].text, "from_code"]
+        }
+    }
+    ["from_code"]
 }
 
 /// One binding function: the binding read first, then each parameter as written, with the row of

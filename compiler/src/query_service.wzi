@@ -213,8 +213,12 @@ pub fn call(
         Question.Format => {
             let file = tool_json.text(params, "file") ?? return Err("missing query file")
             let (snapshot, at) = try file_of(service, file)
-            let text = snapshot.modules[at].outlined.text
-            match driver.canonical(text, format_check.read(text)) {
+            let module = snapshot.modules[at].outlined
+            let text = module.text
+            match driver.canonical(
+                text,
+                format_check.read_at(text, module.syntax.level),
+            ) {
                 Ok((text, _)) =>
                     Ok(
                         tool_json.object(

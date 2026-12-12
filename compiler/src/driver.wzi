@@ -38,7 +38,7 @@ pub fn canonical(
         return Err(found)
     }
     let output = format.format(input.bytes, input.lexed.tokens, input.parsed.tree)
-    let reread = format_check.read(output)
+    let reread = format_check.read_at(output, input.level)
     if format_check.same_program(input, reread) {
         return Ok((output, reread))
     }

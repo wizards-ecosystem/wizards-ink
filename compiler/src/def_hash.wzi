@@ -66,6 +66,7 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
                     name,
                     written,
                     syntax.source[items.starts[row]..items.ends[row]],
+                    syntax.level,
                 )
                 answer.push(
                     DefinitionHash(
@@ -100,7 +101,7 @@ pub fn collect(snapshot: Snapshot) -> Result<List<DefinitionHash>, String> {
             }
             let label = "{target_name} to {qualified}"
             let (start, end) = conformance_span(items, declaration.start, declaration.end)
-            let sha256 = try digest(name, label, syntax.source[start..end])
+            let sha256 = try digest(name, label, syntax.source[start..end], syntax.level)
             answer.push(
                 DefinitionHash(
                     module: name,
@@ -166,13 +167,18 @@ fn qualified_type(found: World, names: List<String>, ty: TypeId) -> String {
     types.display(found.types, types.Names(..labels, params: names), ty)
 }
 
-fn digest(module: String, name: String, bytes: Bytes) -> Result<String, String> {
+fn digest(
+    module: String,
+    name: String,
+    bytes: Bytes,
+    level: String?,
+) -> Result<String, String> {
     let text = match bytes.decode_utf8() {
         Ok(text) => text
         Err(_) =>
             return Err("the declaration `{module}.{name}` has an invalid source span")
     }
-    let formatted = try canonical(module, name, text)
+    let formatted = try canonical(module, name, text, level)
     let hash = crypto.sha256(formatted.encode_utf8())
     var digits = List<String>()
     for byte in hash {
@@ -181,8 +187,13 @@ fn digest(module: String, name: String, bytes: Bytes) -> Result<String, String> 
     Ok(digits.join(""))
 }
 
-pub fn canonical(module: String, name: String, text: String) -> Result<String, String> {
-    match driver.canonical(text, format_check.read(text)) {
+pub fn canonical(
+    module: String,
+    name: String,
+    text: String,
+    level: String?,
+) -> Result<String, String> {
+    match driver.canonical(text, format_check.read_at(text, level)) {
         Ok((formatted, _)) => Ok(formatted)
         Err(_) => Err("`{module}.{name}` has no canonical formatted form")
     }

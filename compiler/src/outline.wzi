@@ -116,6 +116,7 @@ pub fn outline(s: Syntax, names: world.Names) -> Outline {
     let made = generated.build(
         o.s,
         o.items,
+        o.imports,
         imports_json(o.imports),
         o.wrappable,
         o.names.built_in_types,

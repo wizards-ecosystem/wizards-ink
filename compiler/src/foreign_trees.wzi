@@ -1,5 +1,7 @@
 import generated.ComponentResult
 import generated.Item
+import generated.NativeArgument
+import generated.NativeResult
 import generated.Param
 import generated.Wrapper
 import synthetic.Builder
@@ -51,7 +53,8 @@ pub fn function(
             close(&b, site, kind, ty, "instance", "id", false)
         ComponentClose(site, kind, ty) =>
             close(&b, site, kind, ty, "owner", "handle", false)
-        NativeFunction(site, member, unit) => native_call(&b, site, member, params, unit)
+        NativeFunction(site, member, arguments, returned) =>
+            native_call(&b, (site, member), params, arguments, returned)
         NativeClose(site, member, owned) =>
             close(&b, site, member, owned, "owner", "handle", true)
     }
@@ -213,23 +216,185 @@ fn component_call(
 
 fn native_call(
     b: inout Builder,
-    site: Int,
-    member: Int,
+    slot: (Int, Int),
     params: List<Param>,
-    unit: Bool,
+    arguments: List<NativeArgument>,
+    returned: NativeResult,
 ) {
+    let (site, member) = slot
     var operands = [Integer(site), Integer(member)]
-    for index in 1..params.len() {
-        operands.push(Local(params[index].label))
+    let simulated = b.bind("simulated")
+    let raw = b.bind("raw")
+    var regions = List<(String, String)>()
+    for index in 0..arguments.len() {
+        let param = params[index + 1]
+        operands.push(match arguments[index] {
+            PlainArgument => Local(param.label)
+            BorrowedHandle => Field(param.label, "handle")
+            CallbackHolder(holder) => ImportHolder(holder, param.label)
+        })
+        if param.passing == Passing.Inout {
+            regions.push((param.label, b.bind("region")))
+        }
     }
-    let simulated = b.mark()
+    let twin = b.mark()
     b.token(Let, "let")
-    let name = b.bind("simulated")
-    b.pattern(name)
+    b.pattern(simulated)
+    b.token(Colon, ":")
+    b.type_path(["Bool"])
     b.token(Eq, "=")
     primitive(&b, "native_twin", operands)
-    let _ = b.node(simulated, LetStmt)
-    result(&b, "native_call", operands, unit)
+    let _ = b.node(twin, LetStmt)
+    native_raw(&b, raw, returned, regions, operands)
+    let tail = b.mark()
+    native_result(&b, raw, returned)
+    b.statement(tail)
+}
+
+fn native_raw(
+    b: inout Builder,
+    raw: String,
+    returned: NativeResult,
+    regions: List<(String, String)>,
+    operands: List<Operand>,
+) {
+    let binding = b.mark()
+    b.token(Let, "let")
+    if regions.len() == 0 {
+        b.pattern(raw)
+        b.token(Colon, ":")
+        raw_type(&b, returned)
+    } else {
+        let pat = b.mark()
+        b.token(Lparen, "(")
+        b.pattern(raw)
+        for (_, region) in regions {
+            b.token(Comma, ",")
+            b.pattern(region)
+        }
+        b.token(Rparen, ")")
+        let _ = b.node(pat, TuplePat)
+        b.token(Colon, ":")
+        let shape = b.mark()
+        b.token(Lparen, "(")
+        raw_type(&b, returned)
+        for _ in regions {
+            b.token(Comma, ",")
+            b.type_path(["Bytes"])
+        }
+        b.token(Rparen, ")")
+        let _ = b.node(shape, TupleType)
+    }
+    b.token(Eq, "=")
+    primitive(&b, "native_call", operands)
+    let _ = b.node(binding, LetStmt)
+    for (parameter, region) in regions {
+        let assigned = b.mark()
+        b.name(parameter, None)
+        b.token(Eq, "=")
+        b.name(region, None)
+        let _ = b.node(assigned, AssignStmt)
+    }
+}
+
+fn raw_type(b: inout Builder, returned: NativeResult) {
+    match returned {
+        RawValue(Some(path)) => b.type_path(path)
+        RawValue(None) => {
+            let ty = b.mark()
+            b.token(Lparen, "(")
+            b.token(Rparen, ")")
+            let _ = b.node(ty, TupleType)
+        }
+        _ => b.type_path(["Int"])
+    }
+}
+
+fn native_result(b: inout Builder, raw: String, returned: NativeResult) {
+    let select = b.mark()
+    match returned {
+        RawValue(_) => return b.name(raw, None)
+        OwnedHandle(path) => return handle(&b, path, raw)
+        _ => {}
+    }
+    b.token(If, "if")
+    let condition = b.mark()
+    b.name(raw, None)
+    if let SizeOrError(_) = returned { b.token(Lt, "<") } else { b.token(EqEq, "==") }
+    b.literal(IntLiteral, "0")
+    let _ = b.node(condition, BinaryExpr)
+    let yes = b.block()
+    let tail = b.mark()
+    match returned {
+        Status(_) => accepted(&b, None)
+        SizeOrError(path) => rejected(&b, path, raw)
+        NullableHandle(_) => b.name("None", Some(PreludeVariant("Option")))
+        _ => {}
+    }
+    b.statement(tail)
+    b.end_block(yes)
+    b.token(Else, "else")
+    let no = b.block()
+    let other = b.mark()
+    match returned {
+        Status(path) => rejected(&b, path, raw)
+        SizeOrError(_) => accepted(&b, Some(raw))
+        NullableHandle(path) => {
+            let some = variant_argument(&b, "Option", "Some")
+            handle(&b, path, raw)
+            finish_constructor(&b, some)
+        }
+        _ => {}
+    }
+    b.statement(other)
+    b.end_block(no)
+    let _ = b.node(select, IfExpr)
+}
+
+fn handle(b: inout Builder, path: List<String>, raw: String) {
+    let marks = constructor(&b, path, "handle")
+    b.name(raw, None)
+    finish_constructor(&b, marks)
+}
+
+fn variant_argument(b: inout Builder, owner: String, name: String) -> (Mark, Mark, Mark) {
+    let call = b.mark()
+    b.name(name, Some(PreludeVariant(owner)))
+    let args = b.mark()
+    b.token(Lparen, "(")
+    (call, args, b.mark())
+}
+
+fn accepted(b: inout Builder, raw: String?) {
+    let marks = variant_argument(&b, "Result", "Ok")
+    match raw {
+        Some(value) => b.name(value, None)
+        None => {
+            let unit = b.mark()
+            b.token(Lparen, "(")
+            b.token(Rparen, ")")
+            let _ = b.node(unit, TupleExpr)
+        }
+    }
+    finish_constructor(&b, marks)
+}
+
+fn rejected(b: inout Builder, path: List<String>, raw: String) {
+    let err = variant_argument(&b, "Result", "Err")
+    let call = b.mark()
+    if path.len() == 1 {
+        b.name(path[0], Some(OwnFunction))
+    } else {
+        let from = b.mark()
+        b.name(path[0], Some(ImportedModule))
+        b.member(from, path[1])
+    }
+    let args = b.mark()
+    b.token(Lparen, "(")
+    let arg = b.mark()
+    b.name(raw, None)
+    finish_constructor(&b, (call, args, arg))
+    finish_constructor(&b, err)
 }
 
 fn result(b: inout Builder, name: String, operands: List<Operand>, unit: Bool) {

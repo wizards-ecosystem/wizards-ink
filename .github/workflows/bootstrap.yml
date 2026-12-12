@@ -121,6 +121,8 @@ jobs:
       - name: Rehearse rollback, preview and migration on the compiler package
         run: |
           cargo build --locked --release -p wzi --features rehearsal-level
+          cargo test --locked --release -p wizc --features rehearsal-level --test corpus -- \
+            --exact frontend::project_checks_use_the_declared_language_level
           python3 scripts/rehearse_migration.py --wzi target/release/wzi \
             --resolutions scripts/byte-count.patch --out "$RUNNER_TEMP/migration"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

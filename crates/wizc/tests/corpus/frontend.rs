@@ -554,7 +554,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
 
 #[test]
 fn project_checks_use_the_declared_language_level() {
-    let main = "fn main() { let _ = \"é\".byte_count() }\n";
+    let main = "fn main() {\n    let _ = \"é\".byte_count()\n    let _ = byte_count\n}\n";
     let helper = "pub fn count() -> Int {\n    var total = 1\n    total += 2\n    total\n}\n";
     let main_path = "project/src/main.wzi";
     let mut host = project_fixture();
@@ -599,11 +599,40 @@ fn project_checks_use_the_declared_language_level() {
     .unwrap();
     let checked = project::check_modules(&modules, 1).unwrap();
     let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
-    assert_eq!(expected.len(), 2);
+    assert_eq!(expected.len(), 3);
     assert_eq!(
         serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
         serde_json::to_value(expected).unwrap()
     );
+
+    let mut reserved = host.clone();
+    reserved.files.insert(
+        "/project/wzi.toml".into(),
+        b"[package]\nname = \"cell\"\nversion = \"0.1.0\"\nlevel = \"2026\"\n".to_vec(),
+    );
+    let mut driver = frontend_driver(&args, &reserved, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(driver.stdout.is_empty());
+    assert!(driver.stderr.contains("it is a Wizzy keyword"));
+
+    let written = "fn main() {\ncell count=1\ncount += 2\nlet _ = count\n}\n";
+    let file = format!("/{main_path}");
+    host.files.insert(file.clone(), written.as_bytes().to_vec());
+    let query = |name, options: &[&str]| {
+        let mut args = vec!["query", "--standard-sources", "/std", name, "--file", &file];
+        args.extend_from_slice(options);
+        let mut driver = frontend_driver(&args, &host, b"");
+        driver.env.insert("WZI_LEVELS".into(), levels.clone());
+        driver
+            .env
+            .insert("WZI_RELEASE".into(), env!("CARGO_PKG_VERSION").into());
+        let output = dump_output(driver).unwrap();
+        serde_json::from_slice::<Value>(&output).unwrap()
+    };
+    let formatted = wizc::fmt::format_at(written, level).unwrap();
+    assert_eq!(query("format", &[])["text"], formatted);
+    let answer = query("prefixTypability", &["--line", "3", "--column", "1"]);
+    assert_eq!(answer["verdict"], "possible", "{answer}");
 }
 
 #[test]
@@ -779,6 +808,109 @@ pub fn enumeration() -> Sealed { Sealed.With(1) }
             .all(|row| row.diagnostic.code == "sealed-representation"),
         "{expected:?}"
     );
+}
+
+#[test]
+fn a_foreign_callback_must_finish_without_parking() {
+    let source = r#"
+import std.time
+
+enum CbError {
+    Other(Int)
+}
+
+fn from_code(code: Int64) -> CbError {
+    Other(code)
+}
+
+binding cb from "cbx" {
+    abi c
+    trust trusted-native
+    affinity any
+    twin none
+    error CbError
+
+    fn each(n: Int, visit: fn(Int, Int) -> Int uses time) -> Result<Int, CbError>
+        symbol "cb_each"
+        returns size-or-error
+        callbacks visit via 2 abort 1
+        reentrancy none
+}
+
+component isolated from "isolated.wasm" {
+    world "wizzy:test/isolated"
+    import visit(line: Int) -> Int uses time
+}
+
+fn pause(value: Int) -> Int uses time {
+    time.sleep_ms(1)
+    value
+}
+
+fn main() uses time {
+    let parked = fn(index: Int, value: Int) -> Int {
+        time.sleep_ms(1)
+        index + value
+    }
+    let _ = cb.each(4, parked)
+    let _ = isolated.instantiate(visit: pause)
+}
+"#;
+    let diagnostics = qualified_project_diagnostics(source, "");
+    let codes: Vec<_> = diagnostics.iter().map(|row| row.diagnostic.code).collect();
+    assert_eq!(codes, ["callback-suspends", "callback-suspends"]);
+}
+
+#[test]
+fn generated_foreign_types_keep_their_task_transfer_contracts() {
+    let component = r#"
+component counter from "counter.wasm" {
+    world "wizzy:counts/counter"
+    resource Session {}
+    fn open() -> Session
+}
+"#;
+    let captures = r"
+fn on_a_task(instance: CounterInstance) {
+    scope {
+        let _ = spawn { let _ = instance }
+    }
+}
+fn main() {}
+";
+    let channel = r"
+fn channel_value(session: Session) {
+    let ch = channel(1)
+    ch.send(session)
+}
+fn main() {}
+";
+    for (body, code) in [(captures, "resource-captured"), (channel, "missing-bound")] {
+        let expected = qualified_project_diagnostics(&format!("{component}{body}"), "");
+        assert_eq!(expected.len(), 1, "{expected:?}");
+        assert_eq!(expected[0].diagnostic.code, code);
+    }
+
+    let fixture =
+        include_str!("../programs/laws/a_binding_handle_crosses_tasks_only_with_transfer_yes.wzi");
+    let (binding, _) = fixture.split_once("\nfn main()").unwrap();
+    let binding = binding.replace("binding cells", "pub binding cells");
+    let imported = r"
+import helper as cells
+
+fn transfers(moving: cells.Moving) {
+    let ch: Channel<cells.Moving> = channel(1)
+    scope { let _ = spawn { ch.send(moving) } }
+}
+
+fn stays(bound: cells.Bound) {
+    scope { let _ = spawn { let _ = bound } }
+}
+fn main() {}
+";
+    let expected = qualified_project_diagnostics(imported, &binding);
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    assert_eq!(expected[0].diagnostic.code, "resource-captured");
 }
 
 fn qualified_project_diagnostics(main: &str, helper: &str) -> Vec<wizc::api::FileDiagnostic> {

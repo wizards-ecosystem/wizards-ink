@@ -186,6 +186,9 @@ fn settle(found: World, table: inout Table, readers: List<List<Int>>, start: Lis
 fn definition(found: World, table: Table, index: Int) -> Formula {
     let def = found.defs[index]
     let wanted = table.wanted
+    if def.task_bound && wanted == Transfer {
+        return fails()
+    }
     if def.sealed && table.from != Some(def.module) {
         let id = Some(index)
         if id == found.lang.arena || id == found.lang.graph {

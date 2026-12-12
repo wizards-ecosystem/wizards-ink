@@ -220,7 +220,7 @@ pub fn read(
             ?? return Err(refusal("missing-package-field", path, Some(start), why))
     let (name, version, level, pinned) = try identity(path, package, toolchain)
     let dependencies = match tables["dependencies"] {
-        Some(section) => try read_dependencies(path, name, root, section)
+        Some(section) => try read_dependencies(path, name, root, section, toolchain.levels)
         None => []
     }
     if let Some(section) = tables["registries"] {
@@ -461,10 +461,14 @@ fn check_name(
     name: String,
     at: Pos,
     what: String,
+    levels: List<String>,
 ) -> Result<(), LoadError> {
+    let written = name.encode_utf8()
     let problem = if let Some(why) = identifier_problem(name) {
         Some(why)
-    } else if token.keywords().contains_key(name.encode_utf8()) {
+    } else if levels.any(
+        fn(level) { token.keywords_at(Some(level)).contains_key(written) },
+    ) {
         Some("it is a Wizzy keyword")
     } else if name == "std" {
         Some("`std` is reserved for the standard library")
@@ -496,7 +500,7 @@ fn identity(
         ["name", "version", "level", "toolchain"],
     )
     let (name, name_at) = try required(fields, "name")
-    try check_name(path, name, name_at, "package name")
+    try check_name(path, name, name_at, "package name", toolchain.levels)
     let (written, version_at) = try required(fields, "version")
     let why =
         "`{written}` is not a version: write `major.minor.patch`, with no prerelease"
@@ -547,6 +551,7 @@ fn read_dependencies(
     package: String,
     root: Bool,
     section: Section,
+    levels: List<String>,
 ) -> Result<List<Dependency>, LoadError> {
     if section.entries.len() > max_dependencies {
         let why = "a package names at most {max_dependencies} dependencies"
@@ -557,7 +562,7 @@ fn read_dependencies(
     var by_reading = Map<String, Int>()
     for entry in section.entries {
         let key = entry.key
-        try check_name(path, key, entry.at, "dependency name")
+        try check_name(path, key, entry.at, "dependency name", levels)
         let fields = match entry.value {
             Table(fields) => fields
             other => {

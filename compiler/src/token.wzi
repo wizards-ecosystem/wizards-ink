@@ -200,12 +200,20 @@ pub let reserved_words: Map<String, Held> =
 
 /// Every keyword by its bytes, as the lexer looks a word up.
 pub fn keywords() -> Map<Bytes, TokenKind> {
+    keywords_at(None)
+}
+
+pub fn keywords_at(level: String?) -> Map<Bytes, TokenKind> {
     var found = Map<Bytes, TokenKind>()
     for (kind, word) in spellings {
         found[word.encode_utf8()] = kind
     }
     for (word, _) in reserved_words {
         found[word.encode_utf8()] = Reserved
+    }
+    if level == Some("rehearsal") {
+        found["cell".encode_utf8()] = Var
+        found["var".encode_utf8()] = Reserved
     }
     found
 }
