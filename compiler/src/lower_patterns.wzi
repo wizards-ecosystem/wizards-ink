@@ -164,8 +164,7 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
             ?? return lower.not_yet(&l, "a `let` condition")
     let value = scrutinee(l, condition) ?? return lower.not_yet(&l, "a `let` condition")
     let ty = lower.type_of(l, value) ?? return lower.not_yet(&l, "an untyped scrutinee")
-    let class = lower.class(&l, ty)
-    if from.index < l.b.slots || class == Ownership.Plain || class == Ownership.Counted {
+    if from.index < l.b.slots || !lower_cleanup.needs_release(&l, ty) {
         let mark = tests(&l, pattern, from, fail)
         let _ = bind(&l, pattern, from)
         l.b.free_to(mark)
@@ -187,7 +186,7 @@ pub fn let_test(l: inout Lowering, condition: NodeId, from: Register, fail: Labe
     l.b.bind(passed)
 }
 
-/// Releases what a pattern's bindings left of the linear value of `value` a temporary `from`
+/// Releases what a pattern's bindings left of the value a temporary `from`
 /// holds; a binding's slot keeps its residue to its scope's end.
 fn abandon(l: inout Lowering, from: Register, value: NodeId) {
     if from.index < l.b.slots {
@@ -235,6 +234,17 @@ fn reopen(l: inout Lowering) -> Open {
     Open(dst, mark, end, from)
 }
 
+/// A named scrutinee stays with its binding. A temporary with observable cleanup belongs
+/// to the selected arm and must also unwind if a test or guard fails.
+fn match_owner(l: inout Lowering, node: NodeId, from: Register) -> TypeId? {
+    if from.index < l.b.slots {
+        return None
+    }
+    let scrutinee = lower.first_child(l, node) ?? return None
+    let ty = lower.type_of(l, scrutinee) ?? return None
+    if lower_cleanup.needs_release(&l, ty) { Some(ty) } else { None }
+}
+
 /// A `match`: the scrutinee once, then each arm in order: its pattern's tests, failing to the next
 /// arm; its guard, over bindings lent for the look; its bindings; its body into the match's
 /// destination; and a jump to the end. Phase 1 follows the scrutinee; an arm at node `n` resumes
@@ -254,7 +264,13 @@ fn match_expr(l: inout Lowering, step: Step) {
         return lower.schedule(&l, scrutinee, Anywhere)
     }
     if step.phase == 1 {
-        let from = lower.read(l, lower.value(&l))
+        let value = lower.value(&l)
+        var from = lower.read(l, value)
+        if let Some(ty) = match_owner(&l, step.node, from) {
+            if lower.class(&l, ty) == Ownership.Counted {
+                from = lower_cleanup.acquire_copy(&l, value, ty, lower.span(l, step.node))
+            }
+        }
         lower.save(&l, from.index)
         let open = reopen(&l)
         let first =
@@ -311,15 +327,8 @@ fn start_arm(l: inout Lowering, step: Step, open: Open, arm: NodeId) {
     let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
     let next = l.b.label()
     lower_cleanup.open(&l, arm)
-    if open.from.index >= l.b.slots {
-        let scrutinee =
-            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `match`")
-        let ty =
-            lower.type_of(l, scrutinee)
-                ?? return lower.not_yet(&l, "an untyped scrutinee")
-        if let Ownership.Linear | Ownership.Resource = lower.class(&l, ty) {
-            lower_cleanup.hold(&l, open.from)
-        }
+    if match_owner(&l, step.node, open.from).is_some() {
+        lower_cleanup.hold(&l, open.from)
     }
     let selector_mark = tests(&l, pattern, open.from, next)
     let after = lower.next_sibling(l, pattern)
@@ -353,6 +362,13 @@ fn enter_body(
     let pattern = lower.first_child(l, arm) ?? return lower.not_yet(&l, "a `match` arm")
     if !bind(&l, pattern, open.from) {
         return
+    }
+    if let Some(ty) = match_owner(&l, step.node, open.from) {
+        // The bindings own their copies now. A linear residue stays with the arm.
+        if lower.class(&l, ty) == Ownership.Counted {
+            lower_cleanup.let_go(&l, open.from)
+            lower_cleanup.release(&l, [open.from.index], lower.span(l, step.node))
+        }
     }
     l.b.free_to(selector_mark)
     var body = pattern

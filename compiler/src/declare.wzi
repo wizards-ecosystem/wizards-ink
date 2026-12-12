@@ -2,6 +2,7 @@
 // scope, and every signature resolved to interned types, with the diagnostics of each step.
 
 import codecs
+import effect_rows
 import entail
 import entail.Entailment
 import generated
@@ -1661,7 +1662,14 @@ fn resolve_effect_paths(
         match resolve_effect(world, module, segments) {
             Some(id) => {
                 let known = world.effects[id]
-                if known.owner >= 0 && known.owner != module && !known.public {
+                let visible = if known.owner < 0 || known.owner == module {
+                    true
+                } else if known.declared {
+                    known.public
+                } else {
+                    effect_rows.visible(world, effect_rows.forest(world), id, module)
+                }
+                if !visible {
                     let owner = world.modules[known.owner].name
                     diagnostics.push(
                         report.error(

@@ -35,6 +35,16 @@ pub fn open_tasks(l: inout Lowering, node: NodeId) {
     l.scopes.push(Scope(node, tasks: true, bound: []))
 }
 
+pub fn needs_release(l: inout Lowering, ty: TypeId) -> Bool {
+    match lower.class(&l, ty) {
+        Linear | Resource => true
+        Counted =>
+            holds.release(l.world, l.held, lower.closed(&l, ty))
+                != holds.Release.Unordered
+        Plain => false
+    }
+}
+
 /// Binds a slot to the innermost scope, which releases it at its end, once instruction `at` has
 /// written its value (-1 for a parameter): a linear value, or a copyable one that may reach a
 /// channel.
@@ -44,14 +54,7 @@ pub fn own(l: inout Lowering, slot: Int, at: Int) {
         panic("`{l.b.name}` binds slot {slot} outside every scope")
     }
     let ty = l.typed.slots[slot]
-    let owner = match lower.class(&l, ty) {
-        Linear | Resource => true
-        Plain => false
-        Counted =>
-            holds.release(l.world, l.held, lower.closed(&l, ty))
-                != holds.Release.Unordered
-    }
-    if !owner {
+    if !needs_release(&l, ty) {
         return
     }
     l
@@ -80,18 +83,30 @@ pub fn hold(l: inout Lowering, reg: Register) {
     l.scopes[innermost].bound.push(reg.index)
 }
 
-/// Give a counted temporary an explicit acquisition so plans hold it through a later operation.
+/// Own the receiver or projection root until its consumer finishes, including on an abrupt exit.
 pub fn retain(
     l: inout Lowering,
     value: lower.Value,
     ty: TypeId,
     at: wirm.Span,
 ) -> Register {
-    let from = lower.read(l, value)
-    if lower.class(&l, ty) != Counted {
-        hold(&l, from)
-        return from
+    let owner = if lower.class(&l, ty) == Counted {
+        acquire_copy(&l, value, ty, at)
+    } else {
+        lower.read(l, value)
     }
+    hold(&l, owner)
+    owner
+}
+
+/// Give a counted value its own acquisition. The caller chooses the scope that holds it.
+pub fn acquire_copy(
+    l: inout Lowering,
+    value: lower.Value,
+    ty: TypeId,
+    at: wirm.Span,
+) -> Register {
+    let from = lower.read(l, value)
     let owner = l.b.temp()
     let source = wirm.Operand(
         place: wirm.Place(root: Local(from), path: wirm.PathId(index: 0)),
@@ -111,7 +126,6 @@ pub fn retain(
         l.b.holds_channels
             || holds.release(l.world, l.held, lower.closed(&l, ty))
                 == holds.Release.Lexical
-    hold(&l, owner)
     owner
 }
 
@@ -129,9 +143,18 @@ pub fn let_go(l: inout Lowering, reg: Register) {
 /// Releases a value an expression statement left unused, in `reg`, when its type is one cleanup
 /// answers for.
 pub fn discard(l: inout Lowering, reg: Register, ty: TypeId, node: NodeId) {
-    match lower.class(&l, ty) {
-        Linear | Resource => release(&l, [reg.index], lower.span(l, node))
-        Plain | Counted => {}
+    if !needs_release(&l, ty) {
+        return
+    }
+    let at = lower.span(l, node)
+    if lower.class(&l, ty) == Counted {
+        if reg.index < l.b.slots {
+            return
+        }
+        // A dead, unbound copy has no scope to unwind. Release it at its last use.
+        let _ = l.b.release(reg, at)
+    } else {
+        release(&l, [reg.index], at)
     }
 }
 

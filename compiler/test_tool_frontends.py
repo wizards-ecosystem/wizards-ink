@@ -335,12 +335,13 @@ def sarif_frontends(launcher, launched, standard, workspace, bootstrap):
     assert invocation["toolExecutionNotifications"][0]["descriptor"]["id"] == "no-sources"
 
 
-def rename_frontends(launched, bootstrap, directory):
+def rename_frontends(command, launched, bootstrap, directory):
     work = directory / "rename"
     source = work / "src"
     source.mkdir(parents=True)
     main = source / "main.wzi"
     terms = source / "terms.wzi"
+    mirror = source / "mirror.wzi"
     main_text = 'import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n'
     terms_text = """pub fn answer(ready: Int) -> Int { ready }
 
@@ -367,11 +368,12 @@ fn capture() -> Int {
     }
 }
 
-effect net
-effect net.send
+pub effect cache.read
+pub effect cache.write
 """
     main.write_text(main_text, encoding="utf-8")
     terms.write_text(terms_text, encoding="utf-8")
+    mirror.write_text(terms_text, encoding="utf-8")
     position = {"file": str(main), "line": 3, "column": 23}
 
     def proposed(texts, change):
@@ -390,8 +392,9 @@ effect net.send
     alias = {**position, "column": 17}
     module = {**position, "line": 0, "column": 8}
     parameter = {**position, "column": 30}
-    def declaration(line):
-        return {"file": str(terms), "line": line, "column": 8}
+
+    def declaration(line, column=8):
+        return {"file": str(terms), "line": line, "column": column}
 
     overlaid = '/// Revising 🌿\n' + main_text
     requests = [
@@ -405,7 +408,7 @@ effect net.send
         query(declaration(5), "title", "field"),
         query(declaration(9), "changed", "local"),
         query(declaration(18), "candidate", "capture"),
-        query(declaration(25), "network", "effect"),
+        query(declaration(25, 12), "storage", "effect"),
         query(position, "limit", "collision"),
         query(position, "CamelCase", "invalid"),
         request("edit", {"file": str(main), "source": overlaid}, "edit"),
@@ -432,7 +435,7 @@ effect net.send
         "module": {**sources, main: main_text.replace("terms", "items")},
         "field": {**sources, terms: terms_text.replace("label: Int", "title: Int").replace("Record(label)", "Record(title: label)")},
         "local": {**sources, terms: terms_text.replace("let label = 1", "let changed = 1").replace("let made = Record(label)", "let made = Record(label: changed)")},
-        "effect": {**sources, terms: terms_text.replace("effect net", "effect network")},
+        "effect": {**sources, terms: terms_text.replace("effect cache", "effect storage")},
     }
     for identity, texts in expected.items():
         change = replies[identity]["result"]
@@ -452,7 +455,7 @@ effect net.send
     )
     assert json.loads(cli) == replies["function"]["result"]
 
-    def lsp(capabilities, executable=None):
+    def lsp(capabilities, executable=None, check_freshness=False):
         selected = {"textDocument": {"uri": main.as_uri()}, "position": {"line": 4, "character": 23}, "newName": "fetch"}
         move = {**selected, "position": {"line": 1, "character": 8}, "newName": "items"}
         messages = [
@@ -466,6 +469,8 @@ effect net.send
             request("shutdown", {}, "shutdown", True),
             request("exit", rpc=True),
         ]
+        if check_freshness:
+            return verify_freshness(messages, selected)
         data = b"".join(map(frame, messages))
         if executable is None:
             output = launched("lsp", stdin=data)
@@ -473,8 +478,63 @@ effect net.send
             output = subprocess.run([executable, "lsp"], input=data, stdout=subprocess.PIPE, check=True, timeout=30).stdout
         return {message["id"]: message for message in frames(output) if "id" in message}
 
+    def verify_freshness(messages, selected):
+        replies = {}
+
+        def read_until(stream, identity):
+            while identity not in replies:
+                header = stream.readline()
+                assert header.startswith(b"Content-Length: "), header
+                count = int(header.split(b":", 1)[1])
+                assert stream.readline() == b"\r\n"
+                message = json.loads(stream.read(count))
+                if "id" in message:
+                    replies[message["id"]] = message
+            return replies[identity]
+
+        def write_requests(stream, requests):
+            stream.write(b"".join(map(frame, requests)))
+            stream.flush()
+
+        def refused(process, identity, code):
+            write_requests(process.stdin, [request("textDocument/rename", selected, identity, True)])
+            error = read_until(process.stdout, identity)["error"]
+            assert error["code"] == -32602
+            assert error["message"].startswith(code + ":")
+
+        with subprocess.Popen(command("lsp"), cwd=COMPILER, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            write_requests(process.stdin, messages[:-2])
+            read_until(process.stdout, "module")
+            terms.write_text(terms_text.replace("Int { 0 }", "Int { 9 }"), encoding="utf-8")
+            refused(process, "stale", "rename-source-changed")
+            terms.write_text(terms_text, encoding="utf-8")
+
+            reverse = source / "reverse.wzi"
+            reverse.write_text("import terms\nfn reverse() -> Int { terms.answer(ready: 6) }\n", encoding="utf-8")
+            refused(process, "reverse", "rename-source-changed")
+            reverse.unlink()
+
+            mirror.unlink()
+            mirror.hardlink_to(terms)
+            refused(process, "hardlink", "rename-source-alias")
+            mirror.unlink()
+            mirror.write_text(terms_text, encoding="utf-8")
+
+            terms.unlink()
+            terms.symlink_to(mirror.name)
+            refused(process, "symlink", "rename-source-alias")
+            terms.unlink()
+            terms.write_text(terms_text, encoding="utf-8")
+
+            write_requests(process.stdin, [request("textDocument/rename", selected, "restored", True)])
+            assert read_until(process.stdout, "restored")["result"] == replies["function"]["result"]
+            write_requests(process.stdin, messages[-2:])
+            read_until(process.stdout, "shutdown")
+            assert process.wait(timeout=30) == 0
+        return replies
+
     document_changes = {"workspace": {"workspaceEdit": {"documentChanges": True, "resourceOperations": ["rename"]}}}
-    supported = lsp(document_changes)
+    supported = lsp(document_changes, check_freshness=True)
     assert supported["init"]["result"]["capabilities"]["renameProvider"] is True
     edits = supported["function"]["result"]["documentChanges"]
     assert [edit["textDocument"] for edit in edits] == [
@@ -496,6 +556,7 @@ effect net.send
             assert supported[identity]["result"] == seed[identity]["result"]
     assert main.read_text(encoding="utf-8") == main_text
     assert terms.read_text(encoding="utf-8") == terms_text
+    assert mirror.read_text(encoding="utf-8") == terms_text
     assert not (source / "items.wzi").exists()
 
 
@@ -526,7 +587,7 @@ def run(directory, bootstrap, compiler):
         ).stdout
 
     explanation, explained = explanation_frontends(command, launched, standard, bootstrap)
-    rename_frontends(launched, bootstrap, directory)
+    rename_frontends(command, launched, bootstrap, directory)
 
     work = directory / "work"
     source = work / "src"

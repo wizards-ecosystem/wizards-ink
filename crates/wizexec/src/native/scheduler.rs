@@ -1141,8 +1141,8 @@ impl Scheduler<'_> {
             Err(failure) => {
                 *handle.borrow_mut() = TaskResult::Cancelled;
                 if let Some((initiator, primary)) = &mut self.global_exit {
-                    if *initiator == task.key && failure.cause.termination().is_some() {
-                        *primary = failure;
+                    if *initiator == task.key {
+                        primary.complete_termination(*failure);
                     } else if failure.cause.is_cancellation() {
                         self.global_suppressed.extend(failure.suppressed);
                     } else {
@@ -1191,8 +1191,8 @@ impl Scheduler<'_> {
             return outcome;
         };
         if let Err(failure) = outcome {
-            if owner == TaskKey::ROOT && failure.cause == primary.cause {
-                primary = failure;
+            if owner == TaskKey::ROOT {
+                primary.complete_termination(*failure);
             } else if failure.cause.is_cancellation() {
                 for cleanup in failure.suppressed {
                     primary.suppress(cleanup);

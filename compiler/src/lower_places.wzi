@@ -247,7 +247,7 @@ fn path(l: inout Lowering, step: Step) {
         (root, steps, base_of(l, root))
     }
     let owned = match lower.type_of(l, root) {
-        Some(ty) if base == Computed && !copyable(&l, ty) => Some(ty)
+        Some(ty) if base == Computed && lower_cleanup.needs_release(&l, ty) => Some(ty)
         _ => None
     }
     let indexes = steps.filter(fn(node) { view.kind(l.s, node) == IndexExpr })
@@ -272,16 +272,18 @@ fn path(l: inout Lowering, step: Step) {
             at -= 1
         }
         if base == Computed {
-            let want = if owned.is_some() {
-                let reg = l.b.temp()
-                lower_cleanup.hold(&l, reg)
-                Into(reg)
-            } else {
-                Anywhere
+            if owned.is_some() {
+                lower.resume(&l, step, 2)
             }
-            lower.schedule(&l, root, want)
+            lower.schedule(&l, root, Anywhere)
         }
         return
+    }
+    if step.phase == 2 {
+        // Keep the computed base alive across index evaluation and bounds checks.
+        let value = lower.value(&l)
+        let reg = lower_cleanup.retain(&l, value, owned.unwrap(), lower.span(l, root))
+        return lower.answer(&l, Written(reg))
     }
     for _ in 0..indexes.len() {
         let _ = lower.value(&l)
@@ -306,9 +308,9 @@ fn path(l: inout Lowering, step: Step) {
         _ => {
             let dst = Register(index: lower.restore(&l))
             read(&l, step, found, projections, dst)
-            if let (Local(reg), Some(ty)) = (start, owned) {
+            if let (Local(reg), Some(_)) = (start, owned) {
                 lower_cleanup.let_go(&l, reg)
-                lower_cleanup.discard(&l, reg, ty, root)
+                lower_cleanup.release(&l, [reg.index], lower.span(l, root))
             }
             l.b.free_to(mark)
         }

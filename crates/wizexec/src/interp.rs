@@ -151,6 +151,42 @@ pub struct Panic {
 }
 
 impl Panic {
+    /// Reconciles the initiating task's final unwind with the first process exit request.
+    pub fn complete_termination(&mut self, mut failure: Self) {
+        debug_assert!(self.cause.termination().is_some());
+        if self.same_termination(&failure) {
+            *self = failure;
+            return;
+        }
+        if let Some(request) = self.take_termination(&mut failure.suppressed) {
+            *self = request;
+        }
+        if failure.cause.is_cancellation() {
+            for cleanup in failure.suppressed {
+                self.suppress(cleanup);
+            }
+        } else {
+            self.suppress(failure);
+        }
+    }
+
+    fn same_termination(&self, other: &Self) -> bool {
+        (self.cause.termination(), self.module, self.span)
+            == (other.cause.termination(), other.module, other.span)
+    }
+
+    fn take_termination(&self, causes: &mut Vec<Self>) -> Option<Self> {
+        for index in 0..causes.len() {
+            if self.same_termination(&causes[index]) {
+                return Some(causes.remove(index));
+            }
+            if let Some(request) = self.take_termination(&mut causes[index].suppressed) {
+                return Some(request);
+            }
+        }
+        None
+    }
+
     /// Adds a cleanup failure, keeping one deadlock in the chain.
     pub fn suppress(&mut self, mut failure: Self) {
         if self.carries_deadlock() {

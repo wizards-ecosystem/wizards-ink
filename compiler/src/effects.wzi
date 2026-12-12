@@ -306,8 +306,12 @@ fn nothing() -> Summary {
     )
 }
 
+fn incomplete() -> Summary {
+    Summary(..nothing(), incomplete: true)
+}
+
 fn unknown(what: String) -> Summary {
-    Summary(..nothing(), pending: Some(what), incomplete: true)
+    Summary(..incomplete(), pending: Some(what))
 }
 
 fn join(left: Summary, right: Summary) -> Summary {
@@ -568,7 +572,7 @@ fn visit(r: Reading, w: inout Walk, node: NodeId) {
     if let Some(call) = body.calls[row] {
         called(r, &w, node, frame, call)
     } else if matches_unknown(view.kind(s, node)) {
-        absorb(&w, frame, Summary(..nothing(), incomplete: true))
+        absorb(&w, frame, incomplete())
     }
     let found = if body.closures[row].is_some() {
         let inner = w.frames[row] ?? nothing()
@@ -670,7 +674,7 @@ fn value_of(r: Reading, w: inout Walk, node: NodeId, frame: Int) -> Summary? {
         MatchExpr =>
             joined(r, w, parts.filter(fn(part) { view.kind(s, part) == MatchArm }))
         HoleExpr if structural(r.p.found, body.types[row], w.rows).is_some() =>
-            Some(unknown("a `???` hole"))
+            Some(incomplete())
         _ => structural(r.p.found, body.types[row], w.rows)
     }
 }
@@ -1712,7 +1716,7 @@ fn beyond_row(
     let s = r.site.s
     let start = view.start(s, value)
     let end = view.end(s, value)
-    if summary.pending.is_some() {
+    if summary.incomplete {
         let source = match view.kind(s, value) {
             HoleExpr => "a `???` hole"
             ClosureExpr =>

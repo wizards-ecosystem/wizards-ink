@@ -1,0 +1,3 @@
+suppressed panic: earlier panic
+  --> an_exit_while_unwinding_a_panic_is_primary.wzi:17:5
+

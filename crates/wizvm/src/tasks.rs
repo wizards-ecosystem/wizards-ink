@@ -576,6 +576,9 @@ impl Vm<'_> {
     pub(super) fn cancel_task(&mut self, key: TaskKey) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
+            if self.termination_owner == Some(key.slot as usize) {
+                continue;
+            }
             let Some(task) = self.task_by_key(key) else {
                 continue;
             };
@@ -637,19 +640,18 @@ impl Vm<'_> {
 
     pub(super) fn absorb_global_signal(&mut self, panic: Panic) {
         if panic.cause.is_cancellation() {
-            for failure in panic.suppressed {
-                self.suppress_global(failure);
-            }
+            self.global_suppressed.extend(panic.suppressed);
         } else {
-            self.suppress_global(panic);
+            self.global_suppressed.push(panic);
         }
     }
 
-    pub(super) fn start_global_exit(&mut self, mut primary: Box<Panic>) {
-        for failure in std::mem::take(&mut self.global_suppressed) {
-            attach_failure(&mut primary, failure);
-        }
-        self.global_exit = Some(primary);
+    pub(super) fn start_global_exit(&mut self, unwind: Box<Panic>) {
+        self.global_exit
+            .as_mut()
+            .expect("an initiating task has a primary exit request")
+            .complete_termination(*unwind);
+        self.termination_owner = None;
         let id = self.current;
         if id == 0 {
             self.start_exit(id, TaskExit::GlobalRoot);
@@ -887,14 +889,6 @@ impl Vm<'_> {
             },
             None,
         );
-    }
-
-    fn suppress_global(&mut self, failure: Panic) {
-        if let Some(primary) = &mut self.global_exit {
-            attach_failure(primary, failure);
-        } else {
-            self.global_suppressed.push(failure);
-        }
     }
 
     fn compact_children(&mut self, scope: usize) {

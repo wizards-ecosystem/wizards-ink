@@ -1,0 +1,43 @@
+// run
+resource Ledger {
+    name: String
+}
+
+fn close(l: Ledger) uses io {
+    match l {
+        Ledger(name: name) => print("closed {name}")
+    }
+}
+
+fn filled(name: String) -> Channel<Ledger> uses io {
+    let ch: Channel<Ledger> = channel(1)
+    ch.send(Ledger(name: name))
+    ch
+}
+
+fn guard() -> Bool {
+    panic("failed guard")
+}
+
+fn index() -> Int {
+    panic("failed index")
+}
+
+fn main() uses io {
+    let first = supervise {
+        match filled("guard") {
+            _ if guard() => print("unexpected guard")
+            _ => print("unexpected fallback")
+        }
+    }
+    if let Err(fault) = first {
+        print(fault.message())
+    }
+    let second = supervise {
+        let _ = [filled("index")][index()]
+    }
+    if let Err(fault) = second {
+        print(fault.message())
+    }
+    print("done")
+}

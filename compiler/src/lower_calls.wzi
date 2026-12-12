@@ -129,7 +129,7 @@ fn field_call(
         lower.first_child(l, callee) ?? return lower.not_yet(&l, "a call's receiver")
     let ty = lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped receiver")
     let located = typed.is_place(l.s, l.typed, base)
-    let retained = !located && receiver_needs_cleanup(&l, ty)
+    let retained = !located && lower_cleanup.needs_release(&l, ty)
     match step.phase {
         0 => {
             let dst = lower.target(&l, step.want)
@@ -182,16 +182,6 @@ fn field_call(
     }
 }
 
-fn receiver_needs_cleanup(l: inout Lowering, ty: TypeId) -> Bool {
-    match lower.class(&l, ty) {
-        Linear | Ownership.Resource => true
-        Counted =>
-            holds.release(l.world, l.held, lower.closed(&l, ty))
-                != holds.Release.Unordered
-        Plain => false
-    }
-}
-
 /// Tests the receiver before seating it or evaluating any of the written arguments.
 fn optional_call(
     l: inout Lowering,
@@ -225,7 +215,7 @@ fn optional_call(
     let borrowed = reads && linear && located
     let retained =
         reads && !located
-            && (linear || (param.is_none() && receiver_needs_cleanup(&l, ty)))
+            && (linear || (param.is_none() && lower_cleanup.needs_release(&l, ty)))
     let at = lower.span(l, step.node)
     match step.phase {
         0 => {

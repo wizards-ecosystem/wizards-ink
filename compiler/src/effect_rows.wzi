@@ -57,6 +57,15 @@ pub fn concrete(found: World, forest: Forest, ids: List<Int>) -> List<Int> {
     declared
 }
 
+pub fn visible(found: World, forest: Forest, id: Int, module: Int) -> Bool {
+    concrete(found, forest, [id]).all(
+        fn(effect_id) {
+            let declaration = found.effects[effect_id]
+            declaration.owner < 0 || declaration.owner == module || declaration.public
+        },
+    )
+}
+
 /// A set as a clause names it: a namespace stands for its children once every one is present, and
 /// an effect under one present is left out.
 pub fn canonical(found: World, forest: Forest, set: List<Int>) -> List<Int> {

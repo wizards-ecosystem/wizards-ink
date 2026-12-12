@@ -1492,7 +1492,7 @@ impl<'program> Machine<'program> {
     fn next_entry(&mut self, mut clean: Clean) -> Stepped {
         let leaf = match clean.plan.pop_front() {
             None => {
-                self.resume(clean.mode);
+                self.finish_cleanup(clean.mode, clean.site);
                 return Ok(());
             }
             Some(Entry::Release(reached)) => {

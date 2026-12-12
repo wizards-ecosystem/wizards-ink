@@ -36,7 +36,9 @@ pub struct Change {
 pub fn at(
     caps: Caps,
     input: Input,
+    root: String,
     snapshot: Snapshot,
+    buffers: Map<String, String>,
     cursor: Cursor,
     name: String,
 ) -> Result<Change, String>
@@ -96,6 +98,23 @@ pub fn at(
         let after = try candidate(snapshot, texts, moves)
         try rename_check.verify(snapshot, after)
         try same_entry_order(after)
+        let renamed = moved.map(fn((index, _)) { index })
+        var touched = texts.keys().to_set()
+        if let Some(index) = renamed {
+            touched.add(index)
+        }
+        try query_inputs.verify_rename_sources(
+            caps,
+            input,
+            root,
+            snapshot,
+            buffers,
+            touched,
+            renamed,
+        )
+        if let Some((index, path)) = moved {
+            try require_vacant(caps, input, snapshot.modules[index].path, path)
+        }
     }
     Ok(Change(edits: changes, renames))
 }
@@ -180,13 +199,24 @@ fn module_move(
             )
         }
     }
-    let vacant = try query_inputs.vacant(caps, input, path)
-    if !vacant {
+    try require_vacant(caps, input, old, path)
+    Ok(Some((index, path)))
+}
+
+fn require_vacant(
+    caps: Caps,
+    input: Input,
+    old: String,
+    path: String,
+) -> Result<(), String>
+    uses env, fs.read
+{
+    if !(try query_inputs.vacant(caps, input, path)) {
         return Err(
             "rename-destination-exists: cannot rename {old} to {path} because the destination exists",
         )
     }
-    Ok(Some((index, path)))
+    Ok(())
 }
 
 fn following(occurrences: List<Occurrence>, selected: Identity) -> Set<Identity> {

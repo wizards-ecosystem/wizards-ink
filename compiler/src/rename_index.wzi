@@ -396,15 +396,7 @@ fn effect_path(unit: Unit, node: NodeId, found: inout List<Occurrence>) {
             prefix.join("."),
             actual.owner,
         ) {
-            mark(
-                unit,
-                &found,
-                Identity.Effect(segment),
-                word,
-                declared && index == words.len() - 1,
-                Plain,
-                Snake,
-            )
+            mark(unit, &found, Identity.Effect(segment), word, declared, Plain, Snake)
         }
     }
 }

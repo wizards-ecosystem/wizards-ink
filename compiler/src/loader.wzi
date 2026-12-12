@@ -341,7 +341,7 @@ fn load_directory(
     Ok(())
 }
 
-fn source_names(
+pub fn source_names(
     workspace: fs.Dir,
     directory: String,
     sources: Map<String, String>,

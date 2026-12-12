@@ -5,8 +5,8 @@ use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
 use super::{
-    Act, Control, Failure, Frame, Kind, Machine, Pending, Regs, Return, SLICE, Schedule, Scope,
-    ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of, registers_tags,
+    Act, CleanMode, Control, Failure, Frame, Kind, Machine, Pending, Regs, Return, SLICE, Schedule,
+    Scope, ScopeKind, Signal, Slot, Stepped, Stop, pending_tags, plan_of, registers_tags,
 };
 use crate::render;
 use crate::rule::Rule;
@@ -219,6 +219,41 @@ fn carries_deadlock(failure: &Failure) -> bool {
         || render::causes(failure).any(|cause| cause.kind == Kind::Deadlock)
 }
 
+impl Failure {
+    /// `[R-TERMINATE]` keeps the first exit request primary through the initiator's local unwind.
+    fn complete_termination(&mut self, mut failure: Self) {
+        debug_assert!(matches!(self.kind, Kind::Terminate(_)));
+        if self.same_termination(&failure) {
+            *self = failure;
+            return;
+        }
+        if let Some(request) = self.take_termination(&mut failure.suppressed) {
+            *self = request;
+        }
+        if failure.kind == Kind::Cancel {
+            self.suppressed.extend(failure.suppressed);
+        } else {
+            self.suppressed.push(failure);
+        }
+    }
+
+    fn same_termination(&self, other: &Self) -> bool {
+        (self.kind, self.site) == (other.kind, other.site)
+    }
+
+    fn take_termination(&self, causes: &mut Vec<Self>) -> Option<Self> {
+        for index in 0..causes.len() {
+            if self.same_termination(&causes[index]) {
+                return Some(causes.remove(index));
+            }
+            if let Some(request) = self.take_termination(&mut causes[index].suppressed) {
+                return Some(request);
+            }
+        }
+        None
+    }
+}
+
 impl Machine<'_> {
     fn me(&self) -> u32 {
         self.current.expect("a running task")
@@ -410,6 +445,9 @@ impl Machine<'_> {
     fn cancel(&mut self, id: u32) {
         let mut pending = vec![id];
         while let Some(id) = pending.pop() {
+            if self.initiator == Some(id) {
+                continue;
+            }
             let Some(task) = self.tasks[id as usize].as_mut() else {
                 continue;
             };
@@ -518,6 +556,21 @@ impl Machine<'_> {
     fn raise_holding(&mut self, held: Vec<Value>, failure: Box<Failure>, site: Site) {
         self.raised(&failure);
         self.unwind_values(held, site, Pending::Signal(Signal::Fail(failure)));
+    }
+
+    /// Global cancellation takes effect when the outermost normal cleanup lifts its shield.
+    pub(super) fn finish_cleanup(&mut self, mode: CleanMode, site: Site) {
+        let task = self.task(self.me());
+        let cancelled = task.global && task.cancelled && self.floor().is_none();
+        match mode {
+            CleanMode::Normal(pending) if cancelled => {
+                let failure = self
+                    .checkpoint(site)
+                    .expect("global cancellation is pending");
+                self.raise_holding(carried(pending), failure, site);
+            }
+            mode => self.resume(mode),
+        }
     }
 
     pub(super) fn cancelled_at_return(&mut self) -> Option<Box<Failure>> {
@@ -952,11 +1005,14 @@ impl Machine<'_> {
     }
 
     /// What a task under `[R-TERMINATE]` ends with joins the primary: a cancellation's causes, or the
-    /// failure itself; the initiator's own unwind becomes the primary.
+    /// failure itself. Settle the original request using the initiator's unwind.
     fn terminated_with(&mut self, failure: Failure, initiator: bool) {
         if initiator {
             self.initiator = None;
-            self.primary = Some(Box::new(failure));
+            self.primary
+                .as_mut()
+                .expect("an initiating task has a primary exit request")
+                .complete_termination(failure);
             return;
         }
         match failure.kind {
@@ -993,17 +1049,16 @@ impl Machine<'_> {
 
     /// The root's unwind reached `main`'s frame: `[R-MAIN]`, with the termination primary when there is one.
     pub(super) fn root_failed(&mut self, failure: Box<Failure>) {
-        let Some(primary) = self.primary.take() else {
+        let Some(mut primary) = self.primary.take() else {
             self.finish_failure(&failure);
             return;
         };
-        let mut primary = if self.initiator == Some(0) {
+        if self.initiator == Some(0) {
             self.initiator = None;
-            failure
+            primary.complete_termination(*failure);
         } else {
             self.terminated_with(*failure, false);
-            primary
-        };
+        }
         primary.suppressed.append(&mut self.terminated);
         self.finish_failure(&primary);
     }

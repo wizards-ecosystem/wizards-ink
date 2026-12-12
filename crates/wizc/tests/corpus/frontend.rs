@@ -303,6 +303,16 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
         }
     }
 
+    let source = b"fn main() { let _: fn() uses io = ??? }\n";
+    let mut unknown_row = frontend_driver(&args, &standard, source);
+    let outcome = run_frontend(&mut unknown_row);
+    assert_eq!(outcome.code, 1, "{}", unknown_row.stderr);
+    assert!(outcome.failure.is_none());
+    assert!(unknown_row.stdout.is_empty());
+    assert!(unknown_row.stderr.contains("warning[hole]"));
+    assert!(unknown_row.stderr.contains("error[unknown-authority]"));
+    assert!(!unknown_row.stderr.contains("not-yet"));
+
     let mut unknown = frontend_driver(&args, &standard, b"fn main() { let _ = [] }\n");
     assert_eq!(run_frontend(&mut unknown).code, 1);
     assert!(unknown.stderr.contains("error[cannot-infer]"));
@@ -410,6 +420,35 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert_eq!(
         (code, stdout.as_str(), stderr.as_str()),
         (0, "project: ok\n", "")
+    );
+
+    host.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import helper\npub fn work() uses helper.cache {}\nfn main() {}\n".to_vec(),
+    );
+    for declarations in [
+        "pub effect cache.read\neffect cache.secret\n",
+        "effect cache.secret\npub effect cache.read\n",
+    ] {
+        host.files
+            .insert(helper.clone(), declarations.as_bytes().to_vec());
+        let (code, stdout, _) = run(&host, &args);
+        assert_eq!(code, 1, "{stdout}");
+        assert!(stdout.contains("error[private-effect]"), "{stdout}");
+    }
+    for declarations in [
+        "pub effect cache.read\npub effect cache.write\n",
+        "effect cache.secret\npub effect cache\n",
+    ] {
+        host.files
+            .insert(helper.clone(), declarations.as_bytes().to_vec());
+        let (code, stdout, _) = run(&host, &args);
+        assert_eq!(code, 0, "{stdout}");
+        assert!(!stdout.contains("error[private-effect]"), "{stdout}");
+    }
+    host.files.insert(
+        "/project/src/main.wzi".into(),
+        b"import helper\nfn main() { let _ = helper.number() }\n".to_vec(),
     );
 
     host.files.insert(
@@ -1167,6 +1206,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "crates/wizc/tests/programs/core/optional_members_short_circuit.wzi",
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
     "crates/wizc/tests/programs/laws/a_temporary_goes_with_what_consumes_it.wzi",
+    "crates/wizc/tests/programs/laws/a_guard_and_index_unwind_their_temporary_owners.wzi",
     "crates/wizc/tests/programs/strings/parse_float32_rounds_once.wzi",
     "crates/wizc/tests/programs/laws/a_guarded_or_pattern_lends_the_selected_resource.wzi",
     "crates/wizc/tests/programs/laws/a_linear_loop_moves_each_element_and_releases_its_remainder.wzi",

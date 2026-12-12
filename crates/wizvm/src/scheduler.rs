@@ -81,9 +81,7 @@ impl Vm<'_> {
                         module: panic.module,
                         span: panic.span,
                     };
-                    if panic.cause.termination().is_some()
-                        && self.termination_owner == Some(self.current)
-                    {
+                    if self.termination_owner == Some(self.current) {
                         self.start_global_exit(panic);
                         if let Some(panic) = self.root_failure.take() {
                             return Err(panic);

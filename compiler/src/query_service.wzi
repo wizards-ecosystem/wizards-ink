@@ -396,11 +396,19 @@ pub fn rename(
     let _ = try file_of(service, file)
     let path = query_inputs.path_of(service.input, file)
     for program in service.programs {
-        if let Target.Project(_) = program.target {
+        if let Target.Project(root) = program.target {
             let index = module_index(program.snapshot, path) ?? continue
             let snapshot = program.snapshot
             let cursor = try cursor_of(snapshot, index, file, at, units)
-            let change = try query_rename.at(caps, service.input, snapshot, cursor, name)
+            let change = try query_rename.at(
+                caps,
+                service.input,
+                root,
+                snapshot,
+                service.buffers,
+                cursor,
+                name,
+            )
             return Ok((snapshot, change))
         }
     }

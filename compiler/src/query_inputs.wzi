@@ -611,3 +611,217 @@ pub fn vacant(caps: Caps, input: Input, path: String) -> Result<Bool, String>
             )
     }
 }
+
+/// A rename is checked against a published view, so confirm that view still describes the sources.
+pub fn verify_rename_sources(
+    caps: Caps,
+    input: Input,
+    root: String,
+    snapshot: Snapshot,
+    buffers: Map<String, String>,
+    touched: Set<Int>,
+    moved: Int?,
+) -> Result<(), String>
+    uses env, fs.read
+{
+    let workspace = match directory(caps, input, root) {
+        Ok(folder) => folder
+        Err(error) => {
+            let (_, detail) = error_detail(error)
+            return Err(rename_source_changed(root, detail))
+        }
+    }
+    let standard = match fs.read_only(caps, input.standard) {
+        Ok(folder) => folder
+        Err(error) => return Err(rename_source_changed(input.standard, "{error}"))
+    }
+    let absolute = tool_paths.absolute(root)
+    let prefix = if absolute == "/" { "/" } else { "{absolute}/" }
+    let overlay = relative_buffers(root, buffers)
+    var stored = Set<String>()
+    for module in snapshot.modules[0..snapshot.count] {
+        if module.key.package == "" {
+            stored.add(tool_paths.absolute(module.path))
+        }
+    }
+    for folder in ["src", "tests"] {
+        let dir = "./{folder}"
+        let files = match loader.source_names(workspace, dir, overlay) {
+            Ok(files) => files
+            Err(error) =>
+                return Err(
+                    rename_source_changed(tool_paths.join(root, folder), error.message),
+                )
+        }
+        for name in files.sorted() {
+            let path = "{prefix}{folder}/{name}"
+            if !stored.contains(path) {
+                return Err(
+                    rename_source_changed(
+                        path,
+                        "a source was added after the project was checked",
+                    ),
+                )
+            }
+        }
+        let dir_prefix = "{prefix}{folder}/"
+        if touched
+            .to_list()
+            .any(
+                fn(index) {
+                    tool_paths
+                        .absolute(snapshot.modules[index].path)
+                        .starts_with(dir_prefix)
+                },
+            ) {
+            match fs.lstat(workspace, dir) {
+                Ok(held) if held.kind == fs.Kind.Link =>
+                    return Err(
+                        "rename-source-alias: `{root}/{folder}` is a symbolic link",
+                    )
+                Ok(_) | Err(fs.Error.NotFound(_)) => {}
+                Err(error) =>
+                    return Err(
+                        rename_source_changed(tool_paths.join(root, folder), "{error}"),
+                    )
+            }
+        }
+    }
+    var identities = Map<String, Int>()
+    for index in 0..snapshot.modules.len() {
+        let module = snapshot.modules[index]
+        let (folder, name, shown, buffer) = if index >= snapshot.count {
+            let (_, name) = tool_paths.split(module.path)
+            (standard, name, tool_paths.join(input.standard, name), None)
+        } else {
+            let path = tool_paths.absolute(module.path)
+            if !path.starts_with(prefix) {
+                return Err(
+                    rename_source_changed(
+                        path,
+                        "the checked path is outside the project",
+                    ),
+                )
+            }
+            (workspace, path.slice(prefix.len()..path.len()), path, buffers[path])
+        }
+        let edited = touched.contains(index)
+        if buffer.is_some() && buffer != Some(module.outlined.text) {
+            return Err(
+                rename_source_changed(
+                    shown,
+                    "the editor buffer differs from the checked revision",
+                ),
+            )
+        }
+        let identity = try rename_source(
+            folder,
+            name,
+            shown,
+            snapshot.units[index].bytes,
+            buffer.is_some(),
+            edited,
+            moved == Some(index),
+        )
+        if let Some(identity) = identity {
+            if let Some(other) = identities[identity] {
+                if edited || touched.contains(other) {
+                    let first = snapshot.modules[other].path
+                    return Err(
+                        "rename-source-alias: `{first}` and `{shown}` name the same file",
+                    )
+                }
+            } else {
+                identities[identity] = index
+            }
+        }
+    }
+    Ok(())
+}
+
+fn rename_source(
+    folder: fs.Dir,
+    name: String,
+    shown: String,
+    checked: Bytes,
+    buffered: Bool,
+    edited: Bool,
+    moved: Bool,
+) -> Result<String?, String>
+    uses fs.read
+{
+    let entry = match fs.lstat(folder, name) {
+        Ok(entry) => entry
+        Err(fs.Error.NotFound(_)) if buffered && !moved => return Ok(None)
+        Err(error) => return Err(rename_source_changed(shown, "{error}"))
+    }
+    if entry.kind == fs.Kind.Link && edited {
+        return Err("rename-source-alias: `{shown}` is a symbolic link")
+    }
+    let followed = entry.kind == fs.Kind.Link
+    let actual = if followed {
+        match fs.stat(folder, name) {
+            Ok(actual) => actual
+            Err(error) => return Err(rename_source_changed(shown, "{error}"))
+        }
+    } else {
+        entry
+    }
+    if actual.kind != fs.Kind.File || actual.identity == "" {
+        return Err(
+            rename_source_changed(shown, "a regular file identity could not be verified"),
+        )
+    }
+    if !buffered {
+        let unchanged = if actual.size == checked.len() {
+            match compare_source(folder, name, checked) {
+                Ok(unchanged) => unchanged
+                Err(error) => return Err(rename_source_changed(shown, "{error}"))
+            }
+        } else {
+            false
+        }
+        if !unchanged {
+            return Err(
+                rename_source_changed(
+                    shown,
+                    "the saved bytes differ from the checked revision",
+                ),
+            )
+        }
+        let after = if followed { fs.stat(folder, name) } else { fs.lstat(folder, name) }
+        match after {
+            Ok(latest) if latest == actual => {}
+            _ =>
+                return Err(
+                    rename_source_changed(
+                        shown,
+                        "the saved file changed during verification",
+                    ),
+                )
+        }
+    }
+    Ok(Some(actual.identity))
+}
+
+fn compare_source(folder: fs.Dir, name: String, checked: Bytes) -> Result<Bool, fs.Error>
+    uses fs.read
+{
+    var file = try fs.open_read(folder, name)
+    var at = 0
+    loop {
+        let chunk = try fs.read(&file, min(65536, checked.len() - at + 1))
+        if chunk.len() == 0 {
+            return Ok(at == checked.len())
+        }
+        let end = at + chunk.len()
+        if end > checked.len() || chunk != checked[at..end] {
+            return Ok(false)
+        }
+        at = end
+    }
+}
+
+fn rename_source_changed(file: String, reason: String) -> String {
+    "rename-source-changed: cannot verify `{file}` ({reason}); reopen the project before retrying"
+}

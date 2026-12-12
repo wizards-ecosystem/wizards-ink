@@ -1,0 +1,18 @@
+// run
+// rules: R-TERMINATE, R-UNWIND
+resource Ticket {
+    name: String
+}
+
+fn close(ticket: Ticket) uses io, proc {
+    match ticket {
+        Ticket(name: name) => print("closing {name}")
+    }
+    exit(2)
+}
+
+fn main() uses io, proc {
+    let ticket = Ticket(name: "ticket")
+    print("panicking with {ticket.name}")
+    panic("earlier panic")
+}

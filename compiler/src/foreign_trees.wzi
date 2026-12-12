@@ -62,20 +62,19 @@ fn primitive(b: inout Builder, name: String, operands: List<Operand>) {
     let args = b.mark()
     b.token(Lparen, "(")
     let arg = b.mark()
-    if operands.len() == 1 {
-        operand(&b, operands[0])
-    } else {
-        let tuple = b.mark()
-        b.token(Lparen, "(")
-        for index in 0..operands.len() {
-            if index > 0 {
-                b.token(Comma, ",")
-            }
-            operand(&b, operands[index])
+    let tuple = b.mark()
+    b.token(Lparen, "(")
+    for index in 0..operands.len() {
+        if index > 0 {
+            b.token(Comma, ",")
         }
-        b.token(Rparen, ")")
-        let _ = b.node(tuple, TupleExpr)
+        operand(&b, operands[index])
     }
+    if operands.len() == 1 {
+        b.token(Comma, ",")
+    }
+    b.token(Rparen, ")")
+    let _ = b.node(tuple, TupleExpr)
     let _ = b.node(arg, Arg)
     b.token(Rparen, ")")
     let _ = b.node(args, ArgList)

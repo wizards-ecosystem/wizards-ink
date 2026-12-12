@@ -103,11 +103,7 @@ impl Vm<'_> {
         for id in self.frames.iter().filter_map(|frame| frame.cache_const) {
             self.consts.remember_panic(id, &panic);
         }
-        if panic.cause.termination().is_some() && !self.terminating {
-            self.terminating = true;
-            self.termination_owner = Some(self.current);
-            self.cancel_machine(self.current);
-        }
+        self.begin_termination(&panic);
         self.cancel_open_children(self.current);
         let site = Site {
             module: panic.unwind_module,
@@ -147,6 +143,15 @@ impl Vm<'_> {
             waiting: None,
             shield_depth: self.task(self.current).open.len(),
         });
+    }
+
+    fn begin_termination(&mut self, failure: &Panic) {
+        if failure.cause.termination().is_some() && !self.terminating {
+            self.terminating = true;
+            self.termination_owner = Some(self.current);
+            self.global_exit = Some(Box::new(failure.clone()));
+            self.cancel_machine(self.current);
+        }
     }
 
     /// The frame no longer holds the argument owners of its current plan.
@@ -871,6 +876,7 @@ impl Vm<'_> {
     }
 
     fn suppress_unwind(&mut self, failure: Panic, target_depth: usize) {
+        self.begin_termination(&failure);
         let site = Site {
             module: failure.unwind_module,
             span: failure.unwind_span,
