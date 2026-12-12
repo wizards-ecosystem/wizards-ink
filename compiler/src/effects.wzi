@@ -1015,7 +1015,7 @@ fn argument(
             None => Some(unknown(untyped_value))
         }
         Some(FromReceiver) => Some(valued(r, w, receiver) ?? unknown(untyped_value))
-        Some(Defaulted(_, _)) => None
+        Some(Defaulted(_, _)) | Some(Missing) => None
         None => Some(unknown(untyped_value))
     }
 }

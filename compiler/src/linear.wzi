@@ -1509,6 +1509,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                     w.abandoned.add(ty.index)
                 }
             }
+            Missing => not_yet(&w, "a call missing an argument")
         }
     }
     let loans = w.loans.len()

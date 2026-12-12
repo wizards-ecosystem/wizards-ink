@@ -37,6 +37,7 @@ import types.TypeId
 import view
 import view.Reference
 import view.Syntax
+import wirm
 import world
 import world.DefKind
 import world.Passing
@@ -180,15 +181,23 @@ struct Checker {
     /// Whether each `?.` member already gives an `Option`, by node.
     flattens: Map<Int, Bool>
     /// In an or-pattern's later alternatives, the names its first one bound.
-    sharing: Map<String, Held>?
+    sharing: Sharing?
     binding: Binding
     parameter: Bool
     local_uses: List<LocalUse>
+    /// The local uses marked used, in order, so a mark undoes them.
+    used: List<Int>
     discarded: List<(NodeId, TypeId)>
     /// The types of written holes and unknowns derived from them.
     hole_roots: List<TypeId>
     scope_depth: Int
+    /// How many loops enclose the expression being typed in its frame.
+    loop_depth: Int
+    /// Where the innermost scope's names begin in `locals.names`.
+    scope_start: Int
     requirements: List<Requirement>
+    /// Each interpolated hole, its expression and that expression's type, to show at the end.
+    interpolations: List<(NodeId, NodeId, TypeId)>
     deferred: List<Deferred>
 }
 
@@ -213,6 +222,13 @@ struct Requirement {
     written: Bool
 }
 
+/// The names an or-pattern's first alternative bound, and those the alternative being bound has
+/// bound so far.
+struct Sharing {
+    first: Map<String, Held>
+    seen: Set<String>
+}
+
 /// What the pattern being bound belongs to: a `match` arm or a condition, or a binder (a `let`,
 /// a `for` or a parameter), which accepts only names, `_`, tuples and structs, refused once.
 enum Binding {
@@ -234,9 +250,11 @@ struct Locals {
     held: Map<String, List<Held>>
 }
 
-/// A local as bound: its type, the frame it is a slot of, by depth, and the slot.
+/// A local as bound: its type, the frame it is a slot of, by depth, the slot, and its place in
+/// `Locals.names`.
 struct Held {
     ty: TypeId
+    at: Int
     depth: Int
     slot: Int
     use_index: Int?
@@ -398,10 +416,14 @@ fn checker(
         binding: Binding.Matching,
         parameter: false,
         local_uses: [],
+        used: [],
         discarded: [],
         hole_roots: [],
         scope_depth: 0,
+        loop_depth: 0,
+        scope_start: 0,
         requirements: [],
+        interpolations: [],
         deferred: [],
     )
 }
@@ -584,10 +606,14 @@ fn begin(
     c.infer = infer.new()
     c.locals = Locals(names: [], held: Map<String, List<Held>>())
     c.local_uses = []
+    c.used = []
     c.discarded = []
     c.hole_roots = []
     c.scope_depth = 0
+    c.loop_depth = 0
+    c.scope_start = 0
     c.requirements = []
+    c.interpolations = []
     c.deferred = []
     c.parameter = false
     c.typed = []
@@ -648,6 +674,64 @@ fn check_requirements(c: inout Checker, memo: inout Map<Int, TypeId>) {
             let culprit = traits.blame(&c.world, table, ty, c.bounds)
             report_requirement(&c, needed.node, needed.wanted, ty, culprit, needed.why)
         }
+    }
+}
+
+/// Each interpolated value has a text form, and a format written after it fits its type.
+fn check_interpolations(c: inout Checker, memo: inout Map<Int, TypeId>) {
+    let show = traits.table(c.known.traits, world.Trait.Show, c.module)
+    for (hole, expr, pending) in c.interpolations {
+        let ty = infer.resolved_in(c.infer, &c.world.types, &memo, pending)
+        match c.world.types.kind(ty) {
+            Failed | Never | Unsolved(_) => continue
+            _ => {}
+        }
+        let shown = c.world.display(c.generics, ty)
+        if !traits.holds(c.world, show, ty, c.bounds) {
+            let culprit = traits.blame(&c.world, show, ty, c.bounds)
+            let blamed = c.world.display(c.generics, culprit)
+            let message = match c.world.types.kind(culprit) {
+                Generic(_) =>
+                    "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
+                _ if blamed == shown => "`{shown}` has no text form"
+                _ => "`{shown}` has no text form: `{blamed}` inside it has none"
+            }
+            error_at(&c, "not-displayable", expr, message)
+        }
+        let token = view.token_of(c.s, hole, FormatSpec) ?? continue
+        let written = view.word_at(c.s, token).text
+        let format = match lowering.read_spec(written.slice(1..written.len())) {
+            Ok(format) => format
+            Err(_) => continue
+        }
+        let (is_int, is_float) = match c.world.types.kind(ty) {
+            Scalar(name) => (is_integer(name), name == "Float")
+            _ => (false, false)
+        }
+        let digits = match format.kind {
+            Some(wirm.FmtKind.HexLower | wirm.FmtKind.HexUpper | wirm.FmtKind.Binary) =>
+                true
+            _ => false
+        }
+        let exponent = match format.kind {
+            Some(wirm.FmtKind.Scientific | wirm.FmtKind.Percent) => true
+            _ => false
+        }
+        let wrong = if digits && !is_int {
+            "hex and binary formats need an integer: this is {shown}"
+        } else if exponent && !is_float {
+            "`e` and `%` formats need Float: this is {shown}"
+        } else if format.comma
+            && (digits || format.kind == Some(wirm.FmtKind.Scientific)) {
+            "`,` groups thousands, which base 16, base 2 and an exponent do not have"
+        } else if format.precision.is_some() && !is_float {
+            "`.N` fixes decimal digits on Float: this is {shown}"
+        } else if (format.comma || format.plus || format.zero) && !(is_int || is_float) {
+            "`,`, `+`, and zero-padding are numeric: this is {shown}"
+        } else {
+            continue
+        }
+        error_at(&c, "bad-format-for-type", expr, wrong)
     }
 }
 
@@ -772,6 +856,7 @@ fn finish(c: inout Checker) {
     }
     var memo = Map<Int, TypeId>()
     check_requirements(&c, &memo)
+    check_interpolations(&c, &memo)
     let copy = traits.table(c.known.traits, world.Trait.Copy, c.module)
     let float = scalar(&c, "Float")
     for (node, pending) in c.discarded {
@@ -1089,14 +1174,19 @@ fn call_text(c: Checker, found: typed.Call) -> String {
             }
         },
     ]
+    // Stage 0 writes a missing argument as the given one at u32::MAX, and leaves out a missing field.
+    let constructs = match found.callee {
+        Constructs(_) | Updates(_) => true
+        _ => false
+    }
     for source in found.sources {
-        parts.push(
-            match source {
-                FromReceiver => "r"
-                Given(at) => "g{at}"
-                Defaulted(_, _) => "d"
-            },
-        )
+        match source {
+            FromReceiver => parts.push("r")
+            Given(at) => parts.push("g{at}")
+            Defaulted(_, _) => parts.push("d")
+            Missing if constructs => {}
+            Missing => parts.push("g4294967295")
+        }
     }
     parts.join(" ")
 }
@@ -1420,6 +1510,27 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
             if let Some(param) = declared.signature.params.get(at) {
                 let sides = view.children(c.s, params[at])
                 if let Some(pattern) = sides.get(0) {
+                    let plain =
+                        view.kind(c.s, pattern) == PathPat
+                            && view.child(c.s, pattern, PatArgList).is_none()
+                            && view.words(c.s, pattern).len() == 1
+                    match param.passing {
+                        Passing.Inout if !plain =>
+                            error_at(
+                                &c,
+                                "inout-pattern",
+                                params[at],
+                                "an `inout` parameter must be one plain name so its value has one place to write back to",
+                            )
+                        Passing.Read if !plain =>
+                            error_at(
+                                &c,
+                                "read-pattern",
+                                params[at],
+                                "a `read` parameter must be one plain name: taking it apart would move the caller's value",
+                            )
+                        _ => {}
+                    }
                     bind_param(&c, pattern, param.ty, at, param.passing == Passing.Inout)
                 }
                 for side in 1..sides.len() {
@@ -1457,6 +1568,15 @@ fn test_body(c: inout Checker, node: NodeId, id: Int) {
         let caps = c.world.types.nominal(c.owned.caps, [])
         record(&c, node, false, unit)
         record(&c, node, false, caps)
+        if let Some(root) = c.catalog.builtins[(c.world.prelude, "%test_root")]?.get(0) {
+            c.calls[node.index] = Pending(
+                callee: typed.Callee.CallsBuiltin(root),
+                sources: [],
+                inouts: [],
+                type_args: [],
+                witnesses: [],
+            )
+        }
         for param in view.children_of(c.s, list, Param) {
             if let Some(pattern) = view.children(c.s, param).get(0) {
                 let slot = new_slot(&c, caps)
@@ -1717,7 +1837,22 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             }
             never(&c)
         }
-        BreakStmt | ContinueStmt => never(&c)
+        BreakStmt | ContinueStmt => {
+            if c.loop_depth == 0 {
+                let what = if view.kind(c.s, node) == BreakStmt {
+                    "break"
+                } else {
+                    "continue"
+                }
+                error_at(
+                    &c,
+                    "outside-loop",
+                    node,
+                    "`{what}` only makes sense inside a loop",
+                )
+            }
+            never(&c)
+        }
         FieldExpr => field(&c, node, parts)
         IndexExpr => index(&c, node, parts)
         CallExpr => call(&c, node, parts, expected)
@@ -1757,15 +1892,22 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         }
         SuperviseExpr => {
             let body = parts.get(parts.len() - 1) ?? return c.world.types.failed()
+            let restart = match c.world.lang.restart {
+                Some(restart) => restart
+                None => {
+                    error_at(
+                        &c,
+                        "supervise-needs-prelude",
+                        node,
+                        "`supervise` takes the prelude's `Restart`, and this check has no prelude",
+                    )
+                    return c.world.types.failed()
+                }
+            }
             if parts.len() == 2 {
                 let policy = infer_expr(&c, parts[0], None)
-                match c.world.lang.restart {
-                    Some(restart) => {
-                        let wanted = c.world.types.nominal(restart, [])
-                        expect(&c, parts[0], policy, wanted, "a `supervise` policy")
-                    }
-                    None => not_yet(&c, "a supervise policy without the prelude")
-                }
+                let wanted = c.world.types.nominal(restart, [])
+                expect(&c, parts[0], policy, wanted, "a `supervise` policy")
             }
             let ty = thunk(&c, node, body)
             c
@@ -1820,7 +1962,8 @@ fn type_holes(c: inout Checker, node: NodeId) {
             .filter(fn(part) { view.is_expression(view.kind(c.s, part)) })
         match inner.get(0) {
             Some(expr) => {
-                let _ = infer_expr(&c, expr, None)
+                let ty = infer_expr(&c, expr, None)
+                c.interpolations.push((hole, expr, ty))
             }
             None => record(&c, hole, false, c.world.types.failed())
         }
@@ -2201,21 +2344,24 @@ fn is_numeric_operator(op: TokenKind) -> Bool {
 /// A block's own scope: its statements in order, then its tail's type; with no tail, `Never`
 /// once a statement diverged and `()` otherwise.
 fn block(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
-    let depth = c.locals.names.len()
+    let entered = open_scope(&c)
     let statements = view.children(c.s, node)
     var diverged = false
     var result: TypeId? = None
     for at in 0..statements.len() {
         let statement = statements[at]
         let last = at == statements.len() - 1
-        // Junk after an expression marks it as cut short. Keep its own diagnostics
-        // but it supplies neither a result to check nor an unused value.
+        // Junk after an expression marks it as cut short: it supplies no unused value, and
+        // a result only when the junk ends the block.
         if !last && view.kind(c.s, statement) == ExprStmt
             && view.kind(c.s, statements[at + 1]) == ErrorTree {
             if let Some(expr) = tail_of(c, statement) {
-                let _ = infer_expr(&c, expr, None)
+                let ends = at + 2 == statements.len()
+                let ty = infer_expr(&c, expr, if ends { expected } else { None })
+                result = Some(if ends { ty } else { c.world.types.failed() })
+            } else {
+                result = Some(c.world.types.failed())
             }
-            result = Some(c.world.types.failed())
             continue
         }
         if view.kind(c.s, statement) != ErrorTree {
@@ -2232,7 +2378,7 @@ fn block(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             }
         }
     }
-    leave(&c.locals, depth)
+    close_scope(&c, entered)
     match result {
         Some(ty) => ty
         None => if diverged { never(&c) } else { c.world.types.unit() }
@@ -2284,7 +2430,7 @@ fn statement_diverges(c: inout Checker, statement: NodeId) -> Bool {
         }
         LoopStmt => {
             let body = view.child(c.s, statement, Block) ?? return false
-            let ty = infer_expr(&c, body, None)
+            let ty = loop_body(&c, body)
             discard_body(&c, body, ty)
             !breaks_out(c, body)
         }
@@ -2316,7 +2462,7 @@ fn rejected_function(c: inout Checker, node: NodeId) {
     let failed = c.world.types.failed()
     if let Some(word) = view.words(c.s, node).get(1) {
         let slot = new_slot(&c, failed)
-        name_slot(&c, word.text, failed, slot, None, false)
+        name_slot(&c, word.text, Some(word), failed, slot, None, false)
     }
     record(&c, node, false, failed)
     var nested = c
@@ -2354,12 +2500,29 @@ fn let_statement(c: inout Checker, parts: List<NodeId>, assignable: Bool) -> Boo
 fn assign(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     let target = parts.get(0) ?? return
     let value = parts.get(1) ?? return
+    let compound = match operator(c, statement) {
+        PlusEq | MinusEq | StarEq | SlashEq | PercentEq => true
+        _ => false
+    }
+    if compound && view.kind(c.s, target) == TupleExpr {
+        error_at(
+            &c,
+            "tuple-compound",
+            target,
+            "compound assignment needs a single target",
+        )
+    }
     let ty = assignment_target(&c, target)
-    match operator(c, statement) {
-        PlusEq | MinusEq | StarEq | SlashEq | PercentEq => {
-            let _ = numeric_operator(&c, statement, ty)
+    if compound {
+        if c.indexes[target.index] == Some(typed.IndexKind.MapKey) {
+            error_at(
+                &c,
+                "map-compound",
+                target,
+                "map entries update with `m[k] = ...`: a compound read could find nothing",
+            )
         }
-        _ => {}
+        let _ = numeric_operator(&c, statement, ty)
     }
     let _ = infer_expr(&c, value, Some(ty))
 }
@@ -2466,9 +2629,14 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
         ty = match view.kind(c.s, step) {
             ParenExpr => if root { c.world.types.failed() } else { ty }
             NameExpr => name(&c, step, None)
-            FieldExpr if !root => match member_word(c, step) {
-                Some(member) => field_type(&c, step, ty, member)
-                None => c.world.types.failed()
+            FieldExpr if !root => {
+                if is_optional_access(c, step) {
+                    error_at(&c, "optional-place", step, "`?.` paths cannot be mutated")
+                }
+                match member_word(c, step) {
+                    Some(member) => field_type(&c, step, ty, member, place: true)
+                    None => c.world.types.failed()
+                }
             }
             IndexExpr if !root =>
                 index_into(&c, step, ty, view.children(c.s, step).get(1), true)
@@ -2497,28 +2665,19 @@ fn for_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
         ty
     }
     c.iterations[statement.index] = (new_slot(&c, held), held)
-    let depth = c.locals.names.len()
+    let entered = open_scope(&c)
     bind_binder(&c, pattern, element)
-    let body_ty = infer_expr(&c, body, None)
+    let body_ty = loop_body(&c, body)
     discard_body(&c, body, body_ty)
-    leave(&c.locals, depth)
+    close_scope(&c, entered)
 }
 
 /// What a `for` loop binds for each element of a collection of this type.
 fn element_of(c: inout Checker, iterable: NodeId, ty: TypeId) -> TypeId {
     let found = shallow(&c, ty)
     match c.world.types.kind(found) {
-        Container(name, run) => {
-            let items = c.world.types.items(run)
-            match name {
-                "List" | "Set" | "Deque" => items[0]
-                "Map" => c.world.types.tuple(items)
-                _ => {
-                    not_yet(&c, "iterating a {name}")
-                    c.world.types.failed()
-                }
-            }
-        }
+        Container("List" | "Set" | "Deque", run) => c.world.types.items(run)[0]
+        Container("Map", run) => c.world.types.tuple(c.world.types.items(run))
         Scalar("Bytes") => scalar(&c, "Uint8")
         Nominal(def, _) if def == c.owned.range || Some(def) == c.world.lang.stride =>
             scalar(&c, "Int")
@@ -2535,7 +2694,13 @@ fn element_of(c: inout Checker, iterable: NodeId, ty: TypeId) -> TypeId {
             element
         }
         _ => {
-            not_yet(&c, "iterating a value stage 0 refuses")
+            let shown = shown_resolved(&c, found)
+            error_at(
+                &c,
+                "not-iterable",
+                iterable,
+                "`for` iterates a List, Map, Set, Deque, Bytes, Range, Stride, or Arena, not {shown}",
+            )
             c.world.types.failed()
         }
     }
@@ -2572,7 +2737,7 @@ fn while_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     if view.kind(c.s, condition) != LetCondition {
         let ty = infer_expr(&c, condition, None)
         expect(&c, condition, ty, scalar(&c, "Bool"), "a `while` condition")
-        let body_ty = infer_expr(&c, body, None)
+        let body_ty = loop_body(&c, body)
         discard_body(&c, body, body_ty)
         return
     }
@@ -2583,11 +2748,11 @@ fn while_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     let end = view.end(c.s, statement)
     let unit = c.world.types.unit()
     let scrutinee = infer_expr(&c, value, None)
-    let depth = c.locals.names.len()
+    let entered = open_scope(&c)
     bind_pattern(&c, pattern, scrutinee)
-    let ty = infer_expr(&c, body, None)
+    let ty = loop_body(&c, body)
     discard_body(&c, body, ty)
-    leave(&c.locals, depth)
+    close_scope(&c, entered)
     let arms = [
         Arm(pattern: Some(pattern), guarded: false),
         Arm(pattern: None, guarded: false),
@@ -2634,10 +2799,10 @@ fn if_expr(
         let pattern = sides.get(0) ?? return c.world.types.failed()
         let value = sides.get(1) ?? return c.world.types.failed()
         let scrutinee = infer_expr(&c, value, None)
-        let depth = c.locals.names.len()
+        let entered = open_scope(&c)
         bind_pattern(&c, pattern, scrutinee)
         let then_ty = infer_expr(&c, then_branch, expected)
-        leave(&c.locals, depth)
+        close_scope(&c, entered)
         let start = view.start(c.s, node)
         let end = view.end(c.s, node)
         else_arm(&c, start, scrutinee)
@@ -2732,7 +2897,7 @@ fn match_expr(
     for arm in view.children_of(c.s, node, MatchArm) {
         let sides = view.children(c.s, arm)
         let pattern = sides.get(0) ?? continue
-        let depth = c.locals.names.len()
+        let entered = open_scope(&c)
         bind_pattern(&c, pattern, scrutinee)
         var body_at = 1
         if let Some(guard) = sides.get(1) {
@@ -2754,7 +2919,7 @@ fn match_expr(
             }
             first = false
         }
-        leave(&c.locals, depth)
+        close_scope(&c, entered)
     }
     if view.children_of(c.s, node, MatchArm).len() == 0 {
         error_at(&c, "empty-match", node, "match needs at least one arm")
@@ -2804,30 +2969,40 @@ fn exhaustive(
 fn try_expr(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
     let operand = parts.get(0) ?? return c.world.types.failed()
     let ty = infer_expr(&c, operand, None)
-    let found = shallow(&c, ty)
     let result = c.owned.result
-    let option = c.owned.option
-    match c.world.types.kind(found) {
-        Nominal(def, run) if def == result => {
-            let ok = c.world.types.parts[run.start]
-            let err = c.world.types.parts[run.start + 1]
-            let target = fresh(&c)
-            let wanted = c.world.types.nominal(result, [fresh(&c), target])
-            if infer.unify(&c.infer, &c.world.types, c.returns, wanted) {
-                propagate_error(&c, node, err, target)
-            } else {
-                let message =
-                    "`try` propagates the error, so the enclosing function must return Result"
-                error_at(&c, "try-needs-result", node, message)
-            }
-            ok
-        }
-        Nominal(def, run) if def == option => c.world.types.parts[run.start]
-        _ => {
-            not_yet(&c, "`try` on a value that is not yet known")
-            c.world.types.failed()
-        }
+    let ok = fresh(&c)
+    let err = fresh(&c)
+    let unwrapped = c.world.types.nominal(result, [ok, err])
+    if !compatible(&c, ty, unwrapped) {
+        let shown = shown_resolved(&c, ty)
+        error_at(
+            &c,
+            "try-operand",
+            operand,
+            "`try` unwraps a Result, but this has type {shown}",
+        )
+        return c.world.types.failed()
     }
+    let target = fresh(&c)
+    let wanted = c.world.types.nominal(result, [fresh(&c), target])
+    if compatible(&c, c.returns, wanted) {
+        propagate_error(&c, node, err, target)
+    } else {
+        let message =
+            "`try` propagates the error, so the enclosing function must return Result"
+        error_at(&c, "try-needs-result", node, message)
+    }
+    ok
+}
+
+/// Unifies two types where they can be one, and leaves both as they were where they cannot.
+fn compatible(c: inout Checker, left: TypeId, right: TypeId) -> Bool {
+    let before = infer.mark(c.infer)
+    if infer.unify(&c.infer, &c.world.types, left, right) {
+        return true
+    }
+    infer.undo(&c.infer, before)
+    false
 }
 
 fn local(c: Checker, name: String) -> TypeId? {
@@ -2843,7 +3018,10 @@ fn local_held(c: Checker, name: String) -> Held? {
 /// capture of it, made as each closure between reaches out.
 fn resolve_local(c: inout Checker, node: NodeId, held: Held) {
     if let Some(index) = held.use_index {
-        c.local_uses[index].used = true
+        if !c.local_uses[index].used {
+            c.local_uses[index].used = true
+            c.used.push(index)
+        }
     }
     let current = c.frames.len() - 1
     let found = if held.depth == current {
@@ -2896,7 +3074,7 @@ fn bind_local(c: inout Checker, node: NodeId, name: String, ty: TypeId) -> Int {
                 .push(LocalUse(name, ty, start: word.start, end: word.end, used: false))
         }
     }
-    name_slot(&c, name, ty, slot, use_index, c.binding == Binding.Binder(true))
+    name_slot(&c, name, word, ty, slot, use_index, c.binding == Binding.Binder(true))
     slot
 }
 
@@ -2907,18 +3085,35 @@ fn new_slot(c: inout Checker, ty: TypeId) -> Int {
     c.frames[depth].slots.len() - 1
 }
 
+/// Names a slot in the innermost scope, where a name written twice is `duplicate-binding`.
 fn name_slot(
     c: inout Checker,
     name: String,
+    written: view.Word?,
     ty: TypeId,
     slot: Int,
     use_index: Int?,
     assignable: Bool,
 ) {
+    if let (Some(word), Some(earlier)) = (written, local_held(c, name)) {
+        if earlier.at >= c.scope_start && name != "_" {
+            c
+                .diagnostics
+                .push(
+                    report.error(
+                        "duplicate-binding",
+                        word.start,
+                        word.end,
+                        "`{name}` is already defined in this scope: shadowing needs a new scope",
+                    ),
+                )
+        }
+    }
     let depth = c.frames.len() - 1
+    let at = c.locals.names.len()
     c.locals.names.push(name)
     var held = c.locals.held[name] ?? []
-    held.push(Held(ty, depth, slot, use_index, assignable))
+    held.push(Held(ty, at, depth, slot, use_index, assignable))
     c.locals.held[name] = held
 }
 
@@ -2943,23 +3138,44 @@ fn bind_param(
         return
     }
     record(&c, node, true, ty)
-    name_slot(&c, words[0].text, ty, slot, None, assignable)
+    name_slot(&c, words[0].text, words.get(0), ty, slot, None, assignable)
     c.cases[node.index] = Case.Bound
     c.matchings[node.index] = typed.Matched.BindsSlot(slot)
 }
 
-/// Leaves the scopes entered since `depth` names were bound.
-fn leave(locals: inout Locals, depth: Int) {
-    while locals.names.len() > depth {
-        let name = locals.names.pop() ?? break
-        var held = locals.held[name] ?? []
+/// A scope entered: where its names begin, and where the scope around it began.
+struct Scope {
+    depth: Int
+    outer: Int
+}
+
+fn open_scope(c: inout Checker) -> Scope {
+    let entered = Scope(depth: c.locals.names.len(), outer: c.scope_start)
+    c.scope_start = entered.depth
+    entered
+}
+
+/// Leaves a scope: every name bound since it was entered goes out of reach.
+fn close_scope(c: inout Checker, entered: Scope) {
+    while c.locals.names.len() > entered.depth {
+        let name = c.locals.names.pop() ?? break
+        var held = c.locals.held[name] ?? []
         let _ = held.pop()
         if held.len() == 0 {
-            let _ = locals.held.remove(name)
+            let _ = c.locals.held.remove(name)
         } else {
-            locals.held[name] = held
+            c.locals.held[name] = held
         }
     }
+    c.scope_start = entered.outer
+}
+
+/// A loop's body, inside which `break` and `continue` leave the loop.
+fn loop_body(c: inout Checker, body: NodeId) -> TypeId {
+    c.loop_depth += 1
+    let ty = infer_expr(&c, body, None)
+    c.loop_depth -= 1
+    ty
 }
 
 /// A name read as a value, in the order stage 0 looks: a local, a constant, a function, a
@@ -3036,6 +3252,15 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 }
             }
         }
+    }
+    if declared.len() == 0 && c.world.modules[c.module].imports.contains_key(word.text) {
+        error_at(
+            &c,
+            "module-as-value",
+            node,
+            "`{word.text}` is a module: use one of its items, like `{word.text}.item`",
+        )
+        return c.world.types.failed()
     }
     if names_nothing(c, word.text) {
         return unknown_name(&c, word)
@@ -3834,12 +4059,18 @@ fn wrap_optional(c: inout Checker, node: NodeId, ty: TypeId) -> TypeId {
     if flattens { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
-fn field_type(c: inout Checker, node: NodeId, base: TypeId, member: view.Word) -> TypeId {
+/// The type of a field read, or of a field written to when `place`.
+fn field_type(
+    c: inout Checker,
+    node: NodeId,
+    base: TypeId,
+    member: view.Word,
+    place: Bool = false,
+) -> TypeId {
     let found = shallow(&c, base)
     match c.world.types.kind(found) {
-        Nominal(def, run) => {
-            if c.world.defs[def].kind != DefKind.EnumDef
-                && sealed_at(&c, def, member.start, member.end) {
+        Nominal(def, run) if c.world.defs[def].kind != DefKind.EnumDef => {
+            if sealed_at(&c, def, member.start, member.end) {
                 return c.world.types.failed()
             }
             let args = c.world.types.items(run)
@@ -3850,12 +4081,35 @@ fn field_type(c: inout Checker, node: NodeId, base: TypeId, member: view.Word) -
                     return c.world.types.instantiate(fields[at].ty, args)
                 }
             }
-            not_yet(&c, "a field stage 0 reads otherwise")
+            let message = "`{c.world.defs[def].name}` has no field `{member.text}`"
+            error_word(&c, "unknown-field", member, message)
             c.world.types.failed()
         }
         Never | Failed => found
+        Unsolved(_) if through_hole(&c, found) => {
+            let message = "the type here isn't known yet: annotate it"
+            c
+                .deferred
+                .push(Deferred(site: node, selector: found, check: CallChoice(message)))
+            hole_root(&c)
+        }
+        Unsolved(_) => {
+            error_at(
+                &c,
+                "cannot-infer",
+                node,
+                "the type here isn't known yet: annotate it",
+            )
+            c.world.types.failed()
+        }
         _ => {
-            not_yet(&c, "a field of a value not yet known")
+            let shown = shown_resolved(&c, found)
+            let message = if place {
+                "{shown} has no fields"
+            } else {
+                "{shown} has no fields: functions are called with `()`"
+            }
+            error_word(&c, "unknown-field", member, message)
             c.world.types.failed()
         }
     }
@@ -4763,6 +5017,7 @@ fn call_typed(
     var missing = List<String>()
     for at in 0..slots.len() {
         if !filled[at] && !slots[at].default && !updates {
+            sources[at] = typed.Source.Missing
             c.failures += 1
             if let Some(site) = c.calling {
                 match shape {
@@ -5837,10 +6092,12 @@ struct Mark {
     failures: Int
     diagnostics: Int
     not_yet: String?
-    local_uses: List<LocalUse>
+    local_uses: Int
+    used: Int
     discarded: Int
     hole_roots: Int
     requirements: Int
+    interpolations: Int
     deferred: Int
 }
 
@@ -5855,10 +6112,12 @@ fn mark(c: Checker) -> Mark {
         failures: c.failures,
         diagnostics: c.diagnostics.len(),
         not_yet: c.not_yet,
-        local_uses: c.local_uses,
+        local_uses: c.local_uses.len(),
+        used: c.used.len(),
         discarded: c.discarded.len(),
         hole_roots: c.hole_roots.len(),
         requirements: c.requirements.len(),
+        interpolations: c.interpolations.len(),
         deferred: c.deferred.len(),
     )
 }
@@ -5875,10 +6134,15 @@ fn undo(c: inout Checker, to: Mark) {
     c.failures = to.failures
     c.diagnostics.truncate(to.diagnostics)
     c.not_yet = to.not_yet
-    c.local_uses = to.local_uses
+    while c.used.len() > to.used {
+        let index = c.used.pop() ?? break
+        c.local_uses[index].used = false
+    }
+    c.local_uses.truncate(to.local_uses)
     c.discarded.truncate(to.discarded)
     c.hole_roots.truncate(to.hole_roots)
     c.requirements.truncate(to.requirements)
+    c.interpolations.truncate(to.interpolations)
     c.deferred.truncate(to.deferred)
 }
 
@@ -6039,7 +6303,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         Some(list) => view.children_of(c.s, list, Param)
         None => []
     }
-    let depth = c.locals.names.len()
+    let entered = open_scope(&c)
     c.frames.push(frame(!c.lent.contains(node.index)))
     var param_types = List<TypeId>()
     for at in 0..params.len() {
@@ -6077,20 +6341,23 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     let body = match view.child(c.s, node, Block) {
         Some(found) => found
         None => {
-            leave_frame(&c, node, depth)
+            leave_frame(&c, node, entered)
             return c.world.types.failed()
         }
     }
     let outer_returns = c.returns
     let outer_scopes = c.scope_depth
+    let outer_loops = c.loop_depth
     c.returns = returned
     c.scope_depth = 0
+    c.loop_depth = 0
     let body_ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, body, body_ty)
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
     c.scope_depth = outer_scopes
-    leave_frame(&c, node, depth)
+    c.loop_depth = outer_loops
+    leave_frame(&c, node, entered)
     let row = infer.fresh_row(&c.infer)
     c.world.types.function(param_types, returned, row)
 }
@@ -6100,9 +6367,11 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
 fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     let outer_returns = c.returns
     let outer_scopes = c.scope_depth
-    let depth = c.locals.names.len()
+    let outer_loops = c.loop_depth
+    let entered = open_scope(&c)
     c.frames.push(frame(true))
     c.scope_depth = 0
+    c.loop_depth = 0
     let returned = fresh(&c)
     c.returns = returned
     let ty = infer_expr(&c, body, None)
@@ -6110,7 +6379,8 @@ fn thunk(c: inout Checker, node: NodeId, body: NodeId) -> TypeId {
     expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
     c.scope_depth = outer_scopes
-    leave_frame(&c, node, depth)
+    c.loop_depth = outer_loops
+    leave_frame(&c, node, entered)
     returned
 }
 
@@ -6125,8 +6395,8 @@ fn else_arm(c: inout Checker, start: Int, scrutinee: TypeId) {
 }
 
 /// Leaves a closure's frame and its scope, and writes down what the closure holds.
-fn leave_frame(c: inout Checker, node: NodeId, depth: Int) {
-    leave(&c.locals, depth)
+fn leave_frame(c: inout Checker, node: NodeId, entered: Scope) {
+    close_scope(&c, entered)
     let left = c.frames.pop() ?? return
     c.closures[node.index] = typed.Closure(
         escaping: left.escaping,
@@ -6288,12 +6558,15 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     return refutable(&c, node)
                 }
                 if let Some(def) = pattern_enum(&c, written, ty) {
-                    variant_pattern(&c, node, def, words[0], ty, [])
+                    variant_pattern(&c, node, def, words[0], ty, None)
                     return
                 }
                 // Over a failed value stage 0 binds only a lowercase name; a capital one names nothing.
                 if is_failed(&c, ty) && names.is_capitalised(written) {
                     return
+                }
+                if c.binding == Binding.Matching {
+                    lowercase_variant(&c, words[0], ty)
                 }
                 bind_name(&c, node, written, ty)
                 return
@@ -6305,13 +6578,10 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
             } else {
                 qualified_enum(c, path)
             }
-            let arguments = match payload {
-                Some(list) => view.children(c.s, list)
-                None => []
-            }
+            let arguments = payload.map(fn(list) { view.children(c.s, list) })
             match found {
                 Some(def) => variant_pattern(&c, node, def, written, ty, arguments)
-                None => struct_pattern(&c, node, path, ty, arguments)
+                None => struct_pattern(&c, node, path, ty, arguments ?? [])
             }
         }
         TuplePat => {
@@ -6341,9 +6611,20 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                     first_names[name] = held
                 }
             }
-            c.sharing = Some(first_names)
             for at in 1..parts.len() {
+                c.sharing = Some(Sharing(first: first_names, seen: Set<String>()))
                 bind_pattern(&c, parts[at], ty)
+                let seen = c.sharing.map(fn(sharing) { sharing.seen }) ?? Set<String>()
+                for (name, _) in first_names {
+                    if !seen.contains(name) {
+                        error_at(
+                            &c,
+                            "or-pattern-bindings",
+                            parts[at],
+                            "`{name}` is not bound by every alternative of this or-pattern",
+                        )
+                    }
+                }
             }
             c.sharing = None
         }
@@ -6373,7 +6654,11 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
         }
         RangePat => {
             refutable(&c, node)
-            let found = scalar(&c, integer_kind(&c, ty) ?? "Int")
+            let kind = integer_kind(&c, ty) ?? "Int"
+            if exhaust.empty_range(c.s, node, kind) {
+                error_at(&c, "empty-range-pattern", node, "this range matches nothing")
+            }
+            let found = scalar(&c, kind)
             expect(&c, node, found, ty, "a range pattern")
         }
         ErrorTree => {}
@@ -6414,8 +6699,27 @@ fn refutable(c: inout Checker, node: NodeId) {
 /// takes none.
 fn bind_name(c: inout Checker, node: NodeId, written: String, ty: TypeId) {
     let slot = match c.sharing {
-        Some(first_names) => {
-            let held = first_names[written] ?? return
+        Some(sharing) => {
+            let first_time = !sharing.seen.contains(written)
+            if first_time {
+                var seen = sharing.seen
+                seen.add(written)
+                c.sharing = Some(Sharing(first: sharing.first, seen))
+            }
+            let held = match sharing.first[written] {
+                Some(held) => held
+                None => {
+                    if first_time {
+                        error_at(
+                            &c,
+                            "or-pattern-bindings",
+                            node,
+                            "`{written}` is not bound by every alternative of this or-pattern",
+                        )
+                    }
+                    return
+                }
+            }
             expect(&c, node, ty, held.ty, "this or-pattern binding")
             held.slot
         }
@@ -6559,30 +6863,47 @@ fn error_at(c: inout Checker, code: String, node: NodeId, message: String) {
 }
 
 /// Over a failed value stage 0 types nothing inside a variant pattern's arguments: each lowercase
-/// name they would bind is a failed local, and a capital one names nothing.
-fn mark_names(c: inout Checker, node: NodeId) {
-    var pending = [node]
-    while let Some(part) = pending.pop() {
+/// name they would bind is a failed local, and a capital one names nothing. A `repeated` pattern
+/// writes again names its own mistake already bound in this scope, which bind nothing new.
+fn mark_names(c: inout Checker, node: NodeId, repeated: Bool = false) {
+    var pending = [(node, repeated)]
+    while let Some((part, again)) = pending.pop() {
         match view.kind(c.s, part) {
             PathPat => {
                 let words = view.words(c.s, part)
                 match view.child(c.s, part, PatArgList) {
                     Some(list) => {
                         for argument in view.children(c.s, list) {
-                            pending.extend(view.children(c.s, argument))
+                            for inner in view.children(c.s, argument) {
+                                pending.push((inner, again))
+                            }
                         }
                     }
                     None => {
                         if words.len() == 1 {
                             let written = words[0].text
-                            if written != "_" && !names.is_capitalised(written) {
+                            let bound = match local_held(c, written) {
+                                Some(held) => held.at >= c.scope_start
+                                None => false
+                            }
+                            if written != "_" && !names.is_capitalised(written)
+                                && !(again && c.sharing.is_none() && bound) {
                                 bind_name(&c, part, written, c.world.types.failed())
                             }
                         }
                     }
                 }
             }
-            _ => pending.extend(view.children(c.s, part))
+            OrPat => {
+                for inner in view.children(c.s, part) {
+                    pending.push((inner, true))
+                }
+            }
+            _ => {
+                for inner in view.children(c.s, part) {
+                    pending.push((inner, again))
+                }
+            }
         }
     }
 }
@@ -6621,7 +6942,7 @@ fn variant_pattern(
     def: Int,
     written: view.Word,
     ty: TypeId,
-    arguments: List<NodeId>,
+    arguments: List<NodeId>?,
 ) {
     refutable(&c, node)
     if sealed_at(&c, def, written.start, written.end) {
@@ -6635,28 +6956,175 @@ fn variant_pattern(
         variant_member(&c, def, written, written.start, written.end)
             ?? return mark_names(&c, node)
     let declared = c.world.defs[def].variants[variant]
-    var position = 0
+    var payload = List<TypeId>()
+    for part in declared.payload {
+        payload.push(c.world.types.instantiate(part, args))
+    }
+    let shown = written.text
+    let listed = match arguments {
+        Some(listed) => listed
+        None => {
+            if payload.len() > 0 {
+                error_word(
+                    &c,
+                    "variant-arity",
+                    written,
+                    "`{shown}` carries {payload.len()} value(s)",
+                )
+            }
+            c.cases[node.index] = Case.VariantCase(def, variant, [])
+            return
+        }
+    }
+    if declared.labels.len() > 0 {
+        var fields = List<(String, TypeId)>()
+        for at in 0..payload.len() {
+            fields.push((declared.labels[at], payload[at]))
+        }
+        let slots = field_patterns(&c, shown, fields, listed, written.start, written.end)
+        c.cases[node.index] = Case.VariantCase(def, variant, slots)
+        return
+    }
+    var patterns = List<NodeId>()
+    var rest = false
+    var labeled = false
+    for argument in listed {
+        if view.kind(c.s, argument) == RestPat {
+            rest = true
+            continue
+        }
+        labeled = labeled || view.has_token(c.s, argument, Colon)
+        patterns.push(view.children(c.s, argument).get(0) ?? continue)
+    }
+    if payload.len() == 0 {
+        error_word(
+            &c,
+            "variant-arity",
+            written,
+            "`{shown}` carries no values; match it as `{shown}` without `()`",
+        )
+    } else {
+        if rest {
+            error_word(
+                &c,
+                "rest-in-variant",
+                written,
+                "`..` is for struct patterns and labeled variants: this variant's payload is positional",
+            )
+        }
+        if labeled {
+            error_word(
+                &c,
+                "label-in-variant",
+                written,
+                "this variant's payload is positional: labels are for struct patterns and labeled variants",
+            )
+        }
+        if patterns.len() != payload.len() {
+            let values = if payload.len() == 1 { "value" } else { "values" }
+            error_word(
+                &c,
+                "variant-arity",
+                written,
+                "`{shown}` carries {payload.len()} {values}, this pattern has {patterns.len()}",
+            )
+        }
+    }
     var slots = List<(Int, NodeId)>()
+    for at in 0..patterns.len() {
+        match payload.get(at) {
+            Some(part) => {
+                slots.push((at, patterns[at]))
+                bind_pattern(&c, patterns[at], part)
+            }
+            None => bind_pattern(&c, patterns[at], c.world.types.failed())
+        }
+    }
+    c.cases[node.index] = Case.VariantCase(def, variant, slots)
+}
+
+fn error_word(c: inout Checker, code: String, word: view.Word, message: String) {
+    c.diagnostics.push(report.error(code, word.start, word.end, message))
+}
+
+/// The fields a struct pattern, or a labeled variant's, takes apart: each argument a field by its
+/// label or its one name, bound to that field's type, and every field named unless `..` ends it.
+fn field_patterns(
+    c: inout Checker,
+    owner: String,
+    fields: List<(String, TypeId)>,
+    arguments: List<NodeId>,
+    start: Int,
+    end: Int,
+) -> List<(Int, NodeId)> {
+    var slots = List<(Int, NodeId)>()
+    var rest = false
+    var rejected = false
     for argument in arguments {
         if view.kind(c.s, argument) == RestPat {
+            rest = true
             continue
         }
         let inner = view.children(c.s, argument).get(0) ?? continue
-        let slot = if view.has_token(c.s, argument, Colon) {
-            let label = view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""
-            declared.labels.index_of(label) ?? position
+        let words = view.words(c.s, inner)
+        let label = if view.has_token(c.s, argument, Colon) {
+            view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""
+        } else if view.kind(c.s, inner) == PathPat
+            && view.child(c.s, inner, PatArgList).is_none()
+            && words.len() == 1 {
+            words[0].text
         } else {
-            position
+            error_at(
+                &c,
+                "struct-pattern-field",
+                inner,
+                "struct patterns take `field` or `field: pattern`",
+            )
+            rejected = true
+            mark_names(&c, inner)
+            continue
         }
-        position += 1
-        slots.push((slot, inner))
-        let part = match declared.payload.get(slot) {
-            Some(written) => c.world.types.instantiate(written, args)
-            None => c.world.types.failed()
+        var index: Int? = None
+        for at in 0..fields.len() {
+            let (name, _) = fields[at]
+            if name == label {
+                index = Some(at)
+                break
+            }
         }
-        bind_pattern(&c, inner, part)
+        let field = match index {
+            Some(field) => field
+            None => {
+                error_at(&c, "unknown-field", inner, "`{owner}` has no field `{label}`")
+                rejected = true
+                mark_names(&c, inner)
+                continue
+            }
+        }
+        if slots.any(fn((at, _)) { at == field }) {
+            error_at(&c, "duplicate-field", inner, "field `{label}` matched twice")
+            mark_names(&c, inner, repeated: true)
+            continue
+        }
+        slots.push((field, inner))
+        let (_, ty) = fields[field]
+        bind_pattern(&c, inner, ty)
     }
-    c.cases[node.index] = Case.VariantCase(def, variant, slots)
+    if !rest && !rejected {
+        var missing = List<String>()
+        for at in 0..fields.len() {
+            if !slots.any(fn((taken, _)) { taken == at }) {
+                let (name, _) = fields[at]
+                missing.push(name)
+            }
+        }
+        if missing.len() > 0 {
+            let message =
+                "pattern for `{owner}` is missing: {missing.join(", ")}, or add `..`"
+            c.diagnostics.push(report.error("missing-fields", start, end, message))
+        }
+    }
+    slots
 }
 
 fn struct_pattern(
@@ -6685,6 +7153,16 @@ fn struct_pattern(
     }
     let declared = match def {
         Some(found) => found
+        None if path.len() == 1 => {
+            let word = view.words(c.s, node)[0]
+            error_word(
+                &c,
+                "pattern-type",
+                word,
+                "`{path[0]}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
+            )
+            return mark_names(&c, node)
+        }
         None => {
             not_yet(&c, "a pattern stage 0 reads otherwise")
             return
@@ -6707,26 +7185,66 @@ fn struct_pattern(
     let start = view.start(c.s, node)
     let end = view.end(c.s, node)
     let args = nominal_parts(&c, node, declared, ty, wanted, start, end) ?? return
-    let fields = c.world.defs[declared].fields
-    var slots = List<(Int, NodeId)>()
-    for argument in arguments {
-        if view.kind(c.s, argument) == RestPat {
-            continue
-        }
-        let inner = view.children(c.s, argument).get(0) ?? continue
-        let label = if view.has_token(c.s, argument, Colon) {
-            view.words(c.s, argument).get(0).map(fn(word) { word.text }) ?? ""
-        } else {
-            view.text(c.s, inner)
-        }
-        var part = c.world.types.failed()
-        for at in 0..fields.len() {
-            if fields[at].name == label {
-                part = c.world.types.instantiate(fields[at].ty, args)
-                slots.push((at, inner))
-            }
-        }
-        bind_pattern(&c, inner, part)
+    var fields = List<(String, TypeId)>()
+    for field in c.world.defs[declared].fields {
+        fields.push((field.name, c.world.types.instantiate(field.ty, args)))
     }
+    let slots = field_patterns(&c, name, fields, arguments, start, end)
     c.cases[node.index] = Case.StructCase(declared, slots)
+}
+
+/// `variant-case` where a lowercase name a `match` binds spells a variant of the matched enum.
+fn lowercase_variant(c: inout Checker, word: view.Word, ty: TypeId) {
+    if names.is_capitalised(word.text) {
+        return
+    }
+    let found = shallow(&c, ty)
+    let def = match c.world.types.kind(found) {
+        Nominal(def, _) if c.world.defs[def].kind == DefKind.EnumDef => def
+        _ => return
+    }
+    let lowered = word.text.to_lower()
+    for variant in c.world.defs[def].variants {
+        if variant.name.to_lower() == lowered {
+            let qualified = variant_qualification(c, def, variant.name)
+            error_word(
+                &c,
+                "variant-case",
+                word,
+                "`{word.text}` is lowercase, so it binds a new name; match `{qualified}` to name the variant",
+            )
+            return
+        }
+    }
+}
+
+/// How this module writes a variant of `def` in full: through a type name it binds, by the enum's
+/// own name when it is this module's or the prelude's, else through an import of its module.
+fn variant_qualification(c: Checker, def: Int, variant: String) -> String {
+    let module = c.world.modules[c.module]
+    var bindings = List<String>()
+    for (binding, at) in module.types {
+        if at == def {
+            bindings.push(binding)
+        }
+    }
+    bindings.sort()
+    if let Some(binding) = bindings.get(0) {
+        return "{binding}.{variant}"
+    }
+    let declared = c.world.defs[def]
+    if declared.module == c.module || declared.module == c.world.prelude {
+        return "{declared.name}.{variant}"
+    }
+    var imports = List<String>()
+    for (binding, at) in module.imports {
+        if at == declared.module {
+            imports.push(binding)
+        }
+    }
+    imports.sort()
+    match imports.get(0) {
+        Some(binding) => "{binding}.{declared.name}.{variant}"
+        None => "{declared.name}.{variant}"
+    }
 }

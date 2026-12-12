@@ -47,11 +47,13 @@ pub enum Callee {
 }
 
 /// Where a parameter's value comes from: the receiver of a dot call, the written argument at an
-/// index, or the parameter's default (the callee's default node, `world.Function.defaults`).
+/// index, the parameter's default (the callee's default node, `world.Function.defaults`), or
+/// nowhere, in a call refused for leaving it out.
 pub enum Source {
     FromReceiver
     Given(Int)
     Defaulted(TypeId, Bool)
+    Missing
 }
 
 /// How an `inout` argument's value travels back: copied, or moved because its type lacks `Copy`.

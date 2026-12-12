@@ -283,6 +283,20 @@ fn integers(s: Syntax, node: NodeId) -> List<(Bool, Uint128)>? {
     Some(found)
 }
 
+/// Whether a range pattern over the integer type `kind` matches nothing, its bounds both in range.
+pub fn empty_range(s: Syntax, node: NodeId, kind: String) -> Bool {
+    let found = integers(s, node) ?? return false
+    let lo = found.get(0) ?? return false
+    let hi = found.get(1) ?? return false
+    let (least, greatest) = bounds(kind) ?? return false
+    for bound in [lo, hi] {
+        if less(bound, least) || less(greatest, bound) {
+            return false
+        }
+    }
+    if view.has_token(s, node, DotDotEq) { less(hi, lo) } else { !less(lo, hi) }
+}
+
 fn negated(magnitude: Uint128) -> (Bool, Uint128) {
     if magnitude == 0 { (true, zero) } else { (false, top - magnitude + 1) }
 }
