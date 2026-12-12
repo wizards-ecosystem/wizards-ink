@@ -146,6 +146,7 @@ impl Compiler<'_> {
             return;
         };
         let mut fails = Vec::new();
+        let guard_cells = self.frame().guard_cells.len();
         self.pattern(arm.pat, value, &mut fails, at, arm.guard.is_some());
         let body = move |this: &mut Self, fails: Vec<usize>| {
             this.bind(arm.pat, value, at);
@@ -171,6 +172,7 @@ impl Compiler<'_> {
         if let Some(guard) = arm.guard {
             let guard_mark = self.mark();
             self.after_temp(guard, move |this, guard_reg| {
+                this.frame_mut().guard_cells.truncate(guard_cells);
                 this.release(guard_mark);
                 fails.push(this.emit(Op::JumpIfFalse(guard_reg, 0), at));
                 body(this, fails);

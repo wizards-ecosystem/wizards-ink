@@ -545,6 +545,7 @@ fn emit_function(
         &analysis.guarded_entries,
         &analysis.list_guards,
     );
+    drop(analysis.initialized);
     emit_instructions(
         &mut builder,
         plan,

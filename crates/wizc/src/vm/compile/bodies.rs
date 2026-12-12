@@ -543,6 +543,7 @@ impl Compiler<'_> {
             closed_places: Vec::new(),
             channel_places: Vec::new(),
             pattern_alternatives: HashMap::new(),
+            guard_cells: Vec::new(),
             loops: Vec::new(),
             scopes: Vec::new(),
             shadows,

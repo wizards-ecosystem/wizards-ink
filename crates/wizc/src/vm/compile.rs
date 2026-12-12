@@ -96,6 +96,8 @@ struct FrameBuilder {
     /// `inout` places whose value may reach a channel, so a held owner releases them in order.
     channel_places: Vec<Place>,
     pattern_alternatives: HashMap<PatId, Reg>,
+    /// Cell slots' loan registers while their match guard is evaluated.
+    guard_cells: Vec<(Reg, Reg)>,
     loops: Vec<LoopContext>,
     /// Open scopes, innermost last, each with the slots live when it opened.
     scopes: Vec<Vec<u32>>,
@@ -211,6 +213,13 @@ impl<'checked> Compiler<'checked> {
         self.frames.last_mut().expect("a body is being compiled")
     }
 
+    fn guard_view(&self, slot: Reg) -> Option<Reg> {
+        self.frame()
+            .guard_cells
+            .iter()
+            .find_map(|&(local, view)| (local == slot).then_some(view))
+    }
+
     /// A spawned body's linear captures live in the slots they moved into; an instance's closure
     /// has no dictionaries, which the checker counts as its first captures.
     fn capture_root(&self, index: u32) -> Root {
@@ -289,7 +298,10 @@ impl<'checked> Compiler<'checked> {
         };
         let mode = self.source_mode(expr);
         let op = match resolution {
-            NameRes::Local(slot) => Op::Load(dst, Operand::new(Root::Local(slot), mode)),
+            NameRes::Local(slot) => Op::Load(
+                dst,
+                Operand::new(Root::Local(self.guard_view(slot).unwrap_or(slot)), mode),
+            ),
             NameRes::Capture(index) => Op::Load(dst, Operand::new(self.capture_root(index), mode)),
             NameRes::Const(id) => Op::ConstRef(dst, self.constant(id)),
             NameRes::Fn(id) => Op::FnRef(dst, self.callee_at(expr, id)),

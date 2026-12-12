@@ -553,6 +553,49 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
 }
 
 #[test]
+fn closures_in_constants_and_defaults_are_refused_during_checking() {
+    let source = r"fn increment(x: Int) -> Int { x + 1 }
+let saved: fn(Int) -> Int = increment
+let forbidden: fn(Int) -> Int = fn(x: Int) { x + 1 }
+let nested: List<fn(Int) -> Int> = [fn(x: Int) { x + 2 }]
+fn apply(x: Int, f: fn(Int) -> Int = fn(n: Int) { n + 3 }) -> Int { f(x) }
+fn main() { assert saved(1) == 2 }
+";
+    let main = "project/src/main.wzi";
+    let mut host = project_fixture();
+    host.files
+        .insert(format!("/{main}"), source.as_bytes().to_vec());
+    host.files.remove(HELPER);
+    let levels = supported_levels();
+    let args = [
+        "project-check",
+        "project",
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        &levels,
+        "--format=json",
+    ];
+    let mut driver = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(driver.stderr.is_empty(), "{}", driver.stderr);
+
+    let modules = project::with_prelude(vec![analyzed_at(
+        "main",
+        main,
+        source.into(),
+        Level::CURRENT,
+    )])
+    .unwrap();
+    let checked = project::check_modules(&modules, 1).unwrap();
+    let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+    assert_eq!(expected.len(), 3);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
+#[test]
 fn project_qualifier_diagnostics_match_stage_0() {
     let main = r#"import helper as alias
 import missing
@@ -594,6 +637,97 @@ pub fn overload(a: String) -> String { a }
 fn overload(a: Bool) -> Bool { a }
 fn secret_fn() -> Int { 42 }
 ";
+    assert_eq!(qualified_project_diagnostics(main, helper).len(), 21);
+}
+
+#[test]
+fn project_constructor_and_map_method_diagnostics_match_stage_0() {
+    let main = r"import helper as api
+fn main() {
+    var value = 1
+    api.bump(&value)
+    let _ = api.inspect(value)
+    let _ = api.bump
+    let _ = api.inspect
+    let _ = api.make()
+    let _ = api.Opaque
+    let _ = api.Opaque(value: 1)
+    let _ = api.Sealed.On
+    let _ = api.Sealed.With(1)
+    let _ = api.Sealed.Missing(unknown_arg)
+    let entries = Map<Int, api.Record>()
+    let _ = entries[0].never_existing_method()
+    let _ = entries[0].member.never_existing_method()
+}
+";
+    let helper = r"pub struct Record { member: Int }
+pub opaque struct Opaque { value: Int }
+pub opaque enum Sealed { On, With(Int) }
+pub fn make() -> Opaque { Opaque(value: 1) }
+pub fn maybe() -> Opaque? { Some(make()) }
+pub fn bump(value: inout Int) { value = value + 1 }
+pub fn inspect(value: read Int) -> Int { value }
+";
+    let expected = qualified_project_diagnostics(main, helper);
+    let codes: Vec<_> = expected.iter().map(|row| row.diagnostic.code).collect();
+    assert_eq!(
+        codes,
+        [
+            "inout-fn-value",
+            "read-fn-value",
+            "sealed-representation",
+            "sealed-representation",
+            "sealed-representation",
+            "sealed-representation",
+            "unknown-variant",
+            "unknown-name",
+            "unknown-method",
+            "unknown-method",
+        ]
+    );
+}
+
+#[test]
+fn project_opaque_fields_and_patterns_match_stage_0() {
+    let main = r"import helper as api
+fn main() {
+    var held = api.make()
+    let _ = held.read()
+    let _ = held.value
+    let _ = Some(held)?.value
+    let _ = held.callback()
+    held.value = 2
+    let api.Opaque(value: inner, ..) = held
+    let _ = inner
+    let Opaque(value: other, ..) = held
+    let _ = other
+    let _ = match api.enumeration() {
+        api.Sealed.With(payload) => payload
+        api.Sealed.Unknown => 2
+        _ => 0
+    }
+}
+";
+    let helper = r"pub opaque struct Opaque {
+    value: Int
+    callback: fn() -> Int
+}
+pub opaque enum Sealed { On, With(Int) }
+pub fn make() -> Opaque { Opaque(value: 1, callback: fn() { 2 }) }
+pub fn read(held: Opaque) -> Int { held.value }
+pub fn enumeration() -> Sealed { Sealed.With(1) }
+";
+    let expected = qualified_project_diagnostics(main, helper);
+    assert_eq!(expected.len(), 8);
+    assert!(
+        expected
+            .iter()
+            .all(|row| row.diagnostic.code == "sealed-representation"),
+        "{expected:?}"
+    );
+}
+
+fn qualified_project_diagnostics(main: &str, helper: &str) -> Vec<wizc::api::FileDiagnostic> {
     let mut host = project_fixture();
     let main_path = "project/src/main.wzi";
     host.files
@@ -619,11 +753,11 @@ fn secret_fn() -> Int { 42 }
     .unwrap();
     let checked = project::check_modules(&modules, 1).unwrap();
     let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
-    assert_eq!(expected.len(), 21);
     assert_eq!(
         serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
-        serde_json::to_value(expected).unwrap()
+        serde_json::to_value(&expected).unwrap()
     );
+    expected
 }
 
 #[test]
@@ -1376,6 +1510,7 @@ const INDEX_IMAGE: &str = "crates/wizc/tests/programs/core/a_list_read_raises_at
 const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
+    "crates/wizc/tests/programs/core/a_while_let_binding_in_a_spawned_argument_ends_with_its_round.wzi",
     "benchmarks/are-we-fast-yet/nbody.wzi",
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",
@@ -1385,6 +1520,7 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "crates/wizc/tests/programs/core/a_failed_default_leaves_pending_arguments_with_its_caller.wzi",
     "crates/wizc/tests/programs/core/a_binding_with_no_twin_is_refused_under_simulation.wzi",
     "crates/wizc/tests/programs/core/a_component_with_no_lock_is_refused_at_instantiate.wzi",
+    "crates/wizc/tests/programs/core/a_timer_wakes_and_can_be_abandoned_at_its_wait.wzi",
     "crates/wizc/tests/programs/core/an_inout_function_slot_keeps_its_row.wzi",
     "crates/wizc/tests/programs/core/polymorphic_recursion_that_grows_its_type_argument_runs.wzi",
     "crates/wizc/tests/programs/core/a_callable_field_keeps_its_temporary_receiver_through_the_call.wzi",
@@ -1392,6 +1528,8 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "crates/wizc/tests/programs/core/try_converts_when_the_written_error_types_differ.wzi",
     "crates/wizc/tests/programs/laws/a_temporary_goes_with_what_consumes_it.wzi",
     "crates/wizc/tests/programs/laws/a_guard_and_index_unwind_their_temporary_owners.wzi",
+    "crates/wizc/tests/programs/laws/a_callable_in_an_indexed_resource_borrows_its_receiver.wzi",
+    "crates/wizc/tests/programs/laws/a_lent_closure_captures_guard_bindings.wzi",
     "crates/wizc/tests/programs/strings/parse_float32_rounds_once.wzi",
     "crates/wizc/tests/programs/laws/a_guarded_or_pattern_lends_the_selected_resource.wzi",
     "crates/wizc/tests/programs/laws/a_linear_loop_moves_each_element_and_releases_its_remainder.wzi",

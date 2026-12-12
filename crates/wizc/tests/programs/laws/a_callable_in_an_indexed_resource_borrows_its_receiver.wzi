@@ -27,4 +27,7 @@ fn main() uses io {
         Ok(_) => panic("expected the indexed loan to fail")
         Err(fault) => print("failed: {fault.message()}")
     }
+    let optional: List<Ticket?> = [Some(Ticket(n: 4, observe: number)), None]
+    assert optional[0]?.observe() == Some(9)
+    assert optional[1]?.observe() == None
 }

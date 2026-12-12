@@ -260,6 +260,7 @@ fn lower(
         hot_loop_complete.push(hot_loop);
         prepared.push(plan);
     }
+    drop(body_kinds);
     if !refusals.is_empty() {
         return Err(object::refused(program, &refusals));
     }

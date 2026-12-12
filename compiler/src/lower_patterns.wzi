@@ -281,6 +281,8 @@ fn match_expr(l: inout Lowering, step: Step) {
     let arm = NodeId(index: step.phase / 2 - 1)
     if step.phase % 2 == 0 {
         let guard = lower.read(l, lower.value(&l))
+        let guard_cells = lower.restore(&l)
+        l.guard_cells.truncate(guard_cells)
         let guard_mark = lower.restore(&l)
         let selector_mark = lower.restore(&l)
         let next = Label(index: lower.restore(&l))
@@ -338,11 +340,25 @@ fn start_arm(l: inout Lowering, step: Step, open: Open, arm: NodeId) {
     }
     match guard {
         Some(condition) => {
+            let guard_mark = l.b.mark()
+            let guard_cells = l.guard_cells.len()
+            var pending = [pattern]
+            while let Some(part) = pending.pop() {
+                if let Some(row) = typed.row(l.typed, part) {
+                    if let Some(BindsSlot(slot)) = l.typed.matched[row] {
+                        if lower.is_cell(l, slot) && lower.guard_view(l, slot).is_none() {
+                            l.guard_cells.push((slot, l.b.temp()))
+                        }
+                    }
+                }
+                pending.extend(view.children(l.s, part))
+            }
             let _ = take_apart(&l, pattern, open.from, Lent) ?? return
             keep(&l, open)
             lower.save(&l, next.index)
             lower.save(&l, selector_mark)
-            lower.save(&l, l.b.mark())
+            lower.save(&l, guard_mark)
+            lower.save(&l, guard_cells)
             lower.resume(&l, step, 2 * (arm.index + 1))
             lower.schedule(&l, condition, Anywhere)
         }
@@ -889,12 +905,12 @@ fn load_binding(
     }
     let place = wirm.Place(root: Local(from), path: wirm.path(&l.program, path))
     let at = lower.span(l, node)
-    let cell = lower.is_cell(l, slot)
-    if cell && taking == Lent {
-        lower.not_yet(&l, "a guard's binding a lent closure shares")
-        return None
+    let cell = taking == Kept && lower.is_cell(l, slot)
+    let into = if cell {
+        l.b.temp()
+    } else {
+        lower.guard_view(l, slot) ?? Register(index: slot)
     }
-    let into = if cell { l.b.temp() } else { Register(index: slot) }
     let pc = l.b.load(into, wirm.Operand(place, mode), at)
     if taking == Lent {
         lower.lends(&l, pc, ty)

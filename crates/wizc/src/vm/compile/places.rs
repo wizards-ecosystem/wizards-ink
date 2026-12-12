@@ -105,7 +105,7 @@ impl<'checked> Compiler<'checked> {
             .get(&cursor)
             .copied()
         {
-            Some(NameRes::Local(slot)) => Root::Local(slot),
+            Some(NameRes::Local(slot)) => Root::Local(self.guard_view(slot).unwrap_or(slot)),
             Some(NameRes::Capture(index)) => self.capture_root(index),
             other => unreachable!("an assignable place roots at a binding, got {other:?}"),
         };

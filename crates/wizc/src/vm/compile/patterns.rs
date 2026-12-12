@@ -103,6 +103,19 @@ impl<'checked> Compiler<'checked> {
     ) {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
+            if bindings
+                && let Some(&PatRes::Binding(slot)) =
+                    self.frame_tables().pattern_resolutions.get(&pat)
+                && self.guard_view(slot).is_none()
+                && self
+                    .frame_tables()
+                    .bodies
+                    .get(&self.frame().body)
+                    .is_some_and(|body| body.cells.contains(&slot))
+            {
+                let view = self.temp();
+                self.frame_mut().guard_cells.push((slot, view));
+            }
             match &self.ast(self.module()).pat(pat).kind {
                 ast::PatKind::Or(parts) => {
                     if self.pattern_binds(pat) {
@@ -592,8 +605,8 @@ impl<'checked> Compiler<'checked> {
         {
             let slot = *slot;
             if matches!(mode, Mode::Test { .. }) {
-                // Both sides of a guard's join lend directly from the scrutinee.
-                self.load_pattern_part(pat, slot, value.operand(OperandMode::Borrow), at);
+                let view = self.guard_view(slot).unwrap_or(slot);
+                self.load_pattern_part(pat, view, value.operand(OperandMode::Borrow), at);
             } else {
                 let operand_mode = moved_or_copied(self.frame_tables().linear_pat(pat));
                 self.emit(

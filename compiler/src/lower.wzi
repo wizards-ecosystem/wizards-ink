@@ -119,6 +119,8 @@ pub struct Lowering {
     pattern_selectors: Map<Int, Register>
     /// Per frame slot, whether nothing can write it while it is in scope, so a read may name it.
     steady: List<Bool>
+    /// Cell slots' loan registers while their match guard is evaluated.
+    guard_cells: List<(Int, Register)>
     scopes: List<lower_cleanup.Scope>
     loops: List<lower_loops.Loop>
     /// The places a call's writeback keeps copied whatever liveness says: one inside a resource,
@@ -189,6 +191,7 @@ pub fn lower(
         saved: [],
         pattern_selectors: Map<Int, Register>(),
         steady: [],
+        guard_cells: [],
         scopes: [],
         loops: [],
         pinned: [],
@@ -559,6 +562,7 @@ fn begin(
     l.saved = []
     l.pattern_selectors = Map<Int, Register>()
     l.steady = t.slots.map(fn(_) { false })
+    l.guard_cells = []
     l.scopes = []
     l.loops = []
     l.pinned = []
@@ -790,6 +794,15 @@ pub fn is_steady(l: Lowering, slot: Int) -> Bool {
 /// makes, so no value is written into it directly.
 pub fn is_cell(l: Lowering, slot: Int) -> Bool {
     l.typed.cells.contains(slot)
+}
+
+pub fn guard_view(l: Lowering, slot: Int) -> Register? {
+    for (local, view) in l.guard_cells {
+        if local == slot {
+            return Some(view)
+        }
+    }
+    None
 }
 
 /// Binds a slot shared through a cell to the value in temporary `from`, moved in; the

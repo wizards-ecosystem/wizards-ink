@@ -37,9 +37,12 @@ pub fn object(program: &Program, launch: &[u8], target: Target) -> Result<Vec<u8
         lower_fitting(program, || object_module(target).map(Box::new), true)?;
     let facts = wizexec::native::facts::encode(&lowered.parts)?;
     let entries = define_entries(&mut module, &lowered.functions, &facts)?;
-    let image = define_bytes(&mut module, IMAGE_SYMBOL, &image)?;
+    drop(facts);
+    drop(lowered);
+    let image_data = define_bytes(&mut module, IMAGE_SYMBOL, &image)?;
+    drop(image);
     let launch = define_bytes(&mut module, LAUNCH_SYMBOL, launch)?;
-    define_main(&mut module, [entries, image, launch])?;
+    define_main(&mut module, [entries, image_data, launch])?;
     (*module).finish().emit().map_err(|error| error.to_string())
 }
 

@@ -488,7 +488,8 @@ fn function(
     found: inout World,
 ) -> Result<Builtin, String> {
     let name = try text(entries, "name")
-    let operation = match try text(entries, "implementation") {
+    let implementation = try text(entries, "implementation")
+    let operation = match implementation {
         "cap delegate" => world.CheckedOperation.Delegates
         "cap revocable" => world.CheckedOperation.MakesRevocable
         "chan-send" => world.CheckedOperation.ChannelSend
@@ -581,6 +582,7 @@ fn function(
         Builtin(
             name,
             operation,
+            capability: implementation.starts_with("cap "),
             module,
             generics,
             signature: Signature(params, result, effects),

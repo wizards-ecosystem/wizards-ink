@@ -1516,8 +1516,20 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
                 release_value(&w, taken)
             }
         }
-        (Some(_), None) if !optional && typed.is_place(w.s, w.body, callee) =>
-            expr(&w, callee, Borrow)
+        (Some(taken), None) if typed.is_place(w.s, w.body, taken) => {
+            expr(&w, taken, Place)
+            if !w.diverged {
+                let field = if optional { None } else { w.body.fields[row(w, node)] }
+                let path = match (tracked_path(&w, taken, false), field) {
+                    (Some(parent), Some(field)) => Some(member_place(&w, parent, field))
+                    (Some(parent), None) => Some(parent)
+                    _ => tracked_path(&w, taken, true)
+                }
+                if let Some(path) = path {
+                    read(&w, path, callee)
+                }
+            }
+        }
         (Some(taken), None) => {
             let how = optional_read(w, taken)
             expr(&w, taken, how)

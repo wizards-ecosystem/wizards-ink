@@ -423,15 +423,22 @@ impl Compiler<'_> {
         let sources: Vec<CaptureSrc> = roots
             .into_iter()
             .map(|(index, root)| {
-                // A non-escaping closure shares the frame's cell; an escaping one copies, boxed if it mutates.
+                // An immutable guard binding is still a loan. Box its copy only if captured.
+                let guard_view = match root {
+                    Root::Local(slot) => self.guard_view(slot).map(Root::Local),
+                    Root::Capture(_) => None,
+                };
+                let source = guard_view.unwrap_or(root);
                 let boxed = capture_cells.contains(&(index as u32));
-                match (escaping, boxed) {
-                    (false, _) => CaptureSrc::Shared(root),
-                    (true, true) => CaptureSrc::Boxed(root),
-                    (true, false) => CaptureSrc::Snapshot(Operand::new(
-                        root,
+                if !escaping && guard_view.is_none() {
+                    CaptureSrc::Shared(source)
+                } else if !escaping || boxed {
+                    CaptureSrc::Boxed(source)
+                } else {
+                    CaptureSrc::Snapshot(Operand::new(
+                        source,
                         moved_or_copied(moved.contains(&(index as u32))),
-                    )),
+                    ))
                 }
             })
             .collect();

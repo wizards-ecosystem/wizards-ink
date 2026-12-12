@@ -90,10 +90,10 @@ fn flow(body: &Body, op: Op, tables: Tables<'_>) -> Flow {
     let mut uses: Vec<_> = effects.uses().collect();
     // A normal return delivers every inout parameter as well as the explicit
     // result. Its final store is observable even if the callee never reads it.
-    if matches!(op, Op::Return(_)) {
+    if let Op::Return(result) = op {
         for (slot, param) in body.params.iter().enumerate() {
             let reg = slot as Reg;
-            if param.mode == ParamMode::Inout && !uses.contains(&reg) {
+            if param.mode == ParamMode::Inout && reg != result {
                 uses.push(reg);
             }
         }

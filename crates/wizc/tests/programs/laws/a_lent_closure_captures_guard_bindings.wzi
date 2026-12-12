@@ -1,0 +1,45 @@
+// run
+// rules: R-CONTROL
+struct Entry {
+    items: List<Int>
+}
+
+enum Choice {
+    Left(Entry)
+    Right(Int, Entry)
+}
+
+fn test_with(probe: fn() -> Bool) -> Bool {
+    probe()
+}
+
+fn select(choice: Choice, enabled: Bool) -> Int {
+    match choice {
+        Left(entry) | Right(_, entry) if enabled
+            && test_with(
+                fn() {
+                    assert enabled
+                    entry.items.len() == 0
+                },
+            ) => 0
+        Left(entry) | Right(_, entry) if entry.items.len() == 1
+            && test_with(fn() { test_with(fn() { entry.items[0] == 17 }) }) =>
+            entry.items[0]
+        _ => -1
+    }
+}
+
+fn main() {
+    assert select(Left(Entry(items: [17])), true) == 17
+    assert select(Right(1, Entry(items: [17])), false) == 17
+    assert select(Left(Entry(items: [])), true) == 0
+    assert select(Left(Entry(items: [])), false) == -1
+    for want in [1, 2] {
+        let result = match Some(want) {
+            Some(value) if test_with(fn() { value == 1 }) =>
+                test_with(fn() { value == 1 })
+            _ => false
+        }
+        assert result == (want == 1)
+    }
+}

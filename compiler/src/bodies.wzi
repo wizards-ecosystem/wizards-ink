@@ -133,6 +133,7 @@ struct Checker {
     typed: List<Typed>
     /// The constants typed so far, by index in the world's.
     consts: Map<Int, TypeId>
+    const_mode: Bool
     dump_count: Int
     lines: List<(Int, Int, String, String)>
     not_yet: String?
@@ -351,6 +352,7 @@ fn checker(
         returns,
         typed: [],
         consts: Map<Int, TypeId>(),
+        const_mode: false,
         dump_count,
         lines: [],
         not_yet: None,
@@ -1307,7 +1309,7 @@ fn constant(c: inout Checker, node: NodeId, id: Int) {
     begin(&c, typed.Owner.OfConstant(id), node, [], c.world.types.unit())
     let annotation = c.world.consts[id].annotation
     let ty = match view.constant_value(c.s, node) {
-        Some(value) => infer_expr(&c, value, annotation)
+        Some(value) => const_expression(&c, value, annotation)
         None => {
             let failed = c.world.types.failed()
             record(&c, node, false, failed)
@@ -1338,7 +1340,7 @@ fn function(c: inout Checker, node: NodeId, id: Int) {
                 }
                 for side in 1..sides.len() {
                     if view.is_expression(view.kind(c.s, sides[side])) {
-                        let _ = infer_expr(&c, sides[side], Some(param.ty))
+                        let _ = const_expression(&c, sides[side], Some(param.ty))
                         break
                     }
                 }
@@ -1435,6 +1437,14 @@ fn unwrapped(s: Syntax, node: NodeId) -> NodeId {
     found
 }
 
+fn const_expression(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
+    let outer = c.const_mode
+    c.const_mode = true
+    let ty = infer_expr(&c, node, expected)
+    c.const_mode = outer
+    ty
+}
+
 /// The expression's type, checked against `expected` where one is given, and written down
 /// where stage 0 writes it; parentheses are transparent.
 fn infer_expr(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
@@ -1443,6 +1453,17 @@ fn infer_expr(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             Some(inner) => infer_expr(&c, inner, expected)
             None => c.world.types.failed()
         }
+    }
+    if c.const_mode && view.kind(c.s, node) == ClosureExpr {
+        error_at(
+            &c,
+            "const-expr",
+            node,
+            "this must be compile-time evaluable: literals, constants, constructors, arithmetic, and collections of those",
+        )
+        let failed = c.world.types.failed()
+        record(&c, node, false, failed)
+        return failed
     }
     let ty = synthesize(&c, node, expected)
     if let Some(want) = expected {
@@ -2146,7 +2167,10 @@ fn place_path(c: inout Checker, node: NodeId) -> List<(NodeId, TypeId)> {
                 }
                 None => c.world.types.failed()
             }
-            FieldExpr if !root => field_type(&c, step, ty, member_name(c, step))
+            FieldExpr if !root => match member_word(c, step) {
+                Some(member) => field_type(&c, step, ty, member)
+                None => c.world.types.failed()
+            }
             IndexExpr if !root =>
                 index_into(&c, step, ty, view.children(c.s, step).get(1), true)
             FieldExpr | IndexExpr => c.world.types.failed()
@@ -2637,8 +2661,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     }
     let declared = c.catalog.fns[(c.module, word.text)] ?? []
     if declared.len() == 1 {
-        c.resolutions[node.index] = typed.Resolution.FunctionRef(declared[0])
-        return function_value(&c, Declared(declared[0]))
+        return declared_value(&c, node, declared[0], word.text)
     }
     if c.world.modules[c.module].failed.contains(word.text) {
         return c.world.types.failed()
@@ -2656,6 +2679,9 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 )
             }
         }
+        if sealed_representation(&c, def, node) {
+            return c.world.types.failed()
+        }
         c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
         return variant_value(&c, def, variant)
     }
@@ -2670,14 +2696,15 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
                 c.resolutions[node.index] = typed.Resolution.BuiltinRef(id)
                 return function_value(&c, Provided(id))
             }
-            c.resolutions[node.index] = typed.Resolution.FunctionRef(fns[0])
-            return function_value(&c, Declared(fns[0]))
+            return declared_value(&c, node, fns[0], word.text)
         }
         if builtins.len() + fns.len() == 0 {
             if let Some(def) = value_type(c, word.text) {
                 let made = c.world.defs[def]
-                if made.kind != DefKind.EnumDef
-                    && !(made.sealed && made.module != c.module) {
+                if made.kind != DefKind.EnumDef {
+                    if sealed_representation(&c, def, node) {
+                        return c.world.types.failed()
+                    }
                     c.resolutions[node.index] = typed.Resolution.ConstructorRef(def)
                     return function_value(&c, Construct(def))
                 }
@@ -2705,15 +2732,16 @@ fn constructor_or_variant(
             let structure_fits = value_candidate_fits(&c, Construct(structure), wanted)
             let variant_fits = value_candidate_fits(&c, Variant(def, variant), wanted)
             if structure_fits && !variant_fits {
-                let made = c.world.defs[structure]
-                if made.sealed && made.module != c.module {
-                    not_yet(&c, "an opaque constructor read as a value")
+                if sealed_representation(&c, structure, node) {
                     return c.world.types.failed()
                 }
                 c.resolutions[node.index] = typed.Resolution.ConstructorRef(structure)
                 return function_value(&c, Construct(structure))
             }
             if variant_fits && !structure_fits {
+                if sealed_representation(&c, def, node) {
+                    return c.world.types.failed()
+                }
                 c.resolutions[node.index] = typed.Resolution.VariantRef(def, variant)
                 return variant_value(&c, def, variant)
             }
@@ -2982,6 +3010,35 @@ fn function_value(c: inout Checker, target: Target) -> TypeId {
     c.world.types.function(slots.map(fn(slot) { slot.ty }), result, Row.Uses(effects))
 }
 
+fn declared_value(c: inout Checker, node: NodeId, id: Int, written: String) -> TypeId {
+    let found = c.world.fns[id]
+    let params = found.signature.params
+    if params.any(fn(param) { param.passing == Passing.Inout }) {
+        error_at(
+            &c,
+            "inout-fn-value",
+            node,
+            "`{written}` has an inout parameter, so it can only be called directly, not passed as a value",
+        )
+    } else if params.any(fn(param) { param.passing == Passing.Read }) {
+        error_at(
+            &c,
+            "read-fn-value",
+            node,
+            "`{written}` has a read parameter, so it can only be called directly, not passed as a value: pass a closure that calls it",
+        )
+    } else if found.generics.witnesses.len() > 0 {
+        error_at(
+            &c,
+            "bounded-fn-value",
+            node,
+            "`{written}` has an interface bound, so it can only be called directly, not passed as a value: pass a closure that calls it",
+        )
+    }
+    c.resolutions[node.index] = typed.Resolution.FunctionRef(id)
+    function_value(&c, Declared(id))
+}
+
 /// A target's parameters and result, its type parameters made fresh unknowns.
 fn signature(c: inout Checker, target: Target) -> (List<Slot>, TypeId, List<TypeId>) {
     match target {
@@ -3221,6 +3278,68 @@ fn check_type_visibility(c: inout Checker, def: Int, module: String, site: NodeI
     }
 }
 
+fn sealed_representation(c: inout Checker, def: Int, site: NodeId) -> Bool {
+    sealed_at(&c, def, view.start(c.s, site), view.end(c.s, site))
+}
+
+fn sealed_at(c: inout Checker, def: Int, start: Int, end: Int) -> Bool {
+    let found = c.world.defs[def]
+    let owner = if found.module < 0 { c.world.prelude } else { found.module }
+    if !found.public || !found.sealed || owner == c.module {
+        return false
+    }
+    let module = c.world.modules[owner].name
+    var qualifier = ""
+    if owner != c.world.prelude {
+        let imports = c.world.modules[c.module].imports
+        let aliases = imports.keys().filter(fn(alias) { imports[alias] == Some(owner) })
+        qualifier = "{aliases.sorted().get(0) ?? module}."
+    }
+    var operations = Set<String>()
+    for operation in c.world.fns {
+        if operation.module == owner && operation.public
+            && mentions_nominal(c.world.types, operation.signature.result, def) {
+            operations.add(operation.name)
+        }
+    }
+    let options = if operations.len() == 0 {
+        "this module exposes no public operation that returns it yet"
+    } else {
+        let names = operations
+            .to_list()
+            .sorted()
+            .map(fn(name) { "`{qualifier}{name}`" })
+            .join(", ")
+        "public operations that return it: {names}"
+    }
+    let message =
+        "`{qualifier}{found.name}` has a sealed representation outside module `{module}`: use its public operations; {options}"
+    c.diagnostics.push(report.error("sealed-representation", start, end, message))
+    true
+}
+
+fn mentions_nominal(known: types.Types, root: TypeId, wanted: Int) -> Bool {
+    var pending = [root]
+    var seen = Set<TypeId>()
+    while let Some(ty) = pending.pop() {
+        if seen.contains(ty) {
+            continue
+        }
+        seen.add(ty)
+        match known.kind(ty) {
+            Nominal(def, _) if def == wanted => return true
+            Nominal(_, parts) | Tuple(parts) | Container(_, parts) =>
+                pending.extend(known.items(parts))
+            Callable(parts, result, _) => {
+                pending.push(result)
+                pending.extend(known.items(parts))
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 enum ModuleMember {
     DeclaredType(Int)
     Constant(Int)
@@ -3266,6 +3385,9 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
     if !optional {
         match qualifier(&c, base) {
             EnumNamed(def) => {
+                if sealed_representation(&c, def, node) {
+                    return c.world.types.failed()
+                }
                 let variant =
                     variant_member(
                         &c,
@@ -3288,10 +3410,13 @@ fn field(c: inout Checker, node: NodeId, parts: List<NodeId>) -> TypeId {
         let element = fresh(&c)
         let option = option_of(&c, element)
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
-        let ty = field_type(&c, node, element, member.text)
+        let ty = field_type(&c, node, element, member)
+        if is_failed(&c, ty) {
+            return ty
+        }
         return wrap_optional(&c, node, ty)
     }
-    field_type(&c, node, base_ty, member.text)
+    field_type(&c, node, base_ty, member)
 }
 
 fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> TypeId {
@@ -3309,9 +3434,7 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
                 )
             } else {
                 check_type_visibility(&c, def, name, node)
-                if made.sealed && made.module != c.module {
-                    not_yet(&c, "an opaque constructor read as a value")
-                } else {
+                if !sealed_representation(&c, def, node) {
                     c.resolutions[node.index] = typed.Resolution.ConstructorRef(def)
                     return function_value(&c, Construct(def))
                 }
@@ -3338,25 +3461,33 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
                 )
             }
             if ids.len() == 1 {
-                c.resolutions[node.index] = typed.Resolution.FunctionRef(ids[0])
-                return function_value(&c, Declared(ids[0]))
+                return declared_value(&c, node, ids[0], qualified)
             }
-            error_at(
-                &c,
-                "ambiguous-name",
-                node,
-                "`{qualified}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {qualified}(x) }}",
-            )
+            ambiguous_module_value(&c, node, qualified)
         }
-        Builtins(ids) if ids.len() == 1 => {
-            wrapper_primitive(&c, node, ids[0])
-            c.resolutions[node.index] = typed.Resolution.BuiltinRef(ids[0])
-            return function_value(&c, Provided(ids[0]))
+        Builtins(ids) => {
+            let ambient = ids.filter(fn(id) { !c.world.builtins[id].capability })
+            let chosen = if ambient.len() == 1 { ambient } else { ids }
+            if chosen.len() == 1 {
+                let id = chosen[0]
+                wrapper_primitive(&c, node, id)
+                c.resolutions[node.index] = typed.Resolution.BuiltinRef(id)
+                return function_value(&c, Provided(id))
+            }
+            ambiguous_module_value(&c, node, qualified)
         }
-        Builtins(_) => not_yet(&c, "an overloaded built-in read as a value")
         Absent => unknown_module_member(&c, name, member, node)
     }
     c.world.types.failed()
+}
+
+fn ambiguous_module_value(c: inout Checker, node: NodeId, qualified: String) {
+    error_at(
+        &c,
+        "ambiguous-name",
+        node,
+        "`{qualified}` is several functions, and a value can only be one of them: call it here, or wrap the one you mean: fn(x) {{ {qualified}(x) }}",
+    )
 }
 
 /// A `?.` member's type as an `Option`, flattened when the member already gives one.
@@ -3366,14 +3497,18 @@ fn wrap_optional(c: inout Checker, node: NodeId, ty: TypeId) -> TypeId {
     if flattens { shallow(&c, ty) } else { option_of(&c, ty) }
 }
 
-fn field_type(c: inout Checker, node: NodeId, base: TypeId, member: String) -> TypeId {
+fn field_type(c: inout Checker, node: NodeId, base: TypeId, member: view.Word) -> TypeId {
     let found = shallow(&c, base)
     match c.world.types.kind(found) {
         Nominal(def, run) => {
+            if c.world.defs[def].kind != DefKind.EnumDef
+                && sealed_at(&c, def, member.start, member.end) {
+                return c.world.types.failed()
+            }
             let args = c.world.types.items(run)
             let fields = c.world.defs[def].fields
             for at in 0..fields.len() {
-                if fields[at].name == member {
+                if fields[at].name == member.text {
                     c.fields[node.index] = at
                     return c.world.types.instantiate(fields[at].ty, args)
                 }
@@ -3983,7 +4118,6 @@ fn call_typed(
     expected: TypeId?,
     arg_types: inout List<TypeId>,
 ) -> TypeId {
-    let (slots, result, type_args) = signature(&c, target)
     if let Some(site) = c.calling {
         match target {
             Provided(id) => wrapper_primitive(&c, site, id)
@@ -4000,8 +4134,17 @@ fn call_typed(
                     )
                 }
             }
+            Construct(def) | Variant(def, _) => {
+                if sealed_representation(&c, def, site) {
+                    ignored(&c, args)
+                    return c.world.types.failed()
+                }
+            }
             _ => {}
         }
+    }
+    let (slots, result, type_args) = signature(&c, target)
+    if let Some(site) = c.calling {
         apply_written(&c, site, target, type_args)
     }
     let hints = match expected {
@@ -4339,13 +4482,25 @@ fn method(
         match map_place(&c, base) {
             Derived(place_ty) => {
                 let targets = inout_only(c, dot_targets(&c, member, place_ty))
+                if targets.len() == 0 {
+                    return unknown_method(&c, written, place_ty, args, Derived(place_ty))
+                }
                 return method_call(&c, targets, args, base, place_ty, expected)
             }
             Direct(place_ty, read_ty) => {
                 let read = dot_targets(&c, member, read_ty)
-                let written = inout_only(c, dot_targets(&c, member, place_ty))
-                if read.len() == 0 && written.len() > 0 {
-                    return method_call(&c, written, args, base, place_ty, expected)
+                if read.len() == 0 {
+                    let targets = inout_only(c, dot_targets(&c, member, place_ty))
+                    if targets.len() == 0 {
+                        return unknown_method(
+                            &c,
+                            written,
+                            read_ty,
+                            args,
+                            Direct(place_ty, read_ty),
+                        )
+                    }
+                    return method_call(&c, targets, args, base, place_ty, expected)
                 }
                 return method_call(&c, read, args, base, read_ty, expected)
             }
@@ -4383,7 +4538,7 @@ fn module_call(
     if let DeclaredType(def) = reached {
         if c.world.defs[def].kind != DefKind.EnumDef {
             check_type_visibility(&c, def, name, node)
-            return finish_call(&c, Construct(def), args, None, expected)
+            return finish_call(&c, constructor(c, def, args), args, None, expected)
         }
     }
     match reached {
@@ -4430,7 +4585,11 @@ fn dot_call(
     }
     let tiers = dot_tiers(&c, member.text, receiver)
     let result = match held_function(&c, receiver, member.text) {
-        Some((field, held)) if tiers.all(fn(tier) { tier.len() == 0 }) => {
+        Some((def, field, held)) if tiers.all(fn(tier) { tier.len() == 0 }) => {
+            if sealed_at(&c, def, member.start, member.end) {
+                ignored(&c, args)
+                return c.world.types.failed()
+            }
             if let Some(call) = c.calling {
                 c.fields[call.index] = field
             }
@@ -4438,7 +4597,7 @@ fn dot_call(
         }
         None if tiers.all(fn(tier) { tier.len() == 0 })
             && !infer.unsolved(c.infer, &c.world.types, receiver) =>
-            return unknown_method(&c, member, receiver, args)
+            return unknown_method(&c, member, receiver, args, Unmapped)
         _ => tiered_call(&c, tiers, args, base, receiver, expected)
     }
     if optional { wrap_optional(&c, node, result) } else { result }
@@ -4449,6 +4608,7 @@ fn unknown_method(
     member: view.Word,
     receiver: TypeId,
     args: List<Argument>,
+    map: MapPlace,
 ) -> TypeId {
     let receiver = shallow(&c, receiver)
     match c.world.types.kind(receiver) {
@@ -4460,8 +4620,21 @@ fn unknown_method(
     }
     let shown = shown_resolved(&c, receiver)
     var message = "no in-scope function `{member.text}` takes {shown} first"
-    if let Some(near) = method_suggestion(&c, member.text, receiver) {
-        message = "{message}. Did you mean `{near}`?"
+    match map {
+        Direct(place, _) => {
+            let place = shown_resolved(&c, place)
+            message =
+                "{message}. A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
+        }
+        Derived(_) => {
+            message =
+                "{message}. A nested map entry is a place, so it needs an `inout` first parameter"
+        }
+        Unmapped | Plain(_) => {
+            if let Some(near) = method_suggestion(&c, member.text, receiver) {
+                message = "{message}. Did you mean `{near}`?"
+            }
+        }
     }
     c.diagnostics.push(report.error("unknown-method", member.start, member.end, message))
     ignored(&c, args)
@@ -4498,7 +4671,11 @@ fn method_suggestion(c: inout Checker, written: String, receiver: TypeId) -> Str
 }
 
 /// The index and type of the receiver's field named `member` when it holds a function.
-fn held_function(c: inout Checker, receiver: TypeId, member: String) -> (Int, TypeId)? {
+fn held_function(
+    c: inout Checker,
+    receiver: TypeId,
+    member: String,
+) -> (Int, Int, TypeId)? {
     let found = shallow(&c, receiver)
     let (def, run) = match c.world.types.kind(found) {
         Nominal(def, run) => (def, run)
@@ -4510,7 +4687,7 @@ fn held_function(c: inout Checker, receiver: TypeId, member: String) -> (Int, Ty
         if fields[at].name == member {
             let ty = c.world.types.instantiate(fields[at].ty, args)
             return match c.world.types.kind(ty) {
-                Callable(_, _, _) => Some((at, ty))
+                Callable(_, _, _) => Some((def, at, ty))
                 _ => None
             }
         }
@@ -5272,8 +5449,8 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 if c.binding != Binding.Matching && names.is_capitalised(written) {
                     return refutable(&c, node)
                 }
-                if let Some((def, variant)) = pattern_variant(&c, written, ty) {
-                    let _ = variant_pattern(&c, node, def, variant, ty, [])
+                if let Some(def) = pattern_enum(&c, written, ty) {
+                    variant_pattern(&c, node, def, words[0], ty, [])
                     return
                 }
                 // Over a failed value stage 0 binds only a lowercase name; a capital one names nothing.
@@ -5284,19 +5461,18 @@ fn bind_pattern(c: inout Checker, node: NodeId, ty: TypeId) {
                 return
             }
             let path = words.map(fn(word) { word.text })
-            let written = path[path.len() - 1]
+            let written = words.last() ?? return
             let found = if path.len() == 1 {
-                pattern_variant(&c, written, ty)
+                pattern_enum(&c, written.text, ty)
             } else {
-                qualified_variant(&c, path)
+                qualified_enum(c, path)
             }
             let arguments = match payload {
                 Some(list) => view.children(c.s, list)
                 None => []
             }
             match found {
-                Some((def, variant)) =>
-                    variant_pattern(&c, node, def, variant, ty, arguments)
+                Some(def) => variant_pattern(&c, node, def, written, ty, arguments)
                 None => struct_pattern(&c, node, path, ty, arguments)
             }
         }
@@ -5560,20 +5736,21 @@ fn mark_names(c: inout Checker, node: NodeId) {
 
 /// The variant a one-word pattern names: of the matched enum when its type is known, else a bare
 /// variant in scope.
-fn pattern_variant(c: inout Checker, written: String, ty: TypeId) -> (Int, Int)? {
+fn pattern_enum(c: inout Checker, written: String, ty: TypeId) -> Int? {
     let found = shallow(&c, ty)
     match c.world.types.kind(found) {
-        Nominal(def, _) if c.world.defs[def].kind == DefKind.EnumDef => {
-            if let Some(variant) = variant_index(c, def, written) {
-                return Some((def, variant))
-            }
-        }
+        Nominal(def, _) if c.world.defs[def].kind == DefKind.EnumDef
+            && variant_index(c, def, written).is_some() => return Some(def)
         _ => {}
     }
-    if names.is_capitalised(written) { bare_variant(c, written) } else { None }
+    if names.is_capitalised(written) {
+        bare_variant(c, written).map(fn((def, _)) { def })
+    } else {
+        None
+    }
 }
 
-fn qualified_variant(c: inout Checker, path: List<String>) -> (Int, Int)? {
+fn qualified_enum(c: Checker, path: List<String>) -> Int? {
     let def = match path.len() {
         2 => type_named(c, path[0]) ?? return None
         3 => {
@@ -5582,28 +5759,28 @@ fn qualified_variant(c: inout Checker, path: List<String>) -> (Int, Int)? {
         }
         _ => return None
     }
-    if c.world.defs[def].kind != DefKind.EnumDef {
-        return None
-    }
-    let variant = variant_index(c, def, path[path.len() - 1]) ?? return None
-    Some((def, variant))
+    if c.world.defs[def].kind == DefKind.EnumDef { Some(def) } else { None }
 }
 
 fn variant_pattern(
     c: inout Checker,
     node: NodeId,
     def: Int,
-    variant: Int,
+    written: view.Word,
     ty: TypeId,
     arguments: List<NodeId>,
 ) {
     refutable(&c, node)
+    if sealed_at(&c, def, written.start, written.end) {
+        return mark_names(&c, node)
+    }
     let name = c.world.defs[def].name
-    let words = view.words(c.s, node)
-    let written = words[words.len() - 1]
     let wanted = "`{name}.{written.text}` matches `{name}`"
     let args =
         nominal_parts(&c, node, def, ty, wanted, written.start, written.end) ?? return
+    let variant =
+        variant_member(&c, def, written, written.start, written.end)
+            ?? return mark_names(&c, node)
     let declared = c.world.defs[def].variants[variant]
     var position = 0
     var slots = List<(Int, NodeId)>()
@@ -5637,8 +5814,17 @@ fn struct_pattern(
     arguments: List<NodeId>,
 ) {
     let def = match path.len() {
-        1 => type_named(c, path[0])
-        3 => match c.world.modules[c.module].imports[path[0]] {
+        1 => {
+            let named = type_named(c, path[0])
+            let base = shallow(&c, ty)
+            match c.world.types.kind(base) {
+                Nominal(def, _) if named.is_none()
+                    && c.world.defs[def].kind != DefKind.EnumDef
+                    && c.world.defs[def].name == path[0] => Some(def)
+                _ => named
+            }
+        }
+        2 => match c.world.modules[c.module].imports[path[0]] {
             Some(module) => module_type(c, module, path[1])
             None => None
         }
@@ -5650,6 +5836,18 @@ fn struct_pattern(
             not_yet(&c, "a pattern stage 0 reads otherwise")
             return
         }
+    }
+    if sealed_representation(&c, declared, node) {
+        return mark_names(&c, node)
+    }
+    if path.len() == 2 && view.child(c.s, node, PatArgList).is_none() {
+        error_at(
+            &c,
+            "pattern-type",
+            node,
+            "`{path[0]}.{path[1]}` is a struct pattern and needs `(...)`",
+        )
+        return
     }
     let name = c.world.defs[declared].name
     let wanted = "`{name}(...)` matches `{name}`"

@@ -204,6 +204,8 @@ pub enum CheckedOperation {
 pub struct Builtin {
     name: String
     operation: CheckedOperation
+    /// Whether this is an explicit-capability operation rather than an ambient form.
+    capability: Bool
     module: Int
     generics: Generics
     signature: Signature

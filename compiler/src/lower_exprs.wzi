@@ -400,7 +400,7 @@ pub fn name(l: inout Lowering, step: Step) {
 /// A binding read: named in place when nothing can change it before its consumer reads it, else
 /// loaded, a copyable value copied and any other moved.
 fn local(l: inout Lowering, step: Step, slot: Int) {
-    let reg = Register(index: slot)
+    let reg = lower.guard_view(l, slot) ?? Register(index: slot)
     let ty = l.typed.slots[slot]
     let copied = copied(&l, ty)
     match step.want {
@@ -1011,13 +1011,21 @@ pub fn closure_value(l: inout Lowering, node: NodeId, dst: Register) -> Bool {
     var sources = List<wirm.CaptureSource>()
     var class = Ownership.Counted
     for index in 0..found.captures.len() {
-        let (root, ty) = match found.captures[index] {
-            CapturesSlot(slot) => (Local(Register(index: slot)), l.typed.slots[slot])
-            CapturesCapture(outer) => (lower.capture_root(l, outer), l.captured[outer].ty)
+        let (root, ty, guard_view) = match found.captures[index] {
+            CapturesSlot(slot) => {
+                let guard_view = lower.guard_view(l, slot)
+                (
+                    Local(guard_view ?? Register(index: slot)),
+                    l.typed.slots[slot],
+                    guard_view.is_some(),
+                )
+            }
+            CapturesCapture(outer) =>
+                (lower.capture_root(l, outer), l.captured[outer].ty, false)
         }
-        let source = if !found.escaping {
+        let source = if !found.escaping && !guard_view {
             wirm.CaptureSource.Shared(root)
-        } else if found.capture_cells.contains(index) {
+        } else if !found.escaping || found.capture_cells.contains(index) {
             wirm.CaptureSource.Boxed(root)
         } else {
             let mode = if copied(&l, ty) { Copied } else { Moved }
