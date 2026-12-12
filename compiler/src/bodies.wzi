@@ -865,7 +865,7 @@ fn finish(c: inout Checker) {
         let node = entry.node ?? continue
         if view.kind(c.s, node) == MapExpr && view.children(c.s, node).len() > 0 {
             if let Some(key) = container_part(&c, Some(entry.ty), "Map", 0) {
-                require_hashable(&c, node, key, false)
+                let _ = require_hashable(&c, node, key, false)
             }
         }
     }
@@ -1316,7 +1316,7 @@ fn require_call_traits(
         _ => None
     }
     if let Some(set) = hashed {
-        require_hashable(&c, site, type_args[0], set)
+        let _ = require_hashable(&c, site, type_args[0], set)
     }
     for at in 0..type_args.len() {
         let ty = type_args[at]
@@ -1359,16 +1359,16 @@ fn require_call_traits(
     }
 }
 
-/// `map-key-type` or `set-element-type` at `site` unless `ty` can be hashed.
-fn require_hashable(c: inout Checker, site: NodeId, ty: TypeId, set: Bool) {
+/// `map-key-type` or `set-element-type` at `site` unless `ty` can be hashed; whether it can be.
+fn require_hashable(c: inout Checker, site: NodeId, ty: TypeId, set: Bool) -> Bool {
     let resolved = infer.resolved(c.infer, &c.world.types, ty)
     match c.world.types.kind(resolved) {
-        Failed | Never | Unsolved(_) => return
+        Failed | Never | Unsolved(_) => return true
         _ => {}
     }
     let table = traits.table(c.known.traits, world.Trait.Hash, c.module)
     if traits.holds(c.world, table, resolved, c.bounds) {
-        return
+        return true
     }
     let culprit = traits.blame(&c.world, table, resolved, c.bounds)
     let shown = c.world.display(c.generics, resolved)
@@ -1385,6 +1385,7 @@ fn require_hashable(c: inout Checker, site: NodeId, ty: TypeId, set: Bool) {
         _ => "`{shown}` {position} `{blamed}` has no hash"
     }
     error_at(&c, code, site, message)
+    false
 }
 
 /// Whether an `Ord` or `Hash` bound among `bounds` fails on `ty`, which already says it is not `Eq`.
@@ -6662,6 +6663,10 @@ fn lower(c: inout Checker, node: NodeId) -> TypeId {
             if let Some(bounds) = world.container(c.world.built_in_types, written.text) {
                 let table = traits.table(c.known.traits, world.Trait.Transfer, c.module)
                 for at in 0..args.len() {
+                    if bounds.get(at) == Some(Some(world.Trait.Hash))
+                        && !require_hashable(&c, node, args[at], written.text == "Set") {
+                        args[at] = c.world.types.failed()
+                    }
                     if bounds.get(at) == Some(Some(world.Trait.Transfer))
                         && !traits.holds(c.world, table, args[at], c.bounds) {
                         c
