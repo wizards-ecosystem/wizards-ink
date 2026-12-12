@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The fuzz build's rustc: AFL's coverage instruments this repository's crates and no dependency.
 
-Coverage hooks inside Cranelift and regalloc2 cost most of an `engine_parties` execution and steer nothing the targets check.
+Coverage hooks inside a dependency slow every execution and steer nothing the targets check.
 """
 
 import os

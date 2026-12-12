@@ -1,49 +1,15 @@
-#[path = "../../crates/wizc/tests/support/generated.rs"]
-mod generated;
-
 use std::io::Read;
 
 use wizc::RootDatabase;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 use wizc::diagnostics::Diagnostic;
-use wizc::interp::{self, ModuleUnit};
 use wizc::package::{self, Identity, Lock, LockSource, LockedPackage, Version};
 use wizc::project::{self, ModuleData};
 use wizc::syntax::tree::Child;
-use wizc::vm;
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_INPUT_BYTES: u64 = 1024 * 1024;
-
-/// The generator's draws read from the input, one byte each, and 0 once it runs out, so a shorter input is a simpler
-/// program and every input names one (Hypothesis, ECOOP 2020; Zest, ISSTA 2019); each draw's bound is kept.
-struct ByteChoices<'bytes> {
-    bytes: &'bytes [u8],
-    bounds: Vec<usize>,
-}
-
-impl generated::Choices for ByteChoices<'_> {
-    fn below(&mut self, n: usize) -> usize {
-        let byte = self.bytes.get(self.bounds.len()).copied().unwrap_or(0);
-        self.bounds.push(n);
-        usize::from(byte) % n
-    }
-}
-
-fn choices(bytes: &[u8]) -> ByteChoices<'_> {
-    ByteChoices {
-        bytes,
-        bounds: Vec::new(),
-    }
-}
-
-/// The bound of each draw `engine_parties` makes from `data`, in order: what a mutation must stay within.
-pub fn party_bounds(data: &[u8]) -> Vec<usize> {
-    let mut drawn = choices(data);
-    generated::rich_program(&mut drawn);
-    drawn.bounds
-}
 
 /// The invariant the fuzz target `name` (a `[[bin]]` of this crate) holds every input to.
 pub fn target(name: &str) -> Option<fn(&[u8])> {
@@ -51,13 +17,11 @@ pub fn target(name: &str) -> Option<fn(&[u8])> {
         "lexer" => check_tokens,
         "parser" => check_tree,
         "formatter_idempotence" => check_formatting,
-        "backend_differential" => check_backends,
         "package_file_parser" => check_package_file,
         "package_resolver" => check_package_resolution,
         "wirm_image" => check_image,
         "checker" => check_program,
         "portable_artifact" => check_portable_artifact,
-        "engine_parties" => check_parties,
         _ => return None,
     })
 }
@@ -120,105 +84,6 @@ pub fn check_formatting(data: &[u8]) {
     };
     let twice = wizc::fmt::format(&once).expect("formatter output remains formattable");
     assert_eq!(once, twice);
-}
-
-/// A generated program gives the same answer on the tree walker, the VM and native code.
-pub fn check_backends(data: &[u8]) {
-    if data.len() > 4096 {
-        return;
-    }
-    compare_backends(&generated_source(data)).unwrap_or_else(|error| panic!("{error}"));
-}
-
-/// A generated rich program agrees on every party ([`compare_parties`]).
-pub fn check_parties(data: &[u8]) {
-    if data.len() > 4096 {
-        return;
-    }
-    compare_parties(&party_source(data)).unwrap_or_else(|error| panic!("{error}"));
-}
-
-/// The program a choice target generates from `data`: what one of its crashes reproduces from source.
-pub fn generated_program(name: &str, data: &[u8]) -> Option<String> {
-    Some(match name {
-        "backend_differential" => generated_source(data),
-        "engine_parties" => party_source(data),
-        _ => return None,
-    })
-}
-
-pub type SourceCheck = fn(&str) -> Result<(), String>;
-
-/// The check a choice target's invariant holds a generated program to, so a reduced program is judged the same way.
-pub fn source_check(name: &str) -> Option<SourceCheck> {
-    Some(match name {
-        "backend_differential" => compare_backends,
-        "engine_parties" => compare_parties,
-        _ => return None,
-    })
-}
-
-fn generated_source(data: &[u8]) -> String {
-    generated::assemble(&generated::program(&mut choices(data)))
-}
-
-fn party_source(data: &[u8]) -> String {
-    generated::assemble(&generated::probed(&generated::rich_program(&mut choices(
-        data,
-    ))))
-}
-
-pub fn compare_backends(source: &str) -> Result<(), String> {
-    let modules = syntax_clean_modules(source)?;
-    let checked = clean_check(&modules)?;
-    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-    let arguments = vec!["main.wzi".to_owned()];
-    let mut walked = Vec::new();
-    let walked_panic = interp::run_main(
-        &checked,
-        &units,
-        arguments.clone(),
-        interp::eval::TEST_SEED,
-        &mut walked,
-    )
-    .err()
-    .unwrap_or_default();
-    let mut compiled = Vec::new();
-    let compiled_panic = vm::run_main(
-        &checked,
-        &units,
-        arguments,
-        interp::eval::TEST_SEED,
-        &mut compiled,
-    )
-    .err()
-    .unwrap_or_default();
-    if (walked.as_slice(), walked_panic.as_str()) != (compiled.as_slice(), compiled_panic.as_str())
-    {
-        return Err(format!(
-            "backend divergence\n{source}\ntree: {:?}\nvm: {:?}",
-            (String::from_utf8_lossy(&walked), walked_panic),
-            (String::from_utf8_lossy(&compiled), compiled_panic)
-        ));
-    }
-    Ok(())
-}
-
-/// A rich generated program, probed after every statement of `main`, gives the same output and exit to every party
-/// that covers it: the VM, native code, unoptimized native code and the reference oracle, compared at each probe
-/// as JIT-Picking compares its state hashes (Bernhard et al., CCS 2022).
-pub fn compare_parties(source: &str) -> Result<(), String> {
-    let outcomes = generated::parties_outcome(source)
-        .map_err(|why| format!("the generator wrote a program that {why}\n{source}"))?;
-    for ((party, _), outcome) in generated::PARTIES.iter().zip(&outcomes).skip(1) {
-        if outcome.is_some() && *outcome != outcomes[0] {
-            return Err(format!(
-                "{party} diverged from the VM\n{source}\nvm: {:?}\n{party}: {outcome:?}",
-                outcomes[0]
-            ));
-        }
-    }
-    Ok(())
 }
 
 /// Decoding an image never panics or overreaches, and an image that decodes and verifies is the one encoding of its program.
@@ -508,26 +373,11 @@ fn syntax_clean_modules(source: &str) -> Result<Vec<ModuleData>, String> {
         let found = module.syntax_diagnostics();
         if !found.is_empty() {
             return Err(format!(
-                "generated source has syntax diagnostics: {found:?}"
+                "the source has syntax diagnostics: {found:?}"
             ));
         }
     }
     Ok(modules)
-}
-
-fn clean_check(modules: &[ModuleData]) -> Result<Checked, String> {
-    let checked = project::check_modules(modules, 0).map_err(|error| error.to_string())?;
-    for tables in checked.module_tables() {
-        let errors: Vec<_> = tables
-            .diagnostics
-            .iter()
-            .filter(|diagnostic| diagnostic.severity == wizc::diagnostics::Severity::Error)
-            .collect();
-        if !errors.is_empty() {
-            return Err(format!("generated source does not check: {errors:?}"));
-        }
-    }
-    Ok(checked)
 }
 
 #[cfg(test)]

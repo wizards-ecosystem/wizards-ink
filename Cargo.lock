@@ -1721,18 +1721,9 @@ name = "wizards-ink-fuzz"
 version = "0.0.0"
 dependencies = [
  "wizc",
- "wizcore",
  "wizexec",
- "wizgen",
  "wizir",
  "wizrt",
-]
-
-[[package]]
-name = "wizards-ink-fuzz-mutator"
-version = "0.0.0"
-dependencies = [
- "wizards-ink-fuzz",
 ]
 
 [[package]]

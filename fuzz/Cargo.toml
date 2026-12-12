@@ -8,10 +8,8 @@ publish = false
 [dependencies]
 wizc = { path = "../crates/wizc" }
 wizexec = { path = "../crates/wizexec" }
-wizgen = { path = "../crates/wizgen" }
 wizir = { path = "../crates/wizir" }
 wizrt = { path = "../crates/wizrt" }
-wizcore = { path = "../crates/wizcore" }
 
 [lints]
 workspace = true
@@ -33,13 +31,6 @@ bench = false
 [[bin]]
 name = "formatter_idempotence"
 path = "fuzz_targets/formatter_idempotence.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "backend_differential"
-path = "fuzz_targets/backend_differential.rs"
 test = false
 doc = false
 bench = false
@@ -75,13 +66,6 @@ bench = false
 [[bin]]
 name = "portable_artifact"
 path = "fuzz_targets/portable_artifact.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "engine_parties"
-path = "fuzz_targets/engine_parties.rs"
 test = false
 doc = false
 bench = false

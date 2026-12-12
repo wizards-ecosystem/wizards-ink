@@ -9,17 +9,18 @@ case in a fresh forkserver child.
 | `lexer` | Token spans are contiguous, ordered UTF-8 boundaries that reconstruct the source |
 | `parser` | The recovered tree reconstructs the token stream and keeps every node and child in bounds |
 | `formatter_idempotence` | Formatting successful input twice produces the same bytes |
-| `backend_differential` | The tree-walking and bytecode backends agree on stdout and panic text for generated, well-typed, terminating programs |
 | `package_file_parser` | Parsing a package file, lockfile, or registry index is bounded, and what parses emits text that parses to the same document |
 | `package_resolver` | Version selection is the greatest minimum over every version reached, including through requirement loops, the same under every ordering of requirements, satisfies each requirement, is charged to the request, and yields a lock that holds up offline and parses back to itself |
 | `wirm_image` | Decoding a WIR-M image never panics and allocates in proportion to its input, and an image that decodes and verifies re-encodes to its own bytes |
 | `checker` | Checking a program that parses cleanly never panics, finds the same diagnostics twice, and under a work budget the first byte picks either finds them within it or stops at it |
 | `portable_artifact` | A portable artifact that decodes re-encodes to its own bytes, and running any input ends within its step, frame, register and output bounds without a panic |
-| `engine_parties` | A generated program with tasks, channels, resources, errors and supervision, probed after every statement, gives the same output and exit on the VM, native code, unoptimized native code and, where it covers the program, the reference oracle |
+
+Generated programs are swept by `crates/wizc/tests/differential.rs`, not fuzzed here: each one is checked and
+compiled for every engine, about two executions a second, too slow for coverage-guided fuzzing to get past its seeds.
 
 ## Tracked seed corpora
 
-The checked corpus contains 77 seeds and 554,112 bytes. The selection considered the
+The checked corpus contains 62 seeds and 554,082 bytes. The selection considered the
 `.wzi` files under `examples/` and `crates/wizc/tests/`,
 then kept one compact seed for each materially different accepted, recovery, backend,
 or package shape. The four image seeds are the WIR-M images of `examples/v0.1/hello.wzi`,
@@ -37,13 +38,11 @@ task scope, capabilities and exclusivity, and the accepted `examples/v0.2/traits
 | `lexer` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 2,251 |
 | `parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 12 | 7,040 |
 | `formatter_idempotence` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 7 | 1,188 |
-| `backend_differential` | The generator's choices, one byte a draw and 0 once the input ends, limited to 4,096 bytes | 8 | 16 |
 | `package_file_parser` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB | 6 | 1,747 |
 | `package_resolver` | A nonempty cyclic byte-choice stream that picks the versions, requirements and roots of five packages | 4 | 237 |
 | `wirm_image` | The bytes of one image, limited to 1 MiB | 16 | 540,398 |
 | `checker` | Bytes from offset zero, decoded with lossy UTF-8, limited to 64 KiB; the first byte also picks the work budget | 8 | 5,818 |
 | `portable_artifact` | The bytes of one portable artifact, limited to 1 MiB | 2 | 491 |
-| `engine_parties` | The rich generator's choices, read the same way, limited to 4,096 bytes | 7 | 14 |
 
 Each target's invariant is a function in `src/lib.rs`, and the binary only feeds it standard input.
 The crate's seed test replays every corpus and regression input of every `[[bin]]` through its
@@ -75,11 +74,7 @@ python3 scripts/fuzz_matrix.py --target lexer --seconds-per-target 300
 
 Omit `--target` to run every target; repeat it to pick several; `--jobs N` fuzzes N targets side by side.
 Each campaign also starts from the corpus kept under `--corpus` (`~/wizzy-fuzz-corpus` by default, outside the
-tree), and its queue, minimised by `cargo afl cmin`, replaces that corpus afterwards. A choice seed is two bytes,
-the statement count and the first statement's form, so it names the simplest program with that form.
-`engine_parties` runs with the custom mutator in `fuzz/mutator` only (`AFL_CUSTOM_MUTATOR_ONLY`): it runs the
-generator to learn the bound of each draw an input makes, then redraws one choice, redraws or splices everything
-after one, or deletes or repeats a run, and drops what no draw reads, so a redraw always changes the program. The script builds offline
+tree), and its queue, minimised by `cargo afl cmin`, replaces that corpus afterwards. The script builds offline
 with `cargo afl build --locked --profile fuzz` (optimized, assertions kept), instrumenting this
 repository's crates and no dependency (`scripts/fuzz_rustc.py`), then fuzzes each target from its seeds for
 `--seconds-per-target` under a wall-clock deadline that kills the whole process group. The run
@@ -89,9 +84,7 @@ when all of that holds. The report lists each target's requested and actual run 
 executions and executions per second, corpus count, new paths and coverage, the kept corpus, crashes and hangs. AFL's output is under
 `target/fuzz-matrix/targets/<target>/afl-output/default/`.
 
-A crash of `backend_differential` or `engine_parties` is written beside itself as the program it
-generates (`<crash>.wzi`) and reduced by `wzi reduce` to `<crash>_reduced.wzi`, judged by
-`fuzz/examples/triage.rs` to fail with the same first line. When a run finds any other crash or hang, reproduce it from that directory, reduce it with `cargo afl
+When a run finds a crash or hang, reproduce it from that directory, reduce it with `cargo afl
 tmin`, then add one stable reproducer to `fuzz/regressions/<target>/`. The crate's seed test
 (part of `cargo test --workspace`, the commit tier) replays every seed and regression of every target
 against the target's invariant in `src/lib.rs`, so the fix is held on every change. Keep a separate fixture only for a distinct root cause or

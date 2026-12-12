@@ -196,7 +196,7 @@ GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 # ASPLOS 2010), with unreached statements deleted (EMI, Le et al., PLDI 2014) and with rule
 # violations written in (Hephaestus, Chaliasos et al., PLDI 2022).
 NIGHT: dict[str, tuple[Command, ...]] = {
-    "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "5", "--seconds-per-target", "5400"),),
+    "fuzz": ((PY, "scripts/fuzz_matrix.py", "--jobs", "8", "--seconds-per-target", "3000"),),
     "soak": ((
         *SOAK, "--skip", LINKED_EXECUTABLES, "--skip", LINKED_COMPONENT,
         "--skip", BOOTSTRAP, "--skip", GENERATIONS,

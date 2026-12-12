@@ -15,7 +15,6 @@ members = [
     "crates/wizvm",
     "crates/wizrt-target-witness",
     "fuzz",
-    "fuzz/mutator",
     "tools/wizir-instructions",
 ]
 
