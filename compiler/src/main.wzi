@@ -258,7 +258,6 @@ fn check_options(args: List<String>, count: Int) -> CheckOptions uses io, proc {
                 "error: invalid check option `{diagnostics.visible(arg)}`\n\n{usage}\n",
             )
             exit(2)
-            return CheckOptions(operands: [], format: CheckFormat.Human, deny: false)
         } else {
             operands.push(arg)
         }
@@ -432,9 +431,13 @@ fn check_project(caps: Caps, wanted: Project, options: CheckOptions)
     var clean = true
     var entries = List<json.Value>()
     for index in 0..opened.count {
+        let issues = diagnostics.ordered(analysis.issues[index])
+        if issues.len() == 0 {
+            continue
+        }
         let module = opened.modules[index]
-        let source = diagnostics.source(module.path, module.outlined.text.encode_utf8())
-        for issue in diagnostics.ordered(analysis.issues[index]) {
+        let source = diagnostics.source(module.path, module.outlined.syntax.source)
+        for issue in issues {
             if options.format == CheckFormat.Json {
                 entries.push(diagnostics.structured(source, issue))
             } else {
