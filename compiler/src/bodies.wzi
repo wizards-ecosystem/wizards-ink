@@ -5815,13 +5815,17 @@ fn dot_call(
         expect(&c, base, base_ty, option, "`?.` needs an Option, and this")
     }
     let tiers = dot_tiers(&c, member.text, receiver)
-    if through_hole(&c, receiver) || is_never(&c, receiver) {
-        let winner = first_matching_tier(tiers)
-        if winner.is_none() || tiers[winner ?? 0].len() != 1 {
-            let message =
-                "the receiver's type isn't known yet, so `{member.text}` can't be resolved: annotate it"
-            return unreached_call(&c, node, receiver, message, args)
-        }
+    let winner = first_matching_tier(tiers)
+    let unpicked = winner.is_none() || tiers[winner ?? 0].len() != 1
+    let message =
+        "the receiver's type isn't known yet, so `{member.text}` can't be resolved: annotate it"
+    if unpicked && (through_hole(&c, receiver) || is_never(&c, receiver)) {
+        return unreached_call(&c, node, receiver, message, args)
+    }
+    if winner.is_some() && unpicked && unbound(&c, receiver) {
+        error_at(&c, "cannot-infer", node, message)
+        ignored(&c, args)
+        return c.world.types.failed()
     }
     let result = match held_function(&c, receiver, member.text) {
         Some((def, field, held)) if tiers.all(fn(tier) { tier.len() == 0 }) => {
@@ -6182,9 +6186,8 @@ fn united(
     receiver: TypeId,
     tiers: List<List<Target>>,
 ) -> List<List<Target>> {
-    match c.world.types.kind(shallow(&c, receiver)) {
-        Unsolved(_) => {}
-        _ => return tiers
+    if !unbound(&c, receiver) {
+        return tiers
     }
     var all = List<Target>()
     for tier in tiers {
@@ -6195,6 +6198,13 @@ fn united(
         }
     }
     [all]
+}
+
+fn unbound(c: inout Checker, ty: TypeId) -> Bool {
+    match c.world.types.kind(shallow(&c, ty)) {
+        Unsolved(_) => true
+        _ => false
+    }
 }
 
 pub enum ReceiverUse {
