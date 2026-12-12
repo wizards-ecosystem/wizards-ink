@@ -49,6 +49,64 @@ fn a_scaffolded_project_says_hello_and_passes_its_test() {
 }
 
 #[test]
+fn memory_report_includes_unused_types_and_lists_filled_after_creation() {
+    let root = project("memory-layouts");
+    let source = "\
+struct Point {
+    x: Int
+    y: Int
+}
+
+enum Marker {
+    Empty,
+    At(Int)
+}
+
+enum Uninhabited {}
+
+fn main() {
+    var samples: List<Int128> = []
+    samples.push(18446744073709551619)
+    let initial: List<Int128> = [18446744073709551619]
+    assert samples == initial
+}
+";
+    write_main(&root, source);
+
+    let json = wzi(&root, &["explain-memory", "--json"]);
+    assert!(json.status.success(), "{}", text(&json));
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&json.stdout).expect("memory rows");
+    let plain = wzi(&root, &["explain-memory"]);
+    assert!(plain.status.success(), "{}", text(&plain));
+    let rendered = text(&plain);
+    for name in ["Point", "Marker.Empty", "Marker.At", "Uninhabited"] {
+        let row = rows
+            .iter()
+            .find(|row| row["declaration"] == name)
+            .unwrap_or_else(|| panic!("missing layout for {name}"));
+        let start = row["at"]["span"]["start"].as_u64().unwrap() as usize;
+        let end = row["at"]["span"]["end"].as_u64().unwrap() as usize;
+        assert_eq!(&source[start..end], name.rsplit('.').next().unwrap());
+        assert!(rendered.contains(name), "{rendered}");
+    }
+    let main = rows.iter().find(|row| row["function"] == "main").unwrap();
+    let decisions = main["decisions"].as_array().unwrap();
+    for place in ["[]", "[18446744073709551619]"] {
+        let layout = decisions
+            .iter()
+            .find(|decision| decision["place"] == place)
+            .and_then(|decision| decision["layout"].as_str())
+            .unwrap_or_else(|| panic!("missing layout for {place}"));
+        assert!(
+            layout.contains("Int128") && layout.contains("16 bytes"),
+            "{layout}"
+        );
+        assert!(rendered.contains(layout), "{rendered}");
+    }
+    let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
+}
+
+#[test]
 fn a_query_uses_diagnostic_positions_and_keeps_ranked_fits_in_brief_answers() {
     let root = project("query");
     write_main(&root, "fn main() {\n    let _: Int = ???\n}\n");

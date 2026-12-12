@@ -156,9 +156,13 @@ struct Scheduler<'run> {
     ready: Ready,
     host_ops: BTreeMap<OpId, TaskKey>,
     next_channel: u64,
-    termination: Option<Box<Panic>>,
-    global_exit: Option<(TaskKey, Box<Panic>)>,
+    global_exit: Option<Termination>,
     global_suppressed: Vec<Panic>,
+}
+
+struct Termination {
+    initiator: Option<TaskKey>,
+    primary: Box<Panic>,
 }
 
 enum Progress {
@@ -205,7 +209,6 @@ pub fn run(
         ready: Ready::default(),
         host_ops: BTreeMap::new(),
         next_channel: 0,
-        termination: None,
         global_exit: None,
         global_suppressed: Vec::new(),
     }
@@ -345,10 +348,10 @@ impl Scheduler<'_> {
                 span,
                 stack,
             ));
-            self.termination = Some(failure.clone());
-            self.global_exit = Some((TaskKey::ROOT, failure));
+            self.begin_termination(failure, None);
+        } else {
+            self.cancel(TaskKey::ROOT);
         }
-        self.cancel(TaskKey::ROOT);
         true
     }
 
@@ -372,15 +375,7 @@ impl Scheduler<'_> {
                 NativeExecutionStep::Terminating(failure, remaining) => {
                     task.fuel = remaining;
                     if self.global_exit.is_none() {
-                        self.global_exit = Some((task.key, failure));
-                        if task.key != TaskKey::ROOT {
-                            self.cancel(TaskKey::ROOT);
-                        }
-                        for scope in task.scopes.iter().rev().filter(|scope| !scope.shielded) {
-                            for &child in scope.children.values().rev() {
-                                self.cancel(child);
-                            }
-                        }
+                        self.begin_termination(failure, Some(task));
                     }
                     continue;
                 }
@@ -451,14 +446,7 @@ impl Scheduler<'_> {
 
     fn checkpoint(&mut self, task: &mut Task) -> bool {
         if task.cancelling && !task.execution.closing() {
-            let failure = if task.key == TaskKey::ROOT {
-                self.termination.take()
-            } else {
-                None
-            }
-            .unwrap_or_else(|| {
-                task.failure(self.host, FailureCause::Cancellation, "task cancelled")
-            });
+            let failure = task.failure(self.host, FailureCause::Cancellation, "task cancelled");
             self.abandon_host(task);
             task.fail_handoff(self.host, failure);
         } else if let Some(failed) = task.scopes.iter_mut().find(|scope| {
@@ -1073,14 +1061,42 @@ impl Scheduler<'_> {
         }
     }
 
+    fn begin_termination(&mut self, primary: Box<Panic>, initiator: Option<&Task>) {
+        self.global_exit = Some(Termination {
+            initiator: initiator.map(|task| task.key),
+            primary,
+        });
+        let live: Vec<_> = self
+            .tasks
+            .iter()
+            .flatten()
+            .filter(|task| {
+                let Some(parent) = task.parent else {
+                    return true;
+                };
+                let owner = initiator
+                    .filter(|owner| owner.key == parent.owner)
+                    .or_else(|| self.tasks.get_task(parent.owner))
+                    .expect("a child has a live scope owner");
+                !owner
+                    .scopes
+                    .iter()
+                    .any(|scope| scope.key == parent.scope && scope.shields_body())
+            })
+            .map(|task| task.key)
+            .collect();
+        for key in live {
+            self.cancel(key);
+        }
+    }
+
     fn cancel(&mut self, key: TaskKey) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
             if self
                 .global_exit
                 .as_ref()
-                .is_some_and(|(owner, _)| *owner == key)
-                && key != TaskKey::ROOT
+                .is_some_and(|exit| exit.initiator == Some(key))
             {
                 continue;
             }
@@ -1095,7 +1111,7 @@ impl Scheduler<'_> {
                     .iter()
                     .rev()
                     .chain(task.detached.values().rev().map(|(scope, _)| scope))
-                    .filter(|scope| !scope.shielded)
+                    .filter(|scope| !scope.shields_body())
                     .flat_map(|scope| scope.children.values().rev().copied()),
             );
             if !(matches!(task.wait, Some(Wait::Host(_))) && task.execution.closing()) {
@@ -1141,9 +1157,9 @@ impl Scheduler<'_> {
             }
             Err(failure) => {
                 *handle.borrow_mut() = TaskResult::Cancelled;
-                if let Some((initiator, primary)) = &mut self.global_exit {
-                    if *initiator == task.key {
-                        primary.complete_termination(*failure);
+                if let Some(exit) = &mut self.global_exit {
+                    if exit.initiator == Some(task.key) {
+                        exit.primary.complete_termination(*failure);
                     } else if failure.cause.is_cancellation() {
                         self.global_suppressed.extend(failure.suppressed);
                     } else {
@@ -1188,11 +1204,15 @@ impl Scheduler<'_> {
     }
 
     fn root_outcome(&mut self, outcome: Outcome) -> Outcome {
-        let Some((owner, mut primary)) = self.global_exit.take() else {
+        let Some(Termination {
+            initiator,
+            mut primary,
+        }) = self.global_exit.take()
+        else {
             return outcome;
         };
         if let Err(failure) = outcome {
-            if owner == TaskKey::ROOT {
+            if initiator == Some(TaskKey::ROOT) {
                 primary.complete_termination(*failure);
             } else if failure.cause.is_cancellation() {
                 self.global_suppressed.extend(failure.suppressed);
@@ -1208,6 +1228,10 @@ impl Scheduler<'_> {
 }
 
 impl Scope {
+    fn shields_body(&self) -> bool {
+        self.shielded && self.domain.is_some()
+    }
+
     fn record_failure(&mut self, failure: Box<Panic>) {
         match &mut self.failure {
             Some(primary) => primary.suppress(*failure),

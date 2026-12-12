@@ -9,7 +9,7 @@ pub(super) fn explain_memory(file: Option<&Path>, json: bool, offline: bool) -> 
         Ok(opened) => opened,
         Err(code) => return code,
     };
-    let explained = match wizc::memory::explain(&session) {
+    let explained = match wizc::memory::explain_program(&session) {
         Ok(explained) => explained,
         Err(wizc::memory::ExplainError::Compiler(error)) => {
             return fail(Format::of(json), error);
@@ -27,10 +27,10 @@ pub(super) fn explain_memory(file: Option<&Path>, json: bool, offline: bool) -> 
     let written = if json {
         outln!(
             "{}",
-            serde_json::to_string_pretty(&explained).expect("decisions serialize")
+            serde_json::to_string_pretty(&explained).expect("memory report serializes")
         )
     } else {
-        out!("{}", wizc::memory::render(&explained))
+        out!("{}", explained.render())
     };
     console::exit(written, ExitCode::SUCCESS)
 }

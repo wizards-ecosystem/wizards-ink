@@ -1,23 +1,25 @@
 //! `wzi explain-memory`: what the memory engine decided, and where.
-//! Decisions are read back out of the emitted code, never predicted from the source.
+//! Decisions come from emitted code and checked types.
 
-use wizexec::interp::heap::RuntimeCounters;
-
+use serde::ser::SerializeSeq as _;
+use std::collections::HashMap;
 use std::fmt::{self, Write as _};
+use std::mem::size_of;
 
 use crate::api::{Location, Session};
-use crate::ast::ExprKind;
+use crate::ast::{ExprKind, Item};
 use crate::check::NameRes;
+use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
 use crate::interp::ModuleUnit;
-use wizexec::interp::ExecutionError;
+use wizexec::interp::heap::{BlockHeader, RuntimeCounters};
+use wizexec::interp::{ExecutionError, value::Value};
 use wizir::builtin::Builtin;
 use wizir::code::{
     Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Program,
-    Proj, Root, ScalarType,
+    Proj, Root,
 };
 use wizir::ids::ExprId;
-use wizir::numeric::FloatKind;
 use wizir::span::Span;
 
 const EMPTY_REPORT: &str = "nothing here owns anything long enough to decide about.\n\n\
@@ -70,6 +72,39 @@ pub struct FnMemory {
     pub decisions: Vec<Decision>,
 }
 
+#[derive(Debug, serde::Serialize)]
+pub struct DeclaredLayout {
+    pub declaration: String,
+    pub layout: String,
+    pub at: Location,
+}
+
+#[derive(Debug)]
+pub struct MemoryReport {
+    pub functions: Vec<FnMemory>,
+    pub declarations: Vec<DeclaredLayout>,
+}
+
+impl MemoryReport {
+    pub fn render(&self) -> String {
+        render_report(&self.functions, &self.declarations)
+    }
+}
+
+impl serde::Serialize for MemoryReport {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut rows =
+            serializer.serialize_seq(Some(self.functions.len() + self.declarations.len()))?;
+        for function in &self.functions {
+            rows.serialize_element(function)?;
+        }
+        for declaration in &self.declarations {
+            rows.serialize_element(declaration)?;
+        }
+        rows.end()
+    }
+}
+
 #[derive(Debug)]
 pub enum ExplainError {
     Compiler(CompilerError),
@@ -111,6 +146,7 @@ struct BodyScan<'scan> {
     program: &'scan Program,
     body: &'scan Body,
     module_index: usize,
+    list_elements: &'scan HashMap<Span, &'scan Ty>,
 }
 
 impl BodyScan<'_> {
@@ -118,7 +154,7 @@ impl BodyScan<'_> {
         let builtins = &self.program.world.builtins;
         let mut decisions = Vec::new();
         for (pc, (op, span)) in self.body.code.iter().zip(&self.body.spans).enumerate() {
-            if let Some(layout) = built_layout(self.body, op) {
+            if let Some(layout) = built_layout(op, *span, self.list_elements) {
                 decisions.push(Decision {
                     layout: Some(layout),
                     ..self.decision("built", 0, *span)?
@@ -282,6 +318,29 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
 
     let world = &session.checked.world;
     let derived = derived_bodies(session, &program);
+    let list_elements: Vec<_> = session
+        .modules
+        .iter()
+        .zip(session.checked.module_tables())
+        .map(|(module, tables)| {
+            if module.is_standard() {
+                return HashMap::new();
+            }
+            let expressions = module.ast().written_exprs();
+            tables
+                .expr_tys
+                .iter()
+                .filter_map(|(id, ty)| {
+                    let Ty::List(element) = ty else {
+                        return None;
+                    };
+                    let expression = expressions.get(id.0 as usize)?;
+                    matches!(expression.kind, ExprKind::List(_))
+                        .then_some((expression.span, element.as_ref()))
+                })
+                .collect()
+        })
+        .collect();
     let mut reports = Vec::new();
     for (body_index, body) in program.bodies.iter().enumerate() {
         if world.is_prelude(body.module) || derived.contains(&body_index) {
@@ -298,6 +357,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
             program: &program,
             body,
             module_index,
+            list_elements: &list_elements[module_index],
         };
         let decisions = scan.decisions()?;
         if decisions.is_empty() {
@@ -315,12 +375,82 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     Ok(reports)
 }
 
+/// The emitted decisions and the layouts of the program's declared aggregates.
+pub fn explain_program(session: &Session) -> Result<MemoryReport, ExplainError> {
+    let functions = explain(session)?;
+    let mut declarations = Vec::new();
+    let world = session.checked.world();
+    for structure in &world.structs {
+        let Some(module) = session.index_of_module(structure.module) else {
+            continue;
+        };
+        if structure.item.is_none() || structure.generated || session.modules[module].is_standard()
+        {
+            continue;
+        }
+        declarations.push(DeclaredLayout {
+            declaration: structure.name.clone(),
+            layout: aggregate_layout(structure.fields.len()),
+            at: session.location_of(module, structure.name_span)?,
+        });
+    }
+    for enumeration in &world.enums {
+        let Some((module, item)) = session
+            .index_of_module(enumeration.module)
+            .zip(enumeration.item)
+        else {
+            continue;
+        };
+        let source = &session.modules[module];
+        if source.is_standard() {
+            continue;
+        }
+        let Some(Item::Enum(written)) = source.ast().written_items().get(item as usize) else {
+            continue;
+        };
+        if enumeration.variants.is_empty() {
+            declarations.push(DeclaredLayout {
+                declaration: enumeration.name.clone(),
+                layout: "no values".to_string(),
+                at: session.location_of(module, enumeration.name_span)?,
+            });
+        }
+        for ((name, payload), variant) in enumeration.variants.iter().zip(&written.variants) {
+            declarations.push(DeclaredLayout {
+                declaration: format!("{}.{name}", enumeration.name),
+                layout: aggregate_layout(payload.len()),
+                at: session.location_of(module, variant.name.span)?,
+            });
+        }
+    }
+    declarations.sort_by(|left, right| {
+        (&left.at.file, left.at.span.start).cmp(&(&right.at.file, right.at.span.start))
+    });
+    Ok(MemoryReport {
+        functions,
+        declarations,
+    })
+}
+
 /// The human rendering of [`explain`], which the `--json` twin is the data for.
 pub fn render(report: &[FnMemory]) -> String {
-    if report.is_empty() {
+    render_report(report, &[])
+}
+
+fn render_report(report: &[FnMemory], declarations: &[DeclaredLayout]) -> String {
+    if report.is_empty() && declarations.is_empty() {
         return EMPTY_REPORT.to_string();
     }
     let mut text = String::new();
+    for entry in declarations {
+        let _ = writeln!(
+            text,
+            "{}: {}\n  {}\n",
+            entry.declaration,
+            short(&entry.at),
+            entry.layout
+        );
+    }
     for entry in report {
         let _ = writeln!(text, "{}: {}", entry.function, short(&entry.at));
         let width = entry
@@ -346,45 +476,62 @@ pub fn render(report: &[FnMemory]) -> String {
 }
 
 /// The layout a construction gives its value, which both engines share ([ADR-0216]).
-fn built_layout(body: &Body, op: &Op) -> Option<String> {
+fn built_layout(op: &Op, span: Span, list_elements: &HashMap<Span, &Ty>) -> Option<String> {
     let fields = match *op {
         Op::Call(_, Callee::Struct(_) | Callee::Variant(..), _, count, 0)
         | Op::Tuple(_, _, count) => count,
         Op::VariantRef(..) => 0,
-        Op::List(_, start, count) if count > 0 => {
-            return Some(match body.typing.kind(start).and_then(flat_width) {
-                Some((name, width)) => {
-                    format!(
-                        "a flat list of {name}, {width} byte{} per element",
-                        plural(width)
-                    )
-                }
-                None => "a list of 32-byte values, one per element".to_string(),
-            });
-        }
+        Op::List(_, _, count) => return list_layout(list_elements.get(&span)?, count),
         _ => return None,
     };
-    Some(if fields == 0 {
-        "no allocation: every use shares the process's one block of this variant".to_string()
+    Some(aggregate_layout(fields as usize))
+}
+
+fn aggregate_layout(fields: usize) -> String {
+    if fields == 0 {
+        "no guest allocation, each value shares a process-wide block".to_string()
     } else {
+        let header = size_of::<BlockHeader>();
         format!(
-            "one block: a 24-byte header and {fields} field{}, {} bytes",
-            plural(fields as usize),
-            24 + 32 * fields
+            "one block, a {header}-byte header and {fields} field{}, {} bytes",
+            plural(fields),
+            header + size_of::<Value>() * fields
         )
-    })
+    }
+}
+
+fn list_layout(element: &Ty, count: u32) -> Option<String> {
+    let Some((name, width)) = flat_width(element) else {
+        return (count != 0).then(|| match element {
+            Ty::Param(_) | Ty::Var(_) => {
+                "a list whose storage follows its element type".to_string()
+            }
+            _ => format!(
+                "a list of {}-byte values, one per element",
+                size_of::<Value>()
+            ),
+        });
+    };
+    let form = if count == 0 {
+        "an empty list, flat when populated with"
+    } else {
+        "a flat list of"
+    };
+    Some(format!(
+        "{form} {name}, {width} byte{} per element",
+        plural(width)
+    ))
 }
 
 /// A scalar element's name and width in a flat list.
-fn flat_width(kind: ScalarType) -> Option<(&'static str, usize)> {
+fn flat_width(kind: &Ty) -> Option<(&'static str, usize)> {
     Some(match kind {
-        ScalarType::Int => ("Int", 8),
-        ScalarType::Float => ("Float", 8),
-        ScalarType::Bool => ("Bool", 1),
-        ScalarType::Fixed(kind) => (kind.name(), (kind.bits() / 8) as usize),
-        ScalarType::Raw(FloatKind::F32) => ("F32", 4),
-        ScalarType::Raw(FloatKind::F64) => ("F64", 8),
-        ScalarType::Unit => return None,
+        Ty::Int => ("Int", size_of::<i64>()),
+        Ty::Float => ("Float", size_of::<f64>()),
+        Ty::Bool => ("Bool", 1),
+        Ty::Fixed(kind) => (kind.name(), (kind.bits() / 8) as usize),
+        Ty::Raw(kind) => (kind.name(), (kind.bits_kind().bits() / 8) as usize),
+        _ => return None,
     })
 }
 

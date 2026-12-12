@@ -47,16 +47,32 @@ fn quit(ready: Channel<Int>) -> Int uses proc {
     exit(2)
 }
 
+resource Waiting {
+    ready: Channel<Int>,
+    never: Channel<Int>
+}
+
+fn close(waiting: Waiting) uses io {
+    match waiting {
+        Waiting(ready: ready, never: never) => scope {
+            let _ = spawn {
+                let sibling = Sibling(name: "sibling")
+                ready.send(1)
+                let _: Int? = never.receive()
+                let _ = sibling
+            }
+        }
+    }
+    print("sibling cleanup resumes")
+}
+
 fn main() uses io, proc {
     let ready: Channel<Int> = channel(0)
     let never: Channel<Int> = channel(0)
     let root = Root(name: "root")
     scope {
         let _ = spawn {
-            let sibling = Sibling(name: "sibling")
-            ready.send(1)
-            let _: Int? = never.receive()
-            let _ = sibling
+            let _ = Waiting(ready: ready, never: never)
         }
         let _ = spawn quit(ready)
     }
