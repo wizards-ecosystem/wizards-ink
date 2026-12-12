@@ -538,7 +538,11 @@ impl<'checked> Compiler<'checked> {
 
     /// The owners `drops`, newest first, with each of `newer`, newest first with where it was
     /// acquired, placed before the first owner acquired before it.
-    fn by_age(&self, drops: Vec<CleanupDrop>, newer: Vec<(CleanupDrop, usize)>) -> Vec<CleanupDrop> {
+    fn by_age(
+        &self,
+        drops: Vec<CleanupDrop>,
+        newer: Vec<(CleanupDrop, usize)>,
+    ) -> Vec<CleanupDrop> {
         let mut newer = newer.into_iter().peekable();
         let mut entries = Vec::with_capacity(drops.len() + newer.len());
         for drop in drops {

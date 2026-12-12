@@ -29,7 +29,11 @@ impl Compiler<'_> {
                 .iter()
                 .filter(|drop| owned.iter().all(|entry| entry.slot != drop.slot))
                 .map(|drop| {
-                    let fresh = if drop.slot < temps_start { 0 } else { usize::MAX };
+                    let fresh = if drop.slot < temps_start {
+                        0
+                    } else {
+                        usize::MAX
+                    };
                     (drop.clone(), self.acquired(drop.slot).unwrap_or(fresh))
                 })
                 .collect();
