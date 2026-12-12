@@ -180,6 +180,7 @@ struct Checker {
     parameter: Bool
     local_uses: List<LocalUse>
     discarded: List<(NodeId, TypeId)>
+    /// The types of written holes and unknowns derived from them.
     hole_roots: List<TypeId>
     open_iterations: List<(NodeId, TypeId)>
 }
@@ -562,13 +563,6 @@ fn finish(c: inout Checker) {
                     _ => Some(types.display(c.world.types, names, found))
                 }
                 holes[node.index] = typed.Hole(expected)
-            }
-        }
-    }
-    for entry in c.typed {
-        if let Some(node) = entry.node {
-            if view.kind(c.s, node) == HoleExpr {
-                infer.settle_uninhabited(&c.infer, &c.world.types, entry.ty)
             }
         }
     }
@@ -1474,7 +1468,11 @@ fn synthesize(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
             let result = c.owned.result
             c.world.types.nominal(result, [ty, fault])
         }
-        HoleExpr => expected ?? fresh(&c)
+        HoleExpr => {
+            let ty = expected ?? fresh(&c)
+            c.hole_roots.push(ty)
+            ty
+        }
         RejectedStringExpr => {
             type_holes(&c, node)
             c.world.types.failed()
@@ -3285,17 +3283,15 @@ fn call_value(
 }
 
 fn through_hole(c: inout Checker, ty: TypeId) -> Bool {
-    for entry in c.typed {
-        if let Some(node) = entry.node {
-            if view.kind(c.s, node) == HoleExpr
-                && infer.open_in(c.infer, &c.world.types, ty, entry.ty) {
+    if c.hole_roots.len() == 0 {
+        return false
+    }
+    let found = shallow(&c, ty)
+    if let Unsolved(_) = c.world.types.kind(found) {
+        for root in c.hole_roots {
+            if infer.open_in(c.infer, &c.world.types, found, root) {
                 return true
             }
-        }
-    }
-    for root in c.hole_roots {
-        if infer.open_in(c.infer, &c.world.types, ty, root) {
-            return true
         }
     }
     false
