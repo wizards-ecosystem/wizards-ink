@@ -532,7 +532,7 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
     assert_eq!(code, 1, "{stdout} {stderr}");
     assert!(stdout.contains("error[expected-pattern]"), "{stdout}");
     assert!(stdout.contains("warning[hole]"), "{stdout}");
-    assert!(stderr.contains("not-yet"), "{stderr}");
+    assert!(stderr.is_empty(), "{stderr}");
     assert!(!stdout.contains("project: ok"), "{stdout}");
 
     let mut standard_error = host.clone();
