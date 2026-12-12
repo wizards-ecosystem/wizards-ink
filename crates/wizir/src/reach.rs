@@ -134,6 +134,7 @@ impl Walk<'_> {
         };
         let mut native = false;
         for &op in &body.code {
+            // Exhaustive, so an instruction added to the table is classified here before any image can use it.
             match op {
                 Op::Call(_, callee, ..) => {
                     native |= matches!(callee, Callee::Builtin(id) if native_call(program, id));
@@ -150,8 +151,87 @@ impl Walk<'_> {
                         self.body(body);
                     }
                 }
-                Op::Closure(_, body, _) | Op::CallDefault(_, body) => self.body(body),
-                _ => {}
+                Op::Closure(_, closure, _) => {
+                    self.body(closure);
+                    if let Some(&(module, site, instance)) = program
+                        .bodies
+                        .get(closure.0 as usize)
+                        .and_then(|body| body.site.as_ref())
+                        && let Some(&target) = program.closure_bodies.get(&(module.0, site, instance))
+                    {
+                        self.body(target);
+                    }
+                }
+                Op::CallDefault(_, body) => self.body(body),
+                Op::Int(..)
+                | Op::Float(..)
+                | Op::Number(..)
+                | Op::Bool(..)
+                | Op::Str(..)
+                | Op::Unit(..)
+                | Op::Assign(..)
+                | Op::Release(..)
+                | Op::VariantRef(..)
+                | Op::Load(..)
+                | Op::Store(..)
+                | Op::AddInt(..)
+                | Op::SubInt(..)
+                | Op::MulInt(..)
+                | Op::DivInt(..)
+                | Op::RemInt(..)
+                | Op::AddIntImm(..)
+                | Op::SubIntImm(..)
+                | Op::MulIntImm(..)
+                | Op::DivIntImm(..)
+                | Op::RemIntImm(..)
+                | Op::NegInt(..)
+                | Op::AddFloat(..)
+                | Op::SubFloat(..)
+                | Op::MulFloat(..)
+                | Op::DivFloat(..)
+                | Op::RemFloat(..)
+                | Op::NegFloat(..)
+                | Op::Numeric(..)
+                | Op::NumericUnary(..)
+                | Op::Not(..)
+                | Op::Eq(..)
+                | Op::Ne(..)
+                | Op::Lt(..)
+                | Op::Le(..)
+                | Op::Gt(..)
+                | Op::Ge(..)
+                | Op::Jump(..)
+                | Op::JumpIfFalse(..)
+                | Op::JumpIfTrue(..)
+                | Op::JumpIfIntGe(..)
+                | Op::IncrementInt(..)
+                | Op::Return(..)
+                | Op::Cleanup(..)
+                | Op::List(..)
+                | Op::Tuple(..)
+                | Op::Set(..)
+                | Op::Deque(..)
+                | Op::MapLit(..)
+                | Op::ReadPath(..)
+                | Op::WritePath(..)
+                | Op::TupleWrite(..)
+                | Op::CheckPlace(..)
+                | Op::Decompose(..)
+                | Op::Concat(..)
+                | Op::Format(..)
+                | Op::IsVariant(..)
+                | Op::Some(..)
+                | Op::None(..)
+                | Op::IterLen(..)
+                | Op::IterAdvance(..)
+                | Op::IterElem(..)
+                | Op::Panic(..)
+                | Op::Unreachable
+                | Op::Spawn(..)
+                | Op::Supervise(..)
+                | Op::ScopeEnter
+                | Op::ScopeExit
+                | Op::BackEdge(..) => {}
             }
         }
         if native {

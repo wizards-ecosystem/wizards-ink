@@ -139,9 +139,76 @@ fn callbacks_cannot_launder_authority_past_the_launch_filter() {
 
 #[test]
 fn a_target_beyond_the_grammar_is_refused_before_execution() {
-    for flag in ["time:x", "net.listen:api.example.com", "fs.read:"] {
+    for flag in [
+        "time:x",
+        "net.listen:api.example.com",
+        "fs.read:",
+        "nosuch",
+        "native",
+        "native:x",
+    ] {
         assert!(Allowance::parse(&[flag.to_string()], false).is_err());
     }
+}
+
+#[test]
+fn a_launch_requires_what_the_image_code_reaches_whatever_its_tables_claim() {
+    let deny_all = Allowance::parse(&[], true).unwrap();
+    for source in [
+        DEPUTY,
+        RETAINED,
+        "fn speak() uses io {\n    print(\"spoken\")\n}\n\nfn main() uses io {\n    scope {\n        let task = spawn speak()\n        task.join()\n    }\n}\n",
+        "fn speaker() -> fn() uses io {\n    fn() { print(\"spoken\") }\n}\n\nfn call(f: fn() uses io) uses io {\n    f()\n}\n\nfn main() uses io {\n    call(speaker())\n}\n",
+    ] {
+        let (modules, checked) = clean(source);
+        let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+        let program = wizc::vm::compile(&checked, &units).unwrap();
+        let refused = Launch::derive(&program, &deny_all).unwrap_err();
+        assert_eq!(refused.withheld.effects, ["io"], "{source}");
+    }
+    let source = include_str!(
+        "fixtures/embedded/programs/capability_threats/native_held_in_a_constant-01.wzi"
+    )
+    .replace(
+        "fn main() {\n    assert again() == 7\n}",
+        "fn main() uses io {\n    print(\"touched {again()}\")\n}",
+    );
+    let (modules, checked) = clean(&source);
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let bytes = wizir::image::encode(&program).unwrap();
+    let original = Launch::derive(&program, &deny_all).unwrap_err().withheld;
+    assert_eq!(original.effects, ["io"]);
+    assert_eq!(original.native.len(), 1);
+    let (module, item) = (program.bindings[0].module.0, program.bindings[0].item);
+    let edits: [fn(&mut wizir::code::Program); 4] = [
+        |program| program.entry_effects.clear(),
+        |program| {
+            for site in &mut program.bindings {
+                std::sync::Arc::make_mut(&mut site.binding).class = EvidenceClass::TrustedNative;
+            }
+        },
+        |program| program.bindings.clear(),
+        |program| program.components.clear(),
+    ];
+    let mut accepted = 0;
+    for edit in edits {
+        let mut edited = wizir::image::decode(&bytes).unwrap();
+        edit(&mut edited);
+        let Ok(decoded) =
+            wizir::image::encode(&edited).and_then(|bytes| wizir::image::decode(&bytes))
+        else {
+            continue;
+        };
+        accepted += 1;
+        let withheld = Launch::derive(&decoded, &deny_all).unwrap_err().withheld;
+        assert_eq!(withheld.effects, original.effects);
+        assert_eq!(withheld.native.len(), original.native.len());
+        let unflagged = Launch::unflagged_for(&decoded);
+        assert!(unflagged.grants("io"));
+        assert!(unflagged.opens(module, item));
+    }
+    assert!(accepted > 0);
 }
 
 #[test]
