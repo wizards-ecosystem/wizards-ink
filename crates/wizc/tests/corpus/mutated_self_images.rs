@@ -66,8 +66,7 @@ pub(super) fn check(case: &Case, built: &Built, bytes: &[u8]) {
         .unwrap();
     body.code[pc] = Op::Int(dst, 2);
     let changed = image::encode(&changed).expect("the value mutation encodes");
-    let program = image::decode(&changed)
-        .expect("a value-only mutation verifies");
+    let program = image::decode(&changed).expect("a value-only mutation verifies");
     let interpreted = observe(built, case, Engine::Compiled(&program));
     let native = wizgen::compile(&program).expect("the mutated image lowers to native code");
     let compiled = observe(built, case, Engine::CompiledNative(&program, &native));

@@ -249,7 +249,11 @@ impl<'program> ForeignSites<'program> {
     fn new(launch: &Launch, program: &'program Program) -> Result<Self, RecordError> {
         let root = &launch.root;
         let reached = wizir::reach::reach(program, wizir::reach::Entry::Main).unwrap_or_default();
-        if !root.effects.iter().map(String::as_str).eq(reached.effects.iter().copied())
+        if !root
+            .effects
+            .iter()
+            .map(String::as_str)
+            .eq(reached.effects.iter().copied())
             || !root.effects.windows(2).all(|pair| pair[0] < pair[1])
             || !root.bounds.windows(2).all(|pair| pair[0] < pair[1])
             || root

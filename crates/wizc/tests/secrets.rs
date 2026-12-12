@@ -197,8 +197,12 @@ fn a_fault_report_leaves_secret_text_out() {
         let (modules, checked) = backends::checked(&source);
         let units = backends::units(&modules);
         let mut driver = SimulationDriver::new(7);
-        let outcome =
-            vm::run_main_with_driver(&checked, &units, &Launch::unflagged(&checked, &units), &mut driver);
+        let outcome = vm::run_main_with_driver(
+            &checked,
+            &units,
+            &Launch::unflagged(&checked, &units),
+            &mut driver,
+        );
         finished("VM", &driver, outcome)
     })
     .join()

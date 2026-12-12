@@ -6,9 +6,9 @@ use std::process::Command;
 use std::sync::OnceLock;
 use wizc::authority::CheckedLaunch;
 
-use wizexec::authority::Allowance;
 use wizc::project;
 use wizc::vm;
+use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
 use wizexec::execution::{ExecutionProfile, FailureCause};
 use wizexec::foreign::native::libraries::host_triple;

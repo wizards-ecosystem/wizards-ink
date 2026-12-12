@@ -272,7 +272,7 @@ impl Repl {
     ) -> Result<Built, CompileError> {
         let source = Self::render_with_request(items, statements, "", request)?;
         let modules = repl_modules(request, db, source)?;
-        let (inferred, clause) = match self.infer_clause(request, db, &modules) {
+        let (inferred, clause) = match Self::infer_clause(request, db, &modules) {
             Ok(inferred) => inferred,
             Err(error) => return finish_repl_modules(request, modules, Err(error)),
         };
@@ -477,7 +477,6 @@ impl Repl {
     }
 
     fn infer_clause(
-        &self,
         request: &CompilerRequest,
         db: &RootDatabase,
         modules: &[ModuleData],

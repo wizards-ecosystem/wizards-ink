@@ -54,7 +54,6 @@ use wizc::ast::{
     self, ExprKind, ForeignDef, Item, LoopKind, MatchSource, MemberKind, PatKind, StmtKind,
     StrPart, TypeRefKind, UnOp,
 };
-use wizexec::authority::Allowance;
 use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::diagnostics::{Diagnostic, Severity};
@@ -65,6 +64,7 @@ use wizc::syntax;
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::vm::{self, NativeTier};
 use wizcore::{IMPLEMENTED, Rule};
+use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
 use wizexec::execution::ExecutionProfile;
 use wizexec::native::CompiledProgram;
@@ -795,8 +795,8 @@ fn build(case: &Case, analysis: Analysis) -> Result<Built, String> {
         .collect();
     let program = vm::compile(&checked, &units).map_err(|error| error.to_string())?;
     drop(units);
-    let allowance = Allowance::parse(&case.allow, false)
-        .map_err(|error| format!("`// allow:` {error}"))?;
+    let allowance =
+        Allowance::parse(&case.allow, false).map_err(|error| format!("`// allow:` {error}"))?;
     let launch = Launch::derive(&program, &allowance).map_err(|refusal| {
         format!(
             "the launch is refused: {}",
@@ -1783,7 +1783,8 @@ fn executable_against_vm(
         let narrowed;
         let launch = if let StandaloneWorld::Network { listener, .. } = &world {
             let port = listener.local_addr()?.port();
-            let allowance = Allowance::parse(&[
+            let allowance = Allowance::parse(
+                &[
                     "io".into(),
                     "time".into(),
                     format!("net.connect:127.0.0.1:{port}"),

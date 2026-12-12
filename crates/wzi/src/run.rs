@@ -4,10 +4,10 @@ use std::process::ExitCode;
 use wizexec::authority::audit::{Mode, audited};
 use wizexec::authority::record::LaunchRecord;
 use wizexec::authority::{Allowance, AuditLog, Launch, LaunchRefusal};
-use wizir::code::Program;
 use wizexec::execution::ExecutionOptions;
 use wizexec::interp::RunOutcome;
 use wizgen::{Target, Toolchain};
+use wizir::code::Program;
 
 use super::console::{self, WriteFailure, eout, eoutln, outln};
 use super::{

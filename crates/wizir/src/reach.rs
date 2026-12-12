@@ -158,7 +158,6 @@ impl Walk<'_> {
             self.reach.bindings.extend(bindings_called(program, body));
         }
     }
-
 }
 
 fn native_call(program: &Program, id: BuiltinId) -> bool {
@@ -262,7 +261,10 @@ fn step(program: &Program, op: Op, facts: &mut Facts) {
     let made = match op {
         Op::Int(_, value) => Some(Fact::Int(value)),
         Op::Assign(_, source) | Op::Load(_, source)
-            if program.paths.get(source.place.path as usize).is_some_and(Vec::is_empty)
+            if program
+                .paths
+                .get(source.place.path as usize)
+                .is_some_and(Vec::is_empty)
                 && matches!(source.mode, Mode::Copy | Mode::Move) =>
         {
             match source.place.root {

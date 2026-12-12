@@ -7,11 +7,11 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use wizc::authority::CheckedLaunch;
 
-use wizexec::authority::Allowance;
 use wizc::check::Checked;
 use wizc::project::{self, ModuleData};
 use wizc::vm::fault_matrix::SimulationWorld;
 use wizc::{interp, vm};
+use wizexec::authority::Allowance;
 use wizexec::authority::Launch;
 use wizexec::execution::ExecutionProfile;
 use wizexec::runtime::{

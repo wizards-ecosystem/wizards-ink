@@ -77,9 +77,10 @@ impl CheckedLaunch for Launch {
         allowance: &Allowance,
     ) -> Result<Self, LaunchRefusal> {
         let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-        compiled(checked, &units).map_or_else(|| Ok(nothing()), |program| {
-            Self::derive(&program, allowance)
-        })
+        compiled(checked, &units).map_or_else(
+            || Ok(nothing()),
+            |program| Self::derive(&program, allowance),
+        )
     }
 
     fn for_test(
@@ -104,7 +105,11 @@ fn compiled(checked: &Checked, units: &[ModuleUnit<'_>]) -> Option<wizir::code::
 
 /// A program that does not compile runs nothing, so its launch grants nothing.
 fn nothing() -> Launch {
-    Launch::new(RootGrant::new(Vec::new(), Vec::new()), Vec::new(), BTreeSet::new())
+    Launch::new(
+        RootGrant::new(Vec::new(), Vec::new()),
+        Vec::new(),
+        BTreeSet::new(),
+    )
 }
 
 pub(super) fn leaves_inference_complete(code: &str) -> bool {

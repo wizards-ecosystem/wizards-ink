@@ -150,7 +150,10 @@ impl Allowance {
             .iter()
             .filter(|effect| !granted.iter().any(|grant| within(effect, grant)))
             .filter_map(|effect| {
-                let (grant, target) = self.scoped.iter().find(|(grant, _)| within(effect, grant))?;
+                let (grant, target) = self
+                    .scoped
+                    .iter()
+                    .find(|(grant, _)| within(effect, grant))?;
                 Some(AmbientUse {
                     effect: (*effect).to_string(),
                     grant: format!("{grant}:{target}"),
@@ -239,7 +242,11 @@ impl Launch {
 /// The root `reach` gets under `allowance` and the bindings it opens: each one reached when open, only the granted ones
 /// when restricted, so no other library is loaded ([ADR-0223]).
 fn granted(reach: &Reach, reached: &[NativeReach], allowance: &Allowance) -> Launch {
-    let effects: Vec<String> = reach.effects.iter().map(|effect| (*effect).to_string()).collect();
+    let effects: Vec<String> = reach
+        .effects
+        .iter()
+        .map(|effect| (*effect).to_string())
+        .collect();
     let bounds = allowance.bounds(&effects);
     let open = allowance.effects.is_none();
     let opens = reach
@@ -456,7 +463,10 @@ pub enum AllowanceError {
     Unknown(String),
     /// `time:x`: the effect names a capability with nothing to narrow.
     NoTarget(String),
-    Target { grant: String, reason: String },
+    Target {
+        grant: String,
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for AllowanceError {
