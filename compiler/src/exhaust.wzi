@@ -944,7 +944,10 @@ fn rendered(world: World, ty: TypeId, ctor: Ctor, fields: List<String>) -> Strin
         }
         Product => match world.types.kind(ty) {
             Nominal(def, _) if every_wild => "{world.defs[def].name}(..)"
-            Nominal(def, _) => "{world.defs[def].name}({labelled(fields, [])})"
+            Nominal(def, _) => {
+                let labels = world.defs[def].fields.map(fn(field) { field.name })
+                "{world.defs[def].name}({labelled(fields, labels)})"
+            }
             _ => "({labelled(fields, [])})"
         }
     }
