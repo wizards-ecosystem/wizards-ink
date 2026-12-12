@@ -274,8 +274,13 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
             Method.Initialize => {
                 if server.phase != Phase.AwaitingInitialize {
                     error(id, -32600, "the server is already initialized")
-                } else if let Err(why) = initialize(caps, &server, id, message.params) {
-                    error(id, -32602, why)
+                } else if let Err((code, why)) = initialize(
+                    caps,
+                    &server,
+                    id,
+                    message.params,
+                ) {
+                    error(id, code, why)
                 }
             }
             Method.Shutdown => {
@@ -285,7 +290,7 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
             Method.Feature => {
                 match feature(caps, &server, message.method, message.params) {
                     Ok(answer) => lsp_wire.write(tool_rpc.result(id, answer))
-                    Err(why) => error(id, -32602, why)
+                    Err((code, why)) => error(id, code, why)
                 }
             }
             _ => error(id, -32601, "no method `{message.method}`")
@@ -313,14 +318,14 @@ fn dispatch(caps: Caps, server: inout Server, message: Message, method: Method)
     }
 }
 
-fn initialize(
-    caps: Caps,
-    server: inout Server,
-    id: json.Value,
-    params: json.Value,
-) -> Result<(), String>
-    uses env, fs.read, io
-{
+struct Settings {
+    completion: Completion
+    quickfix: Bool
+    workspace_edits: WorkspaceEdits
+    root: String?
+}
+
+fn settings(params: json.Value) -> Result<Settings, String> {
     let capabilities = tool_json.get(params, "capabilities") ?? tool_json.object([])
     if !tool_rpc.object(capabilities) {
         return Err("initialize capabilities must be an object")
@@ -337,22 +342,41 @@ fn initialize(
             return Err("the client must support UTF-16 positions")
         }
     }
-    let completion = try completion_capabilities(capabilities)
-    let quickfix = try lsp_actions.supports(capabilities)
-    let workspace_edits = try workspace_capabilities(capabilities)
-    let root = try root_for(params)
+    Ok(
+        Settings(
+            completion: try completion_capabilities(capabilities),
+            quickfix: try lsp_actions.supports(capabilities),
+            workspace_edits: try workspace_capabilities(capabilities),
+            root: try root_for(params),
+        ),
+    )
+}
+
+fn initialize(
+    caps: Caps,
+    server: inout Server,
+    id: json.Value,
+    params: json.Value,
+) -> Result<(), (Int, String)>
+    uses env, fs.read, io
+{
+    let chosen = match settings(params) {
+        Ok(chosen) => chosen
+        Err(why) => return Err((-32602, why))
+    }
     var warning: String? = None
-    if let Some(root) = root {
-        match query_service.open(caps, &server.service, Target.Project(root)) {
-            Ok(_) => {}
-            Err(why) => {
-                warning = Some(why)
-            }
+    if let Some(root) = chosen.root {
+        if let Err(why) = query_service.open(
+            caps,
+            &server.service,
+            Target.Project(root),
+        ) {
+            warning = Some("Wizzy: workspace was not loaded: {why}")
         }
     }
-    server.completion = completion
-    server.quickfix = quickfix
-    server.workspace_edits = workspace_edits
+    server.completion = chosen.completion
+    server.quickfix = chosen.quickfix
+    server.workspace_edits = chosen.workspace_edits
     server.phase = Phase.AwaitingInitialized
     let sync = tool_json.object(
         [
@@ -361,7 +385,7 @@ fn initialize(
             tool_json.member("save", json.Value.Bool(true)),
         ],
     )
-    let actions = if quickfix {
+    let actions = if chosen.quickfix {
         tool_json.object(
             [tool_json.member("codeActionKinds", tool_json.strings(["quickfix"]))],
         )
@@ -409,46 +433,45 @@ fn initialize(
 }
 
 fn root_for(params: json.Value) -> Result<String?, String> {
-    let root = tool_json.get(params, "rootUri") ?? json.Value.Null
-    match root {
-        json.Value.Text(uri) => {
-            let path = try lsp_paths.from_uri(uri)
-            if tool_paths.virtual(path) {
-                return Err("rootUri must be a local file URI")
-            }
-            Ok(Some(path))
+    match tool_json.get(params, "rootUri") {
+        None | Some(json.Value.Null) => {}
+        Some(json.Value.Text(uri)) => return Ok(Some(try lsp_paths.from_uri(uri)))
+        Some(_) => return Err("rootUri must be a URI or null")
+    }
+    if let Some(json.Value.Array(folders)) = tool_json.get(params, "workspaceFolders") {
+        match tool_json.get(folders.get(0) ?? json.Value.Null, "uri") {
+            None => {}
+            Some(json.Value.Text(uri)) => return Ok(Some(try lsp_paths.from_uri(uri)))
+            Some(_) => return Err("workspace folder URI must be a string")
         }
-        json.Value.Null => Ok(tool_json.text(params, "rootPath"))
-        _ => Err("rootUri must be a file URI or null")
+    }
+    match tool_json.get(params, "rootPath") {
+        None | Some(json.Value.Null) => Ok(None)
+        Some(json.Value.Text(path)) => Ok(Some(path))
+        Some(_) => Err("rootPath must be a path or null")
     }
 }
 
 fn document(params: json.Value) -> Result<(json.Value, String, String), String> {
-    let value =
-        tool_json.get(params, "textDocument") ?? return Err("textDocument is required")
-    let uri = tool_json.text(value, "uri") ?? return Err("textDocument.uri is required")
+    let value = tool_json.get(params, "textDocument") ?? json.Value.Null
+    let uri = tool_json.text(value, "uri") ?? return Err("request needs textDocument.uri")
     let path = try lsp_paths.from_uri(uri)
     Ok((value, uri, path))
 }
 
 fn version(document: json.Value) -> Result<Int, String> {
-    let raw =
-        tool_json.get(document, "version")
-            ?? return Err("textDocument.version is required")
-    match raw {
-        json.Value.Number(token) => {
-            let negative = token.starts_with("-")
-            let digits = if negative { token.slice(1..token.len()) } else { token }
-            let number =
-                tool_json.decimal(digits)
-                    ?? return Err("textDocument.version must be an integer")
-            if number > (if negative { 2147483648 } else { 2147483647 }) {
-                return Err("textDocument.version is outside the integer range")
-            }
-            Ok(if negative { -number } else { number })
-        }
-        _ => Err("textDocument.version must be an integer")
+    let wrong = "textDocument.version must be a signed 32-bit integer"
+    let token = match tool_json.get(document, "version") {
+        Some(json.Value.Number(token)) => token
+        _ => return Err(wrong)
     }
+    let negative = token.starts_with("-")
+    let digits = if negative { token.slice(1..token.len()) } else { token }
+    let number = tool_json.decimal(digits) ?? return Err(wrong)
+    if number > (if negative { 2147483648 } else { 2147483647 }) {
+        return Err(wrong)
+    }
+    Ok(if negative { -number } else { number })
 }
 
 fn update(
@@ -459,80 +482,141 @@ fn update(
 ) -> Result<(), String>
     uses env, fs.read
 {
-    let (document, uri, path) = try document(params)
+    let refused = match method {
+        "textDocument/didOpen" => "opened"
+        "textDocument/didChange" => "changed"
+        "textDocument/didSave" => "saved"
+        _ => "closed"
+    }
+    let (document, uri, path) = match document(params) {
+        Ok(found) => found
+        Err(why) => return Err("Wizzy: document was not {refused}: {why}")
+    }
     let key = tool_paths.absolute(path)
     let current = server.documents[key]
-    match method {
-        "textDocument/didOpen" => {
-            if current.is_some() {
-                return Err("document `{uri}` is already open")
-            }
-            let text =
-                tool_json.text(document, "text")
-                    ?? return Err("textDocument.text is required")
-            if tool_json.text(document, "languageId").is_none() {
-                return Err("didOpen needs textDocument.languageId")
-            }
-            let version = try version(document)
-            try query_service.change(caps, &server.service, path, Some(text), true)
-            server.documents[key] = Document(uri, version)
+    let (failed, change, next) = match staged(method, params, document, uri, current) {
+        Ok(staged) => staged
+        Err(why) => return Err("Wizzy: document was not {refused}: {why}")
+    }
+    if let Some(text) = change {
+        if let Err(why) = query_service.change(
+            caps,
+            &server.service,
+            path,
+            text,
+            method == "textDocument/didOpen",
+        ) {
+            return Err("Wizzy: {failed}: {why}")
         }
+    }
+    match next {
+        Some(document) => {
+            server.documents[key] = document
+        }
+        None => {
+            let _ = server.documents.remove(key)
+        }
+    }
+    Ok(())
+}
+
+// What a document notification changes: the failure context, the buffer change and the open document after it.
+fn staged(
+    method: String,
+    params: json.Value,
+    document: json.Value,
+    uri: String,
+    current: Document?,
+) -> Result<(String, Option<String?>, Document?), String> {
+    if method == "textDocument/didOpen" {
+        let text =
+            tool_json.text(document, "text")
+                ?? return Err("didOpen needs textDocument.text")
+        if tool_json.text(document, "languageId").is_none() {
+            return Err("didOpen needs textDocument.languageId")
+        }
+        let version = try version(document)
+        if current.is_some() {
+            return Err("it is already open")
+        }
+        return Ok(
+            ("document open failed", Some(Some(text)), Some(Document(uri, version))),
+        )
+    }
+    let open = current ?? return Err("it is not open")
+    match method {
         "textDocument/didChange" => {
-            let current = current ?? return Err("document `{uri}` is not open")
             let version = try version(document)
-            if version <= current.version {
-                return Err(
-                    "document version {version} is stale; the current version is {current.version}",
-                )
+            if version <= open.version {
+                return Err("version {version} does not follow {open.version}")
             }
-            let available = tool_json.get(params, "contentChanges") ?? json.Value.Null
-            let changes = match available {
-                json.Value.Array(changes) => changes
-                _ => return Err("contentChanges must be an array")
+            let changes = match tool_json.get(params, "contentChanges") {
+                Some(json.Value.Array(changes)) => changes
+                _ => return Err("didChange needs contentChanges")
             }
             var text: String? = None
             for change in changes {
-                if tool_json.get(change, "range").is_some()
-                    || tool_json.get(change, "rangeLength").is_some() {
-                    return Err("this server accepts full-document changes")
+                let replaced = tool_json.text(change, "text")
+                if tool_json.get(change, "range").is_some() || replaced.is_none() {
+                    return Err("the server accepts only full-document changes")
                 }
-                text = Some(
-                    tool_json.text(change, "text")
-                        ?? return Err("a content change needs text"),
-                )
+                text = replaced
             }
-            if let Some(text) = text {
-                try query_service.change(caps, &server.service, path, Some(text), false)
+            let failed = if text.is_some() {
+                "document reload failed"
+            } else {
+                "diagnostics were not published"
             }
-            server.documents[key] = Document(..current, version)
+            Ok(
+                (
+                    failed,
+                    text.map(fn(text) { Some(text) }),
+                    Some(Document(..open, version)),
+                ),
+            )
         }
-        "textDocument/didClose" => {
-            if current.is_none() {
-                return Err("document `{uri}` is not open")
-            }
-            try query_service.change(caps, &server.service, path, None, false)
-            let _ = server.documents.remove(key)
+        "textDocument/didSave" => match tool_json.get(params, "text") {
+            None => Ok(("document save reload failed", None, Some(open)))
+            Some(json.Value.Text(text)) =>
+                Ok(("document save reload failed", Some(Some(text)), Some(open)))
+            Some(_) => Err("text must be a string")
         }
-        "textDocument/didSave" => {
-            if current.is_none() {
-                return Err("document `{uri}` is not open")
-            }
-            match tool_json.get(params, "text") {
-                None => {}
-                Some(json.Value.Text(text)) =>
-                    try query_service.change(
-                        caps,
-                        &server.service,
-                        path,
-                        Some(text),
-                        false,
-                    )
-                _ => return Err("didSave text must be a string")
-            }
-        }
-        _ => return Err("unsupported document notification")
+        _ => Ok(("document close failed", Some(None), None))
     }
-    Ok(())
+}
+
+fn invalid<T>(result: Result<T, String>) -> Result<T, (Int, String)> {
+    match result {
+        Ok(value) => Ok(value)
+        Err(why) => Err((-32602, why))
+    }
+}
+
+fn failed<T>(result: Result<T, String>) -> Result<T, (Int, String)> {
+    match result {
+        Ok(value) => Ok(value)
+        Err(why) => Err((-32803, why))
+    }
+}
+
+fn coordinate(params: json.Value, field: String) -> Result<Int, String> {
+    let name = "position.{field}"
+    let value =
+        tool_json.get(tool_json.get(params, "position") ?? json.Value.Null, field)
+            ?? return Err("request needs {name}")
+    let number =
+        tool_json.nonnegative(value) ?? return Err("{name} must be an unsigned integer")
+    if number > 2147483647 {
+        return Err("{name} is past the LSP uinteger maximum of 2147483647")
+    }
+    Ok(number)
+}
+
+fn position(params: json.Value) -> Result<(String, Position), String> {
+    let (_, _, path) = try document(params)
+    let line = try coordinate(params, "line")
+    let column = try coordinate(params, "character")
+    Ok((path, Position(line, column)))
 }
 
 fn feature(
@@ -540,60 +624,47 @@ fn feature(
     server: inout Server,
     method: String,
     params: json.Value,
-) -> Result<json.Value, String>
+) -> Result<json.Value, (Int, String)>
     uses env, fs.read
 {
-    if method == "textDocument/codeAction" && !server.quickfix {
-        return Ok(json.Value.Array([]))
-    }
-    let (_, _, path) = try document(params)
     if method == "textDocument/codeAction" {
+        if !server.quickfix {
+            return Ok(json.Value.Array([]))
+        }
+        let (_, _, path) = try invalid(document(params))
         let uri = document_uri(server, path)
-        return lsp_actions.at(server.service, path, uri, params)
+        return invalid(lsp_actions.at(server.service, path, uri, params))
     }
     if method == "textDocument/formatting" {
+        let (_, _, path) = try invalid(document(params))
         let args = tool_json.object([tool_json.member("file", json.Value.Text(path))])
-        let formatted = try query_service.call(caps, &server.service, "format", args)
+        let formatted = try failed(
+            query_service.call(caps, &server.service, "format", args),
+        )
         let text = tool_json.text(formatted, "text") ?? return Ok(json.Value.Null)
-        let (snapshot, index) = try query_service.file_of(server.service, path)
+        let (snapshot, index) = try failed(query_service.file_of(server.service, path))
         let source = snapshot.units[index]
         let whole = Location(source, start: 0, end: source.bytes.len())
         return Ok(json.Value.Array([tool_locations.text_edit(whole, text)]))
     }
-    let at = tool_json.get(params, "position") ?? return Err("position is required")
-    let line =
-        tool_json.integer(at, "line")
-            ?? return Err("position.line must be a non-negative integer")
-    let column =
-        tool_json.integer(at, "character")
-            ?? return Err("position.character must be a non-negative integer")
-    if line > 2147483647 || column > 2147483647 {
-        return Err("the position is outside the uinteger range")
-    }
+    let (path, at) = try invalid(position(params))
     if method == "textDocument/rename" {
         let name =
-            tool_json.text(params, "newName") ?? return Err("rename needs `newName`")
-        let (snapshot, change) = try query_service.rename(
-            caps,
-            server.service,
-            path,
-            Position(line, column),
-            Units.Utf16,
-            name,
+            tool_json.text(params, "newName")
+                ?? return Err((-32602, "rename needs `newName`"))
+        let (snapshot, change) = try invalid(
+            query_service.rename(caps, server.service, path, at, Units.Utf16, name),
         )
-        return workspace_edit(server, snapshot, change)
+        return failed(workspace_edit(server, snapshot, change))
     }
+    let (snapshot, cursor) = try invalid(
+        query_service.selection(server.service, path, at, Units.Utf16),
+    )
     if method == "textDocument/completion" {
-        let (snapshot, cursor) = try query_service.selection(
-            server.service,
-            path,
-            Position(line, column),
-            Units.Utf16,
-        )
-        let (symbols, ranks) = match try query_members.at(snapshot, cursor) {
+        let (symbols, ranks) = match try invalid(query_members.at(snapshot, cursor)) {
             Some(members) => (members, Map<String, Int>())
             None => {
-                let possible = try query_holes.at(snapshot, cursor, false)
+                let possible = try failed(query_holes.at(snapshot, cursor, false))
                 let names = match tool_json.get(possible, "in_scope") {
                     Some(names) => names
                     None =>
@@ -607,7 +678,7 @@ fn feature(
         }
         let list = match symbols {
             json.Value.Array(items) => items
-            _ => return Err("completion candidates must be an array")
+            _ => return Err((-32803, "completion candidates must be an array"))
         }
         let items = list.map(
             fn(symbol) { completion_item(symbol, server.completion, ranks) },
@@ -618,30 +689,26 @@ fn feature(
         ]
         if server.completion.prefix_typability {
             let revision = snapshot.revisions[cursor.index]
-            let answer = try query_prefix.at(snapshot, cursor, revision)
+            let answer = try failed(query_prefix.at(snapshot, cursor, revision))
             reply.push(tool_json.member("prefixTypability", answer))
         }
         return Ok(tool_json.object(reply))
     }
-    let (snapshot, cursor) = try query_service.selection(
-        server.service,
-        path,
-        Position(line, column),
-        Units.Utf16,
-    )
     if method == "textDocument/hover" {
         let hover = query_facts.hover(snapshot, cursor) ?? return Ok(json.Value.Null)
-        var parts = ["**{hover.what}**"]
+        var text = hover.what
         if let Some(kind) = hover.ty {
-            parts.push("```wizzy\n{kind}\n```")
+            if kind != "" {
+                text = "{text}: {kind}"
+            }
         }
         if hover.docs != "" {
-            parts.push(hover.docs)
+            text = "{text}\n\n---\n\n{hover.docs}"
         }
         let contents = tool_json.object(
             [
                 tool_json.member("kind", json.Value.Text("markdown")),
-                tool_json.member("value", json.Value.Text(parts.join("\n\n"))),
+                tool_json.member("value", json.Value.Text(text)),
             ],
         )
         return Ok(tool_json.object([tool_json.member("contents", contents)]))
@@ -878,6 +945,7 @@ fn publish(server: inout Server) uses env, io {
         reported[key] = issues
     }
     var current = Map<String, String>()
+    var fresh = List<(String, Int?, List<json.Value>)>()
     for program in server.service.programs {
         let snapshot = program.snapshot
         for index in 0..snapshot.count {
@@ -892,17 +960,26 @@ fn publish(server: inout Server) uses env, io {
                 None => lsp_paths.uri(source.name)
             }
             current[key] = uri
-            publish_one(
-                uri,
-                document.map(fn(document) { document.version }),
-                reported[key] ?? [],
+            fresh.push(
+                (
+                    uri,
+                    document.map(fn(document) { document.version }),
+                    reported[key] ?? [],
+                ),
             )
         }
     }
+    var stale = List<String>()
     for (key, previous) in server.published {
-        if !current.contains_key(key) || current[key] != Some(previous) {
-            publish_one(previous, None, [])
+        if current[key] != Some(previous) {
+            stale.push(previous)
         }
+    }
+    for uri in stale.sorted() {
+        publish_one(uri, None, [])
+    }
+    for (uri, version, issues) in fresh {
+        publish_one(uri, version, issues)
     }
     server.published = current
 }
@@ -918,7 +995,7 @@ fn lsp_diagnostic(entry: Located) -> json.Value {
                 tool_json.number(if issue.warning { 2 } else { 1 }),
             ),
             tool_json.member("code", json.Value.Text(issue.code)),
-            tool_json.member("source", json.Value.Text("wizzy")),
+            tool_json.member("source", json.Value.Text("wzi")),
             tool_json.member("message", json.Value.Text(issue.message)),
         ],
     )

@@ -305,5 +305,24 @@
     {"send": {"method": "tools/call", "params": {"name": "typeAt", "arguments": {"workspace": "{workspace}", "file": "src/main.wzi", "line": 4, "column": 12}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}, "id": "closed", "jsonrpc": "2.0"}},
     {"send": {"method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2025-01-01"}}, "id": "old-version", "jsonrpc": "2.0"}}
   ]
+},
+{
+  "name": "rename lsp plain edits",
+  "args": ["lsp"],
+  "files": {
+    "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n",
+    "src/mirror.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n"
+  },
+  "tree": true,
+  "steps": [
+    {"send": {"method": "initialize", "params": {"rootUri": "{uri}", "capabilities": {}}, "id": "init", "jsonrpc": "2.0"}},
+    {"send": {"method": "initialized", "params": {}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/didOpen", "params": {"textDocument": {"uri": "{uri}/src/main.wzi", "languageId": "wizzy", "version": 9, "text": "/// Revising 🌿\nimport terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n"}}, "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/rename", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 4, "character": 23}, "newName": "fetch"}, "id": "function", "jsonrpc": "2.0"}},
+    {"send": {"method": "textDocument/rename", "params": {"textDocument": {"uri": "{uri}/src/main.wzi"}, "position": {"line": 1, "character": 8}, "newName": "items"}, "id": "module", "jsonrpc": "2.0"}},
+    {"send": {"method": "shutdown", "params": {}, "id": "shutdown", "jsonrpc": "2.0"}},
+    {"send": {"method": "exit", "jsonrpc": "2.0"}}
+  ]
 }
 ]

@@ -11,107 +11,113 @@ pub enum Frame {
 }
 
 pub fn read() -> Frame uses io {
-    var declared_length: Int? = None
+    var length: Int? = None
     var saw_length = false
+    var ambiguous = false
     var saw_type = false
+    var saw_header = false
     var size = 0
     var refused: String? = None
     loop {
         let line = match tool_wire.line(tool_wire.header_limit, false) {
             tool_wire.Read.End =>
-                return if size == 0 {
-                    End
+                return if saw_header {
+                    Refused("the LSP headers have no terminating blank line")
                 } else {
-                    Unrecoverable("the message ends inside its header block")
+                    End
                 }
             tool_wire.Read.TooLong =>
-                return Unrecoverable("an LSP header line exceeds the byte limit")
+                return Unrecoverable(
+                    "an LSP header exceeds the {tool_wire.header_limit}-byte limit",
+                )
             tool_wire.Read.LineRead(line) => line
         }
-        if line.ending == tool_wire.Ending.Eof {
-            return Unrecoverable("the message ends inside its header block")
+        saw_header = true
+        let ending = match line.ending {
+            tool_wire.Ending.Crlf => 2
+            tool_wire.Ending.Lf => 1
+            tool_wire.Ending.Eof => 0
         }
-        let crlf = line.ending == tool_wire.Ending.Crlf
-        size += line.bytes.len() + (if crlf { 2 } else { 1 })
+        if ending != 2 {
+            refused = Some(refused ?? "every LSP header line must end with CRLF")
+        }
+        size += line.bytes.len() + ending
         if size > tool_wire.header_block_limit {
-            return Unrecoverable("the LSP header block exceeds the byte limit")
-        }
-        if !crlf && refused.is_none() {
-            refused = Some("an LSP header line must end with CRLF")
+            return Unrecoverable(
+                "LSP headers exceed the {tool_wire.header_block_limit}-byte transport limit",
+            )
         }
         if line.bytes.len() == 0 {
             break
         }
-        let bytes = line.bytes
-        var ascii = true
-        for byte in bytes {
-            if byte >= 128 || (byte < 32 && byte != 9) || byte == 127 {
-                ascii = false
-                break
+        let text = match ascii(line.bytes) {
+            Some(text) => text
+            None => {
+                refused = Some(refused ?? "an LSP header is not ASCII")
+                continue
             }
         }
-        if !ascii {
-            refused = Some(refused ?? "LSP headers must be ASCII")
-            continue
-        }
-        let text = match bytes.decode_utf8() {
-            Ok(text) => text
-            Err(_) => return Unrecoverable("LSP headers must be ASCII")
-        }
         let parts = text.split(":")
-        if parts.len() < 2 || parts[0] == "" || parts[0].contains(" ")
-            || parts[0].contains("\t") {
-            refused = Some(refused ?? "malformed LSP header")
+        if parts.len() < 2 {
+            refused = Some(refused ?? "an LSP header needs a `:` separator")
             continue
         }
         let value = parts[1..parts.len()].join(":").trim()
         match parts[0].to_lower() {
             "content-length" => {
-                let next = tool_json.decimal(value)
+                let parsed = tool_json.decimal(value)
                 if saw_length {
-                    if declared_length.is_none() || next != declared_length {
-                        return Unrecoverable(
-                            "conflicting Content-Length headers make the frame boundary ambiguous",
+                    ambiguous = ambiguous || parsed != length
+                    refused = Some(
+                        refused
+                            ?? "an LSP message has more than one Content-Length header",
+                    )
+                } else {
+                    saw_length = true
+                    length = parsed
+                    if parsed.is_none() {
+                        refused = Some(
+                            refused
+                                ?? "the LSP Content-Length is not an unsigned decimal integer",
                         )
                     }
-                    refused = Some(refused ?? "duplicate Content-Length header")
                 }
-                declared_length = next
-                saw_length = true
             }
             "content-type" => {
                 if saw_type {
-                    refused = Some(refused ?? "duplicate Content-Type header")
+                    refused = Some(
+                        refused ?? "an LSP message has more than one Content-Type header",
+                    )
+                } else {
+                    saw_type = true
+                    if let Err(why) = content_type(value) {
+                        refused = Some(refused ?? why)
+                    }
                 }
-                if let Err(why) = content_type(value) {
-                    refused = Some(refused ?? why)
-                }
-                saw_type = true
             }
             _ => {}
         }
     }
-    let length =
-        declared_length
-            ?? return Unrecoverable(
-                refused ?? "a message needs a valid Content-Length header",
-            )
-    if length > tool_wire.message_limit {
+    if ambiguous {
+        return Unrecoverable(
+            "conflicting Content-Length headers make the frame boundary ambiguous",
+        )
+    }
+    let declared =
+        length
+            ?? return Unrecoverable(refused ?? "a message needs a Content-Length header")
+    if declared > tool_wire.message_limit {
         return Unrecoverable(
             "the LSP message exceeds the {tool_wire.message_limit}-byte transport limit",
         )
     }
+    let short = "the message is shorter than its Content-Length"
     if let Some(why) = refused {
-        if drain(length) {
-            return Refused(why)
-        }
-        return Unrecoverable("the message is shorter than its Content-Length")
+        return Refused(if drain(declared) { why } else { short })
     }
-    let payload =
-        io.read_bytes(length)
-            ?? return Unrecoverable("the message is shorter than its Content-Length")
-    if payload.len() != length {
-        return Unrecoverable("the message is shorter than its Content-Length")
+    let payload = io.read_bytes(declared) ?? return Refused(short)
+    if payload.len() != declared {
+        return Refused(short)
     }
     let text = match payload.decode_utf8() {
         Ok(text) => text
@@ -120,6 +126,18 @@ pub fn read() -> Frame uses io {
     match json.parse(text) {
         Ok(value) => Received(value)
         Err(_) => Refused("the message body is not JSON")
+    }
+}
+
+fn ascii(bytes: Bytes) -> String? {
+    for byte in bytes {
+        if byte >= 128 {
+            return None
+        }
+    }
+    match bytes.decode_utf8() {
+        Ok(text) => Some(text)
+        Err(_) => None
     }
 }
 
@@ -144,7 +162,7 @@ fn content_type(value: String) -> Result<(), String> {
     var seen = false
     for at in 1..parts.len() {
         let pair = parts[at].split("=")
-        if pair.len() != 2 {
+        if pair.len() < 2 {
             return Err("the LSP Content-Type has an invalid parameter")
         }
         if pair[0].trim().to_lower() != "charset" {
@@ -154,7 +172,7 @@ fn content_type(value: String) -> Result<(), String> {
             return Err("the LSP Content-Type has more than one charset")
         }
         seen = true
-        var charset = pair[1].trim().to_lower()
+        var charset = pair[1..pair.len()].join("=").trim().to_lower()
         if charset.starts_with("\"") && charset.ends_with("\"") && charset.len() >= 2 {
             charset = charset.slice(1..charset.len() - 1)
         }
