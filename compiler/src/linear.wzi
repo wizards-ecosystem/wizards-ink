@@ -1447,6 +1447,19 @@ fn index(w: inout Walk, node: NodeId, parts: List<NodeId>, usage: Use) {
     }
 }
 
+/// A call no dispatch reaches, since its selecting operand never gives a value: its operands are
+/// evaluated in order and nothing is passed.
+fn unreached_call(w: inout Walk, node: NodeId, callee: NodeId) {
+    if view.kind(w.s, callee) == FieldExpr {
+        if let Some(base) = view.children(w.s, callee).get(0) {
+            expr(&w, base, Value)
+        }
+    }
+    for arg in view.arguments(w.s, node) {
+        expr(&w, arg.value, if arg.by_ref { Place } else { Value })
+    }
+}
+
 /// Optional access lends a named receiver or holds an owned temporary through the access.
 fn optional_read(w: Walk, base: NodeId) -> Use {
     if typed.is_place(w.s, w.body, base) { Borrow } else { Value }
@@ -1456,6 +1469,7 @@ fn call(w: inout Walk, node: NodeId, parts: List<NodeId>) {
     let callee = parts.get(0) ?? return
     let found = match w.body.calls[row(w, node)] {
         Some(found) => found
+        None if w.body.unreached[row(w, node)] => return unreached_call(&w, node, callee)
         None => return not_yet(&w, "a call without its facts")
     }
     let args = view.arguments(w.s, node)

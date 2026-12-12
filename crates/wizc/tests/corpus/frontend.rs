@@ -278,7 +278,7 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
         ),
         (
             "fn main() { let _: Int = ???.len() }\n",
-            "`???` here is Arena<_>",
+            "nothing here says what `???` should be",
         ),
         (
             "fn main() { for _ in ??? {} }\n",

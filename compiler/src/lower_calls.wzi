@@ -53,8 +53,11 @@ struct Item {
 /// parameter order, then the call into the wanted register.
 pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     let at = typed.row(l.typed, node) ?? return lower.stop(&l, "a call outside its body")
-    let found =
-        l.typed.calls[at] ?? return lower.stop(&l, "a call the check left unresolved")
+    let found = match l.typed.calls[at] {
+        Some(found) => found
+        None if l.typed.unreached[at] => return unreached_call(&l, node, want)
+        None => return lower.stop(&l, "a call the check left unresolved")
+    }
     let callee = lower.first_child(l, node) ?? return lower.stop(&l, "a call")
     let field = view.kind(l.s, callee) == FieldExpr
     let optional = field && view.has_token(l.s, callee, QuestionDot)
@@ -69,6 +72,23 @@ pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     } else {
         direct_call(&l, node, want, found, callee, items)
     }
+}
+
+/// A call no dispatch reaches, since its selecting operand never gives a value: its operands are
+/// evaluated in order, one of them leaving, and nothing is called.
+fn unreached_call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    if let Some(callee) = lower.first_child(l, node) {
+        if view.kind(l.s, callee) == FieldExpr {
+            if let Some(base) = view.children(l.s, callee).get(0) {
+                let _ = lower.expr(&l, base, ForEffect) ?? return None
+            }
+        }
+    }
+    for arg in view.arguments(l.s, node) {
+        let _ = lower.expr(&l, arg.value, ForEffect) ?? return None
+    }
+    let dst = lower.target(&l, want)
+    lower.delivered(want, dst)
 }
 
 /// A call of a named callee, or of a function value evaluated before the arguments.
