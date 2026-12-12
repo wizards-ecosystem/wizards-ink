@@ -1199,13 +1199,18 @@ python3 scripts/verify.py generations ../wizzy-bootstrap
 
 The runner checks the retained inputs, binaries and host against the run's manifest.
 It runs the [tool frontend test](../../compiler/test_tool_frontends.py) against A, B
-and C with the staged `wzi` as a reference. It compares each executable compiler with B on
-the VM for every run case, including projects. Single-file formatting and diagnostics
-must agree with stage 0. A rejected project must give the same load error and produce
-no image. For an accepted project the runner compares the diagnostics and the image.
-Each image must verify against the source. Where the program has a `main`, it must agree
-with stage 0, the native tier and the recorded answer. The worker pool reports failures
-across the run. Non-run inputs and alternate schedules have separate checks.
+and C with the staged `wzi` as a reference. It compares the three executables with
+B on the VM across the corpus, including checks, refusals and fix-it cases. For the
+compiler itself it compares formatting with stage 0, denies warnings and requires
+every build to reproduce the retained image byte for byte.
+
+Single-file formatting and diagnostics must agree with stage 0. When project loading
+fails, the image command must give the same load error and write no image. The runner
+verifies each run case's image against its source, then compares programs that have a
+`main` with stage 0, the native tier and the recorded answer. The Core interpreter
+judges the covered fragment against the same FIFO run, including host observations.
+The worker pool reports failures across the corpus. Alternate schedules have separate
+checks.
 
 `verify.py` refuses `WIZZY_CASES`, `WIZZY_COMPILER` and `WIZZY_BLESS` during checks.
 Use `WIZZY_CASES` with Cargo directly to debug a subset.
@@ -1385,9 +1390,11 @@ the generic arguments actually cleaned by each closer. A type argument used only
 a tag contributes no cleanup authority.
 
 The call graph and the summary walk share the functions held by constants and defaults.
-A reference through another constant keeps the foreign evidence of the original function.
-A default adds its evidence only at calls that omit the argument. A call through a
-stored value exercises its callable row.
+Constant aliases preserve foreign evidence and ambient uses. Defaults contribute those
+facts at calls that omit the argument. Storing a closure that prints carries its ambient
+access across a package boundary even if the enclosing function never prints. Calling
+the closure exercises its callable row. A call through an explicit capability contributes
+to the row without adding ambient access.
 
 Stage 0 evaluates each owned argument in written order directly into its parameter's
 register. When the caller's cleanup plan already names a linear temporary, that slot
@@ -1566,10 +1573,13 @@ The Wizzy compiler seats `inout` writebacks before placing cleanup plans. Once t
 in place, it can turn last-use copies into moves. A temporary that can reach a channel
 joins the acquisition order when an instruction writes it. Its ordinary reads and explicit
 exits determine how long it remains live. Inferred unwind plans participate only in
-the subsequent move and release passes, so a plan cannot prolong its own temporary. The liveness analysis counts reads by unwind
-plans, including the plan a pending call resumes. It indexes reads once and walks
-predecessors from each read until a write kills the old value. Branches query the
-resulting set of live instructions for each register.
+the subsequent liveness analysis, so a plan cannot prolong its own temporary.
+
+Last-use moves and branch releases share one liveness calculation. It counts reads
+by unwind plans, including the plan a pending call resumes. It indexes reads once and
+walks predecessors from each read until a write kills the old value. Turning a copy
+into a move preserves its read. A move is valid only if the old value is dead on every
+successor. When just one successor needs it, the other edge can release it.
 
 Each stage is compared with stage 0 through a canonical text dump that both write:
 `wizc::syntax::dump` in stage 0, and the Wizzy frontend's `main` over standard input. The

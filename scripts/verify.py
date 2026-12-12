@@ -189,7 +189,7 @@ SOAK = (*TEST, "--workspace", "--", "--ignored")
 LINKED_EXECUTABLES = "every_executable_behaves_as_the_vm"
 LINKED_COMPONENT = "standalone_component_uses_its_locked_artifact"
 BOOTSTRAP = "frontend::bootstrap::the_compiler_reproduces_its_image_and_executable"
-GENERATIONS = "frontend::bootstrap::retained_generations_compare_run_corpus"
+GENERATIONS = "frontend::bootstrap::retained_generations_compare_corpus"
 
 # The soak sweeps the corpus under engine settings that must not change a program (Csmith,
 # PLDI 2011; wasmtime's differential fuzzing), under PCT schedules (Burckhardt et al.,

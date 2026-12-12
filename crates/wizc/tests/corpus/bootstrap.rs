@@ -1,4 +1,5 @@
 use super::*;
+use crate::oracle::OracleTally;
 use std::fs;
 use std::process::Command;
 use wizexec::authority::record::LaunchRecord;
@@ -604,8 +605,10 @@ impl Generations<'_> {
             &mut driver,
             self.record.profile,
         );
+        if let Some(failure) = result.failure.or(result.entry_error) {
+            panic!("{args:?}: {failure}");
+        }
         assert_eq!(result.code, code, "{args:?}: {}", driver.stderr);
-        assert!(result.failure.is_none() && result.entry_error.is_none());
         for compiler in self.executables {
             let mut child = Command::new(compiler)
                 .current_dir(self.directory)
@@ -646,8 +649,8 @@ impl Generations<'_> {
 }
 
 #[test]
-#[ignore = "requires retained bootstrap artifacts; compares every run case and project refusal"]
-fn retained_generations_compare_run_corpus() {
+#[ignore = "requires retained bootstrap artifacts; compares all corpus inputs"]
+fn retained_generations_compare_corpus() {
     let builds = directory("WIZZY_BOOTSTRAP")
         .canonicalize()
         .expect("the retained builds directory");
@@ -711,7 +714,7 @@ fn retained_generations_compare_run_corpus() {
     let (modules, entry) = project::load_project(&first.join("compiler")).expect("load B's source");
     let checked = project::check_modules(&modules, entry).expect("check B's source");
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let b = vm::decode_for(&fs::read(b_image).unwrap(), &checked, &units)
+    let b = vm::decode_for(&fs::read(&b_image).unwrap(), &checked, &units)
         .expect("B's image verifies against its source");
     let launch = Launch::authorize(&checked, &modules, &Allowance::default())
         .expect("authorize B from source");
@@ -727,13 +730,17 @@ fn retained_generations_compare_run_corpus() {
         record: &record,
         directory: &first,
     };
+    if std::env::var_os("WIZZY_CASES").is_none() {
+        generations.compiler(&sources, &b_image);
+    }
     let chosen: Vec<_> = cases()
         .into_iter()
-        .filter(|case| case.mode == Mode::Run && selected(&case.label))
+        .filter(|case| selected(&case.label))
         .collect();
     require_selection(chosen.len());
-    assert!(!chosen.is_empty(), "no run cases");
-    let failures = on_workers_where(
+    assert!(!chosen.is_empty(), "no corpus cases");
+    let tally = Mutex::new(OracleTally::new());
+    let mut failures = on_workers_where(
         &chosen,
         1,
         |_| true,
@@ -741,18 +748,19 @@ fn retained_generations_compare_run_corpus() {
             eprintln!("comparing {}", case.label);
             if let Some(root) = &case.project {
                 let disk = materialized(root).expect("a host that supports project fixtures");
-                let failures = generations.project(case, &disk);
+                let failures = generations.project(case, &disk, &tally);
                 if disk != *root {
                     fs::remove_dir_all(disk).unwrap();
                 }
                 failures
             } else {
-                let bytes = generations.single_file(case);
-                let built = built_of(case, None).expect("stage 0 builds the run case");
-                compare_built(case, &built, &bytes)
+                generations.single_file(case, &tally)
             }
         },
     );
+    if std::env::var_os("WIZZY_CASES").is_none() {
+        failures.extend(tally.into_inner().unwrap().summary(true));
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     let projects = chosen.iter().filter(|case| case.project.is_some()).count();
     eprintln!(
@@ -767,38 +775,81 @@ fn retained_generations_compare_run_corpus() {
 }
 
 impl Generations<'_> {
-    fn single_file(&self, case: &Case) -> Vec<u8> {
-        let probe = |args: &[&str]| self.compare(case.source.as_bytes(), args, 0);
-        let formatted = probe(&["fmt"]);
-        assert_eq!(
-            formatted,
-            wizc::fmt::format(&case.source)
-                .expect("stage 0 formats")
-                .as_bytes(),
-            "{}: stage 0 format",
-            case.label
-        );
-        let diagnostics = probe(&["check", "std", "--format", "json"]);
-        let actual: Value = if diagnostics.is_empty() {
-            serde_json::json!([])
-        } else {
-            serde_json::from_slice(&diagnostics).expect("JSON diagnostics")
-        };
-        let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
-        let modules = project::with_prelude(vec![module]).expect("load standard sources");
-        let checked = project::check_modules(&modules, 0).expect("check source");
-        let expected = wizc::api::diagnostics_of(&modules, &checked).expect("stage 0 diagnostics");
-        let mut expected = serde_json::to_value(expected).unwrap();
-        for diagnostic in expected.as_array_mut().unwrap() {
-            if diagnostic["file"] == "stdin.wzi" {
-                diagnostic["file"] = Value::String("<stdin>".to_string());
-            }
+    fn compiler(&self, sources: &[PathBuf], retained: &Path) {
+        eprintln!("comparing the compiler on its own sources");
+        for path in sources {
+            let source = fs::read_to_string(path).unwrap();
+            let formatted = wizc::fmt::format(&source).expect("stage 0 formats the compiler");
+            let actual = self.compare(source.as_bytes(), &["fmt"], 0);
+            compare(&path.display().to_string(), formatted.as_bytes(), &actual);
         }
-        assert_eq!(actual, expected, "{}: stage 0 diagnostics", case.label);
-        probe(&["image", "std", &case.file])
+        let mut files = self.host.clone();
+        seed_tree(&self.directory.join("compiler"), self.directory, &mut files);
+        let compiler = Generations {
+            host: &files,
+            ..*self
+        };
+        let levels = supported_levels();
+        let args = [
+            "project-image",
+            "compiler",
+            "std",
+            env!("CARGO_PKG_VERSION"),
+            &levels,
+            host_target(),
+        ];
+        let mut check = args.to_vec();
+        check[0] = "project-check";
+        check.extend(["--format", "json", "--deny-warnings"]);
+        compiler.diagnostics(b"", &check, &[]);
+        let image = compiler.compare(b"", &args, 0);
+        compare("self-compilation and B", &fs::read(retained).unwrap(), &image);
     }
 
-    fn project(&self, case: &Case, disk: &Path) -> Vec<String> {
+    fn diagnostics(&self, source: &[u8], args: &[&str], expected: &[wizc::api::FileDiagnostic]) {
+        let refused = expected
+            .iter()
+            .any(|d| d.diagnostic.severity == wizc::diagnostics::Severity::Error);
+        let actual = self.compare(source, args, u8::from(refused));
+        let entries: Value = serde_json::from_slice(&actual).expect("JSON diagnostics");
+        assert_eq!(entries, serde_json::to_value(expected).unwrap(), "{args:?}");
+    }
+
+    fn single_file(&self, case: &Case, tally: &Mutex<OracleTally>) -> Vec<String> {
+        let input = case.source.as_bytes();
+        match wizc::fmt::format_at(&case.source, case.level) {
+            Ok(expected) => assert_eq!(self.compare(input, &["fmt"], 0), expected.as_bytes()),
+            Err(_) => {
+                let (out, error) = self.compare_output(input, &["fmt"], 1);
+                assert!(out.is_empty() && !error.is_empty(), "formatter refusal");
+            }
+        }
+        let module = analyzed_at(&case.name, "stdin.wzi", case.source.clone(), case.level);
+        let mut expected = if case.mode == Mode::Run {
+            let modules = project::with_prelude(vec![module]).expect("load standard sources");
+            let checked = project::check_modules(&modules, 0).expect("check source");
+            wizc::api::diagnostics_of(&modules, &checked).unwrap()
+        } else {
+            wizc::api::Session::from_modules(vec![module], 0)
+                .expect("open recoverable source")
+                .diagnostics()
+                .unwrap()
+        };
+        for diagnostic in &mut expected {
+            if diagnostic.file == "stdin.wzi" {
+                diagnostic.file = "<stdin>".to_string();
+            }
+        }
+        self.diagnostics(input, &["check", "std", "--format", "json"], &expected);
+        if case.mode != Mode::Run {
+            return Vec::new();
+        }
+        let bytes = self.compare(input, &["image", "std", &case.file], 0);
+        let built = built_of(case, None).expect("stage 0 builds the run case");
+        compare_built(case, &built, &bytes, tally)
+    }
+
+    fn project(&self, case: &Case, disk: &Path, tally: &Mutex<OracleTally>) -> Vec<String> {
         let mut files = self.host.clone();
         seed_tree(disk, Path::new("/"), &mut files);
         let project = Generations {
@@ -815,6 +866,14 @@ impl Generations<'_> {
             &levels,
             host_target(),
         ];
+        let mut check = args.to_vec();
+        check[0] = "project-check";
+        check.extend(["--format", "json"]);
+        if case.mode != Mode::Run {
+            let session = wizc::api::Session::open_project(disk).expect("open the project");
+            project.diagnostics(b"", &check, &session.diagnostics().unwrap());
+            return Vec::new();
+        }
         let built = match project::load_project(disk) {
             Ok((modules, entry)) => {
                 build_modules(case, modules, entry).expect("stage 0 builds the run project")
@@ -833,26 +892,45 @@ impl Generations<'_> {
             }
             Err(error) => panic!("{}: {error}", case.label),
         };
-        let mut check = args.to_vec();
-        check[0] = "project-check";
-        check.extend(["--format", "json"]);
-        let diagnostics = project.compare(b"", &check, 0);
         let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
-        let actual: Value = serde_json::from_slice(&diagnostics).unwrap();
-        assert_eq!(actual, serde_json::to_value(expected).unwrap());
+        project.diagnostics(b"", &check, &expected);
         let bytes = project.compare(b"", &args, 0);
-        compare_built(case, &built, &bytes)
+        compare_built(case, &built, &bytes, tally)
     }
 }
 
-fn compare_built(case: &Case, built: &Built, bytes: &[u8]) -> Vec<String> {
+fn compare_built(
+    case: &Case,
+    built: &Built,
+    bytes: &[u8],
+    tally: &Mutex<OracleTally>,
+) -> Vec<String> {
     let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let program = vm::decode_for(bytes, &built.checked, &units)
         .expect("the image verifies against the source");
     if built.checked.main_entry().is_none() {
-        return Vec::new();
+        let judgement = crate::oracle::Judgement::NotJudged("it has no main".to_string());
+        return tally
+            .lock()
+            .unwrap()
+            .record(case, judgement)
+            .into_iter()
+            .collect();
     }
-    let (run, mut failures) = compare_image(case, built, &program);
+    let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+    let (run, mut failures) = compare_image_on(case, built, &program, &mut driver);
     failures.extend(super::compare(case, &run, false));
+    let judgement = crate::oracle::judge(
+        built,
+        case,
+        &run,
+        driver.host_occurrences(),
+        wizcore::Schedule::Fifo,
+        Some(driver.decisions()),
+        true,
+    );
+    if let Some(failure) = tally.lock().unwrap().record(case, judgement) {
+        failures.push(failure);
+    }
     failures
 }

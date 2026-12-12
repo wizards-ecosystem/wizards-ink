@@ -1891,7 +1891,17 @@ fn runs_alike_from_its_image(case: &Case) -> ImageRun {
 }
 
 fn compare_image(case: &Case, built: &Built, program: &Program) -> (Observed, Vec<String>) {
-    let image = observe(built, case, Engine::Compiled(program));
+    let mut driver = host(case, scheduled_by(ScheduleStrategy::Fifo));
+    compare_image_on(case, built, program, &mut driver)
+}
+
+fn compare_image_on(
+    case: &Case,
+    built: &Built,
+    program: &Program,
+    driver: &mut SimulationDriver,
+) -> (Observed, Vec<String>) {
+    let image = run_on(built, Engine::Compiled(program), driver);
     let units: Vec<_> = built.modules.iter().map(ModuleData::unit).collect();
     let mono = match vm::compile_mono(&built.checked, &units) {
         Ok(program) => program,

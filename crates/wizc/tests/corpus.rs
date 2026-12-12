@@ -2291,6 +2291,7 @@ fn on_workers_where(
     std::thread::scope(|scope| {
         for _ in 0..workers {
             std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
                 .spawn_scoped(scope, || {
                     while let Some(case) = sampled.get(next.fetch_add(1, Ordering::Relaxed)) {
                         let found = catch_unwind(AssertUnwindSafe(|| check(case)))

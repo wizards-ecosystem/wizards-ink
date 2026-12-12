@@ -29,7 +29,7 @@ const SCHEDULE_STEPS: u64 = 100_000;
 // The concurrent law programs whose every schedule the handoff sweep explores, at least.
 const EXHAUSTED: usize = 19;
 
-struct OracleTally {
+pub(super) struct OracleTally {
     agreed: usize,
     failed: usize,
     not_judged: BTreeMap<String, String>,
@@ -39,7 +39,7 @@ struct OracleTally {
 }
 
 impl OracleTally {
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             agreed: 0,
             failed: 0,
@@ -52,7 +52,7 @@ impl OracleTally {
 
     /// Counts a program as agreeing, failing or not judged: a covered program must agree, and every
     /// dynamic rule it claims that the oracle implements must have fired.
-    fn record(&mut self, case: &Case, judgement: Judgement) -> Option<String> {
+    pub(super) fn record(&mut self, case: &Case, judgement: Judgement) -> Option<String> {
         self.claimed
             .extend(case.claims.iter().filter_map(|claim| Rule::named(claim)));
         let (verdict, failure) = match judgement {
@@ -95,7 +95,7 @@ impl OracleTally {
     /// Prints every program the oracle did not judge with its reason, the law programs one by one, the
     /// rules that fired and the rules no judged program fired; every rule the oracle implements must have
     /// fired, and no other. `floor` holds the full sweep to `JUDGED`.
-    fn summary(&self, floor: bool) -> Vec<String> {
+    pub(super) fn summary(&self, floor: bool) -> Vec<String> {
         let judged = self.agreed + self.failed;
         println!(
             "oracle: {judged} judged ({} agree, {} fail), {} not judged",
@@ -207,7 +207,7 @@ pub(super) enum Judgement {
 
 /// The program elaborated into Core and run on the oracle under `schedule`, against what the VM observed
 /// and, when given, the task the VM's driver chose at each scheduling decision.
-fn judge(
+pub(super) fn judge(
     built: &Built,
     case: &Case,
     vm: &Observed,
