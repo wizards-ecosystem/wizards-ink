@@ -621,7 +621,9 @@ fn frame(l: inout Lowering, root: NodeId, passing: List<Passing>) {
     }
     let _ = value(&l)
     lower_cleanup.close(&l, root)
-    let _ = l.b.ret(result, at)
+    if l.b.reachable() {
+        let _ = l.b.ret(result, at)
+    }
 }
 
 /// Moves each linear capture of a spawned body into a register of its frame on entry, which its

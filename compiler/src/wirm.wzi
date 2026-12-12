@@ -431,6 +431,8 @@ pub struct Body {
     /// Per label, the last word still waiting for it, or -1; each waiting word holds the one
     /// before it.
     waiting: List<Int>
+    /// The instruction the last label bound was bound to, or -1.
+    landed: Int
 }
 
 /// An acquisition a scope releases. A temporary holds only the value acquired at `at`.
@@ -953,6 +955,7 @@ pub fn body(
         placed: 0,
         labels: [],
         waiting: [],
+        landed: -1,
     )
 }
 
@@ -997,12 +1000,37 @@ pub fn label(b: inout Body) -> Label {
     Label(index: b.labels.len() - 1)
 }
 
-/// Binds a label to the next instruction and fills every branch waiting for it.
+/// The instructions after which control does not fall through.
+pub let ends = ["Jump", "BackEdge", "IncrementInt", "Return", "Panic", "Unreachable"]
+
+/// Whether control can reach the next instruction: by falling through the last one, or at a
+/// label bound there.
+pub fn reachable(b: Body) -> Bool {
+    let count = b.ops.len()
+    count == 0 || b.landed == count || !ends.contains(b.table.rows[b.ops[count - 1]].name)
+}
+
+/// Binds a label to the next instruction and fills every branch waiting for it; a `Jump` to it
+/// just emitted, which no label lands on, is dropped.
 pub fn bind(b: inout Body, target: Label) {
     if b.labels[target.index] >= 0 {
         panic("label {target.index} of `{b.name}` is bound twice")
     }
+    let last = b.ops.len() - 1
+    if last >= 0 && b.landed <= last && b.waiting[target.index] == b.starts[last]
+        && b.table.rows[b.ops[last]].name == "Jump" {
+        b.waiting[target.index] = b.words[b.starts[last]]
+        let _ = b.words.pop()
+        let _ = b.ops.pop()
+        let _ = b.starts.pop()
+        let _ = b.span_starts.pop()
+        let _ = b.span_ends.pop()
+        let _ = b.unwind.pop()
+        let _ = b.classes.pop()
+        b.placed = if last > 0 { b.table.rows[b.ops[last - 1]].operands.len() } else { 0 }
+    }
     let pc = b.ops.len()
+    b.landed = pc
     b.labels[target.index] = pc
     var at = b.waiting[target.index]
     while at >= 0 {

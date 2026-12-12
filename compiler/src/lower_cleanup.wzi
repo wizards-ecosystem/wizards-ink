@@ -194,9 +194,9 @@ pub fn unwind_to(l: inout Lowering, depth: Int, node: NodeId) {
     release(&l, leaving, at)
 }
 
-/// One `Cleanup` of the candidates `regs`; nothing when there are none.
+/// One `Cleanup` of the candidates `regs`; nothing when there are none or control cannot reach it.
 pub fn release(l: inout Lowering, regs: List<Int>, at: wirm.Span) {
-    if regs.len() == 0 {
+    if regs.len() == 0 || !l.b.reachable() {
         return
     }
     let entries = regs.map(

@@ -304,12 +304,16 @@ fn match_expr(l: inout Lowering, step: Step) {
         following = lower.next_sibling(l, node)
     }
     if let Some(node) = following {
-        let _ = l.b.jump(open.end, at)
+        if l.b.reachable() {
+            let _ = l.b.jump(open.end, at)
+        }
         l.b.bind(next)
         return start_arm(&l, step, open, node)
     }
     if l.b.waiting[next.index] >= 0 {
-        let _ = l.b.jump(open.end, at)
+        if l.b.reachable() {
+            let _ = l.b.jump(open.end, at)
+        }
         l.b.bind(next)
         let _ = l.b.bare("Unreachable", at)
     } else {

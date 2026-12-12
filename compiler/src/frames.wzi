@@ -84,9 +84,6 @@ let closure_at = 1
 
 let callable_at = 2
 
-/// The instructions after which control does not fall through.
-let ends = ["Jump", "BackEdge", "IncrementInt", "Return", "Panic", "Unreachable"]
-
 /// Writes every body's frames and keeps the narrowings that narrow, once every body is lowered
 /// and so every callee's result is set.
 pub fn settle(program: inout Program) {
@@ -125,7 +122,7 @@ fn walk(program: Program) -> Walk {
         w.offsets.push(offsets)
         w.targets.push(target)
         w.touches.push(touches(row, offsets))
-        w.falls.push(!ends.contains(row.name))
+        w.falls.push(!wirm.ends.contains(row.name))
     }
     w
 }

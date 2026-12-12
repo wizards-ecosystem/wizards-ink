@@ -138,7 +138,9 @@ fn if_expression(l: inout Lowering, step: Step) {
             return lower.answer(&l, Unwanted)
         }
         let end = l.b.label()
-        let _ = l.b.jump(end, at)
+        if l.b.reachable() {
+            let _ = l.b.jump(end, at)
+        }
         l.b.bind(skip)
         match otherwise {
             Some(other) => {
@@ -338,7 +340,9 @@ fn leave_loop(l: inout Lowering, step: Step, breaks: Bool) {
     }
     lower_cleanup.unwind_to(&l, found.depth, step.node)
     let at = lower.span(l, step.node)
-    let _ = l.b.jump(if breaks { found.exit } else { found.next }, at)
+    if l.b.reachable() {
+        let _ = l.b.jump(if breaks { found.exit } else { found.next }, at)
+    }
     let dst = lower.target(&l, step.want)
     lower.deliver(&l, step.want, dst)
 }
