@@ -146,8 +146,8 @@ impl Vm<'_> {
     }
 
     fn begin_termination(&mut self, failure: &Panic) {
-        if failure.cause.termination().is_some() && !self.terminating {
-            self.request_termination(Box::new(failure.clone()), Some(self.current));
+        if failure.cause.termination().is_some() && self.global_exit.is_none() {
+            self.request_termination(Box::new(failure.clone()), Some(self.current_key()));
         }
     }
 
@@ -291,7 +291,10 @@ impl Vm<'_> {
                 .expect("active frame cleanup");
             self.observe_cleanup_end(index, &cleanup);
             let value = self.finish_frame_cleanup(index, cleanup.after)?;
-            if self.terminating && self.task(self.current).cancelling && !self.cancellation_held() {
+            if self.global_exit.is_some()
+                && self.task(self.current).cancelling
+                && !self.cancellation_held()
+            {
                 let frame = &mut self.frames[index];
                 let body = self.program.body(frame.body);
                 let span = body.spans.get(frame.pc).copied().unwrap_or(body.span);

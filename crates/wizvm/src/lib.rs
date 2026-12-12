@@ -239,11 +239,7 @@ pub struct Vm<'program> {
     components: wizcomp::Components,
     #[cfg(not(target_family = "wasm"))]
     natives: binding::Natives,
-    root_failure: Option<Box<Panic>>,
-    terminating: bool,
-    termination_owner: Option<usize>,
-    global_exit: Option<Box<Panic>>,
-    global_suppressed: Vec<Panic>,
+    global_exit: Option<wizexec::scheduler::Termination>,
     #[cfg(not(target_family = "wasm"))]
     native: Option<&'program wizexec::native::CompiledProgram>,
     /// Drops last: every other field drops under this active heap task and defers into its queue.

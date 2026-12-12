@@ -6,10 +6,11 @@ use wizexec::interp::value::{TaskKey, Value, drain_deferred};
 use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::host::{HostSignal, signals};
 use wizexec::runtime::observations::CrossingSite;
+use wizexec::scheduler::Termination;
 use wizir::builtin::Builtin;
 use wizir::code::{BodyId, Callee, Op};
 
-use super::tasks::{Saved, Scope, Task, TaskExit, TaskResume, TaskState, WaitReason, WaitToken};
+use super::tasks::{Saved, Scope, Task, TaskResume, TaskState, WaitReason, WaitToken};
 use super::{DEFERRED_DROP_BUDGET, FUEL, Frame, Ret, Site, Trap, Vm};
 
 const CALLBACK_PARKED: &str = "callback-suspends: a callable entered from a foreign call tried to park, and a foreign call enters Wizzy without a scheduler turn";
@@ -45,9 +46,6 @@ impl Vm<'_> {
 
     pub(super) fn run_scheduled(&mut self, root_site: Site) -> Trap<Value> {
         loop {
-            if let Some(panic) = self.root_failure.take() {
-                return Err(panic);
-            }
             let step = self.step();
             if self
                 .matrix_refusal()
@@ -67,48 +65,20 @@ impl Vm<'_> {
             match step {
                 Ok(Some(value)) if self.frames.is_empty() => {
                     if self.current == 0 {
-                        return Ok(value);
+                        return Termination::root_outcome(self.global_exit.take(), Ok(value));
                     }
                     if self.task(self.current).cancelling {
-                        let panic = self.cancellation(root_site);
-                        self.fail_task(panic)?;
+                        self.fail_task(self.cancellation(root_site))?;
                     } else {
                         self.finish_task(value, root_site)?;
                     }
                 }
                 Ok(_) => {}
-                Err(panic) => {
-                    let site = Site {
-                        module: panic.module,
-                        span: panic.span,
-                    };
-                    if self.termination_owner == Some(self.current) {
-                        self.start_global_exit(*panic);
-                        if let Some(panic) = self.root_failure.take() {
-                            return Err(panic);
-                        }
-                        self.schedule(site)?;
-                    } else if self.task(self.current).global_cancel {
-                        self.absorb_global_signal(*panic);
-                        if self.current == 0 {
-                            self.start_exit(0, TaskExit::GlobalRoot);
-                        } else {
-                            self.start_exit(self.current, TaskExit::Child);
-                        }
-                        if let Some(panic) = self.root_failure.take() {
-                            return Err(panic);
-                        }
-                        self.schedule(site)?;
-                    } else if self.current == 0 {
-                        self.start_exit(0, TaskExit::Root(panic));
-                        if let Some(panic) = self.root_failure.take() {
-                            return Err(panic);
-                        }
-                        self.schedule(site)?;
-                    } else {
-                        self.fail_task(panic)?;
-                    }
+                Err(panic) if self.current == 0 => {
+                    debug_assert!(self.task(0).open.is_empty(), "the root unwound its scopes");
+                    return Termination::root_outcome(self.global_exit.take(), Err(panic));
                 }
+                Err(panic) => self.fail_task(panic)?,
             }
         }
     }
@@ -332,7 +302,7 @@ impl Vm<'_> {
             task.stalled = false;
         }
         if signal == HostSignal::Interrupt {
-            if !self.terminating {
+            if self.global_exit.is_none() {
                 let code = signals::INTERRUPT_EXIT;
                 let (frames, stack) = match &self.task(0).state {
                     TaskState::Ready(saved)
@@ -448,9 +418,6 @@ impl Vm<'_> {
                 self.drop_host_wait();
                 self.begin_unwind(self.cancellation(site));
             }
-            return Ok(());
-        }
-        if self.root_failure.is_some() {
             return Ok(());
         }
         // Nothing can run, so a wait that may end by deadlock runs again: an

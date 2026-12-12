@@ -337,7 +337,6 @@ impl<'program> Vm<'program> {
                     },
                 )))),
                 cancelling: false,
-                global_cancel: false,
                 deadlocked: false,
                 stalled: false,
             }),
@@ -358,11 +357,7 @@ impl<'program> Vm<'program> {
             components: wizcomp::Components::default(),
             #[cfg(not(target_family = "wasm"))]
             natives: super::binding::Natives::default(),
-            root_failure: None,
-            terminating: false,
-            termination_owner: None,
             global_exit: None,
-            global_suppressed: Vec::new(),
             #[cfg(not(target_family = "wasm"))]
             native: None,
             teardown: Teardown(TaskContext::new(TaskActivation::Inactive)),

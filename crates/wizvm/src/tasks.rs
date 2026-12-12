@@ -127,12 +127,6 @@ impl TaskResume {
     }
 }
 
-pub(super) enum TaskExit {
-    Root(Box<Panic>),
-    GlobalRoot,
-    Child,
-}
-
 pub(super) struct Task {
     pub(super) key: TaskKey,
     pub(super) depth: CallDepth,
@@ -154,7 +148,6 @@ pub(super) struct Task {
     /// The handle callers hold, which outlives this slot.
     pub(super) handle: SchedulerTaskHandle,
     pub(super) cancelling: bool,
-    pub(super) global_cancel: bool,
     /// A deadlock woke it from a scope-failure wait; it takes the deadlock on resuming.
     pub(super) deadlocked: bool,
     /// Nothing could run, so `schedule` woke it to wait again, which `[R-DEADLOCK]` ends at `park`.
@@ -320,8 +313,7 @@ impl Vm<'_> {
             pending_op: None,
             observation_wait: 0,
             handle: handle.clone(),
-            cancelling: self.terminating,
-            global_cancel: self.terminating,
+            cancelling: self.global_exit.is_some(),
             deadlocked: false,
             stalled: false,
         });
@@ -528,11 +520,19 @@ impl Vm<'_> {
 
     pub(super) fn complete_task(&mut self, value: Value) {
         self.observe_crossing(CrossingSite::Result, &value, 1);
+        self.task(self.current).handle.set_done(value);
+        self.retire_child();
+    }
+
+    fn retire_child(&mut self) {
         let id = self.current;
         let key = self.current_key();
+        debug_assert!(
+            self.task(id).open.is_empty(),
+            "the child unwound its scopes"
+        );
         self.regs.clear();
         self.stack = Rc::new(Vec::new());
-        self.task(id).handle.set_done(value);
         let joiners = std::mem::take(&mut self.task_mut(id).joiners);
         for joiner in joiners {
             self.wake(joiner, WaitToken::Join(key));
@@ -549,34 +549,41 @@ impl Vm<'_> {
             span: panic.span,
         };
         self.unwind_frames();
-        self.regs.clear();
-        self.stack = Rc::new(Vec::new());
-        let scope = self.task(id).scope.expect("a spawned task has a scope");
-        if panic.cause.is_cancellation() {
-            if let Some(domain) = &mut self.scope_mut(scope).domain {
-                domain.cleanup_failed = true;
-            }
-            for failure in panic.suppressed {
-                Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
-            }
+        if let Some(exit) = &mut self.global_exit {
+            exit.retire(key, *panic);
         } else {
-            Self::append_failure(&mut self.scope_mut(scope).failure, panic);
-        }
-        for child in self.scope(scope).living_children() {
-            if child != key {
-                self.cancel_task(child);
+            let scope = self.task(id).scope.expect("a spawned task has a scope");
+            if panic.cause.is_cancellation() {
+                if let Some(domain) = &mut self.scope_mut(scope).domain {
+                    domain.cleanup_failed = true;
+                }
+                for failure in panic.suppressed {
+                    Self::append_failure(&mut self.scope_mut(scope).failure, Box::new(failure));
+                }
+            } else {
+                Self::append_failure(&mut self.scope_mut(scope).failure, panic);
             }
+            for child in self.scope(scope).living_children() {
+                if child != key {
+                    self.cancel_task(child);
+                }
+            }
+            let owner = self.scope(scope).owner;
+            self.wait_for_failure(owner, scope);
         }
-        let owner = self.scope(scope).owner;
-        self.wait_for_failure(owner, scope);
-        self.start_exit(id, TaskExit::Child);
+        self.task(id).handle.set_cancelled();
+        self.retire_child();
         self.schedule(site)
     }
 
     pub(super) fn cancel_task(&mut self, key: TaskKey) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
-            if self.termination_owner == Some(key.slot as usize) {
+            if self
+                .global_exit
+                .as_ref()
+                .is_some_and(|exit| exit.initiated_by(key))
+            {
                 continue;
             }
             let Some(task) = self.task_by_key(key) else {
@@ -622,45 +629,12 @@ impl Vm<'_> {
         true
     }
 
-    pub(super) fn request_termination(&mut self, primary: Box<Panic>, initiator: Option<usize>) {
-        debug_assert!(!self.terminating);
-        self.terminating = true;
-        self.termination_owner = initiator;
-        self.global_exit = Some(primary);
-        let tasks: Vec<TaskKey> = self
-            .tasks
-            .iter()
-            .filter_map(|task| task.as_ref().map(|task| task.key))
-            .collect();
-        for key in tasks {
-            self.task_by_key_mut(key)
-                .expect("the task stays live")
-                .global_cancel = true;
-            if Some(key.slot as usize) != initiator {
-                self.cancel_task(key);
-            }
-        }
-    }
-
-    pub(super) fn absorb_global_signal(&mut self, panic: Panic) {
-        if panic.cause.is_cancellation() {
-            self.global_suppressed.extend(panic.suppressed);
-        } else {
-            self.global_suppressed.push(panic);
-        }
-    }
-
-    pub(super) fn start_global_exit(&mut self, unwind: Panic) {
-        self.global_exit
-            .as_mut()
-            .expect("an initiating task has a primary exit request")
-            .complete_termination(unwind);
-        self.termination_owner = None;
-        let id = self.current;
-        if id == 0 {
-            self.start_exit(id, TaskExit::GlobalRoot);
-        } else {
-            self.start_exit(id, TaskExit::Child);
+    pub(super) fn request_termination(&mut self, primary: Box<Panic>, initiator: Option<TaskKey>) {
+        debug_assert!(self.global_exit.is_none());
+        self.global_exit = Some(wizexec::scheduler::Termination::new(primary, initiator));
+        let live: Vec<_> = self.tasks.iter().flatten().map(|task| task.key).collect();
+        for key in live {
+            self.cancel_task(key);
         }
     }
 
@@ -671,33 +645,6 @@ impl Vm<'_> {
         for scope in task.open.clone() {
             for child in self.scope(scope).living_children() {
                 self.cancel_task(child);
-            }
-        }
-    }
-
-    pub(super) fn start_exit(&mut self, id: usize, exit: TaskExit) {
-        debug_assert!(
-            self.task(id).open.is_empty(),
-            "an unwind leaves every scope it opened"
-        );
-        match exit {
-            TaskExit::Root(primary) => self.root_failure = Some(primary),
-            TaskExit::GlobalRoot => {
-                let mut primary = self.global_exit.take().expect("a primary exit request");
-                for failure in std::mem::take(&mut self.global_suppressed) {
-                    attach_failure(&mut primary, failure);
-                }
-                self.root_failure = Some(primary);
-            }
-            TaskExit::Child => {
-                let key = self.task(id).key;
-                self.task(id).handle.set_cancelled();
-                let joiners = std::mem::take(&mut self.task_mut(id).joiners);
-                for joiner in joiners {
-                    self.wake(joiner, WaitToken::Join(key));
-                }
-                self.retire_from_scope(key);
-                self.free_task(id);
             }
         }
     }

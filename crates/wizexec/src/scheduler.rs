@@ -14,6 +14,58 @@ use crate::interp::report::{failure_location, render_with};
 use crate::interp::value::{Fault, Heap, TaskResult, Value};
 use crate::runtime::RuntimeDriver;
 
+/// The first termination request owns the outcome. Its task may still be unwinding
+/// while other tasks retire. Keep their failures in retirement order until that
+/// unwind has supplied the complete primary failure.
+#[derive(Debug)]
+pub struct Termination {
+    primary: Box<Panic>,
+    initiator: Option<TaskKey>,
+    suppressed: Vec<Panic>,
+}
+
+impl Termination {
+    pub fn new(primary: Box<Panic>, initiator: Option<TaskKey>) -> Self {
+        debug_assert!(primary.cause.termination().is_some());
+        Self {
+            primary,
+            initiator,
+            suppressed: Vec::new(),
+        }
+    }
+
+    pub fn initiated_by(&self, key: TaskKey) -> bool {
+        self.initiator == Some(key)
+    }
+
+    pub fn retire(&mut self, key: TaskKey, failure: Panic) {
+        if self.initiated_by(key) {
+            self.primary.complete_termination(failure);
+            self.initiator = None;
+        } else if failure.cause.is_cancellation() {
+            self.suppressed.extend(failure.suppressed);
+        } else {
+            self.suppressed.push(failure);
+        }
+    }
+
+    pub fn root_outcome(
+        exit: Option<Self>,
+        outcome: Result<Value, Box<Panic>>,
+    ) -> Result<Value, Box<Panic>> {
+        let Some(mut exit) = exit else {
+            return outcome;
+        };
+        if let Err(failure) = outcome {
+            exit.retire(TaskKey::ROOT, *failure);
+        }
+        for failure in exit.suppressed {
+            exit.primary.suppress(failure);
+        }
+        Err(exit.primary)
+    }
+}
+
 /// Task slots retain their generations when a task retires. An engine supplies each slot's continuation.
 #[derive(Debug)]
 pub struct TaskSlots<T> {

@@ -17,8 +17,8 @@ use crate::interp::value::{
 use crate::runtime::host::{Completion, HostSignal, OpId, signals};
 use crate::scheduler::channels::{self, Operation, SendTo};
 use crate::scheduler::{
-    Ready, ScopeResult, ScopeResults, TaskHandle, TaskSlots, fault_value, is_contained,
-    restart_limit,
+    Ready, ScopeResult, ScopeResults, TaskHandle, TaskSlots, Termination, fault_value,
+    is_contained, restart_limit,
 };
 
 use super::cleanup::{NativeExecution, NativeExecutionStep};
@@ -160,12 +160,6 @@ struct Scheduler<'run> {
     host_ops: BTreeMap<OpId, TaskKey>,
     next_channel: u64,
     global_exit: Option<Termination>,
-    global_suppressed: Vec<Panic>,
-}
-
-struct Termination {
-    initiator: Option<TaskKey>,
-    primary: Box<Panic>,
 }
 
 enum Progress {
@@ -213,7 +207,6 @@ pub fn run(
         host_ops: BTreeMap::new(),
         next_channel: 0,
         global_exit: None,
-        global_suppressed: Vec::new(),
     }
     .run()
 }
@@ -1066,7 +1059,7 @@ impl Scheduler<'_> {
     /// R-TERMINATE marks every other task, even a supervisor's child. The owner's
     /// cleanup shield protects its own unwind, not a second task's ordinary body.
     fn begin_termination(&mut self, primary: Box<Panic>, initiator: Option<TaskKey>) {
-        self.global_exit = Some(Termination { initiator, primary });
+        self.global_exit = Some(Termination::new(primary, initiator));
         let live: Vec<_> = self.tasks.iter().flatten().map(|task| task.key).collect();
         for key in live {
             self.cancel(key);
@@ -1079,7 +1072,7 @@ impl Scheduler<'_> {
             if self
                 .global_exit
                 .as_ref()
-                .is_some_and(|exit| exit.initiator == Some(key))
+                .is_some_and(|exit| exit.initiated_by(key))
             {
                 continue;
             }
@@ -1120,7 +1113,7 @@ impl Scheduler<'_> {
                     completion.discard(self.host.driver());
                 }
             }
-            return Some(self.root_outcome(outcome));
+            return Some(Termination::root_outcome(self.global_exit.take(), outcome));
         };
         let owner = self
             .tasks
@@ -1141,13 +1134,7 @@ impl Scheduler<'_> {
             Err(failure) => {
                 *handle.borrow_mut() = TaskResult::Cancelled;
                 if let Some(exit) = &mut self.global_exit {
-                    if exit.initiator == Some(task.key) {
-                        exit.primary.complete_termination(*failure);
-                    } else if failure.cause.is_cancellation() {
-                        self.global_suppressed.extend(failure.suppressed);
-                    } else {
-                        self.global_suppressed.push(*failure);
-                    }
+                    exit.retire(task.key, *failure);
                     false
                 } else if failure.cause.is_cancellation() {
                     let new_failure = !failure.suppressed.is_empty();
@@ -1184,29 +1171,6 @@ impl Scheduler<'_> {
         self.tasks.retire(task.key.slot as usize);
         task.heap.finish();
         None
-    }
-
-    fn root_outcome(&mut self, outcome: Outcome) -> Outcome {
-        let Some(Termination {
-            initiator,
-            mut primary,
-        }) = self.global_exit.take()
-        else {
-            return outcome;
-        };
-        if let Err(failure) = outcome {
-            if initiator == Some(TaskKey::ROOT) {
-                primary.complete_termination(*failure);
-            } else if failure.cause.is_cancellation() {
-                self.global_suppressed.extend(failure.suppressed);
-            } else {
-                self.global_suppressed.push(*failure);
-            }
-        }
-        for cleanup in self.global_suppressed.drain(..) {
-            primary.suppress(cleanup);
-        }
-        Err(primary)
     }
 }
 
