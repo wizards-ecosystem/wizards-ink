@@ -324,5 +324,59 @@
     {"send": {"method": "shutdown", "params": {}, "id": "shutdown", "jsonrpc": "2.0"}},
     {"send": {"method": "exit", "jsonrpc": "2.0"}}
   ]
+},
+{
+  "name": "serve malformed lines",
+  "args": ["serve"],
+  "steps": [
+    {"raw": "[1, 2]\n"},
+    {"raw": "\"text\"\n"},
+    {"raw": "\n"},
+    {"raw": "{\"id\": 1, \"method\": \"typeAt\", \"params\": []}\n"},
+    {"raw": "{\"id\": 2, \"method\": \"typeAt\", \"params\": {\"file\": 3, \"line\": 0, \"column\": 0}}\n"},
+    {"raw": "{\"id\": 3, \"method\": \"typeAt\", \"params\": {\"file\": \"x.wzi\", \"line\": -1, \"column\": 0}}\n"},
+    {"raw": "{\"id\": 4, \"method\": \"open\", \"params\": {\"file\": \"{dir}/absent.wzi\"}}\n"},
+    {"send": {"method": "shutdown", "id": 5}}
+  ]
+},
+{
+  "name": "rename serve",
+  "args": ["serve"],
+  "files": {
+    "src/main.wzi": "import terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n",
+    "src/terms.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n",
+    "src/mirror.wzi": "pub fn answer(ready: Int) -> Int { ready }\n\npub fn limit() -> Int { 0 }\n\nstruct Record {\n    label: Int\n}\n\nfn record() -> Int {\n    let label = 1\n    let made = Record(label)\n    {\n        let Record(label) = made\n        label\n    }\n}\n\nfn capture() -> Int {\n    let outside = 1\n    {\n        let candidate = 2\n        outside + candidate\n    }\n}\n\npub effect cache.read\npub effect cache.write\n"
+  },
+  "tree": true,
+  "steps": [
+    {"send": {"method": "open", "params": {"file": "{dir}/src/main.wzi"}, "id": "file"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 23, "new_name": "fetch"}, "id": "incomplete"}},
+    {"send": {"method": "open", "params": {"root": "{dir}"}, "id": "project"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 23, "new_name": "fetch"}, "id": "function"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 30, "new_name": "prepared"}, "id": "parameter"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 17, "new_name": "other"}, "id": "alias"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 0, "column": 8, "new_name": "items"}, "id": "module"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 5, "column": 8, "new_name": "title"}, "id": "field"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 9, "column": 8, "new_name": "changed"}, "id": "local"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 18, "column": 8, "new_name": "candidate"}, "id": "capture"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/terms.wzi", "line": 25, "column": 12, "new_name": "storage"}, "id": "effect"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 23, "new_name": "limit"}, "id": "collision"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 3, "column": 23, "new_name": "CamelCase"}, "id": "invalid"}},
+    {"send": {"method": "edit", "params": {"file": "{dir}/src/main.wzi", "source": "/// Revising 🌿\nimport terms\n\nfn main() {\n    let value = terms.answer(ready: 1)\n    let _ = value\n}\n"}, "id": "edit"}},
+    {"send": {"method": "rename", "params": {"file": "{dir}/src/main.wzi", "line": 4, "column": 23, "new_name": "fetch"}, "id": "unsaved"}},
+    {"send": {"method": "shutdown", "id": "shutdown"}}
+  ]
+},
+{
+  "name": "doc",
+  "files": {
+    "work/src/main.wzi": "import terms\n\nfn main() {\n    let number = terms.answer()\n    let _ = number\n}\n",
+    "work/src/terms.wzi": "/// The <strong>answer</strong>.\npub fn answer() -> Int { 42 }\n\nfn secret() {}\n",
+    "work/gaps.wzi": "fn make() -> Int { 1 }\n\nfn pick(ready: Int) -> Int {\n    let selected: Int = ???\n    let _ = ready\n    selected\n}\n",
+    "candidate.wzi": "fn main() {\n    let _ = 1 +",
+    "candidate_1.wzi": "fn main() {\n    let _ = 1 +",
+    "outside.wzi": "fn main() {}\n"
+  },
+  "args": ["doc", "{dir}/work/src/terms.wzi"]
 }
 ]

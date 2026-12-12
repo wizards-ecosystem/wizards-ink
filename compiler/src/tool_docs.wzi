@@ -10,6 +10,50 @@ import resolve
 import tool_json
 import world.DefKind
 
+let head =
+    [
+        "<!doctype html>",
+        "<html lang=\"en\"><head><meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+        "<title>Wizzy documentation</title>",
+        "<style>",
+        ":root {{ color-scheme: light dark; --ink: #14121a; --paper: #fbfaf7; --dim: #6b6577;",
+        "        --rule: #e2ded6; --mark: #6d3fd4; }}",
+        "@media (prefers-color-scheme: dark) {{",
+        "  :root {{ --ink: #ece9f3; --paper: #14121a; --dim: #9a93a8; --rule: #2b2735; --mark: #b79cff; }}",
+        "}}",
+        "* {{ box-sizing: border-box }}",
+        "body {{ margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6",
+        "       ui-sans-serif, system-ui, sans-serif; display: grid;",
+        "       grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); }}",
+        "nav {{ position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto;",
+        "      padding: 2rem 1.5rem; border-right: 1px solid var(--rule); }}",
+        "nav h1 {{ font-size: 1.1rem; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 1rem }}",
+        "nav ul {{ list-style: none; margin: 0; padding: 0 }}",
+        "nav a {{ color: var(--dim); text-decoration: none; display: block; padding: .2rem 0 }}",
+        "nav a:hover {{ color: var(--mark) }}",
+        "main {{ padding: 2rem 2.5rem; max-width: 60rem }}",
+        "h2 {{ font-size: 1.5rem; margin: 2.5rem 0 1rem; padding-bottom: .4rem;",
+        "     border-bottom: 1px solid var(--rule) }}",
+        "section:first-of-type h2 {{ margin-top: 0 }}",
+        "article {{ margin: 1.5rem 0 2rem }}",
+        "h3 {{ font: 600 1.05rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 .4rem }}",
+        ".kw {{ color: var(--mark) }}",
+        "pre {{ font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: .4rem 0;",
+        "      padding: .7rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent);",
+        "      border-radius: 6px; overflow-x: auto }}",
+        "p {{ margin: .5rem 0 }}",
+        ".uses, .authority-free, .contract {{ font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;",
+        "                          color: var(--dim) }}",
+        ".undocumented, .empty {{ color: var(--dim); font-style: italic }}",
+        "@media (max-width: 44rem) {{",
+        "  body {{ grid-template-columns: minmax(0, 1fr) }}",
+        "  nav {{ position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--rule) }}",
+        "  main {{ padding: 1.5rem 1.25rem }}",
+        "}}",
+        "</style></head><body>",
+    ]
+
 struct Entry {
     kind: String
     name: String
@@ -224,68 +268,80 @@ fn escape(text: String) -> String {
 }
 
 fn html(modules: List<Module>) -> String {
-    var page = [
-        "<!doctype html>",
-        "<html lang=\"en\"><head><meta charset=\"utf-8\">",
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-        "<title>Wizzy documentation</title>",
-        "<style>:root{{color-scheme:light dark}} body{{font:1rem/1.6 system-ui;margin:2rem auto;max-width:65rem;padding:0 1rem}} pre{{overflow:auto;padding:.8rem;background:CanvasText;color:Canvas}} article{{margin:1.5rem 0}} code,pre{{font-family:monospace}} .docs{{white-space:pre-wrap}}</style></head><body>",
-        "<nav aria-label=\"Modules\"><h1>Wizzy</h1><ul>",
-    ]
+    var page = ["{head.join("\n")}\n<nav><h1>Wizzy</h1><ul>"]
     for module in modules {
         let name = escape(module.name)
         page.push("<li><a href=\"#{name}\">{name}</a></li>")
     }
     page.push("</ul></nav><main>")
     if modules.len() == 0 {
-        page.push("<p>No items to document.</p>")
+        page.push(
+            "<p class=\"empty\">Nothing public to document yet: <code>--private</code> renders what a module keeps to itself as well.</p>",
+        )
     }
     for module in modules {
         let name = escape(module.name)
         page.push("<section id=\"{name}\"><h2>{name}</h2>")
         for item in module.items {
-            page.push("<article><h3>{escape(item.kind)} {escape(item.name)}</h3>")
+            page.push(
+                "<article><h3><span class=\"kw\">{item.kind}</span> {escape(item.name)}</h3>",
+            )
             if item.signature != "" {
                 page.push("<pre>{escape(item.signature)}</pre>")
             }
             if let Some(facts) = item.callable {
-                let state = if facts.inferred.len() == 0 {
-                    "none found"
+                let inferred = escape(facts.inferred.join(", "))
+                if facts.unknown {
+                    let found = if inferred == "" {
+                        "nothing found yet"
+                    } else {
+                        "uses {inferred}"
+                    }
+                    page.push(
+                        "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>",
+                    )
+                } else if inferred == "" {
+                    page.push(
+                        "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
+                    )
                 } else {
-                    escape(facts.inferred.join(", "))
+                    page.push("<p class=\"uses\">inferred: uses {inferred}</p>")
                 }
-                let qualifier = if facts.unknown { " (incomplete)" } else { "" }
-                page.push("<p>Inferred authority: {state}{qualifier}</p>")
+                for (class, via) in facts.evidence {
+                    page.push(
+                        "<p class=\"contract\">evidence: {escape("{class} ({via})")}</p>",
+                    )
+                }
+                let allocation = if facts.allocation_free { "fip" } else { "not fip" }
+                page.push("<p class=\"contract\">inferred: {allocation}</p>")
                 if let Some(declared) = facts.declared {
                     let ceiling = if declared.len() == 0 {
-                        "none"
+                        "authority-free"
                     } else {
-                        escape(declared.join(", "))
+                        "uses {escape(declared.join(", "))}"
                     }
-                    page.push("<p>Declared ceiling: {ceiling}</p>")
+                    page.push("<p class=\"contract\">declared ceiling: {ceiling}</p>")
                 }
                 if facts.reserved.len() > 0 {
                     page.push(
-                        "<p>Reserved headroom: {escape(facts.reserved.join(", "))}</p>",
+                        "<p class=\"contract\">reserved headroom: {escape(facts.reserved.join(", "))}</p>",
                     )
-                }
-                if facts.allocation_free {
-                    page.push("<p>Inferred clause: fip</p>")
-                }
-                for (class, via) in facts.evidence {
-                    page.push("<p>Evidence: {escape(class)} ({escape(via)})</p>")
                 }
             }
             for note in item.function_types {
-                page.push("<p>{escape(note)}</p>")
+                page.push("<p class=\"contract\">{escape(note)}</p>")
             }
-            if item.docs != "" {
-                page.push("<p class=\"docs\">{escape(item.docs)}</p>")
+            if item.docs == "" {
+                page.push("<p class=\"undocumented\">undocumented</p>")
+            } else {
+                for paragraph in item.docs.split("\n\n") {
+                    page.push("<p>{escape(paragraph)}</p>")
+                }
             }
             page.push("</article>")
         }
         page.push("</section>")
     }
     page.push("</main></body></html>\n")
-    page.join("\n")
+    page.join("")
 }
