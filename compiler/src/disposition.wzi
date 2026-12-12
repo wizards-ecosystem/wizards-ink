@@ -855,7 +855,7 @@ fn target(b: Body, pc: Int) -> Int {
 }
 
 /// The first instruction of each block, then the body's end.
-fn block_starts(b: Body) -> List<Int> {
+pub fn block_starts(b: Body) -> List<Int> {
     let end = b.ops.len()
     var marked = List<Bool>()
     for _ in 0..end + 1 {
@@ -882,7 +882,7 @@ fn block_starts(b: Body) -> List<Int> {
 }
 
 /// The block holding instruction `pc`, by binary search over the starts.
-fn block_of(starts: List<Int>, pc: Int) -> Int {
+pub fn block_of(starts: List<Int>, pc: Int) -> Int {
     var low = 0
     var high = starts.len() - 1
     while high - low > 1 {

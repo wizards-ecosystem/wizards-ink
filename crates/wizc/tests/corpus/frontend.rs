@@ -1783,18 +1783,18 @@ const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "examples/v0.3/router.wzi",
     "examples/v0.3/session_token.wzi",
     "examples/v0.3/root_capability.wzi",
+    "crates/wizc/tests/programs/projects/wrapper_names",
+    "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks",
+    "crates/wizc/tests/programs/laws/every_exit_releases_one_sequence.wzi",
+    "crates/wizc/tests/programs/core/a_constructor_and_a_builtin_are_function_values.wzi",
+    "crates/wizc/tests/programs/graph/a_removed_node_hands_back_its_linear_link_payloads.wzi",
+    "crates/wizc/tests/programs/laws/a_cancelled_close_retries_its_channel_receive_in_fifo_order.wzi",
+    "crates/wizc/tests/programs/capabilities/a_task_closes_over_its_own_locals_in_nested_closures.wzi",
+    "generated/problems/valid_parentheses.wzi",
 ];
 
 fn required_image(label: &str) -> bool {
     RUN_FROM_WIZZY_IMAGES.contains(&label)
-        || matches!(
-            label,
-            "crates/wizc/tests/programs/projects/wrapper_names"
-                | "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks"
-                | "crates/wizc/tests/programs/laws/every_exit_releases_one_sequence.wzi"
-                | "crates/wizc/tests/programs/core/a_constructor_and_a_builtin_are_function_values.wzi"
-                | "generated/problems/valid_parentheses.wzi"
-        )
 }
 
 enum ImageFailure {

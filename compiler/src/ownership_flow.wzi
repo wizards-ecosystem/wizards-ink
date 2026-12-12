@@ -2,6 +2,7 @@ import disposition
 import instructions.Access
 import instructions.Effect
 import instructions.Kind
+import instructions.Need
 import wirm
 import wirm.Body
 import wirm.Callee
@@ -14,7 +15,15 @@ import wirm.Root
 /// The registers one instruction reads, and those whose value it may change.
 pub struct Flow {
     reads: List<Int>
-    changes: List<Int>
+    replaced: List<Int>
+    updated: List<Int>
+}
+
+/// Replacement kills a loan. Updating a field leaves its root in place.
+pub fn changes(f: Flow) -> List<Int> {
+    var all = f.replaced
+    all.extend(f.updated)
+    all
 }
 
 /// Per register, the roots it holds a borrow of, followed through whole moves and copies.
@@ -93,8 +102,8 @@ pub fn live_in(indexed: Liveness, reg: Int) -> Set<Int> {
     var live = pending.to_set()
     while let Some(pc) = pending.pop() {
         for previous in indexed.previous[pc] {
-            if !live.contains(previous)
-                && !indexed.flows[previous].changes.contains(reg) {
+            if !live.contains(previous) && !indexed.flows[previous].replaced.contains(reg)
+                && !indexed.flows[previous].updated.contains(reg) {
                 live.add(previous)
                 pending.push(previous)
             }
@@ -160,14 +169,14 @@ fn read_plan(program: wirm.Program, plan: wirm.Plan, f: inout Flow) {
         f.reads.push(reg.index)
     }
     for place in plan.vacancies {
-        root(place.root, false, &f)
+        root(place.root, Inspect, &f)
         selectors(program, place.path.index, &f)
     }
 }
 
 /// What instruction `pc` reads and may change, as stage 0's `Op::effects` derives it from its row.
 pub fn flow(program: wirm.Program, b: Body, pc: Int) -> Flow {
-    var f = Flow(reads: [], changes: [])
+    var f = Flow(reads: [], replaced: [], updated: [])
     let row = b.table.rows[b.ops[pc]]
     for written in row.effects {
         match written {
@@ -200,7 +209,7 @@ fn derive(program: wirm.Program, b: Body, name: String, words: List<Int>, f: ino
         "selectors" => selectors(program, b.words[first], &f)
         "update-place" => {
             let place = wirm.place_at(b.words, first)
-            root(place.root, true, &f)
+            root(place.root, Update(Anything), &f)
             selectors(program, place.path.index, &f)
         }
         "assign-place" | "check-place" => {
@@ -209,13 +218,13 @@ fn derive(program: wirm.Program, b: Body, name: String, words: List<Int>, f: ino
             if name == "assign-place" || !empty {
                 let reached = wirm.root_at(b.words, first)
                 if name == "check-place" {
-                    root(reached, false, &f)
+                    root(reached, Inspect, &f)
                 } else if empty {
                     if let Local(reg) = reached {
-                        f.changes.push(reg.index)
+                        f.replaced.push(reg.index)
                     }
                 } else {
-                    root(reached, true, &f)
+                    root(reached, Update(Anything), &f)
                 }
                 selectors(program, path, &f)
             }
@@ -223,7 +232,12 @@ fn derive(program: wirm.Program, b: Body, name: String, words: List<Int>, f: ino
         "number" | "number-or-shift" => f.reads.push(b.words[first])
         "element" => {
             let source = wirm.operand_at(b.words, first)
-            root(source.place.root, source.mode == Moved, &f)
+            let access = if source.mode == Moved {
+                Access.Update(Anything)
+            } else {
+                Inspect
+            }
+            root(source.place.root, access, &f)
         }
         "cleanup" => {
             for entry in program.plans.items[b.words[first]].entries {
@@ -244,7 +258,8 @@ fn derive(program: wirm.Program, b: Body, name: String, words: List<Int>, f: ino
         "captures" => {
             for source in program.captures.items[b.words[first]] {
                 match source {
-                    Shared(reached) | Boxed(reached) => root(reached, false, &f)
+                    Shared(reached) | CaptureSource.Boxed(reached) =>
+                        root(reached, Inspect, &f)
                     Snapshot(taken) => operand(program, taken, &f)
                 }
             }
@@ -270,20 +285,25 @@ fn call(program: wirm.Program, b: Body, words: List<Int>, f: inout Flow) {
         }
     }
     for writeback in list {
-        root(writeback.source.place.root, true, &f)
+        root(writeback.source.place.root, Update(Anything), &f)
         selectors(program, writeback.source.place.path.index, &f)
     }
     for writeback in list {
-        f.changes.push(start + writeback.param)
+        f.replaced.push(start + writeback.param)
     }
     for reg in start + count..start + wirm.call_window(program, callee, count) {
-        f.changes.push(reg)
+        f.replaced.push(reg)
     }
 }
 
 /// A whole value moved out, a part moved out of a value that stays, or a read.
 fn operand(program: wirm.Program, source: wirm.Operand, f: inout Flow) {
-    root(source.place.root, source.mode == Moved, &f)
+    let access = match source.mode {
+        Moved if source.place.path.index == 0 => Access.Take(Anything)
+        Moved => Access.Update(Anything)
+        _ => Access.Inspect
+    }
+    root(source.place.root, access, &f)
     selectors(program, source.place.path.index, &f)
 }
 
@@ -296,23 +316,23 @@ fn selectors(program: wirm.Program, path: Int, f: inout Flow) {
     }
 }
 
-/// A local root read, and changed too when `changes`.
-fn root(reached: Root, changes: Bool, f: inout Flow) {
+fn root(reached: Root, access: Access, f: inout Flow) {
     if let Local(reg) = reached {
-        f.reads.push(reg.index)
-        if changes {
-            f.changes.push(reg.index)
-        }
+        touch(&f, reg.index, access)
     }
 }
 
 fn touch(f: inout Flow, reg: Int, access: Access) {
     match access {
         Read(_) | Inspect => f.reads.push(reg)
-        Take(_) | Update(_) | Drop => {
+        Take(_) | Drop => {
             f.reads.push(reg)
-            f.changes.push(reg)
+            f.replaced.push(reg)
         }
-        Write | Clobber => f.changes.push(reg)
+        Update(_) => {
+            f.reads.push(reg)
+            f.updated.push(reg)
+        }
+        Write | Clobber => f.replaced.push(reg)
     }
 }

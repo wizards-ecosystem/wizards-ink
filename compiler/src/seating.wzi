@@ -6,7 +6,7 @@
 
 import disposition
 import ownership_flow
-import ownership_flow.Liveness
+import ownership_flow.Flow
 import wirm
 import wirm.Body
 import wirm.Mode
@@ -18,38 +18,26 @@ import wirm.Root
 /// `pinned` are the places the lowering keeps copied.
 pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
     var calls = List<Int>()
-    var seated = List<Root>()
+    var borrows = false
     for pc in 0..b.ops.len() {
+        if b.table.rows[b.ops[pc]].name == "Load" {
+            let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
+            borrows = borrows || source.mode == Borrowed
+        }
         for writeback in writebacks_at(program, b, pc) {
             if writeback.source.mode == Copied {
-                if !calls.contains(pc) {
-                    calls.push(pc)
-                }
-                seated.push(writeback.source.place.root)
+                calls.push(pc)
+                break
             }
         }
     }
     if calls.len() == 0 {
         return
     }
-    let views = ownership_flow.borrowed_values(b)
-    let next = ownership_flow.control_edges(b)
-    var indexed: Liveness? = None
-    var live = Map<Int, Set<Int>>()
-    for (view, roots) in views {
-        if roots.any(fn(root) { seated.contains(root) }) {
-            let analysis =
-                indexed
-                    ?? ownership_flow.liveness(
-                        next,
-                        (0..b.ops.len()).map(
-                            fn(pc) { ownership_flow.flow(program, b, pc) },
-                        ),
-                        b.registers,
-                    )
-            indexed = Some(analysis)
-            live[view] = ownership_flow.live_in(analysis, view)
-        }
+    let loans = if borrows {
+        loans_at_calls(program, b, calls.to_set())
+    } else {
+        Map<Int, List<Root>>()
     }
     for pc in calls {
         let operands = disposition.derived(b, pc, "call") ?? continue
@@ -57,14 +45,7 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
         var updated = List<wirm.Writeback>()
         for writeback in program.writebacks.items[b.words[at]] {
             let place = writeback.source.place
-            var lent = false
-            for (view, holds) in live {
-                lent =
-                    lent
-                        || (
-                            holds.contains(pc) && (views[view] ?? []).contains(place.root)
-                        )
-            }
+            let lent = (loans[pc] ?? []).contains(place.root)
             if writeback.source.mode == Copied && !slices(program, place)
                 && !pinned.contains(place)
                 && !lent {
@@ -76,6 +57,132 @@ pub fn seat(program: inout wirm.Program, b: inout Body, pinned: List<Place>) {
             }
         }
         b.words[at] = wirm.writeback_list(&program, updated).index
+    }
+}
+
+/// The loans that can reach each call, with overwritten registers retired before their reuse.
+fn loans_at_calls(
+    program: wirm.Program,
+    b: Body,
+    calls: Set<Int>,
+) -> Map<Int, List<Root>> {
+    let next = ownership_flow.control_edges(b)
+    let flows = (0..b.ops.len()).map(fn(pc) { ownership_flow.flow(program, b, pc) })
+    let indexed = ownership_flow.liveness(next, flows, b.registers)
+    let starts = disposition.block_starts(b)
+    var entries = (0..starts.len() - 1).map(fn(_) { Map<Int, List<Root>>() })
+    var seen = (0..starts.len() - 1).map(fn(_) { false })
+    var queued = (0..starts.len() - 1).map(fn(_) { false })
+    seen[0] = true
+    queued[0] = true
+    var pending = [0]
+    while let Some(block) = pending.pop() {
+        queued[block] = false
+        var state = entries[block]
+        for pc in starts[block]..starts[block + 1] {
+            step_loan(b, pc, flows[pc], &state)
+        }
+        for pc in next[starts[block + 1] - 1] {
+            let target = disposition.block_of(starts, pc)
+            let changed = merge_loans(&entries[target], state)
+            if !seen[target] || changed {
+                seen[target] = true
+                if !queued[target] {
+                    queued[target] = true
+                    pending.push(target)
+                }
+            }
+        }
+    }
+    var live = Map<Int, Set<Int>>()
+    var out = Map<Int, List<Root>>()
+    for block in 0..starts.len() - 1 {
+        if !seen[block] {
+            continue
+        }
+        var state = entries[block]
+        for pc in starts[block]..starts[block + 1] {
+            if calls.contains(pc) {
+                var roots = List<Root>()
+                for (reg, held) in state {
+                    if !live.contains_key(reg) {
+                        live[reg] = ownership_flow.live_in(indexed, reg)
+                    }
+                    if (live[reg] ?? Set<Int>()).contains(pc) {
+                        for root in held {
+                            if !roots.contains(root) {
+                                roots.push(root)
+                            }
+                        }
+                    }
+                }
+                out[pc] = roots
+            }
+            step_loan(b, pc, flows[pc], &state)
+        }
+    }
+    out
+}
+
+fn merge_loans(into: inout Map<Int, List<Root>>, other: Map<Int, List<Root>>) -> Bool {
+    var changed = false
+    for (reg, roots) in other {
+        var held = into.remove(reg) ?? []
+        for root in roots {
+            if !held.contains(root) {
+                held.push(root)
+                changed = true
+            }
+        }
+        if held.len() > 0 {
+            into[reg] = held
+        }
+    }
+    changed
+}
+
+/// Carries a lent value through whole moves and kills it when its register is overwritten.
+fn step_loan(b: Body, pc: Int, flow: Flow, state: inout Map<Int, List<Root>>) {
+    let row = b.table.rows[b.ops[pc]]
+    let name = row.name
+    var produced: (Int, List<Root>)? = None
+    if name == "Load" || name == "Assign" || name == "Store" {
+        let source = wirm.operand_at(b.words, disposition.word_of(b, pc, 1))
+        let destination = if name == "Store" {
+            let target = wirm.place_at(b.words, b.starts[pc])
+            match target.root {
+                Local(reg) if target.path.index == 0 => Some(reg.index)
+                _ => None
+            }
+        } else {
+            Some(b.words[b.starts[pc]])
+        }
+        if let Some(dst) = destination {
+            if name == "Load" && source.mode == Borrowed {
+                var roots = match source.place.root {
+                    Local(reg) => state[reg.index] ?? []
+                    Captured(_) => []
+                }
+                if !roots.contains(source.place.root) {
+                    roots.push(source.place.root)
+                }
+                produced = Some((dst, roots))
+            } else if source.mode == Moved && source.place.path.index == 0 {
+                if let Local(reg) = source.place.root {
+                    if let Some(roots) = state[reg.index] {
+                        produced = Some((dst, roots))
+                    }
+                }
+            }
+        }
+    }
+    if state.len() > 0 {
+        for reg in flow.replaced {
+            let _ = state.remove(reg)
+        }
+    }
+    if let Some((dst, roots)) = produced {
+        state[dst] = roots
     }
 }
 

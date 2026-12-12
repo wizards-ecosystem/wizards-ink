@@ -115,12 +115,12 @@ fn candidates(
         match wirm.class_of(b.classes[pc]) {
             Plain => {}
             Counted => {
-                for reg in flows[pc].changes {
+                for reg in ownership_flow.changes(flows[pc]) {
                     counted.add(reg)
                 }
             }
             Linear | Resource => {
-                for reg in flows[pc].changes {
+                for reg in ownership_flow.changes(flows[pc]) {
                     pinned.add(reg)
                 }
             }
