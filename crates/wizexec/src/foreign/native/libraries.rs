@@ -105,6 +105,9 @@ pub fn link(sources: Option<&Sources>, binding: &Binding) -> Result<Linked, Refu
             ),
         )
     };
+    #[cfg(not(windows))]
+    let mut file = sources.open_artifact(&locked.path).map_err(unreadable)?;
+    #[cfg(windows)]
     let mut file = open_exclusive(&path).map_err(unreadable)?;
     #[cfg(windows)]
     reached_directly(sources, locked, &file, &triple, unreadable)?;
@@ -188,21 +191,15 @@ fn reached_directly(
     }
 }
 
-/// The file, held open; only Windows also denies writers and deleters while it is held.
+/// Deny writers and deleters while the verified Windows handle lives.
+#[cfg(windows)]
 fn open_exclusive(path: &std::path::Path) -> std::io::Result<File> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 1;
-        std::fs::OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(path)
-    }
-    #[cfg(not(windows))]
-    {
-        File::open(path)
-    }
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
 }
 
 fn open(

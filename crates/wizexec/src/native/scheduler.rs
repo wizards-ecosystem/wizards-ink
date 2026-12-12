@@ -96,6 +96,14 @@ struct Task {
 }
 
 impl Task {
+    fn child_keys(&self) -> impl Iterator<Item = TaskKey> + '_ {
+        self.scopes
+            .iter()
+            .rev()
+            .chain(self.detached.values().rev().map(|(scope, _)| scope))
+            .flat_map(|scope| scope.children.values().rev().copied())
+    }
+
     fn clear_wait(&mut self) {
         self.unlink_channel_wait();
         self.wait = None;
@@ -365,7 +373,11 @@ impl Scheduler<'_> {
             let step = task
                 .execution
                 .step(self.native, self.host, task.key, task.fuel)?;
-            if let Some(exit) = self.host.take_boundary_exit()
+            let events = self.host.take_boundary_events();
+            if events.cancel_root {
+                self.cancel_from_boundary(task);
+            }
+            if let Some(exit) = events.exit
                 && self.global_exit.is_none()
             {
                 self.begin_termination(exit);
@@ -1067,6 +1079,20 @@ impl Scheduler<'_> {
         }
     }
 
+    /// During a turn the current task is outside the slot table. A host stop
+    /// must also reach all descendants below that missing slot.
+    fn cancel_from_boundary(&mut self, current: &mut Task) {
+        for task in self.tasks.iter_mut().flatten() {
+            task.stalled = false;
+        }
+        current.stalled = false;
+        current.cancelling = true;
+        self.cancel(TaskKey::ROOT);
+        for key in current.child_keys() {
+            self.cancel(key);
+        }
+    }
+
     fn cancel(&mut self, key: TaskKey) {
         let mut pending = vec![key];
         while let Some(key) = pending.pop() {
@@ -1084,13 +1110,7 @@ impl Scheduler<'_> {
                 continue;
             }
             task.unlink_channel_wait();
-            pending.extend(
-                task.scopes
-                    .iter()
-                    .rev()
-                    .chain(task.detached.values().rev().map(|(scope, _)| scope))
-                    .flat_map(|scope| scope.children.values().rev().copied()),
-            );
+            pending.extend(task.child_keys());
             if !(matches!(task.wait, Some(Wait::Host(_))) && task.execution.closing()) {
                 self.ready.enqueue(key.slot as usize);
             }

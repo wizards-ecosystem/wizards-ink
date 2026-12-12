@@ -163,6 +163,9 @@ impl Toolchain {
 /// The executable `rust-lld` links from `object` and the toolchain's files alone: no host linker,
 /// library or environment variable enters it.
 pub fn link(toolchain: &Toolchain, object: &NativeObject) -> Result<Vec<u8>, String> {
+    if object.opens_native && toolchain.target == Target::LinuxMusl {
+        return Err("this executable needs a native shared library, which the static Linux musl runtime cannot load".into());
+    }
     if object.target != toolchain.target {
         return Err("object and toolchain targets differ".into());
     }

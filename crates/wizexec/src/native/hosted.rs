@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 
 use crate::interp::builtins::{
-    Host, OwnedValue, RetainMask, WaitKind, component_operation, runs_on_host,
+    Host, OwnedValue, RetainMask, WaitKind, foreign_operation, runs_on_host,
 };
 use crate::interp::value::{
     Capture, ClosureValue, FnValue, Heap, MapKey, PlaceError, PlaceStep, SliceRequest,
@@ -149,7 +149,7 @@ pub unsafe extern "C" fn wizzy_native_builtin(
         return HELPER_FALLBACK;
     };
     if (target, builtin.0, first, len) != (dst, id, start, count)
-        || component_operation(program.world.builtins[builtin.0 as usize].row.kind)
+        || foreign_operation(program.world.builtins[builtin.0 as usize].row.kind)
     {
         return HELPER_FALLBACK;
     }
@@ -164,7 +164,7 @@ pub(super) fn call_builtin(
     pc: u32,
 ) -> i32 {
     let kind = host.program().world.builtins[builtin.0 as usize].row.kind;
-    if !(runs_on_host(kind) || component_operation(kind) && host.schedules_native_tasks()) {
+    if !(runs_on_host(kind) || foreign_operation(kind) && host.schedules_native_tasks()) {
         return HELPER_FALLBACK;
     }
     finish_builtin(state, host, op, pc, BuiltinStep::Immediate(kind))
@@ -261,8 +261,8 @@ pub(super) fn finish_builtin(
         .map(|reg| state.take_value(reg).expect("a held argument"))
         .collect();
     let outcome = match step {
-        BuiltinStep::Immediate(kind) if component_operation(kind) => {
-            host.component(kind, &args, module, span)
+        BuiltinStep::Immediate(kind) if foreign_operation(kind) => {
+            host.foreign(kind, &args, module, span)
         }
         BuiltinStep::Immediate(kind) => {
             (host as &mut dyn Host).builtin(kind, args, retain.as_slice(), module, span)

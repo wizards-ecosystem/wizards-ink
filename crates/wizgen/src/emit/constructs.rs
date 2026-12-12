@@ -75,10 +75,10 @@ pub(super) fn emit_call_op(
             emit_value_call(builder, context, pc, Some(callee), start, count);
             return Ok(());
         }
-        // A component can synchronously reenter Wizzy through an import. Leave
+        // A foreign call can synchronously reenter Wizzy. Leave
         // the direct-call windows and settle the call depth before dispatching.
         Op::Call(_, Callee::Builtin(id), start, count, 0)
-            if wizexec::interp::builtins::component_operation(
+            if wizexec::interp::builtins::foreign_operation(
                 program.world.builtins[id.0 as usize].row.kind,
             ) =>
         {

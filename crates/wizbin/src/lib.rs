@@ -12,16 +12,17 @@ pub use boundary::Extension;
 use std::ffi::{c_char, c_int};
 use std::io::Write;
 
-use wizexec::authority::record::LaunchRecord;
+use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
 use wizexec::execution::{
     CallAdmission, CallDepth, CallableIdentity, FailureCause, FailureSite, ResourceLimit, TaskKey,
 };
+use wizexec::foreign::native::dispatch::{self, Natives};
 use wizexec::interp::builtins::{CapabilityState, Host};
 use wizexec::interp::report::{entry_args, finished, main_outcome, root_value};
 use wizexec::interp::value::{Value, load_literal};
 use wizexec::interp::{ConstantCache, Panic, RunOutcome, StackEntry};
 use wizexec::native::cleanup::NativeExecution;
-use wizexec::native::{CompiledProgram, NativeHost, NativeState, facts, scheduler};
+use wizexec::native::{BoundaryEvents, CompiledProgram, NativeHost, NativeState, facts, scheduler};
 use wizexec::runtime::host::signals;
 use wizexec::runtime::{ProductionDriver, RuntimeDriver, fresh_seed};
 use wizir::code::{BodyId, Program, Reg};
@@ -181,7 +182,23 @@ fn load<E: Extension>(
     embedded: &Embedded<'_>,
 ) -> Result<(Program, CompiledProgram, LaunchRecord), String> {
     let program = wizir::image::decode(embedded.image).map_err(|error| error.to_string())?;
-    let record = E::launch(embedded.launch, embedded.image, &program)?;
+    if E::COMPONENTS == program.components.is_empty() {
+        return Err("the selected runtime does not match the component declarations".into());
+    }
+    let record = if program.bindings.is_empty() && program.components.is_empty() {
+        LaunchRecord::decode(embedded.launch)
+    } else {
+        let exe = std::env::current_exe()
+            .map_err(|error| format!("cannot locate executable: {error}"))?;
+        let root = exe.parent().ok_or("cannot locate executable directory")?;
+        let policy = if cfg!(target_env = "musl") {
+            ForeignPolicy::ComponentsOnly
+        } else {
+            ForeignPolicy::BindingsAndComponents
+        };
+        LaunchRecord::decode_for_image(embedded.launch, embedded.image, root, policy)
+    }
+    .map_err(|error| error.to_string())?;
     let parts = facts::decode(embedded.facts)?;
     // SAFETY: `Embedded::read`'s caller vouched that each entry is code compiled from this image's body with these
     // facts, executable while the embedded parts live, which outlive this program.
@@ -202,13 +219,21 @@ fn run_main<E: Extension>(
         .fns
         .get(main.function.0 as usize)
         .ok_or("the image's `main` has no body")?;
+    let extension = E::prepare(program, record)?;
+    let mut natives = Natives::default();
+    if !program.bindings.is_empty() {
+        natives
+            .link(program, &record.launch, driver)
+            .map_err(|refusal| format!("error[{}]: {}", refusal.code, refusal.message))?;
+    }
     let mut root = Machine {
         program,
         native,
-        extension: E::prepare(program, record)?,
+        extension,
+        natives,
         task: TaskKey::ROOT,
         cancelling: false,
-        boundary_exit: None,
+        events: BoundaryEvents::default(),
         stack: vec![StackEntry {
             name: entry.name.as_str().into(),
             module: entry.module,
@@ -260,9 +285,10 @@ fn start(native: &CompiledProgram, body: BodyId, args: Vec<Value>) -> Option<Nat
 pub struct Machine<'run, E> {
     native: &'run CompiledProgram,
     extension: E,
+    natives: Natives,
     task: TaskKey,
     cancelling: bool,
-    boundary_exit: Option<wizexec::scheduler::Termination>,
+    events: BoundaryEvents,
     program: &'run Program,
     stack: Vec<StackEntry>,
     driver: &'run mut dyn RuntimeDriver,
@@ -324,18 +350,22 @@ impl<E: Extension> NativeHost for Machine<'_, E> {
         self.cancelling = cancelling;
     }
 
-    fn take_boundary_exit(&mut self) -> Option<wizexec::scheduler::Termination> {
-        self.boundary_exit.take()
+    fn take_boundary_events(&mut self) -> BoundaryEvents {
+        std::mem::take(&mut self.events)
     }
 
-    fn component(
+    fn foreign(
         &mut self,
         kind: wizir::builtin::Builtin,
         args: &[Value],
         module: ModuleId,
         span: Span,
     ) -> wizexec::interp::builtins::Outcome {
-        E::component(self, kind, args, module, span)
+        if wizexec::interp::builtins::component_operation(kind) {
+            E::component(self, kind, args, module, span)
+        } else {
+            dispatch::dispatch(self, kind, args, dispatch::Site { module, span })
+        }
     }
 
     fn schedules_native_tasks(&self) -> bool {

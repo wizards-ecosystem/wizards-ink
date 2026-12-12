@@ -367,12 +367,21 @@ leaves the generated register windows before calling a component. An import
 enters its compiled Wizzy callable on the same task and consumes call depth.
 It can refill fuel and cross a childless scope without yielding to another task.
 
-A component lock travels as selected package names, versions, artifact names,
+The same trampoline handles native library calls. The VM and the executable share
+`wizexec::foreign::native::dispatch` for argument conversion, callback dispatch and
+failures. A synchronous guest can observe a host stop while its task is outside the
+scheduler. On return the scheduler delivers cancellation to the root and to the
+current task, including its children. Cleanup stays shielded.
+
+A lock travels as selected package names, versions, artifact names,
 relative paths and SHA-256 digests. Version 2 binds these records to the image
 digest. Version 1 still carries plain launches. Put the locked files at their
 recorded paths under the executable directory and move that tree as a unit.
 The executable checks each digest before `main`. Loading checks it again
-against the bytes used to instantiate the component.
+against the bytes used to instantiate the component. On GNU Linux the native loader
+verifies the open file before loading the library. A static musl executable cannot
+open a shared library, so the linker rejects a launch that would open one.
+A closed binding needs no shared library.
 
 Emitting Wasm is designed and not built. CI runs `cargo clippy` on `wizc` for
 `wasm32-unknown-unknown`, which type-checks it and generates no code

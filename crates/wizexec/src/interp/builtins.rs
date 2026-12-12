@@ -64,12 +64,16 @@ pub fn component_operation(kind: Builtin) -> bool {
     )
 }
 
+/// A foreign call can reenter compiled code. Dispatch it outside the
+/// generated register window, after the current entry has returned.
+pub fn foreign_operation(kind: Builtin) -> bool {
+    component_operation(kind) || matches!(kind, Builtin::NativeCall | Builtin::NativeTwin)
+}
+
 /// Whether [`Host::builtin`] runs the builtin to its end by itself: it neither parks nor reaches a
 /// component or a foreign library, which the machine running it dispatches.
 pub fn runs_on_host(kind: Builtin) -> bool {
-    !scheduling(kind)
-        && !component_operation(kind)
-        && !matches!(kind, Builtin::NativeCall | Builtin::NativeTwin)
+    !scheduling(kind) && !foreign_operation(kind)
 }
 
 #[derive(Debug)]

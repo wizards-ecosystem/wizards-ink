@@ -193,6 +193,13 @@ pub enum ScheduleOp {
 
 pub type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
+/// Events raised while a synchronous import holds the scheduler.
+#[derive(Debug, Default)]
+pub struct BoundaryEvents {
+    pub cancel_root: bool,
+    pub exit: Option<crate::scheduler::Termination>,
+}
+
 /// The machine compiled code runs under: the builtins' host, the program it was compiled from,
 /// that program's text literals, and the running task's call depth.
 pub trait NativeHost: Host {
@@ -207,13 +214,13 @@ pub trait NativeHost: Host {
 
     /// An interrupt or an exit raised while a synchronous import held the
     /// scheduler. It must win over any later failure from the enclosing turn.
-    fn take_boundary_exit(&mut self) -> Option<crate::scheduler::Termination> {
-        None
+    fn take_boundary_events(&mut self) -> BoundaryEvents {
+        BoundaryEvents::default()
     }
 
-    /// The component archive supplies this boundary. Hosted execution leaves
-    /// component calls to its VM and a plain executable has no component sites.
-    fn component(
+    /// Hosted execution leaves this boundary to its VM. Standalone calls
+    /// use the checked launch's library and component dispatchers.
+    fn foreign(
         &mut self,
         _kind: wizir::builtin::Builtin,
         _args: &[GuestValue],
@@ -221,7 +228,7 @@ pub trait NativeHost: Host {
         span: wizir::span::Span,
     ) -> crate::interp::builtins::Outcome {
         Err(crate::interp::builtins::BuiltinFailure {
-            panic: self.raise(module, span, "no component runtime is linked".into()),
+            panic: self.raise(module, span, "no foreign runtime is linked".into()),
             owned: Vec::new(),
         })
     }

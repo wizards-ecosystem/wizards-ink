@@ -44,6 +44,7 @@ pub struct NativeObject {
     bytes: Vec<u8>,
     pub(super) target: Target,
     pub(super) runtime: Runtime,
+    pub(super) opens_native: bool,
 }
 
 impl AsRef<[u8]> for NativeObject {
@@ -73,12 +74,13 @@ pub fn object(
         .validate_enum_variant_arities()
         .map_err(|error| error.to_string())?;
     let image = wizir::image::encode(program).map_err(|error| error.to_string())?;
-    let launch = if program.components.is_empty() {
-        record.encode()
-    } else {
-        record.encode_for_image(&image, ForeignPolicy::ComponentsOnly)
-    }
-    .map_err(|error| format!("cannot build an executable: {error}"))?;
+    let opens_native = program
+        .bindings
+        .iter()
+        .any(|site| record.launch.opens(site.module.0, site.item));
+    let launch = record
+        .encode_for_image(&image, ForeignPolicy::BindingsAndComponents)
+        .map_err(|error| format!("cannot build an executable: {error}"))?;
     let (mut module, lowered) =
         lower_fitting(program, || object_module(target).map(Box::new), true)?;
     let facts = wizexec::native::facts::encode(&lowered.parts)?;
@@ -102,6 +104,7 @@ pub fn object(
         bytes,
         target,
         runtime,
+        opens_native,
     })
 }
 

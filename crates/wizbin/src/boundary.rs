@@ -2,12 +2,15 @@ use std::fmt;
 
 use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::{CallAdmission, FUEL, FailureSite, TaskKey};
+use wizexec::foreign::native::dispatch::{self, Natives};
 use wizexec::interp::builtins::{Host, Outcome};
 use wizexec::interp::value::Value;
 use wizexec::interp::{Panic, StackEntry};
 use wizexec::native::cleanup::{NativeExecution, NativeExecutionStep};
 use wizexec::native::{NativeChunk, NativeSchedule};
+use wizexec::runtime::RuntimeDriver;
 use wizexec::runtime::host::{HostSignal, signals};
+use wizexec::runtime::observations::{Boundary, Kind, Observation, SourceSite, Task};
 use wizexec::scheduler::Termination;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
@@ -19,7 +22,7 @@ use super::{Machine, start};
 /// The linker selects one implementation for the whole program. A component
 /// call can reenter this same machine through a checked import.
 pub trait Extension: Sized {
-    fn launch(record: &[u8], _image: &[u8], program: &Program) -> Result<LaunchRecord, String>;
+    const COMPONENTS: bool;
     fn prepare(program: &Program, record: &LaunchRecord) -> Result<Self, String>;
     fn component(
         machine: &mut Machine<'_, Self>,
@@ -33,12 +36,7 @@ pub trait Extension: Sized {
 pub(super) struct Core;
 
 impl Extension for Core {
-    fn launch(record: &[u8], _image: &[u8], program: &Program) -> Result<LaunchRecord, String> {
-        if !program.components.is_empty() {
-            return Err("component declarations require the component runtime".into());
-        }
-        LaunchRecord::decode(record).map_err(|error| error.to_string())
-    }
+    const COMPONENTS: bool = false;
 
     fn prepare(_: &Program, _: &LaunchRecord) -> Result<Self, String> {
         Ok(Self)
@@ -79,10 +77,32 @@ impl<E: Extension> Machine<'_, E> {
         self.cancelling
     }
 
+    pub fn observe_foreign(&mut self, kind: Kind, module: ModuleId, span: Span) {
+        let task = self.task;
+        self.driver.observe(Observation {
+            task: Some(Task {
+                slot: task.slot,
+                generation: task.generation,
+            }),
+            site: Some(SourceSite {
+                module: module.0,
+                span,
+                body: None,
+                pc: None,
+            }),
+            kind,
+        });
+    }
+
     /// Claim a host interrupt before returning the cancellation carrier to
     /// guest code. Cleanup can itself call exit, but it cannot replace SIGINT.
     pub fn interrupt(&mut self, module: ModuleId, span: Span) {
-        if self.driver.signal() == Some(HostSignal::Interrupt) && self.boundary_exit.is_none() {
+        let Some(signal) = self.driver.signal() else {
+            return;
+        };
+        if signal == HostSignal::Terminate {
+            self.events.cancel_root = true;
+        } else if self.events.exit.is_none() {
             let code = signals::INTERRUPT_EXIT;
             self.driver.request_exit(code);
             let failure = Panic::new(
@@ -92,7 +112,7 @@ impl<E: Extension> Machine<'_, E> {
                 span,
                 Vec::new(),
             );
-            self.boundary_exit = Some(Termination::new(Box::new(failure), None));
+            self.events.exit = Some(Termination::new(Box::new(failure), None));
         }
         self.cancelling = true;
     }
@@ -100,6 +120,32 @@ impl<E: Extension> Machine<'_, E> {
     /// Run a synchronous host import to completion on the caller's task. A
     /// dirty call cannot park, spawn, or switch to a different task.
     pub fn invoke_import(
+        &mut self,
+        callable: &Value,
+        args: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Result<Value, Box<Panic>> {
+        self.observe_foreign(
+            Kind::ForeignBegin {
+                boundary: Boundary::Dirty,
+            },
+            module,
+            span,
+        );
+        let result = self.enter_import(callable, args, module, span);
+        self.observe_foreign(
+            Kind::ForeignEnd {
+                boundary: Boundary::Dirty,
+                outcome: wizexec::foreign::foreign_outcome(&result),
+            },
+            module,
+            span,
+        );
+        result
+    }
+
+    fn enter_import(
         &mut self,
         callable: &Value,
         args: Vec<Value>,
@@ -166,7 +212,8 @@ impl<E: Extension> Machine<'_, E> {
                 Ok(NativeExecutionStep::Returned(value)) => break Ok(value),
                 Ok(NativeExecutionStep::Failed(panic)) => break Err(panic),
                 Ok(NativeExecutionStep::Terminating(failure, _)) => {
-                    self.boundary_exit
+                    self.events
+                        .exit
                         .get_or_insert_with(|| Termination::new(failure, Some(task)));
                 }
                 // A budget refill and an empty lexical scope need no scheduler turn.
@@ -204,5 +251,40 @@ impl<E: Extension> Machine<'_, E> {
                 Err(message) => break Err(self.raise(module, span, message)),
             }
         }
+    }
+}
+
+impl<E: Extension> dispatch::Host for Machine<'_, E> {
+    fn program(&self) -> &Program {
+        self.program
+    }
+
+    fn natives(&self) -> &Natives {
+        &self.natives
+    }
+
+    fn natives_mut(&mut self) -> &mut Natives {
+        &mut self.natives
+    }
+
+    fn driver(&mut self) -> &mut dyn RuntimeDriver {
+        self.driver
+    }
+
+    fn observe_foreign(&mut self, kind: Kind, site: dispatch::Site) {
+        self.observe_foreign(kind, site.module, site.span);
+    }
+
+    fn invoke_callback(
+        &mut self,
+        callable: Value,
+        args: Vec<Value>,
+        site: dispatch::Site,
+    ) -> Result<Value, Box<Panic>> {
+        self.invoke_import(&callable, args, site.module, site.span)
+    }
+
+    fn raise(&self, site: dispatch::Site, message: String) -> Box<Panic> {
+        Host::raise(self, site.module, site.span, message)
     }
 }

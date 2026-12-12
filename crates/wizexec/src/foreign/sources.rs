@@ -48,11 +48,19 @@ impl Sources {
 
     /// Open a lock entry through the granted directory. A path containing a
     /// symlink must remain beneath that directory at the time of the read.
-    pub fn read_component(&self, relative: &Path) -> std::io::Result<Vec<u8>> {
+    pub(super) fn open_artifact(&self, relative: &Path) -> std::io::Result<std::fs::File> {
         if self.confined(relative).is_none() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
-        cap_std::fs::Dir::open_ambient_dir(&self.root, cap_std::ambient_authority())?.read(relative)
+        cap_std::fs::Dir::open_ambient_dir(&self.root, cap_std::ambient_authority())?
+            .open(relative)
+            .map(cap_std::fs::File::into_std)
+    }
+
+    pub fn read_component(&self, relative: &Path) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut self.open_artifact(relative)?, &mut bytes)?;
+        Ok(bytes)
     }
 
     /// `relative` under the root, or `None` when it would leave it.

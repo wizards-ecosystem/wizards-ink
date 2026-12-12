@@ -5,16 +5,14 @@ use std::ffi::{c_char, c_int};
 use wizbin::{Extension, Machine};
 use wizcomp::Components;
 use wizcomp::dispatch::{self, Host, Site};
-use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
+use wizexec::authority::record::LaunchRecord;
 use wizexec::execution::{FailureCause, TaskKey};
 use wizexec::interp::Panic;
 use wizexec::interp::builtins::{Host as BuiltinHost, Outcome};
 use wizexec::interp::value::Value;
 use wizexec::native::NativeHost;
 use wizexec::runtime::RuntimeDriver;
-use wizexec::runtime::observations::{
-    Boundary, ForeignOutcome, Kind, Observation, SourceSite, Task,
-};
+use wizexec::runtime::observations::Kind;
 use wizir::builtin::Builtin;
 use wizir::code::Program;
 use wizir::ids::ModuleId;
@@ -41,16 +39,7 @@ pub unsafe extern "C" fn wizbin_component_main(
 struct Runtime(Components);
 
 impl Extension for Runtime {
-    fn launch(record: &[u8], image: &[u8], program: &Program) -> Result<LaunchRecord, String> {
-        if program.components.is_empty() {
-            return Err("the component runtime requires a component declaration".into());
-        }
-        let exe = std::env::current_exe()
-            .map_err(|error| format!("cannot locate executable: {error}"))?;
-        let root = exe.parent().ok_or("cannot locate executable directory")?;
-        LaunchRecord::decode_for_image(record, image, root, ForeignPolicy::ComponentsOnly)
-            .map_err(|error| error.to_string())
-    }
+    const COMPONENTS: bool = true;
 
     fn prepare(_: &Program, record: &LaunchRecord) -> Result<Self, String> {
         let mut components = Components::default();
@@ -103,48 +92,12 @@ impl Host for Caller<'_, '_> {
     }
 
     fn observe_foreign(&mut self, kind: Kind, site: Site) {
-        let task = self.task_key();
-        self.driver().observe(Observation {
-            task: Some(Task {
-                slot: task.slot,
-                generation: task.generation,
-            }),
-            site: Some(SourceSite {
-                module: site.module.0,
-                span: site.span,
-                body: None,
-                pc: None,
-            }),
-            kind,
-        });
+        self.machine.observe_foreign(kind, site.module, site.span);
     }
 
     fn invoke_import(&mut self, callable: Value, args: Vec<Value>) -> Result<Value, Box<Panic>> {
-        self.observe_foreign(
-            Kind::ForeignBegin {
-                boundary: Boundary::Dirty,
-            },
-            self.site,
-        );
-        let result = self
-            .machine
-            .invoke_import(&callable, args, self.site.module, self.site.span);
-        let outcome = match &result {
-            Ok(_) => ForeignOutcome::Returned,
-            Err(panic) => match panic.cause {
-                FailureCause::ResourceLimit(_) => ForeignOutcome::ResourceLimit,
-                FailureCause::ComponentTrap(_) => ForeignOutcome::Trap,
-                _ => ForeignOutcome::Panic,
-            },
-        };
-        self.observe_foreign(
-            Kind::ForeignEnd {
-                boundary: Boundary::Dirty,
-                outcome,
-            },
-            self.site,
-        );
-        result
+        self.machine
+            .invoke_import(&callable, args, self.site.module, self.site.span)
     }
 
     fn cancellation_after_import(&self, site: Site) -> Option<Box<Panic>> {
