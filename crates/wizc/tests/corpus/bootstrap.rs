@@ -730,9 +730,8 @@ fn retained_generations_compare_corpus() {
         record: &record,
         directory: &first,
     };
-    if std::env::var_os("WIZZY_CASES").is_none() {
-        generations.compiler(&sources, &b_image);
-    }
+    drop(checked);
+    drop(modules);
     let chosen: Vec<_> = cases()
         .into_iter()
         .filter(|case| selected(&case.label))
@@ -743,7 +742,7 @@ fn retained_generations_compare_corpus() {
     let mut failures = on_workers_where(
         &chosen,
         1,
-        |_| true,
+        |case| case.label != "compiler",
         |case| {
             eprintln!("comparing {}", case.label);
             if let Some(root) = &case.project {
@@ -758,7 +757,15 @@ fn retained_generations_compare_corpus() {
             }
         },
     );
+    // Give the largest compilation the machine to itself.
+    failures.extend(on_workers_where(
+        &chosen,
+        1,
+        |case| case.label == "compiler",
+        |case| generations.compiler(case, &sources, &b_image, &tally),
+    ));
     if std::env::var_os("WIZZY_CASES").is_none() {
+        assert!(chosen.iter().any(|case| case.label == "compiler"));
         failures.extend(tally.into_inner().unwrap().summary(true));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -775,7 +782,13 @@ fn retained_generations_compare_corpus() {
 }
 
 impl Generations<'_> {
-    fn compiler(&self, sources: &[PathBuf], retained: &Path) {
+    fn compiler(
+        &self,
+        case: &Case,
+        sources: &[PathBuf],
+        retained: &Path,
+        tally: &Mutex<OracleTally>,
+    ) -> Vec<String> {
         eprintln!("comparing the compiler on its own sources");
         for path in sources {
             let source = fs::read_to_string(path).unwrap();
@@ -804,6 +817,11 @@ impl Generations<'_> {
         compiler.diagnostics(b"", &check, &[]);
         let image = compiler.compare(b"", &args, 0);
         compare("self-compilation and B", &fs::read(retained).unwrap(), &image);
+        let built = built_of(case, Some(&self.directory.join("compiler")))
+            .expect("stage 0 builds the compiler");
+        let expected = wizc::api::diagnostics_of(&built.modules, &built.checked).unwrap();
+        assert!(expected.is_empty(), "stage 0 diagnostics: {expected:?}");
+        compare_built(case, &built, &image, tally)
     }
 
     fn diagnostics(&self, source: &[u8], args: &[&str], expected: &[wizc::api::FileDiagnostic]) {

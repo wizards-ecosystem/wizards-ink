@@ -1791,6 +1791,9 @@ fn required_image(label: &str) -> bool {
             label,
             "crates/wizc/tests/programs/projects/wrapper_names"
                 | "crates/wizc/tests/programs/laws/a_native_handle_moves_between_tasks"
+                | "crates/wizc/tests/programs/laws/every_exit_releases_one_sequence.wzi"
+                | "crates/wizc/tests/programs/core/a_constructor_and_a_builtin_are_function_values.wzi"
+                | "generated/problems/valid_parentheses.wzi"
         )
 }
 
