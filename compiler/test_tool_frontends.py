@@ -163,7 +163,7 @@ def main():
     if "/" in reference:
         reference = str(Path(reference).resolve())
     compiled = arguments.compiler.resolve() if arguments.compiler is not None else None
-    launcher = [str(compiled)] if compiled is not None else [reference, "run", "--"]
+    launcher = [str(compiled)] if compiled is not None else [reference, "run", str(COMPILER), "--"]
     cases = json.loads((COMPILER / "frontends.json").read_text(encoding="utf-8"))
     failures = []
     with tempfile.TemporaryDirectory(prefix="wzi-frontends-") as scratch:
