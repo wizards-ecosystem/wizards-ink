@@ -1,0 +1,32 @@
+// run
+// rules: R-CONTROL, R-CLEAN, R-UNWIND
+
+resource Ticket {
+    id: Int
+}
+
+fn close(ticket: Ticket) uses io {
+    match ticket {
+        Ticket(id: id) => print("closed {id}")
+    }
+}
+
+fn main() uses io {
+    for ticket in [Ticket(id: 1), Ticket(id: 2), Ticket(id: 3), Ticket(id: 4)] {
+        print("visited {ticket.id}")
+        if ticket.id == 1 {
+            continue
+        }
+        break
+    }
+    for _ in [Ticket(id: 5)] {
+        print("wildcard body")
+    }
+    let failed = supervise {
+        for ticket in [Ticket(id: 6), Ticket(id: 7), Ticket(id: 8)] {
+            print("visited {ticket.id}")
+            panic("after the first visit")
+        }
+    }
+    assert failed.is_err()
+}

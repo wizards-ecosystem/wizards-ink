@@ -419,13 +419,6 @@ fn enter_for(
                         &l,
                         "a `for` whose iteration slot `typed.iterations` does not hold",
                     )
-            let ty =
-                lower.type_of(l, iterable)
-                    ?? return lower.not_yet(&l, "an untyped iterable")
-            match lower.class(&l, ty) {
-                Plain | Counted => {}
-                _ => return lower.not_yet(&l, "a `for` that consumes a linear collection")
-            }
             lower.save(&l, held)
             lower.resume(&l, step, 1)
             lower.schedule(&l, iterable, Into(Register(index: held)))
@@ -511,16 +504,25 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
     let depth = l.scopes.len()
     lower_cleanup.open(&l, pattern)
     let binder = lower_patterns.slot_of(l, pattern)
-    if binder.is_some() || !ignores(l, pattern) {
+    let ignored = ignores(l, pattern)
+    let mode = if slot < 0 {
+        Copied
+    } else {
+        match lower.class(&l, l.typed.slots[slot]) {
+            Linear | Ownership.Resource => Moved
+            Plain | Counted => Copied
+        }
+    }
+    if binder.is_some() || !ignored || mode == Moved {
         let mark = l.b.mark()
+        let ty =
+            lower.type_of(l, pattern) ?? return lower.not_yet(&l, "an untyped binder")
         let into = match binder {
             Some(slot) if !lower.is_cell(l, slot) => Register(index: slot)
             _ => l.b.temp()
         }
         if let Positions(_) = walk {
-            let ty =
-                lower.type_of(l, pattern) ?? return lower.not_yet(&l, "an untyped binder")
-            let element = wirm.Operand(place: whole(source), mode: Copied)
+            let element = wirm.Operand(place: whole(source), mode)
             let pc = l.b.iter_elem(into, element, index, at)
             lower.writes(&l, pc, ty)
         } else {
@@ -530,17 +532,18 @@ fn head_for(l: inout Lowering, step: Step, pattern: NodeId, body: NodeId, walk: 
             Some(slot) => {
                 if lower.is_cell(l, slot) {
                     let _ = lower.store_cell(&l, slot, into, at)
-                    l.b.free_to(mark)
                 }
                 lower.settle(&l, slot)
                 lower_cleanup.own(&l, slot, l.b.ops.len() - 1)
             }
             None => {
-                if !lower_patterns.bind(&l, pattern, into) {
+                if !ignored && !lower_patterns.bind(&l, pattern, into) {
                     return
                 }
+                lower_cleanup.discard(&l, into, ty, pattern)
             }
         }
+        l.b.free_to(mark)
     }
     let next = l.b.label()
     lower.save(&l, slot)
