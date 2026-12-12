@@ -327,9 +327,8 @@ pub fn lookup(name: String) -> Entry? {
 pub fn validate(entry: Entry, value: json.Value) -> Result<(), String> {
     let fields = match value {
         json.Value.Object(fields) => fields
-        _ => return Err("params must be an object")
+        _ => return Err("`{entry.name}` parameters must be an object")
     }
-    var groups = Map<String, List<String>>()
     var supplied = Set<String>()
     for field in fields {
         if !entry.params.any(fn(param) { param.name == field.key }) {
@@ -341,36 +340,34 @@ pub fn validate(entry: Entry, value: json.Value) -> Result<(), String> {
         supplied.add(field.key)
     }
     for param in entry.params {
-        let provided = tool_json.get(value, param.name)
-        match param.rule {
-            Rule.Required if provided.is_none() =>
-                return Err("`{entry.name}` needs `{param.name}`")
-            Rule.ExactlyOne(group) => {
-                var names = groups[group] ?? []
-                names.push(param.name)
-                groups[group] = names
-            }
-            _ => {}
-        }
-        if let Some(provided) = provided {
-            match param.kind {
-                Kind.Text if tool_json.text(value, param.name).is_none() =>
-                    return Err("`{entry.name}` parameter `{param.name}` must be a string")
-                Kind.Revision if tool_json.revision(provided).is_none() =>
-                    return Err(
-                        "expectedRevision must be an unsigned 64-bit source revision",
-                    )
-                Kind.Nonnegative if tool_json.nonnegative(provided).is_none() =>
-                    return Err(
-                        "`{entry.name}` parameter `{param.name}` must be a non-negative integer",
-                    )
-                _ => {}
-            }
+        if param.rule == Rule.Required && !supplied.contains(param.name) {
+            return Err("`{entry.name}` needs `{param.name}`")
         }
     }
-    for (_, names) in groups {
-        if names.filter(fn(name) { supplied.contains(name) }).len() != 1 {
-            return Err("{entry.name} needs exactly one of {names.join(", ")}")
+    for param in entry.params {
+        let provided = tool_json.get(value, param.name) ?? continue
+        let expected = match param.kind {
+            Kind.Text if tool_json.text(value, param.name).is_none() => "a string"
+            Kind.Revision if tool_json.revision(provided).is_none() =>
+                "a non-negative integer"
+            Kind.Nonnegative if tool_json.nonnegative(provided).is_none() =>
+                "a non-negative integer"
+            _ => continue
+        }
+        return Err("`{entry.name}` parameter `{param.name}` must be {expected}")
+    }
+    var groups = List<String>()
+    for param in entry.params {
+        if let Rule.ExactlyOne(group) = param.rule {
+            if groups.contains(group) {
+                continue
+            }
+            groups.push(group)
+            let members = entry.params.filter(fn(member) { member.rule == param.rule })
+            if members.filter(fn(member) { supplied.contains(member.name) }).len() != 1 {
+                let names = members.map(fn(member) { "`{member.name}`" }).join(" or ")
+                return Err("{entry.name} needs exactly one of {names}")
+            }
         }
     }
     Ok(())

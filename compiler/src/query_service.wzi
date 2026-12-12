@@ -54,16 +54,24 @@ pub fn call(
 ) -> Result<json.Value, String>
     uses env, fs.read
 {
-    let entry = query_catalogue.lookup(name) ?? return Err("unknown query `{name}`")
+    let entry =
+        query_catalogue.lookup(name)
+            ?? return Err(
+                if name == "" {
+                    "a request needs a `method`"
+                } else {
+                    "no query `{name}`"
+                },
+            )
     try query_catalogue.validate(entry, params)
     match entry.question {
         Question.Open => {
             let target = if let Some(file) = tool_json.text(params, "file") {
-                Target.File(query_inputs.path_of(service.input, file))
+                Target.File(tool_paths.lexical(file))
             } else {
                 let root =
                     tool_json.text(params, "root") ?? return Err("missing query root")
-                Target.Project(query_inputs.path_of(service.input, root))
+                Target.Project(tool_paths.lexical(root))
             }
             let program = try open(caps, &service, target)
             let files = program.modules[0..program.count].map(fn(module) { module.path })
@@ -407,7 +415,7 @@ pub fn rename(
     uses env, fs.read
 {
     let _ = try file_of(service, file)
-    let path = query_inputs.path_of(service.input, file)
+    let path = tool_paths.lexical(file)
     for program in service.programs {
         if let Target.Project(root) = program.target {
             let index = module_index(program.snapshot, path) ?? continue
@@ -464,7 +472,7 @@ pub fn file_of(service: Service, file: String) -> Result<(Snapshot, Int), String
     if service.programs.len() == 0 {
         return Err("no program is open: call `open` first")
     }
-    let file = query_inputs.path_of(service.input, file)
+    let file = tool_paths.lexical(file)
     for program in service.programs {
         if let Some(index) = module_index(program.snapshot, file) {
             return Ok((program.snapshot, index))
@@ -494,7 +502,7 @@ pub fn transition(
 ) -> Result<query_transition.Comparison, String>
     uses env, fs.read
 {
-    let path = query_inputs.path_of(service.input, file)
+    let path = tool_paths.lexical(file)
     var selected: (Snapshot, Int)? = None
     for program in service.programs {
         if let Some(index) = module_index(program.snapshot, path) {
@@ -583,7 +591,7 @@ pub fn change(
 ) -> Result<(), String>
     uses env, fs.read
 {
-    let file = query_inputs.path_of(service.input, file)
+    let file = tool_paths.lexical(file)
     let key = tool_paths.absolute(file)
     var next = service
     if let Some(source) = source {
