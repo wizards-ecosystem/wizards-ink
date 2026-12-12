@@ -25,12 +25,12 @@ use super::compile::NativeHelperRefs;
 use super::eligibility::DirectParameterKind;
 use super::fusion::FusedStruct;
 use super::guarded_returns::DirectGuardedReturn;
-use super::registers::{NativeRegisters, native_regs};
+use super::registers::{ExitKind, NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
-    EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_TRAP,
-    HELPER_DELIVERY, HELPER_RAISED, HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP,
-    STATUS_FINISHED, STATUS_SYNTHETIC, STATUS_VM_FALLBACK, ScalarType, TRAP_RAISED,
+    EXIT_COUNT, EXIT_DST, EXIT_START, EXIT_TARGET, HELPER_DELIVERY, HELPER_RAISED,
+    HELPER_SUCCESS, NativeTrapKind, STATUS_CLEANUP, STATUS_SYNTHETIC, STATUS_VM_FALLBACK,
+    ScalarType, TRAP_RAISED,
 };
 use arithmetic::emit_arithmetic_op;
 use blocks::{emit_block_construct, emit_is_variant, emit_release_held};
@@ -496,13 +496,7 @@ fn emit_vm_exit(
     pc: usize,
     status: u32,
 ) {
-    regs.spill_published(builder, pc);
-    regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, i64::from(status));
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
+    regs.exit(builder, exit, (pc, ExitKind::Suspend), status);
 }
 
 fn exit_if(
@@ -513,12 +507,7 @@ fn exit_if(
     pc: usize,
     status: u32,
 ) {
-    let fallback = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(condition, fallback, &[], continued, &[]);
-    builder.switch_to_block(fallback);
-    emit_vm_exit(builder, regs, exit, pc, status);
-    builder.switch_to_block(continued);
+    regs.exit_if(builder, condition, exit, (pc, ExitKind::Suspend), status);
 }
 
 fn store_constant(
@@ -712,26 +701,13 @@ fn exit_trapped_if(
     pc: usize,
     trap: u32,
 ) {
-    let trapped = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(condition, trapped, &[], continued, &[]);
-    builder.switch_to_block(trapped);
-    exit_trapped(builder, context, pc, trap);
-    builder.switch_to_block(continued);
+    let EmitContext { regs, exit, .. } = context;
+    regs.exit_if(builder, condition, exit, (pc, ExitKind::Trap), trap);
 }
 
 fn exit_trapped(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize, trap: u32) {
     let EmitContext { regs, exit, .. } = context;
-    regs.spill_live(builder, &regs.unwind[pc]);
-    regs.spill_fuel(builder, exit);
-    regs.store_trap_body(builder, exit);
-    let trap = builder.ins().iconst(types::I32, i64::from(trap));
-    store_exit(builder, exit, EXIT_TRAP, trap);
-    let pc = builder.ins().iconst(types::I32, pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
+    regs.exit(builder, exit, (pc, ExitKind::Trap), trap);
 }
 
 fn load_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) -> Value {

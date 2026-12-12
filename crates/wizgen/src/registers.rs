@@ -1,8 +1,9 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 
-use cranelift::codegen::ir::MemFlagsData;
+use cranelift::codegen::ir::{BlockArg, MemFlagsData};
 use cranelift::frontend::Variable;
-use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
+use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, Value, types};
 
 use crate::SlotTag;
 use wizexec::native::SLOT_KIND_MASK;
@@ -14,7 +15,8 @@ use wizir::ids::BuiltinId;
 use super::eligibility::{DirectParameterKind, path_is_empty};
 use super::emit::{store_exit, tag_offset, value_offset};
 use super::{
-    EXIT_FUEL, EXIT_PC, EXIT_STATUS, EXIT_TRAP_BODY, SLOT_OPAQUE, SLOT_UNINIT, STATUS_HANDOFF,
+    EXIT_FUEL, EXIT_PC, EXIT_STATUS, EXIT_TRAP, EXIT_TRAP_BODY, SLOT_OPAQUE, SLOT_UNINIT,
+    STATUS_FINISHED, STATUS_HANDOFF,
 };
 
 pub(super) struct NativeRegisters {
@@ -30,6 +32,16 @@ pub(super) struct NativeRegisters {
     pub(super) direct_entry: bool,
     standalone: bool,
     pub(super) handoffs: RefCell<Vec<usize>>,
+    /// One cold exit per instruction and kind, which every exit of that kind at the instruction shares.
+    pub(super) exits: RefCell<HashMap<(usize, ExitKind), Block>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum ExitKind {
+    /// Publishes the instruction's live and owning registers and returns a status.
+    Suspend,
+    /// Publishes what the instruction's unwinding needs and returns a trap.
+    Trap,
 }
 
 impl NativeRegisters {
@@ -92,7 +104,93 @@ impl NativeRegisters {
             direct_entry: direct_entry.is_some(),
             standalone,
             handoffs: RefCell::new(Vec::new()),
+            exits: RefCell::new(HashMap::new()),
         }
+    }
+
+    /// Leaves for `pc`'s shared exit of `kind` when `condition` holds, passing `code` (a status
+    /// or a trap), and continues in a fresh block otherwise.
+    pub(super) fn exit_if(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        condition: Value,
+        exit: Value,
+        (pc, kind): (usize, ExitKind),
+        code: u32,
+    ) {
+        let continued = builder.create_block();
+        let code = builder.ins().iconst(types::I32, i64::from(code));
+        let (target, fresh) = self.shared_exit(builder, pc, kind);
+        builder
+            .ins()
+            .brif(condition, target, &[BlockArg::Value(code)], continued, &[]);
+        if fresh {
+            self.fill_exit(builder, exit, pc, kind, target);
+        }
+        builder.switch_to_block(continued);
+    }
+
+    /// Leaves for `pc`'s shared exit of `kind` unconditionally, passing `code`.
+    pub(super) fn exit(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        exit: Value,
+        (pc, kind): (usize, ExitKind),
+        code: u32,
+    ) {
+        let code = builder.ins().iconst(types::I32, i64::from(code));
+        let (target, fresh) = self.shared_exit(builder, pc, kind);
+        builder.ins().jump(target, &[BlockArg::Value(code)]);
+        if fresh {
+            self.fill_exit(builder, exit, pc, kind, target);
+        }
+    }
+
+    fn shared_exit(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        pc: usize,
+        kind: ExitKind,
+    ) -> (Block, bool) {
+        let mut exits = self.exits.borrow_mut();
+        if let Some(block) = exits.get(&(pc, kind)) {
+            return (*block, false);
+        }
+        let block = builder.create_block();
+        builder.append_block_param(block, types::I32);
+        builder.set_cold_block(block);
+        exits.insert((pc, kind), block);
+        (block, true)
+    }
+
+    fn fill_exit(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        exit: Value,
+        pc: usize,
+        kind: ExitKind,
+        block: Block,
+    ) {
+        builder.switch_to_block(block);
+        let code = builder.block_params(block)[0];
+        match kind {
+            ExitKind::Suspend => {
+                self.spill_published(builder, pc);
+                self.spill_fuel(builder, exit);
+                store_exit(builder, exit, EXIT_STATUS, code);
+            }
+            ExitKind::Trap => {
+                self.spill_live(builder, &self.unwind[pc]);
+                self.spill_fuel(builder, exit);
+                self.store_trap_body(builder, exit);
+                store_exit(builder, exit, EXIT_TRAP, code);
+                let finished = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
+                store_exit(builder, exit, EXIT_STATUS, finished);
+            }
+        }
+        let pc = builder.ins().iconst(types::I32, pc as i64);
+        store_exit(builder, exit, EXIT_PC, pc);
+        self.return_control(builder);
     }
 
     pub(super) fn handoff_if(
@@ -103,19 +201,13 @@ impl NativeRegisters {
         pc: usize,
     ) {
         debug_assert!(self.direct_entry);
-        let handoff = builder.create_block();
-        let continued = builder.create_block();
-        builder.set_cold_block(handoff);
-        builder.ins().brif(condition, handoff, &[], continued, &[]);
-        builder.switch_to_block(handoff);
-        self.spill_published(builder, pc);
-        self.spill_fuel(builder, exit);
-        let pc_value = builder.ins().iconst(types::I32, pc as i64);
-        store_exit(builder, exit, EXIT_PC, pc_value);
-        let status = builder.ins().iconst(types::I32, i64::from(STATUS_HANDOFF));
-        store_exit(builder, exit, EXIT_STATUS, status);
-        self.return_control(builder);
-        builder.switch_to_block(continued);
+        self.exit_if(
+            builder,
+            condition,
+            exit,
+            (pc, ExitKind::Suspend),
+            STATUS_HANDOFF,
+        );
         let mut handoffs = self.handoffs.borrow_mut();
         if !handoffs.contains(&pc) {
             handoffs.push(pc);

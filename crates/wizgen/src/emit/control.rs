@@ -2,7 +2,7 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 
 use crate::SlotTag;
 use crate::calls::emit_tag_in;
-use crate::registers::NativeRegisters;
+use crate::registers::{ExitKind, NativeRegisters};
 use crate::{
     EXIT_DST, EXIT_PC, EXIT_RESULT, EXIT_START, EXIT_STATUS, EXIT_TRAP, HELPER_SUCCESS, OWNED_TAGS,
     SLOT_BLOCK_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
@@ -21,14 +21,7 @@ pub(super) fn emit_back_edge(
     target: u32,
 ) -> Result<(), String> {
     let EmitContext { regs, exit, .. } = context;
-    emit_backedge(
-        builder,
-        regs,
-        exit,
-        targets.branch(pc, target)?,
-        target,
-        &context.regs.published[target as usize],
-    );
+    emit_backedge(builder, regs, exit, targets.branch(pc, target)?, target);
     Ok(())
 }
 
@@ -90,14 +83,7 @@ pub(super) fn emit_increment(
         emit_checked(builder, context, pc, CheckedOp::Add, value, one)
     };
     store_reg(builder, regs, reg, value, ScalarType::Int);
-    emit_backedge(
-        builder,
-        regs,
-        exit,
-        targets.branch(pc, target)?,
-        target,
-        &context.regs.published[target as usize],
-    );
+    emit_backedge(builder, regs, exit, targets.branch(pc, target)?, target);
     Ok(())
 }
 
@@ -206,31 +192,24 @@ pub(super) fn emit_direct_return(
     regs.return_value(builder, value, tag);
 }
 
+/// A yield resumes at the loop's header, so it shares the header's suspend exit.
 fn emit_backedge(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
     exit: Value,
     target: Block,
     target_pc: u32,
-    live: &[bool],
 ) {
     let fuel = regs.fuel(builder);
     let remaining = builder.ins().iadd_imm_s(fuel, -1);
     regs.set_fuel(builder, remaining);
     let exhausted = builder.ins().icmp_imm_s(IntCC::Equal, remaining, 0);
-    let yielded = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(exhausted, yielded, &[], continued, &[]);
-
-    builder.switch_to_block(yielded);
-    regs.spill_live(builder, live);
-    regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, i64::from(target_pc));
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, i64::from(STATUS_YIELDED));
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
-
-    builder.switch_to_block(continued);
+    regs.exit_if(
+        builder,
+        exhausted,
+        exit,
+        (target_pc as usize, ExitKind::Suspend),
+        STATUS_YIELDED,
+    );
     builder.ins().jump(target, &[]);
 }
