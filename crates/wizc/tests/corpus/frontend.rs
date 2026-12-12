@@ -259,6 +259,14 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
             "fn main() { let _: Int = ???.len() }\n",
             "`???` here is Arena<_>",
         ),
+        (
+            "fn main() { for _ in ??? {} }\n",
+            "nothing here says what `???` should be",
+        ),
+        (
+            "fn main() { for x in ??? { let _: Int = x } }\n",
+            "nothing here says what `???` should be",
+        ),
     ] {
         let mut checked = frontend_driver(&args, &standard, source.as_bytes());
         let outcome = run_frontend(&mut checked);
@@ -280,6 +288,27 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert_eq!(run_frontend(&mut unknown).code, 1);
     assert!(unknown.stderr.contains("error[cannot-infer]"));
     assert!(!unknown.stderr.contains("warning[hole]"));
+
+    let source = b"fn main() { let x = ???\n for _ in x {}\n let _: Int = x }\n";
+    let mut inferred_iterable = frontend_driver(&args, &standard, source);
+    assert_eq!(run_frontend(&mut inferred_iterable).code, 1);
+    assert!(
+        inferred_iterable.stderr.contains("error[cannot-infer]"),
+        "{}",
+        inferred_iterable.stderr
+    );
+    assert!(inferred_iterable.stderr.contains("warning[hole]"));
+
+    let source =
+        b"fn consume(callback: fn()) { callback() }\nfn main() { consume(fn() { Some(1) }) }\n";
+    let mut closure = frontend_driver(&args, &standard, source);
+    assert_eq!(run_frontend(&mut closure).code, 1);
+    assert!(
+        closure.stderr.contains("error[type-mismatch]: this closure's body has type Option<Int>, but () is required here"),
+        "{}",
+        closure.stderr
+    );
+    assert!(!closure.stderr.contains("unused-result"));
 
     let config = std::fs::read(repo().join("examples/v0.3/config_loader.wzi"))
         .expect("the JSON config example");

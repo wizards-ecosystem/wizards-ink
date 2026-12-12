@@ -180,6 +180,8 @@ struct Checker {
     parameter: Bool
     local_uses: List<LocalUse>
     discarded: List<(NodeId, TypeId)>
+    hole_roots: List<TypeId>
+    open_iterations: List<(NodeId, TypeId)>
 }
 
 /// What the pattern being bound belongs to: a `match` arm or a condition, or a binder (a `let`,
@@ -319,6 +321,8 @@ pub fn check_program(
         parameter: false,
         local_uses: [],
         discarded: [],
+        hole_roots: [],
+        open_iterations: [],
     )
     var written = units.map(
         fn(_) { Written(lines: [], diagnostics: [], not_yet: None, bodies: []) },
@@ -528,6 +532,8 @@ fn begin(
     c.locals = Locals(names: [], held: Map<String, List<Held>>())
     c.local_uses = []
     c.discarded = []
+    c.hole_roots = []
+    c.open_iterations = []
     c.parameter = false
     c.typed = []
     c.generics = generics
@@ -564,6 +570,20 @@ fn finish(c: inout Checker) {
             if view.kind(c.s, node) == HoleExpr {
                 infer.settle_uninhabited(&c.infer, &c.world.types, entry.ty)
             }
+        }
+    }
+    for ty in c.hole_roots {
+        infer.settle_uninhabited(&c.infer, &c.world.types, ty)
+    }
+    for (iterable, ty) in c.open_iterations {
+        let found = shallow(&c, ty)
+        if c.world.types.kind(found) != Never && c.world.types.kind(found) != Failed {
+            error_at(
+                &c,
+                "cannot-infer",
+                iterable,
+                "what this loop iterates isn't known yet: annotate it",
+            )
         }
     }
     uninferred(&c)
@@ -1952,7 +1972,7 @@ fn for_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
     let iterable = parts.get(1) ?? return
     let body = parts.get(2) ?? return
     let ty = infer_expr(&c, iterable, None)
-    let element = element_of(&c, ty)
+    let element = element_of(&c, iterable, ty)
     // A loop over a domain walks the list of its live entries, which the loop holds in its place.
     let held = if is_def(&c, ty, c.world.lang.arena) {
         c.world.types.container("List", [element])
@@ -1968,7 +1988,7 @@ fn for_statement(c: inout Checker, statement: NodeId, parts: List<NodeId>) {
 }
 
 /// What a `for` loop binds for each element of a collection of this type.
-fn element_of(c: inout Checker, ty: TypeId) -> TypeId {
+fn element_of(c: inout Checker, iterable: NodeId, ty: TypeId) -> TypeId {
     let found = shallow(&c, ty)
     match c.world.types.kind(found) {
         Container(name, run) => {
@@ -1991,6 +2011,12 @@ fn element_of(c: inout Checker, ty: TypeId) -> TypeId {
             c.world.types.tuple([handle, args[0]])
         }
         Never | Failed => found
+        Unsolved(_) if through_hole(&c, found) => {
+            c.open_iterations.push((iterable, found))
+            let element = fresh(&c)
+            c.hole_roots.push(element)
+            element
+        }
         _ => {
             not_yet(&c, "iterating a value stage 0 refuses")
             c.world.types.failed()
@@ -3249,23 +3275,30 @@ fn call_value(
     args: List<Argument>,
     expected: TypeId?,
 ) -> TypeId {
-    var through_hole = false
-    for entry in c.typed {
-        if let Some(node) = entry.node {
-            if view.kind(c.s, node) == HoleExpr
-                && infer.open_in(c.infer, &c.world.types, ty, entry.ty) {
-                through_hole = true
-                break
-            }
-        }
-    }
-    if through_hole {
+    if through_hole(&c, ty) {
         let params = fresh_args(&c, args.len())
         let result = expected ?? fresh(&c)
         let callable = c.world.types.function(params, result, Row.Uses([]))
         let _ = infer.unify(&c.infer, &c.world.types, ty, callable)
     }
     finish_call(&c, Value(ty), args, None, expected)
+}
+
+fn through_hole(c: inout Checker, ty: TypeId) -> Bool {
+    for entry in c.typed {
+        if let Some(node) = entry.node {
+            if view.kind(c.s, node) == HoleExpr
+                && infer.open_in(c.infer, &c.world.types, ty, entry.ty) {
+                return true
+            }
+        }
+    }
+    for root in c.hole_roots {
+        if infer.open_in(c.infer, &c.world.types, ty, root) {
+            return true
+        }
+    }
+    false
 }
 
 /// `try` passes an error of type `from` out of a body whose error type is `to`: an unknown side
@@ -4282,6 +4315,8 @@ struct Mark {
     not_yet: String?
     local_uses: List<LocalUse>
     discarded: Int
+    hole_roots: Int
+    open_iterations: Int
 }
 
 fn mark(c: Checker) -> Mark {
@@ -4297,6 +4332,8 @@ fn mark(c: Checker) -> Mark {
         not_yet: c.not_yet,
         local_uses: c.local_uses,
         discarded: c.discarded.len(),
+        hole_roots: c.hole_roots.len(),
+        open_iterations: c.open_iterations.len(),
     )
 }
 
@@ -4314,6 +4351,8 @@ fn undo(c: inout Checker, to: Mark) {
     c.not_yet = to.not_yet
     c.local_uses = to.local_uses
     c.discarded.truncate(to.discarded)
+    c.hole_roots.truncate(to.hole_roots)
+    c.open_iterations.truncate(to.open_iterations)
 }
 
 fn tiered_call(
@@ -4506,11 +4545,7 @@ fn closure(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
     c.returns = returned
     let body_ty = infer_expr(&c, body, None)
     let flowed = infer.flowing(&c.infer, &c.world.types, body_ty)
-    if c.world.types.is_unit(shallow(&c, returned)) {
-        discard_body(&c, body, body_ty)
-    } else {
-        expect(&c, body, flowed, returned, "this closure's body")
-    }
+    expect(&c, body, flowed, returned, "this closure's body")
     c.returns = outer_returns
     leave_frame(&c, node, depth)
     let row = infer.fresh_row(&c.infer)

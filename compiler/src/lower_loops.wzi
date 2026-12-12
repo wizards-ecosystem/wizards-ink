@@ -355,6 +355,18 @@ fn for_loop(l: inout Lowering, step: Step) {
     let body =
         lower.next_sibling(l, iterable)
             ?? return lower.not_yet(&l, "a `for` without a block")
+    let iterable_type =
+        lower.type_of(l, iterable) ?? return lower.not_yet(&l, "an untyped iterable")
+    if types.kind(l.world.types, lower.closed(&l, iterable_type)) == Never {
+        if step.phase == 0 {
+            lower.resume(&l, step, 1)
+            lower.schedule(&l, iterable, ForEffect)
+        } else {
+            let _ = lower.value(&l)
+            statement(&l, step, lower.span(l, step.node))
+        }
+        return
+    }
     if step.phase < 2 {
         let walk =
             walk_of(&l, iterable)
