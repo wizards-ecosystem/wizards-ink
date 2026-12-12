@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  # `scripts/check.py` defines every check; each job installs what its checks need and runs them by name.
+  # `scripts/verify.py ci` defines every check; each job installs what its checks need and runs them by name.
   tidy:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
     steps:
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job format --job lint --job actionlint
+      - run: python scripts/verify.py ci --job format --job lint --job actionlint
 
   test:
     name: test (${{ matrix.os }})
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job test
+      - run: python scripts/verify.py ci --job test
 
   standalone:
     name: standalone (${{ matrix.os }})
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job standalone
+      - run: python scripts/verify.py ci --job standalone
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: identity-${{ matrix.os }}
@@ -98,7 +98,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job identity
+      - run: python scripts/verify.py ci --job identity
 
   corpus:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
@@ -111,7 +111,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job corpus
+      - run: python scripts/verify.py ci --job corpus
 
   package:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
@@ -126,7 +126,7 @@ jobs:
           python-version: "3.13.7"
       - name: Fill the locked dependency cache
         run: cargo fetch --locked --offline || cargo fetch --locked
-      - run: python scripts/check.py --job package
+      - run: python scripts/verify.py ci --job package
         env:
           CARGO_NET_OFFLINE: "true"
 
@@ -142,7 +142,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job wasm
+      - run: python scripts/verify.py ci --job wasm
 
   portable-runtime:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
@@ -156,7 +156,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job portable-runtime
+      - run: python scripts/verify.py ci --job portable-runtime
 
   rehearsal-level:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
@@ -169,7 +169,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job rehearsal-level
+      - run: python scripts/verify.py ci --job rehearsal-level
 
   seam:
     runs-on: [self-hosted, Linux, X64, wizzy-ci]
@@ -182,7 +182,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job seam
+      - run: python scripts/verify.py ci --job seam
 
   # Advisory data is fetched fresh, not locked: a dependency can become vulnerable without a change here.
   security:
@@ -198,4 +198,4 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.13.7"
-      - run: python scripts/check.py --job security
+      - run: python scripts/verify.py ci --job security

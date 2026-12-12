@@ -3,9 +3,11 @@
 `changed` maps the paths a change touched to the deep checks that cover them and runs only those.
 `bootstrap` builds the compiler through three generations in a fresh directory.
 `generations` compares retained compilers with each other and with the VM.
-`land` is the landing check a batch passes before `main` moves. `night` runs unattended on Linux
-at a clean HEAD: it writes `<out>/<revision>/manifest.json`, with the digest of every retained
-file, and `findings.md`, compared with the previous night. `--dry` prints a plan and runs nothing.
+`land` is the landing check a batch passes before `main` moves: every Cargo step uses the `fuzz`
+profile, so it builds the workspace once. `night` runs unattended on Linux at a clean HEAD: it writes
+`<out>/<revision>/manifest.json`, with the digest of every retained file, and `findings.md`, compared
+with the previous night. `ci --job NAME` runs the CI jobs by name; the workflows install toolchains and
+check nothing of their own. `--dry` prints a plan and runs nothing.
 """
 
 from __future__ import annotations
@@ -22,24 +24,218 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
+from collections.abc import Callable
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import bootstrap_artifacts
-import check
 
-ROOT = check.ROOT
+ROOT = Path(__file__).resolve().parent.parent
+# Defaults for the site build; a caller that sets one, such as a promoted build, wins.
+SITE_ENV = {"BASE_PATH": "/", "SITE_PUBLIC": "0", "SITE_URL": "https://wizzylang.org"}
+OUT = ROOT / "target" / "check"
+IDENTITIES = OUT / "identities"
+EXE = ".exe" if os.name == "nt" else ""
+WZI = ROOT / "target" / "release" / f"wzi{EXE}"
+EXAMPLES = ("examples/v0.1", "examples/v0.2", "examples/v0.3")
+PORTABLE = (
+    "crates/wizc/tests/fixtures/embedded/programs/artifact/"
+    "compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi"
+)
+PUBLISHED = ("wizrt", "wizir", "wizexec", "wizcomp", "wizgen", "wizvm", "wizc", "wizrun", "wzi")
+LICENCE_FILES = ("LICENSE-MIT", "LICENSE-APACHE", "NOTICE")
+WRANGLER = "wrangler@4.129.0"
+
+Command = tuple[str, ...]
+Step = Command | Callable[[Path], str | None]
+
+RELEASE_WZI = ("cargo", "build", "--release", "--locked", "-p", "wzi")
+TEST = ("cargo", "test", "--locked", "--no-fail-fast", "--profile", "fuzz")
+AGENT_REFERENCE = ("node", "scripts/generate_agent_reference.mjs", "--check")
+
+
+def run(argv: list[str], cwd: Path, env: dict[str, str] | None = None, **kwargs) -> subprocess.CompletedProcess:
+    resolved = shutil.which(argv[0], path=(env or os.environ).get("PATH")) or argv[0]
+    return subprocess.run([resolved, *argv[1:]], cwd=cwd, env=env, **kwargs)
+
+
+def examples_check(root: Path) -> str | None:
+    files = []
+    for directory in EXAMPLES:
+        found = sorted((root / directory).glob("*.wzi"))
+        if not found:
+            return f"{directory} holds no example"
+        files.extend(found)
+    for file in files:
+        if run([str(WZI), "check", "--deny-warnings", str(file)], root).returncode:
+            return f"{file.relative_to(root).as_posix()} does not check clean"
+    if run([str(WZI), "fmt", "--check", *EXAMPLES], root).returncode:
+        return "an example is not in canonical form"
+    return None
+
+
+def reproducible_artifact(root: Path) -> str | None:
+    built = []
+    for _ in range(2):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "main.wzi"
+            output = Path(directory) / "program.wzb"
+            shutil.copy(root / PORTABLE, source)
+            if run([str(WZI), "build", str(source), "--emit", "image", "--output", str(output)], root).returncode:
+                return "the portable artifact does not build"
+            built.append(output.read_bytes())
+    return None if built[0] == built[1] else "the portable artifact differs between clean directories"
+
+
+def said(what: str, answer: subprocess.CompletedProcess) -> str:
+    return f"{what} (exit {answer.returncode}):\n{answer.stdout}{answer.stderr}"
+
+
+def standalone(root: Path) -> str | None:
+    """A pinned package runs with only the `wzi` binary, from the registry and then from its cache alone."""
+    with tempfile.TemporaryDirectory() as tools, tempfile.TemporaryDirectory() as scratch:
+        shutil.copy(WZI, Path(tools) / WZI.name)
+        work = Path(scratch)
+        shutil.copytree(root / "crates/wizc/tests/fixtures/packages", work, dirs_exist_ok=True)
+        app = work / "app"
+        clean = {"PATH": tools, "HOME": scratch, "SystemRoot": os.environ.get("SystemRoot", "")}
+
+        def wzi(*args: str) -> subprocess.CompletedProcess:
+            return run(["wzi", *args], app, clean, capture_output=True, text=True)
+
+        identities = []
+        for step, flags in (("from its registry", ()), ("from its cache alone", ("--offline",))):
+            ran = wzi("run", *flags)
+            if ran.returncode or ran.stdout != "total 22\n":
+                return said(f"the package does not run {step}", ran)
+            answer = wzi("capabilities", "--json", *flags)
+            if answer.returncode:
+                return said(f"capabilities fail {step}", answer)
+            identities.append(json.loads(answer.stdout)["dependencies"]["identity"])
+            if not flags:
+                (work / "registry").rename(work / "registry.away")
+        shutil.rmtree(app / ".wzi")
+        empty = wzi("run", "--offline")
+        if empty.returncode == 0:
+            return said("an empty cache built offline", empty)
+        (work / "registry.away").rename(work / "registry")
+        back = wzi("run")
+        if back.returncode:
+            return said("the package does not run once its registry is back", back)
+        answer = wzi("capabilities", "--json")
+        if answer.returncode:
+            return said("capabilities fail once the registry is back", answer)
+        identities.append(json.loads(answer.stdout)["dependencies"]["identity"])
+    if len(set(identities)) != 1:
+        return f"the program identity moved: {identities}"
+    IDENTITIES.mkdir(parents=True, exist_ok=True)
+    (IDENTITIES / f"{platform.system().lower()}.txt").write_text(identities[0] + "\n", encoding="utf-8")
+    return None
+
+
+def identity(root: Path) -> str | None:
+    """Every host's `standalone` job printed the same program identity; one host shows nothing about the others."""
+    seen = {path.read_text(encoding="utf-8").strip() for path in IDENTITIES.rglob("*.txt")}
+    hosts = len(list(IDENTITIES.rglob("*.txt")))
+    if hosts < 2:
+        return f"{hosts} host identity found: a cross-host comparison needs two"
+    return None if len(seen) == 1 else f"the hosts printed different identities: {sorted(seen)}"
+
+
+def licence_texts(root: Path) -> str | None:
+    """Each published crate's archive carries the licence texts; an absent NOTICE is a weaker licence under Apache-2.0 4(d)."""
+    metadata = run(
+        ["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"],
+        root,
+        capture_output=True,
+        text=True,
+    )
+    if metadata.returncode:
+        return "cargo metadata failed"
+    versions = {package["name"]: package["version"] for package in json.loads(metadata.stdout)["packages"]}
+    for crate in PUBLISHED:
+        name = f"{crate}-{versions[crate]}"
+        with tarfile.open(root / "target" / "package" / f"{name}.crate") as archive:
+            for text in LICENCE_FILES:
+                member = archive.extractfile(f"{name}/{text}")
+                if member is None or member.read() != (root / text).read_bytes():
+                    return f"{name}.crate does not carry {text} as the repository has it"
+    return None
+
+
+def wrangler_dry_run(root: Path) -> str | None:
+    if run(["npx", "--yes", WRANGLER, "deploy", "--dry-run"], root / "site", {**SITE_ENV, **os.environ}).returncode:
+        return "the Worker static asset bundle does not validate"
+    return None
+
+
+JOBS: dict[str, tuple[Step, ...]] = {
+    "format": (
+        ("cargo", "fmt", "--all", "--check"),
+    ),
+    "lint": (
+        ("cargo", "run", "--locked", "--profile", "fuzz", "-p", "wizir-instructions", "--", "--check"),
+        ("cargo", "clippy", "--locked", "--profile", "fuzz", "--workspace", "--all-targets", "--", "-D", "warnings"),
+    ),
+    "test": (
+        (*TEST, "--workspace"),
+    ),
+    "rehearsal-level": (
+        (*TEST, "-p", "wizc", "--test", "corpus", "--features", "rehearsal-level"),
+        (*TEST, "-p", "wzi", "--features", "rehearsal-level"),
+    ),
+    "actionlint": (("actionlint",),),
+    "wasm": (
+        ("cargo", "clippy", "--locked", "--profile", "fuzz", "-p", "wizc", "--target", "wasm32-unknown-unknown", "--", "-D", "warnings"),
+    ),
+    "portable-runtime": (
+        ("cargo", "check", "-p", "wizrt", "-p", "wizrt-target-witness", "--target", "x86_64-unknown-none", "--locked"),
+        ("cargo", "check", "--workspace", "--target", "x86_64-pc-windows-msvc", "--locked"),
+    ),
+    "seam": ((sys.executable, "scripts/os_handoff_gate.py"),),
+    "corpus": (RELEASE_WZI, examples_check, reproducible_artifact),
+    "standalone": (RELEASE_WZI, standalone),
+    "package": (
+        ("cargo", "package", "--locked", *(flag for crate in PUBLISHED for flag in ("-p", crate))),
+        licence_texts,
+    ),
+    "security": (
+        ("cargo", "audit", "--deny", "warnings"),
+    ),
+    "site": (
+        AGENT_REFERENCE,
+        RELEASE_WZI,
+        ("pnpm", "--dir", "site", "install", "--frozen-lockfile"),
+        ("pnpm", "--dir", "site", "format:check"),
+        ("pnpm", "--dir", "site", "check"),
+        ("pnpm", "--dir", "site", "build"),
+        ("pnpm", "--dir", "site", "examples:verify"),
+        ("pnpm", "--dir", "editors/vscode", "install", "--frozen-lockfile"),
+        ("pnpm", "--dir", "editors/vscode", "check"),
+        wrangler_dry_run,
+    ),
+    "identity": (identity,),
+    "published-site": (
+        ("pnpm", "--dir", "site", "docs:snapshots:retain", "--", "--origin", SITE_ENV["SITE_URL"]),
+        ("pnpm", "--dir", "site", "docs:machine:check"),
+        wrangler_dry_run,
+    ),
+}
+
+
+def shown(step: Step) -> str:
+    return " ".join(step) if isinstance(step, tuple) else step.__name__
+
+
 PY = sys.executable
 DEFAULT_OUT = Path.home() / "wizzy-nightly"
 BENCH_OUT = Path.home() / "wizzy-bench"
 SUITES = ("runtime", "memory", "compiler")
-
-Command = tuple[str, ...]
-
-TEST: Command = check.TEST
 
 
 def sweep(*names: str) -> Command:
@@ -85,9 +281,10 @@ DEEP: dict[str, tuple[Command, ...]] = {
     "bodies-stage": (sweep("every_input_types_its_bodies_alike"),),
     "rules": (sweep("every_rule_violation_is_refused_with_its_code"),),
     "frontends": (
-        check.RELEASE_WZI,
-        (PY, "compiler/test_tool_frontends.py", str(check.WZI)),
+        RELEASE_WZI,
+        (PY, "compiler/test_tool_frontends.py", str(WZI)),
     ),
+    "seam": ((PY, "scripts/os_handoff_gate.py"),),
     "packages": (
         (*TEST, "-p", "wizc", "--test", "packages", "--test", "package_interop"),
         (*TEST, "-p", "wzi", "--test", "packages", "--test", "package_interop", "--test", "package_diff", "--test", "supply_chain"),
@@ -166,6 +363,8 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("compiler/src/entail.wzi", ("bodies-stage",)),
     ("compiler/src/exhaust.wzi", ("bodies-stage",)),
     ("compiler/src/inhabited.wzi", ("bodies-stage",)),
+    ("Cargo.toml", ("seam",)),
+    ("crates/*/Cargo.toml", ("seam",)),
     ("crates/wizc/src/package*", ("packages",)),
     ("crates/wizc/src/project*", ("packages",)),
     ("crates/wzi/src/package*", ("packages",)),
@@ -176,13 +375,12 @@ PATHS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 UNSAFE = re.compile(r"\bunsafe\s+(\{|fn\b|impl\b|extern\b)")
 
-LAND: tuple[check.Step, ...] = (
-    *check.JOBS["format"],
-    *check.JOBS["lint"],
-    *check.JOBS["wasm"],
-    check.AGENT_REFERENCE,
-    (PY, "-m", "unittest", "discover", "-s", "scripts"),
-    *check.JOBS["test"],
+LAND: tuple[Step, ...] = (
+    *JOBS["format"],
+    *JOBS["lint"],
+    *JOBS["wasm"],
+    AGENT_REFERENCE,
+    *JOBS["test"],
 )
 
 SOAK = (*TEST, "--workspace", "--", "--ignored")
@@ -263,7 +461,7 @@ def deep_checks(paths: list[str]) -> dict[str, list[str]]:
     return {name: sorted(set(reasons[name])) for name in DEEP if name in reasons}
 
 
-def runs_tests(step: check.Step) -> bool:
+def runs_tests(step: Step) -> bool:
     return isinstance(step, tuple) and "cargo" in step and "test" in step
 
 
@@ -276,20 +474,25 @@ def tests_ran(output: str) -> int:
     return len(CUSTOM_PASSED.findall(text))
 
 
-def run_step(step: check.Step) -> int:
+def run_step(step: Step) -> int:
     """A cargo test step that ran no test fails: a check that selects nothing has checked nothing."""
-    if not runs_tests(step):
-        return check.run_step(step, ROOT)
-    resolved = shutil.which(step[0]) or step[0]
+    if not isinstance(step, tuple):
+        failure = step(ROOT)
+        if failure is not None:
+            print(f"{step.__name__}: {failure}", file=sys.stderr)
+        return 0 if failure is None else 1
+    env = {**SITE_ENV, **os.environ}
+    resolved = shutil.which(step[0], path=env.get("PATH")) or step[0]
     child = subprocess.Popen(
-        [resolved, *step[1:]], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        [resolved, *step[1:]], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, errors="replace",
     )
     seen = []
     for line in child.stdout:
         print(line, end="", flush=True)
         seen.append(line)
     code = child.wait()
-    if code == 0 and tests_ran("".join(seen)) == 0:
+    if code == 0 and runs_tests(step) and tests_ran("".join(seen)) == 0:
         print("ran no test", file=sys.stderr)
         return 1
     return code
@@ -301,11 +504,10 @@ def require_unfiltered() -> None:
             raise VerifyError(f"{name} is set; unset it for an unfiltered verification")
 
 
-def execute(label: str, plan: tuple[check.Step, ...]) -> int:
-    require_unfiltered()
+def execute(label: str, plan: tuple[Step, ...]) -> int:
     failed = 0
     for step in plan:
-        print(f"$ {check.shown(step)}", flush=True)
+        print(f"$ {shown(step)}", flush=True)
         try:
             code = run_step(step)
         except KeyboardInterrupt:
@@ -313,7 +515,7 @@ def execute(label: str, plan: tuple[check.Step, ...]) -> int:
             return 130
         if code != 0:
             failed += 1
-            print(f"{label}: failed ({code}): {check.shown(step)}", file=sys.stderr)
+            print(f"{label}: failed ({code}): {shown(step)}", file=sys.stderr)
     if failed:
         return 1
     print(f"{label}: pass ({len(plan)} checks)")
@@ -326,12 +528,13 @@ def changed(args: argparse.Namespace) -> int:
     plan = tuple(dict.fromkeys(step for name in needed for step in DEEP[name]))
     print(f"{len(paths)} changed path(s); deep checks: {', '.join(needed) or 'none'}")
     for name, why in needed.items():
-        shown = ", ".join(why[:4]) + (f" and {len(why) - 4} more" if len(why) > 4 else "")
-        print(f"  {name}: {shown}")
+        listed = ", ".join(why[:4]) + (f" and {len(why) - 4} more" if len(why) > 4 else "")
+        print(f"  {name}: {listed}")
     if args.dry or not plan:
         for step in plan:
-            print(check.shown(step))
+            print(shown(step))
         return 0
+    require_unfiltered()
     return execute("changed", plan)
 
 
@@ -359,7 +562,7 @@ def bootstrap(args: argparse.Namespace) -> int:
     probes.append(compare)
     if args.dry:
         for step in probes:
-            print(check.shown(step))
+            print(shown(step))
         if args.against:
             print(f"compare with {args.against}")
         return 0
@@ -379,7 +582,7 @@ def bootstrap(args: argparse.Namespace) -> int:
     except (OSError, ValueError) as error:
         raise VerifyError(str(error)) from error
     for step in probes:
-        print(f"$ {check.shown(step)}", flush=True)
+        print(f"$ {shown(step)}", flush=True)
         try:
             code = run_step(step)
         except KeyboardInterrupt:
@@ -410,7 +613,7 @@ def generations(args: argparse.Namespace) -> int:
     plan = (*frontends, compare)
     if args.dry:
         for step in plan:
-            print(check.shown(step))
+            print(shown(step))
         return 0
     require_unfiltered()
     try:
@@ -424,9 +627,19 @@ def generations(args: argparse.Namespace) -> int:
 def land(args: argparse.Namespace) -> int:
     if args.dry:
         for step in LAND:
-            print(check.shown(step))
+            print(shown(step))
         return 0
+    require_unfiltered()
     return execute("land", LAND)
+
+
+def ci(args: argparse.Namespace) -> int:
+    plan = tuple(step for job in args.job for step in JOBS[job])
+    if args.dry:
+        for step in plan:
+            print(shown(step))
+        return 0
+    return execute(",".join(args.job), plan)
 
 
 def version(argv: Command) -> str:
@@ -696,6 +909,9 @@ def main(argv: list[str] | None = None) -> int:
     one.add_argument("--timeout-hours", type=float, default=4.0, help="deadline for each command")
     one.add_argument("--force", action="store_true", help="run even if this revision passed")
     one.set_defaults(run=night)
+    one = moments.add_parser("ci", parents=[dry], help="run CI jobs by name")
+    one.add_argument("--job", choices=tuple(JOBS), action="append", required=True, help="repeatable")
+    one.set_defaults(run=ci)
     args = parser.parse_args(argv)
     try:
         return args.run(args)

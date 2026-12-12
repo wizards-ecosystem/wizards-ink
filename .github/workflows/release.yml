@@ -183,7 +183,7 @@ jobs:
           corepack enable
           corepack prepare "pnpm@${PNPM_VERSION}" --activate
           test "$(pnpm --version)" = "$PNPM_VERSION"
-      - run: python scripts/check.py --job site --job published-site
+      - run: python scripts/verify.py ci --job site --job published-site
       - name: package the portable skill
         env:
           RELEASE_COMMIT: ${{ needs.metadata.outputs.commit }}
