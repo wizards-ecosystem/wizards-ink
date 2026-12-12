@@ -3,9 +3,10 @@
     python3 scripts/toolchain.py <root>
 
 <root>/bin/wzi finds the rest beside itself: lib/wizzy/bin/rust-lld (and on Linux the LLVM library it
-loads, in lib/wizzy/lib), and lib/wizzy/<target>/ holding libwizbin.a with the C library and start files
-the Rust toolchain ships for the host's executable target. The SHA-256 of libwizbin.a is printed for the
-build log.
+loads, in lib/wizzy/lib), and lib/wizzy/<target>/ holding the core and component archives with the C
+library and start files the Rust toolchain ships for the host's executable target. Both archive SHA-256
+digests are printed for the build log. Linux staging needs a musl C compiler for Wasmtime's helper.
+Windows staging needs the pinned Windows GNU host toolchain's MinGW component.
 """
 
 from __future__ import annotations
@@ -31,6 +32,13 @@ HOST_TARGETS = {
     "x86_64-unknown-linux-musl": {"x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"},
     "x86_64-pc-windows-gnu": {"x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"},
 }
+RUNTIME_ARCHIVES = {"wizbin": "libwizbin.a", "wizbin-component": "libwizbin_component.a"}
+WINDOWS_RUST_FILES = (
+    "crt2.o", "rsbegin.o", "rsend.o",
+    "libkernel32.a", "libntdll.a", "libuserenv.a", "libws2_32.a", "libdbghelp.a", "libgcc_eh.a",
+    "libpthread.a", "libmsvcrt.a", "libmingwex.a", "libmingw32.a", "libgcc.a", "libuser32.a",
+)
+WINDOWS_IMPORT_ARCHIVES = {"libwindows.0.52.0.a", "libwindows.0.53.0.a"}
 
 
 def rustc(*args: str) -> str:
@@ -39,6 +47,34 @@ def rustc(*args: str) -> str:
 
 def cargo_build(*args: str, env: dict[str, str] | None = None) -> None:
     subprocess.run(["cargo", "build", "--release", "--locked", *args], cwd=ROOT, check=True, env=env)
+
+
+def musl_compiler_env(target: str, host: str) -> dict[str, str]:
+    dashed = f"CC_{target}"
+    underscored = f"CC_{target.replace('-', '_')}"
+    flags_key = f"CFLAGS_{target}"
+    baseline = ("-march=x86-64", "-mtune=generic", "-g0", "-fno-ident")
+    env = {flags_key: " ".join((os.environ.get(flags_key, ""), *baseline)).strip()}
+    if os.environ.get(dashed) or os.environ.get(underscored):
+        return env
+    compiler = shutil.which("x86_64-linux-musl-gcc") or shutil.which("musl-gcc")
+    if compiler is None and host == target:
+        compiler = shutil.which("cc")
+    if compiler is None:
+        sys.exit(f"{target} component runtime requires a musl C compiler; install musl-tools or set {underscored}")
+    compiler = str(Path(compiler).absolute())
+    probe = subprocess.run(
+        [compiler, *baseline, "-E", "-x", "c", "-o", os.devnull, "-"],
+        input=(
+            "#include <stdint.h>\n#include <stdlib.h>\n"
+            "#if defined(__GLIBC__) || !defined(__x86_64__) || !defined(__linux__) || UINTPTR_MAX != UINT64_MAX\n"
+            "#error expected x86-64 Linux musl headers\n#endif\n"
+        ),
+        text=True, capture_output=True, cwd=ROOT,
+    )
+    if probe.returncode:
+        sys.exit(f"{compiler} cannot preprocess for {target}: {probe.stderr.strip()}")
+    return {**env, dashed: compiler}
 
 
 def stage(root: Path, binary_target: str | None) -> None:
@@ -51,12 +87,24 @@ def stage(root: Path, binary_target: str | None) -> None:
         sys.exit(f"{binary_target} cannot run the toolchain for {target}")
     sysroot = Path(rustc("--print", "sysroot").strip())
     host = next(line.split()[1] for line in rustc("-vV").splitlines() if line.startswith("host:"))
+    component_env = musl_compiler_env(target, host) if target.endswith("linux-musl") else {}
+    target_lib = Path(rustc("--print", "target-libdir", "--target", target).strip())
+    target_files = {path.name: path for path in (target_lib / "self-contained").iterdir()}
+    windows = target.endswith("windows-gnu")
+    if windows:
+        for name in WINDOWS_RUST_FILES:
+            target_files.setdefault(name, target_lib / name)
+        missing = [name for name in WINDOWS_RUST_FILES if not target_files[name].is_file()]
+        if missing:
+            sys.exit(f"stage Windows with the pinned {target} Rust host toolchain and rust-mingw component "
+                     f"(missing {', '.join(missing)})")
     binaries = ["-p", "wzi", "-p", "wizrun"]
     metadata = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target], cwd=ROOT
     ))
     cargo_target = Path(metadata["target_directory"])
     registry_roots = set()
+    windows_imports = {}
     for package in metadata["packages"]:
         if package["source"] != "registry+https://github.com/rust-lang/crates.io-index":
             continue
@@ -64,6 +112,15 @@ def stage(root: Path, binary_target: str | None) -> None:
         if directory.name != f'{package["name"]}-{package["version"]}':
             raise ValueError(f"registry sources need versioned directories: {directory}")
         registry_roots.add(directory.parent.resolve())
+        if windows and package["name"] == "windows_x86_64_gnu":
+            for path in (directory / "lib").glob("libwindows.*.a"):
+                if path.name in WINDOWS_IMPORT_ARCHIVES:
+                    windows_imports[path.name] = path
+    if windows:
+        missing = WINDOWS_IMPORT_ARCHIVES - windows_imports.keys()
+        if missing:
+            sys.exit(f"missing locked Windows GNU import archives: {', '.join(sorted(missing))}")
+        target_files.update(windows_imports)
     binary_directory = cargo_target
     if binary_target is not None:
         binaries.extend(("--target", binary_target))
@@ -73,8 +130,11 @@ def stage(root: Path, binary_target: str | None) -> None:
     remaps = [f"--remap-path-prefix={ROOT}=.", f"--remap-path-prefix={cargo_home}=cargo"]
     remaps.extend(f"--remap-path-prefix={path}=cargo-registry" for path in sorted(registry_roots))
     remap = "\x1f".join(remaps)
-    cargo_build("-p", "wizbin", "--target", target, env={**os.environ, "CARGO_ENCODED_RUSTFLAGS": remap})
-    cargo_build(*binaries)
+    runtime_env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": remap}
+    for package in RUNTIME_ARCHIVES:
+        env = runtime_env if package == "wizbin" else {**runtime_env, **component_env}
+        cargo_build("--offline", "-p", package, "--target", target, env=env)
+    cargo_build(*binaries, env={**os.environ, **component_env} if (binary_target or host) == target else None)
 
     root.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=f".{root.name}-", dir=root.parent) as temporary:
@@ -93,18 +153,17 @@ def stage(root: Path, binary_target: str | None) -> None:
             shutil.copy2(library, wizzy / "lib")
         for library in (sysroot / "bin").glob("libLLVM*.dll"):
             shutil.copy2(library, wizzy / "bin")
-        target_lib = Path(rustc("--print", "target-libdir", "--target", target).strip())
-        for item in (target_lib / "self-contained").iterdir():
+        for item in target_files.values():
             shutil.copy2(item, files)
-        if target.endswith("windows-gnu"):
-            for start in ("rsbegin.o", "rsend.o"):
-                shutil.copy2(target_lib / start, files)
-        archive = files / "libwizbin.a"
-        shutil.copy2(cargo_target / target / "release" / "libwizbin.a", archive)
-        with archive.open("rb") as data:
-            digest = hashlib.file_digest(data, "sha256").hexdigest()
+        digests = {}
+        for name in RUNTIME_ARCHIVES.values():
+            archive = files / name
+            shutil.copy2(cargo_target / target / "release" / name, archive)
+            with archive.open("rb") as data:
+                digests[name] = hashlib.file_digest(data, "sha256").hexdigest()
         stage_root.rename(root)
-    print(f"libwizbin.a {target} sha256 {digest}")
+    for name, digest in digests.items():
+        print(f"{name} {target} sha256 {digest}")
     print(f"staged {root}")
 
 

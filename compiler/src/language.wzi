@@ -493,6 +493,7 @@ fn function(
         "cap delegate" => world.CheckedOperation.Delegates
         "cap revocable" => world.CheckedOperation.MakesRevocable
         "chan-send" => world.CheckedOperation.ChannelSend
+        "str-byte-count" => world.CheckedOperation.StringByteCount
         _ => world.CheckedOperation.Ordinary
     }
     let refuse = fn(why: String) { "`{name}`: {why}" }

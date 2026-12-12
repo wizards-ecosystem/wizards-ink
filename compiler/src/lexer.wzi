@@ -8,6 +8,7 @@ import report.Edit
 import token
 import token.TokenKind
 import token.Tokens
+import tree
 import utf8
 
 /// What lexing gives: the tokens, the diagnostics, and each hole's brace with the brace of the hole
@@ -66,9 +67,20 @@ struct Lexer {
     // The loop labels refused so far: after `break` a bare name is a label only if one was declared.
     labels: Set<Bytes>
     keywords: Map<Bytes, TokenKind>
+    level: String?
 }
 
 pub fn lex(text: String) -> Lexed {
+    lex_at(text, None)
+}
+
+/// Lexes source at the level its verified package manifest names.
+pub fn lex_at(text: String, level: String?) -> Lexed {
+    var keywords = token.keywords()
+    if level == Some("rehearsal") {
+        keywords["cell".encode_utf8()] = Var
+        keywords["var".encode_utf8()] = Reserved
+    }
     var lx = Lexer(
         bytes: text.encode_utf8(),
         at: 0,
@@ -81,7 +93,8 @@ pub fn lex(text: String) -> Lexed {
         hole: None,
         line_starts: [],
         labels: Set<Bytes>(),
-        keywords: token.keywords(),
+        keywords,
+        level,
     )
     if utf8.code_at(lx.bytes, 0) == 0xfeff {
         lx.at = 3
@@ -1031,7 +1044,9 @@ fn word(lx: inout Lexer, start: Int) {
             return open_string(&lx, start, true)
         }
     }
-    match lx.keywords[lx.bytes[start..lx.at]] {
+    let written = lx.bytes[start..lx.at]
+    match lx.keywords[written] {
+        Some(Reserved) if written == "var".encode_utf8() => var_at_level(&lx, start)
         Some(kind) => emit(&lx, kind, start)
         None => {
             if !loop_label(&lx, start, lx.at, false) {
@@ -1039,6 +1054,33 @@ fn word(lx: inout Lexer, start: Int) {
             }
         }
     }
+}
+
+/// Recovers `var` as a mutable binding, leaving only its spelling to fix.
+fn var_at_level(lx: inout Lexer, start: Int) {
+    let level = lx.level ?? ""
+    var previous = lx.kinds.len()
+    while previous > 0 {
+        previous -= 1
+        let kind = lx.kinds[previous]
+        if !tree.is_trivia(kind) && kind != Newline {
+            if kind == Dot || kind == QuestionDot {
+                return emit(&lx, Var, start)
+            }
+            break
+        }
+    }
+    let issue = report.error(
+        "var-at-level",
+        start,
+        lx.at,
+        "at language level `{level}`, a mutable binding is written `cell`",
+    )
+    complain(
+        &lx,
+        report.with_fix(issue, report.replace("write `cell`", start, lx.at, "cell")),
+    )
+    emit(&lx, Var, start)
 }
 
 // A dot joins the number only before a digit: `1..10` and `1.doubled()` lex as Int, then `..` or `.`.

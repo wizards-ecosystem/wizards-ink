@@ -50,7 +50,7 @@ pub struct Summary {
     origins: List<(Int, String)>
     incomplete: Bool
     allocating_defaults: List<Int>
-    evidence: List<(Int, Int, Int, Int, String)>
+    evidence: List<(Int, Int, Int, (Int, Int), String)>
 }
 
 /// Every function's and test's summary, by index in the world's lists, and the ground set of the
@@ -1018,17 +1018,25 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
     let unit = p.units[declared.module - p.found.hosts]
     let built = outline.generated_at(unit.outline, declared.item) ?? return nothing()
     let wrapper = built.wrapper ?? return nothing()
-    let (item, member) = match wrapper {
-        generated.Wrapper.Instantiate(item, _) |
-            generated.Wrapper.ComponentClose(item, _) => (item, -1)
-        generated.Wrapper.ComponentFunction(item, member, _) |
-            generated.Wrapper.NativeFunction(item, member, _) => (item, member)
-        generated.Wrapper.NativeClose(item, member, _) => (item, member)
+    let (item, member, method) = match wrapper {
+        generated.Wrapper.Instantiate(item, _, _) => (item, -1, 0)
+        generated.Wrapper.ComponentClose(item, kind, _) => (item, kind - 1, 0)
+        generated.Wrapper.ComponentFunction(item, member, method, _, _) =>
+            (item, member, method)
+        generated.Wrapper.NativeFunction(item, member, _) |
+            generated.Wrapper.NativeClose(item, member, _) => (item, member, 0)
     }
     let node = unit.outline.items.nodes[item]
     let def = foreign.read(unit.syntax, node)
     let (class, via, effects, slot) = if def.isolated {
-        let via = def.members.get(member).map(fn(entry) { ".{entry.name.text}" }) ?? ""
+        let via = match def.members.get(member) {
+            Some(entry) if method > 0 =>
+                ".{entry.name.text}.{entry.methods[method - 1].name.text}"
+            Some(entry) if entry.kind == token.TokenKind.Resource =>
+                ".{entry.name.text}.close"
+            Some(entry) => ".{entry.name.text}"
+            None => ""
+        }
         var effects = List<Int>()
         for entry in def.members {
             if entry.kind == token.TokenKind.Import {
@@ -1070,7 +1078,7 @@ fn wrapper_summary(p: Program, declared: world.Function) -> Summary {
     }
     Summary(
         ..with_origins(effects, "supplied"),
-        evidence: [(class, declared.module, item, slot, via)],
+        evidence: [(class, declared.module, item, (slot, method), via)],
     )
 }
 

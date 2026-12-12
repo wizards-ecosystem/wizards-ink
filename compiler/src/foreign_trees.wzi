@@ -1,13 +1,16 @@
+import generated.ComponentResult
 import generated.Item
 import generated.Param
 import generated.Wrapper
 import synthetic.Builder
+import synthetic.Mark
 import token.TokenKind
 import tree.NodeId
 import tree.NodeKind
 import view.Reference
 import view.Syntax
 import view.Word
+import world.Passing
 
 pub fn function(
     s: inout Syntax,
@@ -30,19 +33,27 @@ pub fn function(
             b.token(Comma, ",")
         }
         let param = b.mark()
-        b.pattern(params[index].label)
+        let label = params[index].label
+        if label.starts_with("#") {
+            b.ordinal += 1
+        }
+        b.pattern(label)
         let _ = b.node(param, Param)
     }
     b.token(Rparen, ")")
     let _ = b.node(list, ParamList)
     let body = b.block()
     match wrapper {
-        Instantiate(site, instance) => instantiate(&b, site, instance)
-        ComponentFunction(site, member, unit) =>
-            component_call(&b, site, member, params, unit)
-        ComponentClose(site, instance) => close(&b, site, 0, instance, "instance", false)
+        Instantiate(site, instance, imports) => instantiate(&b, site, instance, imports)
+        ComponentFunction(site, member, method, arguments, returned) =>
+            component_call(&b, (site, member, method), params, arguments, returned)
+        ComponentClose(site, kind, ty) if kind == 0 =>
+            close(&b, site, kind, ty, "instance", "id", false)
+        ComponentClose(site, kind, ty) =>
+            close(&b, site, kind, ty, "owner", "handle", false)
         NativeFunction(site, member, unit) => native_call(&b, site, member, params, unit)
-        NativeClose(site, member, owned) => close(&b, site, member, owned, "owner", true)
+        NativeClose(site, member, owned) =>
+            close(&b, site, member, owned, "owner", "handle", true)
     }
     b.end_block(body)
     let node = b.node(function, FnItem)
@@ -54,6 +65,7 @@ enum Operand {
     Integer(Int)
     Local(String)
     Field(String, String)
+    ImportHolder(String, String)
 }
 
 fn primitive(b: inout Builder, name: String, operands: List<Operand>) {
@@ -90,37 +102,113 @@ fn operand(b: inout Builder, value: Operand) {
             b.name(name, None)
             b.member(start, field)
         }
+        ImportHolder(holder, callback) => {
+            let marks = constructor(&b, [holder], "call")
+            b.name(callback, None)
+            finish_constructor(&b, marks)
+        }
     }
 }
 
-fn instantiate(b: inout Builder, site: Int, instance: String) {
+fn constructor(
+    b: inout Builder,
+    path: List<String>,
+    field: String,
+) -> (Mark, Mark, Mark) {
     let call = b.mark()
-    b.name(instance, Some(OwnType))
+    if path.len() == 1 {
+        b.name(path[0], Some(OwnType))
+    } else {
+        let start = b.mark()
+        b.name(path[0], None)
+        for at in 1..path.len() {
+            b.member(start, path[at])
+        }
+    }
     let args = b.mark()
     b.token(Lparen, "(")
     let arg = b.mark()
-    b.token(Ident, "id")
+    b.token(Ident, field)
     b.token(Colon, ":")
-    primitive(&b, "component_instantiate", [Integer(site)])
+    (call, args, arg)
+}
+
+fn finish_constructor(b: inout Builder, marks: (Mark, Mark, Mark)) {
+    let (call, args, arg) = marks
     let _ = b.node(arg, Arg)
     b.token(Rparen, ")")
     let _ = b.node(args, ArgList)
     let _ = b.node(call, CallExpr)
-    b.statement(call)
+}
+
+fn instantiate(
+    b: inout Builder,
+    site: Int,
+    instance: String,
+    imports: List<(String, String)>,
+) {
+    let value = b.mark()
+    let marks = constructor(&b, [instance], "id")
+    var operands = [Integer(site)]
+    for (name, holder) in imports {
+        operands.push(ImportHolder(holder, name))
+    }
+    primitive(&b, "component_instantiate", operands)
+    finish_constructor(&b, marks)
+    b.statement(value)
 }
 
 fn component_call(
     b: inout Builder,
-    site: Int,
-    member: Int,
+    slot: (Int, Int, Int),
     params: List<Param>,
-    unit: Bool,
+    arguments: List<List<String>?>,
+    returned: ComponentResult,
 ) {
-    var operands = [Integer(site), Integer(member), Integer(0), Field("instance", "id")]
-    for index in 1..params.len() {
-        operands.push(Local(params[index].label))
+    let (site, member, method) = slot
+    let field = if method == 0 { "id" } else { "handle" }
+    var operands = [
+        Integer(site),
+        Integer(member),
+        Integer(method),
+        Field(params[0].label, field),
+    ]
+    var consumed = List<MatchArm>()
+    for index in 0..arguments.len() {
+        let param = params[index + 1]
+        match arguments[index] {
+            Some(path) if param.passing == Passing.ByValue => {
+                let handle = b.bind("handle")
+                consumed.push(resource_match(&b, param.label, path, "handle", handle))
+                operands.push(Local(handle))
+            }
+            Some(_) => operands.push(Field(param.label, "handle"))
+            None => operands.push(Local(param.label))
+        }
     }
-    result(&b, "component_call", operands, unit)
+    match returned {
+        ComponentResult.Handle(path) => {
+            let binding = b.mark()
+            b.token(Let, "let")
+            let handle = b.bind("handle")
+            b.pattern(handle)
+            b.token(Colon, ":")
+            b.type_path(["Int"])
+            b.token(Eq, "=")
+            primitive(&b, "component_call", operands)
+            let _ = b.node(binding, LetStmt)
+            let tail = b.mark()
+            let marks = constructor(&b, path, "handle")
+            b.name(handle, None)
+            finish_constructor(&b, marks)
+            b.statement(tail)
+        }
+        ComponentResult.Unit => result(&b, "component_call", operands, true)
+        ComponentResult.Canonical => result(&b, "component_call", operands, false)
+    }
+    while let Some(arm) = consumed.pop() {
+        finish_match(&b, arm)
+    }
 }
 
 fn native_call(
@@ -176,28 +264,11 @@ fn close(
     member: Int,
     ty: String,
     owner: String,
+    field: String,
     native: Bool,
 ) {
-    let matching = b.mark()
-    b.token(Match, "match")
-    b.name(owner, None)
-    b.token(Lbrace, "{{")
-    let arm = b.mark()
-    let pattern = b.spelling([ty])
-    let args = b.mark()
-    b.token(Lparen, "(")
-    let arg = b.mark()
-    let field = if native { "handle" } else { "id" }
-    b.token(Ident, field)
-    b.token(Colon, ":")
     let handle = b.bind(field)
-    b.pattern(handle)
-    let _ = b.node(arg, PatArg)
-    b.token(Rparen, ")")
-    let _ = b.node(args, PatArgList)
-    let _ = b.node(pattern, PathPat)
-    b.token(FatArrow, "=>")
-    let body = b.block()
+    let matching = resource_match(&b, owner, [ty], field, handle)
     let operands = [Integer(site), Integer(member), Local(handle)]
     if native {
         let simulated = b.mark()
@@ -226,9 +297,46 @@ fn close(
         primitive(&b, "component_close", operands)
         b.statement(tail)
     }
-    b.end_block(body)
-    let _ = b.node(arm, MatchArm)
+    finish_match(&b, matching)
+}
+
+struct MatchArm {
+    matching: Mark
+    arm: Mark
+    body: Mark
+}
+
+fn resource_match(
+    b: inout Builder,
+    owner: String,
+    ty: List<String>,
+    field: String,
+    handle: String,
+) -> MatchArm {
+    let matching = b.mark()
+    b.token(Match, "match")
+    b.name(owner, None)
+    b.token(Lbrace, "{{")
+    let arm = b.mark()
+    let pattern = b.spelling(ty)
+    let args = b.mark()
+    b.token(Lparen, "(")
+    let arg = b.mark()
+    b.token(Ident, field)
+    b.token(Colon, ":")
+    b.pattern(handle)
+    let _ = b.node(arg, PatArg)
+    b.token(Rparen, ")")
+    let _ = b.node(args, PatArgList)
+    let _ = b.node(pattern, PathPat)
+    b.token(FatArrow, "=>")
+    MatchArm(matching, arm, body: b.block())
+}
+
+fn finish_match(b: inout Builder, place: MatchArm) {
+    b.end_block(place.body)
+    let _ = b.node(place.arm, MatchArm)
     b.token(Rbrace, "}}")
-    let _ = b.node(matching, MatchExpr)
-    b.statement(matching)
+    let _ = b.node(place.matching, MatchExpr)
+    b.statement(place.matching)
 }

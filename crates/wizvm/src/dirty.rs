@@ -1,12 +1,11 @@
 use std::rc::Rc;
 
-use wizexec::execution::{CallAdmission, FailureCause};
+use wizexec::execution::CallAdmission;
+use wizexec::foreign::foreign_outcome;
 use wizexec::interp::StackEntry;
 use wizexec::interp::value::Value;
 use wizexec::runtime::RuntimeDriver;
-use wizexec::runtime::observations::{
-    Boundary, ForeignOutcome, Kind, Observation, SourceSite, Task,
-};
+use wizexec::runtime::observations::{Boundary, Kind, Observation, SourceSite, Task};
 
 use super::{Ret, Site, Trap, Vm};
 
@@ -120,16 +119,5 @@ impl Vm<'_> {
                 _ => {}
             }
         }
-    }
-}
-
-pub(super) fn foreign_outcome<T>(result: &Trap<T>) -> ForeignOutcome {
-    match result {
-        Ok(_) => ForeignOutcome::Returned,
-        Err(panic) => match panic.cause {
-            FailureCause::ResourceLimit(_) => ForeignOutcome::ResourceLimit,
-            FailureCause::ComponentTrap(_) => ForeignOutcome::Trap,
-            _ => ForeignOutcome::Panic,
-        },
     }
 }

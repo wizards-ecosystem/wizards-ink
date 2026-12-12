@@ -553,6 +553,60 @@ fn project_check_reports_every_module_and_honors_warning_policy() {
 }
 
 #[test]
+fn project_checks_use_the_declared_language_level() {
+    let main = "fn main() { let _ = \"é\".byte_count() }\n";
+    let helper = "pub fn count() -> Int {\n    var total = 1\n    total += 2\n    total\n}\n";
+    let main_path = "project/src/main.wzi";
+    let mut host = project_fixture();
+    host.files.insert(
+        "/project/wzi.toml".into(),
+        b"[package]\nname = \"check_probe\"\nversion = \"0.1.0\"\nlevel = \"rehearsal\"\n".to_vec(),
+    );
+    host.files
+        .insert(format!("/{main_path}"), main.as_bytes().to_vec());
+    host.files.insert(HELPER.into(), helper.as_bytes().to_vec());
+    let mut args = [
+        "project-check",
+        "project",
+        "/std",
+        env!("CARGO_PKG_VERSION"),
+        "2026",
+        "--format=json",
+    ];
+    let mut denied = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut denied).code, 1);
+    assert!(denied.stdout.is_empty());
+    assert!(
+        denied.stderr.contains("error unsupported-level"),
+        "{}",
+        denied.stderr
+    );
+    assert!(denied.stderr.contains("reads `2026`"), "{}", denied.stderr);
+
+    let Some(level) = Level::parse("rehearsal") else {
+        return;
+    };
+    let levels = supported_levels();
+    args[4] = &levels;
+    let mut driver = frontend_driver(&args, &host, b"");
+    assert_eq!(run_frontend(&mut driver).code, 1);
+    assert!(driver.stderr.is_empty(), "{}", driver.stderr);
+
+    let modules = project::with_prelude(vec![
+        analyzed_at("helper", &HELPER[1..], helper.into(), level),
+        analyzed_at("main", main_path, main.into(), level),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 1).unwrap();
+    let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&driver.stdout).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+}
+
+#[test]
 fn closures_in_constants_and_defaults_are_refused_during_checking() {
     let source = r"fn increment(x: Int) -> Int { x + 1 }
 let saved: fn(Int) -> Int = increment
@@ -1511,6 +1565,8 @@ const COMPOUND_IMAGE: &str =
     "crates/wizc/tests/programs/core/compound_reads_keep_lookup_semantics.wzi";
 const RUN_FROM_WIZZY_IMAGES: &[&str] = &[
     "crates/wizc/tests/programs/core/a_while_let_binding_in_a_spawned_argument_ends_with_its_round.wzi",
+    "crates/wizc/tests/programs/levels/rehearsal/older_root",
+    "crates/wizc/tests/programs/levels/rehearsal/newer_root",
     "benchmarks/are-we-fast-yet/nbody.wzi",
     "benchmarks/benchmarks-game/fannkuchredux.wzi",
     "benchmarks/benchmarks-game/nbody.wzi",

@@ -15,6 +15,7 @@ pub struct Syntax {
     tokens: Tokens
     tree: Tree
     spans: Spans
+    level: String?
     /// The written module ends at its root. Generated items extend the node arena separately.
     written_nodes: Int
     written_tokens: Int
@@ -41,6 +42,7 @@ pub fn of(source: Bytes, tokens: Tokens, syntax: Tree) -> Syntax {
         tokens,
         tree: syntax,
         spans: syntax.spans(tokens),
+        level: None,
         written_nodes: syntax.kinds.len(),
         written_tokens: tokens.kinds.len(),
         generated_tokens: Map<Int, Word>(),

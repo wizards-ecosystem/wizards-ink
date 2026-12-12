@@ -2692,7 +2692,7 @@ fn name(c: inout Checker, node: NodeId, expected: TypeId?) -> TypeId {
         )
         if builtins.len() + fns.len() == 1 {
             if let Some(id) = builtins.get(0) {
-                wrapper_primitive(&c, node, id)
+                check_builtin_use(&c, node, id)
                 c.resolutions[node.index] = typed.Resolution.BuiltinRef(id)
                 return function_value(&c, Provided(id))
             }
@@ -3166,7 +3166,7 @@ fn is_optional_access(c: Checker, node: NodeId) -> Bool {
 enum Qualifier {
     ModuleNamed(Int)
     EnumNamed(Int)
-    /// An import that failed: what it names reads as failed, and stage 0 does not type the name.
+    /// A failed import qualifies a field. Calls still type the receiver for recovery.
     FailedImport
     NoQualifier
 }
@@ -3187,7 +3187,6 @@ fn qualifier(c: inout Checker, base: NodeId) -> Qualifier {
                 }
                 _ => NoQualifier
             }
-            FailedImport => FailedImport
             _ => NoQualifier
         }
     }
@@ -3470,7 +3469,7 @@ fn module_value(c: inout Checker, module: Int, member: String, node: NodeId) -> 
             let chosen = if ambient.len() == 1 { ambient } else { ids }
             if chosen.len() == 1 {
                 let id = chosen[0]
-                wrapper_primitive(&c, node, id)
+                check_builtin_use(&c, node, id)
                 c.resolutions[node.index] = typed.Resolution.BuiltinRef(id)
                 return function_value(&c, Provided(id))
             }
@@ -4120,7 +4119,7 @@ fn call_typed(
 ) -> TypeId {
     if let Some(site) = c.calling {
         match target {
-            Provided(id) => wrapper_primitive(&c, site, id)
+            Provided(id) => check_builtin_use(&c, site, id)
             Declared(id) => {
                 let found = c.world.fns[id]
                 if found.module != c.module && !found.public
@@ -4471,11 +4470,7 @@ fn method(
                 ignored(&c, args)
                 return c.world.types.failed()
             }
-            FailedImport => {
-                ignored(&c, args)
-                return c.world.types.failed()
-            }
-            NoQualifier => {}
+            FailedImport | NoQualifier => {}
         }
     }
     if !optional {
@@ -5686,9 +5681,21 @@ fn shown_resolved(c: inout Checker, ty: TypeId) -> String {
     types.display(c.world.types, names, resolved)
 }
 
-fn wrapper_primitive(c: inout Checker, node: NodeId, id: Int) {
+fn check_builtin_use(c: inout Checker, node: NodeId, id: Int) {
     let primitive = c.world.builtins[id]
-    if !primitive.wrapper_only || view.generated(c.s, node) {
+    if view.generated(c.s, node) {
+        return
+    }
+    if primitive.operation == world.CheckedOperation.StringByteCount
+        && c.s.level == Some("rehearsal") {
+        error_at(
+            &c,
+            "byte-count-at-level",
+            node,
+            "at language level `rehearsal`, a string has no `byte_count()`: write `len()` to count its characters or `encode_utf8().len()` to count its UTF-8 bytes",
+        )
+    }
+    if !primitive.wrapper_only {
         return
     }
     let native = primitive.name.starts_with("native_")

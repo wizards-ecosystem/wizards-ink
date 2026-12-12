@@ -113,6 +113,7 @@ def run(args):
         "bootstrap": str(args.out.resolve()),
         "source": retained.get("source"),
         "runtime": artifacts["libwizbin.a"],
+        "component_runtime": artifacts["libwizbin_component.a"],
         "seed": retained["host"],
         "system": {"platform": platform.platform(), "machine": platform.machine(), "affinity": affinity},
         "release": args.release,

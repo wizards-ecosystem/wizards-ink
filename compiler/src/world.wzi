@@ -197,6 +197,7 @@ pub enum CheckedOperation {
     Delegates
     MakesRevocable
     ChannelSend
+    StringByteCount
 }
 
 /// A function the language provides, read from a row of the language source; `module` is the

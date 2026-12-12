@@ -44,11 +44,17 @@ pub enum Form {
 }
 
 pub enum Wrapper {
-    Instantiate(Int, String)
-    ComponentFunction(Int, Int, Bool)
-    ComponentClose(Int, String)
+    Instantiate(Int, String, List<(String, String)>)
+    ComponentFunction(Int, Int, Int, List<List<String>?>, ComponentResult)
+    ComponentClose(Int, Int, String)
     NativeFunction(Int, Int, Bool)
     NativeClose(Int, Int, String)
+}
+
+pub enum ComponentResult {
+    Canonical
+    Unit
+    Handle(List<String>)
 }
 
 /// One generated item, at the span of the word that caused it.
@@ -94,13 +100,7 @@ pub fn build(
             match misplaced_self(s, def) {
                 Some(finding) => out.diagnostics.push(finding)
                 None =>
-                    component_wrappers(
-                        &out,
-                        s,
-                        def,
-                        items.nodes.index_of(def.node) ?? -1,
-                        types,
-                    )
+                    component_wrappers(&out, s, def, items.nodes.index_of(def.node) ?? -1)
             }
         }
     }
@@ -315,13 +315,7 @@ fn misplaced_self(s: Syntax, def: Foreign) -> Diagnostic? {
     None
 }
 
-fn component_wrappers(
-    out: inout Generated,
-    s: Syntax,
-    def: Foreign,
-    item: Int,
-    types: BuiltinTypes,
-) {
+fn component_wrappers(out: inout Generated, s: Syntax, def: Foreign, item: Int) {
     let at = named(def.name)
     let kind = foreign.camel(def.name.text)
     let instance = "{kind}Instance"
@@ -329,6 +323,7 @@ fn component_wrappers(
     add(&out, def.name.text, def, at, Value(Named(kind)))
     structure(&out, instance, def, at, ("id", Named("Int")), true)
     var params = [Param(label: "_component", passing: ByValue, ty: Named(kind))]
+    var imports = List<(String, String)>()
     for entry in def.members {
         if entry.kind != Import {
             continue
@@ -346,14 +341,17 @@ fn component_wrappers(
         let holder = "{kind}{foreign.camel(entry.name.text)}Import"
         structure(&out, holder, def, named(entry.name), ("call", callable), false)
         params.push(Param(label: entry.name.text, passing: ByValue, ty: callable))
+        imports.push((entry.name.text, holder))
     }
     let made = Function(params, result: Some(Named(instance)), row: [])
     add(&out, "instantiate", def, at, made)
-    if !def.members.any(fn(member) { member.kind == Import }) {
-        out.items[out.items.len() - 1].wrapper = Some(Instantiate(item, instance))
-    }
+    out.items[out.items.len() - 1].wrapper = Some(Instantiate(item, instance, imports))
     close(&out, def, at, "instance", instance)
-    out.items[out.items.len() - 1].wrapper = Some(ComponentClose(item, instance))
+    out.items[out.items.len() - 1].wrapper = Some(ComponentClose(item, 0, instance))
+    let resources = def
+        .members
+        .filter(fn(member) { member.kind == Resource })
+        .map(fn(member) { member.name.text })
     for index in 0..def.members.len() {
         let member = def.members[index]
         match member.kind {
@@ -362,25 +360,23 @@ fn component_wrappers(
                 let name = member.name.text
                 structure(&out, name, def, place, ("handle", Named("Int")), true)
                 close(&out, def, place, "owner", name)
-                for method in member.methods {
-                    wrapped(&out, s, def, method, None)
-                }
-            }
-            Fn => {
-                wrapped(&out, s, def, member, Some(instance))
-                let params = foreign.params(s, member.node)
-                let result = foreign.result_type(s, member.node)
-                if params.all(
-                    fn(param) {
-                        canonical(s, foreign.param_type(s, param), [], true, types)
-                    },
+                out.items[out.items.len() - 1].wrapper = Some(
+                    ComponentClose(item, index + 1, name),
                 )
-                    && (unit_result(s, result) || canonical(s, result, [], true, types)) {
-                    out.items[out.items.len() - 1].wrapper = Some(
-                        ComponentFunction(item, index, unit_result(s, result)),
+                for method in 0..member.methods.len() {
+                    wrapped(
+                        &out,
+                        s,
+                        def,
+                        member.methods[method],
+                        None,
+                        (item, index, method + 1),
+                        resources,
                     )
                 }
             }
+            Fn =>
+                wrapped(&out, s, def, member, Some(instance), (item, index, 0), resources)
             _ => {}
         }
     }
@@ -393,25 +389,48 @@ fn wrapped(
     def: Foreign,
     member: Member,
     instance: String?,
+    slot: (Int, Int, Int),
+    resources: List<String>,
 ) {
     var params = match instance {
         Some(name) => [Param(label: "instance", passing: Read, ty: Named(name))]
         None => []
     }
     var unnamed = 0
-    for param in foreign.params(s, member.node) {
+    let written = foreign.params(s, member.node)
+    for param in written {
         let label = label_of(s, param, &unnamed)
         let passing = if view.reads(s, param) { Passing.Read } else { ByValue }
         params.push(
             Param(label, passing, ty: copied(foreign.param_type(s, param), false)),
         )
     }
-    let result = match foreign.result_type(s, member.node) {
+    let returned = foreign.result_type(s, member.node)
+    let result = match returned {
         Some(ty) => Some(Copied(node: ty, closed: false))
         None => None
     }
     let made = Function(params, result, row: [])
     add(&out, member.name.text, def, named(member.name), made)
+    let (item, index, method) = slot
+    let first = if instance.is_some() { 0 } else { 1 }
+    let arguments = written[first..written.len()].map(
+        fn(param) { resource_path(s, foreign.param_type(s, param), resources) },
+    )
+    let output = match resource_path(s, returned, resources) {
+        Some(path) => ComponentResult.Handle(path)
+        None if unit_result(s, returned) => ComponentResult.Unit
+        None => ComponentResult.Canonical
+    }
+    out.items[out.items.len() - 1].wrapper = Some(
+        ComponentFunction(item, index, method, arguments, output),
+    )
+}
+
+fn resource_path(s: Syntax, ty: NodeId?, resources: List<String>) -> List<String>? {
+    let node = ty ?? return None
+    let name = bare_name(s, ty) ?? return None
+    if resources.contains(name) { Some(foreign.words_of(s, node)) } else { None }
 }
 
 /// Whether the runtime calls through a binding whose contract holds: every function returns in a

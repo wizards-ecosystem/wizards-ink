@@ -1,4 +1,7 @@
-"""Materialize verified source inputs and replay the bootstrap with Cargo offline."""
+"""Materialize verified source inputs and replay the bootstrap with Cargo offline.
+
+Provision the host C toolchain and a musl C compiler before isolating the network.
+"""
 
 from __future__ import annotations
 

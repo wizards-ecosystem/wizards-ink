@@ -31,6 +31,7 @@ RUNTIME_BUDGET = {
     "wizgen": ({"wizir", "wizexec", "cranelift"}, set()),
     "wizcomp": ({"wizir", "wizexec", "wasmtime", "wasmparser"}, set()),
     "wizbin": ({"wizir", "wizexec"}, set()),
+    "wizbin-component": ({"wizir", "wizexec", "wizbin", "wizcomp"}, set()),
 }
 SEAM_DEPENDENCIES = {
     "wizir": set(),
@@ -45,6 +46,26 @@ LIBRARY_ROOTS = {
 }
 
 
+def core_component_dependencies(metadata, core):
+    nodes = {node["id"]: node["deps"] for node in metadata["resolve"]["nodes"]}
+    names = {package["id"]: package["name"] for package in metadata["packages"]}
+    pending = [core]
+    seen = set()
+    forbidden = set()
+    while pending:
+        package = pending.pop()
+        if package in seen:
+            continue
+        seen.add(package)
+        name = names[package]
+        if name in {"wizbin-component", "wizcomp"} or name.startswith("wasmtime"):
+            forbidden.add(name)
+        pending.extend(
+            edge["pkg"] for edge in nodes[package] if any(kind["kind"] != "dev" for kind in edge["dep_kinds"])
+        )
+    return sorted(forbidden)
+
+
 def check_dependencies(root):
     run = subprocess.run(
         ["cargo", "metadata", "--locked", "--format-version", "1"],
@@ -54,14 +75,19 @@ def check_dependencies(root):
     )
     if run.returncode:
         return [f"cargo metadata failed: {run.stderr.strip()}"]
-    packages = {p["name"]: p for p in json.loads(run.stdout)["packages"] if p["source"] is None}
+    metadata = json.loads(run.stdout)
+    packages = {p["name"]: p for p in metadata["packages"] if p["source"] is None}
     failures = []
     for crate, allowed in HOST_BUDGET.items():
         for dependency in packages[crate]["dependencies"]:
             if dependency["kind"] != "dev" and dependency["name"] not in allowed:
                 failures.append(f"{crate} depends on {dependency['name']}, outside the host-tooling budget")
     for crate, (allowed, optional) in RUNTIME_BUDGET.items():
-        for dependency in packages[crate]["dependencies"]:
+        package = packages.get(crate)
+        if package is None:
+            failures.append(f"missing runtime crate {crate}")
+            continue
+        for dependency in package["dependencies"]:
             name = dependency["name"]
             if dependency["kind"] == "dev":
                 continue
@@ -69,8 +95,11 @@ def check_dependencies(root):
                 failures.append(f"{crate} depends on {name} outside an optional feature")
             elif name not in allowed | optional:
                 failures.append(f"{crate} depends on {name}, outside its budget")
-        if any("custom-build" in t["kind"] for t in packages[crate]["targets"]):
+        if any("custom-build" in t["kind"] for t in package["targets"]):
             failures.append(f"{crate} must not have a build script")
+    if "wizbin" in packages:
+        for name in core_component_dependencies(metadata, packages["wizbin"]["id"]):
+            failures.append(f"wizbin transitively depends on component runtime crate {name}")
     for crate, expected in SEAM_DEPENDENCIES.items():
         package = packages[crate]
         actual = {(d["name"], d["kind"]) for d in package["dependencies"]}

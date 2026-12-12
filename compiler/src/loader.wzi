@@ -39,10 +39,15 @@ pub struct Outlined {
 
 /// The language source's names are the ones a module's outline holds reserved.
 pub fn outlined(text: String, names: world.Names) -> Outlined {
+    outlined_at(text, names, None)
+}
+
+/// Outlines a module at the level of its package.
+pub fn outlined_at(text: String, names: world.Names, level: String?) -> Outlined {
     let source = text.encode_utf8()
-    let lexed = lexer.lex(text)
+    let lexed = lexer.lex_at(text, level)
     let parsed = parser.parse(source, lexed.tokens)
-    let own = view.of(source, lexed.tokens, parsed.tree)
+    let own = view.Syntax(..view.of(source, lexed.tokens, parsed.tree), level)
     let found = outline.outline(own, names)
     var shown = syntax.diagnostics(lexed, parsed)
     let has_syntax_issues = shown.len() != 0
@@ -229,9 +234,17 @@ pub fn load_project_with_sources(
     uses fs.read
 {
     let graph = try package_graph(workspace, root, toolchain, names, sources)
+    let level = graph.map(fn(found) { found.package.level })
     var modules = List<Module>()
     for directory in ["src", "tests"] {
-        try load_directory(workspace, "{root}/{directory}", &modules, names, sources)
+        try load_directory(
+            workspace,
+            "{root}/{directory}",
+            &modules,
+            names,
+            sources,
+            level,
+        )
     }
     if modules.len() == 0 {
         let why = "no .wzi files under {root}/src or {root}/tests"
@@ -251,6 +264,19 @@ pub fn load_entry(
     uses fs.read
 {
     let graph = try package_graph(workspace, ".", toolchain, names, sources)
+    let level = graph.map(fn(found) { found.package.level })
+    let modules = if level == Some("rehearsal") {
+        modules.map(
+            fn(module) {
+                Module(
+                    ..module,
+                    outlined: outlined_at(module.outlined.text, names, level),
+                )
+            },
+        )
+    } else {
+        modules
+    }
     finish_program(modules, graph, standard, toolchain, names)
 }
 
@@ -273,7 +299,7 @@ fn finish_program(
         }
         packages = Some(scopes)
         for level in found.levels {
-            if level != toolchain.levels[0] {
+            if level != toolchain.levels[0] && level != "rehearsal" {
                 return Err(Unloaded.NotYet("language level {level}"))
             }
         }
@@ -318,6 +344,7 @@ fn load_directory(
     modules: inout List<Module>,
     names: world.Names,
     sources: Map<String, String>,
+    level: String?,
 ) -> Result<(), LoadError>
     uses fs.read
 {
@@ -337,7 +364,7 @@ fn load_directory(
             Some(text) => text
             None => try read_source(workspace, path, path)
         }
-        modules.push(Module(key, path, outlined: outlined(text, names)))
+        modules.push(Module(key, path, outlined: outlined_at(text, names, level)))
     }
     Ok(())
 }
@@ -589,7 +616,7 @@ fn locked_member(
     let texts = try sources(files, relative)
     for (name, text) in texts {
         let key = ModuleKey(package: row.name, name: stem(name))
-        let found = outlined(text, names)
+        let found = outlined_at(text, names, Some(file.level))
         let items = found.outline.items
         for index in 0..items.nodes.len() {
             let kind = items.kinds[index]

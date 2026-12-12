@@ -307,13 +307,17 @@ def bootstrap(args: argparse.Namespace) -> int:
         raise VerifyError("the bootstrap directory must be outside the compiler package")
     toolchain = out / "toolchain"
     stage = (PY, "scripts/toolchain.py", str(toolchain))
+    component = (
+        "env", f"WIZZY_TOOLCHAIN={toolchain}", *TEST, "-p", "wizc", "--test", "component",
+        "--", "--ignored", "--exact", "standalone_component_uses_its_locked_artifact", "--nocapture",
+    )
     compare = (
         "env", f"WIZZY_TOOLCHAIN={toolchain}", f"WIZZY_BOOTSTRAP={out / 'builds'}",
         *TEST, "--workspace", "--test", "corpus",
         "--", "--ignored", "--exact", BOOTSTRAP, "--nocapture",
     )
     if args.dry:
-        for step in (stage, compare):
+        for step in (stage, component, compare):
             print(check.shown(step))
         if args.against:
             print(f"compare with {args.against}")
@@ -328,7 +332,7 @@ def bootstrap(args: argparse.Namespace) -> int:
         source = {"tree": git("rev-parse", "HEAD^{tree}"), "dirty": bool(git("status", "--porcelain"))}
     except (OSError, VerifyError):
         source = None  # A source archive has no checkout.
-    for step in (stage, compare):
+    for step in (stage, component, compare):
         print(f"$ {check.shown(step)}", flush=True)
         try:
             code = run_step(step)

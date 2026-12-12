@@ -157,8 +157,8 @@ from the benchmark and allocation runners that link the library. The tree walker
 test-only reference, in-process, until the independent Core references cover what it
 checks. A WebAssembly backend is designed and not built, and LLVM is not planned.
 
-`wizgen::object(program, launch, target)` takes a verified mono program, the launch record's
-bytes and the target. It produces the same relocatable object for the same inputs at ADR-0230's
+`wizgen::object(program, launch, target)` takes a verified mono program, a source-authorized
+launch record and the target. It serializes the record against the image it embeds. It produces the same relocatable object for the same inputs at ADR-0230's
 CPU baseline. The Linux executable links statically and its entry table holds absolute addresses.
 Object emission runs the hot-region tier's lowering with every body entered at its
 first instruction, and refuses the program, naming each body and instruction class, when any
@@ -180,9 +180,10 @@ symbols, so its crate also links into test binaries. The data symbols are global
   `wizexec::native::facts::decode` reads into the `CompiledParts` that `CompiledProgram::new` takes
   with those entries.
 - `wizzy_image`: the length, then the program's WIR-M image as `wizir::image::encode` writes it.
-- `wizzy_launch`: the length, then the launch record's bytes as given.
+- `wizzy_launch`: the length and the canonical launch record.
 
-The runtime archive is `crates/wizbin`, a static library over `wizir` and `wizexec` alone.
+A program with no component declarations links `crates/wizbin`, a static library over
+`wizir` and `wizexec` alone.
 `wizbin_main` decodes the image through the verifier, reads the launch
 and execution profile from `wizzy_launch` (`LaunchRecord::encode`'s bytes) and nothing from the
 image, and runs `main`'s body from its first instruction through the call trampoline on the host
@@ -352,12 +353,26 @@ A `component` declaration runs a Wasm component under wasmtime without WASI
 and nothing in the toolchain emits Wasm. The declaration is lowered, beside the codecs, into
 ordinary Wizzy items that call three primitives (`component_instantiate`, `component_call`,
 `component_close`), so linearity, effects and dot calls are the checker's. The VM runs a
-primitive in `wizvm`'s `component.rs`: `wizcomp`'s `values.rs` converts the values,
+primitive through the same `wizcomp::dispatch` as a standalone executable.
+`wizcomp`'s `values.rs` converts the values,
 `world.rs` checks the artifact against the declaration (imports, exports, the asynchronous
 canonical ABI), and `link.rs` runs the guest on a scoped thread of its own while the
 program's thread answers each import by entering the handed callable through the dirty
 entry, so the two stacks never mix and no `unsafe` is needed. The runtime is part of the
 toolchain on every target but `wasm32`, where the primitives refuse.
+
+An object that declares a component names `wizbin_component_main` and links
+`libwizbin_component.a` in place of the core archive. The native trampoline
+leaves the generated register windows before calling a component. An import
+enters its compiled Wizzy callable on the same task and consumes call depth.
+It can refill fuel and cross a childless scope without yielding to another task.
+
+A component lock travels as selected package names, versions, artifact names,
+relative paths and SHA-256 digests. Version 2 binds these records to the image
+digest. Version 1 still carries plain launches. Put the locked files at their
+recorded paths under the executable directory and move that tree as a unit.
+The executable checks each digest before `main`. Loading checks it again
+against the bytes used to instantiate the component.
 
 Emitting Wasm is designed and not built. CI runs `cargo clippy` on `wizc` for
 `wasm32-unknown-unknown`, which type-checks it and generates no code
@@ -1104,12 +1119,19 @@ self-hosting means the compiler, not zero Rust.
 
 ### Reproducing the compiler
 
-On x86-64 Linux with the pinned Rust toolchain and the `x86_64-unknown-linux-musl` target,
-run from the checkout with a new output directory.
+On x86-64 Linux, install the pinned Rust toolchain, the
+`x86_64-unknown-linux-musl` target and a musl C compiler (`musl-tools` on
+Debian and Ubuntu). Wasmtime builds a C helper when staging the component
+archive. Install the C toolchain before disconnecting a replay machine.
+Run from the checkout with a new output directory.
 
 ```sh
 python3 scripts/verify.py bootstrap --out ../wizzy-bootstrap
 ```
+
+Bootstrap also links and runs a relocated Wasm formatter with a capturing Wizzy
+callback. It checks the output against the VM and replaces the artifact to
+verify that the next run fails before `main`.
 
 For a clean hosted comparison, add the `bootstrap` label to a pull request. The
 [workflow](../../.github/workflows/bootstrap.yml) tests that merge revision once. It

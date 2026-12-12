@@ -5,7 +5,7 @@ import json
 import platform
 from pathlib import Path
 
-from toolchain import EXE, ROOT, TARGETS
+from toolchain import EXE, ROOT, RUNTIME_ARCHIVES, TARGETS
 
 
 def fingerprint(path):
@@ -38,14 +38,14 @@ def artifacts(out):
     target = TARGETS[(platform.system(), platform.machine())]
     first = out / "builds" / "first"
     second = out / "builds" / "second"
-    substrate = out / "toolchain" / "lib" / "wizzy" / target / "libwizbin.a"
+    substrate = out / "toolchain" / "lib" / "wizzy" / target
     items = {
         "target": target,
         "Cargo.lock": fingerprint(ROOT / "Cargo.lock"),
         "rust-toolchain.toml": fingerprint(ROOT / "rust-toolchain.toml"),
         "compiler": tree_fingerprint(first / "compiler"),
         "std": tree_fingerprint(first / "std"),
-        "libwizbin.a": fingerprint(substrate),
+        **{name: fingerprint(substrate / name) for name in RUNTIME_ARCHIVES.values()},
         "first/A": fingerprint(first / f"A{EXE}"),
         "second/A": fingerprint(second / f"A{EXE}"),
         "B": fingerprint(first / f"B{EXE}"),
@@ -88,8 +88,7 @@ def verify_retained(out: Path):
 
 def record(out, provenance, reference):
     items = artifacts(out)
-    # The host tool is provenance only. Check the exact bytes it produces and
-    # the runtime archive, independently of debug paths in the Rust executable.
+    # The host tool is provenance only. Compare its outputs and both runtime archives.
     host = fingerprint(out / "toolchain" / "bin" / f"wzi{EXE}")
     data = {"kind": "wizzy-bootstrap-v1", "host": host, "source": provenance, "artifacts": items}
     if reference is not None:

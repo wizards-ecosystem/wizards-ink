@@ -540,7 +540,7 @@ fn standard_imports(module: Module, written: List<String>) -> List<String> {
 
 fn replacement(snapshot: Snapshot, index: Int, text: String) -> (List<Module>, Program) {
     let previous = snapshot.modules[index]
-    let outlined = loader.outlined(text, snapshot.language.names)
+    let outlined = load_outline(snapshot, previous.outlined, Some(text))
     var modules = snapshot.modules
     modules[index] = Module(..previous, outlined)
     var program = snapshot.program
@@ -606,7 +606,8 @@ fn load_outline(
     text: String?,
 ) -> loader.Outlined {
     match text {
-        Some(source) => loader.outlined(source, snapshot.language.names)
+        Some(source) =>
+            loader.outlined_at(source, snapshot.language.names, previous.syntax.level)
         None => previous
     }
 }
