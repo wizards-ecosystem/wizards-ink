@@ -69,7 +69,9 @@ impl<M: Budget> Parser<'_, '_, M> {
                              write the outer layer as `Option<T?>`"
                         ),
                     )?;
+                    let refused = self.open_before(ty)?;
                     self.advance()?;
+                    ty = self.close(refused, ErrorTree)?;
                 }
                 work.emit(ty)?;
             }

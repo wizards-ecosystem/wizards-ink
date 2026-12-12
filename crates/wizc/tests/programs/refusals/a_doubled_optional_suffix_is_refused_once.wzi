@@ -1,0 +1,11 @@
+// check-fail
+fn first(value: Int??) -> Int { //~ ERROR optional-type-nesting
+    match value {
+        Some(inner) => inner
+        None => 0
+    }
+}
+
+fn main() uses io {
+    print("{first(None)}")
+}
