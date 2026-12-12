@@ -300,7 +300,8 @@ impl Vm<'_> {
     ) -> Value {
         let info = self.program.body(body);
         let (module, site, instance) = info.site.expect("a closure body knows its site");
-        let sources = self.program.captures[captures as usize].clone();
+        let program = self.program;
+        let sources = &program.captures[captures as usize];
         let base = self.frames[frame].base;
         let captured = sources
             .iter()

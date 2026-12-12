@@ -337,6 +337,7 @@ impl Vm<'_> {
         base: usize,
         info: &wizir::code::Body,
     ) -> Trap<Step> {
+        let program = self.program;
         let frame = &mut self.frames[index];
         let pc = frame.pc;
         let span = info.spans.get(pc).copied().unwrap_or(info.span);
@@ -576,7 +577,7 @@ impl Vm<'_> {
                     },
                     OperandMode::Move => {
                         let mut target = self.take_root(index, root);
-                        let projs = self.program.paths[path as usize].clone();
+                        let projs = &program.paths[path as usize];
                         let result = if projs
                             .iter()
                             .all(|projection| matches!(projection, Proj::Field(_)))
@@ -592,7 +593,7 @@ impl Vm<'_> {
                                 self.raise_boxed(module, span, "invalid WIR field transfer".into())
                             })
                         } else {
-                            self.take_projected(&mut target, &projs, base, site)
+                            self.take_projected(&mut target, projs, base, site)
                         };
                         self.write_root(root, target);
                         result?
@@ -1006,9 +1007,12 @@ impl Vm<'_> {
                     self.project_slot(src, path, base, Site { module, span }, false)?
                 } else {
                     let mut value = self.take_reg(base, src);
-                    let projs = self.program.paths[path as usize].clone();
-                    let selected =
-                        self.take_projected(&mut value, &projs, base, Site { module, span });
+                    let selected = self.take_projected(
+                        &mut value,
+                        &program.paths[path as usize],
+                        base,
+                        Site { module, span },
+                    );
                     self.set_reg(base, src, value);
                     selected?
                 };
@@ -1137,9 +1141,12 @@ impl Vm<'_> {
                         }
                     } else {
                         let mut target = self.take_root(index, root);
-                        let projs = self.program.paths[path as usize].clone();
-                        let taken =
-                            self.take_projected(&mut target, &projs, base, Site { module, span });
+                        let taken = self.take_projected(
+                            &mut target,
+                            &program.paths[path as usize],
+                            base,
+                            Site { module, span },
+                        );
                         self.write_root(root, target);
                         taken
                     };

@@ -226,8 +226,8 @@ impl Vm<'_> {
         value: Value,
     ) -> Option<Value> {
         let mut source_value = self.take_reg(base, source);
-        let path = self.program.paths[path as usize].clone();
-        let previous = Self::swap_tuple_path(&mut source_value, &path, value);
+        let previous =
+            Self::swap_tuple_path(&mut source_value, &self.program.paths[path as usize], value);
         self.set_reg(base, source, source_value);
         previous
     }
