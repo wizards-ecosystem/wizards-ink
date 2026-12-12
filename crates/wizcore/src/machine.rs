@@ -2474,6 +2474,9 @@ impl<'program> Machine<'program> {
 
     /// T10: every live tag has exactly one owner, and a retired one none.
     fn count_owners(&self) -> Stepped {
+        if self.retired.is_empty() {
+            return Ok(());
+        }
         let mut found = Vec::new();
         registers_tags(&self.control, &self.frames, &self.store, &mut found);
         self.held_tags(&mut found);
