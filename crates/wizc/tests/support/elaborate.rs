@@ -8,7 +8,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use wizc::ast::{self, ExprKind, PatKind, StmtKind, StrPart};
-use wizc::check::types::{InterfaceId, Ty, display};
+use wizc::check::types::{InterfaceId, Ty};
 use wizc::check::world::{BoundWitness, ConformanceInfo, ParamSig, World};
 use wizc::check::{
     ArgSource, CallRes, CallTarget, CaptureSource, Checked, IndexKind, ModuleTables, NameRes,
@@ -1732,15 +1732,6 @@ impl<'checked> Elaborator<'checked> {
                 place.path.push(Proj::Key(key, site));
                 Some(place)
             }
-            ExprKind::Index { base, index }
-                if body
-                    .tables
-                    .index_kind
-                    .get(&id)
-                    .is_some_and(|kind| kind.is_domain()) =>
-            {
-                Some(self.domain_place(body, id, *base, *index)?)
-            }
             ExprKind::Index { base, .. }
                 if body.tables.index_kind.get(&id) == Some(&IndexKind::ListSlice)
                     && !matches!(Self::ty(body, *base), Some(Ty::Bytes)) =>
@@ -1748,6 +1739,16 @@ impl<'checked> Elaborator<'checked> {
                 None
             }
             ExprKind::Index { base, index } => {
+                if body
+                    .tables
+                    .index_kind
+                    .get(&id)
+                    .is_some_and(|kind| kind.is_domain())
+                {
+                    return outside(
+                        "a graph-domain index: every inout call on a domain copies it whole in this oracle",
+                    );
+                }
                 let Some(mut place) = self.place(body, *base)? else {
                     return Ok(None);
                 };
@@ -1764,92 +1765,6 @@ impl<'checked> Elaborator<'checked> {
             }
             _ => None,
         })
-    }
-
-    /// `a[h]`, `g[n]` and `g[l]`: the payload of the `Some` in the slot the prelude's `slot_of` finds for
-    /// the handle in the domain's `tag` and `marks`, which panics naming the place for a stale handle.
-    fn domain_place(
-        &mut self,
-        body: &mut Body<'checked>,
-        id: ExprId,
-        base: ExprId,
-        index: ExprId,
-    ) -> Done<Place> {
-        let Some(domains) = self.world.domains else {
-            return stuck("a domain index with no domains in the prelude");
-        };
-        let Some(place) = self.place(body, base)? else {
-            return outside("a domain index of a temporary");
-        };
-        let mut fields = Vec::with_capacity(place.path.len() + 1);
-        for proj in &place.path {
-            match proj {
-                Proj::Field(field) => fields.push(*field),
-                _ => return outside("a domain index below an index or a key"),
-            }
-        }
-        let kind = body.tables.index_kind[&id];
-        match kind {
-            IndexKind::Node => fields.push(domains.nodes),
-            IndexKind::Link => fields.push(domains.links),
-            _ => {}
-        }
-        let Some(Ty::Struct(_, theta)) = &Self::ty(body, index) else {
-            return outside("a domain index by an untyped handle");
-        };
-        let theta = theta.clone();
-        let locate = if kind == IndexKind::Link {
-            domains.link_slot_of
-        } else {
-            domains.slot_of
-        };
-        let locate = self.code_for(locate, theta)?;
-        let unit = &self.modules[body.module.0 as usize - std_modules()];
-        let span = body.ast.expr(base).span;
-        let Some(written) = unit.source.get(span.start as usize..span.end as usize) else {
-            return stuck("a domain index whose base lies outside its source");
-        };
-        let shown = match body.tables.expr_tys.get(&base) {
-            Some(ty) => format!("{written}: {}", display(ty, self.world)),
-            None => return outside("a domain index of an untyped base"),
-        };
-        let root = place.root;
-        let part = |field: u32| {
-            let path = fields
-                .iter()
-                .chain([&field])
-                .map(|field| Proj::Field(*field))
-                .collect();
-            term(Term::Read(Rc::new(Place { root, path })))
-        };
-        let handle = self.operand(body, index)?;
-        let site = self.site(body.module, body.ast.expr(id).span);
-        let args = vec![
-            Arg {
-                param: 2,
-                kind: ArgKind::Value(handle),
-            },
-            Arg {
-                param: 0,
-                kind: ArgKind::Value(part(domains.tag)),
-            },
-            Arg {
-                param: 1,
-                kind: ArgKind::Value(part(domains.marks)),
-            },
-            Arg {
-                param: 3,
-                kind: ArgKind::Value(term(Term::Value(Value::str(&shown)))),
-            },
-        ];
-        let slot = term(Term::Call(Callee::Fn(locate), args, site));
-        let mut path: Vec<Proj> = fields.into_iter().map(Proj::Field).collect();
-        path.extend([
-            Proj::Field(domains.values),
-            Proj::Index(slot, site),
-            Proj::Field(0),
-        ]);
-        Ok(Place { root, path })
     }
 
     fn string(&mut self, body: &mut Body<'checked>, parts: &[StrPart]) -> Done<T> {
