@@ -157,7 +157,8 @@ impl Walk<'_> {
                         .bodies
                         .get(closure.0 as usize)
                         .and_then(|body| body.site.as_ref())
-                        && let Some(&target) = program.closure_bodies.get(&(module.0, site, instance))
+                        && let Some(&target) =
+                            program.closure_bodies.get(&(module.0, site, instance))
                     {
                         self.body(target);
                     }
