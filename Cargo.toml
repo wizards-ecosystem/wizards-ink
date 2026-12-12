@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/wizbin",
+    "crates/wizbin-component",
     "crates/wizc",
     "crates/wizcomp",
     "crates/wizcore",
@@ -72,6 +73,7 @@ fn_params_excessive_bools = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.3.0" }
+wizbin = { path = "crates/wizbin", version = "0.3.0" }
 wizcomp = { path = "crates/wizcomp", version = "0.3.0" }
 wizexec = { path = "crates/wizexec", version = "0.3.0" }
 wizgen = { path = "crates/wizgen", version = "0.3.0" }

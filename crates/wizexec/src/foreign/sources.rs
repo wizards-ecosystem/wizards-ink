@@ -46,6 +46,15 @@ impl Sources {
         })
     }
 
+    /// Open a lock entry through the granted directory. A path containing a
+    /// symlink must remain beneath that directory at the time of the read.
+    pub fn read_component(&self, relative: &Path) -> std::io::Result<Vec<u8>> {
+        if self.confined(relative).is_none() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        cap_std::fs::Dir::open_ambient_dir(&self.root, cap_std::ambient_authority())?.read(relative)
+    }
+
     /// `relative` under the root, or `None` when it would leave it.
     pub fn confined(&self, relative: &Path) -> Option<PathBuf> {
         relative

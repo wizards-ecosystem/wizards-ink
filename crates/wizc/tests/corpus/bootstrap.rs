@@ -309,13 +309,12 @@ fn rebuild(parent: &Path, dir: &Path, stage: &str, toolchain: &Toolchain) -> Gen
             .expect("authorize the compiler"),
         profile: ExecutionProfile::default(),
     };
-    let launch = record.encode().expect("encode the launch");
     let path = dir.join(format!("{stage}.wzm"));
     fs::write(&path, &bytes).unwrap();
     fingerprint(&path);
 
     let target = toolchain.target();
-    let object = wizgen::object(&program, &launch, target)
+    let object = wizgen::object(&program, &record, target)
         .unwrap_or_else(|e| panic!("{stage} did not lower: {e}"));
     let executable = wizgen::link(toolchain, &object).expect("link the compiler");
     let path = dir.join(format!("{stage}{}", target.executable_suffix()));

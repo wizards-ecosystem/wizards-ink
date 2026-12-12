@@ -1,0 +1,25 @@
+[package]
+name = "wizbin-component"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+documentation.workspace = true
+description = "Wizzy standalone runtime archive for programs with WebAssembly components"
+readme = "README.md"
+keywords = ["wizzy", "runtime", "native"]
+categories = ["compilers"]
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wizbin.workspace = true
+wizcomp.workspace = true
+wizexec.workspace = true
+wizir.workspace = true

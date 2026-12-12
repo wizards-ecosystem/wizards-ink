@@ -1816,9 +1816,6 @@ fn link_program(
         launch: launch.clone(),
         profile: ExecutionProfile::default(),
     };
-    let record = record
-        .encode()
-        .map_err(|error| ExecutableError::Refused(error.to_string()))?;
     let object = wizgen::object(mono, &record, toolchain.target())
         .map_err(|why| ExecutableError::Refused(refused_classes(&why)))?;
     wizgen::link(toolchain, &object).map_err(ExecutableError::Failed)

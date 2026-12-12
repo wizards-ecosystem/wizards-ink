@@ -5,7 +5,9 @@
 
 use std::cell::RefCell;
 
-use crate::interp::builtins::{Host, OwnedValue, RetainMask, WaitKind, runs_on_host};
+use crate::interp::builtins::{
+    Host, OwnedValue, RetainMask, WaitKind, component_operation, runs_on_host,
+};
 use crate::interp::value::{
     Capture, ClosureValue, FnValue, Heap, MapKey, PlaceError, PlaceStep, SliceRequest,
     Value as GuestValue, cleanup_plan, cleanup_values, compare_values, format_value,
@@ -146,7 +148,9 @@ pub unsafe extern "C" fn wizzy_native_builtin(
     let Op::Call(target, Callee::Builtin(builtin), first, len, _) = op else {
         return HELPER_FALLBACK;
     };
-    if (target, builtin.0, first, len) != (dst, id, start, count) {
+    if (target, builtin.0, first, len) != (dst, id, start, count)
+        || component_operation(program.world.builtins[builtin.0 as usize].row.kind)
+    {
         return HELPER_FALLBACK;
     }
     call_builtin(state, host, op, builtin, pc)
@@ -160,7 +164,7 @@ pub(super) fn call_builtin(
     pc: u32,
 ) -> i32 {
     let kind = host.program().world.builtins[builtin.0 as usize].row.kind;
-    if !runs_on_host(kind) {
+    if !(runs_on_host(kind) || component_operation(kind) && host.schedules_native_tasks()) {
         return HELPER_FALLBACK;
     }
     finish_builtin(state, host, op, pc, BuiltinStep::Immediate(kind))
@@ -253,10 +257,13 @@ pub(super) fn finish_builtin(
                     && !program.reads_param(callee, param as usize),
         );
     }
-    let args = arguments
+    let args: Vec<_> = arguments
         .map(|reg| state.take_value(reg).expect("a held argument"))
         .collect();
     let outcome = match step {
+        BuiltinStep::Immediate(kind) if component_operation(kind) => {
+            host.component(kind, &args, module, span)
+        }
         BuiltinStep::Immediate(kind) => {
             (host as &mut dyn Host).builtin(kind, args, retain.as_slice(), module, span)
         }

@@ -3,7 +3,11 @@
 //! is linked, so an operation compiled code leaves to the VM ends the run with a failure that says so. Builtins
 //! reach the host only through what the launch record grants.
 
+mod boundary;
 pub mod layout;
+
+use boundary::Core;
+pub use boundary::Extension;
 
 use std::ffi::{c_char, c_int};
 use std::io::Write;
@@ -43,6 +47,22 @@ pub unsafe extern "C" fn wizbin_main(
     image: *const u64,
     launch: *const u64,
 ) -> c_int {
+    // SAFETY: both entry points forward exactly the process arguments and embedded addresses.
+    unsafe { entry::<Core>(argc, argv, entries, image, launch) }
+}
+
+/// Shared process setup for each runtime archive.
+///
+/// # Safety
+///
+/// The arguments and static data have the same requirements as [`wizbin_main`].
+pub unsafe fn entry<E: Extension>(
+    argc: c_int,
+    argv: *const *const c_char,
+    entries: *const u64,
+    image: *const u64,
+    launch: *const u64,
+) -> c_int {
     let mut stderr = std::io::stderr();
     // SAFETY: the caller passes `main`'s own arguments.
     let args = match unsafe { arguments(argc, argv) } {
@@ -61,7 +81,7 @@ pub unsafe extern "C" fn wizbin_main(
         );
     }
     let mut stdout = std::io::stdout();
-    let code = run(&embedded, args, &mut stdout, &mut stderr);
+    let code = run_with::<E>(&embedded, args, &mut stdout, &mut stderr);
     let _ = stdout.flush();
     c_int::from(code)
 }
@@ -107,9 +127,18 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> u8 {
+    run_with::<Core>(embedded, args, stdout, stderr)
+}
+
+fn run_with<E: Extension>(
+    embedded: &Embedded<'_>,
+    args: Vec<String>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> u8 {
     let outcome = {
         let mut driver = ProductionDriver::new(args, fresh_seed(), stdout, &mut *stderr);
-        launched(embedded, &mut driver)
+        launched::<E>(embedded, &mut driver)
     };
     if let Some(error) = &outcome.entry_error {
         let _ = writeln!(stderr, "{error}");
@@ -120,8 +149,8 @@ pub fn run(
     outcome.code
 }
 
-fn launched(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDriver) -> RunOutcome {
-    let loaded = load(embedded);
+fn launched<E: Extension>(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDriver) -> RunOutcome {
+    let loaded = load::<E>(embedded);
     let (program, native, record) = match loaded {
         Ok(loaded) => loaded,
         Err(error) => return finished(driver, RunOutcome::failed(format!("error: {error}"))),
@@ -132,7 +161,7 @@ fn launched(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDriver) -> RunOutco
             RunOutcome::failed("error: the program has no `fn main()`".to_string()),
         );
     };
-    match run_main(&program, &native, &record, main, driver) {
+    match run_main::<E>(&program, &native, &record, main, driver) {
         Ok(result) => main_outcome(
             result,
             &program.world,
@@ -148,9 +177,11 @@ fn launched(embedded: &Embedded<'_>, driver: &mut dyn RuntimeDriver) -> RunOutco
 }
 
 /// The verified program, its compiled code and its launch; an executable does not run an image the verifier refuses.
-fn load(embedded: &Embedded<'_>) -> Result<(Program, CompiledProgram, LaunchRecord), String> {
+fn load<E: Extension>(
+    embedded: &Embedded<'_>,
+) -> Result<(Program, CompiledProgram, LaunchRecord), String> {
     let program = wizir::image::decode(embedded.image).map_err(|error| error.to_string())?;
-    let record = LaunchRecord::decode(embedded.launch).map_err(|error| error.to_string())?;
+    let record = E::launch(embedded.launch, embedded.image, &program)?;
     let parts = facts::decode(embedded.facts)?;
     // SAFETY: `Embedded::read`'s caller vouched that each entry is code compiled from this image's body with these
     // facts, executable while the embedded parts live, which outlive this program.
@@ -159,7 +190,7 @@ fn load(embedded: &Embedded<'_>) -> Result<(Program, CompiledProgram, LaunchReco
     Ok((program, native, record))
 }
 
-fn run_main(
+fn run_main<E: Extension>(
     program: &Program,
     native: &CompiledProgram,
     record: &LaunchRecord,
@@ -173,6 +204,11 @@ fn run_main(
         .ok_or("the image's `main` has no body")?;
     let mut root = Machine {
         program,
+        native,
+        extension: E::prepare(program, record)?,
+        task: TaskKey::ROOT,
+        cancelling: false,
+        boundary_exit: None,
         stack: vec![StackEntry {
             name: entry.name.as_str().into(),
             module: entry.module,
@@ -203,7 +239,7 @@ fn run_main(
     };
     let body = program.body(body);
     state.box_parameters(&body.cells, body.param_count());
-    let execution = NativeExecution::new(state, root.stack.clone());
+    let execution = NativeExecution::new(state, std::mem::take(&mut root.stack));
     scheduler::run(native, &mut root, execution, admission)
 }
 
@@ -221,7 +257,12 @@ fn start(native: &CompiledProgram, body: BodyId, args: Vec<Value>) -> Option<Nat
 
 /// The root task's machine: its stack, which a failure carries as the VM's does, and what its
 /// builtins reach of the host, all from the launch record.
-struct Machine<'run> {
+pub struct Machine<'run, E> {
+    native: &'run CompiledProgram,
+    extension: E,
+    task: TaskKey,
+    cancelling: bool,
+    boundary_exit: Option<wizexec::scheduler::Termination>,
     program: &'run Program,
     stack: Vec<StackEntry>,
     driver: &'run mut dyn RuntimeDriver,
@@ -232,7 +273,7 @@ struct Machine<'run> {
     depth: CallDepth,
 }
 
-impl Host for Machine<'_> {
+impl<E> Host for Machine<'_, E> {
     fn world(&self) -> &RunWorld {
         &self.program.world
     }
@@ -254,7 +295,7 @@ impl Host for Machine<'_> {
     }
 }
 
-impl NativeHost for Machine<'_> {
+impl<E: Extension> NativeHost for Machine<'_, E> {
     fn program(&self) -> &Program {
         self.program
     }
@@ -278,12 +319,31 @@ impl NativeHost for Machine<'_> {
         &mut self.depth
     }
 
+    fn select_task(&mut self, key: TaskKey, cancelling: bool) {
+        self.task = key;
+        self.cancelling = cancelling;
+    }
+
+    fn take_boundary_exit(&mut self) -> Option<wizexec::scheduler::Termination> {
+        self.boundary_exit.take()
+    }
+
+    fn component(
+        &mut self,
+        kind: wizir::builtin::Builtin,
+        args: &[Value],
+        module: ModuleId,
+        span: Span,
+    ) -> wizexec::interp::builtins::Outcome {
+        E::component(self, kind, args, module, span)
+    }
+
     fn schedules_native_tasks(&self) -> bool {
         true
     }
 }
 
-impl Machine<'_> {
+impl<E> Machine<'_, E> {
     fn identity(&self, body: BodyId) -> CallableIdentity {
         let info = self.program.body(body);
         CallableIdentity {

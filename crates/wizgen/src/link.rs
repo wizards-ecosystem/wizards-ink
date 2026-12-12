@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const ARCHIVE: &str = "libwizbin.a";
+use super::object::{NativeObject, Runtime};
 
 /// A system executables are built for; each x86-64 host builds for its own.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -15,9 +15,10 @@ enum Part {
     Flag(&'static str),
     File(&'static str),
     Object,
+    Archive,
 }
 
-use Part::{File, Flag, Object};
+use Part::{Archive, File, Flag, Object};
 
 /// Static and not position-independent: the entry table holds absolute addresses in read-only data.
 const LINUX_MUSL: &[Part] = &[
@@ -37,7 +38,7 @@ const LINUX_MUSL: &[Part] = &[
     File("crti.o"),
     File("crtbegin.o"),
     Object,
-    File(ARCHIVE),
+    Archive,
     Flag("--start-group"),
     File("libunwind.a"),
     File("libc.a"),
@@ -46,7 +47,7 @@ const LINUX_MUSL: &[Part] = &[
     File("crtn.o"),
 ];
 
-/// The libraries rustc names for a `windows-gnu` staticlib's standard library, from MinGW's self-contained set.
+/// MinGW and the import archives named by the locked `windows-sys` dependencies.
 const WINDOWS_GNU: &[Part] = &[
     Flag("-m"),
     Flag("i386pep"),
@@ -63,7 +64,7 @@ const WINDOWS_GNU: &[Part] = &[
     File("crt2.o"),
     File("rsbegin.o"),
     Object,
-    File(ARCHIVE),
+    Archive,
     Flag("--start-group"),
     File("libkernel32.a"),
     File("libntdll.a"),
@@ -77,6 +78,8 @@ const WINDOWS_GNU: &[Part] = &[
     File("libmingw32.a"),
     File("libgcc.a"),
     File("libuser32.a"),
+    File("libwindows.0.52.0.a"),
+    File("libwindows.0.53.0.a"),
     Flag("--end-group"),
     File("rsend.o"),
 ];
@@ -137,6 +140,7 @@ impl Toolchain {
         };
         let files = target.line().iter().filter_map(|part| match part {
             File(name) => Some(toolchain.files.join(name)),
+            Archive => Some(toolchain.files.join(Runtime::Core.archive())),
             Flag(_) | Object => None,
         });
         for path in std::iter::once(toolchain.linker.clone()).chain(files) {
@@ -158,7 +162,14 @@ impl Toolchain {
 
 /// The executable `rust-lld` links from `object` and the toolchain's files alone: no host linker,
 /// library or environment variable enters it.
-pub fn link(toolchain: &Toolchain, object: &[u8]) -> Result<Vec<u8>, String> {
+pub fn link(toolchain: &Toolchain, object: &NativeObject) -> Result<Vec<u8>, String> {
+    if object.target != toolchain.target {
+        return Err("object and toolchain targets differ".into());
+    }
+    let archive = toolchain.files.join(object.runtime.archive());
+    if !archive.is_file() {
+        return Err(format!("missing runtime archive {}", archive.display()));
+    }
     let scratch = Scratch::new()?;
     let input = scratch.0.join("program.o");
     let output = scratch
@@ -175,6 +186,7 @@ pub fn link(toolchain: &Toolchain, object: &[u8]) -> Result<Vec<u8>, String> {
         match part {
             Flag(flag) => command.arg(flag),
             File(name) => command.arg(toolchain.files.join(name)),
+            Archive => command.arg(&archive),
             Object => command.arg(&input),
         };
     }

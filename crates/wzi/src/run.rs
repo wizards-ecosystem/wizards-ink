@@ -251,9 +251,7 @@ fn executable(
         Some(sources) => launch.with_components(sources),
         None => launch,
     };
-    let record = LaunchRecord { launch, profile }
-        .encode()
-        .map_err(|error| refuse(format!("cannot build an executable: {error}")))?;
+    let record = LaunchRecord { launch, profile };
     if analyzed.checked.main_fn().is_none() {
         let what = file.map_or_else(|| ".".to_string(), |file| file.display().to_string());
         return Err(refuse(format!(

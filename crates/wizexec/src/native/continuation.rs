@@ -435,11 +435,15 @@ impl CompiledProgram {
             }
             return self.enter_call_exit(state, host, task, &call, Vec::new());
         }
-        let Callee::Value(reg) = callee else {
-            return Some(NativeChunk::VmFallback);
-        };
-        let Some(value) = state.with_value(reg, GuestValue::clone) else {
-            return Some(NativeChunk::VmFallback);
+        let value = match callee {
+            Callee::Builtin(id) => GuestValue::Builtin(id),
+            Callee::Value(reg) => {
+                let Some(value) = state.with_value(reg, GuestValue::clone) else {
+                    return Some(NativeChunk::VmFallback);
+                };
+                value
+            }
+            _ => return Some(NativeChunk::VmFallback),
         };
         let (target, captures) = match value {
             GuestValue::Builtin(id) => {

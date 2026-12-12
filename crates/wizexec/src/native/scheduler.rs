@@ -346,7 +346,7 @@ impl Scheduler<'_> {
                 span,
                 stack,
             ));
-            self.begin_termination(failure, None);
+            self.begin_termination(Termination::new(failure, None));
         } else {
             self.cancel(TaskKey::ROOT);
         }
@@ -360,10 +360,17 @@ impl Scheduler<'_> {
         }
         self.checkpoint(task);
         loop {
-            let progress = match task
+            self.host
+                .select_task(task.key, task.cancelling && !task.execution.closing());
+            let step = task
                 .execution
-                .step(self.native, self.host, task.key, task.fuel)?
+                .step(self.native, self.host, task.key, task.fuel)?;
+            if let Some(exit) = self.host.take_boundary_exit()
+                && self.global_exit.is_none()
             {
+                self.begin_termination(exit);
+            }
+            let progress = match step {
                 NativeExecutionStep::Returned(value) => {
                     return Ok(self.finish_detached(task, Ok(value)));
                 }
@@ -373,7 +380,7 @@ impl Scheduler<'_> {
                 NativeExecutionStep::Terminating(failure, remaining) => {
                     task.fuel = remaining;
                     if self.global_exit.is_none() {
-                        self.begin_termination(failure, Some(task.key));
+                        self.begin_termination(Termination::new(failure, Some(task.key)));
                     }
                     continue;
                 }
@@ -1052,8 +1059,8 @@ impl Scheduler<'_> {
 
     /// R-TERMINATE marks every other task, even a supervisor's child. The owner's
     /// cleanup shield protects its own unwind, not a second task's ordinary body.
-    fn begin_termination(&mut self, primary: Box<Panic>, initiator: Option<TaskKey>) {
-        self.global_exit = Some(Termination::new(primary, initiator));
+    fn begin_termination(&mut self, exit: Termination) {
+        self.global_exit = Some(exit);
         let live: Vec<_> = self.tasks.iter().flatten().map(|task| task.key).collect();
         for key in live {
             self.cancel(key);

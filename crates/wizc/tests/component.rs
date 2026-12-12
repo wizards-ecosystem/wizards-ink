@@ -187,6 +187,139 @@ fn formatter_files() -> Artifacts {
     artifacts(&[("formatter.wasm", &formatter())])
 }
 
+fn build_standalone(source: String, files: &Artifacts) -> String {
+    use wizexec::authority::record::LaunchRecord;
+
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let launch = Launch::unflagged(&checked).with_components(Sources {
+        root: files.root.clone(),
+        components: vec![LockedComponent {
+            package: String::new(),
+            major: 0,
+            artifact: "formatter.wasm".into(),
+            sha256: files.digests["formatter.wasm"],
+            path: "formatter.wasm".into(),
+        }],
+        libraries: Vec::new(),
+    });
+    let mono = vm::compile_mono(&checked, &units).expect("the source compiles");
+    let record = LaunchRecord {
+        launch,
+        profile: ExecutionProfile::default(),
+    };
+    let target = wizgen::Target::host().expect("a supported standalone host");
+    let root =
+        std::env::var_os("WIZZY_TOOLCHAIN").expect("WIZZY_TOOLCHAIN names a staged toolchain");
+    let toolchain = wizgen::Toolchain::at(std::path::Path::new(&root), target)
+        .expect("the staged toolchain is complete");
+    let object = wizgen::object(&mono, &record, target).expect("the component program lowers");
+    let executable = wizgen::link(&toolchain, &object).expect("the component archive links");
+    let executable_name = format!("program{}", target.executable_suffix());
+    let executable_path = files.root.join(&executable_name);
+    std::fs::write(&executable_path, executable).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&executable_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    executable_name
+}
+
+#[test]
+#[ignore = "requires a staged WIZZY_TOOLCHAIN with the standalone component archive"]
+fn standalone_component_uses_its_locked_artifact() {
+    let source = program(
+        r#"
+fn main() uses io {
+    print("main")
+    {
+        let prefix = "native"
+        let plugin = formatter.instantiate(log: fn(line) {
+            var n = 0
+            while n < 4001 {
+                n += 1
+            }
+            scope { print("{prefix} {line}") }
+        })
+        let session = plugin.open(5)
+        print("{session.feed("abc")}")
+    }
+    print("done")
+}
+"#,
+    );
+    let files = formatter_files();
+    let expected = "main\nnative abc\nOk(\"abc\")\nnative closed\ndone\n";
+    let interpreted = run(&source, &files);
+    assert_eq!(
+        interpreted.outcome.failure, None,
+        "{:?}",
+        interpreted.outcome.failure
+    );
+    assert_eq!(interpreted.stdout, expected);
+
+    let executable_name = build_standalone(source, &files);
+    let relocated = files.root.with_extension("relocated");
+    std::fs::rename(&files.root, &relocated).unwrap();
+    let run = || {
+        let mut child = std::process::Command::new(relocated.join(&executable_name))
+            .current_dir(std::env::temp_dir())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the standalone executable starts");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if child
+                .try_wait()
+                .expect("the executable can be waited for")
+                .is_some()
+            {
+                break child
+                    .wait_with_output()
+                    .expect("the executable output is readable");
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the standalone component did not finish within 30 seconds");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let good = run();
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    assert_eq!(good.stdout, expected.as_bytes());
+    assert!(
+        good.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+
+    std::fs::write(relocated.join("formatter.wasm"), b"changed component").unwrap();
+    let bad = run();
+    assert!(!bad.status.success(), "a changed artifact must be refused");
+    assert!(
+        bad.stdout.is_empty(),
+        "main must not run on a digest mismatch"
+    );
+    assert!(
+        String::from_utf8_lossy(&bad.stderr).contains("digest mismatch"),
+        "{}",
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    std::fs::remove_dir_all(relocated).unwrap();
+}
+
 #[test]
 fn a_session_goes_out_owned_comes_in_borrowed_and_back_owned_and_closes_once() {
     let ran = run(

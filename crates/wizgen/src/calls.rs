@@ -395,13 +395,15 @@ pub(super) fn emit_value_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     pc: usize,
-    callee: Reg,
+    callee: Option<Reg>,
     start: Reg,
     count: u32,
 ) {
     let EmitContext { regs, exit, .. } = context;
     let mut live = published_across_call(regs, pc);
-    live[callee as usize] = true;
+    if let Some(reg) = callee {
+        live[reg as usize] = true;
+    }
     live[start as usize..(start + count) as usize].fill(true);
     regs.spill_live(builder, &live);
     regs.spill_fuel(builder, exit);

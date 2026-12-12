@@ -1,5 +1,6 @@
 //! The component boundary: wasmtime without WASI, instantiated with Wizzy callables and nothing else ([ADR-0196]).
 
+pub mod dispatch;
 pub mod link;
 pub mod resources;
 mod scan;
@@ -125,15 +126,16 @@ impl Components {
                 ),
             });
         }
-        let path = sources.root.join(&locked.path);
-        let bytes = std::fs::read(&path).map_err(|error| Failure::Artifact {
-            code: "component-invalid",
-            message: format!(
-                "cannot read `{}`: {}",
-                declaration.artifact,
-                wizexec::io::io_reason(&error)
-            ),
-        })?;
+        let bytes = sources
+            .read_component(&locked.path)
+            .map_err(|error| Failure::Artifact {
+                code: "component-invalid",
+                message: format!(
+                    "cannot read `{}`: {}",
+                    declaration.artifact,
+                    wizexec::io::io_reason(&error)
+                ),
+            })?;
         let found = wizexec::sha256::sha256(&bytes);
         if found != locked.sha256 {
             return Err(Failure::Artifact {

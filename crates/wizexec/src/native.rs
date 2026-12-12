@@ -202,6 +202,30 @@ pub trait NativeHost: Host {
     fn literal(&mut self, index: u32) -> GuestValue;
     fn constants(&mut self) -> &mut ConstantCache;
     fn depth(&mut self) -> &mut CallDepth;
+    /// The scheduler selects a task before entering any of its compiled code.
+    fn select_task(&mut self, _key: crate::execution::TaskKey, _cancelling: bool) {}
+
+    /// An interrupt or an exit raised while a synchronous import held the
+    /// scheduler. It must win over any later failure from the enclosing turn.
+    fn take_boundary_exit(&mut self) -> Option<crate::scheduler::Termination> {
+        None
+    }
+
+    /// The component archive supplies this boundary. Hosted execution leaves
+    /// component calls to its VM and a plain executable has no component sites.
+    fn component(
+        &mut self,
+        _kind: wizir::builtin::Builtin,
+        _args: &[GuestValue],
+        module: wizir::ids::ModuleId,
+        span: wizir::span::Span,
+    ) -> crate::interp::builtins::Outcome {
+        Err(crate::interp::builtins::BuiltinFailure {
+            panic: self.raise(module, span, "no component runtime is linked".into()),
+            owned: Vec::new(),
+        })
+    }
+
     fn schedules_native_tasks(&self) -> bool {
         false
     }

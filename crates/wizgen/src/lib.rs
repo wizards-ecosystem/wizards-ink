@@ -16,7 +16,7 @@ mod registers;
 mod sign;
 
 pub use link::{Target, Toolchain, link};
-pub use object::object;
+pub use object::{NativeObject, object};
 
 use std::collections::HashMap;
 use std::mem;

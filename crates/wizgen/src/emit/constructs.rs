@@ -72,7 +72,17 @@ pub(super) fn emit_call_op(
             return Ok(());
         }
         Op::Call(_, Callee::Value(callee) | Callee::Bound(callee, _), start, count, 0) => {
-            emit_value_call(builder, context, pc, callee, start, count);
+            emit_value_call(builder, context, pc, Some(callee), start, count);
+            return Ok(());
+        }
+        // A component can synchronously reenter Wizzy through an import. Leave
+        // the direct-call windows and settle the call depth before dispatching.
+        Op::Call(_, Callee::Builtin(id), start, count, 0)
+            if wizexec::interp::builtins::component_operation(
+                program.world.builtins[id.0 as usize].row.kind,
+            ) =>
+        {
+            emit_value_call(builder, context, pc, None, start, count);
             return Ok(());
         }
         Op::Call(dst, Callee::Struct(id), start, count, 0) => {

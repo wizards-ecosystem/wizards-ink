@@ -1,4 +1,4 @@
-use wizexec::interp::builtins::{runs_on_host, wait_kind};
+use wizexec::interp::builtins::{component_operation, runs_on_host, wait_kind};
 use wizexec::native::{NativeSchedule, builtin_writeback, local_call_writebacks};
 use wizir::builtin::Builtin;
 use wizir::code::Program;
@@ -236,7 +236,7 @@ fn resource_op_is_native(pc: usize, body: &Body, program: &Program) -> bool {
     match op {
         Op::Call(_, Callee::Builtin(id), _, _, _) => {
             let kind = program.world.builtins[id.0 as usize].row.kind;
-            runs_on_host(kind) || wait_kind(kind).is_some()
+            runs_on_host(kind) || wait_kind(kind).is_some() || component_operation(kind)
         }
         Op::Load(_, local_operand!(_, path, OperandMode::Copy | OperandMode::Move)) => {
             (path == 0
@@ -498,7 +498,13 @@ pub(super) fn op_is_native(
                 && (writebacks == 0 || local_call_writebacks(program, body, op).is_some())
         }
         Op::Call(_, Callee::Builtin(id), _, _, _) => {
-            wait_kind(program.world.builtins[id.0 as usize].row.kind).is_none()
+            let kind = program.world.builtins[id.0 as usize].row.kind;
+            if component_operation(kind) {
+                return admission.standalone
+                    && !program.components.is_empty()
+                    && matches!(op, Op::Call(dst, _, start, 1, 0) if local(dst) && local(start));
+            }
+            wait_kind(kind).is_none()
                 && builtin_call_is_native(op, body, kinds, program)
                 && (admission.standalone
                     || !builtin_writeback(program, op)

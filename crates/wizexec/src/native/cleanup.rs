@@ -415,7 +415,14 @@ impl NativeExecution {
                     ));
                 }
                 NativeChunk::CallDelivery { dst } => self.begin_delivery(host.program(), dst)?,
-                NativeChunk::Raised(failure) => self.fail(host, failure),
+                NativeChunk::Raised(mut failure) => {
+                    // A synchronous import has already unwound its own frames.
+                    // Prepend the compiled caller exactly once at each boundary.
+                    let mut stack = self.trace(host.program());
+                    stack.append(&mut failure.stack);
+                    failure.stack = stack;
+                    self.fail_preserving_stack(host, failure);
+                }
                 NativeChunk::Trapped(trap) => {
                     let site = site(host.program(), trap.body, trap.pc);
                     let failure = host.raise(site.0, site.1, trap.kind.message().to_string());

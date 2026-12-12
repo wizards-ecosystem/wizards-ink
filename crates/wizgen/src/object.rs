@@ -7,6 +7,7 @@ use cranelift::object::{ObjectBuilder, ObjectModule};
 use cranelift::prelude::{
     AbiParam, FunctionBuilder, FunctionBuilderContext, InstBuilder, settings, types,
 };
+use wizexec::authority::record::{ForeignPolicy, LaunchRecord};
 use wizir::code::{Body, Callee, Op, Program};
 
 use super::{Target, isa_flags, lower_fitting};
@@ -14,7 +15,42 @@ use super::{Target, isa_flags, lower_fitting};
 const ENTRIES_SYMBOL: &str = "wizzy_entries";
 const IMAGE_SYMBOL: &str = "wizzy_image";
 const LAUNCH_SYMBOL: &str = "wizzy_launch";
-const START_SYMBOL: &str = "wizbin_main";
+/// The archive is selected from the verified declarations at object emission.
+/// Keep it with the bytes so a caller cannot accidentally link a different runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Runtime {
+    Core,
+    Component,
+}
+
+impl Runtime {
+    pub(super) const fn archive(self) -> &'static str {
+        match self {
+            Self::Core => "libwizbin.a",
+            Self::Component => "libwizbin_component.a",
+        }
+    }
+
+    const fn entry(self) -> &'static str {
+        match self {
+            Self::Core => "wizbin_main",
+            Self::Component => "wizbin_component_main",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct NativeObject {
+    bytes: Vec<u8>,
+    pub(super) target: Target,
+    pub(super) runtime: Runtime,
+}
+
+impl AsRef<[u8]> for NativeObject {
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
 const WORD: usize = 8;
 
 /// The first instruction of one class in a body that has no native lowering.
@@ -26,13 +62,23 @@ pub(super) struct Refusal {
 
 /// The relocatable object of an executable for `target` at its baseline CPU: every body of the
 /// verified mono `program` compiled, the entry table, the image, `launch`, and a C `main` that hands
-/// all three to the runtime archive's `wizbin_main`. The same input gives the same bytes. A program
+/// all three to the selected runtime entry. The same input gives the same bytes. A program
 /// with any instruction the lowering cannot compile is refused, naming each body and instruction class.
-pub fn object(program: &Program, launch: &[u8], target: Target) -> Result<Vec<u8>, String> {
+pub fn object(
+    program: &Program,
+    record: &LaunchRecord,
+    target: Target,
+) -> Result<NativeObject, String> {
     program
         .validate_enum_variant_arities()
         .map_err(|error| error.to_string())?;
     let image = wizir::image::encode(program).map_err(|error| error.to_string())?;
+    let launch = if program.components.is_empty() {
+        record.encode()
+    } else {
+        record.encode_for_image(&image, ForeignPolicy::ComponentsOnly)
+    }
+    .map_err(|error| format!("cannot build an executable: {error}"))?;
     let (mut module, lowered) =
         lower_fitting(program, || object_module(target).map(Box::new), true)?;
     let facts = wizexec::native::facts::encode(&lowered.parts)?;
@@ -41,9 +87,22 @@ pub fn object(program: &Program, launch: &[u8], target: Target) -> Result<Vec<u8
     drop(lowered);
     let image_data = define_bytes(&mut module, IMAGE_SYMBOL, &image)?;
     drop(image);
-    let launch = define_bytes(&mut module, LAUNCH_SYMBOL, launch)?;
-    define_main(&mut module, [entries, image_data, launch])?;
-    (*module).finish().emit().map_err(|error| error.to_string())
+    let launch = define_bytes(&mut module, LAUNCH_SYMBOL, &launch)?;
+    let runtime = if program.components.is_empty() {
+        Runtime::Core
+    } else {
+        Runtime::Component
+    };
+    define_main(&mut module, [entries, image_data, launch], runtime)?;
+    let bytes = (*module)
+        .finish()
+        .emit()
+        .map_err(|error| error.to_string())?;
+    Ok(NativeObject {
+        bytes,
+        target,
+        runtime,
+    })
 }
 
 fn object_module(target: Target) -> Result<ObjectModule, String> {
@@ -107,7 +166,11 @@ fn define(
 
 /// `int main(int argc, char **argv)`, which returns
 /// `wizbin_main(argc, argv, &wizzy_entries, &wizzy_image, &wizzy_launch)`.
-fn define_main(module: &mut ObjectModule, data: [DataId; 3]) -> Result<(), String> {
+fn define_main(
+    module: &mut ObjectModule,
+    data: [DataId; 3],
+    runtime: Runtime,
+) -> Result<(), String> {
     let pointer = module.target_config().pointer_type();
     let mut signature = module.make_signature();
     signature.params.push(AbiParam::new(types::I32));
@@ -121,7 +184,7 @@ fn define_main(module: &mut ObjectModule, data: [DataId; 3]) -> Result<(), Strin
         .params
         .extend(std::iter::repeat_n(AbiParam::new(pointer), data.len()));
     let start = module
-        .declare_function(START_SYMBOL, Linkage::Import, &start_signature)
+        .declare_function(runtime.entry(), Linkage::Import, &start_signature)
         .map_err(|error| error.to_string())?;
     let mut context = module.make_context();
     context.func.signature = signature;

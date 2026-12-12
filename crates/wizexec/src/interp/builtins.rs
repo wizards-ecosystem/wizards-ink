@@ -57,18 +57,19 @@ pub fn scheduling(kind: Builtin) -> bool {
     ) || wait_kind(kind).is_some()
 }
 
+pub fn component_operation(kind: Builtin) -> bool {
+    matches!(
+        kind,
+        Builtin::ComponentInstantiate | Builtin::ComponentCall | Builtin::ComponentClose
+    )
+}
+
 /// Whether [`Host::builtin`] runs the builtin to its end by itself: it neither parks nor reaches a
 /// component or a foreign library, which the machine running it dispatches.
 pub fn runs_on_host(kind: Builtin) -> bool {
     !scheduling(kind)
-        && !matches!(
-            kind,
-            Builtin::ComponentInstantiate
-                | Builtin::ComponentCall
-                | Builtin::ComponentClose
-                | Builtin::NativeCall
-                | Builtin::NativeTwin
-        )
+        && !component_operation(kind)
+        && !matches!(kind, Builtin::NativeCall | Builtin::NativeTwin)
 }
 
 #[derive(Debug)]
