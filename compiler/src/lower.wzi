@@ -645,18 +645,6 @@ pub fn expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
     Some(value(&l))
 }
 
-/// Forms `node` as a place for `want`, `Located` or `Destination`, or None once it named a
-/// construct no piece lowers yet.
-pub fn place(l: inout Lowering, node: NodeId, want: Want) -> lower_domains.Location? {
-    let depth = l.work.len()
-    schedule(&l, node, want)
-    run(&l, depth)
-    if l.missing.is_some() {
-        return None
-    }
-    l.places.pop()
-}
-
 /// Stops the body at a construct no piece lowers yet, as `not_yet`, for a step that gives a result.
 pub fn stop<T>(l: inout Lowering, what: String) -> T? {
     not_yet(&l, what)
@@ -668,14 +656,11 @@ pub fn stop<T>(l: inout Lowering, what: String) -> T? {
 fn run(l: inout Lowering, depth: Int) {
     while l.missing.is_none() && l.work.len() > depth {
         let next = l.work.pop() ?? break
-        if next.want == Located || next.want == Destination {
-            lower_places.place(&l, next)
-            continue
-        }
         match view.kind(l.s, next.node) {
-            CallExpr => lower_calls.call(&l, next)
-            TryExpr => lower_calls.try_expr(&l, next)
-            FieldExpr | IndexExpr | RefExpr | AssignStmt => lower_places.place(&l, next)
+            CallExpr => answered(&l, lower_calls.call(&l, next.node, next.want))
+            TryExpr => answered(&l, lower_calls.try_expr(&l, next.node, next.want))
+            FieldExpr | IndexExpr | RefExpr | AssignStmt =>
+                answered(&l, lower_places.place(&l, next.node, next.want))
             MatchExpr | LetStmt | PathPat | TuplePat | LiteralPat | RangePat | OrPat =>
                 answered(&l, lower_patterns.pattern(&l, next.node, next.want))
             IfExpr | ForStmt | WhileStmt | LoopStmt | BreakStmt | ContinueStmt =>

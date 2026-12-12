@@ -4,7 +4,6 @@
 import holds
 import lower
 import lower.Lowering
-import lower.Step
 import lower.Value
 import lower.Want
 import lower_cleanup
@@ -52,163 +51,175 @@ struct Item {
 /// Lowers a call: the receiver, then the written arguments in written order, each straight into
 /// its parameter's register of the call's window or located as a place, then the defaults in
 /// parameter order, then the call into the wanted register.
-pub fn call(l: inout Lowering, step: Step) {
-    let at =
-        typed.row(l.typed, step.node)
-            ?? return lower.not_yet(&l, "a call outside its body")
+pub fn call(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = typed.row(l.typed, node) ?? return lower.stop(&l, "a call outside its body")
     let found =
-        l.typed.calls[at] ?? return lower.not_yet(&l, "a call the check left unresolved")
-    let callee = lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a call")
+        l.typed.calls[at] ?? return lower.stop(&l, "a call the check left unresolved")
+    let callee = lower.first_child(l, node) ?? return lower.stop(&l, "a call")
     let field = view.kind(l.s, callee) == FieldExpr
     let optional = field && view.has_token(l.s, callee, QuestionDot)
-    let items = match plan(&l, step.node, found, include_receiver: !optional) {
+    let items = match plan(&l, node, found, include_receiver: !optional) {
         Ok(items) => items
-        Err(what) => return lower.not_yet(&l, what)
+        Err(what) => return lower.stop(&l, what)
     }
     if optional {
-        optional_call(&l, step, found, callee, items)
+        optional_call(&l, node, want, found, callee, items)
     } else if let (Some(field), Some(ty)) = (l.typed.fields[at], value_type(found)) {
-        field_call(&l, step, found, callee, items, field, ty)
-    } else if step.phase == 0 {
-        enter(&l, step, found, callee, items)
+        field_call(&l, node, want, found, callee, items, field, ty)
     } else {
-        finish(&l, step, found, items, false)
+        direct_call(&l, node, want, found, callee, items)
     }
 }
 
-fn enter(
+/// A call of a named callee, or of a function value evaluated before the arguments.
+fn direct_call(
     l: inout Lowering,
-    step: Step,
+    node: NodeId,
+    want: Want,
     found: typed.Call,
     callee: NodeId,
     items: List<Item>,
-) {
+) -> Value? {
     if value_type(found).is_some() && items.len() > 0 && is_linear(&l, callee) {
-        return lower.not_yet(
-            &l,
-            "a call of a linear function value with arguments after it",
-        )
+        return lower.stop(&l, "a call of a linear function value with arguments after it")
     }
-    let dst = lower.target(&l, step.want)
+    let dst = lower.target(&l, want)
     let mark = l.b.mark()
     let window = call_window(&l, found, items, dst)
-    lower.save(&l, dst.index)
-    lower.save(&l, mark)
-    lower.save(&l, window.index)
-    lower.resume(&l, step, 1)
-    schedule_arguments(&l, items, window)
-    if value_type(found).is_some() {
-        lower.schedule(&l, callee, Anywhere)
+    hold_arguments(&l, items, window)
+    let value = match value_type(found) {
+        Some(_) => Some(lower.read(l, lower.expr(&l, callee, Anywhere) ?? return None))
+        None => None
     }
+    let places = arguments(&l, items, window, window_size(l, found, items)) ?? return None
+    finish(
+        &l,
+        node,
+        want,
+        found,
+        items,
+        places,
+        Called(dst, mark, window, value, receiver: None),
+    )
 }
 
-fn schedule_arguments(l: inout Lowering, items: List<Item>, window: Register) {
+/// Makes the innermost scope hold each argument an early exit must release while the rest are
+/// evaluated.
+fn hold_arguments(l: inout Lowering, items: List<Item>, window: Register) {
     for reg in held(&l, items, window) {
         lower_cleanup.hold(&l, reg)
     }
-    for item in items.reversed() {
-        let want = match item.seat {
-            Owned => Into(Register(index: window.index + item.param))
-            Placed | Lent => Located
-            LentTemporary(offset) => Into(Register(index: window.index + offset))
-        }
-        lower.schedule(&l, item.node, want)
-    }
 }
 
+/// Evaluates each argument in order into its window register, or locates the place it is, and
+/// answers the places by parameter.
+fn arguments(
+    l: inout Lowering,
+    items: List<Item>,
+    window: Register,
+    count: Int,
+) -> List<(wirm.Place, NodeId)?>? {
+    var places = List<(wirm.Place, NodeId)?>()
+    for _ in 0..count {
+        places.push(None)
+    }
+    for item in items {
+        match item.seat {
+            Owned => {
+                let into = Register(index: window.index + item.param)
+                let _ = lower.expr(&l, item.node, Into(into)) ?? return None
+            }
+            Placed | Lent => {
+                let location = lower_places.located(&l, item.node) ?? return None
+                places[item.param] = Some((location.place, item.node))
+            }
+            LentTemporary(offset) => {
+                let into = Register(index: window.index + offset)
+                let found = lower.expr(&l, item.node, Into(into)) ?? return None
+                let place = wirm.Place(
+                    root: Local(lower.read(l, found)),
+                    path: wirm.PathId(index: 0),
+                )
+                places[item.param] = Some((place, item.node))
+            }
+        }
+    }
+    Some(places)
+}
+
+/// A call of a function a field holds: the receiver, the field loaded out of it, then the
+/// arguments.
 fn field_call(
     l: inout Lowering,
-    step: Step,
+    node: NodeId,
+    want: Want,
     found: typed.Call,
     callee: NodeId,
     items: List<Item>,
     field: Int,
     function_ty: TypeId,
-) {
-    let base =
-        lower.first_child(l, callee) ?? return lower.not_yet(&l, "a call's receiver")
-    let ty = lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped receiver")
+) -> Value? {
+    let base = lower.first_child(l, callee) ?? return lower.stop(&l, "a call's receiver")
+    let ty = lower.type_of(l, base) ?? return lower.stop(&l, "an untyped receiver")
     let located = typed.is_place(l.s, l.typed, base)
     let retained = !located && lower_cleanup.needs_release(&l, ty)
-    match step.phase {
-        0 => {
-            let dst = lower.target(&l, step.want)
-            let mark = l.b.mark()
-            let window = call_window(&l, found, items, dst)
-            lower.save(&l, dst.index)
-            lower.save(&l, mark)
-            lower.save(&l, window.index)
-            lower.resume(&l, step, 1)
-            lower.schedule(&l, base, if located { Located } else { Anywhere })
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let window = call_window(&l, found, items, dst)
+    let (place, receiver) = if located {
+        let location = lower_places.located(&l, base) ?? return None
+        (location.place, None)
+    } else {
+        let value = lower.expr(&l, base, Anywhere) ?? return None
+        let owner = if retained {
+            Some(lower_cleanup.retain(&l, value, ty, lower.span(l, node)))
+        } else {
+            None
         }
-        1 => {
-            let window = lower.restore(&l)
-            let place = if located {
-                lower.located(&l)
-            } else {
-                let value = lower.value(&l)
-                let reg = if retained {
-                    let owner = lower_cleanup.retain(
-                        &l,
-                        value,
-                        ty,
-                        lower.span(l, step.node),
-                    )
-                    lower.save(&l, owner.index)
-                    owner
-                } else {
-                    lower.read(l, value)
-                }
-                wirm.Place(root: Local(reg), path: wirm.PathId(index: 0))
-            }
-            var path = l.program.paths.items[place.path.index]
-            path.push(ToField(field))
-            let selected = wirm.Place(root: place.root, path: wirm.path(&l.program, path))
-            let function = l.b.temp()
-            let pc = l
-                .b
-                .load(
-                    function,
-                    wirm.Operand(place: selected, mode: Copied),
-                    lower.span(l, step.node),
-                )
-            lower.writes(&l, pc, function_ty)
-            lower.answer(&l, Written(function))
-            lower.save(&l, window)
-            lower.resume(&l, step, 2)
-            schedule_arguments(&l, items, Register(index: window))
-        }
-        _ => finish(&l, step, found, items, retained)
+        let reg = owner ?? lower.read(l, value)
+        (wirm.Place(root: Local(reg), path: wirm.PathId(index: 0)), owner)
     }
+    var path = l.program.paths.items[place.path.index]
+    path.push(ToField(field))
+    let selected = wirm.Place(root: place.root, path: wirm.path(&l.program, path))
+    let function = l.b.temp()
+    let source = wirm.Operand(place: selected, mode: Copied)
+    let pc = l.b.load(function, source, lower.span(l, node))
+    lower.writes(&l, pc, function_ty)
+    hold_arguments(&l, items, window)
+    let places = arguments(&l, items, window, window_size(l, found, items)) ?? return None
+    let called = Called(dst, mark, window, value: Some(function), receiver)
+    finish(&l, node, want, found, items, places, called)
 }
 
 /// Tests the receiver before seating it or evaluating any of the written arguments.
 fn optional_call(
     l: inout Lowering,
-    step: Step,
+    node: NodeId,
+    want: Want,
     found: typed.Call,
     callee: NodeId,
     items: List<Item>,
-) {
+) -> Value? {
     let base =
-        lower.first_child(l, callee) ?? return lower.not_yet(&l, "an optional receiver")
+        lower.first_child(l, callee) ?? return lower.stop(&l, "an optional receiver")
     let ty =
-        lower.type_of(l, base) ?? return lower.not_yet(&l, "an untyped optional receiver")
+        lower.type_of(l, base) ?? return lower.stop(&l, "an untyped optional receiver")
     let inner =
         lower_places.option_inner(&l, ty)
-            ?? return lower.not_yet(&l, "a receiver that is no Option")
-    let result = match lower_places.optional_result(&l, step.node) {
+            ?? return lower.stop(&l, "a receiver that is no Option")
+    let result = match lower_places.optional_result(&l, node) {
         Ok(result) => result
-        Err(what) => return lower.not_yet(&l, what)
+        Err(what) => return lower.stop(&l, what)
     }
     let param = found.sources.index_of(FromReceiver)
     let passing = passing_of(l, found.callee)
     let reads = match param {
         Some(param) if passing.get(param) == Some(Passing.Inout) =>
-            return lower.not_yet(&l, "an `inout` receiver through `?.`")
+            return lower.stop(&l, "an `inout` receiver through `?.`")
         Some(param) => passing.get(param) == Some(Read)
         None if value_type(found).is_some() => true
-        None => return lower.not_yet(&l, "an optional call without a receiver")
+        None => return lower.stop(&l, "an optional call without a receiver")
     }
     let linear = !lower_places.copyable(&l, ty)
     let located = typed.is_place(l.s, l.typed, base)
@@ -217,148 +228,95 @@ fn optional_call(
         reads && !located
             && (linear || (param.is_none() && lower_cleanup.needs_release(&l, ty)))
     let seats_owner = (!linear || !reads) && lower_cleanup.needs_release(&l, inner)
-    let at = lower.span(l, step.node)
-    match step.phase {
-        0 => {
-            let dst = lower.target(&l, step.want)
-            let mark = l.b.mark()
-            let value = l.b.temp()
-            lower.save(&l, dst.index)
-            lower.save(&l, mark)
-            lower.save(&l, value.index)
-            lower.resume(&l, step, 1)
-            lower_places.optional_receiver(&l, base, value, borrowed)
-        }
-        1 => {
-            let received = Register(index: lower.restore(&l))
-            let mark = lower.restore(&l)
-            let dst = Register(index: lower.restore(&l))
-            lower_places.optional_value(&l, base, received, ty, borrowed)
-            let value = if retained {
-                lower_cleanup.retain(&l, Written(received), ty, at)
+    let at = lower.span(l, node)
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let received = l.b.temp()
+    if !lower_places.optional_receiver(&l, base, received, ty, borrowed) {
+        return None
+    }
+    let value = if retained {
+        lower_cleanup.retain(&l, Written(received), ty, at)
+    } else {
+        received
+    }
+    let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
+    let end = lower_places.optional_branch(&l, node, result, value, cleanup, dst)
+    let window = call_window(&l, found, items, dst)
+    let function = match param {
+        Some(param) => {
+            let seated = Register(index: window.index + param)
+            let mode = if !linear { Copied } else if reads { Borrowed } else { Moved }
+            let path = wirm.path(&l.program, [ToField(0)])
+            let source = wirm.Operand(place: wirm.Place(root: Local(value), path), mode)
+            let pc = l.b.load(seated, source, at)
+            if reads && linear {
+                lower.lends(&l, pc, inner)
             } else {
-                received
-            }
-            let cleanup = !borrowed && lower_cleanup.needs_release(&l, ty)
-            let end = lower_places.optional_branch(
-                &l,
-                step.node,
-                result,
-                value,
-                cleanup,
-                dst,
-            )
-            let window = call_window(&l, found, items, dst)
-            match param {
-                Some(param) => {
-                    let seated = Register(index: window.index + param)
-                    let mode = if !linear {
-                        Copied
-                    } else if reads {
-                        Borrowed
-                    } else {
-                        Moved
-                    }
-                    let path = wirm.path(&l.program, [ToField(0)])
-                    let source = wirm.Operand(
-                        place: wirm.Place(root: Local(value), path),
-                        mode,
-                    )
-                    let pc = l.b.load(seated, source, at)
-                    if reads && linear {
-                        lower.lends(&l, pc, inner)
-                    } else {
-                        lower.writes(&l, pc, inner)
-                        if seats_owner {
-                            lower_cleanup.hold(&l, seated)
-                        }
-                    }
-                }
-                None => {
-                    let row =
-                        typed.row(l.typed, step.node)
-                            ?? return lower.not_yet(&l, "an optional call")
-                    let field =
-                        l.typed.fields[row]
-                            ?? return lower.not_yet(&l, "an unresolved callable field")
-                    let field_ty =
-                        value_type(found)
-                            ?? return lower.not_yet(&l, "an untyped callable field")
-                    if !lower_places.copyable(&l, field_ty) {
-                        return lower.not_yet(
-                            &l,
-                            "an optional call of a linear function a field holds",
-                        )
-                    }
-                    let function = l.b.temp()
-                    let path = wirm.path(&l.program, [ToField(0), ToField(field)])
-                    let source = wirm.Operand(
-                        place: wirm.Place(root: Local(value), path),
-                        mode: Copied,
-                    )
-                    let pc = l.b.load(function, source, at)
-                    lower.writes(&l, pc, field_ty)
-                    lower.save(&l, function.index)
+                lower.writes(&l, pc, inner)
+                if seats_owner {
+                    lower_cleanup.hold(&l, seated)
                 }
             }
-            if cleanup && !retained {
-                lower_cleanup.release(&l, [value.index], at)
-            }
-            lower.save(&l, dst.index)
-            lower.save(&l, mark)
-            lower.save(&l, value.index)
-            lower.save(&l, window.index)
-            lower.save(&l, end.index)
-            lower.resume(&l, step, 2)
-            schedule_arguments(&l, items, window)
+            None
         }
-        _ => {
-            let end = Label(index: lower.restore(&l))
-            let window = Register(index: lower.restore(&l))
-            let places = argument_places(&l, items, found.sources.len())
-            let value = Register(index: lower.restore(&l))
-            let mark = lower.restore(&l)
-            let dst = Register(index: lower.restore(&l))
-            let function = if param.is_none() {
-                Some(Register(index: lower.restore(&l)))
-            } else {
-                None
+        None => {
+            let row =
+                typed.row(l.typed, node) ?? return lower.stop(&l, "an optional call")
+            let field =
+                l.typed.fields[row]
+                    ?? return lower.stop(&l, "an unresolved callable field")
+            let field_ty =
+                value_type(found) ?? return lower.stop(&l, "an untyped callable field")
+            if !lower_places.copyable(&l, field_ty) {
+                return lower.stop(
+                    &l,
+                    "an optional call of a linear function a field holds",
+                )
             }
-            let payload = if result.payload.is_some() { l.b.temp() } else { dst }
-            let member = result.payload ?? result.ty
-            if let Err(what) = invoke(
-                &l,
-                found,
-                items,
-                places,
-                window,
-                payload,
-                member,
-                at,
-                function,
-            ) {
-                return lower.not_yet(&l, what)
-            }
-            if seats_owner {
-                if let Some(param) = param {
-                    lower_cleanup.let_go(&l, Register(index: window.index + param))
-                }
-            }
-            release_arguments(
-                &l,
-                items,
-                window,
-                if retained { Some(value) } else { None },
-                at,
+            let function = l.b.temp()
+            let path = wirm.path(&l.program, [ToField(0), ToField(field)])
+            let source = wirm.Operand(
+                place: wirm.Place(root: Local(value), path),
+                mode: Copied,
             )
-            lower_places.optional_join(&l, step.node, result, dst, payload, end)
-            if let ForEffect = step.want {
-                lower_cleanup.discard(&l, dst, result.ty, step.node)
-            }
-            l.b.free_to(mark)
-            lower.deliver(&l, step.want, dst)
+            let pc = l.b.load(function, source, at)
+            lower.writes(&l, pc, field_ty)
+            Some(function)
         }
     }
+    if cleanup && !retained {
+        lower_cleanup.release(&l, [value.index], at)
+    }
+    hold_arguments(&l, items, window)
+    let places = arguments(&l, items, window, found.sources.len()) ?? return None
+    let payload = if result.payload.is_some() { l.b.temp() } else { dst }
+    let member = result.payload ?? result.ty
+    if let Err(what) = invoke(
+        &l,
+        found,
+        items,
+        places,
+        window,
+        payload,
+        member,
+        at,
+        function,
+    ) {
+        return lower.stop(&l, what)
+    }
+    if seats_owner {
+        if let Some(param) = param {
+            lower_cleanup.let_go(&l, Register(index: window.index + param))
+        }
+    }
+    release_arguments(&l, items, window, if retained { Some(value) } else { None }, at)
+    lower_places.optional_join(&l, node, result, dst, payload, end)
+    if let ForEffect = want {
+        lower_cleanup.discard(&l, dst, result.ty, node)
+    }
+    l.b.free_to(mark)
+    lower.delivered(want, dst)
 }
 
 fn value_type(found: typed.Call) -> TypeId? {
@@ -535,52 +493,30 @@ fn call_window(
     if count == 0 { dst } else { l.b.window(count) }
 }
 
-fn argument_places(
-    l: inout Lowering,
-    items: List<Item>,
-    count: Int,
-) -> List<(wirm.Place, NodeId)?> {
-    var places = List<(wirm.Place, NodeId)?>()
-    for _ in 0..count {
-        places.push(None)
-    }
-    for item in items.reversed() {
-        match item.seat {
-            Owned => {
-                let _ = lower.value(&l)
-            }
-            Placed | Lent => {
-                places[item.param] = Some((lower.located(&l), item.node))
-            }
-            LentTemporary(_) => {
-                let reg = lower.read(l, lower.value(&l))
-                let place = wirm.Place(root: Local(reg), path: wirm.PathId(index: 0))
-                places[item.param] = Some((place, item.node))
-            }
-        }
-    }
-    places
+/// What a call keeps from before its arguments to the call itself: its destination, the height
+/// its temporaries free to, its window, the function value it calls, if any, and the receiver it
+/// holds, if any.
+struct Called {
+    dst: Register
+    mark: Int
+    window: Register
+    value: Register?
+    receiver: Register?
 }
 
 fn finish(
     l: inout Lowering,
-    step: Step,
+    node: NodeId,
+    want: Want,
     found: typed.Call,
     items: List<Item>,
-    retained: Bool,
-) {
-    let window = Register(index: lower.restore(&l))
-    let places = argument_places(&l, items, window_size(l, found, items))
-    let value = if value_type(found).is_some() {
-        Some(lower.read(l, lower.value(&l)))
-    } else {
-        None
-    }
-    let receiver = if retained { Some(Register(index: lower.restore(&l))) } else { None }
-    let mark = lower.restore(&l)
-    let dst = Register(index: lower.restore(&l))
-    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped call")
-    let at = lower.span(l, step.node)
+    places: List<(wirm.Place, NodeId)?>,
+    called: Called,
+) -> Value? {
+    let dst = called.dst
+    let window = called.window
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped call")
+    let at = lower.span(l, node)
     if let Updates(_) = found.callee {
         update(&l, found, dst, window, ty, at)
     } else if let Err(what) = invoke(
@@ -592,19 +528,19 @@ fn finish(
         dst,
         ty,
         at,
-        value,
+        called.value,
     ) {
-        return lower.not_yet(&l, what)
+        return lower.stop(&l, what)
     }
-    release_arguments(&l, items, window, receiver, at)
-    l.b.free_to(mark)
+    release_arguments(&l, items, window, called.receiver, at)
+    l.b.free_to(called.mark)
     if types.kind(l.world.types, ty) == Never {
         let _ = l.b.bare("Unreachable", at)
     }
-    if let ForEffect = step.want {
-        lower_cleanup.discard(&l, dst, ty, step.node)
+    if let ForEffect = want {
+        lower_cleanup.discard(&l, dst, ty, node)
     }
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
 fn invoke(
@@ -848,32 +784,19 @@ fn update(
 /// `try`: the operand into a temporary; an `Err` converted when the check recorded a conversion,
 /// the scopes it leaves and what conversion left of the operand cleaned, and returned; an `Ok`'s
 /// payload into the wanted register, what is left of a linear operand released.
-pub fn try_expr(l: inout Lowering, step: Step) {
-    let at = lower.span(l, step.node)
-    if step.phase == 0 {
-        let operand =
-            lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `try`")
-        let dst = lower.target(&l, step.want)
-        let mark = l.b.mark()
-        let value = l.b.temp()
-        lower.save(&l, dst.index)
-        lower.save(&l, mark)
-        lower.save(&l, value.index)
-        lower.resume(&l, step, 1)
-        return lower.schedule(&l, operand, Into(value))
-    }
-    let _ = lower.value(&l)
-    let value = Register(index: lower.restore(&l))
-    let mark = lower.restore(&l)
-    let dst = Register(index: lower.restore(&l))
-    let row = typed.row(l.typed, step.node) ?? return lower.not_yet(&l, "a `try`")
-    let operand = lower.first_child(l, step.node) ?? return lower.not_yet(&l, "a `try`")
+pub fn try_expr(l: inout Lowering, node: NodeId, want: Want) -> Value? {
+    let at = lower.span(l, node)
+    let operand = lower.first_child(l, node) ?? return lower.stop(&l, "a `try`")
+    let dst = lower.target(&l, want)
+    let mark = l.b.mark()
+    let value = l.b.temp()
+    let _ = lower.expr(&l, operand, Into(value)) ?? return None
+    let row = typed.row(l.typed, node) ?? return lower.stop(&l, "a `try`")
     let operand_ty =
-        lower.type_of(l, operand) ?? return lower.not_yet(&l, "an untyped `try`")
-    let result = match l.program.prelude {
-        Some(prelude) => prelude.result
-        None => return lower.not_yet(&l, "a `try` before the type tables")
-    }
+        lower.type_of(l, operand) ?? return lower.stop(&l, "an untyped `try`")
+    let result =
+        l.program.prelude.map(fn(prelude) { prelude.result })
+            ?? return lower.stop(&l, "a `try` before the type tables")
     let is_err = l.b.temp()
     let _ = l.b.is_variant(is_err, value, result, 1, at)
     let ok = l.b.label()
@@ -885,25 +808,25 @@ pub fn try_expr(l: inout Lowering, step: Step) {
             value,
             operand_ty,
             result,
-            step.node,
+            node,
         ) {
             Ok(converted) => converted
-            Err(what) => return lower.not_yet(&l, what)
+            Err(what) => return lower.stop(&l, what)
         }
         None => value
     }
-    lower_cleanup.unwind_to(&l, 0, step.node)
+    lower_cleanup.unwind_to(&l, 0, node)
     let _ = l.b.ret(returned, at)
     l.b.bind(ok)
-    let ty = lower.type_of(l, step.node) ?? return lower.not_yet(&l, "an untyped `try`")
+    let ty = lower.type_of(l, node) ?? return lower.stop(&l, "an untyped `try`")
     let mode = if l.typed.linear[row] { Mode.Moved } else { Mode.Copied }
     let payload = wirm.path(&l.program, [Proj.ToField(0)])
     let source = wirm.Operand(place: wirm.Place(root: Local(value), path: payload), mode)
     let pc = l.b.load(dst, source, at)
     lower.writes(&l, pc, ty)
-    lower_cleanup.discard(&l, value, operand_ty, step.node)
+    lower_cleanup.discard(&l, value, operand_ty, node)
     l.b.free_to(mark)
-    lower.deliver(&l, step.want, dst)
+    lower.delivered(want, dst)
 }
 
 fn convert(
