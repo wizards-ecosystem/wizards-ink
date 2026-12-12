@@ -385,11 +385,6 @@ impl Session {
         }
     }
 
-    /// What every function in the program can do.
-    pub fn effects(&self) -> Result<Vec<FnEffects>, CompilerError> {
-        publish_unbounded(|request| self.effects_with_request(request))
-    }
-
     /// The canonical formatting of a file, or the diagnostic that stopped it.
     pub fn format_with_request(
         &self,

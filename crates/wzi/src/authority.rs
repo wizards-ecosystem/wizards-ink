@@ -185,19 +185,23 @@ pub(super) fn effects(file: Option<&Path>, json: bool, offline: bool) -> ExitCod
         Ok(session) => session,
         Err(code) => return code,
     };
+    let request = super::default_request();
     // The tree still goes out with error diagnostics: `missing-effect` is when it is wanted most.
-    let found = match session.diagnostics() {
+    let found = match session.diagnostics_with_request(&request) {
         Ok(found) => found,
-        Err(error) => return fail(Format::of(json), error),
+        Err(error) => return fail_request(Format::of(json), &request, error),
     };
     let clean = found
         .iter()
         .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error);
 
-    let rows = match session.effects() {
+    let rows = match session.effects_with_request(&request) {
         Ok(rows) => rows,
-        Err(error) => return fail(Format::of(json), error),
+        Err(error) => return fail_request(Format::of(json), &request, error),
     };
+    if let Err(error) = request.try_publish() {
+        return fail(Format::of(json), error);
+    }
     if json {
         return console::exit(
             outln!(
