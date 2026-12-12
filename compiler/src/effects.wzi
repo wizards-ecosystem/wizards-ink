@@ -28,7 +28,6 @@ import view
 import view.Syntax
 import world
 import world.Closer
-import world.DefKind
 import world.Signature
 import world.World
 
@@ -979,7 +978,10 @@ fn abandon(r: Reading, w: inout Walk, frame: Int, ty: TypeId) {
             }
         }
     }
-    for def in reach.defs {
+    if !reach.ground {
+        return
+    }
+    for def in holds.closers(found, Some(r.p.held), ty) {
         match found.defs[def].close {
             Some(ClosedBy(close)) => absorb(&w, frame, direct(r.summaries[close]))
             Some(ClosedByBuiltin(index)) =>
@@ -994,35 +996,7 @@ fn remember(found: World, memo: inout Map<Int, List<Int>>, ty: TypeId) {
     if memo[ty.index].is_some() {
         return
     }
-    var resources = Set<Int>()
-    var seen = Set<Int>()
-    var pending = [ty]
-    var visited = Set<Int>()
-    while let Some(next) = pending.pop() {
-        if visited.contains(next.index) {
-            continue
-        }
-        visited.add(next.index)
-        match found.types.kind(next) {
-            Tuple(parts) => pending.extend(found.types.items(parts))
-            Container(name, parts) => {
-                if name != "Channel" {
-                    pending.extend(found.types.items(parts))
-                }
-            }
-            Nominal(def, parts) => {
-                pending.extend(found.types.items(parts))
-                if found.defs[def].kind == ResourceDef {
-                    resources.add(def)
-                } else if !seen.contains(def) {
-                    seen.add(def)
-                    pending.extend(world.parts(found.defs[def]))
-                }
-            }
-            _ => {}
-        }
-    }
-    memo[ty.index] = resources.to_list().sorted()
+    memo[ty.index] = holds.closers(found, None, ty)
 }
 
 /// Each summary left unknown makes every caller's unknown, through calls and the cleanups a
