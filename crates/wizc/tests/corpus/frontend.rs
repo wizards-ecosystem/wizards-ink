@@ -230,6 +230,27 @@ fn the_wizzy_check_reports_stdin_diagnostics_and_refuses_unchecked_input() {
     assert!(mismatch.stderr.contains("error[type-mismatch]"));
     assert!(mismatch.stderr.contains("<stdin>:2:18"));
 
+    // The multibyte character distinguishes byte offsets from source columns.
+    let text = "fn main() { let _: (String, Int) = (\"é\", ???) }\n";
+    let mut json = frontend_driver(
+        &["check", "/std", "--deny-warnings", "--format", "json"],
+        &standard,
+        text.as_bytes(),
+    );
+    let result = run_frontend(&mut json);
+    assert_eq!(result.code, 1);
+    assert!(result.failure.is_none() && result.entry_error.is_none());
+    assert!(json.stderr.is_empty(), "{}", json.stderr);
+    let module = analyzed_at("main", "<stdin>", text.to_owned(), Level::CURRENT);
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let expected = wizc::api::diagnostics_of(&modules, &checked).unwrap();
+    assert_eq!(expected.len(), 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&json.stdout).unwrap(),
+        serde_json::to_value(expected).unwrap()
+    );
+
     let mut hole = frontend_driver(&args, &standard, b"fn answer() -> Int uses io { ??? }");
     assert_eq!(run_frontend(&mut hole).code, 0, "{}", hole.stderr);
     assert!(hole.stdout.is_empty());

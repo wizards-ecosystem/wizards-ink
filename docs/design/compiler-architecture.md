@@ -1151,9 +1151,14 @@ For a project, use the adjacent `std` directory and run from `builds/first` in a
 bootstrap build. The root is relative to that directory.
 
 ```sh
-./B project-check compiler std 0.3.0 2026 --deny-warnings
+./B project-check compiler std 0.3.0 2026 --format json --deny-warnings
 ./B project-image compiler std 0.3.0 2026 > rebuilt.wzm
 ```
+
+Both check commands accept `--format json` and `--deny-warnings`. Read the exit
+status as well as stdout. The JSON array carries byte spans, zero-based source
+locations, related labels and suggested edits. A denied warning keeps its severity.
+A driver failure can leave the diagnostics incomplete and explains why on stderr.
 
 Checks, body dumps and image emission share one analysis of declarations, types,
 linearity, task escape and effects. Only a body dump requests rendered types.

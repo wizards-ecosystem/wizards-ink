@@ -108,6 +108,12 @@ fn the_compiler_reproduces_its_image_and_executable() {
     probe(&helper, &project, 0);
     project.push("--deny-warnings");
     probe(&helper, &project, 1);
+    project.extend(["--format", "json"]);
+    let messages = probe(&helper, &project, 1);
+    let diagnostics: Vec<Value> = serde_json::from_slice(&messages).unwrap();
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0]["code"], "hole");
+    assert_eq!(diagnostics[0]["file"], HELPER.trim_start_matches('/'));
     let cases = cases();
     let hole = typed_hole_example();
     probe(&repo().join(&hole.label), &["check", "std"], 0);
