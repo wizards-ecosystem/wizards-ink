@@ -53,7 +53,7 @@ pub fn parse<T: Json>(text: String) -> Result<T, Error> {
 
 /// The JSON encoding of `value`.
 pub fn write<T: Json>(value: T) -> String {
-    var out = Writer(parts: List<String>(), first: true)
+    var out = Writer(parts: List<String>(), first: true, pending: None)
     value.encode(&out)
     out.parts.join("")
 }
@@ -107,10 +107,23 @@ pub opaque struct Writer {
     parts: List<String>
     /// Whether the innermost open array or object has no entry yet.
     first: Bool
+    /// A member's key, written when its value starts: a `None` writes nothing, so the
+    /// member is left out.
+    pending: String?
 }
 
 fn emit(out: inout Writer, part: String) {
+    if let Some(name) = out.pending {
+        out.pending = None
+        out.open_member(name)
+    }
     out.parts.push(part)
+}
+
+fn open_member(out: inout Writer, name: String) {
+    out.separate()
+    out.emit(quoted(name))
+    out.emit(":")
 }
 
 fn separate(out: inout Writer) {
@@ -135,10 +148,9 @@ pub fn close_object(out: inout Writer) {
 }
 
 pub fn member<T: Json>(out: inout Writer, name: String, item: T) {
-    out.separate()
-    out.emit(quoted(name))
-    out.emit(":")
+    out.pending = Some(name)
     item.encode(&out)
+    out.pending = None
 }
 
 pub fn open_array(out: inout Writer) {
@@ -159,9 +171,7 @@ pub fn element<T: Json>(out: inout Writer, item: T) {
 /// Opens `{"name":`, the one-key object a variant is written as.
 pub fn open_variant(out: inout Writer, name: String) {
     out.open_object()
-    out.separate()
-    out.emit(quoted(name))
-    out.emit(":")
+    out.open_member(name)
 }
 
 /// The payload of a variant that has none.
@@ -1166,7 +1176,8 @@ conform Map<K: Key + Hash, V: Json> to Json {
     fn encode(value: Map<K, V>, out: inout Writer) {
         out.open_object()
         for (name, item) in value {
-            out.member(name.key_text(), item)
+            out.open_member(name.key_text())
+            item.encode(&out)
         }
         out.close_object()
     }
@@ -1198,7 +1209,11 @@ conform Map<K: Key + Hash, V: Json> to Json {
 conform Option<T: Json> to Json {
     fn encode(value: T?, out: inout Writer) {
         match value {
-            None => out.null()
+            None => {
+                if out.pending.is_none() {
+                    out.null()
+                }
+            }
             Some(inner) => {
                 if emits_null() {
                     out.open_variant("Some")

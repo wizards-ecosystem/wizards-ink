@@ -1,0 +1,87 @@
+// run
+// rules: E-DERIVE
+// Every derived value reads back as itself. A `None` struct field or labeled payload is left
+// out, and reading gives `None` for an absent key and for `null` alike; a `None` without a key,
+// in a list, a map, a positional payload or the whole document, is written `null`.
+import std.json
+
+struct Note {
+    title: String
+    text: String? as "body"
+    layers: Option<Option<Int>>
+    marks: List<Int?>
+    counts: Map<String, Int?>
+    boxed: Box<Int?>
+    events: List<Event>
+}
+
+struct Box<T> {
+    item: T
+}
+
+enum Event {
+    Moved(Int?)
+    Named(label: String?)
+    Both(Int?, Bool)
+}
+
+let absent_text =
+    raw"""
+    {"title": "d", "marks": [], "counts": {}, "boxed": {}, "events": [{"Named": {}}]}
+    """
+
+let null_text =
+    raw"""
+    {"title": "d", "body": null, "layers": null, "marks": [], "counts": {},
+     "boxed": {"item": null}, "events": [{"Named": {"label": null}}]}
+    """
+
+let short_text =
+    raw"""
+    {"title": "d", "marks": [], "counts": {}, "boxed": {"item": 1}}
+    """
+
+fn round<T: json.Json + Eq>(value: T) -> String {
+    let text = json.write(value)
+    let back: Result<T, json.Error> = json.parse(text)
+    match back {
+        Ok(read) if read == value => text
+        Ok(_) => "{text} read back as another value"
+        Err(error) => "{text} refused: {error.message()}"
+    }
+}
+
+fn read(text: String) -> String {
+    let note: Result<Note, json.Error> = json.parse(text)
+    match note {
+        Ok(note) => "{note.text} {note.layers} {note.boxed.item} {note.events}"
+        Err(error) => "refused: {error.message()}"
+    }
+}
+
+fn main() uses io {
+    let empty = Note(
+        title: "a",
+        text: None,
+        layers: None,
+        marks: [None, Some(1)],
+        counts: ["gone": None],
+        boxed: Box(item: None),
+        events: [Event.Moved(None), Event.Named(label: None), Event.Both(None, true)],
+    )
+    print(round(empty))
+    let full = Note(
+        ..empty,
+        text: Some("b"),
+        layers: Some(None),
+        boxed: Box(item: Some(2)),
+        events: [Event.Named(label: Some("c"))],
+    )
+    print(round(full))
+    print(round(Note(..full, layers: Some(Some(3)))))
+    let nothing: Int? = None
+    print(round(nothing))
+    print(read(absent_text))
+    print(read(null_text))
+    print(read(short_text))
+}
