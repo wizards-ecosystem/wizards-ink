@@ -1,10 +1,9 @@
-use std::path::Path;
-
 use wizir::verify::{InvalidBytecode, verify};
+
 
 use wizir::code::{
     Body, BodyId, Callee, CleanupDrop, CleanupPlan, Op, OwnershipClass, PlanKind, Program, Reg,
-    Rep, Root, Type, Typing,
+    Root, Type, TypeId, Types, Typing,
 };
 use wizir::ids::ModuleId;
 use wizir::span::Span;
@@ -17,7 +16,10 @@ const DEFAULTS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
      fn main() {\n let _ = pick([1])\n let _ = wrap([2])\n}\n";
 
 fn program(code: Vec<Op>) -> Program {
+    let mut types = Types::default();
+    let any = types.any();
     Program {
+        types,
         bodies: vec![Body {
             failure_metadata: None,
             name: "main".into(),
@@ -35,7 +37,7 @@ fn program(code: Vec<Op>) -> Program {
             registers: 1,
             persistent: 0,
             entry: Vec::new(),
-            result: Rep::Any,
+            result: any,
             narrowings: vec![None; code.len()],
             frames: Vec::new(),
             typing: Typing::default(),
@@ -179,7 +181,7 @@ fn refuses_misaligned_body_metadata_without_execution() {
             None,
         ),
         (
-            |body| body.entry.push(Type::Owned(Rep::Int)),
+            |body| body.entry.push(Type::Owned(TypeId(0))),
             "entry types cover the parameters and persistent locals",
             None,
         ),
@@ -226,7 +228,7 @@ fn refuses_misaligned_body_metadata_without_execution() {
 
 #[test]
 fn a_call_window_past_the_register_range_is_refused() {
-    let mut changed = crate::vm::compile_source(DEFAULTS);
+    let mut changed = crate::vm::seeds::compile_source(DEFAULTS);
     let main = (0..changed.bodies().len())
         .find(|index| changed.bodies[*index].name == "main")
         .unwrap();
@@ -249,13 +251,7 @@ fn a_call_window_past_the_register_range_is_refused() {
 /// verifier cannot see a register's type.
 #[test]
 fn a_malformed_image_is_refused_or_traps() {
-    let seeds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/wirm_image");
-    for (name, image, trap) in crate::vm::malformed_image_seeds() {
-        let saved = std::fs::read(seeds.join(format!("{name}.wzm"))).expect("the malformed seed");
-        assert!(
-            saved == image,
-            "stale {name}.wzm, run cargo run -p wizc --example image_seeds"
-        );
+    for (name, image, trap) in crate::vm::seeds::malformed_image_seeds() {
         let decoded = wizir::image::decode(&image);
         let Some(trap) = trap else {
             assert!(decoded.is_err(), "{name} verifies");
@@ -279,7 +275,7 @@ fn a_malformed_image_is_refused_or_traps() {
 
 #[test]
 fn inout_representation_must_match_on_entry_and_return() {
-    let mut inout = crate::vm::compile_source(
+    let mut inout = crate::vm::seeds::compile_source(
         "fn reset(x: inout Int) { x = 5 }\n\
          fn main() uses io {\n var x = 1\n let y = true\n reset(&x)\n print(\"{x} {y}\")\n}\n",
     );
@@ -310,7 +306,7 @@ fn inout_representation_must_match_on_entry_and_return() {
     inout.writebacks[index][0].source.place.root = Root::Local(boolean);
     assert_eq!(
         refused(&inout),
-        "a writeback's source has its parameter's type"
+        "a call's argument has its parameter's type"
     );
     inout.writebacks[index][0].source.place.root = original;
 
@@ -331,7 +327,7 @@ fn inout_representation_must_match_on_entry_and_return() {
     reset.code[pc] = Op::Bool(reg, true);
     assert_eq!(
         refused(&inout),
-        "a return restores each inout parameter's representation"
+        "a return restores each inout parameter's type"
     );
 }
 
@@ -385,7 +381,7 @@ fn refuses_what_an_engine_would_trust() {
             "a struct constructor supplies every field",
         ),
     ];
-    let mut program = crate::vm::compile_source(include_str!(
+    let mut program = crate::vm::seeds::compile_source(include_str!(
         "../../../tests/programs/core/a_failing_close_never_closes_its_own_argument_again.wzi"
     ));
     let close = program
@@ -402,7 +398,7 @@ fn refuses_what_an_engine_would_trust() {
     );
 
     for &(change, invariant) in cases {
-        let mut changed = crate::vm::compile_source(SOURCE);
+        let mut changed = crate::vm::seeds::compile_source(SOURCE);
         assert_eq!(verify_program(&changed), Ok(()));
         let main = (0..changed.bodies().len())
             .find(|index| changed.bodies[*index].name == "main")

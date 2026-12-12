@@ -265,7 +265,7 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
             .ok_or(BuildError::InvalidCompilerProgram(
                 "main body is out of bounds",
             ))?;
-    if entry_body.result != Rep::Unit {
+    if program.types.rep(entry_body.result) != Rep::Unit {
         return Err(BuildError::UnsupportedEntryResult);
     }
 

@@ -490,7 +490,11 @@ pub(crate) fn direct_scalar_kind_at(
         match op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
                 let body = context.program.callee_body(callee)?;
-                return context.program.body(body).result.scalar();
+                return context
+                    .program
+                    .types
+                    .rep(context.program.body(body).result)
+                    .scalar();
             }
             Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
                 before = pc;

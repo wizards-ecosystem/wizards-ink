@@ -23,13 +23,13 @@ use super::{
 };
 
 trait Encode {
-    fn encode(self, writer: &mut Writer);
+    fn encode(self, writer: &mut Writer<'_>);
 }
 
 macro_rules! encode_as {
     ($($ty:ty => |$value:ident, $writer:ident| $write:expr;)*) => {
         $(impl Encode for $ty {
-            fn encode(self, $writer: &mut Writer) {
+            fn encode(self, $writer: &mut Writer<'_>) {
                 let $value = self;
                 $write;
             }
@@ -232,12 +232,12 @@ impl<'program> Writer<'program> {
     }
 
     /// The image's number for a type, given when the encoding first names it, after its components'.
-    fn number(&mut self, id: TypeId) -> u32 {
+    fn type_number(&mut self, id: TypeId) -> u32 {
         if let Some(&number) = self.numbered.get(&id) {
             return number;
         }
         let types = self.types;
-        let shape = types.shape(id).map(|part| TypeId(self.number(part)));
+        let shape = types.shape(id).map(|part| TypeId(self.type_number(part)));
         let number = self.table.len() as u32;
         self.table.push(shape);
         self.numbered.insert(id, number);
@@ -245,7 +245,7 @@ impl<'program> Writer<'program> {
     }
 
     fn type_id(&mut self, id: TypeId) {
-        let number = self.number(id);
+        let number = self.type_number(id);
         self.u32(number);
     }
 

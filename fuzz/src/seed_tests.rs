@@ -31,7 +31,11 @@ fn inputs(kind: &str, target: &str) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
+/// A target's seeds: the kept corpus, or for `wirm_image` the images this toolchain makes.
 fn corpus(target: &str) -> BTreeMap<String, Vec<u8>> {
+    if target == "wirm_image" {
+        return super::image_seeds().into_iter().collect();
+    }
     inputs("corpus", target)
 }
 

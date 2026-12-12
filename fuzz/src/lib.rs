@@ -34,6 +34,26 @@ pub fn run(name: &str) {
     check(&input());
 }
 
+/// The `wirm_image` seeds, made by this toolchain from the v0.1 examples, by file name; the seed test
+/// replays them in memory and `examples/image_seeds.rs` writes them where a campaign starts.
+pub fn image_seeds() -> Vec<(String, Vec<u8>)> {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/v0.1");
+    ["hello", "structs", "enums", "collections"]
+        .into_iter()
+        .map(|name| {
+            let source = std::fs::read_to_string(examples.join(format!("{name}.wzi")))
+                .expect("a v0.1 example");
+            let module = project::analyze_source("main", "main.wzi", source).expect("it parses");
+            let modules = project::with_prelude(vec![module]).expect("the prelude loads");
+            let checked = project::check_modules(&modules, 0).expect("it checks");
+            let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+            let program = wizc::vm::compile(&checked, &units).expect("it compiles");
+            let image = wizir::image::encode(&program).expect("it encodes");
+            (format!("{name}.wzm"), image)
+        })
+        .collect()
+}
+
 pub fn input() -> Vec<u8> {
     let mut bytes = Vec::new();
     std::io::stdin()
