@@ -1,3 +1,4 @@
+import std.json
 import std.unicode
 import report.Diagnostic
 import utf8
@@ -34,6 +35,85 @@ pub fn ordered(found: List<Diagnostic>) -> List<Diagnostic> {
         }
     }
     unique
+}
+
+pub fn structured(source: Source, diagnostic: Diagnostic) -> json.Value {
+    let severity = if diagnostic.warning { "warning" } else { "error" }
+    var labels = List<json.Value>()
+    for label in diagnostic.labels {
+        labels.push(
+            object(
+                [
+                    member("span", span(label.start, label.end)),
+                    member("message", json.Value.Text(label.message)),
+                ],
+            ),
+        )
+    }
+    var fixes = List<json.Value>()
+    for fix in diagnostic.fixits {
+        var edits = List<json.Value>()
+        for edit in fix.edits {
+            edits.push(
+                object(
+                    [
+                        member("span", span(edit.start, edit.end)),
+                        member("replacement", json.Value.Text(edit.replacement)),
+                    ],
+                ),
+            )
+        }
+        let applicability = if fix.machine {
+            "machine_applicable"
+        } else {
+            "maybe_incorrect"
+        }
+        fixes.push(
+            object(
+                [
+                    member("message", json.Value.Text(fix.message)),
+                    member("edits", json.Value.Array(edits)),
+                    member("applicability", json.Value.Text(applicability)),
+                ],
+            ),
+        )
+    }
+    object(
+        [
+            member("file", json.Value.Text(source.name)),
+            member("start", position(source, diagnostic.start)),
+            member("end", position(source, diagnostic.end)),
+            member("code", json.Value.Text(diagnostic.code)),
+            member("severity", json.Value.Text(severity)),
+            member("span", span(diagnostic.start, diagnostic.end)),
+            member("message", json.Value.Text(diagnostic.message)),
+            member("labels", json.Value.Array(labels)),
+            member("fixits", json.Value.Array(fixes)),
+        ],
+    )
+}
+
+fn position(source: Source, offset: Int) -> json.Value {
+    let at = boundary(source.bytes, offset)
+    let line = line_of(source.starts, at)
+    let column = text(source.bytes[source.starts[line]..at]).len()
+    object([member("line", number(line)), member("column", number(column))])
+}
+
+fn span(start: Int, end: Int) -> json.Value {
+    object([member("start", number(start)), member("end", number(end))])
+}
+
+fn number(value: Int) -> json.Value {
+    json.Value.Number("{value}")
+}
+
+fn member(key: String, value: json.Value) -> json.Member {
+    json.Member(key, value)
+}
+
+fn object(members: List<json.Member>) -> json.Value {
+    json.Value.Object(members)
 }
 
 pub fn render(source: Source, diagnostic: Diagnostic) -> String {
